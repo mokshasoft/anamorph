@@ -32,7 +32,7 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.CFG
-  ( BlockOf(bStart, bStmts, bTerm)
+  ( BlockOf(bStmts, bTerm)
   , TTerm(TTIf, TTRet, TTSwitch)
   , checkFunction
   , functionBlocks
@@ -43,6 +43,7 @@ import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
   , annotateCalls
   , boundSwitches
+  , constBranches
   , dse
   , foldConds
   , foldTemps
@@ -84,7 +85,7 @@ import           Disasm.Decompile.Program
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Storage (separate)
-import           Disasm.Decompile.Structure (gotoCounts, structure, sugar)
+import           Disasm.Decompile.Structure (gotoCounts, returnTails, structure, sugar)
 import           Disasm.IR
   ( RegModel(rmArgRegs, rmCallerSave, rmIO, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
   , Stmt(Set)
@@ -183,7 +184,7 @@ decompileWith isa sem img prog entry =
         , lcKeep    = \(T.SomeExpr e) -> ioRead rm unitBits (Lo.exact e)
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = closed (foldConds entry (foldTemps cfg (dse cfg bsC)))
+      bs3      = closed (foldConds entry (constBranches entry (foldTemps cfg (dse cfg bsC))))
       -- From here on a register name is a C variable: no two overlap. The
       -- calls' results are known first ('dse' records them), and dead
       -- writes are gone, so they ask for no merging.
@@ -193,7 +194,7 @@ decompileWith isa sem img prog entry =
       cfg      = liveCfg (flatModel rm) bsC
       returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
-      retBs    = M.fromList [ (bStart b, rs) | b <- bs3, null (bStmts b), TTRet rs <- [bTerm b], bStart b /= entry ]
+      retBs    = returnTails entry bs3
       csT      = sugar (structure retBs Nothing bs3)
       used     = gotoCounts csT
       -- the printer reads the lowered IR

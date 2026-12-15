@@ -33,6 +33,7 @@ import           Disasm.Decompile.Expr (exprSize)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
   , boundSwitches
+  , constBranches
   , dse
   , foldConds
   , foldTemps
@@ -43,7 +44,7 @@ import           Disasm.Decompile.Flow
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Storage (separate)
-import           Disasm.Decompile.Structure (C, structure, sugar)
+import           Disasm.Decompile.Structure (C, returnTails, structure, sugar)
 import           Disasm.IR
   ( BinOp
         ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
@@ -96,6 +97,7 @@ import           Test.Tasty.QuickCheck
   , testProperty
   , vectorOf
   )
+import           Trees (treeTests)
 import           Typed (typedTests)
 
 main :: IO ()
@@ -111,6 +113,7 @@ main = defaultMain $ testGroup "properties"
   , typedTests
   , regTests
   , signatureTests
+  , treeTests
   ]
 
 -- ---------------------------------------------------------------------------
@@ -375,13 +378,13 @@ stages bs1 =
       cfg    = liveCfg (flatModel testRm) apart
       dead   = dse cfg apart
       folded = foldTemps cfg dead
-      conds  = foldConds entry folded
-      retBs  = M.fromList [ (bStart b, rs) | b <- conds, null (bStmts b), TTRet rs <- [bTerm b], bStart b /= entry ]
-      cs     = structure retBs Nothing conds
+      consts = constBranches entry folded
+      conds  = foldConds entry consts
+      cs     = structure (returnTails entry conds) Nothing conds
       over   = map (lowered . onWholes)
   in ( [ (n, over b) | (n, b) <- zip overlapping [prop, bound, deadR] ]
        ++ [ ("separate", map lowered apart), ("dse", map lowered dead)
-       , ("foldTemps", map lowered folded), ("foldConds", map lowered conds) ]
+       , ("foldTemps", map lowered folded), ("constBranches", map lowered consts), ("foldConds", map lowered conds) ]
      , [ ("structure", cs), ("sugar", sugar cs) ] )
 
 -- | The CFG builder's graphs are closed (every successor is a block) on

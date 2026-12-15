@@ -24,6 +24,7 @@ module Disasm.Decompile.Flow
   , dse
   , foldTemps
   , foldConds
+  , constBranches
   , boundSwitches
   , pruneUnreachable
   , termRegs
@@ -351,6 +352,16 @@ foldConds entry = go
       | t2 == t1  = Just (TTIf (Logic LOr c1 c2) t1 n2)
       | n2 == t1  = Just (TTIf (Logic LAnd (notE c1) c2) t2 n2)
       | otherwise = Nothing
+
+-- | A condition that became constant is no branch: what it never reaches
+-- goes away.
+constBranches :: Word64 -> [TBlock] -> [TBlock]
+constBranches entry = pruneUnreachable entry . map fixed
+  where
+    fixed b = case bTerm b of
+      TTIf (Const 0) _ n -> b { bTerm = TTFall n }
+      TTIf (Const _) t _ -> b { bTerm = TTGoto t }
+      _                  -> b
 
 -- ---------------------------------------------------------------------------
 -- Jump tables and reachability
