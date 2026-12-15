@@ -25,8 +25,8 @@ import           Disasm.Decompile.Program (Sig(sigParams, sigRets), buildProgram
 import           Disasm.IR
   ( RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
-          rmViews, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
+          rmStackDown, rmViews, rmVirtual )
   )
 import           Disasm.IR.Typed
   ( Expr(RegE, Rel)
@@ -57,7 +57,7 @@ s = reg "S"
 rm :: RegModel
 rm = RegModel
   { rmViews = [("A", ["AL", "AH"])]
-  , rmVirtual = const False, rmModes = []
+  , rmVirtual = const False, rmModes = [], rmModesAtCalls = []
   , rmArgRegs = ["A", "AL", "AH", "X", "Y"], rmCallerSave = ["A", "AL", "AH", "X", "Y"]
   , rmRetRegs = ["A", "X"], rmArgsPositional = False
   , rmRegs = regFile [SomeReg a, SomeReg x, SomeReg y, SomeReg al, SomeReg ah, SomeReg s]

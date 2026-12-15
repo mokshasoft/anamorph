@@ -102,6 +102,9 @@ data RegModel = RegModel
   , rmVirtual    :: String -> Bool      -- ^ flag/addressing plumbing, never emitted
   , rmModes      :: [String]            -- ^ mode regs (page, SXM, ...) whose constant
                                         --   values are carried across blocks
+  , rmModesAtCalls :: [(String, Integer)]
+                                         -- ^ mode regs the calling convention fixes: their
+                                         --   value on entry to a function and after a call
   , rmArgRegs    :: [String]            -- ^ argument registers, in display order
   , rmCallerSave :: [String]            -- ^ regs a call may clobber
   , rmRetRegs    :: [String]            -- ^ possible return-value regs, in order

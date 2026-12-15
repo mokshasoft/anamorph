@@ -52,8 +52,8 @@ import           Disasm.IR
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
-          rmViews, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
+          rmStackDown, rmViews, rmVirtual )
   , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
   , flatModel
@@ -109,6 +109,7 @@ main = defaultMain $ testGroup "properties"
   , testProperty "propagation stays small (doubling chain)" propChain
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "function graphs are closed" propClosed)
   , testProperty "function graphs are closed: link register returns" propLinkReturn
+  , testProperty "propagation: modes the calling convention fixes" propModes
   , cpuTests
   , printTests
   , typedTests
@@ -308,7 +309,7 @@ apartSt st = st { stRegInit = \r -> case r of
 testRm :: RegModel
 testRm = RegModel
   { rmViews = [ (w, map T.someName ps) | (w, ps) <- tViews ]
-  , rmVirtual = elem '.', rmModes = [], rmArgRegs = regNames, rmCallerSave = concatMap withParts regNames
+  , rmVirtual = elem '.', rmModes = [], rmModesAtCalls = [], rmArgRegs = regNames, rmCallerSave = concatMap withParts regNames
   , rmRetRegs = ["r0"], rmArgsPositional = True
   , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews)
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
@@ -432,6 +433,21 @@ propLinkReturn = conjoin
     (r0, r1, r2) = case tRegs of { a : b : c : _ -> (a, b, c); _ -> error "tRegs" }
     other = T.Set r0 (T.cnst 1)
     fn ss r = Block 2 (ss ++ [T.Call (T.RegE r) T.std [] []]) (TTRet [])
+
+-- | A mode register has its conventional value at entry and after a call,
+-- whatever the function set it to.
+propModes :: Property
+propModes = conjoin
+  [ counterexample name (values ss === want)
+  | (name, ss, want) <-
+      [ ("entry", [use], [Const 5])
+      , ("after a call", [T.Set mode (T.cnst 7), use, T.Call (T.cnst 0x900 :: T.Expr 'T.W64) T.std [] [], use], [Const 7, Const 5]) ] ]
+  where
+    rm = testRm { rmModes = ["r2"], rmModesAtCalls = [("r2", 5)] }
+    (r0, mode) = case tRegs of { a : _ : c : _ -> (a, c); _ -> error "tRegs" }
+    use = T.Set r0 (T.RegE mode)
+    values ss = let bs = [Block 0 ss (TTRet [])]
+                in [ e | b <- propagateAll rm 0 (modeDataflow rm 0 bs) bs, Set "r0" e <- bStmts (lowerBlock b) ]
 
 -- ---------------------------------------------------------------------------
 -- P6: propagation does not blow up

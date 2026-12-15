@@ -37,8 +37,8 @@ import           Disasm.Core
 import           Disasm.IR
   ( RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
-          rmViews, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
+          rmStackDown, rmViews, rmVirtual )
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -469,6 +469,9 @@ regModel = RegModel
                    ++ [ ("XAR" ++ show n, ["AR" ++ show n]) | n <- [0 .. 7 :: Int] ]
   , rmVirtual    = \r -> r `elem` ["DP", "tc", "sxm", "pm", "rpt"] || take 4 r == "cmp."
   , rmModes      = ["DP", "sxm", "pm"]
+    -- compiled code assumes SPM 0 when it is entered and when a call
+    -- returns; the interrupt handlers set it before they call any
+  , rmModesAtCalls = [("pm", 0)]
   , rmArgRegs    = ["ACC", "AL", "AH", "XAR4", "AR4", "XAR5", "AR5"]
   , rmCallerSave = ["ACC", "AL", "AH", "P", "PL", "PH", "XT", "T", "TL", "DP", "tc", "sxm", "pm", "cmp.w", "cmp.lhs", "cmp.rhs"]
                    ++ concat [["XAR" ++ show n, "AR" ++ show n] | n <- [0, 4, 5, 6, 7 :: Int]]

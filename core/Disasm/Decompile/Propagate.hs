@@ -30,7 +30,7 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Flow (someRegOf)
 import           Disasm.IR
-  ( RegModel(rmModes, rmVirtual)
+  ( RegModel(rmModes, rmModesAtCalls, rmVirtual)
   , callClobbers
   , rmOverlaps
   , rmParts
@@ -38,6 +38,7 @@ import           Disasm.IR
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
+  , Conv(Std)
   , Expr(Const, RegE, SExt, Trunc, ZExt)
   , Reg(Reg, regName, regW)
   , SomeExpr(SomeExpr)
@@ -154,7 +155,8 @@ propagateBlock rm seed0 (Block a ss t) =
             (out0, env1) = keep out env0 (M.filterWithKey survive env0)
             env = withSplits rm env1
             -- flag copies are ordinary variables: they survive the call
-            env' = M.filterWithKey (\k v -> survive k v || (keptFlag rm k && isFlagCopy k v)) env1
+            env' = M.union (case conv of { Std _ -> modesAtCalls rm; _ -> M.empty })
+                           (M.filterWithKey (\k v -> survive k v || (keptFlag rm k && isFlagCopy k v)) env1)
         in (Call (subst env tgt) conv [ Arg r (subst env e) | Arg r e <- args ] res : out0, env')
       -- unknown effects: forget everything but the mode registers (Sem
       -- emits explicit clobbers when an instruction could change those)
@@ -248,11 +250,20 @@ propagateAll rm entry seeds bs = go M.empty bs
 predMap :: [TBlock] -> M.Map Word64 [Word64]
 predMap bs = M.map nub (M.fromListWith (++) [ (s, [bStart b]) | b <- bs, s <- succsOf (bTerm b) ])
 
+-- | The mode registers the calling convention fixes, on entry to a function
+-- and after a call.
+modesAtCalls :: RegModel -> Env
+modesAtCalls rm = M.fromList [ (regName r, Bind r (cnstOf r v)) | (n, v) <- rmModesAtCalls rm, SomeReg r <- [someRegOf rm n] ]
+  where
+    cnstOf :: Reg w -> Integer -> Expr w
+    cnstOf r v = withKnown (regW r) (cnst v)
+
 -- | Global forward dataflow for the mode registers (DP, SXM, ...): the
 -- constant each holds on entry to every block, when all predecessors
--- agree. Unknown predecessors (the function entry) contribute nothing.
+-- agree. The function's entry has what the calling convention promises
+-- ('rmModesAtCalls'), and nothing else.
 modeDataflow :: RegModel -> Word64 -> [TBlock] -> M.Map Word64 Env
-modeDataflow rm entry bs = go (M.singleton entry M.empty) [entry]
+modeDataflow rm entry bs = go (M.singleton entry (modesAtCalls rm)) [entry]
   where
     byAddr = M.fromList [ (bStart b, b) | b <- bs ]
     go ins [] = ins

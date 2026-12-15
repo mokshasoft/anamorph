@@ -129,7 +129,7 @@ validate a listing.
       them); a handful of coprocessor/VFP/DSP/ARMv8-M encodings, all in
       data and UNDEFINED on a Cortex-M3.
 
-      cabal run -v0 anamorph -- disasm Thumb2 <image.bin> --base 0x08005000 --start 0x08005100
+      cabal run -v0 anamorph -- disasm Thumb2 <image.bin> --base 0x08005000 --start <addr>
 
       (The parity check runs both tools at base 0x08000000; text is
       base-independent except branch targets, which shift together.)
@@ -142,8 +142,8 @@ validate a listing.
 share one whole-image analysis, so that is much faster than one per run:
 
 ```sh
-cabal run -v0 anamorph -- decompile C28x   <image.bin> --base 0x3d8000   --func 0x3e0a0e
-cabal run -v0 anamorph -- decompile Thumb2 <image.bin> --base 0x08005000 --func 0x0800695c [--func ...] [--out DIR]
+cabal run -v0 anamorph -- decompile C28x   <image.bin> --base 0x3d8000   --func <addr>
+cabal run -v0 anamorph -- decompile Thumb2 <image.bin> --base 0x08005000 --func <addr> [--func ...] [--out DIR]
 tools/decompile_survey.sh C28x   <image.bin> 0x3d8000   <listing.asm> [outdir]
 tools/decompile_survey.sh Thumb2 <image.bin> 0x08005000 <listing.asm> [outdir]
 ```
@@ -168,7 +168,8 @@ gotos, loops).
   `Semantics` in `isaSem`) and a chip table (`Disasm.ISA.C28x.F2806x`,
   `Disasm.ISA.Thumb2.STM32F1`).
 - `Disasm.Decompile.Program`: whole-image facts. `CFG`: lifting and basic
-  blocks. `Flow`: frame, propagation, liveness, folding. `Structure`:
+  blocks. `Flow`: frame, propagation, liveness, folding. `Storage`: which
+  parts of a register hold values of their own. `Structure`:
   loops/if/switch and sugar. `Disasm.Decompile`: the pipeline and the C
   emitter. None of these know any CPU.
 
@@ -184,12 +185,13 @@ unknown values stay visible, shapes not proven stay `goto`.
      to a fixpoint over the call graph. Stack arguments too: incoming stack
      slots read before being written.
    - *Return values* (caller side): a return register counts when some
-     caller reads it after the call. No direct callers (interrupt
+     caller reads it after the call, in one fixpoint with the parameters.
+     No direct callers (interrupt
      handlers, callbacks) means unknown, and the last write stays visible.
 2. **Lift + CFG** by recursive descent: only code something branches to is
    decoded. A jump to a known function is a tail call. A jump table
    (`tbb`/`tbh`) becomes a switch. Its length comes from the bounds check
-   before it, or else from the guard on every path into it; cases that
+   before it or before a jump to it, or else from the guard on every path into it; cases that
    guard excludes, and blocks nothing reaches, are dropped.
 3. **Frame**: the stack pointer becomes entry-SP + constant at every
    point. Adjustments disappear; a callee-saved register's save on entry
@@ -219,12 +221,17 @@ unknown values stay visible, shapes not proven stay `goto`.
      test);
    - if/else, plus nested ifs folded to `&&`;
    - `switch` with `case`/`break`;
-   - jumps to a shared return become `return`;
+   - jumps to a shared return become `return`; a jump to where control
+     goes anyway (the end of an enclosing if, loop or switch arm) goes
+     away, and so does a branch on a constant;
    - `return f(...)`.
 9. **Emit**:
    - the signature comes from step 1;
    - globals are named (`g_ADDR` in RAM) and peripheral registers get the
      vendor names (`RCC->CR`, `GpioDataRegs.GPBSET`);
+   - a fixed address plus a whole number of elements prints as
+     `arr_ADDR[i]`, and accesses with one stride as `rec_ADDR[i].fN`;
+   - a variable mostly read as signed is declared signed;
    - known compiler idioms print as C: `x - (x/k)*k` as `x % k`, `RPT ||
      SUBCU(L)` as `/` and `%`, shift-and-add as `*`;
    - expressions keep the IR's meaning (every value a 64-bit pattern, see
@@ -260,6 +267,9 @@ unknown values stay visible, shapes not proven stay `goto`.
   substituted (an unrolled CRC once took the decompiler minutes).
 - `register file`: per CPU, the register model only names declared
   registers, and lifters use them at their declared widths.
+- `structured code`: random structured code before and after the goto
+  rewrites. `jump tables`, `signatures`, `propagation`: the bound of a
+  Thumb-2 table, parameters and results, modes a call leaves fixed.
 - `function graphs are closed`: every jump goes to a block of the function,
   for any lifted code (gaps, overlaps, targets that were not lifted).
 - Round trip (`roundtrip/`): 50 C programs x gcc/clang x O0/O1/O2/Os,
