@@ -1,0 +1,300 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | A small, CPU-agnostic intermediate representation that instructions
+-- are lifted into. Shared by every ISA's semantics plugin, by the
+-- (coming) control-flow and structuring passes, and by the C emitter.
+--
+-- Registers are kept as plain names (e.g. "ACC", "DP", "XAR2") so the IR
+-- does not hard-code any one CPU's register file. Memory is an address
+-- expression (in the ISA's address units) plus an access size in bits.
+module Disasm.IR
+  ( Expr(..)
+  , BinOp(..)
+  , UnOp(..)
+  , Stmt(..)
+  , Reads(..)
+  , RegModel(..)
+  , callClobbers
+  , MemSym(..)
+  , simplifyE
+  , sext
+  ) where
+
+import Data.Bits ((.&.), (.|.), xor, shiftL, shiftR)
+import Data.Word (Word64)
+
+data BinOp
+  = Add | Sub | And | Or | Xor | Shl | Shr | Mul
+  | Sar16 | Sar32                     -- arithmetic shift right of a 16/32-bit value
+  | SDiv | UDiv                       -- signed / unsigned division (32-bit)
+  | Sar64 | SDiv64 | SMod64           -- 64-bit signed shift / division / remainder
+  | UMulHi64 | SMulHi64               -- high 64 bits of a 64x64-bit product
+  | UMod | SMod                       -- unsigned / signed (C, truncating) remainder
+  | LAnd | LOr                        -- short-circuit && / || (built by the decompiler)
+  | Eq | Ne                           -- equality
+  | Lt | Gt | Le | Ge                 -- signed comparison
+  | ULt | UGt | ULe | UGe             -- unsigned comparison
+  deriving (Eq, Show)
+
+data UnOp
+  = Neg | Not                         -- arithmetic negate, logical not
+  | Inv                               -- bitwise complement
+  | SExt8                             -- sign-extend the low 8 bits
+  | SExt16                            -- sign-extend the low 16 bits
+  | SExt32                            -- reinterpret as signed 32-bit
+  | SExt64                            -- reinterpret as signed 64-bit
+  | Popcnt                            -- number of set bits (of all 64)
+  | Ctz64 | Clz64                     -- trailing / leading zero bits of the
+                                      -- 64-bit value; 64 for zero
+  deriving (Eq, Show)
+
+data Expr
+  = Const !Integer
+  | RegE  !String                 -- ^ named register value
+  | MemE  !Expr !Int              -- ^ memory load: address expr, size in bits
+  | Bin   !BinOp !Expr !Expr
+  | Un    !UnOp !Expr
+  | Sel   !Expr !Expr !Expr       -- ^ @c ? a : b@ (mode-dependent results, e.g. SXM)
+  | Unk   !String                 -- ^ something not yet modelled (honest hole)
+  deriving (Eq, Show)
+
+data Stmt
+  = Set    !String !Expr          -- ^ register := expr
+  | Store  !Expr !Int !Expr       -- ^ mem[addr]:bits := expr
+  | Ret
+  | Call   !Expr ![String] ![(String, Expr)] ![String]
+                                  -- ^ call target; caller-save regs this call
+                                  --   is known to preserve; args and the
+                                  --   result regs that are used (both filled
+                                  --   in by the decompiler; plugins give [])
+  | Goto   !Word64
+  | IfGoto !Expr !Word64          -- ^ conditional branch
+  | Switch !Expr ![Word64]        -- ^ jump table: index expr, target per index
+  | Intrinsic !String             -- ^ CPU-control op with no data effect (EALLOW, DINT, ...)
+  | Comment !String               -- ^ carry the original asm / a note
+  | Todo   !String !Reads         -- ^ instruction not yet lifted (honest hole),
+                                  --   and what it may read: the passes treat it
+                                  --   as reading exactly that (no default)
+  deriving (Eq, Show)
+
+-- | The registers an unlifted instruction may read. A plugin that knows the
+-- operands says which; 'ReadsAny' is the deliberate "could be anything".
+-- (It may write anything and access memory: the passes assume both.)
+data Reads = ReadsRegs ![String] | ReadsAny
+  deriving (Eq, Show)
+
+-- | What the CPU-agnostic passes need to know about a register file.
+-- Supplied by each ISA's semantics plugin.
+data RegModel = RegModel
+  { rmOverlaps   :: String -> [String]  -- ^ regs sharing any bits with r (incl. r)
+  , rmParts      :: String -> [String]  -- ^ regs wholly overwritten by writing r (incl. r)
+  , rmSplit      :: String -> [String]  -- ^ sub-registers that exactly make up r
+                                        --   (C28x ACC = AL:AH), or [] if none
+  , rmVirtual    :: String -> Bool      -- ^ flag/addressing plumbing, never emitted
+  , rmModes      :: [String]            -- ^ mode regs (page, SXM, ...) whose constant
+                                        --   values are carried across blocks
+  , rmArgRegs    :: [String]            -- ^ argument registers, in display order
+  , rmCallerSave :: [String]            -- ^ regs a call may clobber
+  , rmRetRegs    :: [String]            -- ^ possible return-value regs, in order
+  , rmArgsPositional :: Bool            -- ^ args fill rmArgRegs in order (AAPCS),
+                                        --   so using arg k implies args 0..k-1
+  , rmRegBits    :: String -> Int       -- ^ width of a register, for C types
+  , rmSP         :: Maybe String        -- ^ stack pointer, for the frame pass
+  , rmStackDown  :: Bool                -- ^ stack grows to lower addresses
+  , rmLinkReg    :: Maybe String        -- ^ return-address reg saved by prologues
+  , rmIO         :: String -> Bool      -- ^ writing this register is an observable
+                                        --   effect (interrupt masks): never dead
+  , rmCodePtr    :: Integer -> Maybe Word64
+                                        -- ^ a constant that is a code pointer, as the
+                                        --   entry it points to (Thumb: odd address)
+  , rmCallPush   :: Integer             -- ^ units a call instruction itself pushes
+                                        --   (return address on the stack)
+  , rmMemSym     :: Integer -> Int -> Maybe MemSym
+                                        -- ^ name for an access to a fixed address
+                                        --   of the given size in bits
+  , rmPtrSym     :: Integer -> Maybe String
+  , rmAddrBits   :: Int                 -- ^ width of a data address (bits that
+                                        --   matter in an address expression)
+  , rmClobbersOf :: Expr -> Maybe [String]
+                                        -- ^ the registers a call to this target
+                                        --   may change, when known (a lifted
+                                        --   function's summary); Nothing: all of
+                                        --   rmCallerSave
+                                        -- ^ name for a constant used as a pointer
+                                        --   (peripheral base, RAM variable)
+  }
+
+-- | What a fixed address is, for the emitter.
+data MemSym
+  = MemIO String       -- ^ device register: volatile, printed by name
+  | MemVar String      -- ^ ordinary global variable (RAM/ROM): plain name
+  deriving (Eq, Show)
+
+-- | Fold constant sub-expressions (enough for DP/address resolution).
+simplifyE :: Expr -> Expr
+simplifyE (Bin op a b) =
+  case (op, zero (simplifyE a), zero (simplifyE b)) of
+    --   (SDiv is 32-bit: the identity holds modulo 2^32, so only under a 32-bit mask)
+    (And, Bin Sub x (Bin Mul (Const k) (Bin SDiv x' (Const k'))), Const 0xFFFFFFFF) | x == x', k == k' -> Bin And (Bin SMod x (Const k)) (Const 0xFFFFFFFF)
+    (And, Bin Sub x (Bin Mul (Bin SDiv x' (Const k')) (Const k)), Const 0xFFFFFFFF) | x == x', k == k' -> Bin And (Bin SMod x (Const k)) (Const 0xFFFFFFFF)
+    (And, Bin Sub x (Bin Shl (Bin Sar32 (Bin Add x' (Bin Shr x'' (Const 31))) (Const 1)) (Const 1)), Const 0xFFFFFFFF)
+      | x == x', x == x'', bitsOf x <= 32 -> Bin And (Bin SMod x (Const 2)) (Const 0xFFFFFFFF)
+    (Add, Const x, Const y) -> Const (x + y)
+    (Sub, Const x, Const y) -> Const (x - y)
+    (And, Const x, Const y) -> Const (x .&. y)
+    (Or,  Const x, Const y) -> Const (x .|. y)
+    (Xor, Const x, Const y) -> Const (x `xor` y)
+    (Shl, Const x, Const y) | y >= 0, y < 64 -> Const (x `shiftL` fromInteger y)
+    (Shr, Const x, Const y) | y >= 0, y < 64 -> Const (w64 x `shiftR` fromInteger y)
+    (Mul, Const x, Const y) -> Const (x * y)
+    (Sar16, Const x, Const y) | y >= 0, y < 64 -> Const (sext 16 x `shiftR` fromInteger y)
+    (Sar32, Const x, Const y) | y >= 0, y < 64 -> Const (sext 32 x `shiftR` fromInteger y)
+    (Sar64, Const x, Const y) | y >= 0, y < 64 -> Const (sext 64 x `shiftR` fromInteger y)
+    (And, Bin And x (Const p), Const q) -> simplifyE (Bin And x (Const (p .&. q)))
+    -- a load, or a value already masked, needs no wider mask
+    (And, MemE a n, Const q) | q + 1 >= 2 ^ n, isMask q -> MemE a n
+    (And, x@(Bin And _ (Const p)), Const q) | p .&. q == p -> x
+    (And, x@(Bin Shr (MemE _ n) (Const k)), Const q) | k >= 0, q + 1 >= 2 ^ max 0 (toInteger n - k), isMask q -> x
+    (And, x@(Bin Eq _ _), Const q) | q > 0, odd q -> x
+    (And, x@(Bin Ne _ _), Const q) | q > 0, odd q -> x
+    -- pure expressions: x == x
+    (Eq, x, y) | x == y, stable x -> Const 1
+    (Ne, x, y) | x == y, stable x -> Const 0
+    -- (64-bit division of sign-extended 32-bit values is NOT the 32-bit one:
+    -- INT32_MIN / -1 is defined in 64 bits and undefined in 32.)
+    (Add, Bin Add x (Const p), Const q) -> simplifyE (Bin Add x (Const (p + q)))
+    (Add, Bin Sub x (Const p), Const q) -> simplifyE (Bin Add x (Const (q - p)))
+    (Sub, Bin Add x (Const p), Const q) -> simplifyE (Bin Add x (Const (p - q)))
+    (Sub, Bin Sub x (Const p), Const q) -> simplifyE (Bin Sub x (Const (p + q)))
+    (UDiv, Const x, Const y) | w64 y > 0 -> Const (w64 x `div` w64 y)
+    (UMod, Const x, Const y) | w64 y > 0 -> Const (w64 x `mod` w64 y)
+    -- compiler idioms, exact identities:
+    --   x - (x / k) * k  ==  x % k        (signed and unsigned division)
+    (Sub, x, Bin Mul (Const k) (Bin UDiv x' (Const k'))) | x == x', k == k' -> Bin UMod x (Const k)
+    --   x - (((x + (x >>> 31)) >> 1) << 1)  ==  x % 2   (signed, 32-bit)
+
+    --   shift-and-add multiplication
+    (Add, x, Bin Shl x' (Const k)) | x == x', k > 0, k < 16 -> simplifyE (Bin Mul x (Const (2 ^ k + 1)))
+    (Sub, Bin Shl x (Const k), x') | x == x', k > 0, k < 16 -> simplifyE (Bin Mul x (Const (2 ^ k - 1)))
+    (Shl, Bin Mul x (Const c), Const k) | k >= 0, k < 16 -> Bin Mul x (Const (c * 2 ^ k))
+    (Mul, Bin Mul x (Const c), Const k) -> Bin Mul x (Const (c * k))
+    (Mul, Const k, Bin Mul x (Const c)) -> Bin Mul x (Const (c * k))
+    -- && and || yield 0 or 1, so an operand that survives becomes a truth value
+    (LAnd, Const 0, _) -> Const 0
+    (LAnd, Const _, b') -> truth b'
+    (LOr,  Const 0, b') -> truth b'
+    (LOr,  Const _, _) -> Const 1
+    (LAnd, a', Const k) | k /= 0 -> truth a'
+    -- x < y || x == y  is  x <= y   (and the strict forms)
+    (LOr,  Bin ULt x y, Bin Eq x' y') | x == x', y == y' -> Bin ULe x y
+    (LAnd, Bin UGe x y, Bin Ne x' y') | x == x', y == y' -> Bin UGt x y
+    (Sub, x, y) | x == y, stable x -> Const 0
+    (LOr,  a', Const 0) -> truth a'
+    (Eq,  Const x, Const y) -> Const (if w64 x == w64 y then 1 else 0)
+    (Ne,  Const x, Const y) -> Const (if w64 x /= w64 y then 1 else 0)
+    (Add, a', Const y) | y < 0 -> Bin Sub a' (Const (negate y))
+    (Sub, a', Const y) | y < 0 -> Bin Add a' (Const (negate y))
+    (o, a', Const 0) | o `elem` [Add, Sub, Or, Xor, Shl, Shr] -> a'
+    (Sar16, a', Const 0) -> simplifyE (Un SExt16 a')   -- shifting by 0 still sign-extends
+    (Sar32, a', Const 0) -> simplifyE (Un SExt32 a')
+    (Sar64, a', Const 0) -> a'
+    (o, Const 0, b') | o `elem` [Add, Or, Xor] -> b'
+    (_,   a',      b')      -> Bin op a' b'
+simplifyE (Un op a) =
+  case (op, zero (simplifyE a)) of
+    (Neg, Const x)    -> Const (negate x)
+    -- logical not of a relation is the opposite relation (exact: both are 0/1)
+    (Not, Const x)    -> Const (if x == 0 then 1 else 0)
+    (Not, Bin o x y) | Just o' <- lookup o opposite -> Bin o' x y
+    (Not, Bin LAnd x y) | rel x, rel y -> simplifyE (Bin LOr (Un Not x) (Un Not y))
+    (Not, Bin LOr x y)  | rel x, rel y -> simplifyE (Bin LAnd (Un Not x) (Un Not y))
+    (Not, Un Not x) | rel x -> x
+    (SExt8,  Const x) -> Const (sext 8 x)
+    (SExt16, Const x) -> Const (sext 16 x)
+    (SExt32, Const x) -> Const (sext 32 x)
+    (SExt64, Const x) -> Const (sext 64 x)
+    -- edx:eax built by cdq from eax is eax sign-extended
+    (SExt64, Bin Or (Bin Shl (Bin And (Bin Sar32 x (Const 31)) (Const 0xFFFFFFFF)) (Const 32)) (Bin And x' (Const 0xFFFFFFFF)))
+      | x == x' -> Un SExt32 x
+    (SExt64, Bin Or (Bin Shl (Bin Sar32 x (Const 31)) (Const 32)) (Bin And x' (Const 0xFFFFFFFF)))
+      | x == x' -> Un SExt32 x
+    (SExt32, Bin And x (Const 0xFFFFFFFF)) -> simplifyE (Un SExt32 x)
+    (SExt32, Un SExt16 x) -> Un SExt16 x       -- already a sign-extended narrower value
+    (SExt32, Un SExt8 x)  -> Un SExt8 x
+    (SExt16, Un SExt8 x)  -> Un SExt8 x
+    (SExt16, Bin And x (Const 0xFFFF)) -> simplifyE (Un SExt16 x)   -- only the low bits matter
+    (SExt8,  Bin And x (Const k)) | k == 0xFF || k == 0xFFFF -> simplifyE (Un SExt8 x)
+    (_,   a')         -> Un op a'
+simplifyE (Sel c a b) =
+  case (zero (simplifyE c), simplifyE a, simplifyE b) of
+    (Const 0, _, b') -> b'
+    (Const _, a', _) -> a'
+    (Bin Eq (Const x) (Const y), a', b') -> if w64 x == w64 y then a' else b'
+    (c', a', b') | a' == b'  -> a'
+                 | otherwise -> Sel c' a' b'
+simplifyE (MemE a n) = MemE (simplifyE a) n
+simplifyE e = e
+
+-- | Evaluates to the same value every time: no memory read, nothing unknown.
+stable :: Expr -> Bool
+stable e = case e of
+  Const _   -> True
+  RegE _    -> True
+  Bin _ a b -> stable a && stable b
+  Un _ a    -> stable a
+  Sel c a b -> stable c && stable a && stable b
+  _         -> False
+
+-- | An upper bound on the width of e's value: it is below 2^(bitsOf e).
+bitsOf :: Expr -> Int
+bitsOf e = case e of
+  Const k | k >= 0, k < 2 ^ (64 :: Int) -> length (takeWhile (> 0) (iterate (`div` 2) k))
+  MemE _ n          -> n
+  Bin And a b       -> min (bitsOf a) (bitsOf b)
+  Bin Or a b        -> max (bitsOf a) (bitsOf b)
+  Bin Xor a b       -> max (bitsOf a) (bitsOf b)
+  Bin Shr a (Const k) | k >= 0 -> max 0 (bitsOf a - fromInteger (min 64 k))
+  Bin UDiv a _      -> bitsOf a
+  Bin UMod a b      -> min (bitsOf a) (bitsOf b)
+  _ | rel e         -> 1
+  _                 -> 64
+
+-- | e as a truth value (0 or 1).
+truth :: Expr -> Expr
+truth e | rel e     = e
+        | otherwise = Bin Ne e (Const 0)
+
+-- | A relation (value 0 or 1).
+rel :: Expr -> Bool
+rel e = case e of
+  Bin o _ _ -> o `elem` [Eq, Ne, Lt, Gt, Le, Ge, ULt, UGt, ULe, UGe, LAnd, LOr]
+  Un Not _  -> True
+  Const k   -> k == 0 || k == 1
+  _         -> False
+
+opposite :: [(BinOp, BinOp)]
+opposite = [ (Eq, Ne), (Ne, Eq), (Lt, Ge), (Ge, Lt), (Gt, Le), (Le, Gt)
+           , (ULt, UGe), (UGe, ULt), (UGt, ULe), (ULe, UGt) ]
+
+-- | 2^n - 1 for some n.
+isMask :: Integer -> Bool
+isMask q = q > 0 && (q .&. (q + 1)) == 0
+
+-- | A constant that is 0 modulo 2^64 written as 0, so the rules that test
+-- for zero see it.
+zero :: Expr -> Expr
+zero (Const k) | w64 k == 0 = Const 0
+zero e = e
+
+-- | A constant as the 64-bit pattern it stands for.
+w64 :: Integer -> Integer
+w64 x = x `mod` (2 ^ (64 :: Int))
+
+-- | Interpret the low n bits of x as a signed n-bit value.
+sext :: Int -> Integer -> Integer
+sext n x = let m = 2 ^ n; v = x `mod` m in if v >= m `div` 2 then v - m else v
+
+-- | The registers a call (with the usual convention) may change: the
+-- callee's summary when known, otherwise every caller-save register.
+callClobbers :: RegModel -> Expr -> [String]
+callClobbers rm t = maybe (rmCallerSave rm) id (rmClobbersOf rm t)

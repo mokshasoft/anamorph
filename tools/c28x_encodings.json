@@ -1,0 +1,3103 @@
+[
+ {
+  "syntax": "ABORTI",
+  "mnemonic": "ABORTI",
+  "words": [
+   "0000000000000001"
+  ]
+ },
+ {
+  "syntax": "ABS ACC",
+  "mnemonic": "ABS",
+  "words": [
+   "1111111101010110"
+  ]
+ },
+ {
+  "syntax": "ABSTC ACC",
+  "mnemonic": "ABSTC",
+  "words": [
+   "0101011001011111"
+  ]
+ },
+ {
+  "syntax": "ADD ACC,#16bit<<#0..15",
+  "mnemonic": "ADD",
+  "words": [
+   "111111110001SHFT",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ADD ACC,loc16 <<T",
+  "mnemonic": "ADD",
+  "words": [
+   "0101011000100011",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADD AX, loc16",
+  "mnemonic": "ADD",
+  "words": [
+   "1001010ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADD loc16, AX",
+  "mnemonic": "ADD",
+  "words": [
+   "0111001ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADD loc16,#16bitSigned",
+  "mnemonic": "ADD",
+  "words": [
+   "00001000LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ADDB ACC,#8bit",
+  "mnemonic": "ADDB",
+  "words": [
+   "00001001CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ADDB AX, #8bitSigned",
+  "mnemonic": "ADDB",
+  "words": [
+   "1001110ACCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ADDB SP, #7bit",
+  "mnemonic": "ADDB",
+  "words": [
+   "111111100CCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ADDB XARn, #7bit",
+  "mnemonic": "ADDB",
+  "words": [
+   "11011nnn0CCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ADDCL ACC,loc32",
+  "mnemonic": "ADDCL",
+  "words": [
+   "0101011001000000",
+   "xxxxxxxxLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADDCU ACC,loc16",
+  "mnemonic": "ADDCU",
+  "words": [
+   "00001100LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADDL ACC,loc32",
+  "mnemonic": "ADDL",
+  "words": [
+   "00000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADDL ACC,P << PM",
+  "mnemonic": "ADDL",
+  "words": [
+   "0001000010101100"
+  ]
+ },
+ {
+  "syntax": "ADDL loc32,ACC",
+  "mnemonic": "ADDL",
+  "words": [
+   "0101011000000001",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADDU ACC,loc16",
+  "mnemonic": "ADDU",
+  "words": [
+   "00001101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADDUL P,loc32",
+  "mnemonic": "ADDUL",
+  "words": [
+   "0101011001010111",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADDUL ACC, loc32",
+  "mnemonic": "ADDUL",
+  "words": [
+   "0101011001010011",
+   "xxxxxxxxLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADRK #8bit",
+  "mnemonic": "ADRK",
+  "words": [
+   "11111100IIIIIIII"
+  ]
+ },
+ {
+  "syntax": "AND ACC, loc16",
+  "mnemonic": "AND",
+  "words": [
+   "10001001LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "AND AX, loc16, #16bit",
+  "mnemonic": "AND",
+  "words": [
+   "1100110ALLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "AND IER,#16bit",
+  "mnemonic": "AND",
+  "words": [
+   "0111011000100110",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "AND IFR,#16bit",
+  "mnemonic": "AND",
+  "words": [
+   "0111011000101111",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "AND loc16, AX",
+  "mnemonic": "AND",
+  "words": [
+   "1100000ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "AND AX, loc16",
+  "mnemonic": "AND",
+  "words": [
+   "1100111ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "AND loc16,#16bitSigned",
+  "mnemonic": "AND",
+  "words": [
+   "00011000LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ANDB AX, #8bit",
+  "mnemonic": "ANDB",
+  "words": [
+   "1001000ACCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "ASP",
+  "mnemonic": "ASP",
+  "words": [
+   "0111011000011011"
+  ]
+ },
+ {
+  "syntax": "ASR AX,#1...16",
+  "mnemonic": "ASR",
+  "words": [
+   "11111111101ASHFT"
+  ]
+ },
+ {
+  "syntax": "ASR AX,T",
+  "mnemonic": "ASR",
+  "words": [
+   "111111110110010A"
+  ]
+ },
+ {
+  "syntax": "ASR64 ACC:P,#1..16",
+  "mnemonic": "ASR64",
+  "words": [
+   "010101101000SHFT"
+  ]
+ },
+ {
+  "syntax": "ASR64 ACC:P,T",
+  "mnemonic": "ASR64",
+  "words": [
+   "0101011000101100"
+  ]
+ },
+ {
+  "syntax": "ASRL ACC,T",
+  "mnemonic": "ASRL",
+  "words": [
+   "0101011000010000"
+  ]
+ },
+ {
+  "syntax": "B 16bitOffset,COND",
+  "mnemonic": "B",
+  "words": [
+   "111111111110COND",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "BANZ 16bitOffset,ARn\u2212 \u2212",
+  "mnemonic": "BANZ",
+  "words": [
+   "0000000000001nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "BF 16bitOffset,COND",
+  "mnemonic": "BF",
+  "words": [
+   "010101101100COND",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "C27MAP",
+  "mnemonic": "C27MAP",
+  "words": [
+   "0101011000111111"
+  ]
+ },
+ {
+  "syntax": "C27OBJ",
+  "mnemonic": "C27OBJ",
+  "words": [
+   "0101011000110110"
+  ]
+ },
+ {
+  "syntax": "C28ADDR",
+  "mnemonic": "C28ADDR",
+  "words": [
+   "0101011000010110"
+  ]
+ },
+ {
+  "syntax": "C28MAP",
+  "mnemonic": "C28MAP",
+  "words": [
+   "0101011000011010"
+  ]
+ },
+ {
+  "syntax": "C28OBJ",
+  "mnemonic": "C28OBJ",
+  "words": [
+   "0101011000011111"
+  ]
+ },
+ {
+  "syntax": "CLRC AMODE",
+  "mnemonic": "CLRC",
+  "words": [
+   "0101011000010110"
+  ]
+ },
+ {
+  "syntax": "CLRC M0M1MAP",
+  "mnemonic": "CLRC",
+  "words": [
+   "0101011000111111"
+  ]
+ },
+ {
+  "syntax": "CLRC Objmode",
+  "mnemonic": "CLRC",
+  "words": [
+   "0101011000110110"
+  ]
+ },
+ {
+  "syntax": "CLRC OVC",
+  "mnemonic": "CLRC",
+  "words": [
+   "0101011001011100"
+  ]
+ },
+ {
+  "syntax": "CLRC XF",
+  "mnemonic": "CLRC",
+  "words": [
+   "0101011000011011"
+  ]
+ },
+ {
+  "syntax": "CMP AX, loc16",
+  "mnemonic": "CMP",
+  "words": [
+   "0101010ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "CMP loc16,#16bitSigned",
+  "mnemonic": "CMP",
+  "words": [
+   "00011011LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "CMP64 ACC:P",
+  "mnemonic": "CMP64",
+  "words": [
+   "0101011001011110"
+  ]
+ },
+ {
+  "syntax": "CMPB AX, #8bit",
+  "mnemonic": "CMPB",
+  "words": [
+   "0101001ACCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "CMPL ACC,loc32",
+  "mnemonic": "CMPL",
+  "words": [
+   "00001111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "CMPL ACC,P << PM",
+  "mnemonic": "CMPL",
+  "words": [
+   "1111111101011001"
+  ]
+ },
+ {
+  "syntax": "CSB ACC",
+  "mnemonic": "CSB",
+  "words": [
+   "0101011000110101"
+  ]
+ },
+ {
+  "syntax": "DEC loc16",
+  "mnemonic": "DEC",
+  "words": [
+   "00001011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "DINT",
+  "mnemonic": "DINT",
+  "words": [
+   "0011101100010000"
+  ]
+ },
+ {
+  "syntax": "DMOV loc16",
+  "mnemonic": "DMOV",
+  "words": [
+   "10100101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "EALLOW",
+  "mnemonic": "EALLOW",
+  "words": [
+   "0111011000100010"
+  ]
+ },
+ {
+  "syntax": "EDIS",
+  "mnemonic": "EDIS",
+  "words": [
+   "0111011000011010"
+  ]
+ },
+ {
+  "syntax": "EINT",
+  "mnemonic": "EINT",
+  "words": [
+   "0010100100010000"
+  ]
+ },
+ {
+  "syntax": "ESTOP0",
+  "mnemonic": "ESTOP0",
+  "words": [
+   "0111011000100101"
+  ]
+ },
+ {
+  "syntax": "ESTOP1",
+  "mnemonic": "ESTOP1",
+  "words": [
+   "0111011000100100"
+  ]
+ },
+ {
+  "syntax": "FFC XAR7,22bit",
+  "mnemonic": "FFC",
+  "words": [
+   "0000000011CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "FLIP AX",
+  "mnemonic": "FLIP",
+  "words": [
+   "010101100111000A"
+  ]
+ },
+ {
+  "syntax": "IACK #16bit",
+  "mnemonic": "IACK",
+  "words": [
+   "0111011000111111",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "IDLE",
+  "mnemonic": "IDLE",
+  "words": [
+   "0111011000100001"
+  ]
+ },
+ {
+  "syntax": "IMPYAL P,XT,loc32",
+  "mnemonic": "IMPYAL",
+  "words": [
+   "0101011001001100",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IMPYL ACC,XT,loc32",
+  "mnemonic": "IMPYL",
+  "words": [
+   "0101011001000100",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IMPYL P,XT,loc32",
+  "mnemonic": "IMPYL",
+  "words": [
+   "0101011000000101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IMPYSL P,XT,loc32",
+  "mnemonic": "IMPYSL",
+  "words": [
+   "0101011001000011",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IMPYXUL P,XT,loc32",
+  "mnemonic": "IMPYXUL",
+  "words": [
+   "0101011001100101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IN loc16,*(PA)",
+  "mnemonic": "IN",
+  "words": [
+   "10110100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "INC loc16",
+  "mnemonic": "INC",
+  "words": [
+   "00001010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IRET",
+  "mnemonic": "IRET",
+  "words": [
+   "0111011000000010"
+  ]
+ },
+ {
+  "syntax": "LB *XAR7",
+  "mnemonic": "LB",
+  "words": [
+   "0111011000100000"
+  ]
+ },
+ {
+  "syntax": "LB 22bit",
+  "mnemonic": "LB",
+  "words": [
+   "0000000001CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "LC *XAR7",
+  "mnemonic": "LC",
+  "words": [
+   "0111011000000100"
+  ]
+ },
+ {
+  "syntax": "LC 22bit",
+  "mnemonic": "LC",
+  "words": [
+   "0000000010CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "LCR #22bit",
+  "mnemonic": "LCR",
+  "words": [
+   "0111011001CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "LCR *XARn",
+  "mnemonic": "LCR",
+  "words": [
+   "0011111001100RRR"
+  ]
+ },
+ {
+  "syntax": "LOOPNZ loc16,#16bit",
+  "mnemonic": "LOOPNZ",
+  "words": [
+   "00101110LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "LOOPZ loc16,#16bit",
+  "mnemonic": "LOOPZ",
+  "words": [
+   "00101100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "LPADDR",
+  "mnemonic": "LPADDR",
+  "words": [
+   "0101011000011110"
+  ]
+ },
+ {
+  "syntax": "LRET",
+  "mnemonic": "LRET",
+  "words": [
+   "0111011000010100"
+  ]
+ },
+ {
+  "syntax": "LRETE",
+  "mnemonic": "LRETE",
+  "words": [
+   "0111011000010000"
+  ]
+ },
+ {
+  "syntax": "LRETR",
+  "mnemonic": "LRETR",
+  "words": [
+   "0000000000000110"
+  ]
+ },
+ {
+  "syntax": "LSL ACC,#1..16",
+  "mnemonic": "LSL",
+  "words": [
+   "111111110011SHFT"
+  ]
+ },
+ {
+  "syntax": "LSL ACC,T",
+  "mnemonic": "LSL",
+  "words": [
+   "1111111101010000"
+  ]
+ },
+ {
+  "syntax": "LSL AX,#1...16",
+  "mnemonic": "LSL",
+  "words": [
+   "11111111100ASHFT"
+  ]
+ },
+ {
+  "syntax": "LSL AX,T",
+  "mnemonic": "LSL",
+  "words": [
+   "111111110110011A"
+  ]
+ },
+ {
+  "syntax": "LSL64 ACC:P,#1..16",
+  "mnemonic": "LSL64",
+  "words": [
+   "010101101010SHFT"
+  ]
+ },
+ {
+  "syntax": "LSL64 ACC:P,T",
+  "mnemonic": "LSL64",
+  "words": [
+   "0101011001010010"
+  ]
+ },
+ {
+  "syntax": "LSLL ACC,T",
+  "mnemonic": "LSLL",
+  "words": [
+   "0101011000111011"
+  ]
+ },
+ {
+  "syntax": "LSR AX,#1...16",
+  "mnemonic": "LSR",
+  "words": [
+   "11111111110ASHFT"
+  ]
+ },
+ {
+  "syntax": "LSR AX,T",
+  "mnemonic": "LSR",
+  "words": [
+   "111111110110001A"
+  ]
+ },
+ {
+  "syntax": "LSR64 ACC:P,#1..16",
+  "mnemonic": "LSR64",
+  "words": [
+   "010101101001SHFT"
+  ]
+ },
+ {
+  "syntax": "LSR64 ACC:P,T",
+  "mnemonic": "LSR64",
+  "words": [
+   "0101011001011011"
+  ]
+ },
+ {
+  "syntax": "LSRL ACC,T",
+  "mnemonic": "LSRL",
+  "words": [
+   "0101011000100010"
+  ]
+ },
+ {
+  "syntax": "MAC P,loc16,0:pma",
+  "mnemonic": "MAC",
+  "words": [
+   "00010100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MAXCUL P,loc32",
+  "mnemonic": "MAXCUL",
+  "words": [
+   "0101011001010001",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MAXL ACC,loc32",
+  "mnemonic": "MAXL",
+  "words": [
+   "0101011001100001",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MIN AX, loc16",
+  "mnemonic": "MIN",
+  "words": [
+   "010101100111010A",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MINCUL P,loc32",
+  "mnemonic": "MINCUL",
+  "words": [
+   "0101011001011001",
+   "xxxxxxxxLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MINL ACC,loc32",
+  "mnemonic": "MINL",
+  "words": [
+   "0101011001010000",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV *(0:16bit), loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "11110100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOV ACC,#16bit<<#0..15",
+  "mnemonic": "MOV",
+  "words": [
+   "111111110010SHFT",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOV ACC,loc16<<T",
+  "mnemonic": "MOV",
+  "words": [
+   "0101011000000110",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV AX, loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "1001001ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV DP, #10bit",
+  "mnemonic": "MOV",
+  "words": [
+   "111110CCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOV IER,loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "00100011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, #16bit",
+  "mnemonic": "MOV",
+  "words": [
+   "00101000LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, *(0:16bit)",
+  "mnemonic": "MOV",
+  "words": [
+   "11110101LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, #0",
+  "mnemonic": "MOV",
+  "words": [
+   "00101011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, ARn",
+  "mnemonic": "MOV",
+  "words": [
+   "01111nnnLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, AX",
+  "mnemonic": "MOV",
+  "words": [
+   "1001011ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, AX, COND",
+  "mnemonic": "MOV",
+  "words": [
+   "010101100010101A",
+   "0000CONDLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16,IER",
+  "mnemonic": "MOV",
+  "words": [
+   "00100000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16,OVC",
+  "mnemonic": "MOV",
+  "words": [
+   "0101011000101001",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16,P",
+  "mnemonic": "MOV",
+  "words": [
+   "00111111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, T",
+  "mnemonic": "MOV",
+  "words": [
+   "00100001LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV OVC, loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "0101011000000010",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV PH, loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "00101111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV PL, loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "00100111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV PM, AX",
+  "mnemonic": "MOV",
+  "words": [
+   "010101100011100A"
+  ]
+ },
+ {
+  "syntax": "MOV T, loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "00101101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV TL, #0",
+  "mnemonic": "MOV",
+  "words": [
+   "0101011001010110"
+  ]
+ },
+ {
+  "syntax": "MOV XARn, PC",
+  "mnemonic": "MOV",
+  "words": [
+   "0011111001011nnn"
+  ]
+ },
+ {
+  "syntax": "MOVA T,loc16",
+  "mnemonic": "MOVA",
+  "words": [
+   "00010000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVAD T, loc16",
+  "mnemonic": "MOVAD",
+  "words": [
+   "10100111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVB ACC,#8bit",
+  "mnemonic": "MOVB",
+  "words": [
+   "00000010CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVB AX, #8bit",
+  "mnemonic": "MOVB",
+  "words": [
+   "1001101ACCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVB AX.LSB, loc16",
+  "mnemonic": "MOVB",
+  "words": [
+   "1100011ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVB AX.MSB, loc16",
+  "mnemonic": "MOVB",
+  "words": [
+   "0011100ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVB loc16,#8bit,COND",
+  "mnemonic": "MOVB",
+  "words": [
+   "010101101011COND",
+   "CCCCCCCCLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVB loc16, AX.LSB",
+  "mnemonic": "MOVB",
+  "words": [
+   "0011110ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVB loc16, AX.MSB",
+  "mnemonic": "MOVB",
+  "words": [
+   "1100100ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVDL XT,loc32",
+  "mnemonic": "MOVDL",
+  "words": [
+   "10100110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVH loc16, P",
+  "mnemonic": "MOVH",
+  "words": [
+   "01010111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL ACC,loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "00000110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL ACC,P << PM",
+  "mnemonic": "MOVL",
+  "words": [
+   "0001011010101100"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, ACC",
+  "mnemonic": "MOVL",
+  "words": [
+   "00011110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32,ACC,COND",
+  "mnemonic": "MOVL",
+  "words": [
+   "0101011001001000",
+   "0000CONDLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32,P",
+  "mnemonic": "MOVL",
+  "words": [
+   "10101001LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32,XT",
+  "mnemonic": "MOVL",
+  "words": [
+   "10101011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL P,ACC",
+  "mnemonic": "MOVL",
+  "words": [
+   "1111111101011010"
+  ]
+ },
+ {
+  "syntax": "MOVL P,loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10100011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XT,loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVP T,loc16",
+  "mnemonic": "MOVP",
+  "words": [
+   "00010110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVS T,loc16",
+  "mnemonic": "MOVS",
+  "words": [
+   "00010001LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVU ACC,loc16",
+  "mnemonic": "MOVU",
+  "words": [
+   "00001110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVU loc16,OVC",
+  "mnemonic": "MOVU",
+  "words": [
+   "0101011000101000",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVU OVC,loc16",
+  "mnemonic": "MOVU",
+  "words": [
+   "0101011001100010",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVW DP, #16bit",
+  "mnemonic": "MOVW",
+  "words": [
+   "0111011000011111",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVX TL,loc16",
+  "mnemonic": "MOVX",
+  "words": [
+   "0101011000100001",
+   "xxxxxxxxLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVZ DP, #10bit",
+  "mnemonic": "MOVZ",
+  "words": [
+   "101110CCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MPY ACC,loc16, #16bit",
+  "mnemonic": "MPY",
+  "words": [
+   "00110100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MPY ACC, T, loc16",
+  "mnemonic": "MPY",
+  "words": [
+   "00010010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPY P,loc16,#16bit",
+  "mnemonic": "MPY",
+  "words": [
+   "10001100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MPY P,T,loc16",
+  "mnemonic": "MPY",
+  "words": [
+   "00110011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPYA P,loc16,#16bit",
+  "mnemonic": "MPYA",
+  "words": [
+   "00010101LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MPYA P,T,loc16",
+  "mnemonic": "MPYA",
+  "words": [
+   "00010111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPYB ACC,T,#8bit",
+  "mnemonic": "MPYB",
+  "words": [
+   "00110101CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MPYB P,T,#8bit",
+  "mnemonic": "MPYB",
+  "words": [
+   "00110001CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MPYS P,T,loc16",
+  "mnemonic": "MPYS",
+  "words": [
+   "00010011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPYU P,T,loc16",
+  "mnemonic": "MPYU",
+  "words": [
+   "00110111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPYU ACC,T,loc16",
+  "mnemonic": "MPYU",
+  "words": [
+   "00110110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPYXU ACC, T, loc16",
+  "mnemonic": "MPYXU",
+  "words": [
+   "00110000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPYXU P,T,loc16",
+  "mnemonic": "MPYXU",
+  "words": [
+   "00110010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "NASP",
+  "mnemonic": "NASP",
+  "words": [
+   "0111011000010111"
+  ]
+ },
+ {
+  "syntax": "NEG ACC",
+  "mnemonic": "NEG",
+  "words": [
+   "1111111101010100"
+  ]
+ },
+ {
+  "syntax": "NEG AX",
+  "mnemonic": "NEG",
+  "words": [
+   "111111110101110A"
+  ]
+ },
+ {
+  "syntax": "NEG64 ACC:P",
+  "mnemonic": "NEG64",
+  "words": [
+   "0101011001011000"
+  ]
+ },
+ {
+  "syntax": "NEGTC ACC",
+  "mnemonic": "NEGTC",
+  "words": [
+   "0101011000110010"
+  ]
+ },
+ {
+  "syntax": "NOP {*ind}{ARPn}",
+  "mnemonic": "NOP",
+  "words": [
+   "01110111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "NOT ACC",
+  "mnemonic": "NOT",
+  "words": [
+   "1111111101010101"
+  ]
+ },
+ {
+  "syntax": "NOT AX",
+  "mnemonic": "NOT",
+  "words": [
+   "111111110101111A"
+  ]
+ },
+ {
+  "syntax": "OR ACC, loc16",
+  "mnemonic": "OR",
+  "words": [
+   "10101111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "OR AX, loc16",
+  "mnemonic": "OR",
+  "words": [
+   "1100101ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "OR IER,#16bit",
+  "mnemonic": "OR",
+  "words": [
+   "0111011000100011",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "OR IFR,#16bit",
+  "mnemonic": "OR",
+  "words": [
+   "0111011000100111",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "OR loc16,#16bit",
+  "mnemonic": "OR",
+  "words": [
+   "00011010LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "OR loc16, AX",
+  "mnemonic": "OR",
+  "words": [
+   "1001100ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ORB AX,#8bit",
+  "mnemonic": "ORB",
+  "words": [
+   "0101000ACCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "OUT *(PA),loc16",
+  "mnemonic": "OUT",
+  "words": [
+   "10111100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "POP ACC",
+  "mnemonic": "POP",
+  "words": [
+   "0000011010111110"
+  ]
+ },
+ {
+  "syntax": "POP AR1H:AR0H",
+  "mnemonic": "POP",
+  "words": [
+   "0000000000000011"
+  ]
+ },
+ {
+  "syntax": "POP DBGIER",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000010010"
+  ]
+ },
+ {
+  "syntax": "POP DP",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000000011"
+  ]
+ },
+ {
+  "syntax": "POP DP:ST1",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000000001"
+  ]
+ },
+ {
+  "syntax": "POP IFR",
+  "mnemonic": "POP",
+  "words": [
+   "0000000000000010"
+  ]
+ },
+ {
+  "syntax": "POP loc16",
+  "mnemonic": "POP",
+  "words": [
+   "00101010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "POP P",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000010001"
+  ]
+ },
+ {
+  "syntax": "POP RPC",
+  "mnemonic": "POP",
+  "words": [
+   "0000000000000111"
+  ]
+ },
+ {
+  "syntax": "POP ST0",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000010011"
+  ]
+ },
+ {
+  "syntax": "POP ST1",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000000000"
+  ]
+ },
+ {
+  "syntax": "POP T:ST0",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000010101"
+  ]
+ },
+ {
+  "syntax": "POP XT",
+  "mnemonic": "POP",
+  "words": [
+   "1000011110111110"
+  ]
+ },
+ {
+  "syntax": "PREAD loc16,*XAR7",
+  "mnemonic": "PREAD",
+  "words": [
+   "00100100LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "PUSH ACC",
+  "mnemonic": "PUSH",
+  "words": [
+   "0001111010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH AR1H:AR0H",
+  "mnemonic": "PUSH",
+  "words": [
+   "0000000000000101"
+  ]
+ },
+ {
+  "syntax": "PUSH DBGIER",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001110"
+  ]
+ },
+ {
+  "syntax": "PUSH DP",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001011"
+  ]
+ },
+ {
+  "syntax": "PUSH DP:ST1",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001001"
+  ]
+ },
+ {
+  "syntax": "PUSH IFR",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001010"
+  ]
+ },
+ {
+  "syntax": "PUSH loc16",
+  "mnemonic": "PUSH",
+  "words": [
+   "00100010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "PUSH P",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000011101"
+  ]
+ },
+ {
+  "syntax": "PUSH RPC",
+  "mnemonic": "PUSH",
+  "words": [
+   "0000000000000100"
+  ]
+ },
+ {
+  "syntax": "PUSH ST0",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000011000"
+  ]
+ },
+ {
+  "syntax": "PUSH ST1",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001000"
+  ]
+ },
+ {
+  "syntax": "PUSH T:ST0",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000011001"
+  ]
+ },
+ {
+  "syntax": "PUSH XT",
+  "mnemonic": "PUSH",
+  "words": [
+   "1010101110111101"
+  ]
+ },
+ {
+  "syntax": "PWRITE *XAR7,loc16",
+  "mnemonic": "PWRITE",
+  "words": [
+   "00100110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "QMPYAL P,XT,loc32",
+  "mnemonic": "QMPYAL",
+  "words": [
+   "0101011001000110",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "QMPYL P,XT,loc32",
+  "mnemonic": "QMPYL",
+  "words": [
+   "0101011001100111",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "QMPYL ACC,XT,loc32",
+  "mnemonic": "QMPYL",
+  "words": [
+   "0101011001100011",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "QMPYSL P,XT,loc32",
+  "mnemonic": "QMPYSL",
+  "words": [
+   "0101011001000101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "QMPYUL P,XT,loc32",
+  "mnemonic": "QMPYUL",
+  "words": [
+   "0101011001000111",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "QMPYXUL P,XT,loc32",
+  "mnemonic": "QMPYXUL",
+  "words": [
+   "0101011001000010",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ROL ACC",
+  "mnemonic": "ROL",
+  "words": [
+   "1111111101010011"
+  ]
+ },
+ {
+  "syntax": "ROR ACC",
+  "mnemonic": "ROR",
+  "words": [
+   "1111111101010010"
+  ]
+ },
+ {
+  "syntax": "SAT ACC",
+  "mnemonic": "SAT",
+  "words": [
+   "1111111101010111"
+  ]
+ },
+ {
+  "syntax": "SAT64 ACC:P",
+  "mnemonic": "SAT64",
+  "words": [
+   "0101011000111110"
+  ]
+ },
+ {
+  "syntax": "SB 8bitOffset,COND",
+  "mnemonic": "SB",
+  "words": [
+   "0110CONDCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SBBU ACC,loc16",
+  "mnemonic": "SBBU",
+  "words": [
+   "00011101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SBRK #8bit",
+  "mnemonic": "SBRK",
+  "words": [
+   "11111101CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SETC M0M1MAP",
+  "mnemonic": "SETC",
+  "words": [
+   "0101011000011010"
+  ]
+ },
+ {
+  "syntax": "SETC Objmode",
+  "mnemonic": "SETC",
+  "words": [
+   "0101011000011111"
+  ]
+ },
+ {
+  "syntax": "SETC XF",
+  "mnemonic": "SETC",
+  "words": [
+   "0101011000100110"
+  ]
+ },
+ {
+  "syntax": "SFR ACC,#1..16",
+  "mnemonic": "SFR",
+  "words": [
+   "111111110100SHFT"
+  ]
+ },
+ {
+  "syntax": "SFR ACC,T",
+  "mnemonic": "SFR",
+  "words": [
+   "1111111101010001"
+  ]
+ },
+ {
+  "syntax": "SQRA loc16",
+  "mnemonic": "SQRA",
+  "words": [
+   "0101011000010101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SQRS loc16",
+  "mnemonic": "SQRS",
+  "words": [
+   "0101011000010001",
+   "xxxxxxxxLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUB ACC,loc16 << T",
+  "mnemonic": "SUB",
+  "words": [
+   "0101011000100111",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUB ACC,#16bit << #0..15",
+  "mnemonic": "SUB",
+  "words": [
+   "111111110000SHFT",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SUB AX, loc16",
+  "mnemonic": "SUB",
+  "words": [
+   "1001111ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUB loc16, AX",
+  "mnemonic": "SUB",
+  "words": [
+   "0111010ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBB ACC,#8bit",
+  "mnemonic": "SUBB",
+  "words": [
+   "00011001CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SUBB SP,#7bit",
+  "mnemonic": "SUBB",
+  "words": [
+   "111111101CCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SUBB XARn,#7bit",
+  "mnemonic": "SUBB",
+  "words": [
+   "11011nnn1CCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SUBBL ACC, loc32",
+  "mnemonic": "SUBBL",
+  "words": [
+   "0101011001010100",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBCU ACC,loc16",
+  "mnemonic": "SUBCU",
+  "words": [
+   "00011111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBCUL ACC,loc32",
+  "mnemonic": "SUBCUL",
+  "words": [
+   "0101011000010111",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBL ACC, loc32",
+  "mnemonic": "SUBL",
+  "words": [
+   "00000011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBL ACC,P << PM",
+  "mnemonic": "SUBL",
+  "words": [
+   "0001000110101100"
+  ]
+ },
+ {
+  "syntax": "SUBL loc32, ACC",
+  "mnemonic": "SUBL",
+  "words": [
+   "0101011001000001",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBR loc16,AX",
+  "mnemonic": "SUBR",
+  "words": [
+   "1110101ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBRL loc32, ACC",
+  "mnemonic": "SUBRL",
+  "words": [
+   "0101011001001001",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBU ACC, loc16",
+  "mnemonic": "SUBU",
+  "words": [
+   "00000001LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBUL ACC, loc32",
+  "mnemonic": "SUBUL",
+  "words": [
+   "0101011001010101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBUL P,loc32",
+  "mnemonic": "SUBUL",
+  "words": [
+   "0101011001011101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "TBIT loc16,#bit",
+  "mnemonic": "TBIT",
+  "words": [
+   "0100BBBBLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "TBIT loc16,T",
+  "mnemonic": "TBIT",
+  "words": [
+   "0101011000100101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "TCLR loc16,#bit",
+  "mnemonic": "TCLR",
+  "words": [
+   "0101011000001001",
+   "0000BBBBLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "TEST ACC",
+  "mnemonic": "TEST",
+  "words": [
+   "1111111101011000"
+  ]
+ },
+ {
+  "syntax": "TRAP #VectorNumber",
+  "mnemonic": "TRAP",
+  "words": [
+   "00000000001CCCCC"
+  ]
+ },
+ {
+  "syntax": "TSET loc16,#16bit",
+  "mnemonic": "TSET",
+  "words": [
+   "0101011000001101",
+   "0000BBBBLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "UOUT *(PA),loc16",
+  "mnemonic": "UOUT",
+  "words": [
+   "10110000LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XB *AL",
+  "mnemonic": "XB",
+  "words": [
+   "0101011000010100"
+  ]
+ },
+ {
+  "syntax": "XB pma,*,ARPn",
+  "mnemonic": "XB",
+  "words": [
+   "0011111001110nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XB pma,COND",
+  "mnemonic": "XB",
+  "words": [
+   "010101101101COND",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XCALL *AL",
+  "mnemonic": "XCALL",
+  "words": [
+   "0101011000110100"
+  ]
+ },
+ {
+  "syntax": "XCALL pma,*,ARPn",
+  "mnemonic": "XCALL",
+  "words": [
+   "0011111001101nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XCALL pma,COND",
+  "mnemonic": "XCALL",
+  "words": [
+   "010101101110COND",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XMAC P,loc16,*(pma)",
+  "mnemonic": "XMAC",
+  "words": [
+   "10000100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XMACD P,loc16,*(pma)",
+  "mnemonic": "XMACD",
+  "words": [
+   "10100100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XOR ACC,loc16",
+  "mnemonic": "XOR",
+  "words": [
+   "10110111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "XOR AX,loc16",
+  "mnemonic": "XOR",
+  "words": [
+   "0111000ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "XOR loc16, AX",
+  "mnemonic": "XOR",
+  "words": [
+   "1111001ALLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "XOR loc16,#16bit",
+  "mnemonic": "XOR",
+  "words": [
+   "00011100LLLLLLLL",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XORB AX, #8bit",
+  "mnemonic": "XORB",
+  "words": [
+   "1111000ACCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XPREAD loc16, *(pma)",
+  "mnemonic": "XPREAD",
+  "words": [
+   "10101100MMMMMMMM",
+   "LLLLLLLLLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "XPREAD loc16, *AL",
+  "mnemonic": "XPREAD",
+  "words": [
+   "0101011000111100",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "XPWRITE *A,loc16",
+  "mnemonic": "XPWRITE",
+  "words": [
+   "0101011000111101",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "XRET",
+  "mnemonic": "XRET",
+  "words": [
+   "0101011011111111"
+  ]
+ },
+ {
+  "syntax": "XRETC COND",
+  "mnemonic": "XRETC",
+  "words": [
+   "010101101111COND"
+  ]
+ },
+ {
+  "syntax": "ZALR ACC,loc16",
+  "mnemonic": "ZALR",
+  "words": [
+   "0101011000010011",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ZAP OVC",
+  "mnemonic": "ZAP",
+  "words": [
+   "0101011001011100"
+  ]
+ },
+ {
+  "syntax": "ZAPA",
+  "mnemonic": "ZAPA",
+  "words": [
+   "0101011000110011"
+  ]
+ },
+ {
+  "syntax": "ADD ACC,loc16<<#0",
+  "mnemonic": "ADD",
+  "words": [
+   "10000001LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADD ACC,loc16 << #1..15",
+  "mnemonic": "ADD",
+  "words": [
+   "0101011000000100",
+   "0000SHFTLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADD ACC,loc16 << #16",
+  "mnemonic": "ADD",
+  "words": [
+   "00000101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADD ACC,loc16<<0...15",
+  "mnemonic": "ADD",
+  "words": [
+   "1010SHFTLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "AND ACC, #16bit << #0..15",
+  "mnemonic": "AND",
+  "words": [
+   "001111100000SHFT",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "AND ACC, #16bit << #16",
+  "mnemonic": "AND",
+  "words": [
+   "0101011000001000",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "BAR 16bitOffset,ARn,ARm,EQ",
+  "mnemonic": "BAR",
+  "words": [
+   "1000111110nnnmmm",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "BAR 16bitOffset,ARn,ARm,NEQ",
+  "mnemonic": "BAR",
+  "words": [
+   "1000111111nnnmmm",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "CLRC mode",
+  "mnemonic": "CLRC",
+  "words": [
+   "00101001CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "CLRC SXM",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100100000001"
+  ]
+ },
+ {
+  "syntax": "CLRC OVM",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100100000010"
+  ]
+ },
+ {
+  "syntax": "CLRC TC",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100100000100"
+  ]
+ },
+ {
+  "syntax": "CLRC C",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100100001000"
+  ]
+ },
+ {
+  "syntax": "CLRC INTM",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100100010000"
+  ]
+ },
+ {
+  "syntax": "CLRC DBGM",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100100100000"
+  ]
+ },
+ {
+  "syntax": "CLRC PAGE0",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100101000000"
+  ]
+ },
+ {
+  "syntax": "CLRC VMAP",
+  "mnemonic": "CLRC",
+  "words": [
+   "0010100110000000"
+  ]
+ },
+ {
+  "syntax": "CMPR 0",
+  "mnemonic": "CMPR",
+  "words": [
+   "0101011000011101"
+  ]
+ },
+ {
+  "syntax": "CMPR 1",
+  "mnemonic": "CMPR",
+  "words": [
+   "0101011000011001"
+  ]
+ },
+ {
+  "syntax": "CMPR 2",
+  "mnemonic": "CMPR",
+  "words": [
+   "0101011000011000"
+  ]
+ },
+ {
+  "syntax": "CMPR 3",
+  "mnemonic": "CMPR",
+  "words": [
+   "0101011000011100"
+  ]
+ },
+ {
+  "syntax": "DMAC ACC:P,loc32,*XAR7",
+  "mnemonic": "DMAC",
+  "words": [
+   "0101011001001011",
+   "11000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "DMAC ACC:P,loc32,*XAR7++",
+  "mnemonic": "DMAC",
+  "words": [
+   "0101011001001011",
+   "10000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "DMAC ACC:P,loc32,*XAR7",
+  "mnemonic": "DMAC",
+  "words": [
+   "0101011001001011",
+   "11000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "DMAC ACC:P,loc32,*XAR7++",
+  "mnemonic": "DMAC",
+  "words": [
+   "0101011001001011",
+   "10000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IMACL P,loc32,*XAR7",
+  "mnemonic": "IMACL",
+  "words": [
+   "0101011001001101",
+   "11000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "IMACL P,loc32,*XAR7++",
+  "mnemonic": "IMACL",
+  "words": [
+   "0101011001001101",
+   "10000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "INTR INTx",
+  "mnemonic": "INTR",
+  "words": [
+   "000000000001CCCC"
+  ]
+ },
+ {
+  "syntax": "INTR DLOGINT",
+  "mnemonic": "INTR",
+  "words": [
+   "000000000001CCCC"
+  ]
+ },
+ {
+  "syntax": "INTR RTOSINT",
+  "mnemonic": "INTR",
+  "words": [
+   "000000000001CCCC"
+  ]
+ },
+ {
+  "syntax": "INTR NMI",
+  "mnemonic": "INTR",
+  "words": [
+   "0111011000010110"
+  ]
+ },
+ {
+  "syntax": "INTR EMUINT",
+  "mnemonic": "INTR",
+  "words": [
+   "0111011000011100"
+  ]
+ },
+ {
+  "syntax": "MAC P, loc16, *XAR7",
+  "mnemonic": "MAC",
+  "words": [
+   "0101011000000111",
+   "11000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MAC P, loc16, *XAR7++",
+  "mnemonic": "MAC",
+  "words": [
+   "0101011000000111",
+   "10000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV ACC,loc16<<#0",
+  "mnemonic": "MOV",
+  "words": [
+   "10000101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV ACC,loc16<<#1..15",
+  "mnemonic": "MOV",
+  "words": [
+   "0101011000000011",
+   "0000SHFTLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV ACC, loc16<<#16",
+  "mnemonic": "MOV",
+  "words": [
+   "00100101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV AR6, loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "01011110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV AR7, loc16",
+  "mnemonic": "MOV",
+  "words": [
+   "01011111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, ACC << 1",
+  "mnemonic": "MOV",
+  "words": [
+   "10110001LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV loc16, ACC << 2..8",
+  "mnemonic": "MOV",
+  "words": [
+   "0101011000101101",
+   "00000SHFLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVB AR6, #8bit",
+  "mnemonic": "MOVB",
+  "words": [
+   "11010110CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVB AR7, #8bit",
+  "mnemonic": "MOVB",
+  "words": [
+   "11010111CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVB XAR...5, #8bit",
+  "mnemonic": "MOVB",
+  "words": [
+   "11010nnnCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVB XAR6, #8bit",
+  "mnemonic": "MOVB",
+  "words": [
+   "10111110CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVB XAR7, #8bit",
+  "mnemonic": "MOVB",
+  "words": [
+   "10110110CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVH loc16, ACC << 1",
+  "mnemonic": "MOVH",
+  "words": [
+   "10110011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVH loc16, ACC << 2..8",
+  "mnemonic": "MOVH",
+  "words": [
+   "0101011000101111",
+   "00000SHFLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR0",
+  "mnemonic": "MOVL",
+  "words": [
+   "00111010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR1",
+  "mnemonic": "MOVL",
+  "words": [
+   "10110010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR2",
+  "mnemonic": "MOVL",
+  "words": [
+   "10101010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR3",
+  "mnemonic": "MOVL",
+  "words": [
+   "10100010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR4",
+  "mnemonic": "MOVL",
+  "words": [
+   "10101000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR5",
+  "mnemonic": "MOVL",
+  "words": [
+   "10100000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR6",
+  "mnemonic": "MOVL",
+  "words": [
+   "11000010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL loc32, XAR7",
+  "mnemonic": "MOVL",
+  "words": [
+   "11000011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR0, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10001110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR1, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10001011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR2, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10000110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR3, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10000010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR4, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10001010LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR5, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "10000011LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR6, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "11000100LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR7, loc32",
+  "mnemonic": "MOVL",
+  "words": [
+   "11000101LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR0, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "1000110100CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR1, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "1000110101CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR2, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "1000110110CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR3, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "1000110111CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR4, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "1000111100CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR5, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "1000111101CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR6, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "0111011010CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVL XAR7, #22bit",
+  "mnemonic": "MOVL",
+  "words": [
+   "0111011011CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "MOVZ AR0...5, loc16",
+  "mnemonic": "MOVZ",
+  "words": [
+   "01011nnnLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVZ AR6, loc16",
+  "mnemonic": "MOVZ",
+  "words": [
+   "10001000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVZ AR7, loc16",
+  "mnemonic": "MOVZ",
+  "words": [
+   "10000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "NORM ACC, *",
+  "mnemonic": "NORM",
+  "words": [
+   "0101011000100100"
+  ]
+ },
+ {
+  "syntax": "NORM ACC, *++",
+  "mnemonic": "NORM",
+  "words": [
+   "0101011001011010"
+  ]
+ },
+ {
+  "syntax": "NORM ACC, *- -",
+  "mnemonic": "NORM",
+  "words": [
+   "0101011000100000"
+  ]
+ },
+ {
+  "syntax": "NORM ACC, *0++",
+  "mnemonic": "NORM",
+  "words": [
+   "0101011001110111"
+  ]
+ },
+ {
+  "syntax": "NORM ACC, *0- -",
+  "mnemonic": "NORM",
+  "words": [
+   "0101011000110000"
+  ]
+ },
+ {
+  "syntax": "NORM ACC,XARn++",
+  "mnemonic": "NORM",
+  "words": [
+   "1111111101111nnn"
+  ]
+ },
+ {
+  "syntax": "NORM ACC,XARn- -",
+  "mnemonic": "NORM",
+  "words": [
+   "1111111101110nnn"
+  ]
+ },
+ {
+  "syntax": "OR ACC,#16bit << #0..15",
+  "mnemonic": "OR",
+  "words": [
+   "001111100001SHFT",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "OR ACC,#16bit << #16",
+  "mnemonic": "OR",
+  "words": [
+   "0101011001001010",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "POP AR1:AR0",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000000111"
+  ]
+ },
+ {
+  "syntax": "POP AR3:AR2",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000000101"
+  ]
+ },
+ {
+  "syntax": "POP AR5:AR4",
+  "mnemonic": "POP",
+  "words": [
+   "0111011000000110"
+  ]
+ },
+ {
+  "syntax": "POP XAR0",
+  "mnemonic": "POP",
+  "words": [
+   "1000111010111110"
+  ]
+ },
+ {
+  "syntax": "POP XAR1",
+  "mnemonic": "POP",
+  "words": [
+   "1000101110111110"
+  ]
+ },
+ {
+  "syntax": "POP XAR2",
+  "mnemonic": "POP",
+  "words": [
+   "1000011010111110"
+  ]
+ },
+ {
+  "syntax": "POP XAR3",
+  "mnemonic": "POP",
+  "words": [
+   "1000001010111110"
+  ]
+ },
+ {
+  "syntax": "POP XAR4",
+  "mnemonic": "POP",
+  "words": [
+   "1000101010111110"
+  ]
+ },
+ {
+  "syntax": "POP XAR5",
+  "mnemonic": "POP",
+  "words": [
+   "1000001110111110"
+  ]
+ },
+ {
+  "syntax": "POP XAR6",
+  "mnemonic": "POP",
+  "words": [
+   "1100010010111110"
+  ]
+ },
+ {
+  "syntax": "POP XAR7",
+  "mnemonic": "POP",
+  "words": [
+   "1100010110111110"
+  ]
+ },
+ {
+  "syntax": "PUSH AR1:AR0",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001101"
+  ]
+ },
+ {
+  "syntax": "PUSH AR3:AR2",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001111"
+  ]
+ },
+ {
+  "syntax": "PUSH AR5:AR4",
+  "mnemonic": "PUSH",
+  "words": [
+   "0111011000001100"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR0",
+  "mnemonic": "PUSH",
+  "words": [
+   "0011101010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR1",
+  "mnemonic": "PUSH",
+  "words": [
+   "1011001010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR2",
+  "mnemonic": "PUSH",
+  "words": [
+   "1010101010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR3",
+  "mnemonic": "PUSH",
+  "words": [
+   "1010001010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR4",
+  "mnemonic": "PUSH",
+  "words": [
+   "1010100010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR5",
+  "mnemonic": "PUSH",
+  "words": [
+   "1010000010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR6",
+  "mnemonic": "PUSH",
+  "words": [
+   "1100001010111101"
+  ]
+ },
+ {
+  "syntax": "PUSH XAR7",
+  "mnemonic": "PUSH",
+  "words": [
+   "1100001110111101"
+  ]
+ },
+ {
+  "syntax": "QMACL P,loc32,*XAR7",
+  "mnemonic": "QMACL",
+  "words": [
+   "0101011001001111",
+   "11000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "QMACL P,loc32,*XAR7++",
+  "mnemonic": "QMACL",
+  "words": [
+   "0101011001001111",
+   "10000111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "RPT #8bit",
+  "mnemonic": "RPT",
+  "words": [
+   "11110110CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "RPT loc16",
+  "mnemonic": "RPT",
+  "words": [
+   "11110111LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SBF 8bitOffset,EQ",
+  "mnemonic": "SBF",
+  "words": [
+   "11101100CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SBF 8bitOffset,NEQ",
+  "mnemonic": "SBF",
+  "words": [
+   "11101101CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SBF 8bitOffset,TC",
+  "mnemonic": "SBF",
+  "words": [
+   "11101110CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SBF 8bitOffset,NTC",
+  "mnemonic": "SBF",
+  "words": [
+   "11101111CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SETC Mode",
+  "mnemonic": "SETC",
+  "words": [
+   "00111011CCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SETC SXM",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101100000001"
+  ]
+ },
+ {
+  "syntax": "SETC OVM",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101100000010"
+  ]
+ },
+ {
+  "syntax": "SETC TC",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101100000100"
+  ]
+ },
+ {
+  "syntax": "SETC C",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101100001000"
+  ]
+ },
+ {
+  "syntax": "SETC INTM",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101100010000"
+  ]
+ },
+ {
+  "syntax": "SETC DBGM",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101100100000"
+  ]
+ },
+ {
+  "syntax": "SETC PAGE0",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101101000000"
+  ]
+ },
+ {
+  "syntax": "SETC VMAP",
+  "mnemonic": "SETC",
+  "words": [
+   "0011101110000000"
+  ]
+ },
+ {
+  "syntax": "SPM +1",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101000"
+  ]
+ },
+ {
+  "syntax": "SPM 0",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101001"
+  ]
+ },
+ {
+  "syntax": "SPM \u20131",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101010"
+  ]
+ },
+ {
+  "syntax": "SPM \u20132",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101011"
+  ]
+ },
+ {
+  "syntax": "SPM \u20133",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101100"
+  ]
+ },
+ {
+  "syntax": "SPM \u20134 (Valid only when",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101101"
+  ]
+ },
+ {
+  "syntax": "SPM \u20135",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101110"
+  ]
+ },
+ {
+  "syntax": "SPM \u20136",
+  "mnemonic": "SPM",
+  "words": [
+   "1111111101101111"
+  ]
+ },
+ {
+  "syntax": "SUB ACC,loc16 << #0",
+  "mnemonic": "SUB",
+  "words": [
+   "10101110LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUB ACC,loc16<<#1..15",
+  "mnemonic": "SUB",
+  "words": [
+   "0101011000000000",
+   "0000SHFTLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUB ACC,loc16 << #16",
+  "mnemonic": "SUB",
+  "words": [
+   "00000100LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0101011000001100",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*++",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0101011000001010",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*\u2013\u2013",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0101011000001011",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*0++",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0101011000001110",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*0\u2013\u2013",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0101011000001111",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*,ARPn",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0011111000110nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*++,ARPn",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0011111000111nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*\u2013\u2013\u2019,ARPn",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0011111001000nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*0++,ARPn",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0011111001001nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XBANZ pma,*0\u2013\u2013,ARPn",
+  "mnemonic": "XBANZ",
+  "words": [
+   "0011111001010nnn",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "XOR ACC,#16bit <<",
+  "mnemonic": "XOR",
+  "words": [
+   "001111100010SHFT"
+  ]
+ },
+ {
+  "syntax": "XOR ACC,#16bit << #16",
+  "mnemonic": "XOR",
+  "words": [
+   "0101011001001110",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ }
+]

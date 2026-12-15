@@ -1,0 +1,135 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | Core, CPU-agnostic types for the disassembler.
+--
+-- Everything CPU-specific lives behind the 'Isa' record, so a new
+-- processor is added by implementing one value of this type and
+-- registering it (see "Disasm.Registry"). Nothing here mentions ARM,
+-- C28x or any concrete architecture.
+module Disasm.Core
+  ( Endian(..)
+  , AddressUnit(..)
+  , Operand(..)
+  , MemOff(..)
+  , MemMode(..)
+  , Instruction(..)
+  , DecodeError(..)
+  , Image(..)
+  , Isa(..)
+  , Semantics(..)
+  , imgUnit
+  , imgUnitsFrom
+  ) where
+
+import Data.Word (Word16, Word64)
+
+import Disasm.IR (RegModel, Stmt)
+
+-- | Byte order within a single fetched word.
+data Endian = LittleEndian | BigEndian
+  deriving (Eq, Show)
+
+-- | How the CPU addresses memory. One address step covers this many
+-- bits. ARM is 'ByteAddressed' (8); the C28x is @'WordAddressed' 16@ —
+-- one address = one 16-bit word, which is why its lengths are counted
+-- in words, not bytes.
+data AddressUnit
+  = ByteAddressed
+  | WordAddressed !Int
+  deriving (Eq, Show)
+
+-- | A decoded operand. Kept deliberately loose while tables are young:
+-- an addressing mode we have not modelled yet can still be rendered via
+-- 'Raw' instead of forcing a premature structure.
+data Operand
+  = Reg   !String           -- ^ register by name, e.g. "ACC", "AR0"
+  | Imm   !Integer          -- ^ immediate / constant
+  | Addr  !Word64           -- ^ absolute code/data address
+  | Rel   !Integer          -- ^ pc-relative branch displacement (in units)
+  | Field !String !Integer  -- ^ a named encoding field and its value
+  | Shifted !String !String !Integer
+                            -- ^ register with a shift: reg, kind ("lsl",
+                            --   "lsr", "asr", "ror", "rrx"), amount
+  | RegList ![String]       -- ^ register list (load/store multiple)
+  | Mem   !String !MemOff !MemMode
+                            -- ^ memory through a base register
+  | Raw   !String           -- ^ not-yet-structured operand text
+  deriving (Eq, Show)
+
+-- | Offset part of a 'Mem' operand.
+data MemOff
+  = NoOff
+  | ImmOff !Bool !Integer              -- ^ subtract?, magnitude (keeps #-0 distinct)
+  | RegOff !String !Integer            -- ^ index register, lsl amount
+  deriving (Eq, Show)
+
+-- | Indexing mode of a 'Mem' operand: @[b, o]@, @[b, o]!@ or @[b], o@.
+data MemMode = Offset | PreIndex | PostIndex
+  deriving (Eq, Show)
+
+-- | One decoded instruction. Addresses and lengths are in the CPU's
+-- addressable units (bytes or words per 'AddressUnit').
+data Instruction = Instruction
+  { insnAddr     :: !Word64      -- ^ start address, in addressable units
+  , insnUnits    :: !Int         -- ^ length in addressable units (>= 1)
+  , insnMnemonic :: !String
+  , insnOps      :: ![Operand]
+  , insnRaw      :: ![Word16]    -- ^ the raw fetched words, in order
+  , insnComment  :: !(Maybe String)
+  } deriving (Eq, Show)
+
+-- | A decode that could not be completed at a given address.
+data DecodeError = DecodeError
+  { deAddr :: !Word64
+  , deMsg  :: !String
+  } deriving (Eq, Show)
+
+-- | Random-access view of the firmware image, in addressable units.
+-- 'imgRead' already resolves endianness, so an ISA decoder sees clean
+-- 16-bit units regardless of how the bytes were packed on disk.
+data Image = Image
+  { imgBase :: !Word64                 -- ^ address of the first unit
+  , imgSize :: !Word64                 -- ^ number of addressable units
+  , imgRead :: Word64 -> Maybe Word16  -- ^ read one unit, 'Nothing' if out of range
+  }
+
+-- | An ISA plugin. A new CPU = one of these.
+data Isa = Isa
+  { isaName   :: !String
+  , isaUnit   :: !AddressUnit
+  , isaEndian :: !Endian
+    -- | Decode exactly one instruction at the given address. Must either
+    -- return an 'Instruction' with @insnUnits >= 1@, or a 'DecodeError'.
+    -- On an unrecognised opcode the decoder should still succeed with a
+    -- placeholder of the smallest instruction size (one unit for C28x, a
+    -- halfword for Thumb) so the caller resynchronises on the next
+    -- possible instruction start rather than guessing a length.
+  , isaDecode :: Image -> Word64 -> Either DecodeError Instruction
+    -- | Render one instruction to assembly text (mnemonic + operands).
+  , isaFormat :: Instruction -> String
+    -- | Decompiler support, if this ISA has it. The decompiler is
+    -- CPU-agnostic and uses only this; a new CPU plugs in here.
+  , isaSem    :: Maybe Semantics
+    -- | Instruction alignment in address units (Thumb: 2 bytes, C28x: 1
+    -- word): the step for a whole-image sweep for call sites.
+  , isaAlign  :: Int
+  }
+
+-- | What an ISA supplies so "Disasm.Decompile" can lift its code.
+data Semantics = Semantics
+  { semLift :: Instruction -> [Stmt]   -- ^ one instruction to IR
+  , semRegs :: RegModel                -- ^ register file + calling convention
+  }
+
+-- | Read a single unit or fail with a 'DecodeError' (convenience for
+-- decoders).
+imgUnit :: Image -> Word64 -> Either DecodeError Word16
+imgUnit img a = case imgRead img a of
+  Just w  -> Right w
+  Nothing -> Left (DecodeError a "fetch past end of image")
+
+-- | Read @n@ consecutive units starting at @a@, failing if any is out
+-- of range.
+imgUnitsFrom :: Image -> Word64 -> Int -> Either DecodeError [Word16]
+imgUnitsFrom img a n =
+  traverse (imgUnit img) [a + fromIntegral i | i <- [0 .. n - 1]]

@@ -1,0 +1,67 @@
+/* Copyright (C) 2026 Jonas Claeson
+ * SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Pattern: signed and unsigned division / modulo by constants and by guarded variables */
+#include <stdint.h>
+
+int32_t rem_out;
+uint32_t div_by_zero_count;
+
+static int16_t div16(int16_t a, int8_t b)
+{
+    int32_t q;
+    if (b == 0)
+        return 0;
+    q = a / b;                        /* int promotion: -32768 / -1 fits in int */
+    return (int16_t)(q > 32767 ? 32767 : q);
+}
+
+int32_t t_sdiv_const(int32_t x)
+{
+    int32_t a = x / 3;
+    int32_t b = x / 10;
+    int32_t c = x / -7;
+    int32_t d = x % 16;
+    int32_t e = x / 64;
+    int32_t f = x % 1000;
+    rem_out = d + f;
+    return (int32_t)((uint32_t)a + (uint32_t)b * 3u + (uint32_t)c * 5u + (uint32_t)e * 7u);
+}
+
+uint32_t t_udiv_const(uint32_t x)
+{
+    uint32_t a = x / 3u;
+    uint32_t b = x / 10u;
+    uint32_t c = x / 1000u;
+    uint32_t d = x % 7u;
+    uint32_t e = x / 65536u;
+    uint32_t f = x % 60u;
+    return a ^ (b << 1) ^ (c << 2) ^ (d << 24) ^ e ^ (f << 26);
+}
+
+int32_t t_sdiv_var(int32_t num, int32_t den)
+{
+    int32_t q, r;
+    if (den == 0) {
+        div_by_zero_count++;
+        return 0;
+    }
+    if (den == -1 && num == INT32_MIN)
+        return INT32_MIN;
+    q = num / den;
+    r = num % den;
+    rem_out = r;
+    return q;
+}
+
+uint32_t t_udiv_var(uint32_t num, uint16_t den, uint8_t den8)
+{
+    uint32_t q1, q2;
+    rem_out = div16((int16_t)num, (int8_t)den8);
+    if (den == 0 || den8 == 0) {
+        div_by_zero_count++;
+        return 0xFFFFFFFFu;
+    }
+    q1 = num / den;
+    q2 = (num % den) / den8;
+    return q1 + (q2 << 16);
+}

@@ -1,0 +1,290 @@
+# Anamorph
+
+A layered, typed decompiler, written in Haskell. It lifts machine code to a
+width-typed intermediate representation, runs meaning-preserving passes over
+it (each checked by property tests against an interpreter), and prints C.
+
+- **x86-64**: decompiled C recompiles and behaves like the original for a
+  corpus of 50 programs × gcc/clang × -O0/-O1/-O2/-Os (400/400).
+- **ARM Thumb-2** (ARMv7-M, Cortex-M3) and **TI C28x** (TMS320F28x DSPs):
+  disassembler and decompiler, used on real firmware. Round trips for both
+  are planned (`plans/0.4-roundtrip-three-archs.md`).
+
+The design, and what "correct" means for each layer, is in
+`docs/structure.md`. Work is planned in `plans/`.
+
+## Why this exists
+
+It started with the firmware of a solar inverter: an STM32F103 (ARM
+Thumb-2) on the display board, and a TI TMS320F28067 (**C28x** DSP) on the
+power board. There was no open disassembler for the C28x (capstone's
+`TMS320C64X` is the unrelated C6000 VLIW family), so this project began as
+one, and grew into a decompiler. Table-driven, so it is *lookup*
+against the real TI SPRU430 encodings — no tool required, just a correct table.
+
+## Layout
+
+One cabal package, five libraries; each has its own source directory:
+
+```
+core/        library core: CPU-agnostic
+  Disasm.Core          types: Image, Instruction, Operand, Isa, Semantics
+  Disasm.Image         load a raw .bin (byte- or word-addressed)
+  Disasm.Sweep         linear sweep with resync-on-unknown
+  Disasm.IR.Typed      the width-typed IR (GADT Expr w, typed registers)
+  Disasm.IR.Typed.Eval its reference semantics
+  Disasm.IR.Lower      lowering to the 64-bit-pattern IR the passes use
+  Disasm.IR, IR.Eval   that IR and its interpreter
+  Disasm.Decompile.*   whole-image analysis, CFG, data flow, structuring, C printer
+isa-x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
+isa-thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
+isa-c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
+src/         main library: Disasm.Registry, the one list of known ISAs
+app/         the anamorph executable
+```
+
+Adding a CPU = implement one `Isa` value (name, address unit, endianness,
+`decode`, `format`, and optionally `isaSem` for decompiler support) and add
+it to `Disasm.Registry.registry`. Nothing else enumerates architectures:
+the decompiler takes everything CPU-specific from `isaSem` — a `Semantics`
+record with the instruction lifter and the `RegModel` (register overlap,
+mode registers, calling convention, stack, chip address map). Two plugins
+exist: C28x and ARM Thumb-2.
+
+### Key choice: resync, don't guess
+
+The C28x is word-addressed (1 address = one 16-bit word) and instructions are
+1 or 2 words. If a length is guessed wrong, every instruction after it
+desynchronises. So the decoder **never guesses**: an opcode not yet confirmed
+in the table decodes to a one-word `.word 0xXXXX ; ???` placeholder, and the
+sweep steps forward exactly one word. Bad alignment then shows up as an
+obvious run of `???` lines instead of plausible-looking garbage.
+
+## Build & run
+
+```sh
+./build.sh                     # cabal build under a memory cap (tools/safe.sh)
+cabal run -v0 anamorph -- disasm C28x <image.bin> [--base 0xHEX] [--start 0xHEX]
+```
+
+Addresses are in the ISA's units (words for C28x).
+
+## Reproducing the C28x table
+
+The opcode table is generated, not hand-written (`tools/`):
+
+```sh
+# from TI SPRU430F plain text (pdftotext -layout spru430f.pdf spru430f.txt):
+python3 -I tools/extract_c28x.py  spru430f.txt > simple.json   # single-syntax
+python3 -I tools/extract_tables.py spru430f.txt > tables.json  # multi-syntax
+# combine, then:
+python3 -I tools/gen_tables.py tools/c28x_encodings.json > isa-c28x/Disasm/ISA/C28x/Tables.hs
+```
+
+`tools/c28x_encodings.json` is the combined, checked-in result (so the PDF is
+not needed to rebuild). It also carries hand fixes for extractor mistakes
+(see Status) — re-extracting from the PDF would reintroduce them, so diff
+against the checked-in JSON if you ever do. `tools/branch_check.py` and `tools/endian_test.py`
+validate a listing.
+
+## Status
+
+- [x] Core framework, image loader, registry, sweep — building, running.
+- [x] C28x opcode table: 421 encodings generated from TI SPRU430F.
+      Extraction errors fixed and re-verified against the manual (2026-12-14):
+      Objmode-0 (C27x) alternates had been merged in as extra words
+      (`MOV ACC,loc16<<#0`, `SUB ACC,loc16<<#0`, `MOV/MOVH loc16,ACC<<2..8`),
+      two syntaxes were truncated to their first word (`MOV`/`SUB
+      ACC,loc16<<#1..15`), DMAC/IMACL/QMACL lost their second word, and
+      `POP XARn` rows were labelled just `XARn`. Each caused a decode
+      desync; ~650 instructions in the listing changed. Branch check still
+      602/602.
+- [x] Endianness locked: **big-endian** 16-bit words (≥12-fixed-bit opcode
+      match 21% BE vs 1.4% LE; 15× gap).
+- [x] **Decodes a real F28067 image.** 94.8% coverage over non-blank
+      words; **602/602 16-bit branch targets land on instruction boundaries**
+      → decode + endianness proven self-consistent.
+- [ ] Operand pretty-printing: resolve `loc16`/addressing modes and the full
+      22-bit `MOVL` immediate (currently raw `name=0xHEX` fields).
+- [x] **ARM Thumb-2 plugin** (`Disasm.ISA.Thumb2`, ARMv7-M / Cortex-M3,
+      the STM32F103 COM board). Hand-written from the ARMv7-M decode tables;
+      IT blocks are found by looking back from the instruction (so
+      per-address decoding works, as the decompiler needs). Output uses
+      capstone's syntax and is checked against the capstone listings with
+      `tools/arm_check.py`: **99.984%** (SK114.03) and **99.98%** (SK114.01,
+      an image not used while developing) exact text match over ~80k
+      instructions each. Every remaining difference is explained: capstone
+      ran without M-class mode, so it misses real `mrs`/`msr` (we decode
+      them); a handful of coprocessor/VFP/DSP/ARMv8-M encodings, all in
+      data and UNDEFINED on a Cortex-M3.
+
+      cabal run -v0 anamorph -- disasm Thumb2 <image.bin> --base 0x08005000 --start 0x08005100
+
+      (The parity check runs both tools at base 0x08000000; text is
+      base-independent except branch targets, which shift together.)
+      PC-relative literal loads are annotated with the loaded value
+      (`; =0x40004c00`) and passed to the semantics as a constant.
+
+## Decompiler
+
+`anamorph decompile` turns functions into C. Several functions at once
+share one whole-image analysis, so that is much faster than one per run:
+
+```sh
+cabal run -v0 anamorph -- decompile C28x   <image.bin> --base 0x3d8000   --func 0x3e0a0e
+cabal run -v0 anamorph -- decompile Thumb2 <image.bin> --base 0x08005000 --func 0x0800695c [--func ...] [--out DIR]
+tools/decompile_survey.sh C28x   <image.bin> 0x3d8000   <listing.asm> [outdir]
+tools/decompile_survey.sh Thumb2 <image.bin> 0x08005000 <listing.asm> [outdir]
+```
+
+The survey decompiles every direct call target found in a listing (from
+`anamorph disasm`) in a few seconds and counts what is left (TODO holes,
+gotos, loops).
+
+### Modules
+
+- `Disasm.IR.Typed`: the width-typed IR the lifters produce (x86 today;
+  Thumb-2 and C28x are being moved to it, plan 0.2 S1). Every expression
+  has its width in its type; registers carry their widths.
+- `Disasm.IR`: CPU-agnostic IR (`Expr`, `Stmt`, memory sizes in bits) and
+  `RegModel`, everything the decompiler knows about a CPU: register
+  overlap and halves (ACC = AH:AL), mode registers, argument/return/
+  caller-save registers, stack pointer and direction, link register,
+  registers whose writes are effects (interrupt masks), code-pointer
+  constants, and the chip's address map (`rmMemSym`/`rmPtrSym`).
+- Per plugin: `Disasm.ISA.<cpu>.Sem` (lifter + `RegModel`, exported as the
+  `Semantics` in `isaSem`) and a chip table (`Disasm.ISA.C28x.F2806x`,
+  `Disasm.ISA.Thumb2.STM32F1`).
+- `Disasm.Decompile.Program`: whole-image facts. `CFG`: lifting and basic
+  blocks. `Flow`: frame, propagation, liveness, folding. `Structure`:
+  loops/if/switch and sugar. `Disasm.Decompile`: the pipeline and the C
+  emitter. None of these know any CPU.
+
+### Pipeline
+
+Everything is exact or marked: unmodelled instructions stay `/* TODO */`,
+unknown values stay visible, shapes not proven stay `goto`.
+
+1. **Whole image** (`Program`): a sweep at every aligned address collects
+   direct call sites and code-pointer constants: these are the functions.
+   - *Parameters* (callee side): argument registers live on entry, after
+     the frame pass. Calls inside read their callee's parameters, iterated
+     to a fixpoint over the call graph. Stack arguments too: incoming stack
+     slots read before being written.
+   - *Return values* (caller side): a return register counts when some
+     caller reads it after the call. No direct callers (interrupt
+     handlers, callbacks) means unknown, and the last write stays visible.
+2. **Lift + CFG** by recursive descent: only code something branches to is
+   decoded. A jump to a known function is a tail call. A jump table
+   (`tbb`/`tbh`) becomes a switch. Its length comes from the bounds check
+   before it, or else from the guard on every path into it; cases that
+   guard excludes, and blocks nothing reaches, are dropped.
+3. **Frame**: the stack pointer becomes entry-SP + constant at every
+   point. Adjustments disappear; a callee-saved register's save on entry
+   and restores before return are hidden when the slot is used for nothing
+   else. If no pointer into the frame is ever formed, each slot used at one
+   offset and width becomes a variable (`local_N`; `stk_N` for incoming
+   arguments). A caller's stores into the callee's argument slots become
+   call arguments.
+4. **Propagation** (copy/constant): DP/SXM/PM dataflow over the whole CFG.
+   A block whose predecessors all come earlier starts from the bindings
+   they agree on, which lets a compare feed a chain of branches. Calls keep
+   what the ABI says they preserve. Constant halves combine
+   (AL = 8, AH = 1 give ACC = 0x10008). Memory reads are never duplicated
+   or moved.
+5. **Liveness + dead code**, global: only return registers (and
+   unsaved callee-saved ones) are live at a return. Device-register reads
+   are kept even when unused (reading can clear flags). Call results are
+   shown where used (`r0 = f(...)`).
+6. **Temporaries**: `r = e; ...; x = f(r)` becomes `x = f(e)` when r is used
+   once and dead after, without moving any memory access past another.
+   That turns `r0 = RCC->CR; r0 |= 1; RCC->CR = r0` into
+   `RCC->CR = RCC->CR | 1`.
+7. **Short-circuit**: a branch block that does nothing but test is merged
+   into its only predecessor, giving `&&` / `||`.
+8. **Structuring**:
+   - loops with `break` (`do`/`while`/`for`, rotated loops entered at their
+     test);
+   - if/else, plus nested ifs folded to `&&`;
+   - `switch` with `case`/`break`;
+   - jumps to a shared return become `return`;
+   - `return f(...)`.
+9. **Emit**:
+   - the signature comes from step 1;
+   - globals are named (`g_ADDR` in RAM) and peripheral registers get the
+     vendor names (`RCC->CR`, `GpioDataRegs.GPBSET`);
+   - known compiler idioms print as C: `x - (x/k)*k` as `x % k`, `RPT ||
+     SUBCU(L)` as `/` and `%`, shift-and-add as `*`;
+   - expressions keep the IR's meaning (every value a 64-bit pattern, see
+     `Disasm.IR.Eval`). Each printed subexpression carries its C type and
+     a bound on its value; an operator prints in its natural C type when
+     that provably computes the same value, else one operand is widened
+     (`uint32_t` when only the low 32 bits are kept, e.g. an assignment
+     to a 32-bit variable, otherwise `uint64_t`). A shift whose count may
+     reach the width prints as `shl64`/`shr64`/`sar64`. The output
+     includes `include/fwdec.h`, which defines these, `sext_if`, and
+     `fw_ret`: what a function returning several registers returns
+     (x86-64 `rax:rdx`, C28x `ACC:XAR4`); callers unpack the ones they read;
+     Checked by property P3 (random expressions compiled with UBSan).
+
+### Tests
+
+```sh
+./build.sh props                 # all properties
+./build.sh props CPU 300         # one, with a case count
+./build.sh roundtrip --out DIR --jobs 4
+```
+
+- P1 `simplifyE keeps the value`, P2 `passes keep the meaning`: random
+  expressions and programs run through the IR interpreter before and
+  after.
+- P3 `C printer matches the IR`: random expressions printed, compiled
+  with clang `-fsanitize=undefined`, compared with the interpreter.
+- P4 `x86 lifter matches the CPU`: random instructions run natively
+  (`test/cpu/oracle.c`) and lifted.
+- `lowering keeps the value`: random well-typed expressions, typed
+  interpreter against the lowered expression in the 64-bit-pattern one.
+- P6 `propagation stays small`: no exponential growth when values are
+  substituted (an unrolled CRC once took the decompiler minutes).
+- Round trip (`roundtrip/`): 50 C programs x gcc/clang x O0/O1/O2/Os,
+  decompiled and recompiled; results and globals compared. See
+  `plans/0.1-roundtrip-bug-squash.md`.
+
+Builds and tests run under a cgroup memory cap (`tools/safe.sh`).
+
+### History
+
+- [x] Increments 1-3 (C28x): leaf functions; all AMODE=0 addressing modes,
+      ALU/multiplier semantics with SXM; CFG, DP/SXM dataflow, loops,
+      if/else, calls with arguments.
+- [x] ARM (Thumb-2) as a pure plugin, no ARM code in the decompiler.
+- [x] Readability pass (2026-12-14): steps 1, 3, 5-8 above, chip address
+      maps, switch tables, the RPT division idiom, the C28x instruction
+      tail. Survey totals before → after:
+
+      | | TODO | gotos | lines | loops |
+      |---|---|---|---|---|
+      | C28x (364 functions) | 88 → 17 | 1411 → 660 | 24466 → 20880 | 166 → 158 |
+      | ARM (521 functions) | 6 → 0 | 1255 → 820 | 36707 → 27080 | 129 → 67 |
+
+      Fewer "loops" is correct: the old count included phantom loops (jumps
+      back to a shared return or tail block, and switch-table bytes decoded
+      as code).
+- [ ] Next ideas: `LB *XAR7` jump tables (C28x), names for the remaining
+      ARM flags at loop heads (12 lines), mixed-width stack slots as
+      unions, call results folded into their single use, function names
+      from the STM32 StdPeriph/CMSIS signatures.
+
+## License
+
+Copyright (C) 2026 Jonas Claeson.
+
+Anamorph is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version. See `LICENSE`. Every source file carries the SPDX identifier
+`AGPL-3.0-or-later`.
+
+The C28x encoding table (`tools/c28x_encodings.json`, and the code generated
+from it) and the peripheral register names are facts transcribed from TI's
+and ST's public manuals (SPRU430, the F2806x and STM32F1 reference manuals).

@@ -1,0 +1,264 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | Whole-image facts the per-function decompiler needs: which addresses
+-- are functions, each function's parameters, and whether its callers use
+-- a return value.
+--
+--  * Functions: a sweep decodes at every aligned address of the image and
+--    keeps direct call targets. A sweep also decodes data and, on a
+--    byte-aligned CPU, instructions at misaligned offsets, so spurious
+--    targets exist, and one inside a real function would turn that
+--    function's own jump to it into a "tail call" (dropping code). So the
+--    functions are: the roots (requested entries, code pointers), closed
+--    under calls in code lifted from them by recursive descent; plus the
+--    target of each swept call that is not a misaligned decode inside that
+--    known code.
+--  * Parameters (callee side): the argument registers live on entry,
+--    where a call inside reads its callee's parameters. Iterated over the
+--    call graph to a fixpoint.
+--  * Return values (caller side): a return register counts when some
+--    caller reads it after the call before overwriting it. A function
+--    with no direct callers (interrupt handler, called through a
+--    pointer) has an unknown return value.
+module Disasm.Decompile.Program
+  ( Program(..)
+  , buildProgram
+  , paramsOf
+  ) where
+
+import           Data.List (nub, sortOn)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import           Data.Word (Word64)
+
+import Disasm.Core
+import Disasm.Decompile.CFG
+import Disasm.Decompile.Expr
+import Disasm.Decompile.Flow
+import Disasm.IR
+
+data Program = Program
+  { pFuncs  :: S.Set Word64
+  , pParams :: M.Map Word64 [String]
+  , pRets   :: M.Map Word64 [String]   -- ^ absent: no direct callers (unknown)
+  , pClobbers :: M.Map Word64 [String] -- ^ registers a call may change (summary)
+  , pStackSlots :: M.Map Word64 [Integer]
+                                       -- ^ stack arguments a function reads: offsets
+                                       --   from its entry stack pointer
+  }
+
+buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
+buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
+  where
+    rm0   = semRegs sem
+    rm    = rm0 { rmClobbersOf = \t -> case t of
+                    Const g -> M.lookup (fromInteger g) clobbers
+                    _       -> Nothing }
+
+    -- the caller-save registers each function may change: those it
+    -- writes, and those its direct callees may change (fixpoint). An
+    -- indirect call, a helper with its own convention or an unlifted
+    -- instruction may change any. Compilers use this for functions they
+    -- can see (gcc's IPA-RA keeps a value in a caller-save register
+    -- across a call to a function that leaves it alone).
+    clobbers = fixc (0 :: Int) (M.map (const S.empty) blocksOf)
+    fixc k m | k >= 32 || m' == m = M.map S.toList m'
+             | otherwise          = fixc (k + 1) m'
+      where m' = M.map (S.fromList . clobbersOf m) blocksOf
+    allSave = rmCallerSave rm0
+    clobbersOf m bs =
+      [ c | c <- allSave
+          , or [ hit m c s | b <- bs, s <- bStmts b ] ]
+    hit m c s = case s of
+      Set w _ -> w `elem` rmOverlaps rm0 c
+      Call (Const g) [] _ _ | Just cs <- M.lookup (fromInteger g) m -> c `S.member` cs
+      Call{}  -> True
+      Todo{}  -> True
+      _       -> False
+    lift  = semLift sem
+    step  = fromIntegral (max 1 (isaAlign isa))
+    end   = imgBase img + imgSize img
+    sites0 = [ (a, a + fromIntegral (insnUnits insn), fromInteger t)
+            | a <- [imgBase img, imgBase img + step .. end - 1]
+            , Right insn <- [isaDecode isa img a]
+            , Call (Const t) _ _ _ <- lift insn
+            , t >= toInteger (imgBase img), t < toInteger end ]
+    -- functions only reached through pointers (callbacks, Reset_Handler's
+    -- targets): constants the plugin recognises as code pointers
+    ptrs  = [ p | a <- [imgBase img, imgBase img + step .. end - 1]
+                , Right insn <- [isaDecode isa img a]
+                , Set _ (Const v) <- lift insn
+                , Just p <- [rmCodePtr rm v], p >= imgBase img, p < end ]
+    inImg t = t >= toInteger (imgBase img) && t < toInteger end
+    -- recursive descent with no function boundaries but the entry itself
+    bodyOf f = liftFunction isa lift S.empty img f
+    callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
+    trusted = close (S.fromList (ptrs ++ extra)) (S.fromList (ptrs ++ extra))
+    close acc frontier
+      | S.null frontier = acc
+      | otherwise = let new = S.unions (map callsIn (S.toList frontier)) `S.difference` acc
+                    in close (S.union acc new) new
+    -- the code the trusted functions are made of: instruction starts, and
+    -- every unit their instructions cover
+    known  = S.fromList [ a | f <- S.toList trusted, (a, _) <- bodyOf f ]
+    covers = S.fromList [ u | a <- S.toList known, Right insn <- [isaDecode isa img a]
+                            , u <- [a .. a + fromIntegral (max 1 (insnUnits insn)) - 1] ]
+    -- a swept call decoded in the middle of known code is a misaligned
+    -- decode, not a call (sites in code nothing known reaches still count:
+    -- interrupt handlers, code only reached through pointers)
+    sites = [ (r, t) | (a, r, t) <- sites0, a `S.member` known || a `S.notMember` covers ]
+    funcs = S.union trusted (S.fromList (map snd sites))
+
+    unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
+    blocksOf = M.fromList [ (f, functionBlocks isa lift funcs img f) | f <- S.toList funcs ]
+
+    -- parameters are found after the frame pass: "push {r2, r3, lr}" only
+    -- reserves stack space, and the dead stores it becomes do not count
+    params = fixp (0 :: Int) (M.fromList [ (f, []) | f <- S.toList funcs ])
+    fixp k ps
+      | k >= 8 || ps' == ps = ps'
+      | otherwise           = fixp (k + 1) ps'
+      where ps' = M.mapWithKey (\f bs -> paramsOf rm f (frameOf ps f bs)) blocksOf
+    frameOf ps f bs = frBlocks (framePass rm unitBits (const []) f (map (annotateCalls rm (`M.lookup` ps)) bs))
+
+    -- incoming stack slots read before being written ("stk_*" variables)
+    stackSlots = M.filter (not . null) $ M.fromList
+      [ (f, sortOn abs [ c | r <- S.toList (liveIn (paramCfg rm (frBlocks fr)) f (frBlocks fr)), take 3 r == "stk"
+                           , Just c <- [M.lookup r (frSlots fr)] ])
+      | (f, bs) <- M.toList blocksOf
+      , let fr = framePass rm unitBits (const []) f (map (annotateCalls rm (`M.lookup` params)) bs) ]
+
+    -- a register the callee leaves alone still holds the caller's value
+    -- after the call: only what the callee may change can be returned
+    -- (it writes it, or a call it makes may)
+    rets = M.mapWithKey (\f rs -> filter (mayChange f) rs) $
+           M.map (normRets rm) (M.unionWith S.union cfgRets
+             (M.fromListWith S.union [ (t, usedAfter after) | (after, t) <- sites ]))
+    mayChange f r = case M.lookup f blocksOf of
+      Nothing -> True
+      Just bs -> or [ case s of
+                        Set w _ -> w `elem` rmOverlaps rm r
+                        Call{}  -> True
+                        _       -> False
+                    | b <- bs, s <- bStmts b ]
+
+    -- registers read after each call inside a known function, along every
+    -- path of the caller's CFG until overwritten; reaching the caller's
+    -- return reads what the caller itself returns (fixpoint)
+    cfgRets = fixr (0 :: Int) M.empty
+    fixr k m | k >= 8 || m' == m = m'
+             | otherwise         = fixr (k + 1) m'
+      where
+        m' = M.fromListWith S.union
+               [ (fromInteger t, readsAfter m g byS b j)
+               | (g, bs) <- M.toList blocksOf
+               , let byS = M.fromList [ (bStart b', b') | b' <- bs ]
+               , b <- bs, (j, Call (Const t) _ _ _) <- zip [0 :: Int ..] (bStmts b) ]
+    readsAfter m g byS b0 j0 = go (300 :: Int) S.empty [(drop (j0 + 1) (bStmts b0), bTerm b0, S.empty)] S.empty
+      where
+        -- exactly what the caller returns: a caller returning AL reads AL,
+        -- not the ACC around it
+        callerRets = M.findWithDefault S.empty g m
+        go _ _ [] acc = acc
+        go n seen ((ss, t, k) : work) acc
+          | n <= 0 = acc
+          | otherwise =
+              let (acc', k', stop) = stmts ss k acc
+              in if stop then go (n - 1) seen work acc'
+                 else let rdT = halves (termRegs t) `S.difference` k'
+                          acc2 = S.union acc' rdT
+                          nexts = [ (bStmts b, bTerm b, k') | s' <- succsOf t, not ((s', k') `S.member` seen)
+                                                            , Just b <- [M.lookup s' byS] ]
+                          seen' = foldr S.insert seen [ (s', k') | s' <- succsOf t ]
+                          atRet = case t of { TRet _ -> halves (S.toList callerRets) `S.difference` k'; _ -> S.empty }
+                      in go (n - 1) seen' (nexts ++ work) (S.unions [acc2, atRet])
+        stmts [] k acc = (acc, k, False)
+        stmts (s : rest) k acc =
+          let rd ss = halves ss `S.difference` k
+          in case s of
+               Set r e -> stmts rest (S.union k (S.fromList (rmParts rm r))) (S.union acc (rd (regsOf e)))
+               Call t@(Const g') _ _ _ ->
+                 stmts rest (S.union k (S.fromList (callClobbers rm t)))
+                       (S.union acc (rd (M.findWithDefault [] (fromInteger g') params)))
+               Call t _ _ _ -> stmts rest (S.union k (S.fromList (callClobbers rm t))) (S.union acc (rd (regsOf t)))
+               -- what it reads counts; past it nothing is known
+               Todo _ (ReadsRegs rs) -> (S.union acc (rd rs), k, True)
+               Todo _ ReadsAny       -> (S.union acc (rd (rmRetRegs rm)), k, True)
+               _ -> stmts rest k (S.union acc (rd (stmtReads s)))
+
+    -- a register that is exactly a pair of halves is read as its halves:
+    -- after MOVB AH,#0 and MOVB AL,#0 a read of ACC reads nothing older
+    halves = S.fromList . concatMap split
+      where split r = case rmSplit rm r of { [] -> [r]; hs -> concatMap split hs }
+
+    -- registers read after a call site, before being overwritten:
+    -- straight-line, up to 16 instructions, stopping at control flow
+    usedAfter a0 = go a0 (0 :: Int) S.empty S.empty
+      where
+        go a n killed acc
+          | n >= 16 = acc
+          | otherwise = case isaDecode isa img a of
+              Left _ -> acc
+              Right insn -> walk (lift insn) killed acc
+                              (\k' acc' -> go (a + fromIntegral (max 1 (insnUnits insn))) (n + 1) k' acc')
+        walk [] k acc cont = cont k acc
+        walk (s : rest) k acc cont =
+          let rd ss = S.fromList ss `S.difference` k
+          in case s of
+               Set r e   -> walk rest (S.union k (S.fromList (rmParts rm r))) (S.union acc (rd (regsOf e))) cont
+               Store{}   -> walk rest k (S.union acc (rd (stmtReads s))) cont
+               Call (Const g) _ _ _ -> S.union acc (rd (M.findWithDefault [] (fromInteger g) params))
+               Call t _ _ _ -> S.union acc (rd (regsOf t))
+               Todo _ (ReadsRegs rs) -> S.union acc (rd rs)
+               Todo _ ReadsAny       -> S.union acc (rd (rmRetRegs rm))
+               Intrinsic _ -> walk rest k acc cont
+               Comment _ -> walk rest k acc cont
+               _         -> S.union acc (rd (stmtReads s))   -- branches, return: stop
+
+-- | Parameters: argument registers live on entry. With positional
+-- arguments (AAPCS), using argument k means arguments 0..k-1 exist too.
+paramsOf :: RegModel -> Word64 -> [Block] -> [String]
+paramsOf rm entry bs =
+  let live = liveIn (paramCfg rm bs) entry bs
+      picked = pick [] (rmArgRegs rm)
+        where isLive a = a `S.member` live || (not (null (rmSplit rm a)) && all (`S.member` live) (rmSplit rm a))
+              pick acc [] = reverse acc
+              pick acc (a : as)
+                | isLive a, not (any (\p -> a `elem` rmOverlaps rm p) acc) = pick (a : acc) as
+                | otherwise = pick acc as
+  in if rmArgsPositional rm
+       then case [ i | (i, a) <- zip [0 :: Int ..] (rmArgRegs rm), a `elem` picked ] of
+              [] -> []
+              is -> take (maximum is + 1) (rmArgRegs rm)
+       else picked
+
+-- | Liveness for parameter discovery: at a return, the parts of the first
+-- return register that the function writes somewhere are live (a
+-- parameter may only flow into the result; a function that writes only
+-- AL returns at most AL, so this does not make ACC a parameter). An
+-- unlifted instruction reads what its plugin says; one that may read
+-- anything, and unknown code past the lifted region, may read every
+-- argument register (inventing a parameter is harmless, losing one is not).
+paramCfg :: RegModel -> [Block] -> LiveCfg
+paramCfg rm bs = LiveCfg
+  { lcRm = rm, lcAll = S.fromList (rmArgRegs rm), lcAtRet = const atRet, lcCallRd = const S.empty
+  , lcResults = \_ _ -> [], lcKeep = const False }
+  where
+    written = S.fromList (concat [ concatMap (rmParts rm) (writes s) | b <- bs, s <- bStmts b ])
+    writes s = case s of
+      Set r _ -> [r]
+      Call{}  -> rmCallerSave rm          -- the result may be the callee's
+      _       -> []
+    atRet = S.fromList [ p | c <- take 1 (rmRetRegs rm), p <- rmParts rm c, p `S.member` written ]
+
+-- | Which return registers callers read, by the narrowest name: callers
+-- that only ever read AL get AL, not ACC.
+normRets :: RegModel -> S.Set String -> [String]
+normRets rm used = nub
+  [ name
+  | c <- rmRetRegs rm
+  , let rs = [ r | r <- S.toList used, r `elem` rmOverlaps rm c ]
+  , not (null rs)
+  , let name = case nub rs of
+                 [p] | p /= c, p `elem` rmParts rm c -> p
+                 _ -> c ]
