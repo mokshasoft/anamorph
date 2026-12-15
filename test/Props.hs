@@ -72,6 +72,7 @@ import           Disasm.IR.Eval
   , wrap
   )
 import qualified Disasm.IR.Typed as T
+import           JumpTable (jumpTableTests)
 import           PrintC (printTests)
 import           Regs (regTests)
 import           Signatures (signatureTests)
@@ -113,6 +114,7 @@ main = defaultMain $ testGroup "properties"
   , typedTests
   , regTests
   , signatureTests
+  , jumpTableTests
   , treeTests
   ]
 

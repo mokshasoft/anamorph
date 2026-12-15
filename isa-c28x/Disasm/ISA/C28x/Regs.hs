@@ -23,7 +23,7 @@
 module Disasm.ISA.C28x.Regs
   ( r16, r32
   , acc, p, xt, t, sp, dp, ier, ifr
-  , xar, ar
+  , xar, ar, rh, stf, rb
   , cmpW, cmpL, cmpR, cmpQ, tc, sxm, pm, rpt
   , someReg
   , registers
@@ -53,6 +53,15 @@ dp = r16 "DP"
 ier = r16 "IER"
 ifr = r16 "IFR"
 
+-- | The FPU registers R0H-R7H and the FPU's status register; RB, the
+-- FPU's repeat block register.
+rh :: Integer -> Reg 'W32
+rh n = r32 ("R" ++ show n ++ "H")
+
+stf, rb :: Reg 'W32
+stf = r32 "STF"
+rb = r32 "RB"
+
 xar :: Integer -> Reg 'W32
 xar n = r32 ("XAR" ++ show n)
 
@@ -73,6 +82,7 @@ registers :: [SomeReg]
 registers = map someReg $
   ["ACC", "AL", "AH", "P", "PL", "PH", "XT", "T", "TL", "SP", "DP", "IER", "IFR"]
   ++ concat [ ["XAR" ++ show n, "AR" ++ show n] | n <- [0 .. 7 :: Int] ]
+  ++ [ "R" ++ show n ++ "H" | n <- [0 .. 7 :: Int] ] ++ ["STF", "RB"]
   ++ ["tc", "sxm", "pm", "rpt", "cmp.w", "cmp.lhs", "cmp.rhs", "cmp.q"]
 
 -- | The width of a register, by name.

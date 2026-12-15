@@ -3099,5 +3099,59 @@
    "0101011001001110",
    "CCCCCCCCCCCCCCCC"
   ]
+ },
+ {
+  "syntax": "MOV32 mem32,RaH",
+  "mnemonic": "MOV32",
+  "words": [
+   "1110001000000011",
+   "00000nnnLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV32 RaH,mem32",
+  "mnemonic": "MOV32",
+  "words": [
+   "1110001010101111",
+   "00000nnnLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV32 mem32,STF",
+  "mnemonic": "MOV32",
+  "words": [
+   "1110001000000000",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV32 STF,mem32",
+  "mnemonic": "MOV32",
+  "words": [
+   "1110001010000000",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SETFLG FLAG,VALUE",
+  "mnemonic": "SETFLG",
+  "words": [
+   "1110011000CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "PUSH RB",
+  "mnemonic": "PUSH",
+  "words": [
+   "1111111111110000"
+  ]
+ },
+ {
+  "syntax": "POP RB",
+  "mnemonic": "POP",
+  "words": [
+   "1111111111110001"
+  ]
  }
 ]

@@ -23,6 +23,7 @@ module Disasm.ISA.C28x.Sem
   ) where
 
 import           Data.Char (isDigit)
+import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe)
 import           Data.Word (Word16)
@@ -83,9 +84,12 @@ import           Disasm.ISA.C28x.Regs
   , pm
   , r16
   , r32
+  , rb
   , registers
+  , rh
   , rpt
   , sp
+  , stf
   , sxm
   , t
   , tc
@@ -188,6 +192,9 @@ liftT insn = case opOf syntax of
   Just Op.MOV_ACC_K16bit_Shl_K0_15 -> Set acc (Shift Shl (ext (k16 (f "C"))) (k32 (f "SHFT"))) : nz32 acc
   Just Op.MOVU_ACC_loc16   -> load16 (\v -> Set acc (ZExt v) : nz32 acc)
   Just Op.ADD_ACC_loc16_Shl_K0 -> load16 (\v -> Set acc (Bin Add accE (ext v)) : nz32 acc)
+  Just Op.ADD_ACC_loc16_Shl_K1_15 -> load16 (\v -> Set acc (Bin Add accE (Shift Shl (ext v) (k32 (f "SHFT")))) : nz32 acc)
+  Just Op.ADD_ACC_K16bit_Shl_K0_15 -> Set acc (Bin Add accE (Shift Shl (ext (k16 (f "C"))) (k32 (f "SHFT")))) : nz32 acc
+  Just Op.ADDL_ACC_P_Shl_PM -> Set acc (Bin Add accE (Shift Shl (RegE p) (RegE pm))) : nz32 acc
   Just Op.ADDU_ACC_loc16   -> load16 (\v -> Set acc (Bin Add accE (ZExt v)) : nz32 acc)
   Just Op.SUBU_ACC_loc16   -> load16 (\v -> Set acc (Bin Sub accE (ZExt v)) : nz32 acc)
   Just Op.ADDB_ACC_K8bit   -> Set acc (Bin Add accE (k32 (f "C"))) : nz32 acc
@@ -314,6 +321,33 @@ liftT insn = case opOf syntax of
   Just Op.OR_IFR_K16bit    -> [Set ifr (Bin Or (RegE ifr) (k16 (f "C")))]
   Just Op.MOV_IER_loc16    -> load16 (\v -> [Set ier v])
   Just Op.MOV_loc16_IER    -> store16 (RegE ier)
+  -- FPU registers, as interrupt handlers save and restore them. The
+  -- arithmetic is not decoded. A load into RaH also sets STF's number flags.
+  Just Op.MOV32_mem32_RaH  -> store32 (RegE (rh (f "n")))
+  Just Op.MOV32_RaH_mem32  -> load32 (\v -> [Set (rh (f "n")) v, Set stf (Unk "stf_of_load(STF)")])
+  Just Op.MOV32_mem32_STF  -> store32 (RegE stf)
+  Just Op.MOV32_STF_mem32  -> load32 (\v -> [Set stf v])
+  -- 11 bits of which flags, 11 bits of their values
+  Just Op.SETFLG_FLAG_VALUE ->
+    let (which, value) = (f "C" `div` 0x800, f "C" `mod` 0x800)
+    in [Set stf (Bin Or (Bin And (RegE stf) (k32 (0xFFFFFFFF - which))) (Bin And (k32 value) (k32 which)))]
+  Just Op.PUSH_RB          -> store32' 0xBD (RegE rb)
+  Just Op.POP_RB           -> load32' 0xBE (\v -> [Set rb v])
+  -- the upper halves of XAR1 and XAR0, as one 32-bit word
+  Just Op.PUSH_AR1H_Colon_AR0H ->
+    store32' 0xBD (Bin Or (Bin And (RegE (xar 1)) (k32 0xFFFF0000)) (Shift Shr (RegE (xar 0)) (k32 16)))
+  Just Op.POP_AR1H_Colon_AR0H -> load32' 0xBE (\v ->
+    [ Set (xar 1) (Bin Or (Bin And (RegE (xar 1)) (k32 0xFFFF)) (Bin And v (k32 0xFFFF0000)))
+    , Set (xar 0) (Bin Or (Bin And (RegE (xar 0)) (k32 0xFFFF)) (Shift Shl v (k32 16))) ])
+  -- ASP makes an odd SP even and NASP takes that back. Nothing between them
+  -- depends on it: the frame's addresses are relative to the aligned SP.
+  Just Op.ASP              -> [Intrinsic "ASP"]
+  Just Op.NASP             -> [Intrinsic "NASP"]
+  Just Op.C28ADDR          -> [Intrinsic "C28ADDR"]
+  Just op | op `elem` [Op.SETC_OVM, Op.SETC_TC, Op.SETC_INTM, Op.SETC_DBGM, Op.SETC_PAGE0, Op.SETC_VMAP, Op.SETC_Mode]
+          , Just ss <- modeBits "SETC" 1 -> ss
+          | op `elem` [Op.CLRC_OVM, Op.CLRC_TC, Op.CLRC_INTM, Op.CLRC_DBGM, Op.CLRC_PAGE0, Op.CLRC_VMAP, Op.CLRC_mode]
+          , Just ss <- modeBits "CLRC" 0 -> ss
   Just Op.LRETE            -> [Ret]
   Just Op.IRET             -> [Ret]
 
@@ -327,6 +361,15 @@ liftT insn = case opOf syntax of
     | otherwise            -> Todo syntax todoReads : clobberModes ++ clobberSP
   where
     syntax = fromMaybe (insnMnemonic insn) (insnComment insn)
+    -- SETC / CLRC with a mask of status bits: SXM and TC are tracked, the
+    -- carry is not (Nothing), the others control the CPU.
+    modeBits mn v
+      | has 3     = Nothing
+      | otherwise = Just ([ Set sxm (cnst v) | has 0 ] ++ [ Set tc (cnst v) | has 2 ]
+                          ++ [ Intrinsic (mn ++ "(" ++ intercalate ", " cpu ++ ")") | not (null cpu) ])
+      where
+        has n = odd (head raws `div` 2 ^ (n :: Int))
+        cpu = [ nm | (n, nm) <- [(1, "OVM"), (4, "INTM"), (5, "DBGM"), (6, "PAGE0"), (7, "VMAP")], has n ]
     -- What an unmodelled instruction may read. A pop, a stack alignment or a
     -- debug stop reads no register a caller or a callee could have left a
     -- value in; saying so keeps it from looking like a use of the return
