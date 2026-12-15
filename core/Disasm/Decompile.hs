@@ -58,12 +58,11 @@ import           Disasm.Decompile.Frame
   )
 import           Disasm.Decompile.Print
   ( Ctx(Ctx)
-  , Globals(gSizes)
+  , Globals(gSizes, gVotes)
   , arrayDecls
   , arraysOf
   , cExprs
   , ctype
-  , cWidth
   , frameStorage
   , globalsOf
   , hexA
@@ -73,6 +72,8 @@ import           Disasm.Decompile.Print
   , recordsIn
   , recordsOf
   , render
+  , signVotes
+  , stype
   , usedRegs
   )
 import           Disasm.Decompile.Program
@@ -201,9 +202,13 @@ decompileWith isa sem img prog entry =
                                                     , c `elem` maybe [] sigStack (sigAt entry) ])
       params   = maybe [] sigParams (sigAt entry) ++ stkParams
       retsOf g = maybe [] (fromMaybe [] . sigRets) (sigAt g)
-      ctx gl   = Ctx rm (gSizes gl) unitBits (arrays gl) (recordsOf unitBits gl) used varBits retsOf
+      ctx gl   = Ctx rm (gSizes gl) unitBits (arrays gl) (recordsOf unitBits gl) (signed gl) used varBits retsOf
+      -- declared signed: the variables mostly read that way
+      signed gl = S.filter (not . rmIO rm) $ M.keysSet $ M.filter (> 0) $
+                  M.union (gVotes gl) (M.withoutKeys (signVotes rm varBits cs) (M.keysSet (gSizes gl)))
+      typeOf gl v = stype (v `S.member` signed gl) :: Int -> String
       arrays gl = arraysOf rm unitBits (recordsOf unitBits gl) (concatMap cExprs cs)
-      globals  = globalsOf rm unitBits cs
+      globals  = globalsOf rm varBits unitBits cs
       -- every name the printed code uses has a width: a frame local, a
       -- register of the function's typed IR (machine registers, the core's
       -- temporaries, flag copies) or one of the register file's (a
@@ -222,17 +227,17 @@ decompileWith isa sem img prog entry =
                    [r]     -> ctype (varBits r)
                    []      -> "void"
                    _       -> "fw_ret"
-      sig      = retType ++ " sub_" ++ hexA entry ++ "("
-                 ++ (if null params then "void" else intercalate ", " [ ctype (varBits r) ++ " " ++ r | r <- params ])
+      sig gl   = retType ++ " sub_" ++ hexA entry ++ "("
+                 ++ (if null params then "void" else intercalate ", " [ typeOf gl r (varBits r) ++ " " ++ r | r <- params ])
                  ++ ")"
       notes    = [ "/* " ++ n ++ " */" | Just n <- [frNote frame] ]
                  ++ [ "/* no direct callers (interrupt handler or called through a pointer): return value unknown */"
                     | isNothing retsKnown ]
       used'    = usedRegs cs
-      decls    = [ ctype n ++ " " ++ v ++ ";" | (v, n) <- sortOn fst (M.toList locals), v `S.member` used'
+      decls gl = [ typeOf gl v n ++ " " ++ v ++ ";" | (v, n) <- sortOn fst (M.toList locals), v `S.member` used'
                                             , v `notElem` stkParams ]
       -- registers used as variables, by width
-      regVars  = [ (cWidth (varBits r), r) | r <- S.toList used', r `notElem` params, not (M.member r locals)
+      regVars gl = [ (typeOf gl r (varBits r), r) | r <- S.toList used', r `notElem` params, not (M.member r locals)
                                        , r /= "sp0", not (rmIO rm r), all (\c -> c == '_' || isAlphaNum c) r ]
       -- A register read before it is written (the caller's value: the upper
       -- bits around a byte write such as setcc, a callee-saved register
@@ -240,20 +245,20 @@ decompileWith isa sem img prog entry =
       -- of it. The machine code never depends on those bits, so 0 is as
       -- good as any value, and defined.
       liveAtEntry = liveIn cfg entry bs3
-      regDecls = [ ctype n ++ " " ++ intercalate ", " [ r ++ (if r `S.member` liveAtEntry then " = 0" else "")
-                                                       | (n', r) <- regVars, n' == n ] ++ ";"
-                 | n <- nub (sortOn id (map fst regVars)) ]
+      regDecls gl = [ t ++ " " ++ intercalate ", " [ r ++ (if r `S.member` liveAtEntry then " = 0" else "")
+                                                       | (t', r) <- regVars gl, t' == t ] ++ ";"
+                 | t <- nub (sortOn (\t -> (length t, t)) (map fst (regVars gl))) ]
       -- a frame whose address escapes stays memory: give it storage
       frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame) (concatMap cExprs cs)
-      text gl  = unlines $ [ "extern " ++ ctype n ++ " " ++ g ++ ";" | (g, _) <- M.toList (gSizes globals)
+      text gl  = unlines $ [ "extern " ++ typeOf gl g n ++ " " ++ g ++ ";" | (g, _) <- M.toList (gSizes globals)
                            , let n = M.findWithDefault 8 g (gSizes gl) ]
              -- a CPU control register is the machine's, not the function's
              ++ [ "extern volatile " ++ ctype (varBits r) ++ " " ++ r ++ ";" | r <- S.toList used', rmIO rm r ]
              ++ recordDecls unitBits (recordsIn rm unitBits (recordsOf unitBits gl) (concatMap cExprs cs))
              ++ arrayDecls (arrays gl)
-             ++ notes ++ [sig, "{"]
-             ++ map ("    " ++) (regDecls ++ decls ++ frameDecl
-                                ++ [ "" | not (null (regDecls ++ decls ++ frameDecl)) ]
+             ++ notes ++ [sig gl, "{"]
+             ++ map ("    " ++) (regDecls gl ++ decls gl ++ frameDecl
+                                ++ [ "" | not (null (regDecls gl ++ decls gl ++ frameDecl)) ]
                                 ++ concatMap (render (ctx gl) 0) cs)
              ++ ["}"]
   in (globals, text)

@@ -12,7 +12,8 @@ module PrintC (printTests) where
 
 import           Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
-import           Disasm.Decompile.Print (printAccesses, printExpr, printExprN)
+import qualified Data.Set as S
+import           Disasm.Decompile.Print (printAccesses, printExpr, printExprN, stype)
 import           Disasm.IR
   ( BinOp
         ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
@@ -45,8 +46,10 @@ import           Test.Tasty.QuickCheck
   , conjoin
   , counterexample
   , elements
+  , forAll
   , frequency
   , ioProperty
+  , sublistOf
   , testProperty
   , vectorOf
   )
@@ -132,13 +135,18 @@ fwdecH :: IO FilePath
 fwdecH = makeAbsolute "include/fwdec.h"
 
 propPrint :: Batch -> Property
-propPrint (Batch ens vss) = runTexts [] ens texts vss
-  where texts = [ if n == 64 then printExpr rm bitsOf e
-                  else "(uint" ++ show n ++ "_t)(" ++ printExprN rm bitsOf n e ++ ")" | (e, n) <- ens ]
+propPrint (Batch ens vss) = forAll signedVars $ \sg ->
+  let texts = [ if n == 64 then printExpr rm bitsOf sg e
+                  else "(uint" ++ show n ++ "_t)(" ++ printExprN rm bitsOf sg n e ++ ")" | (e, n) <- ens ]
+  in runTexts sg [] ens texts vss
+
+-- | The variables declared signed: any of them, the meaning is the same.
+signedVars :: Gen (S.Set String)
+signedVars = S.fromList <$> sublistOf (map fst vars)
 
 -- | Compile and run texts, each of which must have its expression's value.
-runTexts :: [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
-runTexts decls ens texts vss = ioProperty $ do
+runTexts :: S.Set String -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
+runTexts sg decls ens texts vss = ioProperty $ do
   tmp <- getTemporaryDirectory
   hdr <- fwdecH
   (src, h) <- openTempFile tmp "p3.c"
@@ -147,8 +155,9 @@ runTexts decls ens texts vss = ioProperty $ do
   hClose h2
   let es = map fst ens
       fn i t = "static uint64_t f" ++ show (i :: Int)
-               ++ "(uint8_t v8, uint16_t v16, uint32_t v32, uint64_t v64) { (void)v8; (void)v16; (void)v32; (void)v64; return "
+               ++ "(uint8_t a8, uint16_t a16, uint32_t a32, uint64_t a64) { " ++ params ++ "return "
                ++ t ++ "; }"
+      params = concat [ stype (v `S.member` sg) n ++ " " ++ v ++ " = a" ++ show n ++ "; (void)" ++ v ++ "; " | (v, n) <- vars ]
       prog = unlines $
         [ "#include <stdint.h>", "#include <stdio.h>", "#include \"" ++ hdr ++ "\"" ]
         ++ decls ++ zipWith fn [0 ..] texts
@@ -251,12 +260,12 @@ instance Arbitrary Accesses where
         Bin Add <$> summed (take j rotated) <*> summed (drop j rotated)
 
 propAccess :: Accesses -> Property
-propAccess (Accesses (as, vss)) =
-  -- (the declarations twice: every function printed to a file has its own)
-  conjoin [ runTexts (decls ++ decls) [ (a, 64) | (a, _) <- as' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
-          , counterexample "no record is accessed" (any ("rec_" `isPrefixOf`) lvals)
-          , counterexample "no array is accessed" (any ("arr_" `isPrefixOf`) lvals) ]
+propAccess (Accesses (as, vss)) = forAll signedVars $ \sg ->
+  let (decls, lvals) = printAccesses ramRm bitsOf sg 8 as'
+  in -- (the declarations twice: every function printed to a file has its own)
+     conjoin [ runTexts sg (decls ++ decls) [ (a, 64) | (a, _) <- as' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
+             , counterexample "no record is accessed" (any ("rec_" `isPrefixOf`) lvals)
+             , counterexample "no array is accessed" (any ("arr_" `isPrefixOf`) lvals) ]
   where
     as' = [ (simplifyE a, n) | (a, n) <- as ]
-    (decls, lvals) = printAccesses ramRm bitsOf 8 as'
     ramRm = rm { rmMemSym = \k _ -> if k >= 0x1000 then Just (MemVar ("g_" ++ showHex k "")) else Nothing }
