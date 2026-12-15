@@ -46,11 +46,10 @@ import           Disasm.IR.Typed
   , Conv(Own)
   , Expr(Bin, Logic, MemE, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd)
-  , Reads(ReadsAny)
+  , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
   , RelOp(Eq, Lt, Ne)
   , ShOp(Sar, Shl, Shr)
-  , SomeReg(SomeReg)
   , SomeReg(SomeReg)
   , Stmt(Call, Goto, IfGoto, Intrinsic, Ret, Set, Store, Todo)
   , UnOp(Inv, Neg)
@@ -78,6 +77,8 @@ import           Disasm.ISA.C28x.Regs
   , cmpR
   , cmpW
   , dp
+  , ier
+  , ifr
   , p
   , pm
   , r16
@@ -307,6 +308,12 @@ liftT insn = case opOf syntax of
          , Set acc  (Sel ok (Bin UMod (RegE p) v) (Unk "subcul_step(ACC)"))
          , Set p    (RegE cmpQ)
          , Set rpt  (k32 (-1)) ])
+  Just Op.AND_IER_K16bit   -> [Set ier (Bin And (RegE ier) (k16 (f "C")))]
+  Just Op.AND_IFR_K16bit   -> [Set ifr (Bin And (RegE ifr) (k16 (f "C")))]
+  Just Op.OR_IER_K16bit    -> [Set ier (Bin Or (RegE ier) (k16 (f "C")))]
+  Just Op.OR_IFR_K16bit    -> [Set ifr (Bin Or (RegE ifr) (k16 (f "C")))]
+  Just Op.MOV_IER_loc16    -> load16 (\v -> [Set ier v])
+  Just Op.MOV_loc16_IER    -> store16 (RegE ier)
   Just Op.LRETE            -> [Ret]
   Just Op.IRET             -> [Ret]
 
@@ -317,9 +324,16 @@ liftT insn = case opOf syntax of
     | Just r <- movlXarImm -> [Set r (k32 (f "C"))]               -- MOVL XARn, #22bit
     | Just r <- movlXarLoc -> load32 (\v -> [Set r v])            -- MOVL XARn, loc32
     | Just r <- movlLocXar -> store32 (RegE r)                    -- MOVL loc32, XARn
-    | otherwise            -> Todo syntax ReadsAny : clobberModes ++ clobberSP
+    | otherwise            -> Todo syntax todoReads : clobberModes ++ clobberSP
   where
     syntax = fromMaybe (insnMnemonic insn) (insnComment insn)
+    -- What an unmodelled instruction may read. A pop, a stack alignment or a
+    -- debug stop reads no register a caller or a callee could have left a
+    -- value in; saying so keeps it from looking like a use of the return
+    -- registers of every function called before it.
+    todoReads
+      | take 4 syntax == "POP " || syntax `elem` ["ASP", "NASP", "ESTOP0", "ESTOP1"] = ReadsRegs [SomeReg sp]
+      | otherwise = ReadsAny
     -- an unmodelled instruction keeps the mode registers unless it could
     -- touch them (DP, status register ST1 = SXM/PM/..., mode set/clear);
     -- "m := m" leaves m unknown without emitting anything

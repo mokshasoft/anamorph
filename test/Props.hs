@@ -73,6 +73,7 @@ import           Disasm.IR.Eval
 import qualified Disasm.IR.Typed as T
 import           PrintC (printTests)
 import           Regs (regTests)
+import           Signatures (signatureTests)
 import           Test.Tasty (adjustOption, defaultMain, testGroup)
 import           Test.Tasty.QuickCheck
   ( Arbitrary(arbitrary, shrink)
@@ -109,6 +110,7 @@ main = defaultMain $ testGroup "properties"
   , printTests
   , typedTests
   , regTests
+  , signatureTests
   ]
 
 -- ---------------------------------------------------------------------------

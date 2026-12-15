@@ -79,7 +79,7 @@ import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (gotoCounts, structure, sugar)
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmCallerSave, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
+  ( RegModel(rmArgRegs, rmCallerSave, rmIO, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
   , Stmt(Set)
   , flatModel
   , rmOverlaps
@@ -225,7 +225,7 @@ decompileWith isa sem img prog entry =
                                             , v `notElem` stkParams ]
       -- registers used as variables, by width
       regVars  = [ (cWidth (varBits r), r) | r <- S.toList used', r `notElem` params, not (M.member r locals)
-                                       , r /= "sp0", all (\c -> c == '_' || isAlphaNum c) r ]
+                                       , r /= "sp0", not (rmIO rm r), all (\c -> c == '_' || isAlphaNum c) r ]
       -- A register read before it is written (the caller's value: the upper
       -- bits around a byte write such as setcc, a callee-saved register
       -- being saved) has no value in C, and a compiler may assume anything
@@ -239,6 +239,8 @@ decompileWith isa sem img prog entry =
       frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame) (concatMap cExprs cs)
       text gl  = unlines $ [ "extern " ++ ctype n ++ " " ++ g ++ ";" | (g, _) <- M.toList (globalSizes rm cs)
                            , let n = M.findWithDefault 8 g gl ]
+             -- a CPU control register is the machine's, not the function's
+             ++ [ "extern volatile " ++ ctype (varBits r) ++ " " ++ r ++ ";" | r <- S.toList used', rmIO rm r ]
              ++ notes ++ [sig, "{"]
              ++ map ("    " ++) (regDecls ++ decls ++ frameDecl
                                 ++ [ "" | not (null (regDecls ++ decls ++ frameDecl)) ]

@@ -220,9 +220,10 @@ backBlock cfg liveEnd ss = foldr step ([], expandLive (lcRm cfg) liveEnd) ss
         let res = lcResults cfg (SomeExpr t) live
             -- a helper with its own convention (C28x FFC) may read any
             -- machine register (its reads are not known until its return
-            -- is) and change any; the core's own variables pass it by
+            -- is) and need not change any: what is live after it is live
+            -- before it
             liveBefore = case c of
-              Own _ -> S.union (S.filter (`M.notMember` rmRegs rm) live) (expandLive rm (lcAll cfg))
+              Own _ -> S.union live (expandLive rm (lcAll cfg))
               Std _ ->
                   S.unions [ killAll live (callClobbers rm c)
                            , reads (SomeExpr t : [ SomeExpr e | Arg _ e <- args ])
@@ -231,7 +232,7 @@ backBlock cfg liveEnd ss = foldr step ([], expandLive (lcRm cfg) liveEnd) ss
       -- an unlifted instruction reads what its plugin says; it may write
       -- anything, so it kills nothing
       Todo _ (ReadsRegs rs) -> (s : acc, S.union live (expandLive rm (S.fromList (map someName rs))))
-      Todo _ ReadsAny       -> (s : acc, expandLive rm (lcAll cfg))
+      Todo _ ReadsAny       -> (s : acc, S.union live (expandLive rm (lcAll cfg)))
       _      -> (s : acc, S.union live (expandLive rm (S.fromList (stmtNames s))))
 
 -- | A register that is exactly a pair of halves is live as its halves, so
