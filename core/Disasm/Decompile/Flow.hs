@@ -20,6 +20,7 @@ module Disasm.Decompile.Flow
   , LiveCfg(..)
   , liveness
   , liveIn
+  , liveIns
   , dse
   , foldTemps
   , foldConds
@@ -46,9 +47,12 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmIO, rmOverlaps, rmParts, rmRegs, rmSplit, rmVirtual)
+  ( RegModel(rmArgRegs, rmIO, rmRegs, rmVirtual)
   , callClobbers
   , rmCallerSave
+  , rmOverlaps
+  , rmParts
+  , rmSplit
   )
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
@@ -108,7 +112,8 @@ simplifyStmt s = case s of
 -- parameters are known gets exactly those registers; any other call (an
 -- indirect one, or to code whose parameters are unknown) may read every
 -- argument register, so it gets all of them: a value passed through
--- unchanged from the caller's own parameters is an argument too. A
+-- unchanged from the caller's own parameters is an argument too
+-- (a part of a register already passed whole would only repeat it). A
 -- direct call with the usual convention to a function whose clobbers are
 -- known keeps the caller-save registers it leaves alone.
 annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> TBlock -> TBlock
@@ -118,7 +123,7 @@ annotateCalls rm params clobbers b = b { bStmts = map ann (bStmts b) }
       Call t c _ res ->
         let rs = case t of
               Const g | Just ps <- params (fromInteger g) -> ps
-              _ -> rmArgRegs rm
+              _ -> [ r | r <- rmArgRegs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (rmArgRegs rm)) ]
             c' = case (t, c) of
               (Const g, Std _) | Just cs <- clobbers (fromInteger g) ->
                 Std [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ]

@@ -40,8 +40,8 @@ import           Disasm.IR
   ( MemSym(MemVar)
   , RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
-          rmSP, rmSplit, rmStackDown, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
+          rmViews, rmVirtual )
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -133,9 +133,7 @@ flagRegs = [ccE, ccB, ccBE, ccS, ccL, ccLE, ccO, ccP]
 -- rbx, rbp, r12-r15 and rsp are callee-saved.
 regModel :: RegModel
 regModel = RegModel
-  { rmOverlaps   = \r -> [r]
-  , rmParts      = \r -> [r]
-  , rmSplit      = const []
+  { rmViews      = []
   , rmVirtual    = \r -> "cc." `isPrefixOf` r || "sw." `isPrefixOf` r
   , rmModes      = []
   , rmArgRegs    = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]

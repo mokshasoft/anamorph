@@ -26,6 +26,7 @@ import           Disasm.Decompile.CFG
   , checkFunction
   , linkReturns
   , lowerBlock
+  , mapTTerm
   , toBlocks
   )
 import           Disasm.Decompile.Expr (exprSize)
@@ -35,11 +36,13 @@ import           Disasm.Decompile.Flow
   , dse
   , foldConds
   , foldTemps
+  , liveIns
   , lowerSimplified
   , pruneUnreachable
   , stmtNames
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
+import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (C, structure, sugar)
 import           Disasm.IR
   ( BinOp
@@ -48,17 +51,19 @@ import           Disasm.IR
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
-          rmSP, rmSplit, rmStackDown, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
+          rmViews, rmVirtual )
   , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+  , flatModel
+  , rmOverlaps
   , simplifyE
   )
 import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
   , Event
   , Outcome(Done, OutOfFuel, Undefined)
-  , St(stMem)
+  , St(stMem, stRegInit)
   , evalE
   , initSt
   , runBlocks
@@ -137,7 +142,11 @@ toSt (RState rs seed) = initSt regOf memOf
   where -- a flag read before any write has the value its copy variable
         -- (cc.b -> cc_b) has, as on entry to a block the copy stands for it;
         -- a flag is one bit
-        regOf r = maybe (flagInit (map (\c -> if c == '.' then '_' else c) r)) id (lookup r (zip regNames rs))
+        regOf r = maybe (flagInit (map (\c -> if c == '.' then '_' else c) r)) id (lookup r named)
+        -- a part's variable starts with the bits its whole has
+        named = zip regNames rs ++ [ (T.regName p, v `div` 2 ^ sh `mod` 2 ^ (32 :: Int))
+                                   | p <- tParts, Just (w, sh) <- [partAt (T.regName p)]
+                                   , Just v <- [lookup (T.regName w) (zip regNames rs)] ]
         flagInit r = (fromIntegral (sum (map fromEnum r)) * 0x9E3779B97F4A7C15 + seed) `div` 7 `mod` 2
         memOf a = (a * 2654435761 + seed) `div` 7
 
@@ -234,31 +243,97 @@ propSimplify (AnExpr e) rs =
 -- P2: the dataflow passes and the structurer
 -- ---------------------------------------------------------------------------
 
+-- | Registers with named parts, in both shapes: r0 is exactly two halves
+-- (C28x ACC = AH:AL), r1 has a named low part and upper bits without a
+-- name (C28x XAR4 and AR4).
+tViews :: [(String, [T.SomeReg])]
+tViews = [ ("r0", [T.SomeReg r0l, T.SomeReg r0h]), ("r1", [T.SomeReg r1l]) ]
+
+r0l, r0h, r1l :: T.Reg 'T.W32
+r0l = T.Reg "r0l" T.SW32
+r0h = T.Reg "r0h" T.SW32
+r1l = T.Reg "r1l" T.SW32
+
+tParts :: [T.Reg 'T.W32]
+tParts = [r0l, r0h, r1l]
+
+withParts :: String -> [String]
+withParts r = r : maybe [] (map T.someName) (lookup r tViews)
+
+-- | Each part: its register and its lowest bit.
+partAt :: String -> Maybe (T.Reg 'T.W64, Int)
+partAt p = lookup p [ ("r0l", (T.Reg "r0" T.SW64, 0)), ("r0h", (T.Reg "r0" T.SW64, 32)), ("r1l", (T.Reg "r1" T.SW64, 0)) ]
+
+-- | What a program with overlapping registers means, spelled out: the
+-- wholes are the storage, reading a part narrows its whole and writing one
+-- changes those bits of it.
+onWholes :: TBlock -> TBlock
+onWholes (Block a ss t) = Block a (map onS ss) (mapTTerm rd t)
+  where
+    onS s = case T.mapStmtExprs rd s of
+      T.Set r e | Just (w, sh) <- partAt (T.regName r) ->
+        T.Set w (T.Bin T.Or (T.Bin T.And (T.RegE w) (T.cnst (2 ^ (64 :: Int) - 1 - 0xFFFFFFFF * 2 ^ sh)))
+                            (T.Shift T.Shl (T.resize T.SW64 e) (bitNo sh)))
+      s' -> s'
+    rd :: T.Expr w -> T.Expr w
+    rd = T.substWith $ \r -> case partAt (T.regName r) of
+      Just (w, sh) -> Just (T.resize (T.regW r) (T.Shift T.Shr (T.RegE w) (bitNo sh)))
+      Nothing      -> Nothing
+    bitNo :: Int -> T.Expr 'T.W8
+    bitNo = T.cnst . toInteger
+
+-- | The program's parameters: a whole and a part, so that the variables
+-- overlapping them ('apartSt') hold nothing of use at entry.
+paramNames :: [String]
+paramNames = ["r0", "r1l"]
+
+-- | The state a program whose names are variables starts in: the
+-- parameters have their values, and the bits of them that other variables
+-- name are wrong there.
+apartSt :: St -> St
+apartSt st = st { stRegInit = \r -> case r of
+    "r0l" -> junk (stRegInit st r)
+    "r0h" -> junk (stRegInit st r)
+    "r1"  -> junk (stRegInit st r)
+    _     -> stRegInit st r }
+  where junk v = v - v `mod` 2 ^ (32 :: Int) + (v + 0x1234567) `mod` 2 ^ (32 :: Int)
+
 testRm :: RegModel
 testRm = RegModel
-  { rmOverlaps = \r -> [r], rmParts = \r -> [r], rmSplit = const []
-  , rmVirtual = elem '.', rmModes = [], rmArgRegs = regNames, rmCallerSave = regNames
+  { rmViews = [ (w, map T.someName ps) | (w, ps) <- tViews ]
+  , rmVirtual = elem '.', rmModes = [], rmArgRegs = regNames, rmCallerSave = concatMap withParts regNames
   , rmRetRegs = ["r0"], rmArgsPositional = True
-  , rmRegs = T.regFile [ T.SomeReg (T.Reg n T.SW64) | n <- regNames ]
+  , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews)
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
   , rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
   , rmAddrBits = 64 }
 
 
 testCfg :: Cfg
-testCfg = Cfg { cfgBits = const 64, cfgResults = ["r0"]
+testCfg = Cfg { cfgBits = \r -> maybe 64 T.someBits (lookup r [ (T.someName p, p) | p <- concatMap snd tViews ]), cfgResults = ["r0"]
               , cfgClobber = \t -> case t of
-                  0x940 -> ["r1"]
-                  0x980 -> [ r | r <- drop 1 regNames, r /= "r2" ]
-                  _     -> drop 1 regNames }
+                  0x940 -> withParts "r1"
+                  0x980 -> concatMap withParts [ r | r <- drop 1 regNames, r /= "r2" ]
+                  _     -> concatMap withParts (drop 1 regNames) }
 
-liveCfg :: [TBlock] -> LiveCfg
-liveCfg bs = LiveCfg
-  { lcRm = testRm
-  , lcAll = S.fromList (regNames ++ concat [ concatMap stmtNames (bStmts b) | b <- bs ])
+-- | What a call destroys holds junk after it. The reference run stops at a
+-- read of it; here the read happens (a write to a part merges into the
+-- destroyed whole, 'separate' copies a destroyed part where paths meet),
+-- and the value must not matter.
+junkAfterCalls :: Block -> Block
+junkAfterCalls b = b { bStmts = concatMap after (bStmts b) }
+  where
+    after s@(Call (Const t) _ _ _) =
+      s : [ Set r (Const (0x5A5A5A5A5A5A5A5A + toInteger (length r) * t)) | r <- cfgClobber testCfg t ]
+    after s = [s]
+
+liveCfg :: RegModel -> [TBlock] -> LiveCfg
+liveCfg rm bs = LiveCfg
+  { lcRm = rm
+  , lcAll = S.fromList (concatMap withParts regNames ++ concat [ concatMap stmtNames (bStmts b) | b <- bs ])
   , lcAtRet = \rs -> S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
   , lcCallRd = const S.empty
-  , lcResults = \_ live -> [ T.SomeReg r | r <- take 1 tRegs, T.regName r `S.member` live ]
+  , lcResults = \_ live -> [ T.SomeReg r | r <- take 1 tRegs, any (`S.member` live) (rmOverlaps rm (T.regName r)) ]
   , lcKeep = const False }
 
 addr :: Int -> Word64
@@ -278,21 +353,32 @@ propagate = map lowered . propagateT
 lowered :: TBlock -> Block
 lowered = lowerSimplified
 
+-- | The stages whose registers still overlap.
+overlapping :: [String]
+overlapping = ["propagateAll", "boundSwitches+prune", "dse, overlapping"]
+
 -- | The pipeline of Disasm.Decompile for one function, without the frame
 -- pass and call-argument annotation (those need a stack pointer and a
--- whole program). Each typed stage is checked in its lowered form.
+-- whole program). Each typed stage is checked in its lowered form: up to
+-- 'separate' a part and its whole are the same storage ('onWholes' says
+-- what that means), after it every name is a variable of its own.
 stages :: [TBlock] -> ([(String, [Block])], [(String, [C])])
 stages bs1 =
   let entry  = 0
       prop   = propagateT bs1
       bound  = pruneUnreachable entry (boundSwitches prop)
-      cfg    = liveCfg bound
-      dead   = dse cfg bound
+      cfgR   = liveCfg testRm bound
+      deadR  = dse cfgR bound
+      apart  = separate testRm paramNames (liveIns cfgR deadR) entry deadR
+      cfg    = liveCfg (flatModel testRm) apart
+      dead   = dse cfg apart
       folded = foldTemps cfg dead
       conds  = foldConds entry folded
       retBs  = M.fromList [ (bStart b, rs) | b <- conds, null (bStmts b), TTRet rs <- [bTerm b], bStart b /= entry ]
       cs     = structure retBs Nothing conds
-  in ( [ ("propagateAll", map lowered prop), ("boundSwitches+prune", map lowered bound), ("dse", map lowered dead)
+      over   = map (lowered . onWholes)
+  in ( [ (n, over b) | (n, b) <- zip overlapping [prop, bound, deadR] ]
+       ++ [ ("separate", map lowered apart), ("dse", map lowered dead)
        , ("foldTemps", map lowered folded), ("foldConds", map lowered conds) ]
      , [ ("structure", cs), ("sugar", sugar cs) ] )
 
@@ -401,7 +487,7 @@ observe o = case o of
 -- | A typed program, and its lowered form as the reference.
 propPasses :: TProg -> RState -> Property
 propPasses (TProg tbs) rs =
-  let bs = map lowerBlock tbs
+  let bs = map (lowerBlock . onWholes) tbs
       st = toSt rs
       ref = observe (runBlocks testCfg 200 0 bs st)
       (blockStages, cStages) = stages tbs
@@ -416,8 +502,9 @@ propPasses (TProg tbs) rs =
       closedG name b = counterexample (name ++ ": " ++ either id (const "") (checkFunction b)) (checkFunction b == Right ())
   in case ref of
        Obs{} -> conjoin ( [ closedG n b | (n, b) <- ("input", bs) : blockStages ]
-                       ++ [ check n (observe (runBlocks testCfg 4000 0 b st)) | (n, b) <- blockStages ]
-                       ++ [ check n (observe (runC testCfg 40000 c st)) | (n, c) <- cStages ] )
+                       ++ [ check n (observe (runBlocks testCfg { cfgClobber = const [] } 4000 0 (map junkAfterCalls b)
+                                                    (if n `elem` overlapping then st else apartSt st))) | (n, b) <- blockStages ]
+                       ++ [ check n (observe (runC testCfg 40000 c (apartSt st))) | (n, c) <- cStages ] )
        _ -> property Discard
 
 -- ---------------------------------------------------------------------------
@@ -467,6 +554,7 @@ genTStmt :: Gen T.Stmt
 genTStmt = frequency
   [ (6, T.Set <$> elements tRegs <*> genTSmall T.SW64)
   , (3, T.Set <$> elements tFlags <*> genTRel)
+  , (6, T.Set <$> elements tParts <*> genTSmall T.SW32)
     -- x86-style writes: a 32-bit result zero-extends, an 8-bit one merges
   , (2, (\r e -> T.Set r (T.ZExt e)) <$> elements tRegs <*> genTSmall T.SW32)
   , (2, (\r e -> T.Set r (T.Bin T.Or (T.Bin T.And (T.RegE r) (T.cnst 0xFFFFFFFFFFFFFF00)) (T.ZExt e)))
@@ -490,11 +578,12 @@ genTStmt = frequency
 genTSmall :: T.SW w -> Gen (T.Expr w)
 genTSmall w = T.withKnown w $ frequency
   [ (3, T.resize w . T.RegE <$> elements tRegs)
+  , (3, T.resize w . T.RegE <$> elements tParts)
   , (2, T.cnst <$> genConst)
   , (4, T.Bin <$> elements [T.Add, T.Sub, T.And, T.Or, T.Xor, T.Mul] <*> atom <*> atom)
   , (1, (\a k -> T.Shift T.Shr a (T.cnst k :: T.Expr 'T.W8)) <$> atom <*> choose (0, 40))
   , (1, (\a -> T.MemE (T.cnst a :: T.Expr 'T.W64)) <$> choose (0, 16)) ]
-  where atom = T.withKnown w $ oneof [T.resize w . T.RegE <$> elements tRegs, T.cnst <$> choose (0, 40)]
+  where atom = T.withKnown w $ oneof [T.resize w . T.RegE <$> elements tRegs, T.resize w . T.RegE <$> elements tParts, T.cnst <$> choose (0, 40)]
 
 genTRel :: Gen (T.Expr 'T.W1)
 genTRel = oneof

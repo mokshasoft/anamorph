@@ -36,8 +36,8 @@ import           Disasm.Core
 import           Disasm.IR
   ( RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
-          rmSP, rmSplit, rmStackDown, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
+          rmViews, rmVirtual )
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -408,9 +408,8 @@ liftT insn = case opOf syntax of
 -- save-on-entry; the rest are save-on-call. DP is reloaded after calls.
 regModel :: RegModel
 regModel = RegModel
-  { rmOverlaps   = overlaps
-  , rmParts      = parts
-  , rmSplit      = \r -> case r of { "ACC" -> ["AL", "AH"]; "P" -> ["PL", "PH"]; "XT" -> ["TL", "T"]; _ -> [] }
+  { rmViews      = [("ACC", ["AL", "AH"]), ("P", ["PL", "PH"]), ("XT", ["TL", "T"])]
+                   ++ [ ("XAR" ++ show n, ["AR" ++ show n]) | n <- [0 .. 7 :: Int] ]
   , rmVirtual    = \r -> r `elem` ["DP", "tc", "sxm", "pm", "rpt"] || take 4 r == "cmp."
   , rmModes      = ["DP", "sxm", "pm"]
   , rmArgRegs    = ["ACC", "AL", "AH", "XAR4", "AR4", "XAR5", "AR5"]
@@ -429,15 +428,6 @@ regModel = RegModel
   , rmPtrSym     = Chip.ptrSym
   , rmAddrBits   = 32
   }
-  where
-    groups = [["ACC", "AL", "AH"], ["P", "PL", "PH"], ["XT", "T", "TL"]]
-             ++ [["XAR" ++ show n, "AR" ++ show n] | n <- [0 .. 7 :: Int]]
-    -- the first name in a group is the whole register
-    parts r = head ([g | g@(w:_) <- groups, w == r] ++ [[r]])
-    overlaps r = case [g | g <- groups, r `elem` g] of
-      (g@(w:_):_) | w == r    -> g
-                  | otherwise -> [r, w]
-      _                       -> [r]
 
 -- | For the byte instructions: @*+XARn[3bit]@, @*+XARn[AR0]@ and
 -- @*+XARn[AR1]@ give a byte offset from XARn (SPRU430, e.g. MOVB AX.LSB).

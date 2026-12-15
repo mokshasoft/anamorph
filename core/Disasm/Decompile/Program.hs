@@ -59,10 +59,11 @@ import           Disasm.Decompile.Flow
   )
 import           Disasm.Decompile.Frame (Frame(frBlocks, frSlots), framePass)
 import           Disasm.IR
-  ( RegModel
-        ( rmArgRegs, rmArgsPositional, rmCallerSave, rmCodePtr, rmOverlaps, rmParts, rmRetRegs,
-          rmSplit )
+  ( RegModel(rmArgRegs, rmArgsPositional, rmCallerSave, rmCodePtr, rmRetRegs)
   , callClobbers
+  , rmOverlaps
+  , rmParts
+  , rmSplit
   )
 import           Disasm.IR.Typed
   ( Conv(Std)

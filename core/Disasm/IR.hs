@@ -15,6 +15,10 @@ module Disasm.IR
   , Reads(..)
   , RegModel(..)
   , callClobbers
+  , rmOverlaps
+  , rmParts
+  , rmSplit
+  , flatModel
   , MemSym(..)
   , simplifyE
   , sext
@@ -23,7 +27,7 @@ module Disasm.IR
 import           Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
 import qualified Data.Map.Strict as M
 import           Data.Word (Word64)
-import           Disasm.IR.Typed (Conv(Own, Std), SomeReg, someName)
+import           Disasm.IR.Typed (Conv(Own, Std), SomeReg, someBits, someName)
 
 data BinOp
   = Add | Sub | And | Or | Xor | Shl | Shr | Mul
@@ -88,10 +92,13 @@ data Reads = ReadsRegs ![String] | ReadsAny
 -- | What the CPU-agnostic passes need to know about a register file.
 -- Supplied by each ISA's semantics plugin.
 data RegModel = RegModel
-  { rmOverlaps   :: String -> [String]  -- ^ regs sharing any bits with r (incl. r)
-  , rmParts      :: String -> [String]  -- ^ regs wholly overwritten by writing r (incl. r)
-  , rmSplit      :: String -> [String]  -- ^ sub-registers that exactly make up r
-                                        --   (C28x ACC = AL:AH), or [] if none
+  { rmViews      :: [(String, [String])]
+                                        -- ^ registers with named parts: the whole and
+                                        --   its parts from the low bits up (C28x ACC
+                                        --   is AL, AH; XAR4 is AR4 and upper bits with
+                                        --   no name). A register is in one row only.
+                                        --   What overlaps what is derived from this
+                                        --   ('rmOverlaps', 'rmParts', 'rmSplit')
   , rmVirtual    :: String -> Bool      -- ^ flag/addressing plumbing, never emitted
   , rmModes      :: [String]            -- ^ mode regs (page, SXM, ...) whose constant
                                         --   values are carried across blocks
@@ -293,6 +300,30 @@ w64 x = x `mod` (2 ^ (64 :: Int))
 -- | Interpret the low n bits of x as a signed n-bit value.
 sext :: Int -> Integer -> Integer
 sext n x = let m = 2 ^ n; v = x `mod` m in if v >= m `div` 2 then v - m else v
+
+-- | The registers sharing any bits with r (r included).
+rmOverlaps :: RegModel -> String -> [String]
+rmOverlaps rm r = case [ (w, ps) | (w, ps) <- rmViews rm, r == w || r `elem` ps ] of
+  (w, ps) : _ | r == w    -> w : ps
+              | otherwise -> [r, w]
+  []                      -> [r]
+
+-- | The registers wholly overwritten by writing r (r included).
+rmParts :: RegModel -> String -> [String]
+rmParts rm r = r : maybe [] id (lookup r (rmViews rm))
+
+-- | The parts that exactly make up r (ACC: AL, AH), from the low bits up;
+-- [] when r has none, or has bits no part names.
+rmSplit :: RegModel -> String -> [String]
+rmSplit rm r = case lookup r (rmViews rm) of
+  Just ps | sum (map bits ps) == bits r -> ps
+  _                                     -> []
+  where bits n = maybe 0 someBits (M.lookup n (rmRegs rm))
+
+-- | The same machine with every register name a variable of its own: what
+-- holds after "Disasm.Decompile.Storage", and in C.
+flatModel :: RegModel -> RegModel
+flatModel rm = rm { rmViews = [] }
 
 -- | The registers a call may change ('Disasm.IR.Typed.Conv'): the
 -- caller-save registers, or with its own convention every machine

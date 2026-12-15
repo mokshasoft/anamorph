@@ -30,8 +30,11 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Flow (someRegOf)
 import           Disasm.IR
-  ( RegModel(rmModes, rmOverlaps, rmParts, rmSplit, rmVirtual)
+  ( RegModel(rmModes, rmVirtual)
   , callClobbers
+  , rmOverlaps
+  , rmParts
+  , rmSplit
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)

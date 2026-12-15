@@ -20,8 +20,8 @@ import           Disasm.IR
   , Expr(Bin, Const, RegE, Sel, Un)
   , RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
-          rmSP, rmSplit, rmStackDown, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
+          rmViews, rmVirtual )
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
   )
 import           Disasm.IR.Eval (evalE, initSt)
@@ -62,7 +62,7 @@ bitsOf v = maybe 64 id (lookup v vars)
 
 rm :: RegModel
 rm = RegModel
-  { rmOverlaps = \r -> [r], rmParts = \r -> [r], rmSplit = const []
+  { rmViews = []
   , rmVirtual = const False, rmModes = [], rmArgRegs = [], rmCallerSave = []
   , rmRetRegs = [], rmArgsPositional = True
   , rmRegs = T.regFile [ T.SomeReg (T.Reg v w) | (v, n) <- vars, Just (T.SomeW w) <- [T.someW n] ]

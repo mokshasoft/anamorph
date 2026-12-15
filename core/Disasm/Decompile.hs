@@ -47,6 +47,7 @@ import           Disasm.Decompile.Flow
   , foldConds
   , foldTemps
   , liveIn
+  , liveIns
   , pruneUnreachable
   , someRegOf
   , stmtNames
@@ -75,10 +76,13 @@ import           Disasm.Decompile.Program
   , sigOf
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
+import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (gotoCounts, structure, sugar)
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmCallerSave, rmOverlaps, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
+  ( RegModel(rmArgRegs, rmCallerSave, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
   , Stmt(Set)
+  , flatModel
+  , rmOverlaps
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
@@ -152,13 +156,13 @@ decompileWith isa sem img prog entry =
       -- what code the function cannot see may read: the machine's
       -- registers and the frame, never the core's own variables (a
       -- repeated load's register, a flag's copy)
-      allRegs  = S.filter (\r -> M.member r (rmRegs rm) || M.member r locals) $
-                 S.fromList (concat [ concatMap stmtNames (bStmts b) ++ [ T.regName r | T.Set r _ <- bStmts b ] | b <- bs2 ]
+      allRegs bs = S.filter (\r -> M.member r (rmRegs rm) || M.member r locals) $
+                 S.fromList (concat [ concatMap stmtNames (bStmts b) ++ [ T.regName r | T.Set r _ <- bStmts b ] | b <- bs ]
                              ++ rmRetRegs rm ++ rmArgRegs rm ++ rmCallerSave rm)
-      cfg = LiveCfg
-        { lcRm      = rm
-        , lcAll     = allRegs
-        , lcAtRet   = \rs -> S.union keptAtRet (S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ])
+      liveCfg m bs = LiveCfg
+        { lcRm      = m
+        , lcAll     = allRegs bs
+        , lcAtRet   = \rs -> S.union keptAtRet (returned rs)
         , lcCallRd  = \(T.SomeExpr t) -> case t of
             -- a direct call's stack arguments are explicit; an indirect
             -- call may read any slot of the frame
@@ -168,11 +172,19 @@ decompileWith isa sem img prog entry =
             let cands = case t of
                   T.Const g -> retsOf (fromInteger g)
                   _         -> take 1 (rmRetRegs rm)
-            in [ someRegOf rm r | r <- cands, any (`S.member` live) (rmOverlaps rm r) ]
+            in [ someRegOf rm r | r <- cands, any (`S.member` live) (rmOverlaps m r) ]
         , lcKeep    = \(T.SomeExpr e) -> ioRead rm (Lo.exact e)
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = closed (foldConds entry (foldTemps cfg (dse cfg bs2)))
+      bs3      = closed (foldConds entry (foldTemps cfg (dse cfg bsC)))
+      -- From here on a register name is a C variable: no two overlap. The
+      -- calls' results are known first ('dse' records them), and dead
+      -- writes are gone, so they ask for no merging.
+      bsR      = dse cfgR bs2
+      cfgR     = liveCfg rm bs2
+      bsC      = separate rm params (liveIns cfgR { lcAtRet = returned } bsR) entry bsR
+      cfg      = liveCfg (flatModel rm) bsC
+      returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
       retBs    = M.fromList [ (bStart b, rs) | b <- bs3, null (bStmts b), TTRet rs <- [bTerm b], bStart b /= entry ]
       csT      = sugar (structure retBs Nothing bs3)

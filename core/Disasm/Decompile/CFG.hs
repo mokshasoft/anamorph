@@ -35,9 +35,10 @@ import           Disasm.Core (Image, Instruction(insnUnits), Isa(isaDecode))
 import           Disasm.IR
   ( Expr(Const)
   , Reads(ReadsAny)
-  , RegModel(rmLinkReg, rmOverlaps)
+  , RegModel(rmLinkReg)
   , Stmt(Call, Goto, IfGoto, Ret, Set, Switch, Todo)
   , callClobbers
+  , rmOverlaps
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
