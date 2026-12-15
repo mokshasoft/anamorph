@@ -10,19 +10,21 @@
 -- where the IR has no value (division by zero, Unk), the C is not run.
 module PrintC (printTests) where
 
-import           Data.List (intercalate)
+import           Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
-import           Disasm.Decompile.Print (printExpr, printExprN)
+import           Disasm.Decompile.Print (printAccesses, printExpr, printExprN)
 import           Disasm.IR
   ( BinOp
         ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
           Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
   , Expr(Bin, Const, RegE, Sel, Un)
+  , MemSym(MemVar)
   , RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
           rmIO, rmLinkReg, rmMemSym, rmModes, rmPtrSym, rmRegs, rmRetRegs, rmSP, rmStackDown,
           rmViews, rmVirtual )
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+  , simplifyE
   )
 import           Disasm.IR.Eval (evalE, initSt)
 import qualified Disasm.IR.Lower as Lo
@@ -40,6 +42,7 @@ import           Test.Tasty.QuickCheck
   , QuickCheckTests(QuickCheckTests)
   , Testable(property)
   , choose
+  , conjoin
   , counterexample
   , elements
   , frequency
@@ -52,7 +55,8 @@ import           Typed (genTWith)
 printTests :: TestTree
 printTests = adjustOption (max (QuickCheckTests 30)) $ testGroup "C printer"
   [ testProperty "C printer matches the IR (UBSan)" propPrint
-  , testProperty "C printer matches the IR (UBSan, typed expressions lowered)" propPrintT ]
+  , testProperty "C printer matches the IR (UBSan, typed expressions lowered)" propPrintT
+  , testProperty "C printer: arrays and records are at the address the IR computes" propAccess ]
 
 vars :: [(String, Int)]
 vars = [("v8", 8), ("v16", 16), ("v32", 32), ("v64", 64)]
@@ -128,7 +132,13 @@ fwdecH :: IO FilePath
 fwdecH = makeAbsolute "include/fwdec.h"
 
 propPrint :: Batch -> Property
-propPrint (Batch ens vss) = ioProperty $ do
+propPrint (Batch ens vss) = runTexts [] ens texts vss
+  where texts = [ if n == 64 then printExpr rm bitsOf e
+                  else "(uint" ++ show n ++ "_t)(" ++ printExprN rm bitsOf n e ++ ")" | (e, n) <- ens ]
+
+-- | Compile and run texts, each of which must have its expression's value.
+runTexts :: [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
+runTexts decls ens texts vss = ioProperty $ do
   tmp <- getTemporaryDirectory
   hdr <- fwdecH
   (src, h) <- openTempFile tmp "p3.c"
@@ -136,14 +146,12 @@ propPrint (Batch ens vss) = ioProperty $ do
   (exe, h2) <- openTempFile tmp "p3"
   hClose h2
   let es = map fst ens
-      texts = [ if n == 64 then printExpr rm bitsOf e
-                else "(uint" ++ show n ++ "_t)(" ++ printExprN rm bitsOf n e ++ ")" | (e, n) <- ens ]
       fn i t = "static uint64_t f" ++ show (i :: Int)
                ++ "(uint8_t v8, uint16_t v16, uint32_t v32, uint64_t v64) { (void)v8; (void)v16; (void)v32; (void)v64; return "
                ++ t ++ "; }"
       prog = unlines $
         [ "#include <stdint.h>", "#include <stdio.h>", "#include \"" ++ hdr ++ "\"" ]
-        ++ zipWith fn [0 ..] texts
+        ++ decls ++ zipWith fn [0 ..] texts
         ++ [ "typedef uint64_t (*F)(uint8_t, uint16_t, uint32_t, uint64_t);"
            , "static F fs[] = {" ++ intercalate ", " [ "f" ++ show i | i <- [0 .. length es - 1] ] ++ "};"
            , "int main(void) { int i; unsigned long long a, b, c, d;"
@@ -167,8 +175,8 @@ propPrint (Batch ens vss) = ioProperty $ do
                      _ -> []
       pure $ case (lines err, bad) of
         (e1 : _, _) ->
-          -- three #include lines come before f0
-          let i = case lineOf of { [(l, "")] -> l - 4; _ -> -1 } :: Int
+          -- three #include lines and the declarations come before f0
+          let i = case lineOf of { [(l, "")] -> l - 4 - length decls; _ -> -1 } :: Int
           in counterexample (e1 ++ "\n  expr: " ++ (if i >= 0 && i < length es then show (ens !! i) ++ "\n  C:    " ++ texts !! i else "?")) False
         ([], (i, vs, v, g) : _) ->
           counterexample ("IR " ++ showHex v "" ++ ", C " ++ maybe "nothing" (`showHex` "") g
@@ -205,3 +213,50 @@ instance Arbitrary TBatch where
 
 propPrintT :: TBatch -> Property
 propPrintT (TBatch b) = propPrint b
+
+-- ---------------------------------------------------------------------------
+-- Accesses to arrays and records at fixed addresses
+
+-- | Addresses in the shapes code computes them: a fixed address, offsets
+-- and scaled indices, added in any order and nesting. Few addresses and
+-- strides, so that accesses meet in the same records.
+newtype Accesses = Accesses ([(Expr, Int)], [[Integer]])
+
+instance Show Accesses where
+  show (Accesses (as, _)) = "accesses " ++ show (take 2 as) ++ " ..."
+
+instance Arbitrary Accesses where
+  arbitrary = do
+    as <- vectorOf 150 $ do
+      k <- (+) <$> elements [0x8000, 0x20000000] <*> choose (0, 40)
+      ts <- vectorOf 1 term >>= \t1 -> frequency [(3, pure t1), (1, (: t1) <$> term)]
+      off <- elements [0, 1, 4, 8, -1, -4]
+      a <- summed (Const k : [ Const off | off /= 0 ] ++ ts)
+      n <- elements [8, 16, 32]
+      pure (a, n)
+    vss <- vectorOf 6 (mapM (\(_, b) -> choose (1, 2 ^ min 20 b - 1)) vars)
+    pure (Accesses (as, vss))
+    where
+      term = do
+        v <- RegE <$> elements ["v8", "v16", "v32"]
+        x <- frequency [(3, pure v), (1, pure (Bin And v (Const 0xF))), (1, pure (Bin Add v (Const 1)))]
+        elements [x, Bin Shl x (Const 1), Bin Shl x (Const 2), Bin Mul x (Const 12), Bin Mul (Const 12) x, Bin Mul x (Const 6)]
+      -- a random tree over the terms, in a random order
+      summed [x] = pure x
+      summed xs = do
+        i <- choose (0, length xs - 1)
+        let (before, after) = splitAt i xs
+            rotated = after ++ before
+        j <- choose (1, length xs - 1)
+        Bin Add <$> summed (take j rotated) <*> summed (drop j rotated)
+
+propAccess :: Accesses -> Property
+propAccess (Accesses (as, vss)) =
+  -- (the declarations twice: every function printed to a file has its own)
+  conjoin [ runTexts (decls ++ decls) [ (a, 64) | (a, _) <- as' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
+          , counterexample "no record is accessed" (any ("rec_" `isPrefixOf`) lvals)
+          , counterexample "no array is accessed" (any ("arr_" `isPrefixOf`) lvals) ]
+  where
+    as' = [ (simplifyE a, n) | (a, n) <- as ]
+    (decls, lvals) = printAccesses ramRm bitsOf 8 as'
+    ramRm = rm { rmMemSym = \k _ -> if k >= 0x1000 then Just (MemVar ("g_" ++ showHex k "")) else Nothing }

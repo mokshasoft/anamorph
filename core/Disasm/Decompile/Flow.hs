@@ -256,8 +256,12 @@ liveIns cfg bs = M.fromList [ (bStart b, snd (backBlock cfg (M.findWithDefault S
 -- definition and the use; nothing in between may write r or anything e
 -- reads; the use may not read r twice (a load is never duplicated).
 foldTemps :: LiveCfg -> [TBlock] -> [TBlock]
-foldTemps cfg bs = [ foldBlock b | b <- bs ]
+foldTemps cfg bs
+  | count next < count bs = foldTemps cfg next    -- a fold can leave another temporary with one use
+  | otherwise             = next
   where
+    next = [ foldBlock b | b <- bs ]
+    count = sum . map (length . bStmts)
     rm   = lcRm cfg
     ins  = liveIns cfg bs
     ov r = rmOverlaps rm r

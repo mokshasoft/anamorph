@@ -58,14 +58,20 @@ import           Disasm.Decompile.Frame
   )
 import           Disasm.Decompile.Print
   ( Ctx(Ctx)
+  , Globals(gSizes)
+  , arrayDecls
+  , arraysOf
   , cExprs
   , ctype
   , cWidth
   , frameStorage
-  , globalSizes
+  , globalsOf
   , hexA
   , ioRead
   , lowerC
+  , recordDecls
+  , recordsIn
+  , recordsOf
   , render
   , usedRegs
   )
@@ -102,12 +108,12 @@ decompileMany isa img entries = case isaSem isa of
     let prog = buildProgram isa sem img entries
         fs   = [ (e, decompileWith isa sem img prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
-        gl   = M.unionsWith max [ g | (_, (g, _)) <- fs ]
+        gl   = mconcat [ g | (_, (g, _)) <- fs ]
     in Right [ (e, render' gl) | (e, (_, render')) <- fs ]
 
--- | One function: the globals it uses (with their widest access) and its
--- text, given the declared sizes of all globals.
-decompileWith :: Isa -> Semantics -> Image -> Program -> Word64 -> (M.Map String Int, M.Map String Int -> String)
+-- | One function: what it says about the globals it uses, and its text,
+-- given what all the functions printed say.
+decompileWith :: Isa -> Semantics -> Image -> Program -> Word64 -> (Globals, Globals -> String)
 decompileWith isa sem img prog entry =
   let rm0      = semRegs sem
       unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
@@ -173,7 +179,7 @@ decompileWith isa sem img prog entry =
                   T.Const g -> retsOf (fromInteger g)
                   _         -> take 1 (rmRetRegs rm)
             in [ someRegOf rm r | r <- cands, any (`S.member` live) (rmOverlaps m r) ]
-        , lcKeep    = \(T.SomeExpr e) -> ioRead rm (Lo.exact e)
+        , lcKeep    = \(T.SomeExpr e) -> ioRead rm unitBits (Lo.exact e)
         }
       -- the passes keep the graph closed; checked at the structurer
       bs3      = closed (foldConds entry (foldTemps cfg (dse cfg bsC)))
@@ -195,7 +201,9 @@ decompileWith isa sem img prog entry =
                                                     , c `elem` maybe [] sigStack (sigAt entry) ])
       params   = maybe [] sigParams (sigAt entry) ++ stkParams
       retsOf g = maybe [] (fromMaybe [] . sigRets) (sigAt g)
-      ctx gl   = Ctx rm gl used varBits retsOf
+      ctx gl   = Ctx rm (gSizes gl) unitBits (arrays gl) (recordsOf unitBits gl) used varBits retsOf
+      arrays gl = arraysOf rm unitBits (recordsOf unitBits gl) (concatMap cExprs cs)
+      globals  = globalsOf rm unitBits cs
       -- every name the printed code uses has a width: a frame local, a
       -- register of the function's typed IR (machine registers, the core's
       -- temporaries, flag copies) or one of the register file's (a
@@ -237,16 +245,18 @@ decompileWith isa sem img prog entry =
                  | n <- nub (sortOn id (map fst regVars)) ]
       -- a frame whose address escapes stays memory: give it storage
       frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame) (concatMap cExprs cs)
-      text gl  = unlines $ [ "extern " ++ ctype n ++ " " ++ g ++ ";" | (g, _) <- M.toList (globalSizes rm cs)
-                           , let n = M.findWithDefault 8 g gl ]
+      text gl  = unlines $ [ "extern " ++ ctype n ++ " " ++ g ++ ";" | (g, _) <- M.toList (gSizes globals)
+                           , let n = M.findWithDefault 8 g (gSizes gl) ]
              -- a CPU control register is the machine's, not the function's
              ++ [ "extern volatile " ++ ctype (varBits r) ++ " " ++ r ++ ";" | r <- S.toList used', rmIO rm r ]
+             ++ recordDecls unitBits (recordsIn rm unitBits (recordsOf unitBits gl) (concatMap cExprs cs))
+             ++ arrayDecls (arrays gl)
              ++ notes ++ [sig, "{"]
              ++ map ("    " ++) (regDecls ++ decls ++ frameDecl
                                 ++ [ "" | not (null (regDecls ++ decls ++ frameDecl)) ]
                                 ++ concatMap (render (ctx gl) 0) cs)
              ++ ["}"]
-  in (globalSizes rm cs, text)
+  in (globals, text)
 
 -- | The argument passed in a register, or the register itself.
 argFor :: forall w. T.Reg w -> [T.Arg] -> T.Arg

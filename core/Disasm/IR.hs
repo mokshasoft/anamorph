@@ -137,6 +137,13 @@ data MemSym
   | MemVar String      -- ^ ordinary global variable (RAM/ROM): plain name
   deriving (Eq, Show)
 
+-- | x * c, also written as a shift.
+multiple :: Expr -> Maybe (Expr, Integer)
+multiple e = case e of
+  Bin Mul x (Const c) -> Just (x, c)
+  Bin Shl x (Const k) | k >= 0, k < 16 -> Just (x, 2 ^ k)
+  _ -> Nothing
+
 -- | Fold constant sub-expressions (enough for DP/address resolution).
 simplifyE :: Expr -> Expr
 simplifyE (Bin op a b) =
@@ -169,6 +176,8 @@ simplifyE (Bin op a b) =
     (Ne, x, y) | x == y, stable x -> Const 0
     -- (64-bit division of sign-extended 32-bit values is NOT the 32-bit one:
     -- INT32_MIN / -1 is defined in 64 bits and undefined in 32.)
+    -- a constant goes last, so that chains of them meet
+    (Add, Const p, y) | p /= 0 -> simplifyE (Bin Add y (Const p))
     (Add, Bin Add x (Const p), Const q) -> simplifyE (Bin Add x (Const (p + q)))
     (Add, Bin Sub x (Const p), Const q) -> simplifyE (Bin Add x (Const (q - p)))
     (Sub, Bin Add x (Const p), Const q) -> simplifyE (Bin Add x (Const (p - q)))
@@ -182,6 +191,7 @@ simplifyE (Bin op a b) =
 
     --   shift-and-add multiplication
     (Add, x, Bin Shl x' (Const k)) | x == x', k > 0, k < 16 -> simplifyE (Bin Mul x (Const (2 ^ k + 1)))
+    (Add, x, y) | Just (z, c) <- multiple x, Just (z', c') <- multiple y, z == z' -> simplifyE (Bin Mul z (Const (c + c')))
     (Sub, Bin Shl x (Const k), x') | x == x', k > 0, k < 16 -> simplifyE (Bin Mul x (Const (2 ^ k - 1)))
     (Shl, Bin Mul x (Const c), Const k) | k >= 0, k < 16 -> Bin Mul x (Const (c * 2 ^ k))
     (Mul, Bin Mul x (Const c), Const k) -> Bin Mul x (Const (c * k))

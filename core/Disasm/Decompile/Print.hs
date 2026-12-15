@@ -10,9 +10,15 @@ module Disasm.Decompile.Print
   , PC
   , lowerC
   , render
-  , globalSizes
+  , Globals(gSizes)
+  , globalsOf
+  , recordsOf
+  , recordsIn
+  , recordDecls
   , usedRegs
   , cExprs
+  , arraysOf
+  , arrayDecls
   , frameStorage
   , ioRead
   , cWidth
@@ -20,10 +26,12 @@ module Disasm.Decompile.Print
   , hexA
   , printExpr
   , printExprN
+  , printAccesses
   ) where
 
 import           Data.List (intercalate, nub)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (isNothing)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Expr (regsOf)
@@ -62,7 +70,7 @@ frameStorage unitBits down (spLo, spHi) es
       , "uintptr_t sp0 = (uintptr_t)&frame[0x" ++ showHex (negate lo) "" ++ "];" ]
   where
     elemT = if unitBits == 8 then "uint8_t" else "uint" ++ show unitBits ++ "_t"
-    offs  = [ (k, n) | e <- es, x <- universe e, Just (k, n) <- [access x] ]
+    offs  = [ (k, n) | e <- es, x <- universeE e, Just (k, n) <- [access x] ]
     access x = case x of
       MemE a n | Just k <- off a -> Just (k, toInteger (max 1 (n `div` unitBits)))
       _ | Just k <- off x -> Just (k, 1)
@@ -78,30 +86,186 @@ frameStorage unitBits down (spLo, spHi) es
     hi0  = maximum (0 : spHi : [ k + n | (k, n) <- offs ])
     lo   = if down then lo0 - (lo0 `mod` 16) else lo0
     size = (hi0 - lo + 15) `div` 16 * 16
-    universe x = x : case x of
-      MemE a _  -> universe a
-      Bin _ a b -> universe a ++ universe b
-      Un _ a    -> universe a
-      Sel c a b -> universe c ++ universe a ++ universe b
-      _         -> []
+
+-- | An address as a sum: its terms and its constant part, modulo the
+-- CPU's address size (masks that keep every address bit drop out).
+addrSum :: RegModel -> Expr -> ([Expr], Integer)
+addrSum rm a0 = let (ts, k) = go a0 in (ts, k `mod` size)
+  where
+    size = 2 ^ rmAddrBits rm :: Integer
+    go a = case a of
+      Const k   -> ([], k)
+      Bin Add x y -> let { (s, j) = go x; (t, k) = go y } in (s ++ t, j + k)
+      Bin Sub x (Const k) -> let (s, j) = go x in (s, j - k)
+      Bin And x (Const m) | m `mod` size == size - 1 -> go x
+      _         -> ([a], 0)
+
+-- | An access to an array at a fixed address: the address of element 0 and
+-- the index, when the variable part of the address is a whole number of
+-- elements. (A small constant is an offset from a pointer, not an array's
+-- address: RAM starts at 0 on some chips.)
+--
+-- It prints as @arr_8000[i]@, where @arr_8000@ is a macro for the address
+-- as a pointer. Declaring an @extern@ array instead would be wrong C: a
+-- compiler takes it for an object apart from every other global, and the
+-- same memory is also accessed under other names (@arr_8000[0x50]@ is
+-- @g_8050@).
+arrayAccess :: RegModel -> Int -> Expr -> Int -> Maybe (Integer, Expr)
+arrayAccess rm unitBits a n
+  | k >= 0x1000, not (null ts), "sp0" `notElem` regsOf a, n >= unitBits, r == 0, k `mod` size == 0
+  , Just (MemVar _) <- rmMemSym rm k n
+  , Just is <- mapM element ts = Just (k, foldl1 (Bin Add) is)
+  | otherwise = Nothing
+  where
+    (ts, k) = addrSum rm a
+    (size, r) = toInteger n `divMod` toInteger unitBits
+    element t
+      | size == 1 = Just t
+      | otherwise = case t of
+          Bin Shl x (Const c) | c >= 0, c < 32, Just j <- over (2 ^ c) -> Just (times x j)
+          Bin Mul x (Const c) | Just j <- over c -> Just (times x j)
+          Bin Mul (Const c) x | Just j <- over c -> Just (times x j)
+          _ -> Nothing
+    over c = case c `divMod` size of { (j, 0) | c > 0 -> Just j; _ -> Nothing }
+    times x j = if j == 1 then x else Bin Mul (Const j) x
+
+-- | An array access that steps over more than its own element, @x * stride@
+-- from a fixed address: the address, the stride (in address units) and x.
+stridedAccess :: RegModel -> Int -> Expr -> Int -> Maybe (Integer, Integer, Expr)
+stridedAccess rm unitBits a n = case (arrayAccess rm unitBits a n, addrSum rm a) of
+  (Just (k, _), ([t], _)) -> case t of
+    Bin Mul x (Const c) | wide c -> Just (k, c, x)
+    Bin Mul (Const c) x | wide c -> Just (k, c, x)
+    Bin Shl x (Const c) | c < 32, wide (2 ^ c) -> Just (k, 2 ^ c, x)
+    _ -> Nothing
+  _ -> Nothing
+  where wide c = c > toInteger (n `div` unitBits) && c < 0x10000
+
+-- | What the functions printed together say about memory, so that they all
+-- declare it the same way: the widest access to each global, and the
+-- strided accesses (stride, address, width).
+data Globals = Globals
+  { gSizes   :: M.Map String Int
+  , gStrided :: S.Set (Integer, Integer, Int)
+  }
+
+instance Semigroup Globals where
+  Globals a b <> Globals c d = Globals (M.unionWith max a c) (S.union b d)
+
+instance Monoid Globals where
+  mempty = Globals M.empty S.empty
+
+globalsOf :: RegModel -> Int -> [PC] -> Globals
+globalsOf rm unitBits cs = Globals (globalSizes rm cs) (stridedIn rm unitBits (concatMap cExprs cs))
+
+stridedIn :: RegModel -> Int -> [Expr] -> S.Set (Integer, Integer, Int)
+stridedIn rm unitBits es = S.fromList
+  [ (s, k, n) | e <- es, MemE a n <- universeE e, Just (k, s, _) <- [stridedAccess rm unitBits a n] ]
+
+-- | An array of records: its address, the stride, and the fields (offset
+-- in address units, width in bits).
+data Record = Record { recName :: !String, recBase :: !Integer, recStride :: !Integer, recFields :: ![(Integer, Int)] }
+
+-- | Addresses accessed with the same stride and less than a stride apart
+-- are fields of the same records. The lowest one is taken for the start (a
+-- field below it that nothing accesses would move it; the accesses mean
+-- the same either way). A C struct must be able to have the layout: a field
+-- that overlaps another or is not aligned is left out, and prints as an
+-- array of its own.
+recordsOf :: Int -> Globals -> [Record]
+recordsOf unitBits g =
+  [ r { recName = showHex (recBase r) (if shared r then "_" ++ showHex (recStride r) "" else "") } | r <- found ]
+  where
+    -- named by the address, and by the stride too when two layouts start there
+    found = layouts unitBits g
+    shared r = length (filter ((== recBase r) . recBase) found) > 1
+
+layouts :: Int -> Globals -> [Record]
+layouts unitBits g =
+  [ Record "" b s fs
+  | (s, kns) <- M.toList (M.fromListWith (++) [ (s, [(k, n)]) | (s, k, n) <- S.toList (gStrided g) ])
+  , (b, grp) <- groups s (S.toList (S.fromList kns))
+  , let fs = clean [ (k - b, n) | (k, n) <- grp, units n > 0, (k - b) `mod` units n == 0, s `mod` units n == 0, k - b + units n <= s ]
+  , length fs > 1 ]
+  where
+    units n = toInteger (n `div` unitBits)
+    groups _ [] = []
+    -- (the start is aligned for every field, so that the struct is)
+    groups s kns@((k, _) : _) =
+      let b = k - k `mod` maximum (map (units . snd) (takeWhile ((< k + s) . fst) kns))
+          (here, rest) = span ((< b + s) . fst) kns
+      in (b, here) : groups s rest
+    clean fs = [ f | f <- fs, not (any (clash f) fs) ]
+    clash (o, n) (o', n') = (o, n) /= (o', n') && o < o' + units n' && o' < o + units n
+
+-- | The field an access reads: record array, index, field.
+fieldAccess :: RegModel -> Int -> [Record] -> Expr -> Int -> Maybe (Record, Expr, Integer)
+fieldAccess rm unitBits rs a n = case stridedAccess rm unitBits a n of
+  Just (k, s, x) -> case [ r | r <- rs, recStride r == s, (k - recBase r, n) `elem` recFields r ] of
+    r : _ -> Just (r, x, k - recBase r)
+    []    -> Nothing
+  Nothing -> Nothing
+
+-- | The records the code accesses.
+recordsIn :: RegModel -> Int -> [Record] -> [Expr] -> [Record]
+recordsIn rm unitBits rs es = M.elems (M.fromList
+  [ ((recBase r, recStride r), r) | e <- es, MemE a n <- universeE e, Just (r, _, _) <- [fieldAccess rm unitBits rs a n] ])
+
+-- | The address as a pointer to a struct with the fields at their offsets.
+-- The struct has no tag: each function prints its declarations, and C allows
+-- a macro to be repeated in a file, but not the definition of a tag.
+recordDecls :: Int -> [Record] -> [String]
+recordDecls unitBits rs = concat
+  [ [ "#define " ++ recordName r ++ " ((struct { " ++ unwords (fields 0 (S.toList (S.fromList (recFields r)))) ++ " } *)0x" ++ showHex (recBase r) ")" ]
+  | r <- rs, let
+      fields at [] = pad at (recStride r)
+      fields at ((o, n) : more) = pad at o ++ [ctype n ++ " " ++ fieldName o ++ ";"] ++ fields (o + toInteger (n `div` unitBits)) more ]
+  where
+    pad at o | o > at    = ["uint" ++ show unitBits ++ "_t pad" ++ showHex at "" ++ "[" ++ show (o - at) ++ "];"]
+             | otherwise = []
+
+recordName :: Record -> String
+recordName r = "rec_" ++ recName r
+
+fieldName :: Integer -> String
+fieldName o = 'f' : showHex o ""
+
+-- | The arrays the code accesses (but not as a record's field): address,
+-- and the element widths used.
+arraysOf :: RegModel -> Int -> [Record] -> [Expr] -> M.Map Integer [Int]
+arraysOf rm unitBits rs es = M.map (S.toList . S.fromList) (M.fromListWith (++)
+  [ (k, [n]) | e <- es, MemE a n <- universeE e, isNothing (fieldAccess rm unitBits rs a n)
+             , Just (k, _) <- [arrayAccess rm unitBits a n] ])
+
+-- | The macros 'arrayAccess' relies on, one per array and element width.
+arrayDecls :: M.Map Integer [Int] -> [String]
+arrayDecls arrs =
+  [ "#define " ++ arrayName arrs k n ++ " ((" ++ ctype n ++ " *)0x" ++ showHex k ")" | (k, ns) <- M.toList arrs, n <- ns ]
+
+arrayName :: M.Map Integer [Int] -> Integer -> Int -> String
+arrayName arrs k n = "arr_" ++ showHex k (case M.lookup k arrs of
+  Just (_ : _ : _) -> "_u" ++ show n     -- accessed at several widths
+  _                -> "")
+
+universeE :: Expr -> [Expr]
+universeE x = x : case x of
+  MemE a _  -> universeE a
+  Bin _ a b -> universeE a ++ universeE b
+  Un _ a    -> universeE a
+  Sel c a b -> universeE c ++ universeE a ++ universeE b
+  _         -> []
 
 -- | A read from a device register (or an unknown address) must stay even
 -- when its value is unused: reading can have side effects.
-ioRead :: RegModel -> Expr -> Bool
-ioRead rm e = any volatileLoad (subs e)
+ioRead :: RegModel -> Int -> Expr -> Bool
+ioRead rm unitBits e = any volatileLoad (universeE e)
   where
     volatileLoad (MemE (Const k) n) = case rmMemSym rm k n of
       Just (MemVar _) -> False
       _               -> True
-    volatileLoad (MemE a _) = not (frameAddr a)
+    volatileLoad (MemE a n) = not (frameAddr a) && isNothing (arrayAccess rm unitBits a n)
     volatileLoad _ = False
     frameAddr a = "sp0" `elem` regsOf a
-    subs x = x : case x of
-      MemE a _  -> subs a
-      Bin _ a b -> subs a ++ subs b
-      Un _ a    -> subs a
-      Sel c a b -> subs c ++ subs a ++ subs b
-      _         -> []
 
 -- ---------------------------------------------------------------------------
 -- Rendering to C text
@@ -110,6 +274,9 @@ ioRead rm e = any volatileLoad (subs e)
 data Ctx = Ctx
   { cxRm      :: RegModel
   , cxGlobals :: M.Map String Int      -- ^ global variables: declared size
+  , cxUnit    :: Int                   -- ^ bits per address unit
+  , cxArrays  :: M.Map Integer [Int]   -- ^ arrays at fixed addresses ('arraysOf')
+  , cxRecords :: [Record]              -- ^ arrays of records ('recordsOf')
   , cxUsed    :: M.Map Word64 Int      -- ^ labels jumped to
   , cxBits    :: String -> Int         -- ^ width of a variable or register
   , cxRets    :: Word64 -> [String]    -- ^ a function's return registers
@@ -162,15 +329,8 @@ lowerC c = case c of
 -- | Global variables used, each declared with its widest access.
 globalSizes :: RegModel -> [PC] -> M.Map String Int
 globalSizes rm cs = M.fromListWith max
-  [ (g, n) | e <- concatMap cExprs cs, MemE (Const k) n <- universe e
+  [ (g, n) | e <- concatMap cExprs cs, MemE (Const k) n <- universeE e
            , Just (MemVar g) <- [rmMemSym rm k n] ]
-  where
-    universe x = x : case x of
-      MemE a _  -> universe a
-      Bin _ a b -> universe a ++ universe b
-      Un _ a    -> universe a
-      Sel c a b -> universe c ++ universe a ++ universe b
-      _         -> []
 
 -- | Registers mentioned anywhere (to declare only locals still used).
 usedRegs :: [PC] -> S.Set String
@@ -313,6 +473,9 @@ cLval ctx (Const a) n | a >= 0 = case rmMemSym (cxRm ctx) a n of
     | otherwise -> "*(" ++ ctype n ++ " *)&" ++ nm
   Nothing -> "*(volatile " ++ ctype n ++ " *)0x" ++ showHex a ""
 cLval ctx e n
+  | Just (r, i, o) <- fieldAccess (cxRm ctx) (cxUnit ctx) (cxRecords ctx) e n =
+      recordName r ++ "[" ++ cAddr ctx i ++ "]." ++ fieldName o
+  | Just (k, i) <- arrayAccess (cxRm ctx) (cxUnit ctx) e n = arrayName (cxArrays ctx) k n ++ "[" ++ cAddr ctx i ++ "]"
   | "sp0" `elem` regsOf e = "*(" ++ ctype n ++ " *)(" ++ cAddr ctx e ++ ")"
   | otherwise             = "*(volatile " ++ ctype n ++ " *)(" ++ cAddr ctx e ++ ")"
 
@@ -645,19 +808,36 @@ log2 n = length (takeWhile (< n) (iterate (* 2) 1))
 -- | Print one expression as C (for tests): variable widths from the
 -- function given.
 printExpr :: RegModel -> (String -> Int) -> Expr -> String
-printExpr rm bits = cCond (Ctx rm M.empty M.empty bits (const []))
+printExpr rm bits = cCond (Ctx rm M.empty 8 M.empty [] M.empty bits (const []))
 
 -- | Print one expression whose value is kept only to its low nd bits.
 printExprN :: RegModel -> (String -> Int) -> Int -> Expr -> String
-printExprN rm bits nd = cValN (Ctx rm M.empty M.empty bits (const [])) nd
+printExprN rm bits nd = cValN (Ctx rm M.empty 8 M.empty [] M.empty bits (const [])) nd
 
 -- | An expression in a position that supplies its own parentheses.
+-- | Memory accesses (address, width) as lvalues, with the declarations they
+-- need (for the test suite).
+printAccesses :: RegModel -> (String -> Int) -> Int -> [(Expr, Int)] -> ([String], [String])
+printAccesses rm bits unitBits as = (recordDecls unitBits (recordsIn rm unitBits recs es) ++ arrayDecls arrs, [ cLval ctx a n | (a, n) <- as ])
+  where
+    es   = [ MemE a n | (a, n) <- as ]
+    recs = recordsOf unitBits (Globals M.empty (stridedIn rm unitBits es))
+    arrs = arraysOf rm unitBits recs es
+    ctx  = Ctx rm M.empty unitBits arrs recs M.empty bits (const [])
+
 cCond :: Ctx -> Expr -> String
 cCond ctx e = strip (cExpr ctx e)
 
 -- | An address: only the CPU's address bits matter.
 cAddr :: Ctx -> Expr -> String
-cAddr ctx e = strip (pTxt (cP ctx (rmAddrBits (cxRm ctx)) e))
+cAddr ctx e = strip (pTxt (cP ctx (rmAddrBits (cxRm ctx)) (tidy (addrSum (cxRm ctx) e))))
+  where
+    -- the constants of a sum in one, at the end
+    tidy (ts, k)
+      | length ts < 2 || k == 0 = e
+      | k >= half = Bin Sub (foldl1 (Bin Add) ts) (Const (2 * half - k))
+      | otherwise = Bin Add (foldl1 (Bin Add) ts) (Const k)
+    half = 2 ^ (rmAddrBits (cxRm ctx) - 1) :: Integer
 
 strip :: String -> String
 strip str = case str of
