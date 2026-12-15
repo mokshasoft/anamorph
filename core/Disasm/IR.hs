@@ -15,6 +15,10 @@ module Disasm.IR
   , Reads(..)
   , RegModel(..)
   , callClobbers
+  , rmOverlaps
+  , rmParts
+  , rmSplit
+  , flatModel
   , MemSym(..)
   , simplifyE
   , sext
@@ -23,7 +27,7 @@ module Disasm.IR
 import           Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
 import qualified Data.Map.Strict as M
 import           Data.Word (Word64)
-import           Disasm.IR.Typed (Conv(Own, Std), SomeReg, someName)
+import           Disasm.IR.Typed (Conv(Own, Std), SomeReg, someBits, someName)
 
 data BinOp
   = Add | Sub | And | Or | Xor | Shl | Shr | Mul
@@ -88,13 +92,19 @@ data Reads = ReadsRegs ![String] | ReadsAny
 -- | What the CPU-agnostic passes need to know about a register file.
 -- Supplied by each ISA's semantics plugin.
 data RegModel = RegModel
-  { rmOverlaps   :: String -> [String]  -- ^ regs sharing any bits with r (incl. r)
-  , rmParts      :: String -> [String]  -- ^ regs wholly overwritten by writing r (incl. r)
-  , rmSplit      :: String -> [String]  -- ^ sub-registers that exactly make up r
-                                        --   (C28x ACC = AL:AH), or [] if none
+  { rmViews      :: [(String, [String])]
+                                        -- ^ registers with named parts: the whole and
+                                        --   its parts from the low bits up (C28x ACC
+                                        --   is AL, AH; XAR4 is AR4 and upper bits with
+                                        --   no name). A register is in one row only.
+                                        --   What overlaps what is derived from this
+                                        --   ('rmOverlaps', 'rmParts', 'rmSplit')
   , rmVirtual    :: String -> Bool      -- ^ flag/addressing plumbing, never emitted
   , rmModes      :: [String]            -- ^ mode regs (page, SXM, ...) whose constant
                                         --   values are carried across blocks
+  , rmModesAtCalls :: [(String, Integer)]
+                                         -- ^ mode regs the calling convention fixes: their
+                                         --   value on entry to a function and after a call
   , rmArgRegs    :: [String]            -- ^ argument registers, in display order
   , rmCallerSave :: [String]            -- ^ regs a call may clobber
   , rmRetRegs    :: [String]            -- ^ possible return-value regs, in order
@@ -130,6 +140,13 @@ data MemSym
   | MemVar String      -- ^ ordinary global variable (RAM/ROM): plain name
   deriving (Eq, Show)
 
+-- | x * c, also written as a shift.
+multiple :: Expr -> Maybe (Expr, Integer)
+multiple e = case e of
+  Bin Mul x (Const c) -> Just (x, c)
+  Bin Shl x (Const k) | k >= 0, k < 16 -> Just (x, 2 ^ k)
+  _ -> Nothing
+
 -- | Fold constant sub-expressions (enough for DP/address resolution).
 simplifyE :: Expr -> Expr
 simplifyE (Bin op a b) =
@@ -162,6 +179,8 @@ simplifyE (Bin op a b) =
     (Ne, x, y) | x == y, stable x -> Const 0
     -- (64-bit division of sign-extended 32-bit values is NOT the 32-bit one:
     -- INT32_MIN / -1 is defined in 64 bits and undefined in 32.)
+    -- a constant goes last, so that chains of them meet
+    (Add, Const p, y) | p /= 0 -> simplifyE (Bin Add y (Const p))
     (Add, Bin Add x (Const p), Const q) -> simplifyE (Bin Add x (Const (p + q)))
     (Add, Bin Sub x (Const p), Const q) -> simplifyE (Bin Add x (Const (q - p)))
     (Sub, Bin Add x (Const p), Const q) -> simplifyE (Bin Add x (Const (p - q)))
@@ -175,6 +194,7 @@ simplifyE (Bin op a b) =
 
     --   shift-and-add multiplication
     (Add, x, Bin Shl x' (Const k)) | x == x', k > 0, k < 16 -> simplifyE (Bin Mul x (Const (2 ^ k + 1)))
+    (Add, x, y) | Just (z, c) <- multiple x, Just (z', c') <- multiple y, z == z' -> simplifyE (Bin Mul z (Const (c + c')))
     (Sub, Bin Shl x (Const k), x') | x == x', k > 0, k < 16 -> simplifyE (Bin Mul x (Const (2 ^ k - 1)))
     (Shl, Bin Mul x (Const c), Const k) | k >= 0, k < 16 -> Bin Mul x (Const (c * 2 ^ k))
     (Mul, Bin Mul x (Const c), Const k) -> Bin Mul x (Const (c * k))
@@ -293,6 +313,30 @@ w64 x = x `mod` (2 ^ (64 :: Int))
 -- | Interpret the low n bits of x as a signed n-bit value.
 sext :: Int -> Integer -> Integer
 sext n x = let m = 2 ^ n; v = x `mod` m in if v >= m `div` 2 then v - m else v
+
+-- | The registers sharing any bits with r (r included).
+rmOverlaps :: RegModel -> String -> [String]
+rmOverlaps rm r = case [ (w, ps) | (w, ps) <- rmViews rm, r == w || r `elem` ps ] of
+  (w, ps) : _ | r == w    -> w : ps
+              | otherwise -> [r, w]
+  []                      -> [r]
+
+-- | The registers wholly overwritten by writing r (r included).
+rmParts :: RegModel -> String -> [String]
+rmParts rm r = r : maybe [] id (lookup r (rmViews rm))
+
+-- | The parts that exactly make up r (ACC: AL, AH), from the low bits up;
+-- [] when r has none, or has bits no part names.
+rmSplit :: RegModel -> String -> [String]
+rmSplit rm r = case lookup r (rmViews rm) of
+  Just ps | sum (map bits ps) == bits r -> ps
+  _                                     -> []
+  where bits n = maybe 0 someBits (M.lookup n (rmRegs rm))
+
+-- | The same machine with every register name a variable of its own: what
+-- holds after "Disasm.Decompile.Storage", and in C.
+flatModel :: RegModel -> RegModel
+flatModel rm = rm { rmViews = [] }
 
 -- | The registers a call may change ('Disasm.IR.Typed.Conv'): the
 -- caller-save registers, or with its own convention every machine

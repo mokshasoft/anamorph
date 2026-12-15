@@ -20,9 +20,11 @@ module Disasm.Decompile.Flow
   , LiveCfg(..)
   , liveness
   , liveIn
+  , liveIns
   , dse
   , foldTemps
   , foldConds
+  , constBranches
   , boundSwitches
   , pruneUnreachable
   , termRegs
@@ -46,9 +48,12 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmIO, rmOverlaps, rmParts, rmRegs, rmSplit, rmVirtual)
+  ( RegModel(rmArgRegs, rmIO, rmRegs, rmVirtual)
   , callClobbers
   , rmCallerSave
+  , rmOverlaps
+  , rmParts
+  , rmSplit
   )
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
@@ -108,7 +113,8 @@ simplifyStmt s = case s of
 -- parameters are known gets exactly those registers; any other call (an
 -- indirect one, or to code whose parameters are unknown) may read every
 -- argument register, so it gets all of them: a value passed through
--- unchanged from the caller's own parameters is an argument too. A
+-- unchanged from the caller's own parameters is an argument too
+-- (a part of a register already passed whole would only repeat it). A
 -- direct call with the usual convention to a function whose clobbers are
 -- known keeps the caller-save registers it leaves alone.
 annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> TBlock -> TBlock
@@ -118,7 +124,7 @@ annotateCalls rm params clobbers b = b { bStmts = map ann (bStmts b) }
       Call t c _ res ->
         let rs = case t of
               Const g | Just ps <- params (fromInteger g) -> ps
-              _ -> rmArgRegs rm
+              _ -> [ r | r <- rmArgRegs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (rmArgRegs rm)) ]
             c' = case (t, c) of
               (Const g, Std _) | Just cs <- clobbers (fromInteger g) ->
                 Std [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ]
@@ -215,9 +221,10 @@ backBlock cfg liveEnd ss = foldr step ([], expandLive (lcRm cfg) liveEnd) ss
         let res = lcResults cfg (SomeExpr t) live
             -- a helper with its own convention (C28x FFC) may read any
             -- machine register (its reads are not known until its return
-            -- is) and change any; the core's own variables pass it by
+            -- is) and need not change any: what is live after it is live
+            -- before it
             liveBefore = case c of
-              Own _ -> S.union (S.filter (`M.notMember` rmRegs rm) live) (expandLive rm (lcAll cfg))
+              Own _ -> S.union live (expandLive rm (lcAll cfg))
               Std _ ->
                   S.unions [ killAll live (callClobbers rm c)
                            , reads (SomeExpr t : [ SomeExpr e | Arg _ e <- args ])
@@ -226,7 +233,7 @@ backBlock cfg liveEnd ss = foldr step ([], expandLive (lcRm cfg) liveEnd) ss
       -- an unlifted instruction reads what its plugin says; it may write
       -- anything, so it kills nothing
       Todo _ (ReadsRegs rs) -> (s : acc, S.union live (expandLive rm (S.fromList (map someName rs))))
-      Todo _ ReadsAny       -> (s : acc, expandLive rm (lcAll cfg))
+      Todo _ ReadsAny       -> (s : acc, S.union live (expandLive rm (lcAll cfg)))
       _      -> (s : acc, S.union live (expandLive rm (S.fromList (stmtNames s))))
 
 -- | A register that is exactly a pair of halves is live as its halves, so
@@ -250,8 +257,12 @@ liveIns cfg bs = M.fromList [ (bStart b, snd (backBlock cfg (M.findWithDefault S
 -- definition and the use; nothing in between may write r or anything e
 -- reads; the use may not read r twice (a load is never duplicated).
 foldTemps :: LiveCfg -> [TBlock] -> [TBlock]
-foldTemps cfg bs = [ foldBlock b | b <- bs ]
+foldTemps cfg bs
+  | count next < count bs = foldTemps cfg next    -- a fold can leave another temporary with one use
+  | otherwise             = next
   where
+    next = [ foldBlock b | b <- bs ]
+    count = sum . map (length . bStmts)
     rm   = lcRm cfg
     ins  = liveIns cfg bs
     ov r = rmOverlaps rm r
@@ -341,6 +352,16 @@ foldConds entry = go
       | t2 == t1  = Just (TTIf (Logic LOr c1 c2) t1 n2)
       | n2 == t1  = Just (TTIf (Logic LAnd (notE c1) c2) t2 n2)
       | otherwise = Nothing
+
+-- | A condition that became constant is no branch: what it never reaches
+-- goes away.
+constBranches :: Word64 -> [TBlock] -> [TBlock]
+constBranches entry = pruneUnreachable entry . map fixed
+  where
+    fixed b = case bTerm b of
+      TTIf (Const 0) _ n -> b { bTerm = TTFall n }
+      TTIf (Const _) t _ -> b { bTerm = TTGoto t }
+      _                  -> b
 
 -- ---------------------------------------------------------------------------
 -- Jump tables and reachability

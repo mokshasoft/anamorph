@@ -139,6 +139,13 @@ isMask q = q >= 0 && (q + 1) .&. q == 0
 kOf :: Expr w -> Integer -> Expr w
 kOf e k = withKnown (widthOf e) (cnst k)
 
+-- | x * c, also written as a shift.
+multiple :: Expr w -> Maybe (Expr w, Integer)
+multiple e = case e of
+  Bin Mul x (Const c) -> Just (x, c)
+  Shift Shl x (Const k) | k < 16 -> Just (x, 2 ^ k)
+  _ -> Nothing
+
 bin :: BinOp -> Expr w -> Expr w -> Expr w
 bin op a b = case (op, a, b) of
   -- identities
@@ -155,7 +162,8 @@ bin op a b = case (op, a, b) of
   -- masks
   (And, Bin And x (Const p), Const q) -> bin And x (kOf x (p .&. q))
   (And, x, Const q) | isMask q, q + 1 >= 2 ^ bitsBound x -> x
-  -- constant chains
+  -- constant chains: the constant goes last, so that chains of them meet
+  (Add, Const p, y) | not (closed y) -> bin Add y (kOf y p)
   (Add, Bin Add x (Const p), Const q) -> bin Add x (kOf x (p + q))
   (Add, Bin Sub x (Const p), Const q) -> bin Add x (kOf x (q - p))
   (Sub, Bin Add x (Const p), Const q) -> bin Add x (kOf x (p - q))
@@ -171,6 +179,7 @@ bin op a b = case (op, a, b) of
   (Sub, x, Bin Mul (Bin SDiv x' (Const k')) (Const k)) | x == x', k == k' -> Bin SMod x (kOf x k)
   -- shift-and-add multiplication
   (Add, x, Shift Shl x' (Const k)) | x == x', k > 0, k < 16 -> bin Mul x (kOf x (2 ^ k + 1))
+  (Add, _, _) | Just (x, c) <- multiple a, Just (x', c') <- multiple b, x == x' -> bin Mul x (kOf x (c + c'))
   (Sub, Shift Shl x (Const k), x') | x == x', k > 0, k < 16 -> bin Mul x (kOf x (2 ^ k - 1))
   (Mul, Bin Mul x (Const c), Const k) -> Bin Mul x (kOf x (c * k))
   (Mul, Const k, Bin Mul x (Const c)) -> Bin Mul x (kOf x (c * k))

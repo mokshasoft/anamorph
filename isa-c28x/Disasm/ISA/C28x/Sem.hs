@@ -23,6 +23,7 @@ module Disasm.ISA.C28x.Sem
   ) where
 
 import           Data.Char (isDigit)
+import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe)
 import           Data.Word (Word16)
@@ -36,8 +37,8 @@ import           Disasm.Core
 import           Disasm.IR
   ( RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
-          rmSP, rmSplit, rmStackDown, rmVirtual )
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
+          rmStackDown, rmViews, rmVirtual )
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -46,11 +47,10 @@ import           Disasm.IR.Typed
   , Conv(Own)
   , Expr(Bin, Logic, MemE, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd)
-  , Reads(ReadsAny)
+  , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
   , RelOp(Eq, Lt, Ne)
   , ShOp(Sar, Shl, Shr)
-  , SomeReg(SomeReg)
   , SomeReg(SomeReg)
   , Stmt(Call, Goto, IfGoto, Intrinsic, Ret, Set, Store, Todo)
   , UnOp(Inv, Neg)
@@ -78,13 +78,18 @@ import           Disasm.ISA.C28x.Regs
   , cmpR
   , cmpW
   , dp
+  , ier
+  , ifr
   , p
   , pm
   , r16
   , r32
+  , rb
   , registers
+  , rh
   , rpt
   , sp
+  , stf
   , sxm
   , t
   , tc
@@ -187,6 +192,9 @@ liftT insn = case opOf syntax of
   Just Op.MOV_ACC_K16bit_Shl_K0_15 -> Set acc (Shift Shl (ext (k16 (f "C"))) (k32 (f "SHFT"))) : nz32 acc
   Just Op.MOVU_ACC_loc16   -> load16 (\v -> Set acc (ZExt v) : nz32 acc)
   Just Op.ADD_ACC_loc16_Shl_K0 -> load16 (\v -> Set acc (Bin Add accE (ext v)) : nz32 acc)
+  Just Op.ADD_ACC_loc16_Shl_K1_15 -> load16 (\v -> Set acc (Bin Add accE (Shift Shl (ext v) (k32 (f "SHFT")))) : nz32 acc)
+  Just Op.ADD_ACC_K16bit_Shl_K0_15 -> Set acc (Bin Add accE (Shift Shl (ext (k16 (f "C"))) (k32 (f "SHFT")))) : nz32 acc
+  Just Op.ADDL_ACC_P_Shl_PM -> Set acc (Bin Add accE (Shift Shl (RegE p) (RegE pm))) : nz32 acc
   Just Op.ADDU_ACC_loc16   -> load16 (\v -> Set acc (Bin Add accE (ZExt v)) : nz32 acc)
   Just Op.SUBU_ACC_loc16   -> load16 (\v -> Set acc (Bin Sub accE (ZExt v)) : nz32 acc)
   Just Op.ADDB_ACC_K8bit   -> Set acc (Bin Add accE (k32 (f "C"))) : nz32 acc
@@ -307,6 +315,39 @@ liftT insn = case opOf syntax of
          , Set acc  (Sel ok (Bin UMod (RegE p) v) (Unk "subcul_step(ACC)"))
          , Set p    (RegE cmpQ)
          , Set rpt  (k32 (-1)) ])
+  Just Op.AND_IER_K16bit   -> [Set ier (Bin And (RegE ier) (k16 (f "C")))]
+  Just Op.AND_IFR_K16bit   -> [Set ifr (Bin And (RegE ifr) (k16 (f "C")))]
+  Just Op.OR_IER_K16bit    -> [Set ier (Bin Or (RegE ier) (k16 (f "C")))]
+  Just Op.OR_IFR_K16bit    -> [Set ifr (Bin Or (RegE ifr) (k16 (f "C")))]
+  Just Op.MOV_IER_loc16    -> load16 (\v -> [Set ier v])
+  Just Op.MOV_loc16_IER    -> store16 (RegE ier)
+  -- FPU registers, as interrupt handlers save and restore them. The
+  -- arithmetic is not decoded. A load into RaH also sets STF's number flags.
+  Just Op.MOV32_mem32_RaH  -> store32 (RegE (rh (f "n")))
+  Just Op.MOV32_RaH_mem32  -> load32 (\v -> [Set (rh (f "n")) v, Set stf (Unk "stf_of_load(STF)")])
+  Just Op.MOV32_mem32_STF  -> store32 (RegE stf)
+  Just Op.MOV32_STF_mem32  -> load32 (\v -> [Set stf v])
+  -- 11 bits of which flags, 11 bits of their values
+  Just Op.SETFLG_FLAG_VALUE ->
+    let (which, value) = (f "C" `div` 0x800, f "C" `mod` 0x800)
+    in [Set stf (Bin Or (Bin And (RegE stf) (k32 (0xFFFFFFFF - which))) (Bin And (k32 value) (k32 which)))]
+  Just Op.PUSH_RB          -> store32' 0xBD (RegE rb)
+  Just Op.POP_RB           -> load32' 0xBE (\v -> [Set rb v])
+  -- the upper halves of XAR1 and XAR0, as one 32-bit word
+  Just Op.PUSH_AR1H_Colon_AR0H ->
+    store32' 0xBD (Bin Or (Bin And (RegE (xar 1)) (k32 0xFFFF0000)) (Shift Shr (RegE (xar 0)) (k32 16)))
+  Just Op.POP_AR1H_Colon_AR0H -> load32' 0xBE (\v ->
+    [ Set (xar 1) (Bin Or (Bin And (RegE (xar 1)) (k32 0xFFFF)) (Bin And v (k32 0xFFFF0000)))
+    , Set (xar 0) (Bin Or (Bin And (RegE (xar 0)) (k32 0xFFFF)) (Shift Shl v (k32 16))) ])
+  -- ASP makes an odd SP even and NASP takes that back. Nothing between them
+  -- depends on it: the frame's addresses are relative to the aligned SP.
+  Just Op.ASP              -> [Intrinsic "ASP"]
+  Just Op.NASP             -> [Intrinsic "NASP"]
+  Just Op.C28ADDR          -> [Intrinsic "C28ADDR"]
+  Just op | op `elem` [Op.SETC_OVM, Op.SETC_TC, Op.SETC_INTM, Op.SETC_DBGM, Op.SETC_PAGE0, Op.SETC_VMAP, Op.SETC_Mode]
+          , Just ss <- modeBits "SETC" 1 -> ss
+          | op `elem` [Op.CLRC_OVM, Op.CLRC_TC, Op.CLRC_INTM, Op.CLRC_DBGM, Op.CLRC_PAGE0, Op.CLRC_VMAP, Op.CLRC_mode]
+          , Just ss <- modeBits "CLRC" 0 -> ss
   Just Op.LRETE            -> [Ret]
   Just Op.IRET             -> [Ret]
 
@@ -317,9 +358,25 @@ liftT insn = case opOf syntax of
     | Just r <- movlXarImm -> [Set r (k32 (f "C"))]               -- MOVL XARn, #22bit
     | Just r <- movlXarLoc -> load32 (\v -> [Set r v])            -- MOVL XARn, loc32
     | Just r <- movlLocXar -> store32 (RegE r)                    -- MOVL loc32, XARn
-    | otherwise            -> Todo syntax ReadsAny : clobberModes ++ clobberSP
+    | otherwise            -> Todo syntax todoReads : clobberModes ++ clobberSP
   where
     syntax = fromMaybe (insnMnemonic insn) (insnComment insn)
+    -- SETC / CLRC with a mask of status bits: SXM and TC are tracked, the
+    -- carry is not (Nothing), the others control the CPU.
+    modeBits mn v
+      | has 3     = Nothing
+      | otherwise = Just ([ Set sxm (cnst v) | has 0 ] ++ [ Set tc (cnst v) | has 2 ]
+                          ++ [ Intrinsic (mn ++ "(" ++ intercalate ", " cpu ++ ")") | not (null cpu) ])
+      where
+        has n = odd (head raws `div` 2 ^ (n :: Int))
+        cpu = [ nm | (n, nm) <- [(1, "OVM"), (4, "INTM"), (5, "DBGM"), (6, "PAGE0"), (7, "VMAP")], has n ]
+    -- What an unmodelled instruction may read. A pop, a stack alignment or a
+    -- debug stop reads no register a caller or a callee could have left a
+    -- value in; saying so keeps it from looking like a use of the return
+    -- registers of every function called before it.
+    todoReads
+      | take 4 syntax == "POP " || syntax `elem` ["ASP", "NASP", "ESTOP0", "ESTOP1"] = ReadsRegs [SomeReg sp]
+      | otherwise = ReadsAny
     -- an unmodelled instruction keeps the mode registers unless it could
     -- touch them (DP, status register ST1 = SXM/PM/..., mode set/clear);
     -- "m := m" leaves m unknown without emitting anything
@@ -408,11 +465,13 @@ liftT insn = case opOf syntax of
 -- save-on-entry; the rest are save-on-call. DP is reloaded after calls.
 regModel :: RegModel
 regModel = RegModel
-  { rmOverlaps   = overlaps
-  , rmParts      = parts
-  , rmSplit      = \r -> case r of { "ACC" -> ["AL", "AH"]; "P" -> ["PL", "PH"]; "XT" -> ["TL", "T"]; _ -> [] }
+  { rmViews      = [("ACC", ["AL", "AH"]), ("P", ["PL", "PH"]), ("XT", ["TL", "T"])]
+                   ++ [ ("XAR" ++ show n, ["AR" ++ show n]) | n <- [0 .. 7 :: Int] ]
   , rmVirtual    = \r -> r `elem` ["DP", "tc", "sxm", "pm", "rpt"] || take 4 r == "cmp."
   , rmModes      = ["DP", "sxm", "pm"]
+    -- compiled code assumes SPM 0 when it is entered and when a call
+    -- returns; the interrupt handlers set it before they call any
+  , rmModesAtCalls = [("pm", 0)]
   , rmArgRegs    = ["ACC", "AL", "AH", "XAR4", "AR4", "XAR5", "AR5"]
   , rmCallerSave = ["ACC", "AL", "AH", "P", "PL", "PH", "XT", "T", "TL", "DP", "tc", "sxm", "pm", "cmp.w", "cmp.lhs", "cmp.rhs"]
                    ++ concat [["XAR" ++ show n, "AR" ++ show n] | n <- [0, 4, 5, 6, 7 :: Int]]
@@ -429,15 +488,6 @@ regModel = RegModel
   , rmPtrSym     = Chip.ptrSym
   , rmAddrBits   = 32
   }
-  where
-    groups = [["ACC", "AL", "AH"], ["P", "PL", "PH"], ["XT", "T", "TL"]]
-             ++ [["XAR" ++ show n, "AR" ++ show n] | n <- [0 .. 7 :: Int]]
-    -- the first name in a group is the whole register
-    parts r = head ([g | g@(w:_) <- groups, w == r] ++ [[r]])
-    overlaps r = case [g | g <- groups, r `elem` g] of
-      (g@(w:_):_) | w == r    -> g
-                  | otherwise -> [r, w]
-      _                       -> [r]
 
 -- | For the byte instructions: @*+XARn[3bit]@, @*+XARn[AR0]@ and
 -- @*+XARn[AR1]@ give a byte offset from XARn (SPRU430, e.g. MOVB AX.LSB).

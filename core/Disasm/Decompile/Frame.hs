@@ -26,8 +26,9 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Flow (someRegOf)
 import           Disasm.IR
-  ( RegModel(rmCallerSave, rmCallPush, rmLinkReg, rmOverlaps, rmSP, rmStackDown, rmVirtual)
+  ( RegModel(rmCallerSave, rmCallPush, rmLinkReg, rmSP, rmStackDown, rmVirtual)
   , callClobbers
+  , rmOverlaps
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)

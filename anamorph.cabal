@@ -48,6 +48,7 @@ library core
       Disasm.Decompile.Propagate
       Disasm.Decompile.Print
       Disasm.Decompile.Program
+      Disasm.Decompile.Storage
       Disasm.Decompile.Structure
   build-depends:
       base      >=4.14 && <5
@@ -137,7 +138,7 @@ test-suite props
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Props.hs
-  other-modules:    Cpu, PrintC, Regs, Typed
+  other-modules:    Cpu, JumpTable, PrintC, Regs, Signatures, Trees, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:
@@ -146,7 +147,9 @@ test-suite props
     , containers
     , core
     , directory
+    , isa-thumb2
     , isa-x86
+    , mtl
     , process
     , tasty
     , tasty-quickcheck

@@ -111,7 +111,8 @@ literal img a d = case (dMn d, dOps d) of
 -- a compiler places right after it), capped at 256 entries.
 --
 -- When the bounds check right before it is the usual @cmp rm, #n@ followed
--- by @bhs@/@bhi@ to the default, that gives the exact length instead.
+-- by @bhs@/@bhi@ to the default, that gives the exact length instead. The
+-- check can also end in a jump to the table (@cmp; bhs default; b table@).
 switchTable :: Image -> Word64 -> D -> [Operand]
 switchTable img a d = case (dMn d, dOps d) of
   (Mn.Tbb, [Mem "pc" (RegOff rm _) _]) -> go 1 0 maxBound (cap rm) []
@@ -119,13 +120,21 @@ switchTable img a d = case (dMn d, dOps d) of
   _ -> []
   where
     tbl = a + 4
-    cap rm = case [ if c == 8 then n + 1 else n
-                  | p <- [a - 2, a - 4], Just b <- [at p], dMn b == Mn.B, fromIntegral (dLen b) == a - p
+    cap rm = case (check rm a, [ check rm s | s <- jumpsHere ]) of
+      (Just n, _)                                 -> n
+      (_, ns@(_ : _)) | Just ks <- sequence ns -> maximum ks
+      _                                           -> 256
+    -- unconditional jumps to the table's instruction, from shortly before it
+    jumpsHere = [ s | k <- [1 .. 128], let s = a - 2 * k, s < a, Just b <- [at s]
+                    , dMn b == Mn.B, dLen b == 2, dCond b == Nothing, dOps b == [Addr a] ]
+    -- the bounds check that ends right before an address
+    check rm s = case [ if c == 8 then n + 1 else n
+                  | p <- [s - 2, s - 4], Just b <- [at p], dMn b == Mn.B, fromIntegral (dLen b) == s - p
                   , Just c <- [dCond b], c `elem` [2, 8]
                       , q <- [p - 2, p - 4], Just k <- [at q], dMn k == Mn.Cmp, fromIntegral (dLen k) == p - q
                       , [Reg r, Imm n] <- [dOps k], r == rm ] of
-               (n : _) | n > 0 -> fromInteger n
-               _ -> 256
+               (n : _) | n > 0 -> Just (fromInteger n)
+               _ -> Nothing
     at p = do { h1 <- fetch img p; decode p h1 (fetch img (p + 2)) }
     go :: Word64 -> Word64 -> Word64 -> Word64 -> [Word64] -> [Operand]
     go sz i lim lenLim acc

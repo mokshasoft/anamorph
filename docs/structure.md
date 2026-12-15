@@ -115,7 +115,7 @@ so far nothing in Anamorph needs that.
 ## 5. The annotation layer as a lens
 
 The last layer pairs the program with human knowledge: names, types,
-structs, comments. Its interface (`anamorph name sub_3d84b9
+structs, comments. Its interface (`anamorph name sub_3e1234
 set_modbus_protocol`, plan 0.5) is a **lens** from (program, annotations)
 to the printed C:
 
@@ -162,7 +162,7 @@ unfolds it back, hence the name: **Anamorph**.
 | L0 → L2 (x86) | P4, the lifter against the CPU |
 | L2 → L3 | "lowering keeps the value" |
 | L3 → L3 (simplifier) | P1 |
-| L4 → L6 (passes, structuring) | P2 (includes random graphs, P5); "function graphs are closed" |
+| L4 → L6 (passes, structuring) | P2 (includes random graphs, P5); "structured code" (the goto rewrites); "function graphs are closed" |
 | L6 → L7 (printer) | P3, with UBSan |
 | L0 → L7 → L0 | the round trip |
 | P6 | not a square: propagation stays small (cost, not meaning) |

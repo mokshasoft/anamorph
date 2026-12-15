@@ -25,9 +25,10 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.IR
-  ( RegModel
-        ( rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmOverlaps, rmParts, rmRegs, rmRetRegs,
-          rmSP, rmSplit )
+  ( RegModel(rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP)
+  , rmOverlaps
+  , rmParts
+  , rmSplit
   )
 import qualified Disasm.IR.Typed as T
 import           Disasm.Registry (registry)

@@ -4,7 +4,8 @@
 -- | The C28x registers, each declared once with its width.
 --
 -- Real registers: ACC, P, XT, XAR0-7 are 32 bits; their halves AH/AL,
--- PH/PL, T/TL, the AR0-7 low halves, SP and DP are 16 bits. (The overlap,
+-- PH/PL, T/TL, the AR0-7 low halves, SP, DP and the interrupt
+-- registers IER and IFR are 16 bits. (The overlap,
 -- ACC = AH:AL and so on, is the register model's business:
 -- 'Disasm.IR.rmOverlaps'.)
 --
@@ -21,8 +22,8 @@
 --    SUBCUL's quotient.
 module Disasm.ISA.C28x.Regs
   ( r16, r32
-  , acc, p, xt, t, sp, dp
-  , xar, ar
+  , acc, p, xt, t, sp, dp, ier, ifr
+  , xar, ar, rh, stf, rb
   , cmpW, cmpL, cmpR, cmpQ, tc, sxm, pm, rpt
   , someReg
   , registers
@@ -45,10 +46,21 @@ cmpR = r32 "cmp.rhs"
 cmpQ = r32 "cmp.q"
 rpt = r32 "rpt"
 
-t, sp, dp :: Reg 'W16
+t, sp, dp, ier, ifr :: Reg 'W16
 t = r16 "T"
 sp = r16 "SP"
 dp = r16 "DP"
+ier = r16 "IER"
+ifr = r16 "IFR"
+
+-- | The FPU registers R0H-R7H and the FPU's status register; RB, the
+-- FPU's repeat block register.
+rh :: Integer -> Reg 'W32
+rh n = r32 ("R" ++ show n ++ "H")
+
+stf, rb :: Reg 'W32
+stf = r32 "STF"
+rb = r32 "RB"
 
 xar :: Integer -> Reg 'W32
 xar n = r32 ("XAR" ++ show n)
@@ -70,12 +82,13 @@ registers :: [SomeReg]
 registers = map someReg $
   ["ACC", "AL", "AH", "P", "PL", "PH", "XT", "T", "TL", "SP", "DP", "IER", "IFR"]
   ++ concat [ ["XAR" ++ show n, "AR" ++ show n] | n <- [0 .. 7 :: Int] ]
+  ++ [ "R" ++ show n ++ "H" | n <- [0 .. 7 :: Int] ] ++ ["STF", "RB"]
   ++ ["tc", "sxm", "pm", "rpt", "cmp.w", "cmp.lhs", "cmp.rhs", "cmp.q"]
 
 -- | The width of a register, by name.
 regBits :: String -> Int
 regBits n
-  | n `elem` ["AL", "AH", "PL", "PH", "T", "TL", "SP", "DP"] || take 2 n == "AR" = 16
+  | n `elem` ["AL", "AH", "PL", "PH", "T", "TL", "SP", "DP", "IER", "IFR"] || take 2 n == "AR" = 16
   | n `elem` ["tc", "sxm"] = 1
   | n `elem` ["cmp.w", "pm"] = 8
   | otherwise = 32

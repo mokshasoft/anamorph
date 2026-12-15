@@ -219,6 +219,12 @@ data Op
   | XBANZ_pma_Ind0_Inc
   | XBANZ_pma_Ind0_Dec
   | XOR_ACC_K16bit_Shl_K16
+  | MOV32_mem32_RaH
+  | MOV32_RaH_mem32
+  | MOV32_mem32_STF
+  | MOV32_STF_mem32
+  | PUSH_RB
+  | POP_RB
   | ASR_AX_T
   | FLIP_AX
   | LSL_AX_T
@@ -276,6 +282,7 @@ data Op
   | MOVL_XAR5_K22bit
   | MOVL_XAR6_K22bit
   | MOVL_XAR7_K22bit
+  | SETFLG_FLAG_VALUE
   | ADDB_SP_K7bit
   | SUBB_SP_K7bit
   | ADD_loc16_K16bitSigned

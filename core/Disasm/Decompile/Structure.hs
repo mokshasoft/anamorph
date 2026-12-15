@@ -10,6 +10,7 @@ module Disasm.Decompile.Structure
   ( C(..)
   , LoopKind(..)
   , structure
+  , returnTails
   , sugar
   , gotoCounts
   , Rets
@@ -19,6 +20,7 @@ module Disasm.Decompile.Structure
 import           Data.List (nub, sort, sortOn)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust)
+import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
@@ -34,13 +36,21 @@ import           Disasm.IR.Typed
   , SomeExpr(SomeExpr)
   , Stmt(Call, Set)
   , W(W1)
+  , hasMem
   , regsOf
   , someName
   )
 
--- | Blocks that do nothing but return (with these values): a jump to one
--- is printed as the return itself.
-type Rets = M.Map Word64 [Arg]
+-- | Blocks that return (these values) after at most a few statements: a
+-- jump to one is printed as the block itself.
+type Rets = M.Map Word64 ([Stmt], [Arg])
+
+returnTails :: Word64 -> [TBlock] -> Rets
+returnTails entry bs = M.fromList
+  [ (bStart b, (bStmts b, rs)) | b <- bs, length (bStmts b) <= 2, TTRet rs <- [bTerm b], bStart b /= entry ]
+
+tailC :: ([Stmt], [Arg]) -> [C]
+tailC (ss, rs) = map CStmt ss ++ [CRet rs]
 
 data LoopKind = DoWhile !(Expr 'W1) | Forever | While !(Expr 'W1) | For !Stmt !(Expr 'W1) !Stmt
   deriving (Show)
@@ -98,7 +108,7 @@ structure rets end (b:bs)
         TTGoto t
           | isNext t bs || (null bs && Just t == end)
                         -> body ++ structure rets end bs
-          | Just rs <- M.lookup t rets -> body ++ [CRet rs] ++ structure rets end bs
+          | Just r <- M.lookup t rets -> body ++ tailC r ++ structure rets end bs
           | otherwise   -> body ++ [CGoto t] ++ structure rets end bs
         TTIf c t n   -> body ++ structureIf rets end c t n bs
 
@@ -181,7 +191,7 @@ breakify (Just x) = map go
 structureIf :: Rets -> Maybe Word64 -> Expr 'W1 -> Word64 -> Word64 -> [TBlock] -> [C]
 structureIf rets end c t _ bs
   | t == curStart = structure rets end bs                      -- branch to next
-  | Just rs <- M.lookup t rets = CIf c [CRet rs] [] : structure rets end bs   -- jump to a shared return
+  | Just r <- M.lookup t rets = CIf c (tailC r) [] : structure rets end bs   -- jump to a shared return
   | t > curStart, Just _ <- blockAt t bs =
       let (thenBs, afterBs) = span ((< t) . bStart) bs
       in case elseSkip thenBs afterBs of
@@ -230,11 +240,12 @@ gotoCounts = M.fromListWith (+) . map (\t -> (t, 1)) . concatMap go
 --  * @for (;;) { if (c) break; ... }@ becomes @while (!c) { ... }@;
 --  * @v = init; while (c) { ...; v = step; }@ becomes a @for@ loop;
 --  * @if (a) { if (b) { X } }@ becomes @if (a && b) { X }@;
---  * @r = f(...); return r;@ becomes @return f(...);@.
+--  * @r = f(...); return r;@ becomes @return f(...);@;
+--  * jumps to where control goes anyway go away ('joins').
 sugar :: [C] -> [C]
 sugar cs0 = iterate pass cs0 !! 3
   where
-    pass cs = top (gotoCounts cs) cs
+    pass cs = let cs' = reached (gotoCounts cs) cs in joins S.empty S.empty (top (gotoCounts cs') cs')
     top used = goList
       where
         goList (CGoto l : CLoop (DoWhile c) body : rest)
@@ -288,6 +299,74 @@ sugar cs0 = iterate pass cs0 !! 3
           CLoop _ b   -> any hasGotoOrLabel b
           CSwitchS _ arms -> any (any hasGotoOrLabel . snd) arms
           _           -> False
+
+-- | Jumps to where control goes anyway. @fall@ holds the labels reached by
+-- running off the end of this list, @brk@ those a break here reaches:
+--
+--  * a jump to the next statement is nothing, one to a label in @brk@ a break;
+--  * @if (c) goto L; B@ with L in @fall@ is @if (!c) { B }@;
+--  * @if (c) { A; goto L; } B@ with L in @fall@ is @if (c) { A } else { B }@.
+--
+-- Labels inside B may still be jumped to from outside: C allows a jump into
+-- a block, and it means the same there.
+joins :: S.Set Word64 -> S.Set Word64 -> [C] -> [C]
+joins fall brk = go
+  where
+    go [] = []
+    go (c : rest) = case c of
+      CGoto l
+        | l `S.member` next -> go rest
+        | l `S.member` brk  -> CBreak : go rest
+      CIfGoto e l
+        | l `S.member` next -> [ c | hasMem e ] ++ go rest       -- (it may read a device)
+        | l `S.member` brk  -> CIfBreak e : go rest
+        | l `S.member` fall -> [CIf (negT e) (go rest) []]
+      CIf e a []
+        | (CGoto l : a') <- reverse a, l `S.member` fall, l `S.notMember` next
+        -> [tidy e (go (reverse a')) (go rest)]
+      CIf e a b       -> tidy e (joins next brk a) (joins next brk b) : go rest
+      CLoop Forever b -> CLoop Forever (joins (entry b S.empty) next b) : go rest
+      CLoop k b       -> CLoop k (joins S.empty next b) : go rest
+      CSwitchS e arms -> CSwitchS e (arm arms) : go rest
+      _               -> c : go rest
+      where
+        next = entry rest fall
+        arm ((ls, b) : more) = (ls, joins (foldr (entry . snd) next more) next b) : arm more
+        arm [] = []
+    -- the labels at the start of a list, and what follows an empty one
+    entry (CLabel l : cs) after = S.insert l (entry cs after)
+    entry [] after = after
+    entry _ _ = S.empty
+    tidy e [] b@(_ : _) = CIf (negT e) b []
+    tidy e a b = CIf e a b
+
+-- | Without the code after a return or jump that no label leads to (a
+-- shared return printed at each of its jumps instead).
+reached :: M.Map Word64 Int -> [C] -> [C]
+reached used = go
+  where
+    go (c : rest) | leaves c  = inner c : go (dropWhile (not . entered) rest)
+                  | otherwise = inner c : go rest
+    go [] = []
+    inner c = case c of
+      CIf e a b       -> CIf e (go a) (go b)
+      CLoop k b       -> CLoop k (go b)
+      CSwitchS e arms -> CSwitchS e [ (ls, go b) | (ls, b) <- arms ]
+      _               -> c
+    leaves c = case c of
+      CRet _     -> True
+      CRetCall _ -> True
+      CGoto _    -> True
+      CBreak     -> True
+      CIf _ a b  -> not (null b) && ends a && ends b
+      _          -> False
+    ends cs = not (null cs) && leaves (last cs)
+    entered c = case c of
+      CLabel l        -> M.member l used
+      CIf _ a b       -> any entered a || any entered b
+      CLoop _ b       -> any entered b
+      CSwitchS _ arms -> any (any entered . snd) arms
+      _               -> False
 
 names :: Expr w -> [String]
 names = map someName . regsOf
