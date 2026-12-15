@@ -12,10 +12,9 @@ module Disasm.ISA.Thumb2.STM32F1
   , ptrSym
   ) where
 
-import Data.Bits ((.&.), shiftR)
-import Numeric (showHex)
-
-import Disasm.IR (MemSym(..))
+import           Data.Bits ((.&.), shiftR)
+import           Disasm.IR (MemSym(MemIO, MemVar))
+import           Numeric (showHex)
 
 -- | Name for an access to a fixed address.
 memSym :: Integer -> Int -> Maybe MemSym

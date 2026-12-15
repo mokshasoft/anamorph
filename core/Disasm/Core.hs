@@ -16,14 +16,18 @@ module Disasm.Core
   , DecodeError(..)
   , Image(..)
   , Isa(..)
-  , Semantics(..)
+  , Semantics
+  , mkSemantics
+  , semLift
+  , semRegs
   , imgUnit
   , imgUnitsFrom
   ) where
 
-import Data.Word (Word16, Word64)
-
-import Disasm.IR (RegModel, Stmt)
+import           Data.Word (Word16, Word64)
+import           Disasm.IR (RegModel)
+import qualified Disasm.IR.Typed as T
+import           Disasm.IR.Typed.Access (oneAccess)
 
 -- | Byte order within a single fetched word.
 data Endian = LittleEndian | BigEndian
@@ -115,11 +119,22 @@ data Isa = Isa
   , isaAlign  :: Int
   }
 
--- | What an ISA supplies so "Disasm.Decompile" can lift its code.
+-- | What an ISA supplies so "Disasm.Decompile" can lift its code. Built
+-- only by 'mkSemantics', so every lifter's output keeps the rules the
+-- core relies on.
 data Semantics = Semantics
-  { semLift :: Instruction -> [Stmt]   -- ^ one instruction to IR
+  { semLift :: Instruction -> [T.Stmt] -- ^ one instruction to the typed IR
   , semRegs :: RegModel                -- ^ register file + calling convention
   }
+
+-- | An ISA's lifter and register model. Every instruction's statements
+-- read each memory operand once and never read back what they stored
+-- ('oneAccess': a CPU computes from the value it read or stored), through
+-- variables of the core's own ('Disasm.IR.Typed.Access.isAccessReg').
+mkSemantics :: (Instruction -> [T.Stmt]) -> RegModel -> Semantics
+mkSemantics lift rm = Semantics
+  { semLift = oneAccess . lift
+  , semRegs = rm }
 
 -- | Read a single unit or fail with a 'DecodeError' (convenience for
 -- decoders).

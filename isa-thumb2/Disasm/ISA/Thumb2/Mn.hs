@@ -1,0 +1,156 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | Thumb-2 mnemonics. The decoder produces them and the lifter matches
+-- them, so a lifter case for a mnemonic the decoder never produces does
+-- not compile (a string could be mistyped and never match).
+module Disasm.ISA.Thumb2.Mn
+  ( Mn(..)
+  , mnText
+  , byteForm
+  , unpriv
+  ) where
+
+import           Data.Char (toLower)
+
+data Mn
+  = Adc
+  | Add
+  | Addw
+  | Adr
+  | And
+  | Asr
+  | B
+  | Bfc
+  | Bfi
+  | Bic
+  | Bkpt
+  | Bl
+  | Blx
+  | Bx
+  | Cbnz
+  | Cbz
+  | Clrex
+  | Clz
+  | Cmn
+  | Cmp
+  | Cpsid
+  | Cpsie
+  | Dbg
+  | Dmb
+  | Dsb
+  | Eor
+  | Isb
+  | Ldm
+  | Ldmdb
+  | Ldr
+  | Ldrb
+  | Ldrd
+  | Ldrex
+  | Ldrexb
+  | Ldrexh
+  | Ldrh
+  | Ldrsb
+  | Ldrsh
+  | Lsl
+  | Lsr
+  | Mla
+  | Mls
+  | Mov
+  | Movt
+  | Movw
+  | Mrs
+  | Msr
+  | Mul
+  | Mvn
+  | Nop
+  | Orn
+  | Orr
+  | Pld
+  | Pli
+  | Pop
+  | Push
+  | Rbit
+  | Rev
+  | Rev16
+  | Revsh
+  | Ror
+  | Rrx
+  | Rsb
+  | Sbc
+  | Sbfx
+  | Sdiv
+  | Sev
+  | Smlal
+  | Smull
+  | Ssat
+  | Stm
+  | Stmdb
+  | Str
+  | Strb
+  | Strd
+  | Strex
+  | Strexb
+  | Strexh
+  | Strh
+  | Sub
+  | Subw
+  | Svc
+  | Sxtab
+  | Sxtah
+  | Sxtb
+  | Sxth
+  | Tbb
+  | Tbh
+  | Teq
+  | Tst
+  | Ubfx
+  | Udf
+  | Udiv
+  | Umlal
+  | Umull
+  | Usat
+  | Uxtab
+  | Uxtah
+  | Uxtb
+  | Uxth
+  | Wfe
+  | Wfi
+  | Yield
+  | Ldrt
+  | Ldrbt
+  | Ldrht
+  | Ldrsbt
+  | Ldrsht
+  | Strt
+  | Strbt
+  | Strht
+  | It String     -- ^ IT with its then/else letters: @itte@ is @It "te"@
+  | Cop String    -- ^ a coprocessor instruction (UNDEFINED on Cortex-M3), by name
+  deriving (Eq, Show)
+
+-- | As the disassembly prints it.
+mnText :: Mn -> String
+mnText m = case m of
+  It letters -> "it" ++ letters
+  Cop name   -> name
+  _          -> map toLower (show m)
+
+-- | The byte form of a word load or store (16-bit immediate encodings).
+byteForm :: Mn -> Maybe Mn
+byteForm m = case m of
+  Ldr -> Just Ldrb
+  Str -> Just Strb
+  _   -> Nothing
+
+-- | The unprivileged form of a load or store (@ldrt@, @strbt@, ...).
+unpriv :: Mn -> Maybe Mn
+unpriv m = case m of
+  Ldr -> Just Ldrt
+  Ldrb -> Just Ldrbt
+  Ldrh -> Just Ldrht
+  Ldrsb -> Just Ldrsbt
+  Ldrsh -> Just Ldrsht
+  Str -> Just Strt
+  Strb -> Just Strbt
+  Strh -> Just Strht
+  _ -> Nothing

@@ -10,9 +10,8 @@ module Disasm.Registry
   , isaNames
   ) where
 
-import Data.List (find)
-
-import Disasm.Core (Isa(..))
+import           Data.List (find)
+import           Disasm.Core (Isa(isaName))
 import qualified Disasm.ISA.C28x as C28x
 import qualified Disasm.ISA.Thumb2 as Thumb2
 import qualified Disasm.ISA.X86_64 as X86_64

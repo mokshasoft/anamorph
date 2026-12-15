@@ -13,29 +13,60 @@
 -- (counted in the report, so the coverage is visible).
 module Cpu (cpuTests) where
 
-import           Data.Bits (testBit, (.&.), (.|.))
+import           Data.Bits ((.&.), (.|.), testBit)
 import           Data.Char (intToDigit)
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
 import           Data.Word (Word8)
+import           Disasm.Core
+  ( Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
+  , semLift
+  )
+import           Disasm.IR (Expr(Bin, Const, MemE, RegE, Sel, Un), Stmt(Set, Store, Todo))
+import           Disasm.IR.Eval (Cfg(Cfg, cfgBits, cfgClobber, cfgResults), evalE, execStmt, initSt)
+import qualified Disasm.IR.Typed as T
+import           Disasm.IR.Typed.Access (extraLoads)
+import           Disasm.ISA.X86_64.Decode
+  ( D(dLen, dMn, dOps)
+  , MemX(mBase, mIdx, mRip)
+  , Op(M, R)
+  , decode
+  , formatD
+  , mnText
+  , regName
+  )
+import           Disasm.ISA.X86_64.Sem (liftInsn, semantics)
 import           Numeric (readHex, showHex)
 import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.IO (hClose, openTempFile)
 import           System.Process (callProcess, readProcess)
-import           Test.Tasty
-import           Test.Tasty.QuickCheck hiding ((.&.))
-
-import Disasm.Core (Instruction(..))
-import Disasm.IR
-import Disasm.IR.Eval
-import Disasm.ISA.X86_64.Decode
-import Disasm.ISA.X86_64.Sem (liftInsn)
+import           Test.Tasty (TestTree, adjustOption, testGroup, withResource)
+import           Test.Tasty.QuickCheck
+  ( Arbitrary(arbitrary)
+  , Gen
+  , Property
+  , QuickCheckTests(QuickCheckTests)
+  , Testable(property)
+  , choose
+  , classify
+  , counterexample
+  , elements
+  , forAll
+  , forAllShow
+  , frequency
+  , ioProperty
+  , suchThat
+  , tabulate
+  , testProperty
+  , vectorOf
+  )
 
 -- | Build the oracle once, run the property against it.
 cpuTests :: TestTree
 cpuTests = withResource buildOracle removeFile $ \getExe ->
-  adjustOption (max (QuickCheckTests 40)) $
-    testProperty "x86 lifter matches the CPU" (propCpu getExe)
+  testGroup "x86 lifter"
+    [ adjustOption (max (QuickCheckTests 40)) $ testProperty "x86 lifter matches the CPU" (propCpu getExe)
+    , adjustOption (max (QuickCheckTests 20000)) $ testProperty "x86 lifter reads each memory operand once" propStoreOnce ]
 
 buildOracle :: IO FilePath
 buildOracle = do
@@ -224,3 +255,19 @@ propCpu getExe = forAllShow (vectorOf 300 (genCase `suchThat` usable)) (const "a
     [] -> property True
     ((c, why) : _) -> counterexample (show c ++ "\n  " ++ why) False
   where mnOf c = maybe "?" (mnText . dMn) (decodeBytes (cBytes c))
+
+-- ---------------------------------------------------------------------------
+-- An instruction reads each memory operand once, and never reads memory it
+-- has just stored to: the CPU computes the rest from that one value (see
+-- "Disasm.IR.Typed.Access").
+
+propStoreOnce :: Property
+propStoreOnce = forAll genCase $ \c ->
+  let insn = Instruction { insnAddr = 0x1000, insnUnits = length (cBytes c), insnMnemonic = ""
+                         , insnOps = [], insnRaw = map fromIntegral (cBytes c), insnComment = Nothing }
+      ss = semLift semantics insn
+      bad = extraLoads ss
+  in classify (any hasLoad ss) "reads memory" $
+     counterexample (hexBytes (cBytes c) ++ ": " ++ show ss ++ "\n  extra loads: " ++ show bad) (null bad)
+  where
+    hasLoad st = or [ True | T.SomeExpr e <- T.stmtExprs st, T.SomeExpr (T.MemE _) <- T.subExprs e ]

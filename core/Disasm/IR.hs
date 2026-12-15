@@ -20,8 +20,10 @@ module Disasm.IR
   , sext
   ) where
 
-import Data.Bits ((.&.), (.|.), xor, shiftL, shiftR)
-import Data.Word (Word64)
+import           Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
+import qualified Data.Map.Strict as M
+import           Data.Word (Word64)
+import           Disasm.IR.Typed (Conv(Own, Std), SomeReg, someName)
 
 data BinOp
   = Add | Sub | And | Or | Xor | Shl | Shr | Mul
@@ -98,7 +100,10 @@ data RegModel = RegModel
   , rmRetRegs    :: [String]            -- ^ possible return-value regs, in order
   , rmArgsPositional :: Bool            -- ^ args fill rmArgRegs in order (AAPCS),
                                         --   so using arg k implies args 0..k-1
-  , rmRegBits    :: String -> Int       -- ^ width of a register, for C types
+  , rmRegs       :: M.Map String SomeReg
+                                        -- ^ the machine registers by name, each at
+                                        --   its width ('Disasm.IR.Typed.regFile'):
+                                        --   every register the fields here name
   , rmSP         :: Maybe String        -- ^ stack pointer, for the frame pass
   , rmStackDown  :: Bool                -- ^ stack grows to lower addresses
   , rmLinkReg    :: Maybe String        -- ^ return-address reg saved by prologues
@@ -113,15 +118,10 @@ data RegModel = RegModel
                                         -- ^ name for an access to a fixed address
                                         --   of the given size in bits
   , rmPtrSym     :: Integer -> Maybe String
-  , rmAddrBits   :: Int                 -- ^ width of a data address (bits that
-                                        --   matter in an address expression)
-  , rmClobbersOf :: Expr -> Maybe [String]
-                                        -- ^ the registers a call to this target
-                                        --   may change, when known (a lifted
-                                        --   function's summary); Nothing: all of
-                                        --   rmCallerSave
                                         -- ^ name for a constant used as a pointer
                                         --   (peripheral base, RAM variable)
+  , rmAddrBits   :: Int                 -- ^ width of a data address (bits that
+                                        --   matter in an address expression)
   }
 
 -- | What a fixed address is, for the emitter.
@@ -294,7 +294,10 @@ w64 x = x `mod` (2 ^ (64 :: Int))
 sext :: Int -> Integer -> Integer
 sext n x = let m = 2 ^ n; v = x `mod` m in if v >= m `div` 2 then v - m else v
 
--- | The registers a call (with the usual convention) may change: the
--- callee's summary when known, otherwise every caller-save register.
-callClobbers :: RegModel -> Expr -> [String]
-callClobbers rm t = maybe (rmCallerSave rm) id (rmClobbersOf rm t)
+-- | The registers a call may change ('Disasm.IR.Typed.Conv'): the
+-- caller-save registers, or with its own convention every machine
+-- register; but those it keeps.
+callClobbers :: RegModel -> Conv -> [String]
+callClobbers rm c = case c of
+  Std ks -> filter (`notElem` map someName ks) (rmCallerSave rm)
+  Own ks -> filter (`notElem` map someName ks) (M.keys (rmRegs rm))

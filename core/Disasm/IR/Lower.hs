@@ -8,7 +8,7 @@
 -- Two modes, so a mask appears only where the context reads high bits:
 --
 --  * 'exact': the pattern equals the value (it lies in [0, 2^w)). Needed
---    by comparisons, division, right shifts, addresses, conditions.
+--    by comparisons, division, right shifts, conditions.
 --  * 'low' n (n <= w): only the low n bits of the pattern are right. Enough
 --    for a register write or a store of n bits, and for the operands of
 --    +, -, *, &, |, ^, << and negation, whose low bits depend only on their
@@ -25,14 +25,34 @@ module Disasm.IR.Lower
 
 import qualified Disasm.IR as L
 import           Disasm.IR.Typed
+  ( Arg(Arg)
+  , BinOp(Add, And, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
+  , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
+  , KnownW
+  , LogOp(LAnd, LOr)
+  , Reads(ReadsAny, ReadsRegs)
+  , Reg(regName, regW)
+  , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , ShOp(Sar, Shl, Shr)
+  , SomeReg(SomeReg)
+  , Stmt(Call, Comment, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
+  , UnOp(Clz, Ctz, Inv, Neg, Popcnt)
+  , bitsW
+  , convKeeps
+  , regsOf
+  , someName
+  , widthOf
+  , withKnown
+  )
 
 -- | The value itself.
 exact :: Expr w -> L.Expr
 exact e = case e of
   Const k -> L.Const k
   RegE r -> L.RegE (regName r)
-  MemE a -> masked (L.MemE (exact a) (memBits w))
-  -- a constant that is negative as a signed value reads as a subtraction
+  MemE a -> masked (L.MemE (addrL a) (memBits w))
+  -- a constant that is a small negative number reads as a subtraction
+  -- (see 'smallNeg')
   Bin Add a (Const k) | negK k -> exact (Bin Sub a (Const (2 ^ w - k) `asWidthOf` a))
   Bin Sub a (Const k) | negK k -> exact (Bin Add a (Const (2 ^ w - k) `asWidthOf` a))
   Bin op a b -> case op of
@@ -94,7 +114,7 @@ exact e = case e of
   Unk s -> L.Unk s
   where
     w = bitsW (widthOf e)
-    negK k = w > 1 && k > 2 ^ (w - 1)
+    negK = smallNeg w
     masked x
       | w >= 64 = x
       | otherwise = case x of
@@ -105,6 +125,13 @@ exact e = case e of
       64 -> L.Bin o64 (exact a) (exact b)
       32 -> masked (L.Bin o32 (low 32 a) (low 32 b))
       _ -> masked (L.Bin o32 (sx w a) (sx w b))
+
+-- | A w-bit constant that reads best as a small negative number: -k with
+-- 0 < k <= 2^(w/2), so @sp + 0xfffffff8@ prints as @sp - 8@, while an
+-- address such as 0xe000e100 stays a constant. (Strictly above 2^(w-1),
+-- so the rewrite never loops: 2^(w-1) itself is its own negation.)
+smallNeg :: Int -> Integer -> Bool
+smallNeg w k = w > 1 && k > 2 ^ (w - 1) && 2 ^ w - k <= 2 ^ (w `div` 2)
 
 -- | Only the low n bits are right (n at most the width).
 low :: Int -> Expr w -> L.Expr
@@ -122,10 +149,13 @@ low n e = case e of
   SExt a | n <= bitsW (widthOf a) -> low n a
          | otherwise -> sx (bitsW (widthOf a)) a
   Sel c a b -> L.Sel (exact c) (low n a) (low n b)
-  _ -> exact e
+  -- the final mask of an exact lowering only clears bits above w >= n
+  _ -> case exact e of
+         L.Bin L.And x (L.Const m) | m == ones w -> x
+         x -> x
   where
     w = bitsW (widthOf e)
-    negK' k = w > 1 && k > 2 ^ (w - 1)
+    negK' = smallNeg w
     binL op = case op of
       Add -> L.Add
       Sub -> L.Sub
@@ -138,10 +168,20 @@ low n e = case e of
 sx :: Int -> Expr w -> L.Expr
 sx n a = case n of
   64 -> exact a
+  _ | Const k <- a -> L.Const (L.sext n k)
   32 -> L.Un L.SExt32 (low 32 a)
   16 -> L.Un L.SExt16 (low 16 a)
   8 -> L.Un L.SExt8 (low 8 a)
   _ -> L.Un L.Neg (exact a)          -- 1 bit: 0 or -1
+
+-- | An address. The 64-bit-pattern IR's model is that only the low
+-- 'Disasm.IR.rmAddrBits' bits of an address matter (memory is indexed by
+-- the address modulo 2^bits), so an address of w bits is lowered with
+-- 'low' w: no mask, and the frame pass still sees @sp + k@. (The lowering
+-- property checks this with a memory that depends only on the low 16 bits
+-- of the address, the narrowest address width.)
+addrL :: Expr w -> L.Expr
+addrL a = let n = bitsW (widthOf a) in if n < 16 then exact a else low n a
 
 -- | A constant at the width of an expression.
 asWidthOf :: (KnownW v => Expr v) -> Expr v -> Expr v
@@ -155,17 +195,18 @@ ones n = 2 ^ n - 1
 memBits :: Int -> Int
 memBits n = max 8 n
 
--- | One statement, given the legacy register widths. A register write or a
--- store keeps only the low bits, so its value is lowered with 'low' when
--- the legacy location is exactly as wide as the typed value (a 1-bit flag
--- held in a wider legacy register, or stored as a byte, needs 'exact').
-lowerStmt :: (String -> Int) -> Stmt -> L.Stmt
-lowerStmt bits s = case s of
-  Set r e -> L.Set (regName r) (into (bits (regName r)) e)
-  Store a e -> let n = bitsW (widthOf e) in L.Store (exact a) (memBits n) (into (memBits n) e)
+-- | One statement. A register write keeps the register's width, which is
+-- the value's ('Set' :: Reg w -> Expr w); a store keeps at least a byte.
+-- Storage truncates only to 8, 16, 32 or 64 bits (a C variable, a memory
+-- access): a value of such a width is lowered with 'low', any other (a
+-- 1-bit flag, held in a byte) with 'exact'.
+lowerStmt :: Stmt -> L.Stmt
+lowerStmt s = case s of
+  Set r e -> L.Set (regName r) (toReg e)
+  Store a e -> let n = bitsW (widthOf e) in L.Store (addrL a) (memBits n) (into (memBits n) e)
   Ret -> L.Ret
-  Call t ks args rs -> L.Call (exact t) (map someName ks)
-                              [ (regName r, into (bits (regName r)) e) | Arg r e <- args ]
+  Call t c args rs -> L.Call (exact t) (map someName (convKeeps c))
+                              [ (regName r, toReg e) | Arg r e <- args ]
                               (map someName rs)
   Goto a -> L.Goto a
   IfGoto c a -> L.IfGoto (exact c) a
@@ -177,3 +218,24 @@ lowerStmt bits s = case s of
   where
     into :: Int -> Expr w -> L.Expr
     into n e = let w = bitsW (widthOf e) in if n == w then low w e else exact e
+    -- The passes copy a register's value to where it is read and take it
+    -- as the register's whole value. A narrowing (`Trunc`) lowers to its
+    -- operand, so a write whose value is then a wider register, a wider
+    -- load or a constant out of range keeps its mask. (Arithmetic is left
+    -- as the legacy passes have always taken it: the printer computes it
+    -- at the variable's width.) A store's width truncates by itself.
+    toReg :: Expr w -> L.Expr
+    toReg e
+      | n `notElem` [8, 16, 32, 64] = exact e
+      | n >= 64 || fits x = x
+      | otherwise = L.Bin L.And x (L.Const (2 ^ n - 1))
+      where
+        n = bitsW (widthOf e)
+        x = low n e
+        -- the registers the value reads, at their own widths
+        widths = [ (regName q, bitsW (regW q)) | SomeReg q <- regsOf e ]
+        fits y = case y of
+          L.Const k -> k >= 0 && k < 2 ^ n
+          L.RegE q -> maybe False (<= n) (lookup q widths)
+          L.MemE _ m -> m <= n
+          _ -> True

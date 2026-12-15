@@ -12,21 +12,47 @@ module PrintC (printTests) where
 
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
+import           Disasm.Decompile.Print (printExpr, printExprN)
+import           Disasm.IR
+  ( BinOp
+        ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
+          Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
+  , Expr(Bin, Const, RegE, Sel, Un)
+  , RegModel
+        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
+          rmSP, rmSplit, rmStackDown, rmVirtual )
+  , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+  )
+import           Disasm.IR.Eval (evalE, initSt)
+import qualified Disasm.IR.Lower as Lo
+import qualified Disasm.IR.Typed as T
 import           Numeric (readHex, showHex)
 import           System.Directory (getTemporaryDirectory, makeAbsolute, removeFile)
-import           System.Exit (ExitCode(..))
+import           System.Exit (ExitCode(ExitFailure, ExitSuccess))
 import           System.IO (hClose, openTempFile)
 import           System.Process (readProcessWithExitCode)
-import           Test.Tasty
+import           Test.Tasty (TestTree, adjustOption, testGroup)
 import           Test.Tasty.QuickCheck
-
-import Disasm.Decompile (printExpr, printExprN)
-import Disasm.IR
-import Disasm.IR.Eval
+  ( Arbitrary(arbitrary)
+  , Gen
+  , Property
+  , QuickCheckTests(QuickCheckTests)
+  , Testable(property)
+  , choose
+  , counterexample
+  , elements
+  , frequency
+  , ioProperty
+  , testProperty
+  , vectorOf
+  )
+import           Typed (genTWith)
 
 printTests :: TestTree
-printTests = adjustOption (max (QuickCheckTests 30)) $
-  testProperty "C printer matches the IR (UBSan)" propPrint
+printTests = adjustOption (max (QuickCheckTests 30)) $ testGroup "C printer"
+  [ testProperty "C printer matches the IR (UBSan)" propPrint
+  , testProperty "C printer matches the IR (UBSan, typed expressions lowered)" propPrintT ]
 
 vars :: [(String, Int)]
 vars = [("v8", 8), ("v16", 16), ("v32", 32), ("v64", 64)]
@@ -38,10 +64,11 @@ rm :: RegModel
 rm = RegModel
   { rmOverlaps = \r -> [r], rmParts = \r -> [r], rmSplit = const []
   , rmVirtual = const False, rmModes = [], rmArgRegs = [], rmCallerSave = []
-  , rmRetRegs = [], rmArgsPositional = True, rmRegBits = bitsOf
+  , rmRetRegs = [], rmArgsPositional = True
+  , rmRegs = T.regFile [ T.SomeReg (T.Reg v w) | (v, n) <- vars, Just (T.SomeW w) <- [T.someW n] ]
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
   , rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
-  , rmAddrBits = 64, rmClobbersOf = const Nothing }
+  , rmAddrBits = 64 }
 
 -- ---------------------------------------------------------------------------
 -- Generators: the shapes lifters produce (masks, sign extensions, shifts by
@@ -140,7 +167,8 @@ propPrint (Batch ens vss) = ioProperty $ do
                      _ -> []
       pure $ case (lines err, bad) of
         (e1 : _, _) ->
-          let i = case lineOf of { [(l, "")] -> l - 3; _ -> -1 } :: Int
+          -- three #include lines come before f0
+          let i = case lineOf of { [(l, "")] -> l - 4; _ -> -1 } :: Int
           in counterexample (e1 ++ "\n  expr: " ++ (if i >= 0 && i < length es then show (ens !! i) ++ "\n  C:    " ++ texts !! i else "?")) False
         ([], (i, vs, v, g) : _) ->
           counterexample ("IR " ++ showHex v "" ++ ", C " ++ maybe "nothing" (`showHex` "") g
@@ -152,3 +180,28 @@ propPrint (Batch ens vss) = ioProperty $ do
   pure r
   where
     st vs = initSt (\r -> M.findWithDefault 0 r (M.fromList (zip (map fst vars) vs))) (const 0)
+
+-- ---------------------------------------------------------------------------
+-- The printer's real input: typed expressions, lowered
+
+-- | The test's variables at their widths.
+varRegs :: T.SW w -> [T.Reg w]
+varRegs w = [ T.Reg n w | (n, b) <- vars, b == T.bitsW w ]
+
+newtype TBatch = TBatch Batch
+
+instance Show TBatch where
+  show (TBatch b) = show b
+
+instance Arbitrary TBatch where
+  arbitrary = do
+    es <- vectorOf 150 $ do
+      T.SomeW w <- elements [T.SomeW T.SW8, T.SomeW T.SW16, T.SomeW T.SW32, T.SomeW T.SW64, T.SomeW T.SW1]
+      d <- choose (1, 4)
+      e <- genTWith varRegs False w d
+      n <- elements [64, 64, 32, 16, 8]
+      pure (Lo.exact e, n)
+    TBatch . Batch es <$> vectorOf 6 genVals
+
+propPrintT :: TBatch -> Property
+propPrintT (TBatch b) = propPrint b

@@ -15,8 +15,13 @@ module Disasm.Decompile.Expr
   ) where
 
 import qualified Data.Map.Strict as M
-
-import Disasm.IR
+import           Disasm.IR
+  ( BinOp(Eq, Ge, Gt, LAnd, Le, LOr, Lt, Ne, UGe, UGt, ULe, ULt)
+  , Expr(Bin, Const, MemE, RegE, Sel, Un)
+  , Stmt(Call, IfGoto, Set, Store, Switch)
+  , UnOp(Not)
+  , simplifyE
+  )
 
 mentions :: String -> Expr -> Bool
 mentions r = elem r . regsOf

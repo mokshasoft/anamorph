@@ -22,6 +22,8 @@
 --    pointer) has an unknown return value.
 module Disasm.Decompile.Program
   ( Program(..)
+  , Sig(..)
+  , sigOf
   , buildProgram
   , paramsOf
   ) where
@@ -30,30 +32,83 @@ import           Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.Core
+  ( AddressUnit(ByteAddressed, WordAddressed)
+  , Image(imgBase, imgSize)
+  , Instruction(insnUnits)
+  , Isa(isaAlign, isaDecode, isaUnit)
+  , Semantics
+  , semLift
+  , semRegs
+  )
+import           Disasm.Decompile.CFG
+  ( BlockOf(bStart, bStmts, bTerm)
+  , CfgStmt(succsOf)
+  , TBlock
+  , TTerm(TTRet)
+  , functionBlocks
+  , liftFunction
+  , linkReturns
+  )
+import           Disasm.Decompile.Flow
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
+  , annotateCalls
+  , liveIn
+  , stmtNames
+  , termRegs
+  )
+import           Disasm.Decompile.Frame (Frame(frBlocks, frSlots), framePass)
+import           Disasm.IR
+  ( RegModel
+        ( rmArgRegs, rmArgsPositional, rmCallerSave, rmCodePtr, rmOverlaps, rmParts, rmRetRegs,
+          rmSplit )
+  , callClobbers
+  )
+import           Disasm.IR.Typed
+  ( Conv(Std)
+  , Expr(Const)
+  , Reads(ReadsAny, ReadsRegs)
+  , Reg(regName)
+  , Stmt(Call, Comment, Intrinsic, Set, Store, Todo)
+  , regsOf
+  , someName
+  )
 
-import Disasm.Core
-import Disasm.Decompile.CFG
-import Disasm.Decompile.Expr
-import Disasm.Decompile.Flow
-import Disasm.IR
-
+-- | The functions of an image, each with its signature: what its callers
+-- and its own text agree on (its C header, every call's arguments, keeps
+-- and results).
 data Program = Program
-  { pFuncs  :: S.Set Word64
-  , pParams :: M.Map Word64 [String]
-  , pRets   :: M.Map Word64 [String]   -- ^ absent: no direct callers (unknown)
-  , pClobbers :: M.Map Word64 [String] -- ^ registers a call may change (summary)
-  , pStackSlots :: M.Map Word64 [Integer]
-                                       -- ^ stack arguments a function reads: offsets
-                                       --   from its entry stack pointer
+  { pFuncs :: S.Set Word64
+  , pSigs  :: M.Map Word64 Sig
   }
 
+data Sig = Sig
+  { sigParams   :: [String]        -- ^ argument registers, in order
+  , sigStack    :: [Integer]       -- ^ stack arguments it reads: offsets from
+                                   --   its entry stack pointer
+  , sigRets     :: Maybe [String]  -- ^ result registers; Nothing: no direct
+                                   --   callers, so unknown
+  , sigClobbers :: [String]        -- ^ the caller-save registers a call may change
+  }
+
+-- | A function's signature, if it is one of the program's.
+sigOf :: Program -> Word64 -> Maybe Sig
+sigOf p f = M.lookup f (pSigs p)
+
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
+buildProgram isa sem img extra = Program funcs sigs
   where
+    sigs = M.fromList [ (f, Sig (M.findWithDefault [] f params) (M.findWithDefault [] f stackSlots)
+                                (M.lookup f rets) (M.findWithDefault [] f clobbers))
+                      | f <- S.toList funcs ]
+
     rm0   = semRegs sem
-    rm    = rm0 { rmClobbersOf = \t -> case t of
-                    Const g -> M.lookup (fromInteger g) clobbers
-                    _       -> Nothing }
+    rm    = rm0
+    -- what a call may change: a direct call with the usual convention to a
+    -- function of the image, its summary
+    changedBy t c = case (t, c) of
+      (Const g, Std _) | Just cs <- M.lookup (fromInteger g) clobbers -> cs
+      _ -> callClobbers rm c
 
     -- the caller-save registers each function may change: those it
     -- writes, and those its direct callees may change (fixpoint). An
@@ -70,8 +125,8 @@ buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
       [ c | c <- allSave
           , or [ hit m c s | b <- bs, s <- bStmts b ] ]
     hit m c s = case s of
-      Set w _ -> w `elem` rmOverlaps rm0 c
-      Call (Const g) [] _ _ | Just cs <- M.lookup (fromInteger g) m -> c `S.member` cs
+      Set w _ -> regName w `elem` rmOverlaps rm0 c
+      Call (Const g) (Std _) _ _ | Just cs <- M.lookup (fromInteger g) m -> c `S.member` cs
       Call{}  -> True
       Todo{}  -> True
       _       -> False
@@ -110,7 +165,9 @@ buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
     funcs = S.union trusted (S.fromList (map snd sites))
 
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
-    blocksOf = M.fromList [ (f, functionBlocks isa lift funcs img f) | f <- S.toList funcs ]
+    blocksOf = M.fromList [ (f, linkReturns rm (functionBlocks isa lift funcs img f)) | f <- S.toList funcs ]
+    frameWith ps f = framePass rm unitBits (const []) f
+                       (map (annotateCalls rm (`M.lookup` ps) (`M.lookup` clobbers)) (M.findWithDefault [] f blocksOf))
 
     -- parameters are found after the frame pass: "push {r2, r3, lr}" only
     -- reserves stack space, and the dead stores it becomes do not count
@@ -118,15 +175,15 @@ buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
     fixp k ps
       | k >= 8 || ps' == ps = ps'
       | otherwise           = fixp (k + 1) ps'
-      where ps' = M.mapWithKey (\f bs -> paramsOf rm f (frameOf ps f bs)) blocksOf
-    frameOf ps f bs = frBlocks (framePass rm unitBits (const []) f (map (annotateCalls rm (`M.lookup` ps)) bs))
+      where ps' = M.mapWithKey (\f _ -> paramsOf rm f (frBlocks (frameWith ps f))) blocksOf
 
     -- incoming stack slots read before being written ("stk_*" variables)
     stackSlots = M.filter (not . null) $ M.fromList
-      [ (f, sortOn abs [ c | r <- S.toList (liveIn (paramCfg rm (frBlocks fr)) f (frBlocks fr)), take 3 r == "stk"
+      [ (f, sortOn abs [ c | r <- S.toList (liveIn (paramCfg rm lbs) f lbs), take 3 r == "stk"
                            , Just c <- [M.lookup r (frSlots fr)] ])
-      | (f, bs) <- M.toList blocksOf
-      , let fr = framePass rm unitBits (const []) f (map (annotateCalls rm (`M.lookup` params)) bs) ]
+      | f <- M.keys blocksOf
+      , let fr = frameWith params f
+      , let lbs = frBlocks fr ]
 
     -- a register the callee leaves alone still holds the caller's value
     -- after the call: only what the callee may change can be returned
@@ -137,7 +194,7 @@ buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
     mayChange f r = case M.lookup f blocksOf of
       Nothing -> True
       Just bs -> or [ case s of
-                        Set w _ -> w `elem` rmOverlaps rm r
+                        Set w _ -> regName w `elem` rmOverlaps rm r
                         Call{}  -> True
                         _       -> False
                     | b <- bs, s <- bStmts b ]
@@ -170,21 +227,21 @@ buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
                           nexts = [ (bStmts b, bTerm b, k') | s' <- succsOf t, not ((s', k') `S.member` seen)
                                                             , Just b <- [M.lookup s' byS] ]
                           seen' = foldr S.insert seen [ (s', k') | s' <- succsOf t ]
-                          atRet = case t of { TRet _ -> halves (S.toList callerRets) `S.difference` k'; _ -> S.empty }
+                          atRet = case t of { TTRet _ -> halves (S.toList callerRets) `S.difference` k'; _ -> S.empty }
                       in go (n - 1) seen' (nexts ++ work) (S.unions [acc2, atRet])
         stmts [] k acc = (acc, k, False)
         stmts (s : rest) k acc =
           let rd ss = halves ss `S.difference` k
           in case s of
-               Set r e -> stmts rest (S.union k (S.fromList (rmParts rm r))) (S.union acc (rd (regsOf e)))
-               Call t@(Const g') _ _ _ ->
-                 stmts rest (S.union k (S.fromList (callClobbers rm t)))
+               Set r e -> stmts rest (S.union k (S.fromList (rmParts rm (regName r)))) (S.union acc (rd (names e)))
+               Call t@(Const g') c _ _ ->
+                 stmts rest (S.union k (S.fromList (changedBy t c)))
                        (S.union acc (rd (M.findWithDefault [] (fromInteger g') params)))
-               Call t _ _ _ -> stmts rest (S.union k (S.fromList (callClobbers rm t))) (S.union acc (rd (regsOf t)))
+               Call t c _ _ -> stmts rest (S.union k (S.fromList (changedBy t c))) (S.union acc (rd (names t)))
                -- what it reads counts; past it nothing is known
-               Todo _ (ReadsRegs rs) -> (S.union acc (rd rs), k, True)
+               Todo _ (ReadsRegs rs) -> (S.union acc (rd (map someName rs)), k, True)
                Todo _ ReadsAny       -> (S.union acc (rd (rmRetRegs rm)), k, True)
-               _ -> stmts rest k (S.union acc (rd (stmtReads s)))
+               _ -> stmts rest k (S.union acc (rd (stmtNames s)))
 
     -- a register that is exactly a pair of halves is read as its halves:
     -- after MOVB AH,#0 and MOVB AL,#0 a read of ACC reads nothing older
@@ -205,19 +262,19 @@ buildProgram isa sem img extra = Program funcs params rets clobbers stackSlots
         walk (s : rest) k acc cont =
           let rd ss = S.fromList ss `S.difference` k
           in case s of
-               Set r e   -> walk rest (S.union k (S.fromList (rmParts rm r))) (S.union acc (rd (regsOf e))) cont
-               Store{}   -> walk rest k (S.union acc (rd (stmtReads s))) cont
+               Set r e   -> walk rest (S.union k (S.fromList (rmParts rm (regName r)))) (S.union acc (rd (names e))) cont
+               Store{}   -> walk rest k (S.union acc (rd (stmtNames s))) cont
                Call (Const g) _ _ _ -> S.union acc (rd (M.findWithDefault [] (fromInteger g) params))
-               Call t _ _ _ -> S.union acc (rd (regsOf t))
-               Todo _ (ReadsRegs rs) -> S.union acc (rd rs)
+               Call t _ _ _ -> S.union acc (rd (names t))
+               Todo _ (ReadsRegs rs) -> S.union acc (rd (map someName rs))
                Todo _ ReadsAny       -> S.union acc (rd (rmRetRegs rm))
                Intrinsic _ -> walk rest k acc cont
                Comment _ -> walk rest k acc cont
-               _         -> S.union acc (rd (stmtReads s))   -- branches, return: stop
+               _         -> S.union acc (rd (stmtNames s))   -- branches, return: stop
 
 -- | Parameters: argument registers live on entry. With positional
 -- arguments (AAPCS), using argument k means arguments 0..k-1 exist too.
-paramsOf :: RegModel -> Word64 -> [Block] -> [String]
+paramsOf :: RegModel -> Word64 -> [TBlock] -> [String]
 paramsOf rm entry bs =
   let live = liveIn (paramCfg rm bs) entry bs
       picked = pick [] (rmArgRegs rm)
@@ -239,14 +296,14 @@ paramsOf rm entry bs =
 -- unlifted instruction reads what its plugin says; one that may read
 -- anything, and unknown code past the lifted region, may read every
 -- argument register (inventing a parameter is harmless, losing one is not).
-paramCfg :: RegModel -> [Block] -> LiveCfg
+paramCfg :: RegModel -> [TBlock] -> LiveCfg
 paramCfg rm bs = LiveCfg
   { lcRm = rm, lcAll = S.fromList (rmArgRegs rm), lcAtRet = const atRet, lcCallRd = const S.empty
   , lcResults = \_ _ -> [], lcKeep = const False }
   where
     written = S.fromList (concat [ concatMap (rmParts rm) (writes s) | b <- bs, s <- bStmts b ])
     writes s = case s of
-      Set r _ -> [r]
+      Set r _ -> [regName r]
       Call{}  -> rmCallerSave rm          -- the result may be the callee's
       _       -> []
     atRet = S.fromList [ p | c <- take 1 (rmRetRegs rm), p <- rmParts rm c, p `S.member` written ]
@@ -262,3 +319,6 @@ normRets rm used = nub
   , let name = case nub rs of
                  [p] | p /= c, p `elem` rmParts rm c -> p
                  _ -> c ]
+
+names :: Expr w -> [String]
+names = map someName . regsOf

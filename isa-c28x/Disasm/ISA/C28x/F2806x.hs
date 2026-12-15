@@ -13,9 +13,8 @@ module Disasm.ISA.C28x.F2806x
   , ptrSym
   ) where
 
-import Numeric (showHex)
-
-import Disasm.IR (MemSym(..))
+import           Disasm.IR (MemSym(MemIO, MemVar))
+import           Numeric (showHex)
 
 memSym :: Integer -> Int -> Maybe MemSym
 memSym a _

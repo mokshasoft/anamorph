@@ -26,21 +26,75 @@ module Disasm.ISA.X86_64.Sem
   , regModel
   ) where
 
-import Data.Bits ((.&.))
-import Data.List (isPrefixOf)
-import Data.Word (Word64)
-import Numeric (showHex)
-
-import           Disasm.Core (Instruction(..), Operand(Field), Semantics(..))
-import           Disasm.IR (RegModel(..), MemSym(..))
+import           Data.Bits ((.&.))
+import           Data.List (isPrefixOf)
+import           Data.Word (Word64)
+import           Disasm.Core
+  ( Instruction(insnAddr, insnMnemonic, insnOps, insnRaw)
+  , Operand(Field)
+  , Semantics
+  , mkSemantics
+  , semLift
+  )
+import           Disasm.IR
+  ( MemSym(MemVar)
+  , RegModel
+        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
+          rmSP, rmSplit, rmStackDown, rmVirtual )
+  )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
 import           Disasm.IR.Typed
-import           Disasm.ISA.X86_64.Decode hiding (Mn(..), regName)
-import qualified Disasm.ISA.X86_64.Decode as X (Mn(..), regName)
+  ( BinOp(Add, And, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
+  , Expr(Bin, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Un, Unk, ZExt)
+  , KnownW
+  , LogOp(LOr)
+  , Reads(ReadsAny, ReadsRegs)
+  , Reg(Reg, regName)
+  , RelOp(Eq, Le, Lt, Ne, UGt, ULe, ULt)
+  , ShOp(Sar, Shl, Shr)
+  , SomeReg(SomeReg)
+  , SomeReg(SomeReg)
+  , SomeW(SomeW)
+  , Stmt(Call, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
+  , SW(SW16, SW32, SW64, SW8)
+  , UnOp(Clz, Ctz, Inv, Neg, Popcnt)
+  , W(W1, W64, W8)
+  , bit0
+  , bitsW
+  , cnst
+  , reg
+  , regFile
+  , resize
+  , someW
+  , sresize
+  , std
+  , widen64
+  , widthOf
+  , withKnown
+  )
+import           Disasm.ISA.X86_64.Decode
+  ( D(dLen, dMn, dOps, dPfx)
+  , MemX(mBase, mDisp, mIdx, mRip, mSize)
+  , Op(I, M, One, R, RH, S, T)
+  , condName
+  , decode
+  , formatD
+  )
+import qualified Disasm.ISA.X86_64.Decode as X
+  ( Mn
+        ( Adc, Add, And, Bsf, Bsr, Bswap, Bt, Btc, Btr, Bts, Call, Cbw, Cdq, Cdqe, Clc, Cld,
+          Cmovcc, Cmp, Cpuid, Cqo, Cwd, Cwde, Dec, Div, Endbr32, Endbr64, Hlt, Idiv, Imul, Inc,
+          Int3, Jcc, Jmp, Lea, Leave, Lzcnt, Mov, Movabs, Movs, Movsx, Movsxd, Movzx, Mul, Neg,
+          Nop, Not, Or, Pause, Pop, Popcnt, Push, Rcl, Rcr, Ret, Rol, Ror, Sal, Sar, Sbb, Setcc,
+          Shl, Shld, Shr, Shrd, Stc, Std, Stos, Sub, Syscall, Test, Tzcnt, Ud2, Xchg, Xor )
+  , regName
+  )
+import           Numeric (showHex)
 
 semantics :: Semantics
-semantics = Semantics { semLift = liftInsn, semRegs = regModel }
+semantics = mkSemantics liftT regModel
 
 -- ---------------------------------------------------------------------------
 -- registers
@@ -48,7 +102,7 @@ semantics = Semantics { semLift = liftInsn, semRegs = regModel }
 r64 :: Int -> Reg 'W64
 r64 n = Reg (X.regName 64 n) SW64
 
-rax, rcx, rdx, rsp, rbp, rsi, rdi, tmp, tmp2, swIdx :: Reg 'W64
+rax, rcx, rdx, rsp, rbp, rsi, rdi, tmp, tmp2, res, swIdx :: Reg 'W64
 rax = r64 0
 rcx = r64 1
 rdx = r64 2
@@ -58,6 +112,8 @@ rsi = r64 6
 rdi = r64 7
 tmp = reg "tmp"
 tmp2 = reg "tmp2"
+-- | the value a read-modify-write instruction stores to memory (see 'wrv')
+res = reg "res"
 swIdx = reg "sw.idx"
 
 ccE, ccB, ccBE, ccS, ccL, ccLE, ccO, ccP :: Reg 'W1
@@ -83,10 +139,11 @@ regModel = RegModel
   , rmVirtual    = \r -> "cc." `isPrefixOf` r || "sw." `isPrefixOf` r
   , rmModes      = []
   , rmArgRegs    = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
-  , rmCallerSave = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "tmp", "tmp2"] ++ map regName flagRegs
+  , rmCallerSave = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "tmp", "tmp2", "res"] ++ map regName flagRegs
   , rmRetRegs    = ["rax", "rdx"]
   , rmArgsPositional = True
-  , rmRegBits    = const 64
+  , rmRegs       = regFile ([ SomeReg (r64 n) | n <- [0 .. 15] ] ++ map SomeReg [tmp, tmp2, res, swIdx]
+                            ++ map SomeReg flagRegs)
   , rmSP         = Just "rsp"
   , rmStackDown  = True
   , rmLinkReg    = Nothing
@@ -96,12 +153,11 @@ regModel = RegModel
   , rmMemSym     = \k _ -> if k >= 0x400000 && k < 0x80000000 then Just (MemVar ("g_" ++ showHex k "")) else Nothing
   , rmPtrSym     = const Nothing
   , rmAddrBits   = 64
-  , rmClobbersOf = const Nothing
   }
 
 -- | Lifted and lowered to the 64-bit-pattern IR the passes still use.
 liftInsn :: Instruction -> [L.Stmt]
-liftInsn = map (lowerStmt (rmRegBits regModel)) . liftT
+liftInsn = map lowerStmt . semLift semantics
 
 liftT :: Instruction -> [Stmt]
 liftT insn = case decode (insnAddr insn) (\i -> fromIntegral <$> nth i (insnRaw insn)) of
@@ -195,6 +251,19 @@ wr o e = case o of
   where
     merge r sh v s = [Set r (Bin Or (Bin And (RegE r) (cnst (full - ones s * 2 ^ sh)))
                                     (if sh == 0 then v else Shift Shl v (n8 sh)))]
+
+-- | Write an operand, and give back the value written, for what the
+-- instruction computes from its result (the flags). The CPU computes the
+-- flags from the value it stores: it never reads the destination again.
+-- So a memory destination gets its value through @res@, and reading the
+-- destination after the write (which for memory is a second read: for a
+-- device register, another access, and one dead-code removal must keep)
+-- is never needed. ("Disasm.Core" would repair such a read for any ISA;
+-- here it is not written in the first place.)
+wrv :: SW w -> Op -> Expr w -> ([Stmt], Expr w)
+wrv w o e = case o of
+  M m -> ([Set res (widen64 e), Store (addrOf m) (lo w (RegE res))], lo w (RegE res))
+  _   -> (wr o e, rd w o)
 
 -- ---------------------------------------------------------------------------
 -- flags
@@ -337,19 +406,19 @@ lift d cases index swidx = case dMn d of
                        else logic Xor a b)
   X.Add  -> two (\a b -> sized (sizeOf a) (\w ->
       let (pre, b') = snap w a b
-          r = rd w a
+          (ws, r) = wrv w a (Bin Add (rd w a) b')
           carry = if a == b then Unk "flags?" else Rel ULt r b'
           -- OF: both operands' signs differ from the result's
           ovf = if a == b then Nothing
                 else Just (msb (Bin And (Bin Xor (Bin Sub r b') r) (Bin Xor b' r)))
-      in pre ++ wr a (Bin Add (rd w a) b') ++ arithF r (Just carry) ovf))
+      in pre ++ ws ++ arithF r (Just carry) ovf))
   X.Sub  -> two (\a b -> sized (sizeOf a) (\w ->
       -- flags from the operands: the old value is new + b
       let (pre, b') = snap w a b
-          new = rd w a
+          (ws, new) = wrv w a (Bin Sub (rd w a) b')
           old = Bin Add new b'
       in if a == b && isReg a then wr a (k_ 0 `asW` w) ++ relF (k_ 0 `asW` w) (k_ 0)
-         else pre ++ wr a (Bin Sub (rd w a) b')
+         else pre ++ ws
               ++ [ Set ccE (isZero new), Set ccB (Rel ULt old b')
                  , Set ccBE (Rel ULe old b'), Set ccS (Rel Lt new (k_ 0))
                  , Set ccL (Rel Lt old b'), Set ccLE (Rel Le old b')
@@ -362,11 +431,11 @@ lift d cases index swidx = case dMn d of
   -- OF: inc reached the most negative value, dec the most positive, neg of
   -- the most negative value is itself
   X.Inc  -> one (\a -> sized (sizeOf a) (\w -> let s = bitsW w in
-      wr a (Bin Add (rd w a) (k_ 1)) ++ arithF (rd w a) Nothing (Just (Rel Eq (rd w a) (k_ (2 ^ (s - 1)))))))
+      let (ws, v) = wrv w a (Bin Add (rd w a) (k_ 1)) in ws ++ arithF v Nothing (Just (Rel Eq v (k_ (2 ^ (s - 1)))))))
   X.Dec  -> one (\a -> sized (sizeOf a) (\w -> let s = bitsW w in
-      wr a (Bin Sub (rd w a) (k_ 1)) ++ arithF (rd w a) Nothing (Just (Rel Eq (rd w a) (k_ (2 ^ (s - 1) - 1))))))
+      let (ws, v) = wrv w a (Bin Sub (rd w a) (k_ 1)) in ws ++ arithF v Nothing (Just (Rel Eq v (k_ (2 ^ (s - 1) - 1))))))
   X.Neg  -> one (\a -> sized (sizeOf a) (\w -> let s = bitsW w in
-      wr a (Un Neg (rd w a)) ++ arithF (rd w a) (Just (Rel Ne (rd w a) (k_ 0))) (Just (Rel Eq (rd w a) (k_ (2 ^ (s - 1)))))))
+      let (ws, v) = wrv w a (Un Neg (rd w a)) in ws ++ arithF v (Just (Rel Ne v (k_ 0))) (Just (Rel Eq v (k_ (2 ^ (s - 1)))))))
   X.Not  -> one (\a -> sized (sizeOf a) (\w -> wr a (Un Inv (rd w a))))
 
   -- shifts ----------------------------------------------------------------
@@ -524,15 +593,15 @@ lift d cases index swidx = case dMn d of
 
   -- control flow ----------------------------------------------------------------
   X.Call -> case ops of
-    [T t] -> [Call (cnst @'W64 (toInteger t)) [] [] []]
-    [a]   -> sized (sizeOf a) (\w -> [Call (rd w a) [] [] []])
+    [T t] -> [Call (cnst @'W64 (toInteger t)) std [] []]
+    [a]   -> sized (sizeOf a) (\w -> [Call (rd w a) std [] []])
     _     -> shape
   X.Ret -> [Ret]
   X.Jmp -> case ops of
     [T t] -> [Goto t]
     [_] | not (null cases), Just ix <- index ->
       [Switch (if ix < 0 then RegE swIdx else RegE (r64 (fromInteger ix))) cases]
-    [a] -> sized (sizeOf a) (\w -> [Call (rd w a) [] [] [], Ret])
+    [a] -> sized (sizeOf a) (\w -> [Call (rd w a) std [] [], Ret])
     _   -> shape
 
   -- no data effect ----------------------------------------------------------------
@@ -557,7 +626,7 @@ lift d cases index swidx = case dMn d of
     -- not lifted: reads its register operands and the given implicit ones
     todo implicit = [Todo (formatD d) (ReadsRegs (nubList (concatMap opRegs ops ++ implicit)))]
     shape = todo []
-    logic op a b = sized (sizeOf a) (\w -> wr a (Bin op (rd w a) (rd w b)) ++ logicF (rd w a))
+    logic op a b = sized (sizeOf a) (\w -> let (ws, v) = wrv w a (Bin op (rd w a) (rd w b)) in ws ++ logicF v)
     isReg o = case o of { R _ _ -> True; RH _ -> True; _ -> False }
     isImm o = case o of { I _ _ -> True; _ -> False }
     -- does operand b read the register written through a?
@@ -584,7 +653,7 @@ lift d cases index swidx = case dMn d of
       let s = bitsW w
           (cnt, c) = countOf s n
           v = rd w a
-          res = case kind of
+          res' = case kind of
             X.Shr -> Shift Shr v c
             X.Sar -> Shift Sar v c
             X.Rol -> rot True v cnt
@@ -600,11 +669,11 @@ lift d cases index swidx = case dMn d of
            -- a zero count changes nothing, but a 32-bit register is still
            -- written: its upper half is cleared
            Just 0 -> case a of { R _ 32 -> wr a v; _ -> [] }
-           Just k | rotate -> [Set tmp (widen64 res)] ++ wr a (lo w (RegE tmp)) ++ rotF (lo w (RegE tmp))
+           Just k | rotate -> [Set tmp (widen64 res')] ++ wr a (lo w (RegE tmp)) ++ rotF (lo w (RegE tmp))
                   | otherwise -> case lastOut k of
-                      Just co -> [Set tmp (widen64 co)] ++ wr a res
-                                 ++ arithF (rd w a) (Just (bit0 (RegE tmp))) (ovf1 w k)
-                      Nothing -> wr a res ++ unkF flagRegs
+                      Just co -> let (ws, v') = wrv w a res' in
+                                 [Set tmp (widen64 co)] ++ ws ++ arithF v' (Just (bit0 (RegE tmp))) (ovf1 k v')
+                      Nothing -> wr a res' ++ unkF flagRegs
            -- by cl: a zero (masked) count changes neither the value nor
            -- the flags; otherwise rotate by count mod size
            Nothing | rotate ->
@@ -621,7 +690,7 @@ lift d cases index swidx = case dMn d of
                  keep st = st
              in [Set tmp2 (widen64 c), Set tmp (widen64 new)] ++ wr a (lo w (RegE tmp))
                 ++ map keep (rotF (lo w (RegE tmp)))
-                   | otherwise -> wr a res ++ unkF flagRegs)
+                   | otherwise -> wr a res' ++ unkF flagRegs)
     -- RCL/RCR: rotate the (s+1)-bit value CF:v by the masked count, mod
     -- s+1 for 8/16-bit operands. A zero count changes nothing (flags
     -- included); ZF, SF unchanged; OF is defined for a count of 1 only.
@@ -701,9 +770,9 @@ lift d cases index swidx = case dMn d of
           cnt = case n of { I v _ -> n8 (v .&. cm); _ -> Bin And (lo8 (RegE rcx)) (n8 cm) }
           c = lo8 (RegE tmp2); va = rd w a; vb = rd w b
           z = isZero c
-          res = if left then Bin Or (Shift Shl va c) (Shift Shr vb (Bin Sub sz c))
+          sh = if left then Bin Or (Shift Shl va c) (Shift Shr vb (Bin Sub sz c))
                         else Bin Or (Shift Shr va c) (Shift Shl vb (Bin Sub sz c))
-          new = Sel z va (big res)
+          new = Sel z va (big sh)
           cf = bit0 (Shift Shr va (if left then Bin Sub sz c else Bin Sub c (n8 1)))
           r = lo w (RegE tmp)
           -- only a 16-bit operand can see a count beyond its size
@@ -719,12 +788,13 @@ lift d cases index swidx = case dMn d of
             , keep ccP (parity r)
             , keep ccL (Unk "flags?"), keep ccLE (Unk "flags?"), keep ccO (Unk "flags?") ]
          ++ wr a r)
-    ovf1 :: SW w -> Integer -> Maybe (Expr 'W1)
-    ovf1 w k | k /= 1 = Nothing
+    -- OF of a shift by 1, from the value written @v@ (shl: its MSB xor CF)
+    ovf1 :: Integer -> Expr w -> Maybe (Expr 'W1)
+    ovf1 k v | k /= 1 = Nothing
              | otherwise = case dMn d of
                  X.Sar -> Just (k_ 0)
                  X.Shr -> Nothing                      -- the old MSB: overwritten
-                 _     -> Just (Bin Xor (msb (rd w (head ops))) (bit0 (RegE tmp)))
+                 _     -> Just (Bin Xor (msb v) (bit0 (RegE tmp)))
     rot :: KnownW w => Bool -> Expr w -> Maybe Integer -> Expr w
     rot left v cnt =
       let s = toInteger (bitsW (widthOf v)) in

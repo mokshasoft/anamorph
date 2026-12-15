@@ -1,22 +1,91 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
+{-# LANGUAGE DataKinds, FlexibleContexts, GADTs, KindSignatures, RankNTypes, StandaloneDeriving, TypeFamilies, TypeFamilyDependencies, UndecidableInstances #-}
 -- | Lifting a whole function and cutting it into basic blocks.
+--
+-- Generic in the IR, through 'CfgStmt': the pipeline builds and transforms
+-- blocks of the width-typed IR ("Disasm.IR.Typed", 'TBlock'). Blocks of the
+-- 64-bit-pattern IR ('Block', by 'lowerBlock') are what the interpreter
+-- runs, so the tests can compare a function before and after a pass.
+--
+-- A jump to another function is a call and a return ('tailCall'), so every
+-- address in a terminator is a block of this function ('checkFunction').
 module Disasm.Decompile.CFG
-  ( Term(..)
-  , Block(..)
+  ( CfgStmt(..)
+  , BlockOf(..)
+  , Term(..)
+  , Block
+  , TTerm(..)
+  , mapTTerm
+  , ttermExprs
+  , TBlock
+  , lowerBlock
   , liftFunction
   , toBlocks
   , functionBlocks
-  , succsOf
-  , targetOf
+  , checkFunction
+  , linkReturns
   ) where
 
+import           Data.Kind (Type)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.Core (Image, Instruction(insnUnits), Isa(isaDecode))
+import           Disasm.IR
+  ( Expr(Const)
+  , Reads(ReadsAny)
+  , RegModel(rmLinkReg, rmOverlaps)
+  , Stmt(Call, Goto, IfGoto, Ret, Set, Switch, Todo)
+  , callClobbers
+  )
+import qualified Disasm.IR.Lower as Lo
+import qualified Disasm.IR.Typed as T
+import           Numeric (showHex)
 
-import Disasm.Core
-import Disasm.IR
+-- | What the CFG builder needs to know about a statement type.
+class CfgStmt s where
+  -- | The block terminator of this IR.
+  type TermOf s = (t :: Type) | t -> s
+  -- | Branch targets of a statement.
+  targetOf :: s -> [Word64]
+  -- | Ends a basic block: return, jump, conditional jump, switch.
+  isTermS :: s -> Bool
+  -- | Control does not fall through: return, jump, switch.
+  noFall :: s -> Bool
+  -- | A jump, and to where.
+  gotoOf :: s -> Maybe Word64
+  -- | A conditional jump.
+  isIfGoto :: s -> Bool
+  -- | A tail call to a function: the call, then a return.
+  tailCall :: Word64 -> [s]
+  -- | The body of a block for code that was not lifted (outside the
+  -- lifting limits, or not decodable): an honest hole.
+  holeAt :: Word64 -> [s]
+  -- | The terminator of a block ending in this statement, given the next
+  -- block's address.
+  mkTerm :: s -> Maybe Word64 -> TermOf s
+  -- | Fall through to an address.
+  fallTo :: Word64 -> TermOf s
+  -- | Lifting stopped here (unknown continuation).
+  endT :: TermOf s
+  -- | A return (its values are filled in later).
+  retT :: TermOf s
+  -- | Successors of a terminator.
+  succsOf :: TermOf s -> [Word64]
+  -- | The target of a terminator that is a plain jump.
+  termGoto :: TermOf s -> Maybe Word64
+
+data BlockOf s = Block
+  { bStart :: !Word64
+  , bStmts :: ![s]
+  , bTerm  :: !(TermOf s)
+  }
+
+deriving instance (Show s, Show (TermOf s)) => Show (BlockOf s)
+
+-- ---------------------------------------------------------------------------
+-- The 64-bit-pattern IR
 
 data Term
   = TRet   ![(String, Expr)]    -- ^ return; the returned values (filled in later)
@@ -27,28 +96,192 @@ data Term
   | TEnd                        -- ^ lifting stopped here (unknown continuation)
   deriving (Eq, Show)
 
-data Block = Block
-  { bStart :: !Word64
-  , bStmts :: ![Stmt]
-  , bTerm  :: !Term
-  } deriving (Eq, Show)
+type Block = BlockOf Stmt
 
-succsOf :: Term -> [Word64]
-succsOf (TFall n)     = [n]
-succsOf (TGoto t)     = [t]
-succsOf (TIf _ t n)   = [t, n]
-succsOf (TSwitch _ ts) = ts
-succsOf _             = []
+instance CfgStmt Stmt where
+  type TermOf Stmt = Term
+  targetOf s = case s of
+    Goto t -> [t]
+    IfGoto _ t -> [t]
+    Switch _ ts -> ts
+    _ -> []
+  isTermS s = case s of
+    Ret -> True
+    Goto _ -> True
+    IfGoto _ _ -> True
+    Switch _ _ -> True
+    _ -> False
+  noFall s = case s of
+    Ret -> True
+    Goto _ -> True
+    Switch _ _ -> True
+    _ -> False
+  gotoOf (Goto t) = Just t
+  gotoOf _ = Nothing
+  isIfGoto (IfGoto _ _) = True
+  isIfGoto _ = False
+  tailCall t = [Call (Const (toInteger t)) [] [] [], Ret]
+  holeAt t = [Todo (notLifted t) ReadsAny]
+  mkTerm s n = case (s, n) of
+    (Ret, _) -> TRet []
+    (Goto t, _) -> TGoto t
+    (Switch e ts, _) -> TSwitch e ts
+    (IfGoto c t, Just m) -> TIf c t m
+    (IfGoto c t, Nothing) -> TIf c t t
+    (_, Just m) -> TFall m
+    (_, Nothing) -> TEnd
+  fallTo = TFall
+  endT = TEnd
+  retT = TRet []
+  succsOf t = case t of
+    TFall n -> [n]
+    TGoto g -> [g]
+    TIf _ g n -> [g, n]
+    TSwitch _ ts -> ts
+    _ -> []
+  termGoto (TGoto g) = Just g
+  termGoto _ = Nothing
 
-targetOf :: Stmt -> [Word64]
-targetOf (Goto t)      = [t]
-targetOf (IfGoto _ t)  = [t]
-targetOf (Switch _ ts) = ts
-targetOf _             = []
+-- ---------------------------------------------------------------------------
+-- The width-typed IR
 
--- | Lift and cut into blocks, in one step.
-functionBlocks :: Isa -> (Instruction -> [Stmt]) -> S.Set Word64 -> Image -> Word64 -> [Block]
-functionBlocks isa lift funcs img entry = toBlocks entry (liftFunction isa lift funcs img entry)
+data TTerm where
+  -- | return; the returned values (filled in later)
+  TTRet :: ![T.Arg] -> TTerm
+  TTFall :: !Word64 -> TTerm
+  TTGoto :: !Word64 -> TTerm
+  -- | cond, taken target, fallthrough
+  TTIf :: !(T.Expr 'T.W1) -> !Word64 -> !Word64 -> TTerm
+  -- | jump table: index, target per index
+  TTSwitch :: !(T.Expr w) -> ![Word64] -> TTerm
+  TTEnd :: TTerm
+
+instance Show TTerm where
+  show t = case t of
+    TTRet as -> "ret " ++ show as
+    TTFall n -> "fall " ++ show n
+    TTGoto g -> "goto " ++ show g
+    TTIf c g n -> "if " ++ show c ++ " " ++ show g ++ " " ++ show n
+    TTSwitch e ts -> "switch " ++ show e ++ " " ++ show ts
+    TTEnd -> "end"
+
+type TBlock = BlockOf T.Stmt
+
+instance CfgStmt T.Stmt where
+  type TermOf T.Stmt = TTerm
+  targetOf s = case s of
+    T.Goto t -> [t]
+    T.IfGoto _ t -> [t]
+    T.Switch _ ts -> ts
+    _ -> []
+  isTermS s = case s of
+    T.Ret -> True
+    T.Goto _ -> True
+    T.IfGoto _ _ -> True
+    T.Switch _ _ -> True
+    _ -> False
+  noFall s = case s of
+    T.Ret -> True
+    T.Goto _ -> True
+    T.Switch _ _ -> True
+    _ -> False
+  gotoOf (T.Goto t) = Just t
+  gotoOf _ = Nothing
+  isIfGoto (T.IfGoto _ _) = True
+  isIfGoto _ = False
+  -- a code address as a 64-bit constant (it lowers to the same constant)
+  tailCall t = [T.Call (T.cnst (toInteger t) :: T.Expr 'T.W64) T.std [] [], T.Ret]
+  holeAt t = [T.Todo (notLifted t) T.ReadsAny]
+  mkTerm s n = case (s, n) of
+    (T.Ret, _) -> TTRet []
+    (T.Goto t, _) -> TTGoto t
+    (T.Switch e ts, _) -> TTSwitch e ts
+    (T.IfGoto c t, Just m) -> TTIf c t m
+    (T.IfGoto c t, Nothing) -> TTIf c t t
+    (_, Just m) -> TTFall m
+    (_, Nothing) -> TTEnd
+  fallTo = TTFall
+  endT = TTEnd
+  retT = TTRet []
+  succsOf t = case t of
+    TTFall n -> [n]
+    TTGoto g -> [g]
+    TTIf _ g n -> [g, n]
+    TTSwitch _ ts -> ts
+    _ -> []
+  termGoto (TTGoto g) = Just g
+  termGoto _ = Nothing
+
+-- | Apply a width-keeping function to the expressions of a terminator.
+mapTTerm :: (forall w. T.Expr w -> T.Expr w) -> TTerm -> TTerm
+mapTTerm f t = case t of
+  TTRet as -> TTRet [ T.Arg r (f e) | T.Arg r e <- as ]
+  TTIf c g n -> TTIf (f c) g n
+  TTSwitch e ts -> TTSwitch (f e) ts
+  _ -> t
+
+ttermExprs :: TTerm -> [T.SomeExpr]
+ttermExprs t = case t of
+  TTRet as -> [ T.SomeExpr e | T.Arg _ e <- as ]
+  TTIf c _ _ -> [T.SomeExpr c]
+  TTSwitch e _ -> [T.SomeExpr e]
+  _ -> []
+
+-- | A typed block in the 64-bit-pattern IR.
+lowerBlock :: TBlock -> Block
+lowerBlock b = Block (bStart b) (map Lo.lowerStmt (bStmts b)) term
+  where
+    term = case bTerm b of
+      -- a returned value is lowered as a write of its register is
+      TTRet as -> TRet [ (T.regName r, v) | T.Arg r e <- as, Set _ v <- [Lo.lowerStmt (T.Set r e)] ]
+      TTFall n -> TFall n
+      TTGoto g -> TGoto g
+      TTIf c g n -> TIf (Lo.exact c) g n
+      TTSwitch e ts -> TSwitch (Lo.exact e) ts
+      TTEnd -> TEnd
+
+notLifted :: Word64 -> String
+notLifted t = "code at 0x" ++ showHex t "" ++ " not lifted"
+
+-- | A function's blocks: closed (every successor names a block, see
+-- 'checkFunction'), the entry first.
+functionBlocks :: CfgStmt s => Isa -> (Instruction -> [s]) -> S.Set Word64 -> Image -> Word64 -> [BlockOf s]
+functionBlocks isa lift funcs img entry = toBlocks entry (liftInsns isa lift funcs img entry)
+
+-- | A jump (a tail call through a register) to the link register's entry
+-- value is a return: C28x helpers called with @FFC XAR7,addr@ return with
+-- @LB *XAR7@, which TI code also uses for jump tables. The value is the
+-- entry value when nothing in the function writes the register or one
+-- that overlaps it (calls included, by their 'T.Conv'; not the jump
+-- itself, which is lifted as a call and may change the register only after
+-- it was read). Jumping to one's own return address is nothing else, so
+-- the rule needs no more than that.
+linkReturns :: RegModel -> [TBlock] -> [TBlock]
+linkReturns rm bs = case rmLinkReg rm of
+  Just l | bs' <- map (ret l) bs
+         , not (any (writes (rmOverlaps rm l)) (concatMap bStmts bs')) -> bs'
+  _ -> bs
+  where
+    writes ovl s = case s of
+      T.Set r _ -> T.regName r `elem` ovl
+      T.Call _ c _ rs -> any ((`elem` ovl) . T.someName) rs || any (`elem` ovl) (callClobbers rm c)
+      _ -> False
+    ret l b = case (bTerm b, reverse (bStmts b)) of
+      (TTRet _, T.Call (T.RegE r) _ _ _ : before) | T.regName r == l -> b { bStmts = reverse before }
+      _ -> b
+
+-- | A function graph is closed: block starts are distinct and every
+-- successor of a terminator is a block start. Built so by 'toBlocks';
+-- the pipeline checks it again before structuring, after every pass
+-- that rewrites terminators.
+checkFunction :: CfgStmt s => [BlockOf s] -> Either String ()
+checkFunction bs
+  | S.size starts /= length bs = Left "two blocks start at one address"
+  | (b, t) : _ <- dangling = Left ("block 0x" ++ showHex (bStart b) "" ++ " goes to 0x" ++ showHex t "" ++ ", which is no block")
+  | otherwise = Right ()
+  where
+    starts = S.fromList (map bStart bs)
+    dangling = [ (b, t) | b <- bs, t <- succsOf (bTerm b), t `S.notMember` starts ]
 
 -- | Decode + lift from the entry by following control flow: every
 -- fallthrough and every branch/jump-table target at or after the entry is
@@ -62,12 +295,18 @@ functionBlocks isa lift funcs img entry = toBlocks entry (liftFunction isa lift 
 -- this function wherever it lies: compilers share tails between functions
 -- (gcc's common "return -1" stub before the entry), and lifting a shared
 -- tail into each function that branches to it keeps its meaning.
-liftFunction :: Isa -> (Instruction -> [Stmt]) -> S.Set Word64 -> Image -> Word64 -> [(Word64, [Stmt])]
-liftFunction isa liftInsn funcs img entry =
+liftFunction :: CfgStmt s => Isa -> (Instruction -> [s]) -> S.Set Word64 -> Image -> Word64 -> [(Word64, [s])]
+liftFunction isa liftInsn funcs img entry = [ (a, ss) | (a, _, ss) <- liftInsns isa liftInsn funcs img entry ]
+
+-- | 'liftFunction' with each instruction's fall-through address (the
+-- address after it): the next lifted address is not always that one (a
+-- gap that did not decode, or a branch into the middle of an instruction).
+liftInsns :: CfgStmt s => Isa -> (Instruction -> [s]) -> S.Set Word64 -> Image -> Word64 -> [(Word64, Word64, [s])]
+liftInsns isa liftInsn funcs img entry =
   -- the entry's code first (passes start at the first block), then any
   -- shared tail lifted from before the entry, each in address order
   let (before, from) = span ((< entry) . fst) (M.toAscList (go M.empty [entry]))
-  in from ++ before
+  in [ (a, n, ss) | (a, (n, ss)) <- from ++ before ]
   where
     limit = entry + 0x10000
     lower = entry - min entry 0x10000
@@ -77,81 +316,57 @@ liftFunction isa liftInsn funcs img entry =
       | otherwise = case isaDecode isa img a of
           Left _ -> go done work
           Right insn ->
-            let ss   = concatMap tailCall (liftInsn insn)
+            let ss   = concatMap tailCallOf (liftInsn insn)
                 next = a + fromIntegral (max 1 (insnUnits insn))
                 tgts = [ t | s <- ss, t <- targetOf s ]
-                more = tgts ++ [ next | not (any isTerm ss) ]
-            in go (insertSplit a (insnUnits insn) ss done) (more ++ work)
+                more = tgts ++ [ next | not (any noFall ss) ]
+            in go (insertSplit a next (insnUnits insn) ss done) (more ++ work)
     -- an instruction that loops on itself (x86 rep movs: test rcx, one
     -- step, back to the start) branches in the middle of its statements;
     -- the part after the branch becomes its own block at a synthetic
     -- address inside the instruction (no instruction starts there)
-    insertSplit a units ss done = case break isTermS ss of
-      (pre, t@(IfGoto _ _) : post@(_ : _)) | units >= 2 ->
-        M.insert (a + 1) post (M.insert a (pre ++ [t]) done)
-      _ -> M.insert a ss done
-    tailCall (Goto t) | t /= entry, t `S.member` funcs = [Call (Const (toInteger t)) [] [] [], Ret]
-    tailCall s = [s]
-    isTerm Ret          = True
-    isTerm (Goto _)     = True
-    isTerm (Switch _ _) = True
-    isTerm _            = False
+    insertSplit a next units ss done = case break isTermS ss of
+      (pre, t : post@(_ : _)) | isIfGoto t, units >= 2 ->
+        M.insert (a + 1) (next, post) (M.insert a (a + 1, pre ++ [t]) done)
+      _ -> M.insert a (next, ss) done
+    tailCallOf s = case gotoOf s of
+      Just t | t /= entry, t `S.member` funcs -> tailCall t
+      _ -> [s]
 
-toBlocks :: Word64 -> [(Word64, [Stmt])] -> [Block]
-toBlocks entry insns = map outside (build leaders insns)
+-- | Cut lifted instructions (address, fall-through address, statements)
+-- into blocks. The result is closed ('checkFunction'): an instruction
+-- runs into the next one only when that one is its fall-through, and a
+-- jump or fall-through to code that was not lifted goes to a block that
+-- says so ('holeAt').
+toBlocks :: CfgStmt s => Word64 -> [(Word64, Word64, [s])] -> [BlockOf s]
+toBlocks entry insns = blocks ++ holes
   where
-    addrs    = map fst insns
-    nextOf   = M.fromList (zip addrs (drop 1 addrs ++ [0]))
-    allTgts  = S.fromList (concatMap (concatMap targetOf . snd) insns)
-    afterTerm = S.fromList
-      [ nextA | ((_, ss), Just nextA) <- zip insns (map (`M.lookup` nextOf) addrs)
-              , any isTermS ss ]
+    allTgts  = S.fromList (concatMap (\(_, _, ss) -> concatMap targetOf ss) insns)
+    afterTerm = S.fromList [ n | (_, n, ss) <- insns, any isTermS ss ]
     leaders  = S.insert entry (S.union allTgts afterTerm)
-    starts   = S.fromList addrs
-    -- a jump out of the lifted code (to shared code before the entry, or
-    -- past what was lifted) is a tail call
-    outside b = case bTerm b of
-      TGoto t | not (t `S.member` starts) ->
-        b { bStmts = bStmts b ++ [Call (Const (toInteger t)) [] [] []], bTerm = TRet [] }
-      _ -> b
+    blocks   = build leaders insns
+    starts   = S.fromList (map bStart blocks)
+    holes    = [ Block t (holeAt t) endT
+               | t <- S.toAscList (S.fromList (concatMap (succsOf . bTerm) blocks)), t `S.notMember` starts ]
 
-isTermS :: Stmt -> Bool
-isTermS s = case s of
-  Ret        -> True
-  Goto _     -> True
-  IfGoto _ _ -> True
-  Switch _ _ -> True
-  _          -> False
-
-build :: S.Set Word64 -> [(Word64, [Stmt])] -> [Block]
+build :: CfgStmt s => S.Set Word64 -> [(Word64, Word64, [s])] -> [BlockOf s]
 build leaders = goList
   where
     goList [] = []
-    goList ((a, ss):rest) = blk : goList rest'
-      where (blk, rest') = oneBlock a ss rest
-    oneBlock a ss rest =
-      let (effects, term, rest') = consume ss rest
+    goList ((a, n, ss):rest) = blk : goList rest'
+      where (blk, rest') = oneBlock a n ss rest
+    oneBlock a n ss rest =
+      let (effects, term, rest') = consume n ss rest
       in (Block a effects term, rest')
 
-    consume ss rest =
+    consume n ss rest =
       case break isTermS ss of
-        (eff, t : _) -> (eff, mkTerm t (nextAddr rest), rest)
+        (eff, t : _) -> (eff, mkTerm t (Just n), rest)
         (eff, [])    ->
           case rest of
-            ((a2, ss2):more)
-              | a2 `S.member` leaders -> (eff, TFall a2, rest)  -- next is a leader: stop
-              | otherwise ->
-                  let (eff2, term2, rest2) = consume ss2 more
+            ((a2, n2, ss2):more)
+              | a2 == n, a2 `S.notMember` leaders ->
+                  let (eff2, term2, rest2) = consume n2 ss2 more
                   in (eff ++ eff2, term2, rest2)
-            [] -> (eff, TEnd, [])
-    nextAddr ((a2,_):_) = Just a2
-    nextAddr []         = Nothing
+            _ -> (eff, fallTo n, rest)
 
-mkTerm :: Stmt -> Maybe Word64 -> Term
-mkTerm Ret           _       = TRet []
-mkTerm (Goto t)      _       = TGoto t
-mkTerm (Switch e ts) _       = TSwitch e ts
-mkTerm (IfGoto c t) (Just n) = TIf c t n
-mkTerm (IfGoto c t)  Nothing = TIf c t t
-mkTerm _             (Just n)= TFall n
-mkTerm _             Nothing = TEnd

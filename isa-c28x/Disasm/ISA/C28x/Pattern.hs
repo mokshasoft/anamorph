@@ -10,17 +10,19 @@ module Disasm.ISA.C28x.Pattern
   , extractOperands
   ) where
 
-import Data.Bits (testBit, setBit)
-import Data.List (foldl', nub)
-import Data.Word (Word16)
-
-import Disasm.Core (Operand(..))
+import           Data.Bits (setBit, testBit)
+import           Data.List (nub)
+import qualified Data.List as L
+import           Data.Word (Word16)
+import           Disasm.Core (Operand(Field))
+import           Disasm.ISA.C28x.Op (Op)
 
 -- | One decoded encoding. @patMask@/@patMatch@ are derived from the first
 -- word's fixed bits; @patWords@ keeps every word's raw pattern string so
 -- operands can be pulled out generically at decode time.
 data Pattern = Pattern
-  { patSyntax :: !String      -- ^ SPRU430 syntax, shown as a comment
+  { patOp     :: !Op          -- ^ the encoding, as the lifter matches it
+  , patSyntax :: !String      -- ^ SPRU430 syntax, shown as a comment
   , patMnem   :: !String      -- ^ mnemonic (first token of the syntax)
   , patWords  :: ![String]    -- ^ per-word 16-char bit patterns (spaces stripped)
   , patMask   :: !Word16      -- ^ which bits of word1 are fixed
@@ -28,12 +30,13 @@ data Pattern = Pattern
   , patLen    :: !Int         -- ^ length in words (= length patWords)
   }
 
--- | Build a 'Pattern' from the SPRU430 syntax, mnemonic and the list of
+-- | Build a 'Pattern' from its 'Op', the SPRU430 syntax, mnemonic and the list of
 -- 16-bit pattern strings (any spaces are ignored). Fixed bits are '0'/'1';
 -- every other character marks a field bit.
-mkPattern :: String -> String -> [String] -> Pattern
-mkPattern syn mnem rawWords =
-  Pattern { patSyntax = syn
+mkPattern :: Op -> String -> String -> [String] -> Pattern
+mkPattern op syn mnem rawWords =
+  Pattern { patOp     = op
+          , patSyntax = syn
           , patMnem   = mnem
           , patWords  = ws
           , patMask   = mask
@@ -43,7 +46,7 @@ mkPattern syn mnem rawWords =
   where
     ws = map (filter (/= ' ')) rawWords
     w1 = head ws
-    (mask, match) = foldl' step (0, 0) (zip [15,14..0] w1)
+    (mask, match) = L.foldl' step (0, 0) (zip [15,14..0] w1)
     step (m, v) (i, c)
       | c == '0'  = (setBit m i, v)
       | c == '1'  = (setBit m i, setBit v i)
@@ -86,4 +89,4 @@ wordFields patStr w = go 0 patStr
     slice start len = [bitAt j | j <- [start .. start + len - 1]]
 
 bitsToInt :: [Bool] -> Integer
-bitsToInt = foldl' (\acc b -> acc * 2 + (if b then 1 else 0)) 0
+bitsToInt = L.foldl' (\acc b -> acc * 2 + (if b then 1 else 0)) 0

@@ -10,18 +10,16 @@
 -- --out, each goes to DIR/0xADDR.c; otherwise all go to stdout.
 module Cli.Decompile (main) where
 
-import Data.Char (toLower)
-import Data.Word (Word64)
-import Numeric (readHex)
-import System.Environment (getArgs)
-import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
-import Numeric (showHex)
-
-import Disasm.Core (Isa(..))
-import Disasm.Image (loadImage)
-import Disasm.Registry (lookupIsa)
-import Disasm.Decompile (decompileMany)
+import           Data.Char (toLower)
+import           Data.Word (Word64)
+import           Disasm.Core (Isa(isaEndian, isaUnit))
+import           Disasm.Decompile (decompileMany)
+import           Disasm.Image (loadImage)
+import           Disasm.Registry (lookupIsa)
+import           Numeric (readHex, showHex)
+import           System.Environment (getArgs)
+import           System.Exit (exitFailure)
+import           System.IO (hPutStrLn, stderr)
 
 main :: IO ()
 main = do

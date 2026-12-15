@@ -21,12 +21,12 @@ module Disasm.ISA.X86_64.Decode
   , condName
   ) where
 
-import Data.Bits ((.&.), shiftR, testBit)
-import Data.Char (toLower)
-import Data.Int (Int8, Int16, Int32)
-import Data.List (intercalate)
-import Data.Word (Word8, Word64)
-import Numeric (showHex)
+import           Data.Bits ((.&.), shiftR, testBit)
+import           Data.Char (toLower)
+import           Data.Int (Int16, Int32, Int8)
+import           Data.List (intercalate)
+import           Data.Word (Word64, Word8)
+import           Numeric (showHex)
 
 -- | A memory operand: size in bits (0 = none printed, as for @lea@),
 -- base and index register numbers (0-15), scale, displacement (Nothing

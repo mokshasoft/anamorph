@@ -9,17 +9,16 @@
 -- Addresses are in the ISA's addressable units (words for C28x).
 module Cli.Disasm (main) where
 
-import Data.Char (toLower)
-import Data.Word (Word64)
-import Numeric (readHex)
-import System.Environment (getArgs)
-import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
-
-import Disasm.Core
-import Disasm.Image (loadImage)
-import Disasm.Registry (lookupIsa, isaNames)
-import Disasm.Sweep (sweep, renderLine)
+import           Data.Char (toLower)
+import           Data.Word (Word64)
+import           Disasm.Core (Image(imgBase), Isa(isaEndian, isaUnit))
+import           Disasm.Image (loadImage)
+import           Disasm.Registry (isaNames, lookupIsa)
+import           Disasm.Sweep (renderLine, sweep)
+import           Numeric (readHex)
+import           System.Environment (getArgs)
+import           System.Exit (exitFailure)
+import           System.IO (hPutStrLn, stderr)
 
 data Opts = Opts
   { optIsa   :: String

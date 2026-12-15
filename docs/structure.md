@@ -153,7 +153,7 @@ unfolds it back, hence the name: **Anamorph**.
 ## 7. What this asks of the code
 
 - **One layer, one library boundary.** `core` holds the shared layers;
-  `isa-*` hold L1→L2 for each CPU, and depend on nothing else (plan 0.2, L).
+  `isa-*` hold L1→L2 for each CPU, and depend on nothing else.
 - **Every layer has an interpreter**, and every translation has a property
   test that checks its square:
 
@@ -162,13 +162,13 @@ unfolds it back, hence the name: **Anamorph**.
 | L0 → L2 (x86) | P4, the lifter against the CPU |
 | L2 → L3 | "lowering keeps the value" |
 | L3 → L3 (simplifier) | P1 |
-| L4 → L6 (passes, structuring) | P2 (includes random graphs, P5) |
+| L4 → L6 (passes, structuring) | P2 (includes random graphs, P5); "function graphs are closed" |
 | L6 → L7 (printer) | P3, with UBSan |
 | L0 → L7 → L0 | the round trip |
 | P6 | not a square: propagation stays small (cost, not meaning) |
 
 - **Types make each interpreter total on what can be built.** The typed IR
-  (plan 0.2, S1) rules out ill-formed terms, so the squares only have to
+  rules out ill-formed terms, so the squares only have to
   speak about meaningful programs.
 - **Annotations attach to stable keys**, the things that do not move along
   the decompiler's paths (§4), and edits go through `put` (§5).

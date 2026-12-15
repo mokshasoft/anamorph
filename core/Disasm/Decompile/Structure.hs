@@ -1,5 +1,6 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
+{-# LANGUAGE DataKinds, GADTs #-}
 -- | Structuring: loops, if / if-else, break, switch; anything else stays
 -- goto+label. Every rewrite here is purely syntactic over address-ordered
 -- blocks, and every label that is still jumped to is printed, so the C is
@@ -12,37 +13,51 @@ module Disasm.Decompile.Structure
   , sugar
   , gotoCounts
   , Rets
+  , negT
   ) where
 
 import           Data.List (nub, sort, sortOn)
-import           Data.Maybe (isJust)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (isJust)
 import           Data.Word (Word64)
-
-import Disasm.Decompile.CFG
-import Disasm.Decompile.Expr
-import Disasm.IR
+import           Disasm.Decompile.CFG
+  ( BlockOf(bStart, bStmts, bTerm)
+  , TBlock
+  , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet, TTSwitch)
+  )
+import           Disasm.IR.Typed
+  ( Arg(Arg)
+  , Expr(Const, Logic, Not, RegE, Rel)
+  , LogOp(LAnd, LOr)
+  , Reg(regName)
+  , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , SomeExpr(SomeExpr)
+  , Stmt(Call, Set)
+  , W(W1)
+  , regsOf
+  , someName
+  )
 
 -- | Blocks that do nothing but return (with these values): a jump to one
 -- is printed as the return itself.
-type Rets = M.Map Word64 [(String, Expr)]
+type Rets = M.Map Word64 [Arg]
 
-data LoopKind = DoWhile !Expr | Forever | While !Expr | For !Stmt !Expr !Stmt
+data LoopKind = DoWhile !(Expr 'W1) | Forever | While !(Expr 'W1) | For !Stmt !(Expr 'W1) !Stmt
   deriving (Show)
 
 data C
   = CStmt    !Stmt
-  | CIf      !Expr ![C] ![C]
+  | CIf      !(Expr 'W1) ![C] ![C]
   | CLoop    !LoopKind ![C]
   | CGoto    !Word64
-  | CIfGoto  !Expr !Word64
+  | CIfGoto  !(Expr 'W1) !Word64
   | CBreak
-  | CIfBreak !Expr
+  | CIfBreak !(Expr 'W1)
   | CLabel   !Word64
-  | CRet     ![(String, Expr)]
-  | CSwitch  !Expr ![Word64]
+  | CRet     ![Arg]
+  | CSwitch  !SomeExpr ![Word64]
   | CRetCall !Stmt                -- ^ return f(...);
-  | CSwitchS !Expr ![([Int], [C])]
+  | CSwitchS !SomeExpr ![([Int], [C])]
                                   -- ^ structured switch: case labels + body
                                   --   (a body of [CBreak] for cases that go
                                   --   straight to the join)
@@ -52,7 +67,7 @@ data C
 -- run falls into when it is the body of an if/else arm: a jump there just
 -- skips the rest of the arm. (It is 'Nothing' at top level and in loop
 -- bodies, where skipping the rest would reach the loop test, not the join.)
-structure :: Rets -> Maybe Word64 -> [Block] -> [C]
+structure :: Rets -> Maybe Word64 -> [TBlock] -> [C]
 structure _ _ [] = []
 structure rets end (b:bs)
   | Just (kind, body, rest) <- loopAt rets b bs =
@@ -61,36 +76,36 @@ structure rets end (b:bs)
           -- the loop's last block leaves to its fallthrough: when that is
           -- not the next block, say so
           leave = case bTerm (last body0) of
-            TIf _ _ n | not (isNext n rest) -> [CGoto n]
+            TTIf _ _ n | not (isNext n rest) -> [CGoto n]
             _ -> []
           body0 = b : take (length body - 1) bs
       in CLoop kind (breakify exitA (structure rets Nothing body)) : leave ++ structure rets end rest
   | otherwise =
       let body = CLabel (bStart b) : map CStmt (bStmts b) in
       case bTerm b of
-        TRet rs     -> body ++ [CRet rs] ++ structure rets end bs
-        TEnd        -> body ++ structure rets end bs
-        TFall n
+        TTRet rs     -> body ++ [CRet rs] ++ structure rets end bs
+        TTEnd        -> body ++ structure rets end bs
+        TTFall n
           | isNext n bs || (null bs && Just n == end) -> body ++ structure rets end bs
           | otherwise -> body ++ [CGoto n] ++ structure rets end bs
         -- the shapes below assume the fallthrough is the next block, as it
         -- is in lifted code; anything else gets an explicit goto
-        TIf c t n
+        TTIf c t n
           | not (isNext n bs || (null bs && Just n == end)) -> body ++ [CIfGoto c t, CGoto n] ++ structure rets end bs
-        TSwitch e ts
-          | Just (arms, rest) <- switchArms rets end ts bs -> body ++ [CSwitchS e arms] ++ structure rets end rest
-          | otherwise -> body ++ [CSwitch e ts] ++ structure rets end bs
-        TGoto t
+        TTSwitch e ts
+          | Just (arms, rest) <- switchArms rets end ts bs -> body ++ [CSwitchS (SomeExpr e) arms] ++ structure rets end rest
+          | otherwise -> body ++ [CSwitch (SomeExpr e) ts] ++ structure rets end bs
+        TTGoto t
           | isNext t bs || (null bs && Just t == end)
                         -> body ++ structure rets end bs
           | Just rs <- M.lookup t rets -> body ++ [CRet rs] ++ structure rets end bs
           | otherwise   -> body ++ [CGoto t] ++ structure rets end bs
-        TIf c t n   -> body ++ structureIf rets end c t n bs
+        TTIf c t n   -> body ++ structureIf rets end c t n bs
 
 -- | Is block b the head of a loop closed later in this run? Take the last
 -- back edge to it; the body is [b .. that block] with the back edge
 -- removed (it becomes the loop's own repetition).
-loopAt :: Rets -> Block -> [Block] -> Maybe (LoopKind, [Block], [Block])
+loopAt :: Rets -> TBlock -> [TBlock] -> Maybe (LoopKind, [TBlock], [TBlock])
 loopAt rets b bs =
   case [ i | (i, x) <- zip [0 :: Int ..] run, backTo (bTerm x) ] of
     [] -> Nothing
@@ -99,16 +114,16 @@ loopAt rets b bs =
           (body, rest) = splitAt (i + 1) run
           lastB        = last body
           kind         = case bTerm lastB of
-                           TIf c _ _ -> DoWhile c
+                           TTIf c _ _ -> DoWhile c
                            _         -> Forever
-          body'        = init body ++ [lastB { bTerm = TEnd }]
+          body'        = init body ++ [lastB { bTerm = TTEnd }]
       in Just (kind, body', rest)
   where
     run = b : bs
     h   = bStart b
     -- a jump back to a block that only returns is not a loop
-    backTo (TIf _ t _) = t == h && not (M.member h rets)
-    backTo (TGoto t)   = t == h && not (M.member h rets)
+    backTo (TTIf _ t _) = t == h && not (M.member h rets)
+    backTo (TTGoto t)   = t == h && not (M.member h rets)
     backTo _           = False
 
 -- | A jump table whose cases are laid out in order right after it, each
@@ -117,7 +132,7 @@ loopAt rets b bs =
 -- target up to the next case's target (or J), jumps to J become break.
 -- Cases whose target is J itself are just "break"; cases jumping past J
 -- keep a goto.
-switchArms :: Rets -> Maybe Word64 -> [Word64] -> [Block] -> Maybe ([([Int], [C])], [Block])
+switchArms :: Rets -> Maybe Word64 -> [Word64] -> [TBlock] -> Maybe ([([Int], [C])], [TBlock])
 switchArms rets end ts bs = do
   first <- case bs of { (b : _) -> Just (bStart b); [] -> Nothing }
   let lastStart = maximum ts
@@ -144,8 +159,8 @@ switchArms rets end ts bs = do
         rest = dropWhile ((< j) . bStart) bs
     Just (arms, rest)
   where
-    jumps (TGoto t)   = [t]
-    jumps (TIf _ t _) = [t]
+    jumps (TTGoto t)   = [t]
+    jumps (TTIf _ t _) = [t]
     jumps _           = []
 
 -- | Inside a loop body, jumps to the loop's exit become break. Nested
@@ -163,7 +178,7 @@ breakify (Just x) = map go
 -- inside the current run, the fallthrough region [n, t) is the then-body
 -- of @if (!c)@. If that body ends in a forward jump to j past t (the
 -- else-skip), [t, j) is the else-body. Other targets stay a goto.
-structureIf :: Rets -> Maybe Word64 -> Expr -> Word64 -> Word64 -> [Block] -> [C]
+structureIf :: Rets -> Maybe Word64 -> Expr 'W1 -> Word64 -> Word64 -> [TBlock] -> [C]
 structureIf rets end c t _ bs
   | t == curStart = structure rets end bs                      -- branch to next
   | Just rs <- M.lookup t rets = CIf c [CRet rs] [] : structure rets end bs   -- jump to a shared return
@@ -174,23 +189,23 @@ structureIf rets end c t _ bs
              let (elseBs, rest) = span ((< j) . bStart) afterBs
              -- falling off the then-arm reaches the join j (its jump there
              -- is dropped), not t: a jump to t from inside it stays a goto
-             in CIf (neg c) (structure rets (Just j) (dropLastTerm thenBs)) (structure rets (Just j) elseBs)
+             in CIf (negT c) (structure rets (Just j) (dropLastTerm thenBs)) (structure rets (Just j) elseBs)
                   : structure rets end rest
-           Nothing -> CIf (neg c) (structure rets (Just t) thenBs) [] : structure rets end afterBs
+           Nothing -> CIf (negT c) (structure rets (Just t) thenBs) [] : structure rets end afterBs
   | Just t == end, not (null bs) =                        -- skip rest of this arm
-      [CIf (neg c) (structure rets end bs) []]
+      [CIf (negT c) (structure rets end bs) []]
   | otherwise = CIfGoto c t : structure rets end bs            -- backward / outside
   where
     curStart = case bs of (b:_) -> bStart b; [] -> maxBound
     elseSkip thenBs afterBs = case reverse thenBs of
-      (lb:_) | TGoto j <- bTerm lb, j > t, Just _ <- blockAt j afterBs -> Just j
+      (lb:_) | TTGoto j <- bTerm lb, j > t, Just _ <- blockAt j afterBs -> Just j
       _ -> Nothing
-    dropLastTerm xs = init xs ++ [(last xs) { bTerm = TEnd }]
+    dropLastTerm xs = init xs ++ [(last xs) { bTerm = TTEnd }]
 
-blockAt :: Word64 -> [Block] -> Maybe Block
+blockAt :: Word64 -> [TBlock] -> Maybe TBlock
 blockAt a = lookup a . map (\b -> (bStart b, b))
 
-isNext :: Word64 -> [Block] -> Bool
+isNext :: Word64 -> [TBlock] -> Bool
 isNext t (b:_) = bStart b == t
 isNext _ []    = False
 
@@ -226,7 +241,7 @@ sugar cs0 = iterate pass cs0 !! 3
           | M.lookup l used == Just 1
           , (pre, CLabel l' : post) <- break isLabelL body, l' == l
           , all isPlain post
-          = goList (loopOf (map go post ++ [CIfBreak (neg c)]) pre : rest)
+          = goList (loopOf (map go post ++ [CIfBreak (negT c)]) pre : rest)
           where isLabelL (CLabel x) = x == l
                 isLabelL _          = False
         goList (CGoto l : CLoop Forever body : rest)
@@ -237,12 +252,12 @@ sugar cs0 = iterate pass cs0 !! 3
           where isLabelL (CLabel x) = x == l
                 isLabelL _          = False
         goList (CStmt s@(Set v _) : CLoop (While c) body : rest)
-          | v `elem` regsOf c
-          , not (null body), CStmt u@(Set v' e) <- last body, v' == v, v `elem` regsOf e
+          | regName v `elem` names c
+          , not (null body), CStmt u@(Set v' e) <- last body, regName v' == regName v, regName v `elem` names e
           , not (any hasGotoOrLabel body)
           = goList (CLoop (For s c u) (init body) : rest)
-        goList (CStmt (Call t ks args [r]) : CRet [(r', RegE r'')] : rest)
-          | r == r', r' == r'' = CRetCall (Call t ks args [r]) : goList rest
+        goList (CStmt (Call t ks args [r]) : CRet [Arg r' (RegE r'')] : rest)
+          | someName r == regName r', regName r' == regName r'' = CRetCall (Call t ks args [r]) : goList rest
         goList (x : rest) = go x : goList rest
         goList [] = []
 
@@ -250,11 +265,11 @@ sugar cs0 = iterate pass cs0 !! 3
 
         go (CLoop Forever body) =
           case dropUnused (goList body) of
-            (CIfBreak c : rest) -> CLoop (While (neg c)) rest
+            (CIfBreak c : rest) -> CLoop (While (negT c)) rest
             body'               -> CLoop Forever body'
         go (CLoop k body) = CLoop k (goList body)
         go (CIf a th [])
-          | [CIf b th2 []] <- dropUnused (goList th) = CIf (Bin LAnd a b) th2 []
+          | [CIf b th2 []] <- dropUnused (goList th) = CIf (Logic LAnd a b) th2 []
         go (CIf c a b)    = CIf c (goList a) (goList b)
         go (CSwitchS e arms) = CSwitchS e [ (ls, goList body) | (ls, body) <- arms ]
         go c              = c
@@ -273,3 +288,20 @@ sugar cs0 = iterate pass cs0 !! 3
           CLoop _ b   -> any hasGotoOrLabel b
           CSwitchS _ arms -> any (any hasGotoOrLabel . snd) arms
           _           -> False
+
+names :: Expr w -> [String]
+names = map someName . regsOf
+
+-- | Negate a condition, flipping a comparison where possible (and through
+-- && / || by De Morgan).
+negT :: Expr 'W1 -> Expr 'W1
+negT e = case e of
+  Rel o a b | Just o' <- lookup o flips -> Rel o' a b
+  Logic LAnd a b -> Logic LOr (negT a) (negT b)
+  Logic LOr a b  -> Logic LAnd (negT a) (negT b)
+  Not a          -> a
+  Const k        -> Const (if k == 0 then 1 else 0)
+  _              -> Not e
+  where
+    flips = [ (Eq, Ne), (Ne, Eq), (Lt, Ge), (Ge, Lt), (Gt, Le), (Le, Gt)
+            , (ULt, UGe), (UGe, ULt), (UGt, ULe), (ULe, UGt) ]

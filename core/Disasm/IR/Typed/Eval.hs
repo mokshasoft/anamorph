@@ -28,11 +28,20 @@ module Disasm.IR.Typed.Eval
   , signed
   ) where
 
-import           Data.Bits ((.&.), (.|.), xor, complement, shiftL, shiftR, popCount, testBit)
+import           Data.Bits ((.&.), (.|.), complement, popCount, shiftL, shiftR, testBit, xor)
 import qualified Data.Map.Strict as M
-
-import Disasm.IR.Eval (St(..))
-import Disasm.IR.Typed
+import           Disasm.IR.Eval (St(stMem, stMemInit, stRegInit, stRegs))
+import           Disasm.IR.Typed
+  ( BinOp(Add, And, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
+  , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
+  , LogOp(LAnd, LOr)
+  , Reg(regName)
+  , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , ShOp(Sar, Shl, Shr)
+  , UnOp(Clz, Ctz, Inv, Neg, Popcnt)
+  , bitsW
+  , widthOf
+  )
 
 mod2 :: Int -> Integer -> Integer
 mod2 n x = x `mod` (2 ^ n)

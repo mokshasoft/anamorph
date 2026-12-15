@@ -1,5 +1,6 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
+{-# LANGUAGE RankNTypes #-}
 -- | Reference semantics of the IR: an interpreter for expressions,
 -- statements, basic blocks and the structured C tree.
 --
@@ -39,13 +40,31 @@ module Disasm.IR.Eval
   , toSigned
   ) where
 
-import           Data.Bits ((.&.), (.|.), xor, complement, shiftL, shiftR, popCount, testBit)
+import           Data.Bits ((.&.), (.|.), complement, popCount, shiftL, shiftR, testBit, xor)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import           Data.Word (Word64)
-
-import Disasm.Decompile.CFG (Block(..), Term(..))
-import Disasm.Decompile.Structure (C(..), LoopKind(..))
-import Disasm.IR
+import           Disasm.Decompile.CFG
+  ( Block
+  , BlockOf(bStart, bStmts, bTerm)
+  , Term(TEnd, TFall, TGoto, TIf, TRet, TSwitch)
+  )
+import           Disasm.Decompile.Structure
+  ( C
+        ( CBreak, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt, CSwitch,
+          CSwitchS )
+  , LoopKind(DoWhile, For, Forever, While)
+  )
+import           Disasm.IR
+  ( BinOp
+        ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
+          Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
+  , Expr(Bin, Const, MemE, RegE, Sel, Un, Unk)
+  , Stmt(Call, Comment, Intrinsic, Set, Store, Todo)
+  , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+  )
+import qualified Disasm.IR.Lower as Lo
+import qualified Disasm.IR.Typed as T
 
 -- | Machine state: registers and byte memory, each with a default for
 -- locations never written (so random initial states need no enumeration).
@@ -54,6 +73,9 @@ data St = St
   , stRegInit :: String -> Integer
   , stMem     :: !(M.Map Integer Integer)
   , stMemInit :: Integer -> Integer
+  , stUndef   :: !(S.Set String)      -- ^ registers with no defined value (a
+                                       --   call destroyed them): reading one
+                                       --   has no result
   }
 
 -- | What the outside world sees besides the final state.
@@ -73,7 +95,7 @@ data Outcome
   | OutOfFuel
 
 initSt :: (String -> Integer) -> (Integer -> Integer) -> St
-initSt r m = St M.empty (wrap . r) M.empty ((`mod` 256) . m)
+initSt r m = St M.empty (wrap . r) M.empty ((`mod` 256) . m) S.empty
 
 wrap :: Integer -> Integer
 wrap x = x `mod` (2 ^ (64 :: Int))
@@ -95,7 +117,8 @@ storeMem a n v st = st { stMem = foldr put (stMem st) [0 .. toInteger (n `div` 8
 evalE :: St -> Expr -> Maybe Integer
 evalE st ex = case ex of
   Const k   -> Just (wrap k)
-  RegE r    -> Just (reg st r)
+  RegE r    | r `S.member` stUndef st -> Nothing
+            | otherwise -> Just (reg st r)
   MemE a n  -> (\x -> loadMem st x n) <$> evalE st a
   Unk _     -> Nothing
   Sel c a b -> do v <- evalE st c; if v /= 0 then evalE st a else evalE st b
@@ -177,10 +200,11 @@ execStmt cfg st s = case s of
     tv <- val t
     avs <- mapM (val . snd) args
     let out r = wrap (fromIntegral (hashStr (r ++ show (tv : avs))))
-        writes = [ (r, out r) | r <- cfgResults cfg ++ cfgClobber cfg tv ]
-        st' = foldl (\acc (r, v) -> setReg cfg r v acc) st writes
+        st' = foldl (\acc r -> setReg cfg r (out r) acc) st (cfgResults cfg)
+        -- what the call destroys besides its results has no value after it
+        destroyed = [ r | r <- cfgClobber cfg tv, r `notElem` cfgResults cfg ]
     _ <- pure res
-    pure (st', [ECall tv avs])
+    pure (st' { stUndef = S.union (stUndef st') (S.fromList destroyed) }, [ECall tv avs])
   Comment _   -> pure (st, [])
   Intrinsic _ -> pure (st, [])
   Todo t _    -> Left ("TODO " ++ t)
@@ -188,7 +212,7 @@ execStmt cfg st s = case s of
   where val e = maybe (Left ("no value: " ++ show e)) Right (evalE st e)
 
 setReg :: Cfg -> String -> Integer -> St -> St
-setReg cfg r v st = st { stRegs = M.insert r (v `mod` (2 ^ cfgBits cfg r)) (stRegs st) }
+setReg cfg r v st = st { stRegs = M.insert r (v `mod` (2 ^ cfgBits cfg r)) (stRegs st), stUndef = S.delete r (stUndef st) }
 
 hashStr :: String -> Word64
 hashStr = foldl (\h c -> (h `xor` fromIntegral (fromEnum c)) * 1099511628211) 14695981039346656037
@@ -248,35 +272,42 @@ data Flat
 data Lbl = LAddr Word64 | LGen Int
   deriving (Eq, Ord, Show)
 
+-- | The structured C (typed) as flat lowered code, as the printer lowers it.
 flatten :: [C] -> [Flat]
 flatten cs0 = fst (goList Nothing cs0 0)
   where
+    ls = Lo.lowerStmt
+    lx :: T.Expr w -> Expr
+    lx = Lo.exact
+    retVal (T.Arg r e) = case ls (T.Set r e) of
+      Set _ v -> v
+      _       -> lx e
     goList brk cs n = foldl (\(acc, k) c -> let (f, k') = go brk c k in (acc ++ f, k')) ([], n) cs
     go brk c n = case c of
-      CStmt s      -> ([FStmt s], n)
+      CStmt s      -> ([FStmt (ls s)], n)
       CLabel a     -> ([FLabel (LAddr a)], n)
       CGoto a      -> ([FJump (LAddr a)], n)
-      CIfGoto e a  -> ([FJumpIf e True (LAddr a)], n)
+      CIfGoto e a  -> ([FJumpIf (lx e) True (LAddr a)], n)
       CBreak       -> (maybe [FBad "break outside a loop"] (\b -> [FJump b]) brk, n)
-      CIfBreak e   -> (maybe [FBad "break outside a loop"] (\b -> [FJumpIf e True b]) brk, n)
-      CRet rs      -> ([FRet (map snd rs)], n)
-      CRetCall s   -> ([FRetCall s], n)
-      CSwitch e ts -> ([FTable e (map LAddr ts) Nothing], n)
+      CIfBreak e   -> (maybe [FBad "break outside a loop"] (\b -> [FJumpIf (lx e) True b]) brk, n)
+      CRet rs      -> ([FRet (map retVal rs)], n)
+      CRetCall s   -> ([FRetCall (ls s)], n)
+      CSwitch (T.SomeExpr e) ts -> ([FTable (lx e) (map LAddr ts) Nothing], n)
       CIf e th el ->
         let lElse = LGen n; lEnd = LGen (n + 1)
             (t, n1) = goList brk th (n + 2)
             (f, n2) = goList brk el n1
-        in ([FJumpIf e False lElse] ++ t ++ [FJump lEnd, FLabel lElse] ++ f ++ [FLabel lEnd], n2)
+        in ([FJumpIf (lx e) False lElse] ++ t ++ [FJump lEnd, FLabel lElse] ++ f ++ [FLabel lEnd], n2)
       CLoop k body ->
         let top = LGen n; cont = LGen (n + 1); exit = LGen (n + 2)
             (b, n1) = goList (Just exit) body (n + 3)
         in case k of
              Forever   -> ([FLabel top] ++ b ++ [FLabel cont, FJump top, FLabel exit], n1)
-             DoWhile e -> ([FLabel top] ++ b ++ [FLabel cont, FJumpIf e True top, FLabel exit], n1)
-             While e   -> ([FLabel top, FJumpIf e False exit] ++ b ++ [FLabel cont, FJump top, FLabel exit], n1)
-             For i e u -> ([FStmt i, FLabel top, FJumpIf e False exit] ++ b
-                           ++ [FLabel cont, FStmt u, FJump top, FLabel exit], n1)
-      CSwitchS e arms ->
+             DoWhile e -> ([FLabel top] ++ b ++ [FLabel cont, FJumpIf (lx e) True top, FLabel exit], n1)
+             While e   -> ([FLabel top, FJumpIf (lx e) False exit] ++ b ++ [FLabel cont, FJump top, FLabel exit], n1)
+             For i e u -> ([FStmt (ls i), FLabel top, FJumpIf (lx e) False exit] ++ b
+                           ++ [FLabel cont, FStmt (ls u), FJump top, FLabel exit], n1)
+      CSwitchS (T.SomeExpr e) arms ->
         let exit = LGen n
             lbls = [ LGen (n + 1 + k) | k <- [0 .. length arms - 1] ]
             (bodies, n1) = foldl (\(acc, k) (l, (_, body)) ->
@@ -287,12 +318,19 @@ flatten cs0 = fst (goList Nothing cs0 0)
                         (l : _) -> l
                         []      -> exit
                     | i <- [0 .. maxI] ]
-        in ([FTable e table (Just exit)] ++ bodies ++ [FLabel exit], n1)
+        in ([FTable (lx e) table (Just exit)] ++ bodies ++ [FLabel exit], n1)
 
--- | Run structured C. Falling off the end returns no value.
+-- | Run structured C. Falling off the end returns no value. A call means
+-- what the printer makes of it: it assigns its results ('Call''s last
+-- field), and every other register keeps its value. A register the call
+-- destroys and the code reads is then a value the machine does not have
+-- (no result in the reference run) or a result the call must name.
 runC :: Cfg -> Int -> [C] -> St -> Outcome
 runC cfg fuel0 cs st0 = go fuel0 0 st0 []
   where
+    asPrinted s = case s of
+      Call _ _ _ res -> cfg { cfgResults = res, cfgClobber = const [] }
+      _              -> cfg
     code = flatten cs
     n = length code
     arr = M.fromList (zip [0 ..] code)
@@ -304,7 +342,7 @@ runC cfg fuel0 cs st0 = go fuel0 0 st0 []
       | fuel <= 0 = OutOfFuel
       | pc >= n   = Done st evs []
       | otherwise = case arr M.! pc of
-          FStmt s -> case execStmt cfg st s of
+          FStmt s -> case execStmt (asPrinted s) st s of
             Left err -> Undefined err
             Right (st', e) -> go fuel (pc + 1) st' (evs ++ e)
           FLabel _ -> go fuel (pc + 1) st evs
@@ -314,7 +352,7 @@ runC cfg fuel0 cs st0 = go fuel0 0 st0 []
             Just v | (v /= 0) == want -> jump fuel l st evs
                    | otherwise        -> go fuel (pc + 1) st evs
           FRet es -> maybe (Undefined "return value") (Done st evs) (mapM (evalE st) es)
-          FRetCall s@(Call _ _ _ res) -> case execStmt cfg st s of
+          FRetCall s@(Call _ _ _ res) -> case execStmt (asPrinted s) st s of
             Left err -> Undefined err
             Right (st', e) -> maybe (Undefined "return value") (Done st' (evs ++ e))
                                     (mapM (evalE st' . RegE) (take 1 res))

@@ -16,15 +16,27 @@ module Disasm.ISA.C28x
   ( isa
   ) where
 
-import Data.Bits ((.&.))
-import Data.List (find)
-import Data.Word (Word16, Word64)
-import Numeric (showHex)
-
-import Disasm.Core
-import Disasm.ISA.C28x.Pattern (Pattern(..), extractOperands)
-import Disasm.ISA.C28x.Tables (patterns)
+import           Data.Bits ((.&.))
+import           Data.List (find)
+import           Data.Word (Word16, Word64)
+import           Disasm.Core
+  ( AddressUnit(WordAddressed)
+  , DecodeError
+  , Endian(BigEndian)
+  , Image
+  , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
+  , Isa(Isa, isaAlign, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Operand(Addr, Field, Imm, Raw, Reg, Rel)
+  , imgUnit
+  , imgUnitsFrom
+  )
+import           Disasm.ISA.C28x.Pattern
+  ( Pattern(patLen, patMask, patMatch, patMnem, patSyntax)
+  , extractOperands
+  )
 import qualified Disasm.ISA.C28x.Sem as Sem
+import           Disasm.ISA.C28x.Tables (patterns)
+import           Numeric (showHex)
 
 isa :: Isa
 isa = Isa

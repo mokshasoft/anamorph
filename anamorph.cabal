@@ -12,12 +12,16 @@ copyright:          2026 Jonas Claeson
 build-type:         Simple
 
 common warnings
+  -- Import rot fails the build (the rest of the scope rules
+  -- are tools/scope-gate.py): every unqualified import names what it uses.
   ghc-options: -Wall -Wno-name-shadowing
+               -Werror=missing-import-lists -Werror=unused-imports -Werror=dodgy-imports
 
 -- The libraries mirror the layers: a CPU-agnostic core (IR, passes,
 -- printer), one library per ISA that depends only on the core (so a pass
 -- cannot reach into an ISA), and the main library, which registers the
--- ISAs and re-exports the core for the executables. Each library has its
+-- ISAs. Nothing re-exports another library's modules: a component imports
+-- each module from the library that defines it. Each library has its
 -- own source directory: a shared one would make an ISA library recompile
 -- core modules instead of using the core library.
 
@@ -33,11 +37,16 @@ library core
       Disasm.IR.Eval
       Disasm.IR.Typed
       Disasm.IR.Typed.Eval
+      Disasm.IR.Typed.Simplify
+      Disasm.IR.Typed.Access
       Disasm.IR.Lower
       Disasm.Decompile
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
       Disasm.Decompile.Flow
+      Disasm.Decompile.Frame
+      Disasm.Decompile.Propagate
+      Disasm.Decompile.Print
       Disasm.Decompile.Program
       Disasm.Decompile.Structure
   build-depends:
@@ -66,6 +75,7 @@ library isa-thumb2
   exposed-modules:
       Disasm.ISA.Thumb2
       Disasm.ISA.Thumb2.Decode
+      Disasm.ISA.Thumb2.Mn
       Disasm.ISA.Thumb2.Sem
       Disasm.ISA.Thumb2.STM32F1
   build-depends:
@@ -80,10 +90,12 @@ library isa-c28x
   default-language: Haskell2010
   exposed-modules:
       Disasm.ISA.C28x
+      Disasm.ISA.C28x.Op
       Disasm.ISA.C28x.Pattern
       Disasm.ISA.C28x.Tables
       Disasm.ISA.C28x.Loc
       Disasm.ISA.C28x.Cond
+      Disasm.ISA.C28x.Regs
       Disasm.ISA.C28x.Sem
       Disasm.ISA.C28x.F2806x
   build-depends:
@@ -98,21 +110,6 @@ library
   default-language: Haskell2010
   exposed-modules:
       Disasm.Registry
-  reexported-modules:
-       Disasm.Core
-      ,Disasm.Image
-      ,Disasm.Sweep
-      ,Disasm.IR
-      ,Disasm.IR.Eval
-      ,Disasm.IR.Typed
-      ,Disasm.IR.Typed.Eval
-      ,Disasm.IR.Lower
-      ,Disasm.Decompile
-      ,Disasm.Decompile.CFG
-      ,Disasm.Decompile.Expr
-      ,Disasm.Decompile.Flow
-      ,Disasm.Decompile.Program
-      ,Disasm.Decompile.Structure
   build-depends:
       base      >=4.14 && <5
     , core
@@ -133,20 +130,22 @@ executable anamorph
   build-depends:
       base
     , anamorph
+    , core
 
 test-suite props
   import:           warnings
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Props.hs
-  other-modules:    Cpu, PrintC, Typed
+  other-modules:    Cpu, PrintC, Regs, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:
       base
-    , containers
-    , directory
     , anamorph
+    , containers
+    , core
+    , directory
     , isa-x86
     , process
     , tasty

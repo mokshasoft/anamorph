@@ -3,3 +3,6 @@ dist-newstyle/
 *.o
 .ghc.environment.*
 HANDOFF.md
+result
+result-*
+__pycache__/

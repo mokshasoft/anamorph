@@ -33,7 +33,7 @@ core/        library core: CPU-agnostic
   Disasm.Sweep         linear sweep with resync-on-unknown
   Disasm.IR.Typed      the width-typed IR (GADT Expr w, typed registers)
   Disasm.IR.Typed.Eval its reference semantics
-  Disasm.IR.Lower      lowering to the 64-bit-pattern IR the passes use
+  Disasm.IR.Lower      lowering to the 64-bit-pattern IR the C printer reads
   Disasm.IR, IR.Eval   that IR and its interpreter
   Disasm.Decompile.*   whole-image analysis, CFG, data flow, structuring, C printer
 isa-x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
@@ -46,10 +46,21 @@ app/         the anamorph executable
 Adding a CPU = implement one `Isa` value (name, address unit, endianness,
 `decode`, `format`, and optionally `isaSem` for decompiler support) and add
 it to `Disasm.Registry.registry`. Nothing else enumerates architectures:
-the decompiler takes everything CPU-specific from `isaSem` — a `Semantics`
-record with the instruction lifter and the `RegModel` (register overlap,
-mode registers, calling convention, stack, chip address map). Two plugins
-exist: C28x and ARM Thumb-2.
+the decompiler takes everything CPU-specific from `isaSem`: a `Semantics`
+built by `mkSemantics` from the instruction lifter and the `RegModel`
+(register overlap, mode registers, calling convention, stack, chip address
+map). `mkSemantics` also applies the rules the core relies on to every
+lifted instruction (each memory operand read once). Three plugins exist:
+x86-64, C28x and ARM Thumb-2.
+
+### Imports
+
+Where a name on a line comes from is readable from that line and the
+module header: every unqualified import lists the names it brings in, a
+qualified import has an alias, nothing is re-exported, and there is no
+`hiding`. Import lists are sorted (`tools/fmt-imports.py` writes them).
+GHC enforces the lists and unused imports (`-Werror`), `./build.sh scope`
+the rest.
 
 ### Key choice: resync, don't guess
 
@@ -143,9 +154,10 @@ gotos, loops).
 
 ### Modules
 
-- `Disasm.IR.Typed`: the width-typed IR the lifters produce (x86 today;
-  Thumb-2 and C28x are being moved to it, plan 0.2 S1). Every expression
-  has its width in its type; registers carry their widths.
+- `Disasm.IR.Typed`: the width-typed IR the lifters produce and every pass
+  works on. Every expression has its width in its type; registers carry
+  their widths. It is lowered to `Disasm.IR` only for the printer and the
+  interpreter.
 - `Disasm.IR`: CPU-agnostic IR (`Expr`, `Stmt`, memory sizes in bits) and
   `RegModel`, everything the decompiler knows about a CPU: register
   overlap and halves (ACC = AH:AL), mode registers, argument/return/
@@ -246,9 +258,12 @@ unknown values stay visible, shapes not proven stay `goto`.
   interpreter against the lowered expression in the 64-bit-pattern one.
 - P6 `propagation stays small`: no exponential growth when values are
   substituted (an unrolled CRC once took the decompiler minutes).
+- `register file`: per CPU, the register model only names declared
+  registers, and lifters use them at their declared widths.
+- `function graphs are closed`: every jump goes to a block of the function,
+  for any lifted code (gaps, overlaps, targets that were not lifted).
 - Round trip (`roundtrip/`): 50 C programs x gcc/clang x O0/O1/O2/Os,
-  decompiled and recompiled; results and globals compared. See
-  `plans/0.1-roundtrip-bug-squash.md`.
+  decompiled and recompiled; results and globals compared.
 
 Builds and tests run under a cgroup memory cap (`tools/safe.sh`).
 

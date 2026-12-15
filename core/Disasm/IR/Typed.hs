@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 {-# LANGUAGE DataKinds, GADTs, KindSignatures, RankNTypes, ScopedTypeVariables,
              TypeFamilies, TypeOperators, ConstraintKinds, TypeApplications #-}
--- | The width-typed IR (plan 0.2, S1).
+-- | The width-typed IR.
 --
 -- Every expression has its width in its type: @Expr 'W16@ is a 16-bit
 -- value, an integer in [0, 2^16). A width changes only through 'ZExt',
@@ -35,6 +35,8 @@ module Disasm.IR.Typed
   , reg
   , SomeReg(..)
   , someName
+  , someBits
+  , regFile
     -- * Expressions
   , Expr(..)
   , BinOp(..)
@@ -54,10 +56,25 @@ module Disasm.IR.Typed
   , bit0
   , mapExpr
   , regsOf
+  , SomeExpr(..)
+  , children
+  , subExprs
+  , substWith
+  , substReg
+  , hasMem
+  , hasUnk
+  , signedAt
     -- * Statements
   , Stmt(..)
+  , Conv(..)
+  , std
+  , convKeeps
   , Arg(..)
   , Reads(..)
+  , mapStmtExprs
+  , stmtExprs
+  , stmtReads
+  , stmtRegs
     -- * Register maps
   , RegMap
   , emptyRM
@@ -68,7 +85,7 @@ module Disasm.IR.Typed
   ) where
 
 import qualified Data.Map.Strict as M
-import           Data.Type.Equality ((:~:)(..), TestEquality(..))
+import           Data.Type.Equality (TestEquality(testEquality), (:~:)(Refl))
 import           Data.Word (Word64)
 import           Numeric (showHex)
 
@@ -192,6 +209,15 @@ data SomeReg = forall w. SomeReg !(Reg w)
 
 someName :: SomeReg -> String
 someName (SomeReg r) = regName r
+
+-- | A register's width in bits.
+someBits :: SomeReg -> Int
+someBits (SomeReg r) = bitsW (regW r)
+
+-- | An architecture's register file: its registers by name, each at the
+-- one width the lifter uses for it ('Disasm.IR.rmRegs').
+regFile :: [SomeReg] -> M.Map String SomeReg
+regFile rs = M.fromList [ (someName r, r) | r <- rs ]
 
 instance Eq SomeReg where
   a == b = someName a == someName b
@@ -417,6 +443,72 @@ regsOf e = case e of
   Sel c a b -> regsOf c ++ regsOf a ++ regsOf b
   _ -> []
 
+-- | An expression of some width.
+data SomeExpr = forall w. SomeExpr !(Expr w)
+
+instance Show SomeExpr where
+  show (SomeExpr e) = show e
+
+-- | The direct operands of a node.
+children :: Expr w -> [SomeExpr]
+children e = case e of
+  MemE a -> [SomeExpr a]
+  Bin _ a b -> [SomeExpr a, SomeExpr b]
+  Shift _ a b -> [SomeExpr a, SomeExpr b]
+  Rel _ a b -> [SomeExpr a, SomeExpr b]
+  Logic _ a b -> [SomeExpr a, SomeExpr b]
+  Not a -> [SomeExpr a]
+  Un _ a -> [SomeExpr a]
+  ZExt a -> [SomeExpr a]
+  SExt a -> [SomeExpr a]
+  Trunc a -> [SomeExpr a]
+  Sel c a b -> [SomeExpr c, SomeExpr a, SomeExpr b]
+  _ -> []
+
+-- | Every node, the expression itself first.
+subExprs :: Expr w -> [SomeExpr]
+subExprs e = SomeExpr e : concat [ subExprs x | SomeExpr x <- children e ]
+
+-- | Replace registers: each by the value the function gives at its width,
+-- or kept. One level (a value put in is not rewritten again).
+substWith :: (forall v. Reg v -> Maybe (Expr v)) -> Expr w -> Expr w
+substWith f = go
+  where
+    go :: Expr v -> Expr v
+    go e = case e of
+      RegE r -> maybe e id (f r)
+      MemE a -> MemE (go a)
+      Bin o a b -> Bin o (go a) (go b)
+      Shift o a b -> Shift o (go a) (go b)
+      Rel o a b -> Rel o (go a) (go b)
+      Logic o a b -> Logic o (go a) (go b)
+      Not a -> Not (go a)
+      Un o a -> Un o (go a)
+      ZExt a -> ZExt (go a)
+      SExt a -> SExt (go a)
+      Trunc a -> Trunc (go a)
+      Sel c a b -> Sel (go c) (go a) (go b)
+      _ -> e
+
+-- | Replace one register by a value of its width.
+substReg :: Reg u -> Expr u -> Expr w -> Expr w
+substReg r v = substWith (\x -> case testEquality (regW x) (regW r) of
+  Just Refl | regName x == regName r -> Just v
+  _ -> Nothing)
+
+-- | Reads memory somewhere inside.
+hasMem :: Expr w -> Bool
+hasMem e = or [ True | SomeExpr (MemE _) <- subExprs e ]
+
+-- | Contains an unknown value (an honest hole): never copied around.
+hasUnk :: Expr w -> Bool
+hasUnk e = or [ True | SomeExpr (Unk _) <- subExprs e ]
+
+-- | A value of an expression's width read as signed (two's complement).
+signedAt :: Expr w -> Integer -> Integer
+signedAt e k = let n = bitsW (widthOf e); m = k `mod` 2 ^ n
+               in if m >= 2 ^ (n - 1) then m - 2 ^ n else m
+
 -- ---------------------------------------------------------------------------
 -- Statements
 
@@ -426,10 +518,10 @@ data Stmt where
   -- | mem[address] := value; the access is the value's width
   Store :: !(Expr a) -> !(Expr w) -> Stmt
   Ret :: Stmt
-  -- | Call target; caller-save registers this call is known to preserve;
-  -- arguments and the result registers that are used (both filled in by
-  -- the decompiler; lifters give []).
-  Call :: !(Expr a) -> ![SomeReg] -> ![Arg] -> ![SomeReg] -> Stmt
+  -- | Call target; what it may change ('Conv'); arguments and the result
+  -- registers that are used (both filled in by the decompiler; lifters
+  -- give []).
+  Call :: !(Expr a) -> !Conv -> ![Arg] -> ![SomeReg] -> Stmt
   Goto :: !Word64 -> Stmt
   IfGoto :: !(Expr 'W1) -> !Word64 -> Stmt
   -- | Jump table: index, target per index.
@@ -442,6 +534,23 @@ data Stmt where
 
 data Arg = forall w. Arg !(Reg w) !(Expr w)
 
+-- | What a call may change, as its caller sees it. The statement says it,
+-- so every pass reads the same answer.
+data Conv
+  = Std ![SomeReg]  -- ^ the calling convention: the caller-save registers,
+                    --   but these (a callee known to leave them alone)
+  | Own ![SomeReg]  -- ^ a helper with its own convention (C28x FFC): any
+                    --   machine register, but these
+  deriving Show
+
+-- | The calling convention, nothing more known.
+std :: Conv
+std = Std []
+
+-- | The registers a call keeps, whichever convention.
+convKeeps :: Conv -> [SomeReg]
+convKeeps c = case c of { Std ks -> ks; Own ks -> ks }
+
 instance Show Arg where
   show (Arg r e) = regName r ++ "=" ++ show e
 
@@ -450,13 +559,46 @@ instance Show Stmt where
     Set r e -> regName r ++ " := " ++ show e
     Store a e -> "[" ++ show a ++ "]:" ++ show (bitsW (widthOf e)) ++ " := " ++ show e
     Ret -> "ret"
-    Call t ks as rs -> "call " ++ show t ++ " keeps " ++ show ks ++ " args " ++ show as ++ " res " ++ show rs
+    Call t c as rs -> "call " ++ show t ++ " " ++ show c ++ " args " ++ show as ++ " res " ++ show rs
     Goto a -> "goto 0x" ++ showHex a ""
     IfGoto c a -> "if " ++ show c ++ " goto 0x" ++ showHex a ""
     Switch e ts -> "switch " ++ show e ++ " " ++ show ts
     Intrinsic t -> t
     Comment t -> "/* " ++ t ++ " */"
     Todo t r -> "TODO " ++ t ++ " " ++ show r
+
+-- | Apply a width-keeping function to every expression a statement holds.
+mapStmtExprs :: (forall v. Expr v -> Expr v) -> Stmt -> Stmt
+mapStmtExprs f s = case s of
+  Set r e -> Set r (f e)
+  Store a e -> Store (f a) (f e)
+  Call t ks args res -> Call (f t) ks [ Arg r (f e) | Arg r e <- args ] res
+  IfGoto c t -> IfGoto (f c) t
+  Switch e ts -> Switch (f e) ts
+  _ -> s
+
+-- | The expressions a statement holds.
+stmtExprs :: Stmt -> [SomeExpr]
+stmtExprs s = case s of
+  Set _ e -> [SomeExpr e]
+  Store a e -> [SomeExpr a, SomeExpr e]
+  Call t _ args _ -> SomeExpr t : [ SomeExpr e | Arg _ e <- args ]
+  IfGoto c _ -> [SomeExpr c]
+  Switch e _ -> [SomeExpr e]
+  _ -> []
+
+-- | The registers a statement reads (a call: its target and arguments).
+stmtReads :: Stmt -> [SomeReg]
+stmtReads s = concat [ regsOf e | SomeExpr e <- stmtExprs s ]
+
+-- | Every register a statement names: what it reads, writes, passes,
+-- keeps or returns.
+stmtRegs :: Stmt -> [SomeReg]
+stmtRegs s = stmtReads s ++ case s of
+  Set r _ -> [SomeReg r]
+  Call _ c args rs -> convKeeps c ++ [ SomeReg r | Arg r _ <- args ] ++ rs
+  Todo _ (ReadsRegs rs) -> rs
+  _ -> []
 
 -- | The registers an unlifted instruction may read.
 data Reads = ReadsRegs ![SomeReg] | ReadsAny

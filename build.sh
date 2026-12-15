@@ -9,6 +9,8 @@
 #   ./build.sh props [PAT] [N] build, then run the property tests
 #                              (tasty pattern PAT, N QuickCheck cases)
 #   ./build.sh roundtrip ARGS  build, then run roundtrip/run.py ARGS
+#   ./build.sh scope           the scope gate (tools/scope-gate.py): imports
+#                              and exports readable from the module header
 #
 # Caps: SAFE_MEM_MAX (default 2500M) and SAFE_SWAP_MAX (default 1G) for the
 # whole scope. Test programs also get a GHC heap limit (PROPS_HEAP, default
@@ -47,9 +49,11 @@ case "${1:-build}" in
     [ -n "${3:-}" ] && args+=(--quickcheck-tests "$3")
     exec $SAFE timeout "${PROPS_TIMEOUT:-600}" "$P" "${args[@]}" \
       +RTS -M"${PROPS_HEAP:-1500m}" -RTS ;;
+  scope)
+    exec python3 -I tools/scope-gate.py ;;
   roundtrip)
     shift; build
     exec $SAFE python3 roundtrip/run.py "$@" ;;
   *)
-    echo "usage: $0 [build | props [PAT] [N] | roundtrip ARGS]" >&2; exit 2 ;;
+    echo "usage: $0 [build | props [PAT] [N] | roundtrip ARGS | scope]" >&2; exit 2 ;;
 esac

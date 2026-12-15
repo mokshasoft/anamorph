@@ -10,11 +10,14 @@ module Disasm.Image
   ( loadImage
   ) where
 
-import qualified Data.ByteString as BS
 import           Data.Bits ((.|.), shiftL)
+import qualified Data.ByteString as BS
 import           Data.Word (Word64)
-
 import           Disasm.Core
+  ( AddressUnit(ByteAddressed, WordAddressed)
+  , Endian(BigEndian, LittleEndian)
+  , Image(Image, imgBase, imgRead, imgSize)
+  )
 
 -- | Load @path@ as an 'Image' of 16-bit units at the given base address.
 --

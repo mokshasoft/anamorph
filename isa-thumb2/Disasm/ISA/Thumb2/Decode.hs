@@ -22,10 +22,14 @@ module Disasm.ISA.Thumb2.Decode
   , condName
   ) where
 
-import Data.Bits ((.&.), (.|.), shiftL, shiftR, testBit, xor)
-import Data.Word (Word16, Word32, Word64)
-
-import Disasm.Core (Operand(..), MemOff(..), MemMode(..))
+import           Data.Bits ((.&.), (.|.), shiftL, shiftR, testBit, xor)
+import           Data.Word (Word16, Word32, Word64)
+import           Disasm.Core
+  ( MemMode(Offset, PostIndex, PreIndex)
+  , MemOff(ImmOff, NoOff, RegOff)
+  , Operand(Addr, Imm, Mem, Raw, Reg, RegList, Shifted)
+  )
+import qualified Disasm.ISA.Thumb2.Mn as Mn
 
 -- | How the @s@ suffix applies.
 data Flags
@@ -35,7 +39,7 @@ data Flags
   deriving (Eq, Show)
 
 data D = D
-  { dMn    :: !String        -- ^ base mnemonic, e.g. "add", "ldrb"
+  { dMn    :: !Mn.Mn         -- ^ base mnemonic, e.g. 'Mn.Add', 'Mn.Ldrb'
   , dFlags :: !Flags
   , dWide  :: !Bool          -- ^ print ".w"
   , dCond  :: !(Maybe Int)   -- ^ explicit condition (conditional branch)
@@ -78,7 +82,7 @@ r = Reg . regName
 imm :: Int -> Operand
 imm = Imm . fromIntegral
 
-d16, d32 :: String -> Flags -> [Operand] -> Maybe D
+d16, d32 :: Mn.Mn -> Flags -> [Operand] -> Maybe D
 d16 mn fl ops = Just (D mn fl False Nothing ops 2 Nothing)
 d32 mn fl ops = Just (D mn fl False Nothing ops 4 Nothing)
 
@@ -134,118 +138,119 @@ decode16 addr hw = case bits hw 15 10 of
   0x10 -> dataProc
   0x11 -> specialBx
   op | op == 0x12 || op == 0x13 ->     -- literal: capstone keeps "#0"
-         d16 "ldr" NoS [r (bits hw 10 8), Mem "pc" (ImmOff False (fromIntegral (bits hw 7 0 * 4))) Offset]
+         d16 Mn.Ldr NoS [r (bits hw 10 8), Mem "pc" (ImmOff False (fromIntegral (bits hw 7 0 * 4))) Offset]
   op | op >= 0x14 && op <= 0x17 -> loadStoreReg
-  op | op >= 0x18 && op <= 0x1F -> loadStoreImm "str" "ldr" 4
-  op | op >= 0x20 && op <= 0x23 -> loadStoreImm "strh" "ldrh" 2
+  op | op >= 0x18 && op <= 0x1F -> loadStoreImm Mn.Str Mn.Ldr 4
+  op | op >= 0x20 && op <= 0x23 -> loadStoreImm Mn.Strh Mn.Ldrh 2
   op | op >= 0x24 && op <= 0x27 ->
-         d16 (if bit hw 11 then "ldr" else "str") NoS
+         d16 (if bit hw 11 then Mn.Ldr else Mn.Str) NoS
              [r (bits hw 10 8), memImm 13 (bits hw 7 0 * 4)]
-  op | op == 0x28 || op == 0x29 -> d16 "adr" NoS [r (bits hw 10 8), imm (bits hw 7 0 * 4)]
-  op | op == 0x2A || op == 0x2B -> d16 "add" NoS [r (bits hw 10 8), r 13, imm (bits hw 7 0 * 4)]
+  op | op == 0x28 || op == 0x29 -> d16 Mn.Adr NoS [r (bits hw 10 8), imm (bits hw 7 0 * 4)]
+  op | op == 0x2A || op == 0x2B -> d16 Mn.Add NoS [r (bits hw 10 8), r 13, imm (bits hw 7 0 * 4)]
   op | op >= 0x2C && op <= 0x2F -> misc
   op | (op == 0x30 || op == 0x31 || op == 0x32 || op == 0x33) && bits hw 7 0 == 0 -> Nothing
   op | op == 0x30 || op == 0x31 ->
-         d16 "stm" NoS [Reg (regName (bits hw 10 8) ++ "!"), RegList (regList (bits hw 7 0))]
+         d16 Mn.Stm NoS [Reg (regName (bits hw 10 8) ++ "!"), RegList (regList (bits hw 7 0))]
   op | op == 0x32 || op == 0x33 ->
          let n = bits hw 10 8; l = bits hw 7 0
              base = if testBit l n then regName n else regName n ++ "!"
-         in d16 "ldm" NoS [Reg base, RegList (regList l)]
+         in d16 Mn.Ldm NoS [Reg base, RegList (regList l)]
   op | op >= 0x34 && op <= 0x37 -> condBranch
-  op | op == 0x38 || op == 0x39 -> d16 "b" NoS [target addr (signExt 12 (bits hw 10 0 * 2))]
+  op | op == 0x38 || op == 0x39 -> d16 Mn.B NoS [target addr (signExt 12 (bits hw 10 0 * 2))]
   _ -> Nothing
   where
     rd = bits hw 2 0; rn3 = bits hw 5 3; rm6 = bits hw 8 6
 
     shiftAddSubMovCmp = case bits hw 13 11 of
-      0 | bits hw 10 6 == 0 -> d16 "mov" S16 [r rd, r rn3]
-        | otherwise         -> d16 "lsl" S16 [r rd, r rn3, imm (bits hw 10 6)]
-      1 -> d16 "lsr" S16 [r rd, r rn3, imm (sh32 (bits hw 10 6))]
-      2 -> d16 "asr" S16 [r rd, r rn3, imm (sh32 (bits hw 10 6))]
+      0 | bits hw 10 6 == 0 -> d16 Mn.Mov S16 [r rd, r rn3]
+        | otherwise         -> d16 Mn.Lsl S16 [r rd, r rn3, imm (bits hw 10 6)]
+      1 -> d16 Mn.Lsr S16 [r rd, r rn3, imm (sh32 (bits hw 10 6))]
+      2 -> d16 Mn.Asr S16 [r rd, r rn3, imm (sh32 (bits hw 10 6))]
       3 -> case bits hw 10 9 of
-             0 -> d16 "add" S16 [r rd, r rn3, r rm6]
-             1 -> d16 "sub" S16 [r rd, r rn3, r rm6]
-             2 -> d16 "add" S16 [r rd, r rn3, imm rm6]
-             _ -> d16 "sub" S16 [r rd, r rn3, imm rm6]
-      4 -> d16 "mov" S16 [r (bits hw 10 8), imm (bits hw 7 0)]
-      5 -> d16 "cmp" NoS [r (bits hw 10 8), imm (bits hw 7 0)]
-      6 -> d16 "add" S16 [r (bits hw 10 8), imm (bits hw 7 0)]
-      _ -> d16 "sub" S16 [r (bits hw 10 8), imm (bits hw 7 0)]
+             0 -> d16 Mn.Add S16 [r rd, r rn3, r rm6]
+             1 -> d16 Mn.Sub S16 [r rd, r rn3, r rm6]
+             2 -> d16 Mn.Add S16 [r rd, r rn3, imm rm6]
+             _ -> d16 Mn.Sub S16 [r rd, r rn3, imm rm6]
+      4 -> d16 Mn.Mov S16 [r (bits hw 10 8), imm (bits hw 7 0)]
+      5 -> d16 Mn.Cmp NoS [r (bits hw 10 8), imm (bits hw 7 0)]
+      6 -> d16 Mn.Add S16 [r (bits hw 10 8), imm (bits hw 7 0)]
+      _ -> d16 Mn.Sub S16 [r (bits hw 10 8), imm (bits hw 7 0)]
     sh32 n = if n == 0 then 32 else n
 
     dataProc =
       let two mn = d16 mn S16 [r rd, r rn3]
       in case bits hw 9 6 of
-           0x0 -> two "and";  0x1 -> two "eor"; 0x2 -> two "lsl"; 0x3 -> two "lsr"
-           0x4 -> two "asr";  0x5 -> two "adc"; 0x6 -> two "sbc"; 0x7 -> two "ror"
-           0x8 -> d16 "tst" NoS [r rd, r rn3]
-           0x9 -> d16 "rsb" S16 [r rd, r rn3, imm 0]
-           0xA -> d16 "cmp" NoS [r rd, r rn3]
-           0xB -> d16 "cmn" NoS [r rd, r rn3]
-           0xC -> two "orr"
-           0xD -> d16 "mul" S16 [r rd, r rn3, r rd]
-           0xE -> two "bic"
-           _   -> two "mvn"
+           0x0 -> two Mn.And;  0x1 -> two Mn.Eor; 0x2 -> two Mn.Lsl; 0x3 -> two Mn.Lsr
+           0x4 -> two Mn.Asr;  0x5 -> two Mn.Adc; 0x6 -> two Mn.Sbc; 0x7 -> two Mn.Ror
+           0x8 -> d16 Mn.Tst NoS [r rd, r rn3]
+           0x9 -> d16 Mn.Rsb S16 [r rd, r rn3, imm 0]
+           0xA -> d16 Mn.Cmp NoS [r rd, r rn3]
+           0xB -> d16 Mn.Cmn NoS [r rd, r rn3]
+           0xC -> two Mn.Orr
+           0xD -> d16 Mn.Mul S16 [r rd, r rn3, r rd]
+           0xE -> two Mn.Bic
+           _   -> two Mn.Mvn
 
     specialBx =
       let dn = (if bit hw 7 then 8 else 0) + rd
           m  = bits hw 6 3
       in case bits hw 9 8 of
-           0 -> d16 "add" NoS [r dn, r m]
-           1 -> d16 "cmp" NoS [r dn, r m]
-           2 -> d16 "mov" NoS [r dn, r m]
-           _ | bit hw 7  -> d16 "blx" NoS [r m]
-             | otherwise -> d16 "bx" NoS [r m]
+           0 -> d16 Mn.Add NoS [r dn, r m]
+           1 -> d16 Mn.Cmp NoS [r dn, r m]
+           2 -> d16 Mn.Mov NoS [r dn, r m]
+           _ | bit hw 7  -> d16 Mn.Blx NoS [r m]
+             | otherwise -> d16 Mn.Bx NoS [r m]
 
     loadStoreReg =
-      let mn = ["str","strh","strb","ldrsb","ldr","ldrh","ldrb","ldrsh"] !! bits hw 11 9
+      let mn = [Mn.Str,Mn.Strh,Mn.Strb,Mn.Ldrsb,Mn.Ldr,Mn.Ldrh,Mn.Ldrb,Mn.Ldrsh] !! bits hw 11 9
       in d16 mn NoS [r rd, Mem (regName rn3) (RegOff (regName rm6) 0) Offset]
 
-    loadStoreImm st ld scale =
-      d16 ((if bit hw 11 then ld else st) ++ (if byte then "b" else "")) NoS
-          [r rd, memImm rn3 (bits hw 10 6 * (if byte then 1 else scale))]
+    loadStoreImm st ld scale = do
+      let base = if bit hw 11 then ld else st
+      mn <- if byte then Mn.byteForm base else Just base
+      d16 mn NoS [r rd, memImm rn3 (bits hw 10 6 * (if byte then 1 else scale))]
       where byte = bits hw 15 12 == 7                         -- 0111x: byte
 
     misc = case bits hw 11 8 of
-      0x0 -> d16 (if bit hw 7 then "sub" else "add") NoS [r 13, imm (bits hw 6 0 * 4)]
-      0x2 -> d16 (["sxth","sxtb","uxth","uxtb"] !! bits hw 7 6) NoS [r rd, r rn3]
-      0x4 -> d16 "push" NoS [RegList (regList (bits hw 7 0))]
-      0x5 -> d16 "push" NoS [RegList (regList (bits hw 7 0 .|. 0x4000))]
-      0xC -> d16 "pop" NoS [RegList (regList (bits hw 7 0))]
-      0xD -> d16 "pop" NoS [RegList (regList (bits hw 7 0 .|. 0x8000))]
+      0x0 -> d16 (if bit hw 7 then Mn.Sub else Mn.Add) NoS [r 13, imm (bits hw 6 0 * 4)]
+      0x2 -> d16 ([Mn.Sxth,Mn.Sxtb,Mn.Uxth,Mn.Uxtb] !! bits hw 7 6) NoS [r rd, r rn3]
+      0x4 -> d16 Mn.Push NoS [RegList (regList (bits hw 7 0))]
+      0x5 -> d16 Mn.Push NoS [RegList (regList (bits hw 7 0 .|. 0x4000))]
+      0xC -> d16 Mn.Pop NoS [RegList (regList (bits hw 7 0))]
+      0xD -> d16 Mn.Pop NoS [RegList (regList (bits hw 7 0 .|. 0x8000))]
       0x6 | bits hw 7 5 == 3 ->
-              d16 (if bit hw 4 then "cpsid" else "cpsie") NoS
+              d16 (if bit hw 4 then Mn.Cpsid else Mn.Cpsie) NoS
                   [Raw (concat [c | (i, c) <- [(2,"a"),(1,"i"),(0,"f")], bit hw i])]
       0xA -> case bits hw 7 6 of
-               0 -> d16 "rev" NoS [r rd, r rn3]
-               1 -> d16 "rev16" NoS [r rd, r rn3]
-               3 -> d16 "revsh" NoS [r rd, r rn3]
+               0 -> d16 Mn.Rev NoS [r rd, r rn3]
+               1 -> d16 Mn.Rev16 NoS [r rd, r rn3]
+               3 -> d16 Mn.Revsh NoS [r rd, r rn3]
                _ -> Nothing
-      0xE -> d16 "bkpt" NoS [imm (bits hw 7 0)]
+      0xE -> d16 Mn.Bkpt NoS [imm (bits hw 7 0)]
       0xF | bits hw 3 0 /= 0 -> itInsn
           | otherwise -> case bits hw 7 4 of
-              0 -> d16 "nop" NoS []
-              1 -> d16 "yield" NoS []
-              2 -> d16 "wfe" NoS []
-              3 -> d16 "wfi" NoS []
-              4 -> d16 "sev" NoS []
+              0 -> d16 Mn.Nop NoS []
+              1 -> d16 Mn.Yield NoS []
+              2 -> d16 Mn.Wfe NoS []
+              3 -> d16 Mn.Wfi NoS []
+              4 -> d16 Mn.Sev NoS []
               _ -> Nothing
       x | x `elem` [1, 3, 9, 0xB] ->              -- CBZ / CBNZ
             let off = (if bit hw 9 then 64 else 0) + bits hw 7 3 * 2
-            in d16 (if bit hw 11 then "cbnz" else "cbz") NoS [r rd, target addr off]
+            in d16 (if bit hw 11 then Mn.Cbnz else Mn.Cbz) NoS [r rd, target addr off]
       _ -> Nothing
 
     itInsn =
       let fc = bits hw 7 4; mask = bits hw 3 0
           n  = 4 - length (takeWhile (not . testBit mask) [0 .. 3])
           letters = [ if testBit mask (4 - i) == testBit fc 0 then 't' else 'e' | i <- [1 .. n - 1] ]
-      in d16 ("it" ++ letters) NoS [Raw (condName fc)]
+      in d16 (Mn.It letters) NoS [Raw (condName fc)]
 
     condBranch = case bits hw 11 8 of
-      0xE -> d16 "udf" NoS [imm (bits hw 7 0)]
-      0xF -> d16 "svc" NoS [imm (bits hw 7 0)]
+      0xE -> d16 Mn.Udf NoS [imm (bits hw 7 0)]
+      0xF -> d16 Mn.Svc NoS [imm (bits hw 7 0)]
       c   -> fmap (\d -> d { dCond = Just c })
-                  (d16 "b" NoS [target addr (signExt 9 (bits hw 7 0 * 2))])
+                  (d16 Mn.B NoS [target addr (signExt 9 (bits hw 7 0 * 2))])
 
 -- ---------------------------------------------------------------------------
 -- 32-bit
@@ -281,12 +286,12 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
       let w = bit hw1 5; l = bit hw1 4; list = RegList (regList (fromIntegral hw2 .&. 0xDFFF))
           base = Reg (regName rn ++ (if w then "!" else ""))
       in case bits hw1 8 7 of
-           1 | not l              -> wide (d32 "stm" NoS [base, list])
-             | w && rn == 13      -> wide (d32 "pop" NoS [list])
-             | otherwise          -> wide (d32 "ldm" NoS [base, list])
-           2 | not l && w && rn == 13 -> wide (d32 "push" NoS [list])
-             | not l              -> d32 "stmdb" NoS [base, list]
-             | otherwise          -> d32 "ldmdb" NoS [base, list]
+           1 | not l              -> wide (d32 Mn.Stm NoS [base, list])
+             | w && rn == 13      -> wide (d32 Mn.Pop NoS [list])
+             | otherwise          -> wide (d32 Mn.Ldm NoS [base, list])
+           2 | not l && w && rn == 13 -> wide (d32 Mn.Push NoS [list])
+             | not l              -> d32 Mn.Stmdb NoS [base, list]
+             | otherwise          -> d32 Mn.Ldmdb NoS [base, list]
            _ -> Nothing
 
     -- dual / exclusive / table branch -------------------------------------
@@ -298,18 +303,18 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
             | p         = Mem (regName rn) (if off8 == 0 && u then NoOff else ImmOff (not u) (fromIntegral off8)) (if w then PreIndex else Offset)
             | otherwise = Mem (regName rn) (ImmOff (not u) (fromIntegral off8)) PostIndex
       in case (op1, op2) of
-           (0, 0) -> d32 "strex" NoS [r rd, r rt, memImm rn off8]
+           (0, 0) -> d32 Mn.Strex NoS [r rd, r rt, memImm rn off8]
            -- the "(1)"/"(0)" bits of these encodings must hold, else no match
-           (0, 1) | rd == 15 -> d32 "ldrex" NoS [r rt, memImm rn off8]
-           (1, 0) | rd == 15, op3 == 4 -> d32 "strexb" NoS [r rm, r rt, memImm rn 0]
-                  | rd == 15, op3 == 5 -> d32 "strexh" NoS [r rm, r rt, memImm rn 0]
-           (1, 1) | bits hw2 15 8 == 0xF0, op3 == 0 -> d32 "tbb" NoS [Mem (regName rn) (RegOff (regName rm) 0) Offset]
-                  | bits hw2 15 8 == 0xF0, op3 == 1 -> d32 "tbh" NoS [Mem (regName rn) (RegOff (regName rm) 1) Offset]
-                  | rd == 15, rm == 15, op3 == 4 -> d32 "ldrexb" NoS [r rt, memImm rn 0]
-                  | rd == 15, rm == 15, op3 == 5 -> d32 "ldrexh" NoS [r rt, memImm rn 0]
+           (0, 1) | rd == 15 -> d32 Mn.Ldrex NoS [r rt, memImm rn off8]
+           (1, 0) | rd == 15, op3 == 4 -> d32 Mn.Strexb NoS [r rm, r rt, memImm rn 0]
+                  | rd == 15, op3 == 5 -> d32 Mn.Strexh NoS [r rm, r rt, memImm rn 0]
+           (1, 1) | bits hw2 15 8 == 0xF0, op3 == 0 -> d32 Mn.Tbb NoS [Mem (regName rn) (RegOff (regName rm) 0) Offset]
+                  | bits hw2 15 8 == 0xF0, op3 == 1 -> d32 Mn.Tbh NoS [Mem (regName rn) (RegOff (regName rm) 1) Offset]
+                  | rd == 15, rm == 15, op3 == 4 -> d32 Mn.Ldrexb NoS [r rt, memImm rn 0]
+                  | rd == 15, rm == 15, op3 == 5 -> d32 Mn.Ldrexh NoS [r rt, memImm rn 0]
            (_, _) | op1 < 2 && op2 < 2 -> Nothing
-           _ | not (bit hw1 4) -> d32 "strd" NoS [r rt, r rd, dualMem]
-             | otherwise       -> d32 "ldrd" NoS [r rt, r rd, dualMem]
+           _ | not (bit hw1 4) -> d32 Mn.Strd NoS [r rt, r rd, dualMem]
+             | otherwise       -> d32 Mn.Ldrd NoS [r rt, r rd, dualMem]
 
     -- data processing (shifted register) ----------------------------------
     dpShiftedReg =
@@ -320,28 +325,28 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
           three mn = d32 mn fl [r rd, r rn, sm]
           test mn = wide (d32 mn NoS [r rn, sm])
       in case op of
-           0x0 | rd == 15 && sBit -> test "tst"
-               | otherwise -> wide (three "and")
-           0x1 -> wide (three "bic")
+           0x0 | rd == 15 && sBit -> test Mn.Tst
+               | otherwise -> wide (three Mn.And)
+           0x1 -> wide (three Mn.Bic)
            0x2 | rn == 15 -> movShift amt ty
-               | otherwise -> wide (three "orr")
-           0x3 | rn == 15 -> wide (d32 "mvn" fl [r rd, sm])
-               | otherwise -> three "orn"
-           0x4 | rd == 15 && sBit -> test "teq"
-               | otherwise -> wide (three "eor")
-           0x8 | rd == 15 && sBit -> test "cmn"
-               | otherwise -> wide (three "add")
-           0xA -> wide (three "adc")
-           0xB -> wide (three "sbc")
-           0xD | rd == 15 && sBit -> test "cmp"
-               | otherwise -> wide (three "sub")
-           0xE -> three "rsb"
+               | otherwise -> wide (three Mn.Orr)
+           0x3 | rn == 15 -> wide (d32 Mn.Mvn fl [r rd, sm])
+               | otherwise -> three Mn.Orn
+           0x4 | rd == 15 && sBit -> test Mn.Teq
+               | otherwise -> wide (three Mn.Eor)
+           0x8 | rd == 15 && sBit -> test Mn.Cmn
+               | otherwise -> wide (three Mn.Add)
+           0xA -> wide (three Mn.Adc)
+           0xB -> wide (three Mn.Sbc)
+           0xD | rd == 15 && sBit -> test Mn.Cmp
+               | otherwise -> wide (three Mn.Sub)
+           0xE -> three Mn.Rsb
            _   -> Nothing
 
     movShift amt ty = case (ty, amt) of
-      (0, 0) -> wide (d32 "mov" fl [r rd, r rm])
-      (3, 0) -> d32 "rrx" fl [r rd, r rm]
-      _      -> wide (d32 (["lsl","lsr","asr","ror"] !! ty) fl
+      (0, 0) -> wide (d32 Mn.Mov fl [r rd, r rm])
+      (3, 0) -> d32 Mn.Rrx fl [r rd, r rm]
+      _      -> wide (d32 ([Mn.Lsl,Mn.Lsr,Mn.Asr,Mn.Ror] !! ty) fl
                           [r rd, r rm, imm (if ty `elem` [1, 2] && amt == 0 then 32 else amt)])
 
     -- data processing (modified immediate) --------------------------------
@@ -356,22 +361,22 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
           three mn = d32 mn fl [r rd, r rn, k]
           test mn = wide (d32 mn NoS [r rn, k])
       in case op of
-           0x0 | rd == 15 && sBit -> test "tst"
-               | otherwise -> three "and"
-           0x1 -> three "bic"
-           0x2 | rn == 15 -> wide (d32 "mov" fl [r rd, k])
-               | otherwise -> three "orr"
-           0x3 | rn == 15 -> d32 "mvn" fl [r rd, k]
-               | otherwise -> three "orn"
-           0x4 | rd == 15 && sBit -> test "teq"
-               | otherwise -> three "eor"
-           0x8 | rd == 15 && sBit -> test "cmn"
-               | otherwise -> wide (three "add")
-           0xA -> three "adc"
-           0xB -> three "sbc"
-           0xD | rd == 15 && sBit -> test "cmp"
-               | otherwise -> wide (three "sub")
-           0xE -> wide (three "rsb")
+           0x0 | rd == 15 && sBit -> test Mn.Tst
+               | otherwise -> three Mn.And
+           0x1 -> three Mn.Bic
+           0x2 | rn == 15 -> wide (d32 Mn.Mov fl [r rd, k])
+               | otherwise -> three Mn.Orr
+           0x3 | rn == 15 -> d32 Mn.Mvn fl [r rd, k]
+               | otherwise -> three Mn.Orn
+           0x4 | rd == 15 && sBit -> test Mn.Teq
+               | otherwise -> three Mn.Eor
+           0x8 | rd == 15 && sBit -> test Mn.Cmn
+               | otherwise -> wide (three Mn.Add)
+           0xA -> three Mn.Adc
+           0xB -> three Mn.Sbc
+           0xD | rd == 15 && sBit -> test Mn.Cmp
+               | otherwise -> wide (three Mn.Sub)
+           0xE -> wide (three Mn.Rsb)
            _   -> Nothing
 
     -- data processing (plain binary immediate) ----------------------------
@@ -381,21 +386,28 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
           i16 = bits hw1 3 0 * 4096 + i12
           lsb = bits hw2 14 12 * 4 + bits hw2 7 6
           w5  = bits hw2 4 0
+          -- A bit field's operands, lsb and width: only a field inside the
+          -- register (width >= 1, lsb + width <= 32). The rest are
+          -- UNPREDICTABLE (ARMv7-M ARM, A7.7: msb < lsb for BFI/BFC,
+          -- lsb + width > 32 for SBFX/UBFX), so the encoding decodes as
+          -- unknown, and the lifter's masks always have a width.
+          field w | w >= 1 && lsb + w <= 32 = Just [imm lsb, imm w]
+                  | otherwise = Nothing
           satShift = case (bit hw1 5, lsb) of
                        (_, 0)    -> []
                        (False, n) -> [Raw ("lsl #" ++ show n)]
                        (True, n)  -> [Raw ("asr #" ++ show n)]
       in case op of
-           0x00 -> d32 "addw" NoS [r rd, r rn, imm i12]
-           0x04 -> d32 "movw" NoS [r rd, imm i16]
-           0x0A -> d32 "subw" NoS [r rd, r rn, imm i12]
-           0x0C -> d32 "movt" NoS [r rd, imm i16]
-           x | x == 0x10 || x == 0x12 -> d32 "ssat" NoS ([r rd, imm (w5 + 1), r rn] ++ satShift)
-           0x14 -> d32 "sbfx" NoS [r rd, r rn, imm lsb, imm (w5 + 1)]
-           0x16 | rn == 15  -> d32 "bfc" NoS [r rd, imm lsb, imm (w5 - lsb + 1)]
-                | otherwise -> d32 "bfi" NoS [r rd, r rn, imm lsb, imm (w5 - lsb + 1)]
-           x | x == 0x18 || x == 0x1A -> d32 "usat" NoS ([r rd, imm w5, r rn] ++ satShift)
-           0x1C -> d32 "ubfx" NoS [r rd, r rn, imm lsb, imm (w5 + 1)]
+           0x00 -> d32 Mn.Addw NoS [r rd, r rn, imm i12]
+           0x04 -> d32 Mn.Movw NoS [r rd, imm i16]
+           0x0A -> d32 Mn.Subw NoS [r rd, r rn, imm i12]
+           0x0C -> d32 Mn.Movt NoS [r rd, imm i16]
+           x | x == 0x10 || x == 0x12 -> d32 Mn.Ssat NoS ([r rd, imm (w5 + 1), r rn] ++ satShift)
+           0x14 -> field (w5 + 1) >>= \f -> d32 Mn.Sbfx NoS ([r rd, r rn] ++ f)
+           0x16 | rn == 15  -> field (w5 - lsb + 1) >>= \f -> d32 Mn.Bfc NoS (r rd : f)
+                | otherwise -> field (w5 - lsb + 1) >>= \f -> d32 Mn.Bfi NoS ([r rd, r rn] ++ f)
+           x | x == 0x18 || x == 0x1A -> d32 Mn.Usat NoS ([r rd, imm w5, r rn] ++ satShift)
+           0x1C -> field (w5 + 1) >>= \f -> d32 Mn.Ubfx NoS ([r rd, r rn] ++ f)
            _    -> Nothing
 
     -- branches and miscellaneous control ----------------------------------
@@ -409,32 +421,32 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
                     + (if j1 then 1 `shiftL` 18 else 0) + bits hw1 5 0 `shiftL` 12 + bits hw2 10 0 * 2)
           op = bits hw1 10 4
       in case op1 of
-           x | x == 1 || x == 3 -> wide (d32 "b" NoS [target addr off24])
-           x | x == 5 || x == 7 -> d32 "bl" NoS [target addr off24]
+           x | x == 1 || x == 3 -> wide (d32 Mn.B NoS [target addr off24])
+           x | x == 5 || x == 7 -> d32 Mn.Bl NoS [target addr off24]
            x | x == 0 || x == 2 ->
              if bits op 5 3 /= 7
                then fmap (\d -> d { dCond = Just (bits hw1 9 6) })
-                         (wide (d32 "b" NoS [target addr off20]))
+                         (wide (d32 Mn.B NoS [target addr off20]))
                else misc op
            _ -> Nothing
 
     misc op
-      | x == 0x38 || x == 0x39 = d32 "msr" NoS [Raw (sysReg (bits hw2 7 0) (bits hw2 11 10)), r rn]
+      | x == 0x38 || x == 0x39 = d32 Mn.Msr NoS [Raw (sysReg (bits hw2 7 0) (bits hw2 11 10)), r rn]
       | x == 0x3A = case bits hw2 7 0 of
-          0 -> wide (d32 "nop" NoS [])
-          1 -> wide (d32 "yield" NoS [])
-          2 -> wide (d32 "wfe" NoS [])
-          3 -> wide (d32 "wfi" NoS [])
-          4 -> wide (d32 "sev" NoS [])
-          v | v >= 0xF0 -> d32 "dbg" NoS [imm (v .&. 15)]
+          0 -> wide (d32 Mn.Nop NoS [])
+          1 -> wide (d32 Mn.Yield NoS [])
+          2 -> wide (d32 Mn.Wfe NoS [])
+          3 -> wide (d32 Mn.Wfi NoS [])
+          4 -> wide (d32 Mn.Sev NoS [])
+          v | v >= 0xF0 -> d32 Mn.Dbg NoS [imm (v .&. 15)]
           _ -> Nothing
       | x == 0x3B = case bits hw2 7 4 of
-          2 -> d32 "clrex" NoS []
-          4 -> d32 "dsb" NoS [Raw (barrier (bits hw2 3 0))]
-          5 -> d32 "dmb" NoS [Raw (barrier (bits hw2 3 0))]
-          6 -> d32 "isb" NoS [Raw (barrier (bits hw2 3 0))]
+          2 -> d32 Mn.Clrex NoS []
+          4 -> d32 Mn.Dsb NoS [Raw (barrier (bits hw2 3 0))]
+          5 -> d32 Mn.Dmb NoS [Raw (barrier (bits hw2 3 0))]
+          6 -> d32 Mn.Isb NoS [Raw (barrier (bits hw2 3 0))]
           _ -> Nothing
-      | x == 0x3E || x == 0x3F = d32 "mrs" NoS [r rd, Raw (sysReg (bits hw2 7 0) 2)]
+      | x == 0x3E || x == 0x3F = d32 Mn.Mrs NoS [r rd, Raw (sysReg (bits hw2 7 0) 2)]
       | otherwise = Nothing
       where x = op
 
@@ -451,24 +463,25 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
 
     -- load / store single ------------------------------------------------
     storeSingle =
-      let mn = case bits hw1 6 5 of { 0 -> "strb"; 1 -> "strh"; 2 -> "str"; _ -> "" }
-      in if null mn || rn == 15 then Nothing else singleForm mn False
+      let mn = case bits hw1 6 5 of { 0 -> Just Mn.Strb; 1 -> Just Mn.Strh; 2 -> Just Mn.Str; _ -> Nothing }
+      in if rn == 15 then Nothing else mn >>= \m -> singleForm m False
 
     loadSize :: Int -> Maybe D
     loadSize sz =
       let sgn = bit hw1 8
           mn = case (sz, sgn) of
-                 (0, False) -> "ldrb"; (0, True) -> "ldrsb"
-                 (1, False) -> "ldrh"; (1, True) -> "ldrsh"
-                 (2, False) -> "ldr";  _ -> ""
-      in if null mn then Nothing
-         else if rt == 15 && sz < 2 then hint sz sgn
-         else singleForm mn True
+                 (0, False) -> Just Mn.Ldrb; (0, True) -> Just Mn.Ldrsb
+                 (1, False) -> Just Mn.Ldrh; (1, True) -> Just Mn.Ldrsh
+                 (2, False) -> Just Mn.Ldr;  _ -> Nothing
+      in case mn of
+           Nothing -> Nothing
+           Just m | rt == 15 && sz < 2 -> hint sz sgn
+                  | otherwise -> singleForm m True
 
     -- PLD / PLI (preload hints) and their unallocated neighbours
     hint sz sgn
-      | sz == 0 && not sgn = preload "pld"
-      | sz == 0            = preload "pli"
+      | sz == 0 && not sgn = preload Mn.Pld
+      | sz == 0            = preload Mn.Pli
       | otherwise          = Nothing         -- unallocated memory hints
     preload mn
       | rn == 15 = d32 mn NoS [Mem "pc" (ImmOff (not (bit hw1 7)) (fromIntegral (bits hw2 11 0))) Offset]
@@ -487,7 +500,7 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
       | bit hw2 11 =                              -- imm8 with P/U/W
           let p = bit hw2 10; u = bit hw2 9; w = bit hw2 8; o = fromIntegral (bits hw2 7 0)
           in case (p, u, w) of
-               (True, True, False) -> d32 (mn ++ "t") NoS [r rt, memImm rn (bits hw2 7 0)]
+               (True, True, False) -> Mn.unpriv mn >>= \u -> d32 u NoS [r rt, memImm rn (bits hw2 7 0)]
                (False, _, False)   -> Nothing
                (True, _, False)    -> d32 mn NoS [r rt, Mem (regName rn) (ImmOff (not u) o) Offset]
                (True, _, True)     -> d32 mn NoS [r rt, Mem (regName rn) (ImmOff (not u) o) PreIndex]
@@ -504,36 +517,36 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
             | otherwise = d32 mna NoS [r rd, r rn, rmRot]
       in case () of
            _ | op1 < 8 && op2 == 0 ->
-                 wide (d32 (["lsl","lsr","asr","ror"] !! bits hw1 6 5) fl [r rd, r rn, r rm])
-             | op2 >= 8 && op1 == 0 -> ext "sxth" "sxtah"
-             | op2 >= 8 && op1 == 1 -> ext "uxth" "uxtah"
-             | op2 >= 8 && op1 == 4 -> ext "sxtb" "sxtab"
-             | op2 >= 8 && op1 == 5 -> ext "uxtb" "uxtab"
-             | op1 == 9 && op2 == 8 -> wide (d32 "rev" NoS [r rd, r rm])
-             | op1 == 9 && op2 == 9 -> wide (d32 "rev16" NoS [r rd, r rm])
-             | op1 == 9 && op2 == 10 -> d32 "rbit" NoS [r rd, r rm]
-             | op1 == 9 && op2 == 11 -> wide (d32 "revsh" NoS [r rd, r rm])
-             | op1 == 11 && op2 == 8 -> d32 "clz" NoS [r rd, r rm]
+                 wide (d32 ([Mn.Lsl,Mn.Lsr,Mn.Asr,Mn.Ror] !! bits hw1 6 5) fl [r rd, r rn, r rm])
+             | op2 >= 8 && op1 == 0 -> ext Mn.Sxth Mn.Sxtah
+             | op2 >= 8 && op1 == 1 -> ext Mn.Uxth Mn.Uxtah
+             | op2 >= 8 && op1 == 4 -> ext Mn.Sxtb Mn.Sxtab
+             | op2 >= 8 && op1 == 5 -> ext Mn.Uxtb Mn.Uxtab
+             | op1 == 9 && op2 == 8 -> wide (d32 Mn.Rev NoS [r rd, r rm])
+             | op1 == 9 && op2 == 9 -> wide (d32 Mn.Rev16 NoS [r rd, r rm])
+             | op1 == 9 && op2 == 10 -> d32 Mn.Rbit NoS [r rd, r rm]
+             | op1 == 9 && op2 == 11 -> wide (d32 Mn.Revsh NoS [r rd, r rm])
+             | op1 == 11 && op2 == 8 -> d32 Mn.Clz NoS [r rd, r rm]
              | otherwise -> Nothing
 
     multiply =
       let op1 = bits hw1 6 4; op2 = bits hw2 5 4
       in case (op1, op2) of
-           (0, 0) | rt == 15  -> d32 "mul" NoS [r rd, r rn, r rm]
-                  | otherwise -> d32 "mla" NoS [r rd, r rn, r rm, r rt]
-           (0, 1) -> d32 "mls" NoS [r rd, r rn, r rm, r rt]
+           (0, 0) | rt == 15  -> d32 Mn.Mul NoS [r rd, r rn, r rm]
+                  | otherwise -> d32 Mn.Mla NoS [r rd, r rn, r rm, r rt]
+           (0, 1) -> d32 Mn.Mls NoS [r rd, r rn, r rm, r rt]
            _ -> Nothing                                    -- DSP multiplies: v7E-M only
 
     longMulDiv =
       let op1 = bits hw1 6 4; op2 = bits hw2 7 4
           four mn = d32 mn NoS [r rt, r rd, r rn, r rm]
       in case (op1, op2) of
-           (0, 0)  -> four "smull"
-           (1, 15) -> d32 "sdiv" NoS [r rd, r rn, r rm]
-           (2, 0)  -> four "umull"
-           (3, 15) -> d32 "udiv" NoS [r rd, r rn, r rm]
-           (4, 0)  -> four "smlal"
-           (6, 0)  -> four "umlal"
+           (0, 0)  -> four Mn.Smull
+           (1, 15) -> d32 Mn.Sdiv NoS [r rd, r rn, r rm]
+           (2, 0)  -> four Mn.Umull
+           (3, 15) -> d32 Mn.Udiv NoS [r rd, r rn, r rm]
+           (4, 0)  -> four Mn.Smlal
+           (6, 0)  -> four Mn.Umlal
            _ -> Nothing
 
     -- coprocessor (decoded for length/readability; UNDEFINED on Cortex-M3) --
@@ -545,7 +558,7 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
       in case () of
            _ | op .&. 0x3E == 0 -> Nothing
              | op .&. 0x3E == 4 ->
-                 d32 ((if bit hw1 4 then "mrrc" else "mcrr") ++ two) NoS
+                 d32 (Mn.Cop ((if bit hw1 4 then "mrrc" else "mcrr") ++ two)) NoS
                      [cp, imm (bits hw2 7 4), r rt, r rn, c rm]
              | op .&. 0x20 == 0 ->
                  let p = bit hw1 8; u = bit hw1 7; w = bit hw1 5; o = bits hw2 7 0 * 4
@@ -553,11 +566,11 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
                      m | p = Mem (regName rn) (ImmOff (not u) (fromIntegral o)) (if w then PreIndex else Offset)
                        | w = Mem (regName rn) (ImmOff (not u) (fromIntegral o)) PostIndex
                        | otherwise = Raw ("[" ++ regName rn ++ "], {" ++ show (bits hw2 7 0) ++ "}")
-                 in d32 mn NoS [cp, c rt, m]
+                 in d32 (Mn.Cop mn) NoS [cp, c rt, m]
              | not (bit hw2 4) ->
-                 d32 ("cdp" ++ two) NoS [cp, imm (bits hw1 7 4), c rt, c rn, c rm, imm (bits hw2 7 5)]
+                 d32 (Mn.Cop ("cdp" ++ two)) NoS [cp, imm (bits hw1 7 4), c rt, c rn, c rm, imm (bits hw2 7 5)]
              | otherwise ->
                  let isMrc = bit hw1 4
                      rtOp = if isMrc && rt == 15 then Raw "apsr_nzcv" else r rt
-                 in d32 ((if isMrc then "mrc" else "mcr") ++ two) NoS
+                 in d32 (Mn.Cop ((if isMrc then "mrc" else "mcr") ++ two)) NoS
                         [cp, imm (bits hw1 7 5), rtOp, c rn, c rm, imm (bits hw2 7 5)]

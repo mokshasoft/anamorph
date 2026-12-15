@@ -21,14 +21,30 @@ module Disasm.ISA.Thumb2
   , fetch
   ) where
 
-import Data.Bits ((.&.), (.|.), shiftL, testBit, complement)
-import Data.List (intercalate)
-import Data.Word (Word16, Word64)
-import Numeric (showHex)
-
-import Disasm.Core
-import Disasm.ISA.Thumb2.Decode
+import           Data.Bits ((.&.), (.|.), complement, shiftL, testBit)
+import           Data.List (intercalate)
+import           Data.Word (Word16, Word64)
+import           Disasm.Core
+  ( AddressUnit(ByteAddressed)
+  , DecodeError(DecodeError)
+  , Endian(LittleEndian)
+  , Image(imgBase, imgRead)
+  , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
+  , Isa(Isa, isaAlign, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , MemMode(Offset, PostIndex, PreIndex)
+  , MemOff(ImmOff, NoOff, RegOff)
+  , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Rel, Shifted)
+  )
+import           Disasm.ISA.Thumb2.Decode
+  ( D(dCond, dFlags, dLen, dMn, dNote, dOps, dWide)
+  , Flags(S, S16)
+  , condName
+  , decode
+  , is32
+  )
+import qualified Disasm.ISA.Thumb2.Mn as Mn
 import qualified Disasm.ISA.Thumb2.Sem as Sem
+import           Numeric (showHex)
 
 isa :: Isa
 isa = Isa
@@ -69,7 +85,7 @@ decodeAt img a = case fetch img a of
                 , insnRaw      = hw1 : [w | Just w <- [mhw2], dLen d == 4]
                 , insnComment  = dNote d
                 }
-  where isIt d = take 2 (dMn d) == "it"
+  where isIt d = case dMn d of { Mn.It _ -> True; _ -> False }
 
 -- | A PC-relative load from flash: attach the value it loads, as
 -- @Field "literal" v@ (shown as a "; =0x..." comment, used by the
@@ -87,7 +103,7 @@ literal img a d = case (dMn d, dOps d) of
          Just bs -> [Field "literal" (sum [b * 256 ^ i | (i, b) <- zip [0 :: Int ..] bs])]
          Nothing -> []
   _ -> []
-  where size mn = lookup mn [("ldr", 4), ("ldrh", 2), ("ldrb", 1)]
+  where size mn = lookup mn [(Mn.Ldr, 4), (Mn.Ldrh, 2), (Mn.Ldrb, 1)]
 
 -- | TBB/TBH [pc, rm]: read the jump table that follows the instruction
 -- and attach each case's target as @Field "case" t@. The table has no
@@ -98,15 +114,15 @@ literal img a d = case (dMn d, dOps d) of
 -- by @bhs@/@bhi@ to the default, that gives the exact length instead.
 switchTable :: Image -> Word64 -> D -> [Operand]
 switchTable img a d = case (dMn d, dOps d) of
-  ("tbb", [Mem "pc" (RegOff rm _) _]) -> go 1 0 maxBound (cap rm) []
-  ("tbh", [Mem "pc" (RegOff rm _) _]) -> go 2 0 maxBound (cap rm) []
+  (Mn.Tbb, [Mem "pc" (RegOff rm _) _]) -> go 1 0 maxBound (cap rm) []
+  (Mn.Tbh, [Mem "pc" (RegOff rm _) _]) -> go 2 0 maxBound (cap rm) []
   _ -> []
   where
     tbl = a + 4
     cap rm = case [ if c == 8 then n + 1 else n
-                  | p <- [a - 2, a - 4], Just b <- [at p], dMn b == "b", fromIntegral (dLen b) == a - p
+                  | p <- [a - 2, a - 4], Just b <- [at p], dMn b == Mn.B, fromIntegral (dLen b) == a - p
                   , Just c <- [dCond b], c `elem` [2, 8]
-                      , q <- [p - 2, p - 4], Just k <- [at q], dMn k == "cmp", fromIntegral (dLen k) == p - q
+                      , q <- [p - 2, p - 4], Just k <- [at q], dMn k == Mn.Cmp, fromIntegral (dLen k) == p - q
                       , [Reg r, Imm n] <- [dOps k], r == rm ] of
                (n : _) | n > 0 -> fromInteger n
                _ -> 256
@@ -154,7 +170,7 @@ itCondAt img a = firstJust [ fromIt p | k <- [1 .. 4 :: Int], let p = a - fromIn
 
 mnemonic :: D -> Bool -> Maybe Int -> String
 mnemonic d inIt cond =
-  dMn d
+  Mn.mnText (dMn d)
   ++ (case dFlags d of { S -> "s"; S16 | not inIt -> "s"; _ -> "" })
   ++ maybe "" condName cond
   ++ (if dWide d then ".w" else "")

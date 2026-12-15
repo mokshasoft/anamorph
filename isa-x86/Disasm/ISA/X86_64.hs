@@ -11,13 +11,28 @@ module Disasm.ISA.X86_64
   ( isa
   ) where
 
-import Data.Bits ((.&.), shiftL)
-import Data.Word (Word8, Word64)
-import Numeric (showHex)
-
-import Disasm.Core
-import Disasm.ISA.X86_64.Decode
+import           Data.Bits ((.&.), shiftL)
+import           Data.Word (Word64, Word8)
+import           Disasm.Core
+  ( AddressUnit(ByteAddressed)
+  , DecodeError(DecodeError)
+  , Endian(LittleEndian)
+  , Image(imgBase, imgRead, imgSize)
+  , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
+  , Isa(Isa, isaAlign, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Operand(Field, Imm)
+  )
+import           Disasm.ISA.X86_64.Decode
+  ( D(dLen, dMn, dOps)
+  , MemX(mBase, mDisp, mIdx, mRip, mSize)
+  , Mn(Jmp, Mov)
+  , Op(M, R)
+  , decode
+  , formatD
+  , mnText
+  )
 import qualified Disasm.ISA.X86_64.Sem as Sem
+import           Numeric (showHex)
 
 isa :: Isa
 isa = Isa

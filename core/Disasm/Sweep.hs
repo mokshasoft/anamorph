@@ -15,11 +15,15 @@ module Disasm.Sweep
   , renderLine
   ) where
 
-import Data.Word (Word64)
-import Numeric (showHex)
-import Text.Printf (printf)
-
-import Disasm.Core
+import           Data.Word (Word64)
+import           Disasm.Core
+  ( DecodeError(deAddr, deMsg)
+  , Image(imgBase, imgSize)
+  , Instruction(insnAddr, insnRaw, insnUnits)
+  , Isa(isaDecode, isaFormat)
+  )
+import           Numeric (showHex)
+import           Text.Printf (printf)
 
 -- | Decode from @start@ until the image is exhausted.
 sweep :: Isa -> Image -> Word64 -> [Either DecodeError Instruction]

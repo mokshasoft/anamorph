@@ -7,26 +7,90 @@
 --  * passes:   each Flow pass and the structurer on random control-flow
 --              graphs, checked one stage at a time so a failure names the
 --              pass that broke the program.
+{-# LANGUAGE DataKinds, GADTs #-}
 module Main (main) where
 
+import           Control.Monad (foldM)
+import           Cpu (cpuTests)
 import           Data.Bits (shiftL)
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
-import           Test.Tasty
+import           Disasm.Decompile.CFG
+  ( Block
+  , BlockOf(Block, bStart, bStmts, bTerm)
+  , TBlock
+  , Term(TIf, TRet, TSwitch)
+  , TTerm(TTFall, TTGoto, TTIf, TTRet, TTSwitch)
+  , checkFunction
+  , linkReturns
+  , lowerBlock
+  , toBlocks
+  )
+import           Disasm.Decompile.Expr (exprSize)
+import           Disasm.Decompile.Flow
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
+  , boundSwitches
+  , dse
+  , foldConds
+  , foldTemps
+  , lowerSimplified
+  , pruneUnreachable
+  , stmtNames
+  )
+import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
+import           Disasm.Decompile.Structure (C, structure, sugar)
+import           Disasm.IR
+  ( BinOp
+        ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
+          Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
+  , Expr(Bin, Const, MemE, RegE, Sel, Un)
+  , RegModel
+        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
+          rmIO, rmLinkReg, rmMemSym, rmModes, rmOverlaps, rmParts, rmPtrSym, rmRegs, rmRetRegs,
+          rmSP, rmSplit, rmStackDown, rmVirtual )
+  , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
+  , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+  , simplifyE
+  )
+import           Disasm.IR.Eval
+  ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
+  , Event
+  , Outcome(Done, OutOfFuel, Undefined)
+  , St(stMem)
+  , evalE
+  , initSt
+  , runBlocks
+  , runC
+  , wrap
+  )
+import qualified Disasm.IR.Typed as T
+import           PrintC (printTests)
+import           Regs (regTests)
+import           Test.Tasty (adjustOption, defaultMain, testGroup)
 import           Test.Tasty.QuickCheck
-
-import Disasm.Decompile.CFG
-import Disasm.Decompile.Expr (exprSize, regsOf, stmtReads)
-import Disasm.Decompile.Flow
-import Disasm.Decompile.Structure
-import Disasm.IR
-import Disasm.IR.Eval
-
-import Cpu (cpuTests)
-import PrintC (printTests)
-import Typed (typedTests)
+  ( Arbitrary(arbitrary, shrink)
+  , Discard(Discard)
+  , Gen
+  , Property
+  , QuickCheckTests(QuickCheckTests)
+  , Testable(property)
+  , (===)
+  , choose
+  , conjoin
+  , counterexample
+  , elements
+  , forAll
+  , frequency
+  , listOf1
+  , oneof
+  , shrinkList
+  , sized
+  , testProperty
+  , vectorOf
+  )
+import           Typed (typedTests)
 
 main :: IO ()
 main = defaultMain $ testGroup "properties"
@@ -34,9 +98,12 @@ main = defaultMain $ testGroup "properties"
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
   , testProperty "propagation stays small (doubling chain)" propChain
+  , adjustOption (max (QuickCheckTests 3000))  (testProperty "function graphs are closed" propClosed)
+  , testProperty "function graphs are closed: link register returns" propLinkReturn
   , cpuTests
   , printTests
   , typedTests
+  , regTests
   ]
 
 -- ---------------------------------------------------------------------------
@@ -68,9 +135,10 @@ instance Arbitrary RState where
 toSt :: RState -> St
 toSt (RState rs seed) = initSt regOf memOf
   where -- a flag read before any write has the value its copy variable
-        -- (cc.b -> cc_b) has, as on entry to a block the copy stands for it
+        -- (cc.b -> cc_b) has, as on entry to a block the copy stands for it;
+        -- a flag is one bit
         regOf r = maybe (flagInit (map (\c -> if c == '.' then '_' else c) r)) id (lookup r (zip regNames rs))
-        flagInit r = fromIntegral (sum (map fromEnum r)) * 0x9E3779B97F4A7C15 + seed
+        flagInit r = (fromIntegral (sum (map fromEnum r)) * 0x9E3779B97F4A7C15 + seed) `div` 7 `mod` 2
         memOf a = (a * 2654435761 + seed) `div` 7
 
 -- ---------------------------------------------------------------------------
@@ -170,120 +238,107 @@ testRm :: RegModel
 testRm = RegModel
   { rmOverlaps = \r -> [r], rmParts = \r -> [r], rmSplit = const []
   , rmVirtual = elem '.', rmModes = [], rmArgRegs = regNames, rmCallerSave = regNames
-  , rmRetRegs = ["r0"], rmArgsPositional = True, rmRegBits = const 64
+  , rmRetRegs = ["r0"], rmArgsPositional = True
+  , rmRegs = T.regFile [ T.SomeReg (T.Reg n T.SW64) | n <- regNames ]
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
   , rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
-  , rmAddrBits = 64, rmClobbersOf = clobbersOf }
+  , rmAddrBits = 64 }
 
--- | Calls to 0x940 change only r0 (the result) and r1, as a lifted
--- function's summary says; any other call changes every register.
-clobbersOf :: Expr -> Maybe [String]
-clobbersOf (Const 0x940) = Just ["r0", "r1"]
-clobbersOf _             = Nothing
 
 testCfg :: Cfg
 testCfg = Cfg { cfgBits = const 64, cfgResults = ["r0"]
-              , cfgClobber = \t -> if t == 0x940 then ["r1"] else drop 1 regNames }
+              , cfgClobber = \t -> case t of
+                  0x940 -> ["r1"]
+                  0x980 -> [ r | r <- drop 1 regNames, r /= "r2" ]
+                  _     -> drop 1 regNames }
 
-liveCfg :: [Block] -> LiveCfg
+liveCfg :: [TBlock] -> LiveCfg
 liveCfg bs = LiveCfg
   { lcRm = testRm
-  , lcAll = S.fromList (regNames ++ concat [ concatMap stmtReads (bStmts b) | b <- bs ])
-  , lcAtRet = \rs -> S.fromList (concatMap (regsOf . snd) rs)
+  , lcAll = S.fromList (regNames ++ concat [ concatMap stmtNames (bStmts b) | b <- bs ])
+  , lcAtRet = \rs -> S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
   , lcCallRd = const S.empty
-  , lcResults = \_ live -> [ r | r <- ["r0"], r `S.member` live ]
+  , lcResults = \_ live -> [ T.SomeReg r | r <- take 1 tRegs, T.regName r `S.member` live ]
   , lcKeep = const False }
-
--- | A random function: a few blocks of register and memory statements,
--- ending in returns, jumps, two-way branches and the odd jump table.
-newtype Prog = Prog [Block]
-instance Show Prog where
-  show (Prog bs) = intercalate "\n" (map show bs)
-instance Arbitrary Prog where
-  arbitrary = do
-    n <- choose (1, 7)
-    Prog <$> mapM (genBlock n) [0 .. n - 1]
-  shrink (Prog bs) =
-    [ Prog [ if bStart b == bStart x then x { bStmts = ss } else b | b <- bs ]
-    | x <- bs, ss <- shrinkList (const []) (bStmts x) ]
-    ++ [ Prog [ if bStart b == bStart x then x { bTerm = TRet [("r0", RegE "r0")] } else b | b <- bs ]
-       | x <- bs, bTerm x /= TRet [("r0", RegE "r0")] ]
 
 addr :: Int -> Word64
 addr i = fromIntegral i `shiftL` 4
 
-genBlock :: Int -> Int -> Gen Block
-genBlock n i = do
-  ss <- choose (0, 4) >>= \k -> vectorOf k genStmt
-  t <- frequency $
-    [ (2, pure (TRet [("r0", RegE "r0")]))
-    , (3, TGoto . addr <$> choose (0, n - 1))
-    , (1, TIf <$> genCond <*> (addr <$> choose (0, n - 1)) <*> (addr <$> choose (0, n - 1))) ]
-    -- as in lifted code: a branch falls through to the next block
-    ++ [ (6, TIf <$> genCond <*> (addr <$> choose (0, n - 1)) <*> pure (addr (i + 1))) | i + 1 < n ]
-    ++ [ (3, pure (TFall (addr (i + 1)))) | i + 1 < n ]
-    ++ [ (1, genSwitch) ]
-  pure (Block (addr i) ss t)
-  where
-    -- a jump table has exactly mask + 1 entries
-    genSwitch = do
-      r <- elements regNames
-      k <- elements [2, 4]
-      ts <- vectorOf k (addr <$> choose (0, n - 1))
-      pure (TSwitch (Bin And (RegE r) (Const (fromIntegral k - 1))) ts)
-
 flagNames :: [String]
 flagNames = ["cc.e", "cc.b"]
 
-genStmt :: Gen Stmt
-genStmt = frequency
-  [ (6, Set <$> elements regNames <*> genSmall)
-    -- flags: set from a comparison, read later by branches and selects
-  , (3, Set <$> elements flagNames <*> genRel)
-    -- x86-style writes: a 32-bit result zero-extends, an 8-bit one merges
-  , (2, (\r e -> Set r (Bin And e (Const 0xFFFFFFFF))) <$> elements regNames <*> genSmall)
-  , (2, (\r e -> Set r (Bin Or (Bin And (RegE r) (Const 0xFFFFFFFFFFFFFF00)) (Bin And e (Const 0xFF))))
-          <$> elements regNames <*> oneof [genSmall, RegE <$> elements flagNames])
-  , (2, (\r f a -> Set r (Sel (RegE f) a (RegE r))) <$> elements regNames <*> elements flagNames <*> genSmall)
-  , (2, Store <$> (Const <$> choose (0, 16)) <*> elements [8, 32, 64] <*> genSmall)
-  , (1, (\t a -> Call (Const t) [] [("r0", RegE a)] []) <$> elements [0x900, 0x940] <*> elements regNames) ]
+-- | Typed propagation.
+propagateT :: [TBlock] -> [TBlock]
+propagateT bs = propagateAll testRm 0 (modeDataflow testRm 0 bs) bs
 
-genSmall :: Gen Expr
-genSmall = frequency
-  [ (3, RegE <$> elements regNames)
-  , (2, Const <$> genConst)
-  , (4, Bin <$> elements [Add, Sub, And, Or, Xor, Mul, Shr] <*> atom <*> atom)
-  , (1, MemE <$> (Const <$> choose (0, 16)) <*> elements [8, 32]) ]
-  where atom = oneof [RegE <$> elements regNames, Const <$> choose (0, 40)]
+-- | ... and the lowered IR it becomes (for the interpreter).
+propagate :: [TBlock] -> [Block]
+propagate = map lowered . propagateT
 
-genRel :: Gen Expr
-genRel = Bin <$> elements [Eq, Ne, Lt, Ge, ULt, UGe, Gt, Le, UGt, ULe] <*> genSmall <*> genSmall
-
-genCond :: Gen Expr
-genCond = frequency
-  [ (5, genRel)
-  , (4, RegE <$> elements flagNames)
-  , (2, Un Not . RegE <$> elements flagNames)
-  , (1, (\r -> Bin And (RegE r) (Const 1)) <$> elements regNames) ]
+lowered :: TBlock -> Block
+lowered = lowerSimplified
 
 -- | The pipeline of Disasm.Decompile for one function, without the frame
 -- pass and call-argument annotation (those need a stack pointer and a
--- whole program).
-stages :: [Block] -> ([(String, [Block])], [(String, [C])])
+-- whole program). Each typed stage is checked in its lowered form.
+stages :: [TBlock] -> ([(String, [Block])], [(String, [C])])
 stages bs1 =
   let entry  = 0
-      seeds  = modeDataflow testRm entry bs1
-      prop   = propagateAll testRm entry seeds bs1
+      prop   = propagateT bs1
       bound  = pruneUnreachable entry (boundSwitches prop)
       cfg    = liveCfg bound
       dead   = dse cfg bound
       folded = foldTemps cfg dead
       conds  = foldConds entry folded
-      retBs  = M.fromList [ (bStart b, rs) | b <- conds, null (bStmts b), TRet rs <- [bTerm b], bStart b /= entry ]
+      retBs  = M.fromList [ (bStart b, rs) | b <- conds, null (bStmts b), TTRet rs <- [bTerm b], bStart b /= entry ]
       cs     = structure retBs Nothing conds
-  in ( [ ("propagateAll", prop), ("boundSwitches+prune", bound), ("dse", dead)
-       , ("foldTemps", folded), ("foldConds", conds) ]
+  in ( [ ("propagateAll", map lowered prop), ("boundSwitches+prune", map lowered bound), ("dse", map lowered dead)
+       , ("foldTemps", map lowered folded), ("foldConds", map lowered conds) ]
      , [ ("structure", cs), ("sugar", sugar cs) ] )
+
+-- | The CFG builder's graphs are closed (every successor is a block) on
+-- any lifted code: gaps that did not decode, branches into the middle of
+-- an instruction, targets outside what was lifted.
+propClosed :: Property
+propClosed = forAll genLifted $ \insns ->
+  let bs = toBlocks 0 insns
+  in counterexample (unlines (map show bs)) (checkFunction bs === Right ())
+  where
+    genLifted = do
+      n <- choose (1, 30 :: Int)
+      let step (a, acc) _ = do
+            len <- choose (1, 4)
+            ss <- genStmts
+            skip <- frequency [(6, pure 0), (1, choose (1, 3)), (1, pure (negate (len - 1)))]
+            let next = a + len
+            pure (max (a + 1) (next + skip), (a, next, ss) : acc)
+      (_, rev) <- foldM step (0 :: Word64, []) [1 .. n]
+      pure (reverse rev)
+    tgt = choose (0, 130)
+    genStmts = frequency
+      [ (5, pure [Set "r0" (Const 1)])
+      , (2, (\t -> [Goto t]) <$> tgt)
+      , (2, (\t -> [Set "r0" (Const 1), IfGoto (RegE "r0") t]) <$> tgt)
+      , (1, pure [Ret])
+      , (1, (\ts -> [Switch (RegE "r0") ts]) <$> listOf1 tgt) ]
+
+-- | A jump through the link register is a return exactly when nothing else
+-- in the function may change that register. The jump is lifted as a call,
+-- and r1 is caller-save, so the jump itself must not count as a change.
+propLinkReturn :: Property
+propLinkReturn = conjoin
+  [ counterexample name (map (length . bStmts) (linkReturns rm bs) === want)
+  | (name, bs, want) <-
+      [ ("unchanged", [fn [other] r1], [1])
+      , ("written", [fn [T.Set r1 (T.cnst 5)] r1], [2])
+      , ("written in another block", [Block 1 [T.Set r1 (T.cnst 5)] (TTGoto 2), fn [other] r1], [1, 2])
+      , ("changed by a call", [fn [T.Call (T.cnst 9 :: T.Expr 'T.W64) T.std [] []] r1], [2])
+      , ("another register", [fn [other] r2], [2]) ] ]
+  where
+    rm = testRm { rmLinkReg = Just "r1" }
+    (r0, r1, r2) = case tRegs of { a : b : c : _ -> (a, b, c); _ -> error "tRegs" }
+    other = T.Set r0 (T.cnst 1)
+    fn ss r = Block 2 (ss ++ [T.Call (T.RegE r) T.std [] []]) (TTRet [])
 
 -- ---------------------------------------------------------------------------
 -- P6: propagation does not blow up
@@ -316,8 +371,8 @@ blockExprs b = concatMap stmtEs (bStmts b) ++ termEs (bTerm b)
       TRet rs      -> map snd rs
       _            -> []
 
-propSize :: Prog -> Property
-propSize (Prog bs) = sizeBound bs (propagateAll testRm 0 (modeDataflow testRm 0 bs) bs)
+propSize :: TProg -> Property
+propSize (TProg bs) = sizeBound (map lowerBlock bs) (propagate bs)
 
 -- | An unrolled CRC: each step reads the previous value twice, so
 -- substituting every step into the next doubles the expression.
@@ -325,12 +380,13 @@ propChain :: Property
 propChain = forAll (choose (1, 40)) $ \n ->
   -- (through fresh registers: a value mentioning its own register is
   -- never substituted, so r0 = f(r0) alone would not grow)
-  let regs = cycle ["r1", "r2", "r3"]
-      step src dst = Set dst (Bin Xor (Bin Shl (RegE src) (Const 1)) (Bin And (RegE src) (Const 0x80)))
-      chain = take n (zipWith step ("r0" : regs) regs)
+  let regs = cycle (drop 1 tRegs)
+      step src dst = T.Set dst (T.Bin T.Xor (T.Shift T.Shl (T.RegE src) (T.cnst 1 :: T.Expr 'T.W8))
+                                            (T.Bin T.And (T.RegE src) (T.cnst 0x80)))
+      chain = take n (zipWith step (head tRegs : regs) regs)
       final = regs !! (n - 1)
-      bs = [Block 0 chain (TRet [("r0", RegE final)])]
-  in sizeBound bs (propagateAll testRm 0 (modeDataflow testRm 0 bs) bs)
+      bs = [Block 0 chain (TTRet [T.Arg (head tRegs) (T.RegE final)])]
+  in sizeBound (map lowerBlock bs) (propagate bs)
 
 -- | What a run shows the outside: return values, calls, final memory.
 data Obs = Obs [Integer] [Event] [(Integer, Integer)] | Undef String | Fuel
@@ -342,11 +398,13 @@ observe o = case o of
   Undefined why  -> Undef why
   OutOfFuel      -> Fuel
 
-propPasses :: Prog -> RState -> Property
-propPasses (Prog bs) rs =
-  let st = toSt rs
+-- | A typed program, and its lowered form as the reference.
+propPasses :: TProg -> RState -> Property
+propPasses (TProg tbs) rs =
+  let bs = map lowerBlock tbs
+      st = toSt rs
       ref = observe (runBlocks testCfg 200 0 bs st)
-      (blockStages, cStages) = stages bs
+      (blockStages, cStages) = stages tbs
       check name got = counterexample (name ++ " changed the result:\n  before: " ++ show ref ++ "\n  after:  " ++ show got
                                        ++ "\n" ++ dump name) (got == ref)
       prev name = last (bs : [ b | ((_, b), (n', _)) <- zip blockStages (drop 1 blockStages), n' == name ])
@@ -355,7 +413,99 @@ propPasses (Prog bs) rs =
                    ++ "\noutput:\n" ++ intercalate "\n" (map show b)
         Nothing -> "input:\n" ++ intercalate "\n" (map show (snd (last blockStages)))
                    ++ "\noutput:\n" ++ maybe "" (intercalate "\n" . map show) (lookup name cStages)
+      closedG name b = counterexample (name ++ ": " ++ either id (const "") (checkFunction b)) (checkFunction b == Right ())
   in case ref of
-       Obs{} -> conjoin ( [ check n (observe (runBlocks testCfg 4000 0 b st)) | (n, b) <- blockStages ]
+       Obs{} -> conjoin ( [ closedG n b | (n, b) <- ("input", bs) : blockStages ]
+                       ++ [ check n (observe (runBlocks testCfg 4000 0 b st)) | (n, b) <- blockStages ]
                        ++ [ check n (observe (runC testCfg 40000 c st)) | (n, c) <- cStages ] )
        _ -> property Discard
+
+-- ---------------------------------------------------------------------------
+-- Typed programs: the shapes of 'Prog', built in the typed IR (so a value
+-- has its width, and narrow writes are zero-extensions and merges)
+-- ---------------------------------------------------------------------------
+
+newtype TProg = TProg [TBlock]
+instance Show TProg where
+  show (TProg bs) = intercalate "\n" (map show bs)
+instance Arbitrary TProg where
+  arbitrary = do
+    n <- choose (1, 7)
+    TProg <$> mapM (genTBlock n) [0 .. n - 1]
+  shrink (TProg bs) =
+    [ TProg [ if bStart b == bStart x then x { bStmts = ss } else b | b <- bs ]
+    | x <- bs, ss <- shrinkList (const []) (bStmts x) ]
+
+tRegs :: [T.Reg 'T.W64]
+tRegs = map (\n -> T.Reg n T.SW64) regNames
+
+tFlags :: [T.Reg 'T.W1]
+tFlags = map (\n -> T.Reg n T.SW1) flagNames
+
+tRet :: TTerm
+tRet = TTRet [T.Arg r0 (T.RegE r0)] where r0 = head tRegs
+
+genTBlock :: Int -> Int -> Gen TBlock
+genTBlock n i = do
+  ss <- choose (0, 4) >>= \k -> vectorOf k genTStmt
+  t <- frequency $
+    [ (2, pure tRet)
+    , (3, TTGoto . addr <$> choose (0, n - 1))
+    , (1, TTIf <$> genTCond <*> (addr <$> choose (0, n - 1)) <*> (addr <$> choose (0, n - 1))) ]
+    ++ [ (6, TTIf <$> genTCond <*> (addr <$> choose (0, n - 1)) <*> pure (addr (i + 1))) | i + 1 < n ]
+    ++ [ (3, pure (TTFall (addr (i + 1)))) | i + 1 < n ]
+    ++ [ (1, genSwitch) ]
+  pure (Block (addr i) ss t)
+  where
+    genSwitch = do
+      r <- elements tRegs
+      k <- elements [2, 4]
+      ts <- vectorOf k (addr <$> choose (0, n - 1))
+      pure (TTSwitch (T.Bin T.And (T.RegE r) (T.cnst (toInteger (k - 1 :: Int)))) ts)
+
+genTStmt :: Gen T.Stmt
+genTStmt = frequency
+  [ (6, T.Set <$> elements tRegs <*> genTSmall T.SW64)
+  , (3, T.Set <$> elements tFlags <*> genTRel)
+    -- x86-style writes: a 32-bit result zero-extends, an 8-bit one merges
+  , (2, (\r e -> T.Set r (T.ZExt e)) <$> elements tRegs <*> genTSmall T.SW32)
+  , (2, (\r e -> T.Set r (T.Bin T.Or (T.Bin T.And (T.RegE r) (T.cnst 0xFFFFFFFFFFFFFF00)) (T.ZExt e)))
+          <$> elements tRegs <*> oneof [genTSmall T.SW8, T.ZExt . T.RegE <$> elements tFlags])
+  , (2, (\r f a -> T.Set r (T.Sel (T.RegE f) a (T.RegE r))) <$> elements tRegs <*> elements tFlags <*> genTSmall T.SW64)
+  , (1, (\a e -> T.Store (T.cnst a :: T.Expr 'T.W64) e) <$> choose (0, 16) <*> genTSmall T.SW8)
+  , (1, (\a e -> T.Store (T.cnst a :: T.Expr 'T.W64) e) <$> choose (0, 16) <*> genTSmall T.SW32)
+  , (1, (\a e -> T.Store (T.cnst a :: T.Expr 'T.W64) e) <$> choose (0, 16) <*> genTSmall T.SW64)
+    -- 0x940 changes only r0 (the result) and r1, as a lifted function's
+    -- summary says (the call keeps r2 and r3, as 'annotateCalls' writes)
+  , (1, (\t a -> T.Call (T.cnst t :: T.Expr 'T.W64) (keeps t) [T.Arg (head tRegs) (T.RegE a)] [])
+          <$> elements [0x900, 0x940] <*> elements tRegs)
+    -- a helper with its own convention (C28x FFC): it keeps r2 and may
+    -- change any other register
+  , (1, pure (T.Call (T.cnst 0x980 :: T.Expr 'T.W64) (T.Own [T.SomeReg (tRegs !! 2)]) [] [])) ]
+  where
+    keeps t = if t == (0x940 :: Integer) then T.Std (map T.SomeReg (drop 2 tRegs)) else T.std
+
+-- | A small value at a width: a register (narrowed), a constant, a load,
+-- or one operation on two of the first two.
+genTSmall :: T.SW w -> Gen (T.Expr w)
+genTSmall w = T.withKnown w $ frequency
+  [ (3, T.resize w . T.RegE <$> elements tRegs)
+  , (2, T.cnst <$> genConst)
+  , (4, T.Bin <$> elements [T.Add, T.Sub, T.And, T.Or, T.Xor, T.Mul] <*> atom <*> atom)
+  , (1, (\a k -> T.Shift T.Shr a (T.cnst k :: T.Expr 'T.W8)) <$> atom <*> choose (0, 40))
+  , (1, (\a -> T.MemE (T.cnst a :: T.Expr 'T.W64)) <$> choose (0, 16)) ]
+  where atom = T.withKnown w $ oneof [T.resize w . T.RegE <$> elements tRegs, T.cnst <$> choose (0, 40)]
+
+genTRel :: Gen (T.Expr 'T.W1)
+genTRel = oneof
+  [ T.Rel <$> elements rels <*> genTSmall T.SW64 <*> genTSmall T.SW64
+  , T.Rel <$> elements rels <*> genTSmall T.SW32 <*> genTSmall T.SW32
+  , T.Rel <$> elements rels <*> genTSmall T.SW8 <*> genTSmall T.SW8 ]
+  where rels = [T.Eq, T.Ne, T.Lt, T.Ge, T.ULt, T.UGe, T.Gt, T.Le, T.UGt, T.ULe]
+
+genTCond :: Gen (T.Expr 'T.W1)
+genTCond = frequency
+  [ (5, genTRel)
+  , (4, T.RegE <$> elements tFlags)
+  , (2, T.Not . T.RegE <$> elements tFlags)
+  , (1, T.bit0 . T.RegE <$> elements tRegs) ]

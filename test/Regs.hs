@@ -1,0 +1,79 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | Each architecture's register file ('Disasm.IR.rmRegs'), the one place
+-- the core takes a register's width from by name:
+--
+--  * closed: every register the register model names (arguments,
+--    results, caller-save registers, stack pointer, link register, mode
+--    registers, and the parts and splits of every register) is in it;
+--  * true: a register the lifter writes or reads has the file's width.
+--
+-- For every ISA in "Disasm.Registry" with decompiler support.
+module Regs
+  ( regTests
+  ) where
+
+import qualified Data.Map.Strict as M
+import           Data.Maybe (catMaybes)
+import           Data.Word (Word16, Word64)
+import           Disasm.Core
+  ( AddressUnit(ByteAddressed, WordAddressed)
+  , Image(Image, imgBase, imgRead, imgSize)
+  , Isa(isaDecode, isaName, isaSem, isaUnit)
+  , Semantics
+  , semLift
+  , semRegs
+  )
+import           Disasm.IR
+  ( RegModel
+        ( rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmOverlaps, rmParts, rmRegs, rmRetRegs,
+          rmSP, rmSplit )
+  )
+import qualified Disasm.IR.Typed as T
+import           Disasm.Registry (registry)
+import           Test.Tasty (TestTree, testGroup)
+import           Test.Tasty.QuickCheck
+  ( Property
+  , (===)
+  , choose
+  , counterexample
+  , forAll
+  , once
+  , testProperty
+  , vectorOf
+  )
+
+regTests :: TestTree
+regTests = testGroup "register files"
+  (concat [ [ testProperty (isaName isa ++ " register file closed") (once (propClosed rm))
+            , testProperty (isaName isa ++ " lifter registers have the file's widths") (propWidths isa sem)
+            ]
+          | isa <- registry, Just sem <- [isaSem isa], let rm = semRegs sem ])
+
+propClosed :: RegModel -> Property
+propClosed rm =
+  let file = rmRegs rm
+      named = rmArgRegs rm ++ rmRetRegs rm ++ rmCallerSave rm ++ rmModes rm ++ catMaybes [rmSP rm, rmLinkReg rm]
+              ++ concat [ rmSplit rm n ++ rmParts rm n ++ rmOverlaps rm n | n <- M.keys file ]
+  in filter (`M.notMember` file) named === []
+
+-- | Random units at a fixed address, decoded and lifted: every register
+-- the statements name that the file has is at the file's width.
+propWidths :: Isa -> Semantics -> Property
+propWidths isa sem = forAll (vectorOf 8 (choose (0, unitMax))) $ \us ->
+  case isaDecode isa (image us) base of
+    Left _ -> counterexample "no instruction" True
+    Right insn ->
+      let ss = semLift sem insn
+          bad = [ (T.someName r, T.someBits r, T.someBits f)
+                | s <- ss, r <- T.stmtRegs s, Just f <- [M.lookup (T.someName r) (rmRegs (semRegs sem))]
+                , T.someBits r /= T.someBits f ]
+      in counterexample (show insn ++ "\n  " ++ show ss ++ "\n  (name, lifted, file): " ++ show bad) (null bad)
+  where
+    base = 0x1000 :: Word64
+    unitMax :: Word16
+    unitMax = case isaUnit isa of { ByteAddressed -> 0xff; WordAddressed n -> 2 ^ n - 1 }
+    image :: [Word16] -> Image
+    image us = Image { imgBase = base, imgSize = fromIntegral (length us)
+                     , imgRead = \a -> if a >= base && a < base + fromIntegral (length us)
+                                         then Just (us !! fromIntegral (a - base)) else Nothing }
