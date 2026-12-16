@@ -25,8 +25,8 @@ import           Disasm.Decompile.Program (Sig(sigParams, sigRets), buildProgram
 import           Disasm.IR
   ( RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
-          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
+          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   )
 import           Disasm.IR.Typed
   ( Expr(RegE, Rel)
@@ -57,7 +57,7 @@ s = reg "S"
 rm :: RegModel
 rm = RegModel
   { rmViews = [("A", ["AL", "AH"])]
-  , rmVirtual = const False, rmModes = [], rmModesAtCalls = []
+  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmRareArgs = []
   , rmArgRegs = ["A", "AL", "AH", "X", "Y"], rmCallerSave = ["A", "AL", "AH", "X", "Y"]
   , rmRetRegs = ["A", "X"], rmArgsPositional = False
   , rmRegs = regFile [SomeReg a, SomeReg x, SomeReg y, SomeReg al, SomeReg ah, SomeReg s]
@@ -114,12 +114,12 @@ signatureTests = testGroup "signatures"
   , expect "a guess does not travel"
       [ (main_, [call f, Todo "hole" ReadsAny, Ret])
       , (f, [Set al (cnst 1), call g, Ret]), (g, [Set al (cnst 2), Set x (cnst 3), Ret]) ]
-      [(f, [], ["A", "X"]), (g, [], [])]
+      [(f, [], ["AL", "X"]), (g, [], [])]
     -- the arguments of a call through a pointer are not known: f's result
     -- may be one
   , expect "a result passed to a call through a pointer"
       [(main_, [call f, Call (RegE s) std [] [], Ret]), (f, [Set al (cnst 1), Ret])]
-      [(f, [], ["A"])]
+      [(f, [], ["AL"])]
     -- g may return its argument
   , expect "callers unknown, the result of its last call returned"
       [(g, [call f, Ret]), (f, [Set a (cnst 1), Ret])] [(g, [], ["A"]), (f, [], ["A"])]

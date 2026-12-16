@@ -1,5 +1,6 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
+{-# LANGUAGE DataKinds #-}
 -- | Small whole functions, in Thumb-2 machine code, through the whole
 -- decompiler: what the C of each must, or must not, say. For what only
 -- shows when the passes work together (the frame, the signatures, the
@@ -12,9 +13,25 @@ import           Data.Either (isLeft)
 import           Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import           Data.Word (Word16, Word64)
-import           Disasm.Core (Image(Image, imgBase, imgRead, imgSize))
+import           Disasm.Core
+  ( Image(Image, imgBase, imgRead, imgSize)
+  , Isa(isaSem)
+  , Semantics(semRegs)
+  )
 import           Disasm.Decompile (Printed(prRefused, prText), decompileFunc, decompileNoted)
+import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
+import           Disasm.Decompile.Frame (Frame(frBlocks), framePass)
 import           Disasm.Decompile.Rename (Refused(refOld))
+import           Disasm.IR.Typed
+  ( BinOp(Add, Sub)
+  , Expr(Bin, MemE, RegE, Rel, ZExt)
+  , Reg
+  , RelOp(Eq)
+  , Stmt(Set, Store)
+  , W(W32, W8)
+  , cnst
+  , reg
+  )
 import           Disasm.ISA.Thumb2 (isa)
 import           Disasm.Notes
   ( Field(Field)
@@ -60,7 +77,14 @@ flash = 0x08000000
 
 functionTests :: TestTree
 functionTests = testGroup "whole functions"
-  [ -- push {r7}; sub sp,#12; add r7,sp,#0; str r0,[r7,#4]; ldr r3,[r7,#4];
+  [ testProperty "a slot read only by the branch that ends a block is read" $ once $
+      let fr = framePass regs 8 (const []) 0
+                 [ Block 0 [ Set sp (Bin Sub (RegE sp) (cnst 8)), Store (RegE sp) (RegE (r32 "r1"))
+                           , Set (r32 "r0") (ZExt (MemE (Bin Add (RegE sp) (cnst 1)) :: Expr 'W8)) ]
+                           (TTIf (Rel Eq (MemE (RegE sp) :: Expr 'W8) (cnst 0)) 16 16)
+                 , Block 16 [Set sp (Bin Add (RegE sp) (cnst 8))] (TTRet []) ]
+      in counterexample (show (frBlocks fr)) (not ("sp0" `isInfixOf` show (frBlocks fr)))
+  , -- push {r7}; sub sp,#12; add r7,sp,#0; str r0,[r7,#4]; ldr r3,[r7,#4];
     -- mov r0,r3; adds r7,#12; mov sp,r7; ldr r7,[sp],#4; bx lr
     check "a frame pointer changed in the epilogue keeps no frame in memory" 0
       [[0xB480, 0xB083, 0xAF00, 0x6078, 0x687B, 0x4618, 0x370C, 0x46BD, 0xF85D, 0x7B04, 0x4770]]
@@ -113,6 +137,10 @@ functionTests = testGroup "whole functions"
   , testProperty "any struct is refused or printed" $ forAll struct $ \(size, fields) ->
       either (\e -> property (not (null e))) (\ps -> property (sum (map (length . prText) ps) > 0)) (printed ram (Structs "channel" 2) size fields) ]
   where
+    regs = maybe (error "no semantics") semRegs (isaSem isa)
+    r32 :: String -> Reg 'W32
+    r32 = reg
+    sp = r32 "sp"
     ram = 0x20000100
     struct = (,) <$> choose (0, 16) <*> resize 4 (listOf (Field <$> choose (0, 16) <*> arbitraryBoundedEnum <*> elements ["a", "b", "c", "d", "e", "f"]))
     printed at t size fields = decompileNoted isa theImage (notesOf at t size fields) [flash]

@@ -11,6 +11,7 @@ module Trees
 import           Control.Monad.State.Strict (StateT, evalStateT, get, lift, put)
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG (Label(Default, Is))
+import           Disasm.Decompile.Cond (Cond(Test))
 import           Disasm.Decompile.RunC (runC)
 import           Disasm.Decompile.Structure
   ( C(CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CStmt, CSwitchS)
@@ -93,10 +94,11 @@ instance Arbitrary Tree where
     (cs, labels) <- evalStateT ((,) <$> block n 3 (False, False) <*> get) 1
     Tree . (++ [CRet result]) <$> mapM (aim labels) cs
     where
-      -- jumps get their targets once all labels are known
+      -- jumps get their targets once all labels are known (but those that
+      -- have one)
       aim labels c = case c of
-        CGoto _     -> CGoto <$> target labels
-        CIfGoto e _ -> CIfGoto e <$> target labels
+        CGoto 0     -> CGoto <$> target labels
+        CIfGoto e 0 -> CIfGoto e <$> target labels
         CIf e a b   -> CIf e <$> mapM (aim labels) a <*> mapM (aim labels) b
         CLoop k b   -> CLoop k <$> mapM (aim labels) b
         CSwitchS e arms -> CSwitchS e <$> mapM (\(ls, b) -> (,) ls <$> mapM (aim labels) b) arms
@@ -123,27 +125,37 @@ block n depth (inLoop, inContinue) = do
       pure (step i ++ body ++ [CLabel l])
     pick = do
       k <- lift (frequency ([ (2, pure 0), (4, pure 1), (3, pure (2 :: Int)), (1, pure 9) ]
-                            ++ [ (3, pure j) | depth > 0, j <- [3, 4, 5, 6] ]
+                            ++ [ (3, pure j) | depth > 0, j <- [3, 4, 5, 6, 11, 12] ]
                             ++ [ (3, pure j) | inLoop, j <- [7, 8] ] ++ [ (3, pure 10) | inContinue ]))
       case k of
         0 -> pure []
         1 -> pure [CGoto 0]
-        2 -> pure [CIfGoto flipped 0]
-        3 -> (\a -> [CIf flipped a []]) <$> inner here
-        4 -> (\a b -> [CIf flipped a b]) <$> inner here <*> inner here
+        2 -> pure [CIfGoto (Test flipped) 0]
+        3 -> (\a -> [CIf (Test flipped) a []]) <$> inner here
+        4 -> (\a b -> [CIf (Test flipped) a b]) <$> inner here <*> inner here
         5 -> do
-          kind <- lift (frequency [(2, pure Forever), (1, pure (DoWhile flipped)), (1, pure (While flipped))])
+          kind <- lift (frequency [(2, pure Forever), (1, pure (DoWhile (Test flipped))), (1, pure (While (Test flipped)))])
           b <- inner (True, True)
           pure [CLoop kind b]
         6 -> do
           arms <- mapM (const (inner (True, inContinue))) [1 .. 3 :: Int]
           labels <- lift (elements [[[Is 0, Is 3], [Is 1], [Is 2]], [[Is 0], [Default], [Is 2]], [[Is 1, Default], [Is 3], [Is 0]]])
           pure [CSwitchS (SomeExpr (coin 3)) (zip labels arms)]
+        -- tests that jump to the else, or away, after a statement
+        11 -> do
+          l <- get
+          put (l + 1)
+          tests <- mapM (const (early l)) [1 .. 2 :: Int]
+          (\a b -> [CIf (Test flipped) (concat tests ++ a) (CLabel l : b)]) <$> inner here <*> inner here
+        12 -> (\t -> [CIf (Test flipped) t []]) <$> early 0
         7 -> pure [CBreak]
-        8 -> pure [CIfBreak flipped]
+        8 -> pure [CIfBreak (Test flipped)]
         10 -> pure [CContinue]
         _ -> pure [CRet result]
     here = (inLoop, inContinue)
+    early l = do
+      some <- lift (elements [[], take 1 (step 1), drop 1 (step 1)])
+      pure (some ++ [CIfGoto (Test flipped) l])
     inner b = do
       m <- lift (chooseInt (1, 2))
       block m (depth - 1) b

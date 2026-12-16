@@ -11,6 +11,9 @@ Each syntax is also a constructor of `Op` (named by `con`), and each table
 row names its `Op`: the lifter matches constructors, so a lifter case for
 an encoding the table does not have does not compile.
 
+An entry with "repeat" is one the manual says RPT repeats (an RPT before
+any other instruction has no effect).
+
 Usage: tools/gen_tables.py tools/c28x_encodings.json isa-c28x/Disasm/ISA/C28x
 """
 import json
@@ -86,15 +89,16 @@ def main(jpath, outdir):
         'module Disasm.ISA.C28x.Tables (patterns) where',
         '',
         'import qualified Disasm.ISA.C28x.Op as Op',
-        'import           Disasm.ISA.C28x.Pattern (Pattern, mkPattern)',
+        'import           Disasm.ISA.C28x.Pattern (Pattern, Repeat(Once, Repeats), mkPattern)',
         '',
         'patterns :: [Pattern]',
         'patterns =']
     for i, e in enumerate(uniq):
         lead = '  [ ' if i == 0 else '  , '
         words = ', '.join('"%s"' % w for w in e['words'])
-        out.append('%smkPattern Op.%s "%s" "%s" [%s]'
-                   % (lead, con(e['syntax']), hs_escape(e['syntax']), hs_escape(e['mnemonic']), words))
+        out.append('%smkPattern Op.%s "%s" "%s" %s [%s]'
+                   % (lead, con(e['syntax']), hs_escape(e['syntax']), hs_escape(e['mnemonic']),
+                      'Repeats' if e.get('repeat') else 'Once', words))
     out.append('  ]')
     out.append('')
     for name, text in [('Op.hs', op), ('Tables.hs', out)]:

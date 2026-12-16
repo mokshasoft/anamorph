@@ -31,7 +31,7 @@ static uint8_t validate(const cfg_rec_t *r)
 {
     if (r->magic != 0xC5) return 1;
     if (r->version == 0 || r->version > 3) return 2;
-    if (r->length != sizeof(cfg_rec_t)) return 3;
+    if (r->length != sizeof(cfg_rec_t) / sizeof(uint16_t)) return 3;
     if (r->v_min_mv >= r->v_max_mv) return 4;
     if (r->v_max_mv > 16000 || r->v_min_mv < 8000) return 5;
     if (r->t_min >= r->t_max) return 6;

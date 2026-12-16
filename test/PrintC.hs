@@ -22,8 +22,8 @@ import           Disasm.IR
   , MemSym(MemVar)
   , RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
-          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
+          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
   , simplifyE
   )
@@ -81,7 +81,7 @@ bitsOf v = maybe 64 id (lookup v vars)
 rm :: RegModel
 rm = RegModel
   { rmViews = []
-  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmArgRegs = [], rmCallerSave = []
+  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmArgRegs = [], rmCallerSave = []
   , rmRetRegs = [], rmArgsPositional = True
   , rmRegs = T.regFile [ T.SomeReg (T.Reg v w) | (v, n) <- vars, Just (T.SomeW w) <- [T.someW n] ]
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False

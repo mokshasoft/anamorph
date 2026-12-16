@@ -59,6 +59,7 @@ import           Disasm.Decompile.Flow
 import           Disasm.Decompile.Frame
   ( Frame(frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots, frSpRange)
   , framePass
+  , isStackArg
   , slotName
   )
 import           Disasm.Decompile.Print
@@ -85,7 +86,7 @@ import           Disasm.Decompile.Print
   )
 import           Disasm.Decompile.Program
   ( Program(pFuncs)
-  , Sig(sigCalled, sigClobbers, sigParams, sigRets, sigStack)
+  , Sig(sigCalled, sigClobbers, sigLeaves, sigParams, sigRets, sigStack)
   , buildProgram
   , sigOf
   )
@@ -170,7 +171,7 @@ decompileWith isa sem img valid prog entry =
       unitBits = unitOf isa
       raw      = linkReturns rm0 (functionBlocks isa (semLift sem) (pFuncs prog) img entry)
       sigAt    = sigOf prog
-      ann      = map (annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt)) raw
+      ann      = map (annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt)) raw
       slotsOf (T.SomeExpr t) = case t of
         T.Const g -> maybe [] sigStack (sigAt (fromInteger g))
         _         -> []
@@ -193,7 +194,7 @@ decompileWith isa sem img valid prog entry =
         , let names = [ T.regName a | T.Arg a _ <- args ]
         , not (all (`elem` ps) names && length ps == length args) =
             T.Call t ks ([ argFor r args | n <- ps, T.SomeReg r <- [someRegOf rm n] ]
-                         ++ [ a | a@(T.Arg r _) <- args, T.regName r == "stk" ]) res
+                         ++ [ a | a@(T.Arg r _) <- args, isStackArg (T.regName r) ]) res
       fixCall s = s
       callerSave = S.fromList (rmCallerSave rm)
       written  = nub [ T.regName r | b <- bs2, T.Set r _ <- bStmts b ]
@@ -245,7 +246,7 @@ decompileWith isa sem img valid prog entry =
       stkSlots = [ (slotName rm c, s) | s@(c, _) <- maybe [] sigStack (sigAt entry)
                                       , s `elem` frIncoming frame || c `elem` M.elems (frSlots frame) ]
       stkParams = map fst stkSlots
-      -- a frame kept as memory starts with the stack arguments in it
+      -- slots kept as memory start with the stack arguments in them
       stkInMemory = [ (nm, c, n) | (nm, s@(c, n)) <- stkSlots, s `elem` frIncoming frame ]
       fillFrame = [ "*(" ++ ctype n ++ " *)(sp0 " ++ (if c < 0 then "- 0x" else "+ 0x") ++ showHex (abs c) (") = " ++ nm ++ ";") | (nm, c, n) <- stkInMemory ]
       params   = maybe [] sigParams (sigAt entry) ++ stkParams
@@ -293,7 +294,7 @@ decompileWith isa sem img valid prog entry =
                  ++ [ "/* no direct callers (interrupt handler or called through a pointer): return value unknown */"
                     | not callersKnown ]
       used'    = usedRegs cs
-      decls gl = [ typeOf gl v n ++ " " ++ v ++ ";" | (v, n) <- sortOn fst (M.toList locals), v `S.member` used'
+      decls gl = [ typeOf gl v n ++ " " ++ v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | (v, n) <- sortOn fst (M.toList locals), v `S.member` used'
                                             , v `notElem` stkParams ]
       -- registers used as variables, by width
       regVars gl = [ (typeOf gl r (varBits r), r) | r <- S.toList used', r `notElem` params, not (M.member r locals)

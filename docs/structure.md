@@ -68,7 +68,7 @@ compile (decompile b)  ≈  b          (same behaviour, not the same bytes)
 decompile (compile s)  ≠  s          (in general: names, shapes are lost)
 ```
 
-The round trip (`roundtrip/`, 416/416 on x86-64 and on ARM Cortex-M3) tests exactly the first
+The round trip (`roundtrip/`, 432/432 on x86-64 and on ARM Cortex-M3, 216/216 on the C28x) tests exactly the first
 line.
 
 Sections are not unique: many C programs compile to something that behaves

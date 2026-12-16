@@ -14,6 +14,7 @@ module Disasm.Decompile.RunC
 import qualified Data.Map.Strict as M
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG (Label(Default, Is), labelled)
+import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test))
 import           Disasm.Decompile.Structure
   ( C
         ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
@@ -54,32 +55,51 @@ flatten cs0 = fst (goList (Nothing, Nothing) cs0 0)
     retVal (T.Arg r e) = case ls (T.Set r e) of
       Set _ v -> v
       _       -> lx e
+    -- jump there if the condition is so
+    test c want l n = case c of
+      Test e -> ([FJumpIf (lx e) want l], n)
+      After s d -> let (f, n1) = test d want l n in (FStmt (ls s) : f, n1)
+      Both a b | want      -> skipping a b
+               | otherwise -> inTurn a b
+      OneOf a b | want      -> inTurn a b
+                | otherwise -> skipping a b
+      where
+        -- either of them decides; or the first one can only rule it out
+        inTurn a b = let { (f, n1) = test a want l n; (g, n2) = test b want l n1 } in (f ++ g, n2)
+        skipping a b = let { over = LGen n; (f, n1) = test a (not want) over (n + 1); (g, n2) = test b want l n1 }
+                       in (f ++ g ++ [FLabel over], n2)
     -- (where a break goes, and a continue)
     goList brk cs n = foldl (\(acc, k) c -> let (f, k') = go brk c k in (acc ++ f, k')) ([], n) cs
     go brk c n = case c of
       CStmt s      -> ([FStmt (ls s)], n)
       CLabel a     -> ([FLabel (LAddr a)], n)
       CGoto a      -> ([FJump (LAddr a)], n)
-      CIfGoto e a  -> ([FJumpIf (lx e) True (LAddr a)], n)
+      CIfGoto e a  -> test e True (LAddr a) n
       CBreak       -> (maybe [FBad "break outside a loop"] (\b -> [FJump b]) (fst brk), n)
       CContinue    -> (maybe [FBad "continue outside a loop"] (\b -> [FJump b]) (snd brk), n)
-      CIfBreak e   -> (maybe [FBad "break outside a loop"] (\b -> [FJumpIf (lx e) True b]) (fst brk), n)
+      CIfBreak e   -> maybe ([FBad "break outside a loop"], n) (\b -> test e True b n) (fst brk)
       CRet rs      -> ([FRet (map retVal rs)], n)
       CRetCall s   -> ([FRetCall (ls s)], n)
       CSwitch (T.SomeExpr e) ts -> ([FTable (lx e) [ (l, LAddr t) | (ls', t) <- labelled ts, l <- ls' ]], n)
       CIf e th el ->
         let lElse = LGen n; lEnd = LGen (n + 1)
-            (t, n1) = goList brk th (n + 2)
+            (j, n0) = test e False lElse (n + 2)
+            (t, n1) = goList brk th n0
             (f, n2) = goList brk el n1
-        in ([FJumpIf (lx e) False lElse] ++ t ++ [FJump lEnd, FLabel lElse] ++ f ++ [FLabel lEnd], n2)
+        in (j ++ t ++ [FJump lEnd, FLabel lElse] ++ f ++ [FLabel lEnd], n2)
       CLoop k body ->
         let top = LGen n; cont = LGen (n + 1); exit = LGen (n + 2)
-            (b, n1) = goList (Just exit, Just cont) body (n + 3)
+            (b, n0) = goList (Just exit, Just cont) body (n + 3)
+            (j, n1) = case k of
+              Forever   -> ([], n0)
+              DoWhile e -> test e True top n0
+              While e   -> test e False exit n0
+              For _ e _ -> test e False exit n0
         in case k of
              Forever   -> ([FLabel top] ++ b ++ [FLabel cont, FJump top, FLabel exit], n1)
-             DoWhile e -> ([FLabel top] ++ b ++ [FLabel cont, FJumpIf (lx e) True top, FLabel exit], n1)
-             While e   -> ([FLabel top, FJumpIf (lx e) False exit] ++ b ++ [FLabel cont, FJump top, FLabel exit], n1)
-             For i e u -> ([FStmt (ls i), FLabel top, FJumpIf (lx e) False exit] ++ b
+             DoWhile _ -> ([FLabel top] ++ b ++ [FLabel cont] ++ j ++ [FLabel exit], n1)
+             While _   -> ([FLabel top] ++ j ++ b ++ [FLabel cont, FJump top, FLabel exit], n1)
+             For i _ u -> ([FStmt (ls i), FLabel top] ++ j ++ b
                            ++ [FLabel cont, FStmt (ls u), FJump top, FLabel exit], n1)
       CSwitchS (T.SomeExpr e) arms ->
         let exit = LGen n

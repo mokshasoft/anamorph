@@ -7,13 +7,14 @@
 module Disasm.Decompile.Frame
   ( Frame(..)
   , framePass
+  , isStackArg
   , slotName
   , slotOff
   ) where
 
 import           Data.List (nub)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (fromMaybe, isJust)
+import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
@@ -30,21 +31,23 @@ import           Disasm.IR
   ( RegModel
         ( rmCallerSave, rmCallPush, rmIO, rmLinkReg, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , callClobbers
+  , callPushes
   , rmOverlaps
   , rmParts
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
-  , BinOp(Add, Sub)
+  , BinOp(Add, And, Or, Sub)
   , Conv(Std)
-  , Expr(Bin, Const, MemE, RegE, ZExt)
+  , Expr(Bin, Const, MemE, RegE, Shift, ZExt)
   , Reg(Reg, regName, regW)
+  , ShOp(Shl, Shr)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
   , SomeW(SomeW)
   , Stmt(Call, Set, Store, Todo)
   , SW(SW64)
-  , W(W64)
+  , W(W64, W8)
   , bitsW
   , children
   , cnst
@@ -55,6 +58,7 @@ import           Disasm.IR.Typed
   , signedAt
   , someName
   , someW
+  , std
   , stmtExprs
   , stmtReads
   , subExprs
@@ -70,8 +74,8 @@ data Frame = Frame
   , frSaved   :: [String]             -- ^ registers whose save/restore was hidden
   , frLocals  :: M.Map String Int     -- ^ stack slots turned into variables, size in bits
   , frSlots   :: M.Map String Integer -- ^ their offsets from the entry stack pointer
-  , frIncoming :: [(Integer, Int)]    -- ^ in a frame kept as memory: the stack arguments
-                                      --   read, offset and size in bits
+  , frIncoming :: [(Integer, Int)]    -- ^ the stack arguments read from slots kept as
+                                      --   memory, offset and size in bits
   , frNote    :: Maybe String         -- ^ why the frame was not (fully) analysed
   , frSpRange :: (Integer, Integer)   -- ^ lowest and highest stack-pointer offset from
                                       --   its entry value (the frame's extent, even where
@@ -86,6 +90,15 @@ slotName rm c
   | otherwise      = if c >= 0 then "local_" ++ hx c else "stk_m" ++ hx (negate c)
   where hx k = showHex k ""
 
+-- | What a call's argument on the stack is called: the callee's name for
+-- the slot (stk_m4), but written so that it is no variable's name (the
+-- caller may have a stk_m4 of its own).
+stackArg :: String -> String
+stackArg = map (\ch -> if ch == '_' then '.' else ch)
+
+isStackArg :: String -> Bool
+isStackArg = (== "stk.") . take 4
+
 -- | Express the stack pointer as @sp0 + k@ (sp0 = its value on entry) at
 -- every point, then:
 --
@@ -93,9 +106,13 @@ slotName rm c
 --  * hide a register's save in the entry block and its restores right
 --    before returning, when the slot is used for nothing else;
 --  * when the frame's address never escapes (no pointer to a slot is
---    computed), turn each stack slot accessed with one size at one offset
---    into a variable @local_N@ of that width. Calls are treated as reading
---    them all, as outgoing stack arguments live there.
+--    computed), turn each stack slot into a variable @local_N@ of the
+--    widest read of it. A read or a write of a part of it (the low word of
+--    a 32-bit value) reads or changes those bits of the variable; a write
+--    wider than what is read (a @push@ that makes room for two bytes) sets
+--    each variable in it. Only slots that overlap without one holding the
+--    other stay memory. Calls are treated as reading them all, as outgoing
+--    stack arguments live there.
 --
 -- If the stack pointer is ever set to something that is not a constant
 -- offset, or two paths disagree, the function is left as it was.
@@ -149,7 +166,7 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
       Set r e | isSp r -> (\o' -> (o', fr)) <$> val e
       Set r e -> let fr' = foldr M.delete fr (rmOverlaps rm (regName r))
                  in Just (o, maybe fr' (\k -> M.insert (regName r) k fr') (val e))
-      Call _ c _ _ -> Just (o, M.filterWithKey (\k _ -> k `notElem` callClobbers rm c) fr)
+      Call _ c _ _ -> Just (o, foldr M.delete fr (concatMap (rmOverlaps rm) (callClobbers rm c)))
       Todo _ _ -> Just (o, M.empty)
       _ -> Just (o, fr)
       where
@@ -216,12 +233,13 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
     -- A write of one that nothing reads any more goes, or it would count as
     -- the address escaping: setting up the frame pointer, and an epilogue
     -- that takes the stack pointer back from it (@adds r7, #28; mov sp, r7;
-    -- pop {r7}@).
+    -- pop {r7}@). Likewise a load from the frame: a @pop {r3, pc}@ that only
+    -- gives up the space is no read of the slot.
     deadAddrs bs = [ b { bStmts = fst (back liveAt b) } | b <- bs ]
       where
         back m b = foldr step ([], foldr gen (liveOut m b) (termRegs (bTerm b))) (bStmts b)
         step x (acc, live) = case x of
-          Set r e | isJust (slotOff e), not (rmIO rm (regName r)), not (any (`S.member` live) (rmOverlaps rm (regName r))) -> (acc, live)
+          Set r e | isJust (slotOff e) || fromSlot e, not (rmIO rm (regName r)), not (any (`S.member` live) (rmOverlaps rm (regName r))) -> (acc, live)
                   | otherwise -> (x : acc, foldr gen (foldr S.delete live (rmParts rm (regName r))) (map someName (stmtReads x)))
           Call _ c _ _ -> (x : acc, case c of
                              Std _ -> foldr gen (foldr S.delete live (callClobbers rm c)) (map someName (stmtReads x))
@@ -229,6 +247,8 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
           Todo _ _ -> (x : acc, everything)
           _ -> (x : acc, foldr gen live (map someName (stmtReads x)))
         gen = S.insert
+        fromSlot :: Expr v -> Bool
+        fromSlot e = case e of { MemE a -> isJust (slotOff a); _ -> False }
         everything = M.keysSet (rmRegs rm)
         -- the caller may read the results, and what it expects to be kept
         atReturn = S.fromList (rmRetRegs rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
@@ -242,6 +262,8 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
 
     finish range bs1 =
       let accesses = concat [ accs (bStart b) i s | b <- bs1, (i, s) <- zip [0 :: Int ..] (bStmts b) ]
+                     ++ [ (c, bitsW (widthOf m), (bStart b, length (bStmts b), Load Nothing))
+                        | b <- bs1, SomeExpr e <- ttermExprs (bTerm b), SomeExpr m@(MemE x) <- subExprs e, Just c <- [slotOff x] ]
           escaped  = any escapes (concatMap bStmts bs1)
                      || any (\b -> or [ exprEscapes e | SomeExpr e <- ttermExprs (bTerm b) ]) bs1
           span' (c, n) = (c, c + toInteger (max 1 (n `div` unitBits)))
@@ -273,44 +295,99 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
                    | (c', n', (blk, j', k)) <- accesses, c' == c, n' == n ]
           hidden   = [ (c, n, x) | sv@(c, n, x, _) <- saves, goodSave sv ]
           hiddenAt = S.fromList [ c | (c, _, _) <- hidden ]
+          -- what is read, here and by callees, and what is written and never
+          -- read: one that holds every other it overlaps is a variable, if
+          -- every write to it can be said in variables too
+          readAt   = nub ([ (c, n) | (c, n, (_, _, Load _)) <- accesses ] ++ passed)
+          writtenAt = nub [ (c, n) | (c, n, (_, _, Stored _)) <- accesses ]
+          regions  = readAt ++ [ x | x <- writtenAt, not (any (overlap x) readAt) ]
+          variables = settled [ x | x@(c, n) <- regions, isJust (someW n)
+                                  , not (any (`S.member` hiddenAt) [c .. snd (span' x) - 1])
+                                  , and [ holds x y | y <- regions, overlap x y ] ]
+          settled xs | length ok == length xs = xs
+                     | otherwise              = settled ok
+            where ok = [ x | x <- xs, and [ any (`holds` w) xs || sets xs w | w <- writtenAt, overlap x w ] ]
+          -- everything read in a slot is in variables inside it
+          sets xs w = and [ any (\x -> holds x r && holds w x) xs | r <- regions, overlap r w ]
+          holds x y = let (a1, b1) = span' x; (a2, b2) = span' y in a1 <= a2 && b2 <= b1
           locals   = if escaped then M.empty else
-                       M.fromList [ ((c, n), slotName rm c) | (c, n) <- slots
-                                  , not (c `S.member` hiddenAt), not (clashes (c, n))
-                                  -- a callee that reads more than the slot needs the memory
-                                  , and [ c == c' && n' <= n | x@(c', n') <- passed, overlap (c, n) x ] ]
-          passed    = [ (o + push + c, n) | b <- bs1, Call t _ args _ <- bStmts b
+                       M.fromList [ (x, slotName rm c) | x@(c, _) <- variables ]
+          -- the variable a slot is in, and the slot's lowest bit there
+          inLocal s@(c, _) = listToMaybe [ (nm, n, fromInteger (c - c') * unitBits) | (w@(c', n), nm) <- M.toList locals, holds w s ]
+          readLocal :: SW v -> Integer -> Maybe (Expr v)
+          readLocal w c = do
+            (nm, n, sh) <- inLocal (c, bitsW w)
+            SomeW lw <- someW n
+            let v = RegE (Reg nm lw)
+            pure (resize w (if sh == 0 then v else Shift Shr v (bitNo sh)))
+          writeLocal :: Expr v -> Integer -> Maybe [Stmt]
+          writeLocal e c
+            | Just s <- writePart e c = Just [s]
+            | inside@(_ : _) <- [ (nm, x) | (x, nm) <- M.toList locals, holds slot x ], sets variables slot =
+                -- (the value once: it may read memory, or the variables)
+                let v       = Reg (slotName rm c ++ "_w") (widthOf e)
+                    (s0, u) = case e of { Const _ -> ([], e); _ -> ([Set v e], RegE v) }
+                in Just (s0 ++ [ Set (Reg nm w) (resize w (Shift Shr u (bitNo (fromInteger (c' - c) * unitBits))))
+                               | (nm, (c', n)) <- inside, Just (SomeW w) <- [someW n] ])
+            | otherwise = Nothing
+            where slot = (c, bitsW (widthOf e))
+          writePart :: Expr v -> Integer -> Maybe Stmt
+          writePart e c = do
+            let k = bitsW (widthOf e)
+            (nm, n, sh) <- inLocal (c, k)
+            SomeW lw <- someW n
+            let v    = Reg nm lw
+                kept = 2 ^ n - 1 - (2 ^ k - 1) * 2 ^ sh :: Integer
+                at'  = if sh == 0 then id else \x -> Shift Shl x (bitNo sh)
+            pure (Set v (if k == n then resize lw e
+                         else Bin Or (Bin And (RegE v) (withKnown lw (cnst kept))) (at' (resize lw e))))
+          bitNo :: Int -> Expr 'W8
+          bitNo = cnst . toInteger
+          passed    = [ (o + pushed conv + c, n) | b <- bs1, Call t conv args _ <- bStmts b
                                           , Arg r k@(Const k') <- args, regName r == "@sp", let o = signedAt k k'
                                           , (c, n) <- calleeSlots (SomeExpr t) ]
           incoming c = if rmStackDown rm then c >= rmCallPush rm else c < negate (rmCallPush rm)
-          stackRead = M.toList (M.fromListWith max [ (c, n) | (c, n, (_, _, Load _)) <- accesses, incoming c, not (c `S.member` hiddenAt) ])
+          stackRead = M.toList (M.fromListWith max [ (c, n) | (c, n, (_, _, Load _)) <- accesses, incoming c, not (c `S.member` hiddenAt)
+                                                           , isNothing (inLocal (c, n)) ])
           localBits = M.fromList [ (nm, n) | ((_, n), nm) <- M.toList locals ]
-          byOff     = M.fromList [ (c, (nm, n)) | ((c, n), nm) <- M.toList locals ]
-          stackArgs t o =
-            [ case M.lookup k byOff of
-                Just (nm, n) | Just (SomeW lw) <- someW n -> Arg (Reg "stk" ww) (resize ww (RegE (Reg nm lw)))
-                _ -> Arg (Reg "stk" ww) (withKnown ww (MemE (atSp0 k)))
-            | (c, w) <- calleeSlots t, Just (SomeW ww) <- [someW w], let k = o + push + c ]
+          stackArgs conv t o =
+            [ Arg (Reg (stackArg (slotName rm c)) ww) (fromMaybe (withKnown ww (MemE (atSp0 k))) (readLocal ww k))
+            | (c, w) <- case t of { SomeExpr (Const _) -> calleeSlots t; _ -> outgoing o }
+            , Just (SomeW ww) <- [someW w], let k = o + pushed conv + c ]
+          -- The stack arguments of a call through a pointer, where no callee
+          -- says what it reads: the slots next to the stack pointer, up to
+          -- the first that nothing is written to, or that this function
+          -- reads itself. (Their offsets are the callee's, as 'calleeSlots'.)
+          outgoing o = next' firstArg
+            where
+              firstArg = if rmStackDown rm then rmCallPush rm else negate (rmCallPush rm)
+              next' edge = case [ (c, w) | ((k, w), nm) <- M.toList locals
+                                         , nm `S.member` written', nm `S.notMember` readHere
+                                         , let c = k - o - pushed std, if rmStackDown rm then c == edge else snd (span' (c, w)) == edge ] of
+                (c, w) : _ -> (c, w) : next' (if rmStackDown rm then snd (span' (c, w)) else c)
+                []         -> []
+          written'  = S.fromList [ nm | w <- writtenAt, (x, nm) <- M.toList locals, overlap x w ]
+          readHere  = S.fromList [ nm | (c, n, (_, _, Load _)) <- accesses, Just (nm, _, _) <- [inLocal (c, n)] ]
           -- the callee's entry sp: the call pushed its return address
-          push = if rmStackDown rm then negate (rmCallPush rm) else rmCallPush rm
+          pushed conv = if rmStackDown rm then negate (callPushes rm conv) else callPushes rm conv
           rewrite s = case s of
             Call t ks args res ->
-              let extra = concat [ stackArgs (SomeExpr t) (signedAt k k')
+              let extra = concat [ stackArgs ks (SomeExpr t) (signedAt k k')
                                  | Arg r k@(Const k') <- args, regName r == "@sp" ]
               in [mapStmtExprs toLocal (Call t ks ([ a | a@(Arg r _) <- args, regName r /= "@sp" ] ++ extra) res)]
             Store a v@(RegE x) | Just c <- slotOff a, (c, bitsW (widthOf v), regName x) `elem` hidden -> []
             Set x v@(MemE a)   | Just c <- slotOff a, (c, bitsW (widthOf v), regName x) `elem` hidden -> []
-            Store a e | Just c <- slotOff a, Just nm <- M.lookup (c, bitsW (widthOf e)) locals ->
-              [Set (Reg nm (widthOf e)) (toLocal e)]
+            Store a e | Just c <- slotOff a, Just ss <- writeLocal (toLocal e) c -> ss
             _ -> [mapStmtExprs toLocal s]
           toLocal :: Expr v -> Expr v
           toLocal = mapExpr (\e -> case e of
-            MemE a | Just c <- slotOff a, Just nm <- M.lookup (c, bitsW (widthOf e)) locals -> RegE (Reg nm (widthOf e))
+            MemE a | Just c <- slotOff a, Just v <- readLocal (widthOf e) c -> v
             _ -> e)
           bs2 = [ b { bStmts = concatMap rewrite (bStmts b)
                     , bTerm  = mapTTerm toLocal (bTerm b) } | b <- bs1 ]
       in Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])
-               (if escaped then stackRead else [])
+               stackRead
                (if escaped then Just "frame address escapes: stack slots kept as memory" else Nothing)
                range
 

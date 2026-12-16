@@ -10,12 +10,16 @@ typedef union {
     uint8_t b[4];
 } word_t;
 
+/* (with a 16-bit char, b is larger than u32: the rest of it is set first) */
+#define CLEAR(w) ((w).b[0] = (w).b[1] = (w).b[2] = (w).b[3] = 0)
+
 uint8_t wire[8];
 uint32_t decoded;
 
 static uint32_t bswap_bytes(uint32_t v)
 {
     word_t in, out;
+    CLEAR(in);
     in.u32 = v;
     out.b[0] = in.b[3];
     out.b[1] = in.b[2];
@@ -48,6 +52,7 @@ uint32_t t_byte_sum(int32_t v)
 {
     word_t w;
     uint32_t i, s = 0;
+    CLEAR(w);
     w.i32 = v;
     for (i = 0; i < 4; i++)
         s = s * 7u + w.b[i];

@@ -5,10 +5,12 @@ width-typed intermediate representation, runs meaning-preserving passes over
 it (each checked by property tests against an interpreter), and prints C.
 
 - **x86-64**: decompiled C recompiles and behaves like the original for a
-  corpus of 52 programs × gcc/clang × -O0/-O1/-O2/-Os (416/416).
-- **ARM Thumb-2** (ARMv7-M, Cortex-M3) and **TI C28x** (TMS320F28x DSPs):
-  disassembler and decompiler, used on real firmware. Round trips for both
-  are planned (`plans/0.4-roundtrip-three-archs.md`).
+  corpus of 54 programs × gcc/clang × -O0/-O1/-O2/-Os (432/432).
+- **ARM Thumb-2** (ARMv7-M, Cortex-M3): the same on an emulated Cortex-M3
+  (432/432), and used on real firmware.
+- **TI C28x** (TMS320F28x DSPs): the same programs compiled by TI's compiler
+  at four levels, checked against the source (216/216), and used on real
+  firmware.
 
 The design, and what "correct" means for each layer, is in
 `docs/structure.md`. Work is planned in `plans/`.
@@ -208,7 +210,8 @@ or a type C cannot have, however it got into the file.
   blocks. `Flow`: frame, propagation, liveness, folding. `Storage`: which
   parts of a register hold values of their own. `Cases`: a switch from a
   tree of comparisons. `Layout`: the order of the blocks. `Structure`:
-  loops/if/switch and sugar; `RunC` is its interpreter. `Disasm.Decompile`: the pipeline and the C
+  loops/if/switch and sugar; `RunC` is its interpreter, `Cond` its
+  conditions (which may call functions, in order). `Disasm.Decompile`: the pipeline and the C
   emitter. None of these know any CPU.
 - `Disasm.Notes`: what a person noted. Types and structs go into the
   printer; names are given last, by `Disasm.Decompile.Rename`, on the
@@ -268,7 +271,8 @@ unknown values stay visible, shapes not proven stay `goto`.
      code that stands before what enters it goes after it;
    - loops with `break` and `continue` (`do`/`while`/`for`, rotated loops entered at their
      test);
-   - if/else, plus nested ifs folded to `&&`;
+   - if/else, plus nested ifs folded to `&&`, also when a call or an
+     assignment stands between the tests: `a && (r = f()) == 0`;
    - `switch` with `case`/`default`/`break`, ending at the join that leaves
      the fewest gotos;
    - jumps to a shared return become `return`; a jump to where control
@@ -293,7 +297,7 @@ unknown values stay visible, shapes not proven stay `goto`.
       reach the width prints as `shl64`/`shr64`/`sar64`. The output
       includes `include/fwdec.h`, which defines these, `sext_if`, and
       `fw_ret`: what a function returning several registers returns
-      (x86-64 `rax:rdx`, C28x `ACC:XAR4`); callers unpack the ones they read;
+      (x86-64 `rax:rdx`, C28x `ACC:P`); callers unpack the ones they read;
       Checked by property P3 (random expressions compiled with UBSan).
 
 ### Tests
@@ -302,6 +306,7 @@ unknown values stay visible, shapes not proven stay `goto`.
 ./build.sh props                 # all properties
 ./build.sh props CPU 300         # one, with a case count
 ./build.sh roundtrip --out DIR --jobs 4
+./build.sh roundtrip-c28x --jobs 4      # with $C2000_CGT, see below
 ```
 
 - P1 `simplifyE keeps the value`, P2 `passes keep the meaning`: random
@@ -325,13 +330,22 @@ unknown values stay visible, shapes not proven stay `goto`.
   took, for every value. `jump tables`, `signatures`, `propagation`: the bound of a
   Thumb-2 table, parameters and results, modes a call leaves fixed.
 - `whole functions`, `whole C28x functions`: small functions in machine
-  code, and what their C must and must not say. There is no C28x round
-  trip, so those follow the manual.
+  code, and what their C must and must not say.
 - `function graphs are closed`: every jump goes to a block of the function,
   for any lifted code (gaps, overlaps, targets that were not lifted).
-- Round trip (`roundtrip/`): 52 C programs x gcc/clang x O0/O1/O2/Os,
+- Round trip (`roundtrip/`): 54 C programs x gcc/clang x O0/O1/O2/Os,
   decompiled and recompiled; results and globals compared. On x86-64, and
   with `--arch arm` on a Cortex-M3 under qemu.
+- C28x round trip (`roundtrip/run_c28x.py`): the same programs compiled by
+  TI's `cl2000` at its four lowest levels. There is no C28x to run them on,
+  so the decompiled C runs on the host, on an array that is the C28x's
+  memory, and is compared with the source, compiled for a 16-bit `int`.
+  `cl2000` must also accept the decompiled C.
+
+The C28x round trip needs TI's C2000 compiler. It is unfree (TI's licence)
+and not part of this repository: the flake fetches it from TI, for this test
+only (`nix build .#c2000-cgt`, then `C2000_CGT=result ./build.sh
+roundtrip-c28x`).
 
 The ARM tests need `arm-none-eabi-gcc` (with newlib) and `qemu-arm`, which
 `nix develop` has; without them the property says it was not run.
@@ -356,9 +370,8 @@ Builds and tests run under a cgroup memory cap (`tools/safe.sh`).
       Fewer "loops" is correct: the old count included phantom loops (jumps
       back to a shared return or tail block, and switch-table bytes decoded
       as code).
-- [ ] Next ideas: `LB *XAR7` jump tables (C28x), names for the remaining
-      ARM flags at loop heads (12 lines), mixed-width stack slots as
-      unions, call results folded into their single use, function names
+- [ ] Next ideas: names for the remaining ARM flags at loop heads (12
+      lines), call results folded into their single use, function names
       from the STM32 StdPeriph/CMSIS signatures.
 
 ## License

@@ -314,6 +314,17 @@ def localise(arch, d, funcs, sigs, defs, ref_out):
     return bad
 
 
+def find_decompiler():
+    """$ANAMORPH names the executable (the nix check sets it); else cabal's."""
+    decompiler = os.environ.get('ANAMORPH', '')
+    if not decompiler:
+        rc, dec, e = sh(['cabal', 'list-bin', '-v0', '--offline', 'anamorph'], cwd=DISASM)
+        decompiler = dec.strip()
+        if rc or not os.path.exists(decompiler):
+            sys.exit('build anamorph first (cabal build): ' + e)
+    return decompiler
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--arch', default='x86', choices=sorted(ARCHS))
@@ -325,13 +336,7 @@ def main():
     ap.add_argument('files', nargs='*')
     a = ap.parse_args()
     files = a.files or sorted(os.path.join(HERE, 'corpus', f) for f in os.listdir(os.path.join(HERE, 'corpus')) if f.endswith('.c'))
-    # $ANAMORPH names the executable (the nix check sets it); else cabal's
-    decompiler = os.environ.get('ANAMORPH', '')
-    if not decompiler:
-        rc, dec, e = sh(['cabal', 'list-bin', '-v0', '--offline', 'anamorph'], cwd=DISASM)
-        decompiler = dec.strip()
-        if rc or not os.path.exists(decompiler):
-            sys.exit('build anamorph first (cabal build): ' + e)
+    decompiler = find_decompiler()
     os.makedirs(a.out, exist_ok=True)
     jobs = [(f, cc, o) for f in files for cc in a.cc.split(',') for o in a.opt.split(',')]
     results = []

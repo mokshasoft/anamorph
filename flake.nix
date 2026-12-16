@@ -13,6 +13,13 @@
         hlib = pkgs.haskell.lib.compose;
         haskellPackages = pkgs.haskellPackages;
 
+        # TI's C28x compiler, for the C28x round trip only: the one unfree
+        # package, allowed by name. Nothing else here needs it.
+        c2000-cgt = (import nixpkgs {
+          inherit system;
+          config.allowUnfreePredicate = p: pkgs.lib.getName p == "ti-cgt-c2000";
+        }).callPackage ./nix/c2000-cgt.nix { };
+
         # Only what the package is built from: no plans, docs or build output.
         src = pkgs.lib.fileset.toSource {
           root = ./.;
@@ -47,7 +54,7 @@
           testFlags = [ "+RTS" "-M1500m" "-RTS" ];
         }) (hlib.doCheck base);
 
-        # The round trips: 51 C programs x gcc/clang x O0/O1/O2/Os,
+        # The round trips: 53 C programs x gcc/clang x O0/O1/O2/Os,
         # decompiled with the built executable and recompiled.
         roundtripOn = arch: pkgs.runCommand "anamorph-roundtrip-${arch}" {
           nativeBuildInputs = testTools ++ [ pkgs.python3 ];
@@ -59,11 +66,25 @@
           grep -q '^summary: ok \([0-9]*\)  (of \1)$' summary.txt
           mkdir -p $out && cp summary.txt $out/
         '';
+
+        # The same on the C28x: TI's compiler x its optimisation levels. The
+        # decompiled C runs on the host (the script says how). clang is the
+        # unwrapped one: the reference uses its MSP430 front end.
+        roundtripC28x = pkgs.runCommand "anamorph-roundtrip-c28x" {
+          nativeBuildInputs = [ pkgs.clang.cc pkgs.gcc pkgs.python3 ];
+        } ''
+          cp -r ${src} src && chmod -R u+w src && cd src
+          ANAMORPH=${anamorph}/bin/anamorph C2000_CGT=${c2000-cgt} \
+            python3 -I roundtrip/run_c28x.py --out "$TMPDIR/rt" --jobs $NIX_BUILD_CORES \
+            | tee summary.txt
+          grep -q '^summary: ok \([0-9]*\)  (of \1)$' summary.txt
+          mkdir -p $out && cp summary.txt $out/
+        '';
       in
       {
         packages = {
           default = anamorph;
-          inherit anamorph;
+          inherit anamorph c2000-cgt;
         };
 
         apps.default = {
@@ -75,6 +96,8 @@
           inherit props;
           roundtrip = roundtripOn "x86";
           roundtrip-arm = roundtripOn "arm";
+        } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          roundtrip-c28x = roundtripC28x;      # (TI has no other Linux build)
         };
 
         devShells.default = pkgs.mkShell {

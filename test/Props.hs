@@ -58,8 +58,8 @@ import           Disasm.IR
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
-          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
+          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
   , flatModel
@@ -118,6 +118,7 @@ main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "function graphs are closed" propClosed)
   , testProperty "function graphs are closed: link register returns" propLinkReturn
   , testProperty "propagation: modes the calling convention fixes" propModes
+  , testProperty "propagation: flags that read each other" (propPasses flagSwap)
   , cpuTests
   , armTests
   , printTests
@@ -161,9 +162,9 @@ instance Arbitrary RState where
 toSt :: RState -> St
 toSt (RState rs seed) = initSt regOf memOf
   where -- a flag read before any write has the value its copy variable
-        -- (cc.b -> cc_b) has, as on entry to a block the copy stands for it;
+        -- (cc.b -> cc_b, tf -> tf_) has, as on entry to a block the copy stands for it;
         -- a flag is one bit
-        regOf r = maybe (flagInit (map (\c -> if c == '.' then '_' else c) r)) id (lookup r named)
+        regOf r = maybe (flagInit (filter (`notElem` "._") r)) id (lookup r named)
         -- a part's variable starts with the bits its whole has
         named = zip regNames rs ++ [ (T.regName p, v `div` 2 ^ sh `mod` 2 ^ (32 :: Int))
                                    | p <- tParts, Just (w, sh) <- [partAt (T.regName p)]
@@ -322,7 +323,7 @@ apartSt st = st { stRegInit = \r -> case r of
 testRm :: RegModel
 testRm = RegModel
   { rmViews = [ (w, map T.someName ps) | (w, ps) <- tViews ]
-  , rmVirtual = elem '.', rmModes = [], rmModesAtCalls = [], rmArgRegs = regNames, rmCallerSave = concatMap withParts regNames
+  , rmVirtual = \r -> '.' `elem` r || r == "tf", rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmArgRegs = regNames, rmCallerSave = concatMap withParts regNames
   , rmRetRegs = ["r0"], rmArgsPositional = True
   , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews)
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
@@ -361,7 +362,7 @@ addr :: Int -> Word64
 addr i = fromIntegral i `shiftL` 4
 
 flagNames :: [String]
-flagNames = ["cc.e", "cc.b"]
+flagNames = ["cc.e", "cc.b", "tf"]
 
 -- | Typed propagation.
 propagateT :: [TBlock] -> [TBlock]
@@ -453,6 +454,15 @@ propLinkReturn = conjoin
 
 -- | A mode register has its conventional value at entry and after a call,
 -- whatever the function set it to.
+-- | Two flags that change places (through a third), read in the next block:
+-- each one's value is in the variable the other is about to be copied to.
+flagSwap :: TProg
+flagSwap = TProg
+  [ Block (addr 0) [T.Set tf (T.RegE e), T.Set e (T.Not (T.RegE b)), T.Set b (T.RegE tf)] (TTGoto (addr 1))
+  , Block (addr 1) [ T.Set r (T.Bin T.Add (T.ZExt (T.RegE e)) (T.Shift T.Shl (T.ZExt (T.RegE b)) (T.cnst 1 :: T.Expr 'T.W8)))
+                   | r <- take 1 tRegs ] (TTRet [ T.Arg r (T.RegE r) | r <- take 1 tRegs ]) ]
+  where (e, b, tf) = case tFlags of { [x, y, z] -> (x, y, z); _ -> error "tFlags" }
+
 propModes :: Property
 propModes = conjoin
   [ counterexample name (values ss === want)
@@ -594,6 +604,10 @@ genTStmt :: Gen T.Stmt
 genTStmt = frequency
   [ (6, T.Set <$> elements tRegs <*> genTSmall T.SW64)
   , (3, T.Set <$> elements tFlags <*> genTRel)
+    -- flags from flags, as under an IT condition
+  , (2, T.Set <$> elements tFlags <*> oneof
+          [ T.RegE <$> elements tFlags, T.Not . T.RegE <$> elements tFlags
+          , (\c t e -> T.Sel (T.RegE c) t (T.RegE e)) <$> elements tFlags <*> genTRel <*> elements tFlags ])
   , (6, T.Set <$> elements tParts <*> genTSmall T.SW32)
     -- x86-style writes: a 32-bit result zero-extends, an 8-bit one merges
   , (2, (\r e -> T.Set r (T.ZExt e)) <$> elements tRegs <*> genTSmall T.SW32)

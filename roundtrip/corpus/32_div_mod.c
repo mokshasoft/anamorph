@@ -11,7 +11,7 @@ static int16_t div16(int16_t a, int8_t b)
     int32_t q;
     if (b == 0)
         return 0;
-    q = a / b;                        /* int promotion: -32768 / -1 fits in int */
+    q = (int32_t)a / b;               /* -32768 / -1 does not fit in 16 bits */
     return (int16_t)(q > 32767 ? 32767 : q);
 }
 

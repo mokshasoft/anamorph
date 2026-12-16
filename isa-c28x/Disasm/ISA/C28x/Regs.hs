@@ -14,17 +14,22 @@
 --
 --  * @cmp.w@ (8 bits): the width, 16 or 32, of the last compare or
 --    flag-setting result; @cmp.lhs@, @cmp.rhs@ (32 bits): its operands,
---    zero-extended. A conditional branch is read from these
+--    zero-extended. They give N and Z, as @lhs < rhs@ and @lhs == rhs@.
+--  * @cmp.c@ (1 bit): the carry; after a subtraction, 1 for no borrow. It
+--    is a flag of its own because loads, moves and logic set N and Z and
+--    leave it. (@cmp.cnew@ holds the next one while a result that needs the
+--    old one is stored.) A conditional branch is read from these
 --    ("Disasm.ISA.C28x.Cond").
---  * @tc@ (1 bit): the test/control flag (TBIT).
+--  * @cmp.tc@ (1 bit): the test/control flag (TBIT).
 --  * @sxm@ (1 bit): sign-extension mode; @pm@ (8 bits): the product shift.
---  * @rpt@ (32 bits): the pending RPT count; @cmp.q@ (32 bits): scratch for
---    SUBCUL's quotient.
+--  * @cmp.q@ (32 bits): scratch, for a result that is set after the registers
+--    it is computed from; the index of a switch, from the load of the target
+--    to the jump.
 module Disasm.ISA.C28x.Regs
   ( r16, r32
   , acc, p, xt, t, sp, dp, ier, ifr, st1, rpc
   , xar, ar, rh, stf, rb
-  , cmpW, cmpL, cmpR, cmpQ, tc, sxm, pm, rpt
+  , cmpW, cmpL, cmpR, cmpQ, cf, cfNew, tc, sxm, pm
   , someReg
   , registers
   ) where
@@ -37,14 +42,13 @@ r16 = reg
 r32 :: String -> Reg 'W32
 r32 = reg
 
-acc, p, xt, cmpL, cmpR, cmpQ, rpt :: Reg 'W32
+acc, p, xt, cmpL, cmpR, cmpQ :: Reg 'W32
 acc = r32 "ACC"
 p = r32 "P"
 xt = r32 "XT"
 cmpL = r32 "cmp.lhs"
 cmpR = r32 "cmp.rhs"
 cmpQ = r32 "cmp.q"
-rpt = r32 "rpt"
 
 t, sp, dp, ier, ifr, st1 :: Reg 'W16
 t = r16 "T"
@@ -77,8 +81,10 @@ cmpW, pm :: Reg 'W8
 cmpW = reg "cmp.w"
 pm = reg "pm"
 
-tc, sxm :: Reg 'W1
-tc = reg "tc"
+tc, sxm, cf, cfNew :: Reg 'W1
+cf = reg "cmp.c"
+cfNew = reg "cmp.cnew"
+tc = reg "cmp.tc"
 sxm = reg "sxm"
 
 -- | The register file ('Disasm.IR.rmRegs'): every register the register
@@ -88,13 +94,13 @@ registers = map someReg $
   ["ACC", "AL", "AH", "P", "PL", "PH", "XT", "T", "TL", "SP", "DP", "IER", "IFR", "ST1", "RPC"]
   ++ concat [ ["XAR" ++ show n, "AR" ++ show n] | n <- [0 .. 7 :: Int] ]
   ++ [ "R" ++ show n ++ "H" | n <- [0 .. 7 :: Int] ] ++ ["STF", "RB"]
-  ++ ["tc", "sxm", "pm", "rpt", "cmp.w", "cmp.lhs", "cmp.rhs", "cmp.q"]
+  ++ ["cmp.tc", "sxm", "pm", "cmp.w", "cmp.lhs", "cmp.rhs", "cmp.c", "cmp.cnew", "cmp.q"]
 
 -- | The width of a register, by name.
 regBits :: String -> Int
 regBits n
   | n `elem` ["AL", "AH", "PL", "PH", "T", "TL", "SP", "DP", "IER", "IFR", "ST1"] || take 2 n == "AR" = 16
-  | n `elem` ["tc", "sxm"] = 1
+  | n `elem` ["cmp.tc", "sxm", "cmp.c", "cmp.cnew"] = 1
   | n `elem` ["cmp.w", "pm"] = 8
   | otherwise = 32
 

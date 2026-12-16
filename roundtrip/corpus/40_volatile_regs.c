@@ -36,7 +36,7 @@ uint32_t t_gpio(uint32_t set, uint32_t clr, uint8_t toggle_pin)
 {
     GPIO_ODR = GPIO_ODR | set;
     GPIO_ODR = GPIO_ODR & ~clr;
-    GPIO_ODR = GPIO_ODR ^ (1u << (toggle_pin & 31u));
+    GPIO_ODR = GPIO_ODR ^ ((uint32_t)1 << (toggle_pin & 31u));
     return GPIO_ODR;
 }
 

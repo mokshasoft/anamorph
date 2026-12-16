@@ -45,6 +45,7 @@ library core
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
       Disasm.Decompile.Cases
+      Disasm.Decompile.Cond
       Disasm.Decompile.Flow
       Disasm.Decompile.Frame
       Disasm.Decompile.Layout

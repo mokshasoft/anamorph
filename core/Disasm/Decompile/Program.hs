@@ -61,11 +61,12 @@ import           Disasm.Decompile.Flow
   )
 import           Disasm.Decompile.Frame (Frame(frBlocks, frIncoming, frLocals, frSlots), framePass)
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmArgsPositional, rmCallerSave, rmCodePtr, rmRetRegs)
+  ( RegModel(rmArgRegs, rmArgsPositional, rmCallerSave, rmCodePtr, rmModes, rmRetRegs)
   , callClobbers
   , rmOverlaps
   , rmParts
   , rmSplit
+  , usualArgs
   )
 import           Disasm.IR.Typed
   ( Conv(Std)
@@ -94,6 +95,10 @@ data Sig = Sig
   , sigCalled   :: Bool            -- ^ whether anything calls it directly (else the
                                    --   results are a guess)
   , sigClobbers :: [String]        -- ^ the caller-save registers a call may change
+                                   --   (as 'callClobbers' gives them)
+  , sigLeaves   :: [(String, Integer)] -- ^ mode registers (the data page) it always
+                                   --   returns with one constant in. A compiler that
+                                   --   sees both functions does not set them again
   }
 
 -- | Which reads count when looking for parameters and results: those an
@@ -109,7 +114,7 @@ buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
 buildProgram isa sem img extra = Program funcs sigs
   where
     sigs = M.fromList [ (f, Sig (M.findWithDefault [] f params) (M.findWithDefault [] f stackSlots)
-                                (results f) (f `M.member` rets) (M.findWithDefault [] f clobbers))
+                                (results f) (f `M.member` rets) (M.findWithDefault [] f clobbers) (leavesOf f))
                       | f <- S.toList funcs ]
 
     rm0   = semRegs sem
@@ -131,15 +136,53 @@ buildProgram isa sem img extra = Program funcs sigs
              | otherwise          = fixc (k + 1) m'
       where m' = M.map (S.fromList . clobbersOf m) blocksOf
     allSave = rmCallerSave rm0
-    clobbersOf m bs =
-      [ c | c <- allSave
-          , or [ hit m c s | b <- bs, s <- bStmts b ] ]
+    clobbersOf m bs = direct ++ [ c | c <- allSave, c `notElem` direct, hs@(_ : _) <- [rmSplit rm0 c], all (`elem` direct) hs ]
+      where direct = [ c | c <- allSave, or [ hit m c s | b <- bs, s <- bStmts b ] ]
     hit m c s = case s of
-      Set w _ -> regName w `elem` rmOverlaps rm0 c
+      Set w _ -> c `elem` rmParts rm0 (regName w)
       Call (Const g) (Std _) _ _ | Just cs <- M.lookup (fromInteger g) m -> c `S.member` cs
       Call{}  -> True
       Todo{}  -> True
       _       -> False
+
+    -- The mode registers each function returns with a constant in, whatever
+    -- path it took: forward over its blocks, the greatest solution of "every
+    -- path agrees"; a call leaves what its callee does (fixpoint over the
+    -- call graph, starting from nothing known).
+    leavesOf f = M.toList (M.findWithDefault M.empty f leaves)
+    leaves = fixl (0 :: Int) (M.map (const M.empty) blocksOf)
+    fixl n m | n >= 8 || m' == m = m
+             | otherwise         = fixl (n + 1) m'
+      where m' = M.mapWithKey (leavesWith m) blocksOf
+    leavesWith m f bs = case [ foldl (modeStep m) e (bStmts b) | b <- bs, TTRet _ <- [bTerm b], Just e <- [M.lookup (bStart b) ins] ] of
+      []       -> M.empty
+      e : more -> foldr agreeing e more
+      where
+        byS = M.fromList [ (bStart b, b) | b <- bs ]
+        ins = flow (M.singleton f M.empty) [f]
+        flow seen [] = seen
+        flow seen (a : work) = case (M.lookup a byS, M.lookup a seen) of
+          (Just b, Just e) ->
+            let out = foldl (modeStep m) e (bStmts b)
+                (seen', more) = foldl (reach out) (seen, []) (succsOf (bTerm b))
+            in flow seen' (more ++ work)
+          _ -> flow seen work
+        reach out (seen, more) s = case M.lookup s seen of
+          Nothing -> (M.insert s out seen, s : more)
+          Just e | e' /= e   -> (M.insert s e' seen, s : more)
+                 | otherwise -> (seen, more)
+            where e' = agreeing out e
+    agreeing a b = M.mapMaybe id (M.intersectionWith (\x y -> if x == y then Just x else Nothing) a b)
+    modeStep m e s = case s of
+      Set r v | regName r `elem` rmModes rm0 -> case v of
+        Const k -> M.insert (regName r) k e
+        _       -> M.delete (regName r) e
+      Call t c _ _ -> M.union (case (t, c) of
+                                 (Const g, Std _) -> M.findWithDefault M.empty (fromInteger g) m
+                                 _ -> M.empty)
+                              (foldr M.delete e (changedBy t c))
+      Todo{} -> M.empty
+      _      -> e
     lift  = semLift sem
     step  = fromIntegral (max 1 (isaAlign isa))
     end   = imgBase img + imgSize img
@@ -177,7 +220,7 @@ buildProgram isa sem img extra = Program funcs sigs
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
     blocksOf = M.fromList [ (f, linkReturns rm (functionBlocks isa lift funcs img f)) | f <- S.toList funcs ]
     frameWith (ps, ss) f = framePass rm unitBits (calleeSlots ss) f
-                       (map (annotateCalls rm (`M.lookup` ps) (`M.lookup` clobbers)) (M.findWithDefault [] f blocksOf))
+                       (map (annotateCalls rm (`M.lookup` ps) (`M.lookup` clobbers) leavesOf) (M.findWithDefault [] f blocksOf))
 
     calleeSlots ss (SomeExpr t) = case t of
       Const g -> M.findWithDefault [] (fromInteger g) ss
@@ -373,10 +416,11 @@ paramsOf cfg entry bs =
 -- AL returns at most AL, so this does not make ACC a parameter). An
 -- unlifted instruction reads what its plugin says; one that may read
 -- anything, and unknown code past the lifted region, may read every
--- argument register (inventing a parameter is harmless, losing one is not).
+-- usual argument register (inventing a parameter is harmless, losing one is
+-- not).
 paramCfg :: Evidence -> RegModel -> Bool -> Maybe (S.Set String) -> [TBlock] -> LiveCfg
 paramCfg ev rm pointed callersRead bs = LiveCfg
-  { lcRm = rm, lcAll = possibly (S.fromList (rmArgRegs rm)), lcAtRet = const atReturn, lcCallRd = const S.empty
+  { lcRm = rm, lcAll = possibly (S.fromList (usualArgs rm)), lcAtRet = const atReturn, lcCallRd = const S.empty
   , lcResults = \_ _ -> [], lcKeep = const False }
   where
     atReturn = case callersRead of

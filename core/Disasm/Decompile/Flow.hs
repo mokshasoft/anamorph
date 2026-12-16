@@ -52,12 +52,13 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmIO, rmRegs, rmVirtual)
+  ( RegModel(rmIO, rmRegs, rmVirtual)
   , callClobbers
   , rmCallerSave
   , rmOverlaps
   , rmParts
   , rmSplit
+  , usualArgs
   )
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
@@ -68,18 +69,20 @@ import           Disasm.IR.Typed
   , Expr(Const, Logic, RegE, Rel)
   , LogOp(LAnd, LOr)
   , Reads(ReadsAny, ReadsRegs)
-  , Reg(regName)
+  , Reg(regName, regW)
   , RelOp(UGe, UGt, ULe, ULt)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
   , Stmt(Call, Comment, Set, Store, Todo)
   , W(W1)
+  , cnst
   , hasMem
   , mapStmtExprs
   , regsOf
   , someName
   , stmtReads
   , substReg
+  , withKnown
   )
 import           Disasm.IR.Typed.Simplify (notE, simplifyT)
 
@@ -121,20 +124,24 @@ simplifyStmt s = case s of
 -- (a part of a register already passed whole would only repeat it). A
 -- direct call with the usual convention to a function whose clobbers are
 -- known keeps the caller-save registers it leaves alone.
-annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> TBlock -> TBlock
-annotateCalls rm params clobbers b = b { bStmts = map ann (bStmts b) }
+annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> (Word64 -> [(String, Integer)]) -> TBlock -> TBlock
+annotateCalls rm params clobbers leaves b = b { bStmts = concatMap (\s -> ann s : modesAfter s) (bStmts b) }
   where
     ann s = case s of
       Call t c _ res ->
         let rs = case t of
               Const g | Just ps <- params (fromInteger g) -> ps
-              _ -> [ r | r <- rmArgRegs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (rmArgRegs rm)) ]
+              _ -> [ r | r <- usualArgs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (usualArgs rm)) ]
             c' = case (t, c) of
               (Const g, Std _) | Just cs <- clobbers (fromInteger g) ->
                 Std [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ]
               _ -> c
         in Call t c' [ Arg r (RegE r) | n <- rs, SomeReg r <- [someRegOf rm n] ] res
       _ -> s
+    -- the constants the callee leaves in mode registers
+    modesAfter s = case s of
+      Call (Const g) (Std _) _ _ -> [ Set r (withKnown (regW r) (cnst v)) | (n, v) <- leaves (fromInteger g), SomeReg r <- [someRegOf rm n] ]
+      _ -> []
 
 -- | A register the register model names (an argument, a result, the
 -- stack pointer, a part of a split register), from the architecture's

@@ -31,7 +31,7 @@ uint32_t t_set_ctrl(uint8_t mode, uint8_t enable, uint8_t fault, uint8_t div)
         ctrl.fault = 0;
     ctrl.pwm_div = div & 127u;
     ctrl.channel = (uint32_t)((ctrl.channel + 1u) & 15u);
-    return ctrl.mode | (ctrl.enable << 3) | (ctrl.fault << 4) | (ctrl.pwm_div << 9) | (ctrl.channel << 16);
+    return ctrl.mode | (ctrl.enable << 3) | ((uint32_t)ctrl.fault << 4) | ((uint32_t)ctrl.pwm_div << 9) | ((uint32_t)ctrl.channel << 16);
 }
 
 int32_t t_calibrate(int16_t raw, int16_t new_off, uint8_t new_gain)

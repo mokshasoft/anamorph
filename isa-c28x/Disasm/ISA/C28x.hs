@@ -7,9 +7,9 @@
 -- ("Disasm.ISA.C28x.Tables", generated from TI SPRU430F): the first
 -- entry whose fixed bits match the fetched words wins. Its length comes
 -- from how many words the manual draws, so a 2-word instruction fetches
--- its second word too. An instruction that RPT repeats and that is lifted
--- with its count is an entry of two words, @RPT || x@. Operand field bits are pulled out generically by
--- "Disasm.ISA.C28x.Pattern".
+-- its second word too. Operand field bits are pulled out generically by
+-- "Disasm.ISA.C28x.Pattern". RPT and the instruction it repeats are one
+-- instruction here, @RPT || x@: what x does depends on it.
 --
 -- Anything not in the table decodes to a one-word @.word@ placeholder so
 -- the sweep resynchronises on the next word rather than guessing.
@@ -19,6 +19,7 @@ module Disasm.ISA.C28x
 
 import           Data.Bits ((.&.))
 import           Data.List (find)
+import           Data.Maybe (listToMaybe)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(WordAddressed)
@@ -31,8 +32,10 @@ import           Disasm.Core
   , imgUnit
   , imgUnitsFrom
   )
+import qualified Disasm.ISA.C28x.Op as Op
 import           Disasm.ISA.C28x.Pattern
-  ( Pattern(patFixed, patLen, patMnem, patSyntax)
+  ( Pattern(patFixed, patLen, patMnem, patOp, patRepeat, patSyntax)
+  , Repeat(Repeats)
   , extractOperands
   )
 import qualified Disasm.ISA.C28x.Sem as Sem
@@ -58,22 +61,61 @@ isa = Isa
 decode :: Image -> Word64 -> Either DecodeError Instruction
 decode img addr = do
   w0 <- imgUnit img addr
-  case find (matches w0) patterns of
+  case find (matchesAt addr w0) patterns of
     Nothing  -> pure (placeholder addr w0)
     Just pat -> do
       raws <- imgUnitsFrom img addr (patLen pat)
-      pure Instruction
-        { insnAddr     = addr
-        , insnUnits    = patLen pat
-        , insnMnemonic = patMnem pat
-        , insnOps      = extractOperands pat raws
-        , insnRaw      = raws
-        , insnComment  = Just (patSyntax pat)
-        }
+      let insn = Instruction
+            { insnAddr     = addr
+            , insnUnits    = patLen pat
+            , insnMnemonic = patMnem pat
+            , insnOps      = extractOperands pat raws ++ jumpTable img addr w0
+            , insnRaw      = raws
+            , insnComment  = Just (patSyntax pat)
+            }
+      pure $ if patOp pat `elem` [Op.RPT_K8bit, Op.RPT_loc16] then maybe insn (Sem.repeated insn) (repeats (addr + fromIntegral (patLen pat))) else insn
   where
-    matches w0 p = and (zipWith fits (Just w0 : map later [1 ..]) (patFixed p))
-    later i = either (const Nothing) Just (imgUnit img (addr + i))
+    -- the instruction at an address, if RPT repeats it
+    repeats a = do
+      w <- either (const Nothing) Just (imgUnit img a)
+      pat <- find (matchesAt a w) patterns
+      if patRepeat pat == Repeats then either (const Nothing) Just (decode img a) else Nothing
+    matchesAt a w0 p = and (zipWith fits (Just w0 : map (later a) [1 ..]) (patFixed p))
+    later a i = either (const Nothing) Just (imgUnit img (a + i))
     fits w (mask, match) = mask == 0 || fmap (.&. mask) w == Just match
+
+-- | The jump table of a dense switch, as TI's compiler writes it:
+--
+-- > CMPB AL,#last; SB default,HI
+-- > MOVL XAR7,#table; MOVL ACC,XAR7; (add twice the index); MOVL XAR7,ACC
+-- > MOVL XAR7,*+XAR7[0]; LB *XAR7
+--
+-- The load gets the table's address (@table@), from which the semantics
+-- have the index whatever way it was added; the jump gets the targets
+-- (@case@). Without the comparison nothing says how long the table is, and
+-- the jump stays one through a pointer.
+jumpTable :: Image -> Word64 -> Word16 -> [Operand]
+jumpTable img addr w0 = case w0 of
+  0xC5C7 | at (addr + 1) == Just 0x7620 -> [ Field "table" (toInteger tbl) | Just (tbl, _) <- [table addr] ]
+  0x7620 | at (addr - 1) == Just 0xC5C7 -> [ Field "case" (toInteger c) | Just (_, cs) <- [table (addr - 1)], c <- cs ]
+  _ -> []
+  where
+    at a = either (const Nothing) Just (imgUnit img a)
+    before a n = [ (a', w) | k <- [1 .. n], k <= a, let a' = a - k, Just w <- [at a'] ]
+    table load = listToMaybe
+      [ (tbl, cs) | at (load - 1) == Just 0x1EA7                       -- MOVL XAR7,ACC
+                  , (a, hi) : _ <- [[ x | x@(_, w) <- before load 14, w .&. 0xFFC0 == 0x76C0 ]]
+                  , 0x06A7 `elem` map snd (before load (load - a))     -- MOVL ACC,XAR7
+                  , Just lo <- [at (a + 1)]
+                  , let tbl = fromIntegral (hi .&. 0x3F) * 0x10000 + fromIntegral lo
+                  , (_, cmp) : _ <- [[ x | x@(g, w) <- before a 10, w .&. 0xFE00 == 0x5200, Just b <- [at (g + 1)], higher b ]]
+                  , Just cs <- [mapM (entry tbl) [0 .. fromIntegral (cmp .&. 0xFF)]] ]
+    higher b = b .&. 0xFF00 == 0x6600 || b == 0xFFE6                   -- SB, B ..,HI
+    entry tbl i = do
+      lo <- at (tbl + 2 * i)
+      hi <- at (tbl + 2 * i + 1)
+      let target = fromIntegral hi * 0x10000 + fromIntegral lo
+      target <$ at target
 
 -- | One-word unknown: rendered as data, flagged so it stands out.
 placeholder :: Word64 -> Word16 -> Instruction
@@ -88,12 +130,16 @@ placeholder addr w0 = Instruction
 
 format :: Instruction -> String
 format insn =
-  let ops = case insnOps insn of
+  let cases = length [ () | Field "case" _ <- insnOps insn ]
+      ops = case [ o | o <- insnOps insn, not (ofTable o) ] of
               [] -> ""
               os -> " " ++ commaSep (map fmtOp os)
       tgt = maybe "" ("  -> " ++) (branchTarget insn)
       cmt = maybe "" (" ; " ++) (insnComment insn)
-  in insnMnemonic insn ++ ops ++ tgt ++ cmt
+      sw  = if cases > 0 then " ; switch, " ++ show cases ++ " cases" else ""
+  in insnMnemonic insn ++ ops ++ tgt ++ cmt ++ sw
+  where
+    ofTable o = case o of { Field n _ -> n `elem` ["case", "table"]; _ -> False }
 
 -- | Resolve a PC-relative branch target to an absolute word address.
 -- Verified against this image: every 16-bit @B@ target computed as

@@ -229,6 +229,7 @@ data Op
   | FLIP_AX
   | LSL_AX_T
   | LSR_AX_T
+  | MAX_AX_loc16
   | MIN_AX_loc16
   | MOV_loc16_AX_COND
   | MOV_PM_AX
@@ -263,7 +264,7 @@ data Op
   | AND_ACC_K16bit_Shl_K0_15
   | INTR_INTx
   | OR_ACC_K16bit_Shl_K0_15
-  | XOR_ACC_K16bit_Shl
+  | XOR_ACC_K16bit_Shl_K0_15
   | ASR_AX_K1_16
   | LSL_AX_K1_16
   | LSR_AX_K1_16
@@ -391,7 +392,6 @@ data Op
   | MOVL_XAR7_loc32
   | MOVZ_AR6_loc16
   | MOVZ_AR7_loc16
-  | RPT_K8bit_PREAD_loc16_IndXAR7
   | RPT_K8bit
   | RPT_loc16
   | SBF_8bitOffset_EQ
@@ -435,5 +435,4 @@ data Op
   | MOVZ_AR0_5_loc16
   | SB_8bitOffset_COND
   | TBIT_loc16_Kbit
-  | ADD_ACC_loc16_Shl_0_15
   deriving (Eq, Ord, Show, Enum, Bounded)

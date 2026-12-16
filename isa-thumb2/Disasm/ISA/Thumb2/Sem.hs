@@ -43,8 +43,8 @@ import qualified Disasm.Core as C
 import           Disasm.IR
   ( RegModel
         ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
-          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
+          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -92,6 +92,7 @@ regModel = RegModel
   , rmModes      = []
   , rmModesAtCalls = []
   , rmArgRegs    = ["r0", "r1", "r2", "r3"]
+  , rmRareArgs   = []
   , rmCallerSave = ["r0", "r1", "r2", "r3", "ip", "lr", "tmp", "rrx"] ++ map regName flagRegs
   , rmRetRegs    = ["r0", "r1"]
   , rmArgsPositional = True

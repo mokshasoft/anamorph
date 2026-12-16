@@ -14,7 +14,7 @@ static uint32_t extract(uint32_t v, uint32_t pos, uint32_t width)
         return 0;
     if (width > 32u - pos)
         width = 32u - pos;
-    mask = width >= 32u ? 0xFFFFFFFFu : ((1u << width) - 1u);
+    mask = width >= 32u ? 0xFFFFFFFFu : (((uint32_t)1 << width) - 1u);
     return (v >> pos) & mask;
 }
 
@@ -26,7 +26,7 @@ static uint32_t insert(uint32_t v, uint32_t field, uint32_t pos, uint32_t width)
         return v;
     if (width > 32u - pos)
         width = 32u - pos;
-    mask = width >= 32u ? 0xFFFFFFFFu : ((1u << width) - 1u);
+    mask = width >= 32u ? 0xFFFFFFFFu : (((uint32_t)1 << width) - 1u);
     return (v & ~(mask << pos)) | ((field & mask) << pos);
 }
 

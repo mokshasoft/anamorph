@@ -8,11 +8,11 @@
 -- recognised.
 module Disasm.Decompile.Structure
   ( C(..)
+  , Condition
   , LoopKind(..)
   , structured
   , sugar
   , gotoCounts
-  , negT
   ) where
 
 import           Data.List (inits, sortOn)
@@ -32,6 +32,7 @@ import           Disasm.Decompile.CFG
   , mapCases
   , mapTargets
   )
+import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test), both, condParts, oneOf)
 import           Disasm.Decompile.Layout (layout)
 import           Disasm.IR.Typed
   ( Arg(Arg)
@@ -43,8 +44,10 @@ import           Disasm.IR.Typed
   , Stmt(Call, Set)
   , W(W1)
   , hasMem
+  , hasUnk
   , regsOf
   , someName
+  , stmtRegs
   )
 
 -- | A function's blocks (the entry first) as structured code. They are put
@@ -98,17 +101,19 @@ returns rets = concatMap go
       CSwitchS e arms -> [CSwitchS e [ (ls, concatMap go b) | (ls, b) <- arms ]]
       _               -> [c]
 
-data LoopKind = DoWhile !(Expr 'W1) | Forever | While !(Expr 'W1) | For !Stmt !(Expr 'W1) !Stmt
+type Condition = Cond Stmt (Expr 'W1)
+
+data LoopKind = DoWhile !Condition | Forever | While !Condition | For !Stmt !Condition !Stmt
   deriving (Show)
 
 data C
   = CStmt    !Stmt
-  | CIf      !(Expr 'W1) ![C] ![C]
+  | CIf      !Condition ![C] ![C]
   | CLoop    !LoopKind ![C]
   | CGoto    !Word64
-  | CIfGoto  !(Expr 'W1) !Word64
+  | CIfGoto  !Condition !Word64
   | CBreak
-  | CIfBreak !(Expr 'W1)
+  | CIfBreak !Condition
   | CContinue
   | CLabel   !Word64
   | CRet     ![Arg]
@@ -142,19 +147,19 @@ structure rets end (b:bs)
           -- the jumps back before the last one
           others = [ x | x <- init body, jumpsBack rets h x ]
           loop = case others of
-            [] -> CLoop (case bTerm (last body) of { TTIf c _ _ -> DoWhile c; _ -> Forever }) (breakify exitA (plain body))
+            [] -> CLoop (case bTerm (last body) of { TTIf c _ _ -> DoWhile (Test c); _ -> Forever }) (breakify exitA (plain body))
             -- the first of them closes a do-while of its own, at the start
             x : _ | TTIf c _ _ <- bTerm x, (inner, _ : more) <- break ((== bStart x) . bStart) body
                   , out <- leaveOf x more
                   , exitI <- if null out then bStart <$> listToMaybe more else Nothing ->
               CLoop Forever (breakify exitA (continues h
-                (CLoop (DoWhile c) (breakify exitI (plain (inner ++ [x]))) : out ++ structure rets Nothing (closing more))))
+                (CLoop (DoWhile (Test c)) (breakify exitI (plain (inner ++ [x]))) : out ++ structure rets Nothing (closing more))))
             _ -> CLoop Forever (breakify exitA (continues h (straight rets Nothing (closing body))))
           -- the last jump back is the end of the body; a conditional one
           -- leaves the loop otherwise
           closing run = init run ++ [ended (last run)]
           end' = case bTerm (last body) of
-            TTIf c _ _ | not (null others) -> [CIfBreak (negT c)]
+            TTIf c _ _ | not (null others) -> [CIfBreak (Test (negT c))]
             _ -> []
       in addTo end' loop : leave ++ structure rets end rest
   | otherwise = straight rets end (b:bs)
@@ -175,7 +180,7 @@ straight rets end (b:bs) =
         -- the shapes below assume the fallthrough is the next block, as it
         -- is in lifted code; anything else gets an explicit goto
         TTIf c t n
-          | not (isNext n bs || (null bs && Just n == end)) -> body ++ [CIfGoto c t] ++ [CGoto n] ++ structure rets end bs
+          | not (isNext n bs || (null bs && Just n == end)) -> body ++ [CIfGoto (Test c) t] ++ [CGoto n] ++ structure rets end bs
         TTSwitch e cs
           | Just (arms, rest) <- switchArms rets end cs bs -> body ++ [CSwitchS (SomeExpr e) arms] ++ structure rets end rest
           | otherwise -> body ++ [CSwitch (SomeExpr e) cs] ++ structure rets end bs
@@ -280,7 +285,7 @@ breakify (Just x) = map go
 structureIf :: Rets -> Maybe Word64 -> Expr 'W1 -> Word64 -> Word64 -> [TBlock] -> [C]
 structureIf rets end c t _ bs
   | t == curStart = structure rets end bs                      -- branch to next
-  | M.member t rets = CIfGoto c t : structure rets end bs              -- jump to a shared return
+  | M.member t rets = CIfGoto (Test c) t : structure rets end bs              -- jump to a shared return
   | t > curStart, Just _ <- blockAt t bs =
       let (thenBs, afterBs) = span ((< t) . bStart) bs
       in case elseSkip thenBs afterBs of
@@ -288,12 +293,12 @@ structureIf rets end c t _ bs
              let (elseBs, rest) = span ((< j) . bStart) afterBs
              -- falling off the then-arm reaches the join j (its jump there
              -- is dropped), not t: a jump to t from inside it stays a goto
-             in CIf (negT c) (structure rets (Just j) (dropSkip j thenBs)) (structure rets (Just j) elseBs)
+             in CIf (Test (negT c)) (structure rets (Just j) (dropSkip j thenBs)) (structure rets (Just j) elseBs)
                   : structure rets end rest
-           Nothing -> CIf (negT c) (structure rets (Just t) thenBs) [] : structure rets end afterBs
+           Nothing -> CIf (Test (negT c)) (structure rets (Just t) thenBs) [] : structure rets end afterBs
   | Just t == end, not (null bs) =                        -- skip rest of this arm
-      [CIf (negT c) (structure rets end bs) []]
-  | otherwise = CIfGoto c t : structure rets end bs            -- backward / outside
+      [CIf (Test (negT c)) (structure rets end bs) []]
+  | otherwise = CIfGoto (Test c) t : structure rets end bs            -- backward / outside
   where
     curStart = case bs of (b:_) -> bStart b; [] -> maxBound
     -- (j may be where this run ends; if that only returns, a then-body that
@@ -336,6 +341,9 @@ gotoCounts = M.fromListWith (+) . map (\t -> (t, 1)) . concatMap go
 --  * @for (;;) { if (c) break; ... }@ becomes @while (!c) { ... }@;
 --  * @v = init; while (c) { ...; v = step; }@ becomes a @for@ loop;
 --  * @if (a) { if (b) { X } }@ becomes @if (a && b) { X }@;
+--  * a test that jumps to the else, or away, after a statement joins the
+--    condition: @if (a) { s; if (b) goto L; B } else { L: X }@ becomes
+--    @if (a && (s, !b)) { B } else { X }@;
 --  * @r = f(...); return r;@ becomes @return f(...);@;
 --  * jumps to where control goes anyway go away ('joins').
 sugar :: [C] -> [C]
@@ -348,7 +356,7 @@ sugar cs0 = iterate pass cs0 !! 3
           | M.lookup l used == Just 1
           , (pre, CLabel l' : post) <- break isLabelL body, l' == l
           , all isPlain post, not (any continuing pre)
-          = goList (loopOf (map go post ++ [CIfBreak (negT c)]) pre : rest)
+          = goList (loopOf (map go post ++ [CIfBreak (negC c)]) pre : rest)
           where isLabelL (CLabel x) = x == l
                 isLabelL _          = False
         goList (CGoto l : CLoop Forever body : rest)
@@ -360,7 +368,7 @@ sugar cs0 = iterate pass cs0 !! 3
           where isLabelL (CLabel x) = x == l
                 isLabelL _          = False
         goList (CStmt s@(Set v _) : CLoop (While c) body : rest)
-          | regName v `elem` names c
+          | regName v `elem` condNames c
           , not (null body), CStmt u@(Set v' e) <- last body, regName v' == regName v, regName v `elem` names e
           , not (any hasGotoOrLabel body), not (any continuing body)
           = goList (CLoop (For s c u) (init body) : rest)
@@ -373,14 +381,31 @@ sugar cs0 = iterate pass cs0 !! 3
 
         go (CLoop Forever body) =
           case dropUnused (goList body) of
-            (CIfBreak c : rest) -> CLoop (While (negT c)) rest
+            (CIfBreak c : rest) -> CLoop (While (negC c)) rest
             body'               -> CLoop Forever body'
         go (CLoop k body) = CLoop k (goList body)
         go (CIf a th [])
-          | [CIf b th2 []] <- dropUnused (goList th) = CIf (Logic LAnd a b) th2 []
+          | [CIf b th2 []] <- dropUnused (goList th) = CIf (andC a b) th2 []
+          -- (the goto may well stay: no calls for that)
+          | Just (b, l, []) <- leaving th, not (calls b) = CIfGoto (andC a b) l
+        go (CIf a th el)
+          | Just (b, l, rest) <- leaving th, l `elem` [ x | CLabel x <- takeWhile isLabel el ] = go (CIf (andC a (negC b)) rest el)
         go (CIf c a b)    = CIf c (goList a) (goList b)
         go (CSwitchS e arms) = CSwitchS e [ (ls, goList body) | (ls, body) <- arms ]
         go c              = c
+
+        -- starts with a test that may jump away, or one after a statement
+        -- that a condition can hold
+        leaving cs = case dropUnused cs of
+          CIfGoto e l : rest -> Just (e, l, rest)
+          CStmt s : more | inCond s, CIfGoto e l : rest <- dropUnused more -> Just (After s e, l, rest)
+          _ -> Nothing
+        inCond s = case s of
+          Set _ e       -> not (hasUnk e)
+          Call _ _ _ rs -> length rs <= 1
+          _             -> False
+        calls c = not (null [ () | Left (Call _ _ _ _) <- condParts c ])
+        isLabel c = case c of { CLabel _ -> True; _ -> False }
 
         dropUnused = filter (\c -> case c of
                                      CLabel l -> M.member l used
@@ -422,9 +447,9 @@ joins again fall brk = go
         | l `S.member` next -> go rest
         | l `S.member` brk  -> CBreak : go rest
       CIfGoto e l
-        | l `S.member` next -> [ c | hasMem e ] ++ go rest       -- (it may read a device)
+        | l `S.member` next -> [ c | observed e ] ++ go rest       -- (it may read a device)
         | l `S.member` brk  -> CIfBreak e : go rest
-        | l `S.member` fall -> [CIf (negT e) (go rest) []]
+        | l `S.member` fall -> [CIf (negC e) (go rest) []]
       CContinue | again, null rest -> []
       CIf e a []
         | (CContinue : a') <- reverse a, again, not (null rest)
@@ -447,7 +472,7 @@ joins again fall brk = go
     entry out (CBreak : _) _ = out
     entry _ [] after = after
     entry _ _ _ = S.empty
-    tidy e [] b@(_ : _) = CIf (negT e) b []
+    tidy e [] b@(_ : _) = CIf (negC e) b []
     tidy e a b = CIf e a b
 
 -- | Without the code after a return or jump that no label leads to (a
@@ -478,6 +503,24 @@ reached used = go
       CLoop _ b       -> any entered b
       CSwitchS _ arms -> any (any entered . snd) arms
       _               -> False
+
+andC :: Condition -> Condition -> Condition
+andC = both (Logic LAnd)
+
+negC :: Condition -> Condition
+negC c = case c of
+  Test e    -> Test (negT e)
+  After s d -> After s (negC d)
+  Both a b  -> oneOf (Logic LOr) (negC a) (negC b)
+  OneOf a b -> andC (negC a) (negC b)
+
+condNames :: Condition -> [String]
+condNames c = concat [ either (map someName . stmtRegs) names p | p <- condParts c ]
+
+-- | Evaluating it is more than a test: it changes something, or may read a
+-- device.
+observed :: Condition -> Bool
+observed = any (either (const True) hasMem) . condParts
 
 names :: Expr w -> [String]
 names = map someName . regsOf

@@ -18,7 +18,7 @@ module Disasm.IR.Typed.Simplify
   , notE
   ) where
 
-import           Data.Bits ((.&.))
+import           Data.Bits ((.&.), (.|.))
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import qualified Disasm.IR.Eval as L
 import           Disasm.IR.Typed
@@ -27,7 +27,8 @@ import           Disasm.IR.Typed
   , LogOp(LAnd, LOr)
   , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , ShOp(Shl, Shr)
-  , W(W1)
+  , SW()
+  , W(W1, W8)
   , bitsW
   , cnst
   , eqE
@@ -54,6 +55,7 @@ simplifyT e = fold $ case e of
   -- constraint the original node's match brings into scope)
   ZExt a -> case simplifyT a of
     ZExt x | Just y <- zextTo w x -> y            -- twice is once
+    a'@Bin{} | Just y <- unnarrowed w a' -> y
     a' -> ZExt a'
   SExt a -> case simplifyT a of
     SExt x | Just y <- sextTo w x -> y
@@ -68,6 +70,16 @@ simplifyT e = fold $ case e of
   MemE a -> MemE (simplifyT a)
   _ -> e
   where w = widthOf e
+
+-- | The low part of a value changed with constants and widened back, said
+-- as masks of the whole value: zext ((x16 & 0xfffe) | 2), where x16 is the
+-- low half of x, is (x & 0xfffe) | 2.
+unnarrowed :: SW w -> Expr v -> Maybe (Expr w)
+unnarrowed w e = withKnown w $ case e of
+  Trunc x | Just Refl <- testEquality w (widthOf x) -> Just (bin And x (cnst (ones e)))
+  Bin And a (Const k) -> (\a' -> bin And a' (cnst k)) <$> unnarrowed w a
+  Bin Or a (Const k) -> (\a' -> bin Or a' (cnst k)) <$> unnarrowed w a
+  _ -> Nothing
 
 -- | A node whose operands are all constants becomes its value.
 fold :: Expr w -> Expr w
@@ -127,13 +139,23 @@ bitsBound e = case e of
   Bin UDiv a _ -> bitsBound a
   Bin UMod a b -> min (bitsBound a) (bitsBound b)
   Shift Shr a (Const k) -> max 0 (bitsBound a - fromInteger (min 64 k))
+  Shift Shl a (Const k) -> min (bitsW (widthOf e)) (bitsBound a + fromInteger (min 64 k))
   _ -> bitsW (widthOf e)
+
+-- | The bits that can be set: the value never has another one.
+mayBits :: Expr w -> Integer
+mayBits e = case e of
+  Const k -> k
+  ZExt a -> mayBits a
+  Bin And a b -> mayBits a .&. mayBits b
+  Bin Or a b -> mayBits a .|. mayBits b
+  Bin Xor a b -> mayBits a .|. mayBits b
+  Shift Shr a (Const k) | k < 64 -> mayBits a `div` 2 ^ k
+  Shift Shl a (Const k) | k < 64 -> (mayBits a * 2 ^ k) .&. ones e
+  _ -> 2 ^ bitsBound e - 1
 
 ones :: Expr w -> Integer
 ones e = 2 ^ bitsW (widthOf e) - 1
-
-isMask :: Integer -> Bool
-isMask q = q >= 0 && (q + 1) .&. q == 0
 
 -- | A constant at the width of an expression.
 kOf :: Expr w -> Integer -> Expr w
@@ -158,10 +180,24 @@ bin op a b = case (op, a, b) of
   (Xor, Const 0, y) -> y
   (Mul, x, Const 1) -> x
   (Mul, Const 1, y) -> y
+  (Mul, x, Const 0) | stable x -> kOf x 0
+  (Mul, Const 0, y) | stable y -> kOf y 0
   (And, x, Const q) | q == ones x -> x
   -- masks
   (And, Bin And x (Const p), Const q) -> bin And x (kOf x (p .&. q))
-  (And, x, Const q) | isMask q, q + 1 >= 2 ^ bitsBound x -> x
+  (And, x, Const q) | mayBits x .&. q == mayBits x -> x
+                    | mayBits x .&. q == 0, stable x -> kOf x 0
+  -- a register written in halves, (x & 0xffff0000) | (y & 0xffff): a mask
+  -- takes one side away, and two sides of the same value are that value
+  (And, Bin Or x y, Const q) | mayBits x .&. q == 0, stable x -> bin And y (kOf y q)
+                             | mayBits y .&. q == 0, stable y -> bin And x (kOf x q)
+  (And, Bin Or x (Const p), Const q) -> bin Or (bin And x (kOf x q)) (kOf x (p .&. q))
+  (Or, Bin And x (Const p), Bin And x' (Const q)) | x == x', stable x -> bin And x (kOf x (p .|. q))
+  (Or, Bin Or x (Const p), Const q) -> bin Or x (kOf x (p .|. q))
+  (Or, Bin Or x (Const p), y) -> bin Or (bin Or x y) (kOf x p)
+  (Or, x, Bin Or y (Const p)) -> bin Or (bin Or x y) (kOf x p)
+  (And, Bin And x (Const p), y) -> bin And (bin And x y) (kOf x p)
+  (And, x, Bin And y (Const p)) -> bin And (bin And x y) (kOf x p)
   -- constant chains: the constant goes last, so that chains of them meet
   (Add, Const p, y) | not (closed y) -> bin Add y (kOf y p)
   (Add, Bin Add x (Const p), Const q) -> bin Add x (kOf x (p + q))
@@ -189,12 +225,30 @@ shift :: ShOp -> Expr w -> Expr c -> Expr w
 shift op a c = case (op, a, c) of
   (_, x, Const 0) -> x
   (Shl, Bin Mul x (Const k), Const n) | n < 16 -> Bin Mul x (kOf x (k * 2 ^ n))
+  -- the high half changed and put back: (((x >> 16) & a) | b) << 16
+  (Shl, Shift Shr x (Const k), Const n) | k == n, n < 64 -> bin And x (kOf x (ones x .&. (ones x * 2 ^ n)))
+  (Shl, Bin And x@(Shift Shr _ (Const k)) (Const p), Const n) | k == n, n < 64 ->
+    bin And (shift Shl x c) (kOf x ((p * 2 ^ n) .&. ones x))
+  (Shl, Bin Or x (Const p), Const n) | n < 64 -> bin Or (shift Shl x c) (kOf x ((p * 2 ^ n) .&. ones x))
+  -- two shifts the same way
+  (Shl, Shift Shl x (Const k), Const n) | k + n < toInteger (bitsW (widthOf x)) -> Shift Shl x (count (k + n))
+  (Shr, Shift Shr x (Const k), Const n) | k + n < toInteger (bitsW (widthOf x)) -> Shift Shr x (count (k + n))
+  -- up and down again, where no bit of x is lost at the top
+  (Shr, Shift Shl x (Const k), Const n)
+    | k < 64, n < 64, bitsBound x + fromInteger k <= bitsW (widthOf x) ->
+        if n <= k then shift Shl x (count (k - n)) else shift Shr x (count (n - k))
   _ -> Shift op a c
+  where
+    -- (of its own width: a sum of two counts need not fit in either's)
+    count :: Integer -> Expr 'W8
+    count = cnst
 
 rel :: RelOp -> Expr w -> Expr w -> Expr 'W1
 rel op a b = case op of
   Eq | a == b, stable a -> cnst 1
   Ne | a == b, stable a -> cnst 0
+  UGe | Const 0 <- b, stable a -> cnst 1
+  ULt | Const 0 <- b, stable a -> cnst 0
   _ -> Rel op a b
 
 logic :: LogOp -> Expr 'W1 -> Expr 'W1 -> Expr 'W1

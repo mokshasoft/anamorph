@@ -15,6 +15,8 @@ module Disasm.IR
   , Reads(..)
   , RegModel(..)
   , callClobbers
+  , callPushes
+  , usualArgs
   , rmOverlaps
   , rmParts
   , rmSplit
@@ -106,6 +108,11 @@ data RegModel = RegModel
                                          -- ^ mode regs the calling convention fixes: their
                                          --   value on entry to a function and after a call
   , rmArgRegs    :: [String]            -- ^ argument registers, in display order
+  , rmRareArgs   :: [String]            -- ^ of these, the ones only some signatures use
+                                        --   (a value of two registers, the address for a
+                                        --   struct result): an argument where the callee
+                                        --   is seen to read it, not assumed of a callee
+                                        --   nobody knows
   , rmCallerSave :: [String]            -- ^ regs a call may clobber
   , rmRetRegs    :: [String]            -- ^ possible return-value regs, in order
   , rmArgsPositional :: Bool            -- ^ args fill rmArgRegs in order (AAPCS),
@@ -122,8 +129,8 @@ data RegModel = RegModel
   , rmCodePtr    :: Integer -> Maybe Word64
                                         -- ^ a constant that is a code pointer, as the
                                         --   entry it points to (Thumb: odd address)
-  , rmCallPush   :: Integer             -- ^ units a call instruction itself pushes
-                                        --   (return address on the stack)
+  , rmCallPush   :: Integer             -- ^ units a call by the calling convention pushes
+                                        --   (the return address; see 'callPushes')
   , rmCodeBits   :: Integer             -- ^ bits a code pointer has set that are not in the
                                         --   address it leads to (Thumb: 1), else 0: the
                                         --   IR calls the address, C calls the pointer
@@ -342,9 +349,22 @@ rmSplit rm r = case lookup r (rmViews rm) of
 flatModel :: RegModel -> RegModel
 flatModel rm = rm { rmViews = [] }
 
+-- | The argument registers code nobody knows may read: all but the rare
+-- ones ('rmRareArgs').
+usualArgs :: RegModel -> [String]
+usualArgs rm = [ r | r <- rmArgRegs rm, not (any (`elem` rmRareArgs rm) (rmOverlaps rm r)) ]
+
+-- | The units a call pushes before its callee runs: the return address. A
+-- helper with its own convention gets that in a register ('rmLinkReg').
+callPushes :: RegModel -> Conv -> Integer
+callPushes rm c = case c of { Std _ -> rmCallPush rm; Own _ -> 0 }
+
 -- | The registers a call may change ('Disasm.IR.Typed.Conv'): the
 -- caller-save registers, or with its own convention every machine
--- register; but those it keeps.
+-- register; but those it keeps. Each is a register it may change all of:
+-- of a whole that a callee changes one half of, only that half is here.
+-- (So what may have changed is everything that overlaps one of these, and
+-- what is certainly no longer needed is their parts.)
 callClobbers :: RegModel -> Conv -> [String]
 callClobbers rm c = case c of
   Std ks -> filter (`notElem` map someName ks) (rmCallerSave rm)

@@ -9,6 +9,8 @@
 #   ./build.sh props [PAT] [N] build, then run the property tests
 #                              (tasty pattern PAT, N QuickCheck cases)
 #   ./build.sh roundtrip ARGS  build, then run roundtrip/run.py ARGS
+#   ./build.sh roundtrip-c28x ARGS  the same on the C28x (roundtrip/run_c28x.py;
+#                              needs TI's compiler, $C2000_CGT: nix build .#c2000-cgt)
 #   ./build.sh scope           the scope gate (tools/scope-gate.py): imports
 #                              and exports readable from the module header
 #
@@ -54,6 +56,9 @@ case "${1:-build}" in
   roundtrip)
     shift; build
     exec $SAFE python3 roundtrip/run.py "$@" ;;
+  roundtrip-c28x)
+    shift; build
+    exec $SAFE python3 roundtrip/run_c28x.py "$@" ;;
   *)
-    echo "usage: $0 [build | props [PAT] [N] | roundtrip ARGS | scope]" >&2; exit 2 ;;
+    echo "usage: $0 [build | props [PAT] [N] | roundtrip ARGS | roundtrip-c28x ARGS | scope]" >&2; exit 2 ;;
 esac

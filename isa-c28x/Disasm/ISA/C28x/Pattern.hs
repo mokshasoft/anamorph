@@ -6,6 +6,7 @@
 -- ("Disasm.ISA.C28x.Tables") is generated data that calls 'mkPattern'.
 module Disasm.ISA.C28x.Pattern
   ( Pattern(..)
+  , Repeat(..)
   , mkPattern
   , extractOperands
   ) where
@@ -27,19 +28,27 @@ data Pattern = Pattern
   , patWords  :: ![String]    -- ^ per-word 16-char bit patterns (spaces stripped)
   , patFixed  :: ![(Word16, Word16)] -- ^ per word: which bits are fixed, and their values
   , patLen    :: !Int         -- ^ length in words (= length patWords)
+  , patRepeat :: !Repeat
   }
+
+-- | What RPT does to an instruction that follows it (SPRU430, "Repeat").
+data Repeat
+  = Repeats   -- ^ runs it once more than the count
+  | Once      -- ^ nothing: the instruction resets the repeat counter
+  deriving (Eq, Show)
 
 -- | Build a 'Pattern' from its 'Op', the SPRU430 syntax, mnemonic and the list of
 -- 16-bit pattern strings (any spaces are ignored). Fixed bits are '0'/'1';
 -- every other character marks a field bit.
-mkPattern :: Op -> String -> String -> [String] -> Pattern
-mkPattern op syn mnem rawWords =
+mkPattern :: Op -> String -> String -> Repeat -> [String] -> Pattern
+mkPattern op syn mnem rep rawWords =
   Pattern { patOp     = op
           , patSyntax = syn
           , patMnem   = mnem
           , patWords  = ws
           , patFixed  = map (\w -> L.foldl' step (0, 0) (zip [15,14..0] w)) ws
           , patLen    = length ws
+          , patRepeat = rep
           }
   where
     ws = map (filter (/= ' ')) rawWords

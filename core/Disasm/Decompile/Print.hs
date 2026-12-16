@@ -33,14 +33,16 @@ module Disasm.Decompile.Print
   , printAccesses
   ) where
 
-import           Data.List (intercalate)
+import           Data.List (intercalate, stripPrefix)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isNothing)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG (Cases, Label(Default, Is), labelled)
+import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test), condParts, mapCond)
 import           Disasm.Decompile.Expr (regsOf)
 import           Disasm.Decompile.Flow (lowerStmtS)
+import           Disasm.Decompile.Frame (isStackArg)
 import           Disasm.Decompile.Structure
   ( C
         ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
@@ -221,19 +223,20 @@ intoStructs unitBits known = mapExprs go
     place = structAddr unitBits known
     mapExprs f c = case c of
       PStmt s       -> PStmt (stmt f s)
-      PIf e a b     -> PIf (f e) (map (mapExprs f) a) (map (mapExprs f) b)
+      PIf e a b     -> PIf (cond f e) (map (mapExprs f) a) (map (mapExprs f) b)
       PLoop k b     -> PLoop (loop f k) (map (mapExprs f) b)
-      PIfGoto e l   -> PIfGoto (f e) l
-      PIfBreak e    -> PIfBreak (f e)
+      PIfGoto e l   -> PIfGoto (cond f e) l
+      PIfBreak e    -> PIfBreak (cond f e)
       PRet rs       -> PRet [ (r, f e) | (r, e) <- rs ]
       PSwitch e ts  -> PSwitch (f e) ts
       PRetCall s    -> PRetCall (stmt f s)
       PSwitchS e as -> PSwitchS (f e) [ (is, map (mapExprs f) b) | (is, b) <- as ]
       _             -> c
+    cond f = mapCond (stmt f) f
     loop f k = case k of
-      PDoWhile e -> PDoWhile (f e)
-      PWhile e   -> PWhile (f e)
-      PFor a e b -> PFor (stmt f a) (f e) (stmt f b)
+      PDoWhile e -> PDoWhile (cond f e)
+      PWhile e   -> PWhile (cond f e)
+      PFor a e b -> PFor (stmt f a) (cond f e) (stmt f b)
       PForever   -> PForever
     stmt f s = case s of
       Set r e           -> Set r (f e)
@@ -368,12 +371,12 @@ data Ctx = Ctx
 -- lowered and simplified ('lowerStmtS').
 data PC
   = PStmt    !Stmt
-  | PIf      !Expr ![PC] ![PC]
+  | PIf      !PCond ![PC] ![PC]
   | PLoop    !PLoopKind ![PC]
   | PGoto    !Word64
-  | PIfGoto  !Expr !Word64
+  | PIfGoto  !PCond !Word64
   | PBreak
-  | PIfBreak !Expr
+  | PIfBreak !PCond
   | PContinue
   | PLabel   !Word64
   | PRet     ![(String, Expr)]
@@ -381,17 +384,19 @@ data PC
   | PRetCall !Stmt
   | PSwitchS !Expr ![([Label], [PC])]
 
-data PLoopKind = PDoWhile !Expr | PForever | PWhile !Expr | PFor !Stmt !Expr !Stmt
+type PCond = Cond Stmt Expr
+
+data PLoopKind = PDoWhile !PCond | PForever | PWhile !PCond | PFor !Stmt !PCond !Stmt
 
 lowerC :: C -> PC
 lowerC c = case c of
   CStmt s      -> PStmt (ls s)
-  CIf e a b    -> PIf (lx e) (map go a) (map go b)
+  CIf e a b    -> PIf (cond e) (map go a) (map go b)
   CLoop k b    -> PLoop (loop k) (map go b)
   CGoto t      -> PGoto t
-  CIfGoto e t  -> PIfGoto (lx e) t
+  CIfGoto e t  -> PIfGoto (cond e) t
   CBreak       -> PBreak
-  CIfBreak e   -> PIfBreak (lx e)
+  CIfBreak e   -> PIfBreak (cond e)
   CContinue    -> PContinue
   CLabel a     -> PLabel a
   CRet rs      -> PRet [ (T.regName r, v) | T.Arg r e <- rs, Set _ v <- [ls (T.Set r e)] ]
@@ -400,14 +405,15 @@ lowerC c = case c of
   CSwitchS (T.SomeExpr e) arms -> PSwitchS (lx e) [ (is, map go b) | (is, b) <- arms ]
   where
     go = lowerC
+    cond = mapCond ls lx
     ls = lowerStmtS
     lx :: T.Expr w -> Expr
     lx = simplifyE . Lo.exact
     loop k = case k of
-      DoWhile e -> PDoWhile (lx e)
+      DoWhile e -> PDoWhile (cond e)
       Forever   -> PForever
-      While e   -> PWhile (lx e)
-      For a e b -> PFor (ls a) (lx e) (ls b)
+      While e   -> PWhile (cond e)
+      For a e b -> PFor (ls a) (cond e) (ls b)
 
 -- | Global variables used, each declared with its widest access (one whose
 -- address is all that is used, as a byte).
@@ -422,22 +428,31 @@ usedRegs :: [PC] -> S.Set String
 usedRegs cs = S.fromList (concatMap regsOf (concatMap cExprs cs) ++ concatMap setRegs cs)
   where
     setRegs c = case c of
-      PStmt (Set r _) -> [r]
-      PStmt (Call _ _ _ rs) -> rs
-      PIf _ a b -> concatMap setRegs a ++ concatMap setRegs b
+      PStmt s -> sets s
+      PIf e a b -> condSets e ++ concatMap setRegs a ++ concatMap setRegs b
+      PIfGoto e _ -> condSets e
+      PIfBreak e -> condSets e
       PSwitchS _ arms -> concatMap (concatMap setRegs . snd) arms
       PLoop k b -> loopSets k ++ concatMap setRegs b
       _ -> []
-    loopSets (PFor (Set a _) _ (Set b _)) = [a, b]
-    loopSets _ = []
+    loopSets k = case k of
+      PFor a e b -> sets a ++ condSets e ++ sets b
+      PDoWhile e -> condSets e
+      PWhile e   -> condSets e
+      PForever   -> []
+    condSets e = concat [ sets s | Left s <- condParts e ]
+    sets s = case s of
+      Set r _       -> [r]
+      Call _ _ _ rs -> rs
+      _             -> []
 
 cExprs :: PC -> [Expr]
 cExprs c = case c of
   PStmt s      -> stmtE s
-  PIf e a b    -> e : concatMap cExprs a ++ concatMap cExprs b
+  PIf e a b    -> condE e ++ concatMap cExprs a ++ concatMap cExprs b
   PLoop k b    -> loopE k ++ concatMap cExprs b
-  PIfGoto e _  -> [e]
-  PIfBreak e   -> [e]
+  PIfGoto e _  -> condE e
+  PIfBreak e   -> condE e
   PRet rs      -> map snd rs
   PSwitch e _  -> [e]
   PRetCall s   -> stmtE s
@@ -449,10 +464,11 @@ cExprs c = case c of
       Store a n e     -> [MemE a n, e]
       Call t _ args _ -> t : map snd args
       _               -> []
+    condE = concatMap (either stmtE pure) . condParts
     loopE k = case k of
-      PDoWhile e -> [e]
-      PWhile e   -> [e]
-      PFor a e b -> e : stmtE a ++ stmtE b
+      PDoWhile e -> condE e
+      PWhile e   -> condE e
+      PFor a e b -> condE e ++ stmtE a ++ stmtE b
       PForever   -> []
 
 render :: Ctx -> Int -> PC -> [String]
@@ -466,13 +482,13 @@ render ctx ind c = case c of
     [pad ("{ fw_ret ret_ = " ++ callText ctx s ++ "; return ret_.r[" ++ show i ++ "]; }")]
   PRetCall s  -> [pad ("return " ++ callText ctx s ++ ";")]
   PGoto t     -> [pad ("goto L_" ++ hexA t ++ ";")]
-  PIfGoto e t -> [pad ("if (" ++ cCond ctx e ++ ") goto L_" ++ hexA t ++ ";")]
+  PIfGoto e t -> [pad ("if (" ++ condText ctx e ++ ") goto L_" ++ hexA t ++ ";")]
   PLabel a
     | M.member a (cxUsed ctx) -> ["L_" ++ hexA a ++ ":;"]
     | otherwise               -> []
   PBreak      -> [pad "break;"]
   PContinue   -> [pad "continue;"]
-  PIfBreak e  -> [pad ("if (" ++ cCond ctx e ++ ") break;")]
+  PIfBreak e  -> [pad ("if (" ++ condText ctx e ++ ") break;")]
   PSwitch e ts ->
     [pad ("switch (" ++ cCond ctx e ++ ") {")]
     ++ [ pad ("    " ++ unwords (map label ls) ++ " goto L_" ++ hexA t ++ ";") | (ls, t) <- labelled ts ]
@@ -485,12 +501,12 @@ render ctx ind c = case c of
   PLoop k body ->
     let inner = concatMap (render ctx (ind + 1)) body
     in case k of
-         PDoWhile e -> [pad "do {"] ++ inner ++ [pad ("} while (" ++ cCond ctx e ++ ");")]
+         PDoWhile e -> [pad "do {"] ++ inner ++ [pad ("} while (" ++ condText ctx e ++ ");")]
          PForever   -> [pad "for (;;) {"] ++ inner ++ [pad "}"]
-         PWhile e   -> [pad ("while (" ++ cCond ctx e ++ ") {")] ++ inner ++ [pad "}"]
-         PFor a e b -> [pad ("for (" ++ assign a ++ "; " ++ cCond ctx e ++ "; " ++ assign b ++ ") {")] ++ inner ++ [pad "}"]
+         PWhile e   -> [pad ("while (" ++ condText ctx e ++ ") {")] ++ inner ++ [pad "}"]
+         PFor a e b -> [pad ("for (" ++ assign a ++ "; " ++ condText ctx e ++ "; " ++ assign b ++ ") {")] ++ inner ++ [pad "}"]
   PIf cnd th el ->
-    [pad ("if (" ++ cCond ctx cnd ++ ") {")]
+    [pad ("if (" ++ condText ctx cnd ++ ") {")]
     ++ concatMap (render ctx (ind + 1)) th
     ++ (if null el then [pad "}"]
         else [pad "} else {"] ++ concatMap (render ctx (ind + 1)) el ++ [pad "}"])
@@ -503,6 +519,24 @@ render ctx ind c = case c of
     assign s = case emitStmt ctx s of
       [l] -> init l
       ls  -> concat ls
+
+-- | A condition, without parentheses around it. @(r = f()) == 1@, as C
+-- programs say it, when the test starts with r and reads it only there.
+condText :: Ctx -> PCond -> String
+condText ctx = go
+  where
+    go c = case c of
+      Test e    -> cCond ctx e
+      Both a b  -> paren a ++ " && " ++ paren b
+      OneOf a b -> paren a ++ " || " ++ paren b
+      After s (Test e) | Just r <- written s, filter (== r) (regsOf e) == [r]
+                       , Just rest <- stripPrefix (r ++ " ") (cCond ctx e) -> "(" ++ inline s ++ ") " ++ rest
+      After s d -> inline s ++ ", " ++ go d
+    paren c = "(" ++ go c ++ ")"
+    written s = case s of { Set r _ -> Just r; Call _ _ _ [r] -> Just r; _ -> Nothing }
+    inline s = case s of
+      Call _ _ _ [r] | Just rs <- multiRet ctx s, Just i <- retIndex rs r -> r ++ " = " ++ callText ctx s ++ ".r[" ++ show i ++ "]"
+      _ -> concatMap init (emitStmt ctx s)
 
 emitStmt :: Ctx -> Stmt -> [String]
 emitStmt ctx s = case s of
@@ -547,7 +581,7 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg 
       []      -> "void"
     arg (r, e)
       | rmArgsPositional (cxRm ctx) = value (argBits r) e
-      | otherwise                   = "/*" ++ r ++ "*/ " ++ value (argBits r) e
+      | otherwise                   = "/*" ++ map (\c -> if c == '.' then '_' else c) r ++ "*/ " ++ value (argBits r) e
     -- A function pointer has no parameter types to convert to: a 64-bit
     -- expression for a 32-bit register would be passed as 64 bits, on a
     -- 32-bit machine in other registers.
@@ -555,7 +589,7 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg 
       Const _ -> cValN ctx n e
       _ | ctBits (pTy (cP ctx n e)) > max 32 n -> "(" ++ ctype n ++ ")" ++ pTxt (cP ctx n e)
         | otherwise -> cValN ctx n e
-    argBits r = if r == "stk" then 64 else cxBits ctx r
+    argBits r = if isStackArg r then 64 else cxBits ctx r
 callText _ _ = ""
 
 -- | A value of which only the low nd bits are kept (an assignment to an
@@ -669,11 +703,11 @@ signVotes rm bits cs = M.fromListWith (+) (concatMap piece cs)
   where
     piece c = case c of
       PStmt s      -> stmt s
-      PIf e a b    -> at 64 e ++ concatMap piece a ++ concatMap piece b
+      PIf e a b    -> cond e ++ concatMap piece a ++ concatMap piece b
       PLoop k b    -> loop k ++ concatMap piece b
-      PIfGoto e _  -> at 64 e
-      PIfBreak e   -> at 64 e
-      PRet rs      -> concat [ at (if r == "stk" then 64 else bits r) e | (r, e) <- rs ]
+      PIfGoto e _  -> cond e
+      PIfBreak e   -> cond e
+      PRet rs      -> concat [ at (if isStackArg r then 64 else bits r) e | (r, e) <- rs ]
       PSwitch e _  -> at 64 e
       PRetCall s   -> stmt s
       PSwitchS e arms -> at 64 e ++ concatMap (concatMap piece . snd) arms
@@ -681,13 +715,14 @@ signVotes rm bits cs = M.fromListWith (+) (concatMap piece cs)
     stmt s = case s of
       Set r e         -> at (bits r) e
       Store a n e     -> at (rmAddrBits rm) a ++ at n e
-      Call t _ args _ -> at (rmAddrBits rm) t ++ concat [ at (if r == "stk" then 64 else bits r) e | (r, e) <- args ]
+      Call t _ args _ -> at (rmAddrBits rm) t ++ concat [ at (if isStackArg r then 64 else bits r) e | (r, e) <- args ]
       _               -> []
     loop k = case k of
-      PDoWhile e -> at 64 e
-      PWhile e   -> at 64 e
-      PFor a e b -> stmt a ++ at 64 e ++ stmt b
+      PDoWhile e -> cond e
+      PWhile e   -> cond e
+      PFor a e b -> stmt a ++ cond e ++ stmt b
       PForever   -> []
+    cond = concatMap (either stmt (at 64)) . condParts
     at :: Int -> Expr -> [(String, Int)]
     at nd e = case e of
       _ | Just (v, n) <- variable rm bits e -> [ (v, -1) | nd > n ]

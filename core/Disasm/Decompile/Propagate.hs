@@ -18,6 +18,7 @@ module Disasm.Decompile.Propagate
 
 import           Data.List (nub)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
@@ -30,7 +31,7 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Flow (someRegOf)
 import           Disasm.IR
-  ( RegModel(rmModes, rmModesAtCalls, rmVirtual)
+  ( RegModel(rmIO, rmModes, rmModesAtCalls, rmVirtual)
   , callClobbers
   , rmOverlaps
   , rmParts
@@ -133,7 +134,9 @@ propagateBlock rm seed0 (Block a ss t) =
         let (out0, envK) = keep out env0 (invalidate rm (regName r) env0)
             e'   = subst (withSplits rm envK) e
             env1 = invalidate rm (regName r) envK
-            ok   = not (any (`mentions` e') (rmOverlaps rm (regName r)))
+            -- (a CPU control register is read each time: an interrupt, a
+            -- callee or the CPU itself may have changed it)
+            ok   = not (rmIO rm (regName r)) && not (any (`mentions` e') (rmOverlaps rm (regName r)))
                    && (rmVirtual rm (regName r) || (not (hasMem e') && not (hasUnk e') && small e'))
             -- a value read twice per step (an unrolled CRC: crc << 1 ^
             -- (crc & 0x80 ? k : 0)) doubles at each substitution: past a
@@ -141,13 +144,19 @@ propagateBlock rm seed0 (Block a ss t) =
             small x = exprSize maxInline x <= maxInline
             env2 = if ok then bind r e' env1 else env1
             out' = if rmVirtual rm (regName r) then out0 else Set r e' : out0
-        in (out', env2)
+        -- A flag read from memory is read here, into its variable, and
+        -- nowhere else: substituted, the read would be in every use and
+        -- every copy, and an I/O register must be read exactly once.
+        -- ('foldTemps' puts a variable with one use back in its place.) So
+        -- is a flag whose value has grown past the size a register's may:
+        -- flags computed from flags double too (a run of conditional moves).
+        in if keptFlag rm (regName r) && (not (small e') || hasMem e') then copyFlag (out', env2) (regName r) else (out', env2)
       Store ad e ->
         let (out0, env1) = keep out env0 (M.filter (not . bindHasMem) env0)
             env = withSplits rm env1
         in (Store (subst env ad) (subst env e) : out0, M.filter (not . bindHasMem) env1)
       Call tgt conv args res ->
-        let changed = S.fromList (callClobbers rm conv)
+        let changed = S.fromList (concatMap (rmOverlaps rm) (callClobbers rm conv))
             -- what the call may change, and memory, is forgotten
             survive k (Bind _ v) =
               not (k `S.member` changed) && not (hasMem v)
@@ -175,26 +184,41 @@ propagateBlock rm seed0 (Block a ss t) =
       in foldl copyFlag (out, env0) lost
     keepAll out env0 =
       foldl copyFlag (out, env0) [ k | (k, v) <- M.toList env0, keptFlag rm k, not (isFlagCopy k v) ]
-    copyFlag (out, env) k = case M.lookup k env of
-      Just b@(Bind f v) | not (isFlagCopy k b), not (hasUnk v) ->
+    --
+    -- The flags that still read the variable's old value go first. They may
+    -- do so in a circle (the condition of an IT block is read from a flag
+    -- that an instruction in an IT block set), as any parallel assignment
+    -- may: then the value of the one being copied is saved first.
+    copyFlag = copyFlagIn S.empty
+    copyFlagIn busy (out, env) k = case M.lookup k env of
+      Just b@(Bind f v0) | not (isFlagCopy k b), not (hasUnk v0) ->
         let var = flagReg f
-            -- other flags still reading the old copy go first
             deps = [ j | (j, w) <- M.toList env, j /= k, bindMentions (regName var) w ]
-            (out1, env1) = foldl copyFlag (out, env) deps
+            before st j | j `S.member` busy = save st j
+                        | otherwise         = copyFlagIn (S.insert k busy) st j
+            (out1, env1) = foldl before (out, env) deps
+            v    = fromMaybe v0 (lookupE f env1)      -- (it may have been saved)
             env2 = M.filter (not . bindMentions (regName var)) env1
         in (Set var v : out1, bind f (RegE var) env2)
       _ -> (out, env)
+    save (out, env) j = case M.lookup j env of
+      Just (Bind f v) | not (hasUnk v) ->
+        let old = Reg (flagVar (regName f) ++ "_was") (regW f)
+        in (Set old v : out, bind f (RegE old) env)
+      _ -> (out, env)
 
 -- | Flag plumbing that is kept in a variable when it outlives the
--- registers it was computed from: virtual registers with a dotted name
--- (cc.b, cmp.lhs, sw.idx). Mode registers (DP, SXM) have their own
--- dataflow.
+-- registers it was computed from: every virtual register (they are in no
+-- statement that is left, so one that is not kept is lost), but the mode
+-- registers (DP, SXM), which have their own dataflow.
 keptFlag :: RegModel -> String -> Bool
-keptFlag rm r = rmVirtual rm r && '.' `elem` r
+keptFlag rm r = rmVirtual rm r && r `notElem` rmModes rm
 
--- | The C variable holding a flag: cc.b -> cc_b.
+-- | The C variable holding a flag: cc.b -> cc_b. Never the flag's own name.
 flagVar :: String -> String
-flagVar = map (\c -> if c == '.' then '_' else c)
+flagVar r
+  | '.' `elem` r = map (\c -> if c == '.' then '_' else c) r
+  | otherwise    = r ++ "_"
 
 flagReg :: Reg w -> Reg w
 flagReg r = Reg (flagVar (regName r)) (regW r)
