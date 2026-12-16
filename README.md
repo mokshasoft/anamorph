@@ -5,7 +5,7 @@ width-typed intermediate representation, runs meaning-preserving passes over
 it (each checked by property tests against an interpreter), and prints C.
 
 - **x86-64**: decompiled C recompiles and behaves like the original for a
-  corpus of 50 programs × gcc/clang × -O0/-O1/-O2/-Os (400/400).
+  corpus of 51 programs × gcc/clang × -O0/-O1/-O2/-Os (408/408).
 - **ARM Thumb-2** (ARMv7-M, Cortex-M3) and **TI C28x** (TMS320F28x DSPs):
   disassembler and decompiler, used on real firmware. Round trips for both
   are planned (`plans/0.4-roundtrip-three-archs.md`).
@@ -260,7 +260,8 @@ unknown values stay visible, shapes not proven stay `goto`.
 - P3 `C printer matches the IR`: random expressions printed, compiled
   with clang `-fsanitize=undefined`, compared with the interpreter.
 - P4 `x86 lifter matches the CPU`: random instructions run natively
-  (`test/cpu/oracle.c`) and lifted.
+  (`test/cpu/oracle.c`) and lifted. `Thumb-2 lifter matches the CPU`: the
+  same on qemu's Cortex-M3 (`test/cpu/oracle_arm.c`), with and without an IT.
 - `lowering keeps the value`: random well-typed expressions, typed
   interpreter against the lowered expression in the 64-bit-pattern one.
 - P6 `propagation stays small`: no exponential growth when values are
@@ -272,8 +273,12 @@ unknown values stay visible, shapes not proven stay `goto`.
   Thumb-2 table, parameters and results, modes a call leaves fixed.
 - `function graphs are closed`: every jump goes to a block of the function,
   for any lifted code (gaps, overlaps, targets that were not lifted).
-- Round trip (`roundtrip/`): 50 C programs x gcc/clang x O0/O1/O2/Os,
-  decompiled and recompiled; results and globals compared.
+- Round trip (`roundtrip/`): 51 C programs x gcc/clang x O0/O1/O2/Os,
+  decompiled and recompiled; results and globals compared. On x86-64, and
+  with `--arch arm` on a Cortex-M3 under qemu.
+
+The ARM tests need `arm-none-eabi-gcc` (with newlib) and `qemu-arm`, which
+`nix develop` has; without them the property says it was not run.
 
 Builds and tests run under a cgroup memory cap (`tools/safe.sh`).
 

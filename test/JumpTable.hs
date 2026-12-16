@@ -1,7 +1,8 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- | Where a Thumb-2 jump table ends. It has no length field: what is read
--- past its end is the code after it, taken for case targets.
+-- | What decoding a Thumb-2 instruction takes from the code around it: where a
+-- jump table ends (it has no length field: what is read past its end is the
+-- code after it, taken for case targets), and the condition of an IT block.
 module JumpTable
   ( jumpTableTests
   ) where
@@ -9,7 +10,7 @@ module JumpTable
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( Image(Image, imgBase, imgRead, imgSize)
-  , Instruction(insnOps)
+  , Instruction(insnMnemonic, insnOps)
   , Isa(isaDecode)
   , Operand(Field)
   )
@@ -46,6 +47,10 @@ jumpTableTests = testGroup "jump tables"
       casesAt 4 ([cmpR0, bhs] ++ table) === [0x48, 0x4A, 0x4C]
   , testProperty "the bounds check before a jump to the table" $ once $
       casesAt 10 ([cmpR0, bhs, 0xE001, nop, nop] ++ table) === [0x4E, 0x50, 0x52]
+  , testProperty "the last instruction of the longest IT block is predicated" $ once $
+      -- ittt eq; three 4-byte instructions; bx lr (itttt)
+      fmap insnMnemonic (either (const Nothing) Just (isaDecode isa
+        (image [0xBF01, 0xF111, 0x0201, 0xF111, 0x0201, 0xF111, 0x0201, 0x4770]) 14)) === Just "bxeq"
   , testProperty "two jumps to the table, one without a check: no bound is known" noBound ]
 
 noBound :: Property

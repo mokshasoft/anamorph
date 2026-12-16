@@ -21,9 +21,9 @@ import           Disasm.IR
   , Expr(Bin, Const, RegE, Sel, Un)
   , MemSym(MemVar)
   , RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
-          rmStackDown, rmViews, rmVirtual )
+        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
+          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
   , simplifyE
   )
@@ -74,7 +74,7 @@ rm = RegModel
   , rmRetRegs = [], rmArgsPositional = True
   , rmRegs = T.regFile [ T.SomeReg (T.Reg v w) | (v, n) <- vars, Just (T.SomeW w) <- [T.someW n] ]
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
-  , rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
+  , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
   , rmAddrBits = 64 }
 
 -- ---------------------------------------------------------------------------

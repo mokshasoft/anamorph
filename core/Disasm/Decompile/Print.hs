@@ -50,7 +50,7 @@ import           Disasm.IR
           Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
   , Expr(Bin, Const, MemE, RegE, Sel, Un, Unk)
   , MemSym(MemIO, MemVar)
-  , RegModel(rmAddrBits, rmArgsPositional, rmMemSym, rmPtrSym)
+  , RegModel(rmAddrBits, rmArgsPositional, rmCodeBits, rmMemSym, rmPtrSym)
   , Stmt(Call, Comment, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
   , simplifyE
@@ -331,11 +331,13 @@ lowerC c = case c of
       While e   -> PWhile (lx e)
       For a e b -> PFor (ls a) (lx e) (ls b)
 
--- | Global variables used, each declared with its widest access.
+-- | Global variables used, each declared with its widest access (one whose
+-- address is all that is used, as a byte).
 globalSizes :: RegModel -> [PC] -> M.Map String Int
 globalSizes rm cs = M.fromListWith max
   [ (g, n) | e <- concatMap cExprs cs, MemE (Const k) n <- universeE e
            , Just (MemVar g) <- [rmMemSym rm k n] ]
+  `M.union` M.fromList [ (g, 8) | Const k <- concatMap cExprs cs, Just (MemVar g) <- [rmPtrSym rm k] ]
 
 -- | Registers mentioned anywhere (to declare only locals still used).
 usedRegs :: [PC] -> S.Set String
@@ -453,13 +455,25 @@ callText :: Ctx -> Stmt -> String
 callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg args) ++ ")"
   where
     callee (Const a) = "sub_" ++ showHex a ""
-    callee e         = "(*(" ++ retT ++ " (*)())" ++ cExpr ctx e ++ ")"
+    callee e         = "(*(" ++ retT ++ " (*)())" ++ cExpr ctx (pointer e) ++ ")"
+    -- the pointer that leads to this address
+    pointer e = case (rmCodeBits (cxRm ctx), e) of
+      (0, _) -> e
+      (b, Bin And p (Const m)) | m == 2 ^ rmAddrBits (cxRm ctx) - 1 - b -> p
+      (b, _) -> Bin Or e (Const b)
     retT = case res of
       (r : _) -> ctype (cxBits ctx r)
       []      -> "void"
     arg (r, e)
-      | rmArgsPositional (cxRm ctx) = cValN ctx (argBits r) e
-      | otherwise                   = "/*" ++ r ++ "*/ " ++ cValN ctx (argBits r) e
+      | rmArgsPositional (cxRm ctx) = value (argBits r) e
+      | otherwise                   = "/*" ++ r ++ "*/ " ++ value (argBits r) e
+    -- A function pointer has no parameter types to convert to: a 64-bit
+    -- expression for a 32-bit register would be passed as 64 bits, on a
+    -- 32-bit machine in other registers.
+    value n e = case t of
+      Const _ -> cValN ctx n e
+      _ | ctBits (pTy (cP ctx n e)) > max 32 n -> "(" ++ ctype n ++ ")" ++ pTxt (cP ctx n e)
+        | otherwise -> cValN ctx n e
     argBits r = if r == "stk" then 64 else cxBits ctx r
 callText _ _ = ""
 
@@ -467,7 +481,9 @@ callText _ _ = ""
 -- | A value of which only the low nd bits are kept (an assignment to an
 -- nd-bit variable, an nd-bit store, an nd-bit argument).
 cValN :: Ctx -> Int -> Expr -> String
-cValN ctx _ (Const k) | Just n <- rmPtrSym (cxRm ctx) k = n
+-- (An address is a number here, so a pointer is converted.)
+cValN ctx _ (Const k) | Just s <- rmPtrSym (cxRm ctx) k =
+  "(uint" ++ show (cWidth (rmAddrBits (cxRm ctx))) ++ "_t)" ++ (case s of { MemIO p -> p; MemVar v -> '&' : v })
 cValN ctx nd e = strip (pTxt (cP ctx nd e))
 
 cLval :: Ctx -> Expr -> Int -> String

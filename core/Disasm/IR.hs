@@ -124,12 +124,16 @@ data RegModel = RegModel
                                         --   entry it points to (Thumb: odd address)
   , rmCallPush   :: Integer             -- ^ units a call instruction itself pushes
                                         --   (return address on the stack)
+  , rmCodeBits   :: Integer             -- ^ bits a code pointer has set that are not in the
+                                        --   address it leads to (Thumb: 1), else 0: the
+                                        --   IR calls the address, C calls the pointer
   , rmMemSym     :: Integer -> Int -> Maybe MemSym
                                         -- ^ name for an access to a fixed address
                                         --   of the given size in bits
-  , rmPtrSym     :: Integer -> Maybe String
+  , rmPtrSym     :: Integer -> Maybe MemSym
                                         -- ^ name for a constant used as a pointer
-                                        --   (peripheral base, RAM variable)
+                                        --   (MemIO: a pointer, as a peripheral base;
+                                        --   MemVar: the variable it is the address of)
   , rmAddrBits   :: Int                 -- ^ width of a data address (bits that
                                         --   matter in an address expression)
   }

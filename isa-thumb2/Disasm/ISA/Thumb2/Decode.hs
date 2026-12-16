@@ -398,6 +398,8 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
                        (False, n) -> [Raw ("lsl #" ++ show n)]
                        (True, n)  -> [Raw ("asr #" ++ show n)]
       in case op of
+           -- asr #0 here is SSAT16 and USAT16, which only v7E-M has
+           x | x `elem` [0x12, 0x1A], lsb == 0 -> Nothing
            0x00 -> d32 Mn.Addw NoS [r rd, r rn, imm i12]
            0x04 -> d32 Mn.Movw NoS [r rd, imm i16]
            0x0A -> d32 Mn.Subw NoS [r rd, r rn, imm i12]
@@ -464,7 +466,7 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
     -- load / store single ------------------------------------------------
     storeSingle =
       let mn = case bits hw1 6 5 of { 0 -> Just Mn.Strb; 1 -> Just Mn.Strh; 2 -> Just Mn.Str; _ -> Nothing }
-      in if rn == 15 then Nothing else mn >>= \m -> singleForm m False
+      in if rn == 15 || bit hw1 8 then Nothing else mn >>= \m -> singleForm m False
 
     loadSize :: Int -> Maybe D
     loadSize sz =
@@ -530,7 +532,7 @@ decode32 addr hw1 hw2 = case bits hw1 12 11 of
              | otherwise -> Nothing
 
     multiply =
-      let op1 = bits hw1 6 4; op2 = bits hw2 5 4
+      let op1 = bits hw1 6 4; op2 = bits hw2 7 4     -- (bits 7 and 6 must be 0)
       in case (op1, op2) of
            (0, 0) | rt == 15  -> d32 Mn.Mul NoS [r rd, r rn, r rm]
                   | otherwise -> d32 Mn.Mla NoS [r rd, r rn, r rm, r rt]

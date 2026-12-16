@@ -154,8 +154,9 @@ placeholder a hw = Instruction
   where hexB b = "0x" ++ (if b < 16 then "0" else "") ++ showHex b ""
 
 -- | Condition imposed by an enclosing IT block, if any.
+-- The IT is up to 14 bytes back: itself, and three 4-byte instructions.
 itCondAt :: Image -> Word64 -> Maybe Int
-itCondAt img a = firstJust [ fromIt p | k <- [1 .. 4 :: Int], let p = a - fromIntegral (2 * k)
+itCondAt img a = firstJust [ fromIt p | k <- [1 .. 7 :: Int], let p = a - fromIntegral (2 * k)
                                        , p >= imgBase img, p < a ]
   where
     fromIt p = do

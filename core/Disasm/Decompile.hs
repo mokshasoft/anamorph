@@ -19,7 +19,6 @@ module Disasm.Decompile
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, nub, sortOn)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (fromMaybe, isNothing)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
@@ -37,7 +36,6 @@ import           Disasm.Decompile.CFG
   , checkFunction
   , functionBlocks
   , linkReturns
-  , lowerBlock
   )
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
@@ -54,8 +52,9 @@ import           Disasm.Decompile.Flow
   , stmtNames
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frBlocks, frLocals, frNote, frSaved, frSlots, frSpRange)
+  ( Frame(frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots, frSpRange)
   , framePass
+  , slotName
   )
 import           Disasm.Decompile.Print
   ( Ctx(Ctx)
@@ -79,7 +78,7 @@ import           Disasm.Decompile.Print
   )
 import           Disasm.Decompile.Program
   ( Program(pFuncs)
-  , Sig(sigClobbers, sigParams, sigRets, sigStack)
+  , Sig(sigCalled, sigClobbers, sigParams, sigRets, sigStack)
   , buildProgram
   , sigOf
   )
@@ -87,13 +86,15 @@ import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (gotoCounts, returnTails, structure, sugar)
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmCallerSave, rmIO, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
-  , Stmt(Set)
+  ( BinOp(Add)
+  , Expr(Bin, Const, MemE, RegE)
+  , RegModel(rmArgRegs, rmCallerSave, rmIO, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
   , flatModel
   , rmOverlaps
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Numeric (showHex)
 
 -- ---------------------------------------------------------------------------
 -- Entry points
@@ -128,15 +129,8 @@ decompileWith isa sem img prog entry =
       frame    = framePass rm0 unitBits slotsOf entry ann
       locals   = frLocals frame
       rm       = rm0
-      frameBs  = map lowerBlock (frBlocks frame)
-      retsKnown = sigRets =<< sigAt entry
-      -- no direct callers (called through a pointer, or an interrupt
-      -- handler): whether a value is returned is unknown, so the first
-      -- return register is returned when the function writes it (a caller
-      -- through a pointer may read it; returning it is never wrong)
-      rets     = maybe unknownRets id retsKnown
-      unknownRets = [ r | r <- take 1 (rmRetRegs rm0)
-                        , any (\b -> or [ w `elem` rmOverlaps rm0 r | Set w _ <- bStmts b ]) frameBs ]
+      rets     = maybe [] sigRets (sigAt entry)
+      callersKnown = maybe False sigCalled (sigAt entry)
       bs1      = [ case bTerm b of
                      TTRet _ -> b { bTerm = TTRet [ T.Arg r (T.RegE r) | n <- take 4 rets, T.SomeReg r <- [someRegOf rm n] ] }
                      _       -> b
@@ -160,7 +154,7 @@ decompileWith isa sem img prog entry =
         -- repeated load's register) the caller may expect kept
         ([ r | r <- written, M.member r (rmRegs rm), not (r `S.member` callerSave), not (rmVirtual rm r)
              , not (M.member r locals), r `notElem` frSaved frame ]
-         ++ (if isNothing retsKnown then take 1 (rmRetRegs rm) else drop 1 rets))
+         ++ (if callersKnown then drop 1 rets else take 1 (rmRetRegs rm)))
       -- what code the function cannot see may read: the machine's
       -- registers and the frame, never the core's own variables (a
       -- repeated load's register, a flag's copy)
@@ -199,10 +193,14 @@ decompileWith isa sem img prog entry =
       used     = gotoCounts csT
       -- the printer reads the lowered IR
       cs       = map lowerC csT
-      stkParams = map snd (sortOn fst [ (abs c, nm) | (nm, c) <- M.toList (frSlots frame)
-                                                    , c `elem` maybe [] sigStack (sigAt entry) ])
+      stkSlots = [ (slotName rm c, s) | s@(c, _) <- maybe [] sigStack (sigAt entry)
+                                      , s `elem` frIncoming frame || c `elem` M.elems (frSlots frame) ]
+      stkParams = map fst stkSlots
+      -- a frame kept as memory starts with the stack arguments in it
+      stkInMemory = [ (nm, c, n) | (nm, s@(c, n)) <- stkSlots, s `elem` frIncoming frame ]
+      fillFrame = [ "*(" ++ ctype n ++ " *)(sp0 " ++ (if c < 0 then "- 0x" else "+ 0x") ++ showHex (abs c) (") = " ++ nm ++ ";") | (nm, c, n) <- stkInMemory ]
       params   = maybe [] sigParams (sigAt entry) ++ stkParams
-      retsOf g = maybe [] (fromMaybe [] . sigRets) (sigAt g)
+      retsOf g = maybe [] sigRets (sigAt g)
       ctx gl   = Ctx rm (gSizes gl) unitBits (arrays gl) (recordsOf unitBits gl) (signed gl) used varBits retsOf
       -- declared signed: the variables mostly read that way
       signed gl = S.filter (not . rmIO rm) $ M.keysSet $ M.filter (> 0) $
@@ -214,7 +212,7 @@ decompileWith isa sem img prog entry =
       -- register of the function's typed IR (machine registers, the core's
       -- temporaries, flag copies) or one of the register file's (a
       -- parameter, a result)
-      widths   = M.unions [ locals
+      widths   = M.unions [ locals, M.fromList [ (nm, n) | (nm, _, n) <- stkInMemory ]
                           , M.fromListWith max [ (T.someName x, T.someBits x) | b <- bs3, x <- blockRegs b ]
                           , M.map T.someBits (rmRegs rm) ]
       blockRegs b = concatMap T.stmtRegs (bStmts b) ++ case bTerm b of
@@ -233,7 +231,7 @@ decompileWith isa sem img prog entry =
                  ++ ")"
       notes    = [ "/* " ++ n ++ " */" | Just n <- [frNote frame] ]
                  ++ [ "/* no direct callers (interrupt handler or called through a pointer): return value unknown */"
-                    | isNothing retsKnown ]
+                    | not callersKnown ]
       used'    = usedRegs cs
       decls gl = [ typeOf gl v n ++ " " ++ v ++ ";" | (v, n) <- sortOn fst (M.toList locals), v `S.member` used'
                                             , v `notElem` stkParams ]
@@ -250,7 +248,8 @@ decompileWith isa sem img prog entry =
                                                        | (t', r) <- regVars gl, t' == t ] ++ ";"
                  | t <- nub (sortOn (\t -> (length t, t)) (map fst (regVars gl))) ]
       -- a frame whose address escapes stays memory: give it storage
-      frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame) (concatMap cExprs cs)
+      frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame)
+                    ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
       text gl  = unlines $ [ "extern " ++ typeOf gl g n ++ " " ++ g ++ ";" | (g, _) <- M.toList (gSizes globals)
                            , let n = M.findWithDefault 8 g (gSizes gl) ]
              -- a CPU control register is the machine's, not the function's
@@ -258,7 +257,7 @@ decompileWith isa sem img prog entry =
              ++ recordDecls unitBits (recordsIn rm unitBits (recordsOf unitBits gl) (concatMap cExprs cs))
              ++ arrayDecls (arrays gl)
              ++ notes ++ [sig gl, "{"]
-             ++ map ("    " ++) (regDecls gl ++ decls gl ++ frameDecl
+             ++ map ("    " ++) (regDecls gl ++ decls gl ++ frameDecl ++ fillFrame
                                 ++ [ "" | not (null (regDecls gl ++ decls gl ++ frameDecl)) ]
                                 ++ concatMap (render (ctx gl) 0) cs)
              ++ ["}"]

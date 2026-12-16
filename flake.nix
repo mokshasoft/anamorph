@@ -24,8 +24,16 @@
         };
 
         # The tools the tests call: clang with UBSan (P3, the C printer),
-        # cc for the x86 CPU oracle (P4), gcc and clang for the round trip.
-        testTools = [ pkgs.clang pkgs.gcc ];
+        # cc for the x86 CPU oracle (P4), gcc and clang for the round trip;
+        # for ARM the same with a Cortex-M3 target (gcc-arm-embedded has
+        # newlib for every core, nixpkgs' own cross gcc only for one) and
+        # qemu to run it.
+        testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user ];
+
+        # clang without nixpkgs' wrapper, which adds flags for the host.
+        armClang = pkgs.writeShellScriptBin "arm-clang" ''
+          exec ${pkgs.clang.cc}/bin/clang -resource-dir ${pkgs.clang}/resource-root "$@"
+        '';
 
         base = haskellPackages.callCabal2nix "anamorph" src { };
 
@@ -39,14 +47,14 @@
           testFlags = [ "+RTS" "-M1500m" "-RTS" ];
         }) (hlib.doCheck base);
 
-        # The x86-64 round trip: 50 C programs x gcc/clang x O0/O1/O2/Os,
+        # The round trips: 51 C programs x gcc/clang x O0/O1/O2/Os,
         # decompiled with the built executable and recompiled.
-        roundtrip = pkgs.runCommand "anamorph-roundtrip" {
+        roundtripOn = arch: pkgs.runCommand "anamorph-roundtrip-${arch}" {
           nativeBuildInputs = testTools ++ [ pkgs.python3 ];
         } ''
           cp -r ${src} src && chmod -R u+w src && cd src
-          ANAMORPH=${anamorph}/bin/anamorph \
-            python3 -I roundtrip/run.py --out "$TMPDIR/rt" --jobs $NIX_BUILD_CORES \
+          ANAMORPH=${anamorph}/bin/anamorph ARM_CLANG=arm-clang \
+            python3 -I roundtrip/run.py --arch ${arch} --out "$TMPDIR/rt" --jobs $NIX_BUILD_CORES \
             | tee summary.txt
           grep -q '^summary: ok \([0-9]*\)  (of \1)$' summary.txt
           mkdir -p $out && cp summary.txt $out/
@@ -64,7 +72,9 @@
         };
 
         checks = {
-          inherit props roundtrip;
+          inherit props;
+          roundtrip = roundtripOn "x86";
+          roundtrip-arm = roundtripOn "arm";
         };
 
         devShells.default = pkgs.mkShell {
@@ -73,11 +83,9 @@
             haskellPackages.cabal-install
             haskellPackages.haskell-language-server
             pkgs.python3
-            pkgs.qemu
-            # plan 0.4: the ARM round trip compiles for Cortex-M3
-            pkgs.pkgsCross.arm-embedded.buildPackages.gcc
           ] ++ testTools;
           inputsFrom = [ anamorph.env ];
+          ARM_CLANG = "arm-clang";
         };
       });
 }

@@ -68,7 +68,7 @@ compile (decompile b)  ≈  b          (same behaviour, not the same bytes)
 decompile (compile s)  ≠  s          (in general: names, shapes are lost)
 ```
 
-The round trip (`roundtrip/`, 400/400 on x86-64) tests exactly the first
+The round trip (`roundtrip/`, 408/408 on x86-64 and on ARM Cortex-M3) tests exactly the first
 line.
 
 Sections are not unique: many C programs compile to something that behaves
@@ -159,7 +159,7 @@ unfolds it back, hence the name: **Anamorph**.
 
 | Square | Test |
 |---|---|
-| L0 → L2 (x86) | P4, the lifter against the CPU |
+| L0 → L2 (x86, Thumb-2) | P4, the lifter against the CPU (Thumb-2: qemu's) |
 | L2 → L3 | "lowering keeps the value" |
 | L3 → L3 (simplifier) | P1 |
 | L4 → L6 (passes, structuring) | P2 (includes random graphs, P5); "structured code" (the goto rewrites); "function graphs are closed" |

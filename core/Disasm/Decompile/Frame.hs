@@ -7,6 +7,7 @@
 module Disasm.Decompile.Frame
   ( Frame(..)
   , framePass
+  , slotName
   , slotOff
   ) where
 
@@ -26,13 +27,16 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Flow (someRegOf)
 import           Disasm.IR
-  ( RegModel(rmCallerSave, rmCallPush, rmLinkReg, rmSP, rmStackDown, rmVirtual)
+  ( RegModel
+        ( rmCallerSave, rmCallPush, rmIO, rmLinkReg, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , callClobbers
   , rmOverlaps
+  , rmParts
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
   , BinOp(Add, Sub)
+  , Conv(Std)
   , Expr(Bin, Const, MemE, RegE, ZExt)
   , Reg(Reg, regName, regW)
   , SomeExpr(SomeExpr)
@@ -54,7 +58,6 @@ import           Disasm.IR.Typed
   , stmtExprs
   , stmtReads
   , subExprs
-  , substReg
   , substWith
   , widthOf
   , withKnown
@@ -67,11 +70,21 @@ data Frame = Frame
   , frSaved   :: [String]             -- ^ registers whose save/restore was hidden
   , frLocals  :: M.Map String Int     -- ^ stack slots turned into variables, size in bits
   , frSlots   :: M.Map String Integer -- ^ their offsets from the entry stack pointer
+  , frIncoming :: [(Integer, Int)]    -- ^ in a frame kept as memory: the stack arguments
+                                      --   read, offset and size in bits
   , frNote    :: Maybe String         -- ^ why the frame was not (fully) analysed
   , frSpRange :: (Integer, Integer)   -- ^ lowest and highest stack-pointer offset from
                                       --   its entry value (the frame's extent, even where
                                       --   it is reached through a pointer)
   }
+
+-- | The variable for a stack slot, by its offset from the entry stack
+-- pointer: the function's own, or one its caller filled.
+slotName :: RegModel -> Integer -> String
+slotName rm c
+  | rmStackDown rm = if c < 0 then "local_" ++ hx (negate c) else "stk_" ++ hx c
+  | otherwise      = if c >= 0 then "local_" ++ hx c else "stk_m" ++ hx (negate c)
+  where hx k = showHex k ""
 
 -- | Express the stack pointer as @sp0 + k@ (sp0 = its value on entry) at
 -- every point, then:
@@ -87,20 +100,19 @@ data Frame = Frame
 -- If the stack pointer is ever set to something that is not a constant
 -- offset, or two paths disagree, the function is left as it was.
 --
--- @calleeSlots@ gives, for a call target, the offsets (from the callee's
--- own entry stack pointer) of the stack arguments it reads; the caller's
+-- @calleeSlots@ gives, for a call target, the stack arguments it reads:
+-- offsets from the callee's own entry stack pointer, and sizes; the caller's
 -- slots there become explicit arguments of the call.
-framePass :: RegModel -> Int -> (SomeExpr -> [Integer]) -> Word64 -> [TBlock] -> Frame
+framePass :: RegModel -> Int -> (SomeExpr -> [(Integer, Int)]) -> Word64 -> [TBlock] -> Frame
 framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame bs0 [] M.empty M.empty Nothing (0, 0)
+  Nothing -> Frame bs0 [] M.empty M.empty [] Nothing (0, 0)
   Just (SomeReg sp) -> withSp sp
   where
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
-    let bs = framePointer rm sp at entry bs0
-    in case spOffsets bs of
-         Left why  -> Frame bs [] M.empty M.empty (Just why) (0, 0)
-         Right offs -> finish (spRange offs bs) (map (rewriteSP offs) bs)
+    case spOffsets bs0 of
+      Left why   -> Frame bs0 [] M.empty M.empty [] (Just why) (0, 0)
+      Right offs -> finish (spRange offs bs0) (deadAddrs (map (rewriteSP offs) bs0))
     where
     sp0 = Reg "sp0" (regW sp)
     -- sp0 + k, at the stack pointer's width
@@ -113,12 +125,18 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
       Nothing | bitsW v > bitsW (regW sp) -> Just (simplifyT (Bin Add (resize v (RegE sp0)) (withKnown v (cnst k))))
               | otherwise -> Nothing
 
-    -- the stack pointer replaced by sp0 + o, and every address in the
+    -- the stack pointer, and each register that holds a frame address here
+    -- (a frame pointer), replaced by sp0 + its offset, and every address in the
     -- frame written as sp0 + c (a 16-bit stack pointer widened to form an
     -- address, then offset, reads zext(sp0) + c rather than
     -- zext(sp0 + o) - k)
-    spSubst :: Integer -> Expr v -> Expr v
-    spSubst o = mapExpr canon . simplifyT . substWith (\r -> if isSp r then coerceW (regW r) (at o) else Nothing)
+    spSubst :: (Integer, M.Map String Integer) -> Expr v -> Expr v
+    spSubst st = mapExpr canon . simplifyT . substWith (held st)
+    held :: (Integer, M.Map String Integer) -> Reg v -> Maybe (Expr v)
+    held (o, fr) r
+      | isSp r = atW (regW r) o
+      | Just k <- M.lookup (regName r) fr = atW (regW r) k
+      | otherwise = Nothing
     canon :: Expr v -> Expr v
     canon e = case e of
       RegE _ -> e
@@ -136,11 +154,7 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
       _ -> Just (o, fr)
       where
         val :: Expr v -> Maybe Integer
-        val e = slotOff (simplifyT (substWith env e))
-        env :: Reg v -> Maybe (Expr v)
-        env r | isSp r = atW (regW r) o
-              | Just k <- M.lookup (regName r) fr = atW (regW r) k
-              | otherwise = Nothing
+        val e = slotOff (simplifyT (substWith (held (o, fr)) e))
 
     isSp :: Reg v -> Bool
     isSp r = Just (regName r) == rmSP rm
@@ -183,7 +197,7 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
       Just st0 ->
         let go st [] = ([], st)
             go st@(o, _) (s : rest) =
-              let s'  = mapStmtExprs (spSubst o) s
+              let s'  = mapStmtExprs (spSubst st) s
                   -- remember the stack depth at each call (for stack arguments)
                   s'' = case s' of
                     Call t ks args res -> Call t ks (args ++ [Arg atSp (cnst o)]) res
@@ -192,11 +206,39 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
               in case s of
                    Set r _ | isSp r -> go st' rest
                    _ -> let (more, stEnd) = go st' rest in (s'' : more, stEnd)
-            (ss, (oEnd, _)) = go st0 (bStmts b)
+            (ss, stEnd') = go st0 (bStmts b)
             t' = case bTerm b of
                    TTRet _ -> bTerm b
-                   t       -> mapTTerm (spSubst oEnd) t
+                   t       -> mapTTerm (spSubst stEnd') t
         in b { bStmts = ss, bTerm = t' }
+
+    -- Every use of a register that holds a frame address now says so itself.
+    -- A write of one that nothing reads any more goes, or it would count as
+    -- the address escaping: setting up the frame pointer, and an epilogue
+    -- that takes the stack pointer back from it (@adds r7, #28; mov sp, r7;
+    -- pop {r7}@).
+    deadAddrs bs = [ b { bStmts = fst (back liveAt b) } | b <- bs ]
+      where
+        back m b = foldr step ([], foldr gen (liveOut m b) (termRegs (bTerm b))) (bStmts b)
+        step x (acc, live) = case x of
+          Set r e | isJust (slotOff e), not (rmIO rm (regName r)), not (any (`S.member` live) (rmOverlaps rm (regName r))) -> (acc, live)
+                  | otherwise -> (x : acc, foldr gen (foldr S.delete live (rmParts rm (regName r))) (map someName (stmtReads x)))
+          Call _ c _ _ -> (x : acc, case c of
+                             Std _ -> foldr gen (foldr S.delete live (callClobbers rm c)) (map someName (stmtReads x))
+                             _     -> everything)
+          Todo _ _ -> (x : acc, everything)
+          _ -> (x : acc, foldr gen live (map someName (stmtReads x)))
+        gen = S.insert
+        everything = M.keysSet (rmRegs rm)
+        -- the caller may read the results, and what it expects to be kept
+        atReturn = S.fromList (rmRetRegs rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
+        liveOut m b = case bTerm b of
+          TTRet _ -> atReturn
+          t | null (succsOf t) -> everything
+            | otherwise -> S.unions [ M.findWithDefault S.empty x m | x <- succsOf t ]
+        liveAt = settle (M.fromList [ (bStart b, S.empty) | b <- bs ])
+        settle m = if m' == m then m else settle m'
+          where m' = M.fromList [ (bStart b, snd (back m b)) | b <- bs ]
 
     finish range bs1 =
       let accesses = concat [ accs (bStart b) i s | b <- bs1, (i, s) <- zip [0 :: Int ..] (bStmts b) ]
@@ -232,17 +274,22 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
           hidden   = [ (c, n, x) | sv@(c, n, x, _) <- saves, goodSave sv ]
           hiddenAt = S.fromList [ c | (c, _, _) <- hidden ]
           locals   = if escaped then M.empty else
-                       M.fromList [ ((c, n), localName c) | (c, n) <- slots
-                                  , not (c `S.member` hiddenAt), not (clashes (c, n)) ]
+                       M.fromList [ ((c, n), slotName rm c) | (c, n) <- slots
+                                  , not (c `S.member` hiddenAt), not (clashes (c, n))
+                                  -- a callee that reads more than the slot needs the memory
+                                  , and [ c == c' && n' <= n | x@(c', n') <- passed, overlap (c, n) x ] ]
+          passed    = [ (o + push + c, n) | b <- bs1, Call t _ args _ <- bStmts b
+                                          , Arg r k@(Const k') <- args, regName r == "@sp", let o = signedAt k k'
+                                          , (c, n) <- calleeSlots (SomeExpr t) ]
+          incoming c = if rmStackDown rm then c >= rmCallPush rm else c < negate (rmCallPush rm)
+          stackRead = M.toList (M.fromListWith max [ (c, n) | (c, n, (_, _, Load _)) <- accesses, incoming c, not (c `S.member` hiddenAt) ])
           localBits = M.fromList [ (nm, n) | ((_, n), nm) <- M.toList locals ]
           byOff     = M.fromList [ (c, (nm, n)) | ((c, n), nm) <- M.toList locals ]
-          stackArgs t o = case someW (if unitBits == 8 then 32 else unitBits) of
-            Just (SomeW ww) ->
-              [ case M.lookup k byOff of
-                  Just (nm, n) | Just (SomeW lw) <- someW n -> Arg (Reg "stk" ww) (resize ww (RegE (Reg nm lw)))
-                  _ -> Arg (Reg "stk" ww) (withKnown ww (MemE (atSp0 k)))
-              | c <- calleeSlots t, let k = o + push + c ]
-            Nothing -> []
+          stackArgs t o =
+            [ case M.lookup k byOff of
+                Just (nm, n) | Just (SomeW lw) <- someW n -> Arg (Reg "stk" ww) (resize ww (RegE (Reg nm lw)))
+                _ -> Arg (Reg "stk" ww) (withKnown ww (MemE (atSp0 k)))
+            | (c, w) <- calleeSlots t, Just (SomeW ww) <- [someW w], let k = o + push + c ]
           -- the callee's entry sp: the call pushed its return address
           push = if rmStackDown rm then negate (rmCallPush rm) else rmCallPush rm
           rewrite s = case s of
@@ -263,13 +310,9 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
                     , bTerm  = mapTTerm toLocal (bTerm b) } | b <- bs1 ]
       in Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])
+               (if escaped then stackRead else [])
                (if escaped then Just "frame address escapes: stack slots kept as memory" else Nothing)
                range
-
-    localName c
-      | rmStackDown rm = if c < 0 then "local_" ++ hx (negate c) else "stk_" ++ hx c
-      | otherwise      = if c >= 0 then "local_" ++ hx c else "stk_m" ++ hx (negate c)
-    hx k = showHex k ""
 
     writtenBefore i ss = [ regName r | Set r _ <- take i ss ]
 
@@ -309,62 +352,6 @@ coerceW :: SW v -> Expr u -> Maybe (Expr v)
 coerceW v e = case testEquality v (widthOf e) of
   Just Refl -> Just e
   Nothing -> Nothing
-
-data Def = forall w. Def !(Reg w) !(Expr w)
-
--- | A frame pointer: a register set once in the entry block to the stack
--- pointer plus a constant (@mov rbp, rsp@ after @push rbp@; @add r7, sp,
--- #0@) and otherwise only restored on the way out. Its reads are replaced
--- by the stack pointer expression it holds, so the frame pass sees its
--- slots as stack slots. Exact: the register holds that value at every
--- such read (the entry block runs first and nothing else writes it; calls
--- preserve it, being callee-saved).
-framePointer :: RegModel -> Reg ws -> (Integer -> Expr ws) -> Word64 -> [TBlock] -> [TBlock]
-framePointer rm sp at entry bs = case M.lookup entry byA of
-  Just eb | entry `notElem` concatMap (succsOf . bTerm) bs
-          , Just (i, Def f v) <- defn (bStmts eb)
-          , regName f `notElem` (regName sp : rmCallerSave rm), not (rmVirtual rm (regName f))
-          , okBlock (regName f) eb { bStmts = drop (i + 1) (bStmts eb) }
-          , all (okBlock (regName f)) [ b | b <- bs, bStart b /= entry ] ->
-      [ if bStart b == entry then rewriteEntry i f v b else rewriteOther f v b | b <- bs ]
-  _ -> bs
-  where
-    byA = M.fromList [ (bStart b, b) | b <- bs ]
-    -- first write of some register with sp + k, tracking sp through the block
-    defn ss = go (0 :: Integer) (zip [0 :: Int ..] ss)
-      where
-        go _ [] = Nothing
-        go o ((i, Set r e) : rest)
-          | regName r == regName sp = case slotOff (spAt o e) of
-              Just o' -> go o' rest
-              Nothing -> Nothing
-          | Just _ <- slotOff (spAt o e), regName sp `elem` map someName (regsOf e) = Just (i, Def r (spAt o e))
-        go o (_ : rest) = go o rest
-    spAt :: Integer -> Expr v -> Expr v
-    spAt o = simplifyT . substWith (\r -> if regName r == regName sp then coerceW (regW r) (at o) else Nothing)
-    -- in other blocks f is only restored, at the end of a returning block
-    okBlock f b = case [ j | (j, Set g _) <- zip [0 :: Int ..] (bStmts b), regName g == f ] of
-      [] -> True
-      [j] | TTRet _ <- bTerm b ->
-              not (any ((f `elem`) . map someName . stmtReads) (drop (j + 1) (bStmts b)))
-              && f `notElem` termRegs (bTerm b)
-      _ -> False
-    -- sp0 is not a real register: the value is expressed through sp again
-    -- (sp0 + k = sp + (k - o) at each point) by the normal pass, which runs
-    -- next; here f is replaced by sp0 + k directly, which that pass keeps.
-    rewriteEntry :: Int -> Reg w -> Expr w -> TBlock -> TBlock
-    rewriteEntry i f v b =
-      let (pre, rest) = splitAt i (bStmts b)
-          b' = rewriteOther f v b { bStmts = drop 1 rest }
-      in b' { bStmts = pre ++ bStmts b' }
-    rewriteOther :: Reg w -> Expr w -> TBlock -> TBlock
-    rewriteOther f v b =
-      let (pre, post) = break isDef (bStmts b)
-          isDef s = case s of { Set g _ -> regName g == regName f; _ -> False }
-          sub :: Expr u -> Expr u
-          sub = simplifyT . substReg f v
-      in b { bStmts = map (mapStmtExprs sub) pre ++ post
-           , bTerm = if null post then mapTTerm sub (bTerm b) else bTerm b }
 
 data Access = Stored Int | Load (Maybe String)
   deriving (Eq)

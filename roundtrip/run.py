@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Jonas Claeson
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Round-trip test of the decompiler on x86-64.
+"""Round-trip test of the decompiler on x86-64 and ARM (Cortex-M3).
 
 For every corpus program, compiler (gcc, clang) and optimisation level:
 
@@ -19,7 +19,11 @@ The driver lives in its own file, so the test functions are called for
 real (not inlined) and the decompiler sees their call sites, as it would
 in firmware.
 
-    run.py [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [files...]
+On ARM both programs are built for the Cortex-M3 and run under qemu-arm, so
+the decompiled C has 32-bit pointers as the original did. Needs
+arm-none-eabi-gcc (with newlib for v7-M) and qemu-arm; `nix develop` has them.
+
+    run.py [--arch x86|arm] [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [files...]
 
 Prints one line per build and a summary table. Exit status 0 when every
 build round-trips.
@@ -40,6 +44,42 @@ ELFIMG = os.path.join(DISASM, 'tools', 'elfimg.py')
 FWDEC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'include', 'fwdec.h')
 CFLAGS = ['-std=c11', '-fno-pie', '-mgeneral-regs-only', '-fno-stack-protector',
           '-fcf-protection=none', '-fno-asynchronous-unwind-tables', '-w']
+ARM_CFLAGS = ['-std=c11', '-mcpu=cortex-m3', '-mthumb', '-ffreestanding', '-fno-asynchronous-unwind-tables', '-w']
+ARM_GCC = ['arm-none-eabi-gcc', '-mcpu=cortex-m3', '-mthumb']
+
+
+class X86:
+    isa = 'X86_64'
+    compilers = {'gcc': ['gcc'], 'clang': ['clang']}
+    cflags = CFLAGS
+    cc = ['gcc']                   # builds the decompiled C
+    link_ref = ['-no-pie']
+    helpers = []
+    link_dec = ['-no-pie', '-Wl,-Ttext-segment=0x20000000']
+    run = []
+    code = staticmethod(lambda v: v)
+
+
+class Arm:
+    isa = 'Thumb2'
+    # (an unwrapped clang: nixpkgs' wrapper adds flags for the host)
+    compilers = {'gcc': ARM_GCC,
+                 'clang': [os.environ.get('ARM_CLANG', 'clang'), '--target=armv7m-none-eabi', '-mcpu=cortex-m3', '-mthumb']}
+    cflags = ARM_CFLAGS
+    cc = ARM_GCC
+    # laid out as the STM32 is: code in flash, variables in RAM. The
+    # decompiled program goes elsewhere and maps the original there (below
+    # qemu's stack: newlib's heap grows up towards it).
+    link_ref = ['--specs=nano.specs', '--specs=rdimon.specs', '-Wl,--section-start=.init=0x08000000',
+                '-Wl,-Ttext=0x08001000', '-Wl,-Tdata=0x20000000']
+    link_dec = ['--specs=nano.specs', '--specs=rdimon.specs', '-Wl,--section-start=.init=0x30000000',
+                '-Wl,-Ttext=0x30001000', '-Wl,-Tdata=0x38000000']
+    helpers = ['-lgcc']            # those the program calls, right after it
+    run = ['qemu-arm', '-cpu', 'cortex-m3']
+    code = staticmethod(lambda v: v & ~1)      # (a function symbol has the Thumb bit)
+
+
+ARCHS = {'x86': X86, 'arm': Arm}
 PROTO = re.compile(r'^(u?int(?:8|16|32)_t|void)\s+(t_\w+)\s*\(([^)]*)\)', re.M)
 
 
@@ -83,7 +123,7 @@ def syms(path):
     return res
 
 
-def one(src, cc, opt, out, decompiler, nvec):
+def one(arch, src, cc, opt, out, decompiler, nvec):
     name = os.path.splitext(os.path.basename(src))[0]
     d = os.path.join(out, f'{name}.{cc}.{opt}')
     shutil.rmtree(d, ignore_errors=True)
@@ -108,7 +148,7 @@ def one(src, cc, opt, out, decompiler, nvec):
     # rt.c must not have its loops turned back into calls to itself
     rt_extra = ['-fno-builtin'] + (['-fno-tree-loop-distribute-patterns'] if cc == 'gcc' else [])
     for f, extra in (('prog', []), ('driver', []), ('rt', rt_extra)):
-        rc, _o, e = sh([cc, f'-{opt}', *CFLAGS, *extra, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
+        rc, _o, e = sh([*arch.compilers[cc], f'-{opt}', *arch.cflags, *extra, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
         if rc:
             return fail('ref-compile', e)
     names = {}
@@ -116,7 +156,8 @@ def one(src, cc, opt, out, decompiler, nvec):
         for v, size, typ, bind, fname, nm in syms(os.path.join(d, f + '.o')):
             if typ in (1, 2):
                 names.setdefault(f, set()).add((nm, typ, bind))
-    link = [cc, '-O1', '-no-pie', 'prog.o', 'driver.o', 'rt.o', 'harness.c', '-o', 'ref']
+    linker = arch.cc if arch is Arm else arch.compilers[cc]
+    link = [*linker, '-O1', *arch.link_ref, 'prog.o', 'driver.o', 'rt.o', *arch.helpers, 'harness.c', '-o', 'ref']
     rc, _o, e = sh(link, cwd=d)
     if rc:
         return fail('ref-link', e)
@@ -130,7 +171,7 @@ def one(src, cc, opt, out, decompiler, nvec):
         if not mine:
             continue
         if typ == 2:
-            funcs.append((v, nm))
+            funcs.append((arch.code(v), nm))
         elif typ == 1 and size > 0:
             objs.append((v, size, nm))
     addr = {nm: v for v, _s, nm in objs}
@@ -159,20 +200,35 @@ def one(src, cc, opt, out, decompiler, nvec):
     open(os.path.join(d, 'drive.h'), 'w').write(
         f'#define DRIVE_PROTO void sub_{drive:x}(void)\n#define DRIVE_CALL sub_{drive:x}()\n'
         f'#define ENTRIES {ents}\n')
-    rc, ref_out, e = sh([os.path.join(d, 'ref')], cwd=d)
+    rc, ref_out, e = sh([*arch.run, os.path.join(d, 'ref')], cwd=d)
     if rc:
         return fail('ref-run', e or ref_out[-200:])
 
     # 2. decompile
-    rc, base, e = sh([sys.executable, '-I', ELFIMG, 'image', os.path.join(d, 'ref'), os.path.join(d, 'ref.bin')])
+    # On ARM the libraries are in the image too, linked after the harness:
+    # the decompiler would analyse all of them. It gets what comes before.
+    image_end = [hex(min(v for v, _s, typ, _b, f, _n in syms(os.path.join(d, 'ref')) if f == 'harness.c' and typ == 2) & ~1)
+                 ] if arch is Arm else []
+    rc, base, e = sh([sys.executable, '-I', ELFIMG, 'image', os.path.join(d, 'ref'), os.path.join(d, 'ref.bin'),
+                       *image_end])
     base = base.strip()
     os.makedirs(os.path.join(d, 'dec'))
-    args = [decompiler, 'decompile', 'X86_64', os.path.join(d, 'ref.bin'), '--base', base, '--out', os.path.join(d, 'dec')]
-    for v, _nm in sorted(funcs):
-        args += ['--func', hex(v)]
-    rc, _o, e = sh(args, timeout=300)
-    if rc:
-        return fail('decompile', e)
+    # the compiler's own helpers (64-bit division on ARM) are called by
+    # address; decompile those too, and whatever they call
+    libs = {arch.code(v): nm for v, _s, typ, _b, _f, nm in syms(os.path.join(d, 'ref')) if typ == 2}
+    while True:
+        args = [decompiler, 'decompile', arch.isa, os.path.join(d, 'ref.bin'), '--base', base, '--out', os.path.join(d, 'dec')]
+        for v, _nm in sorted(funcs):
+            args += ['--func', hex(v)]
+        rc, _o, e = sh(args, timeout=300)
+        if rc:
+            return fail('decompile', e)
+        have = {v for v, _nm in funcs}
+        called = {int(x, 16) for v in have
+                  for x in re.findall(r'\bsub_([0-9a-f]+)\(', open(os.path.join(d, 'dec', f'0x{v:x}.c')).read())}
+        if called <= have:
+            break
+        funcs += [(v, libs.get(v, '?')) for v in sorted(called - have)]
     bodies, sigs = [], []
     for v, nm in sorted(funcs):
         t = open(os.path.join(d, 'dec', f'0x{v:x}.c')).read()
@@ -185,13 +241,13 @@ def one(src, cc, opt, out, decompiler, nvec):
     res['lines'] = dec_c.count('\n')
 
     # 3. compile the decompiled program
-    gl = sorted(set(re.findall(r'\bg_([0-9a-f]+)\b', dec_c)))
-    defs = [f'-Wl,--defsym,g_{g}=0x{g}' for g in gl]
-    rc, _o, e = sh(['gcc', '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+    gl = sorted(set(re.findall(r'\b((?:g|rom)_([0-9a-f]+))\b', dec_c)))
+    defs = [f'-Wl,--defsym,{nm}=0x{g}' for nm, g in gl]
+    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
-    rc, _o, e = sh(['gcc', '-O1', '-w', '-DDEC', '-no-pie', '-Wl,-Ttext-segment=0x20000000', 'dec.o', 'harness.c',
+    rc, _o, e = sh([*arch.cc, '-O1', '-w', '-DDEC', *arch.link_dec, 'dec.o', 'harness.c',
                     '-o', 'dec.exe', *defs], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'undefined' in l or 'error' in l]
@@ -199,7 +255,7 @@ def one(src, cc, opt, out, decompiler, nvec):
 
     # 4. compare
     try:
-        rc, dec_out, e = sh([os.path.join(d, 'dec.exe')], cwd=d, timeout=60)
+        rc, dec_out, e = sh([*arch.run, os.path.join(d, 'dec.exe')], cwd=d, timeout=60)
     except subprocess.TimeoutExpired:
         return fail('dec-timeout')
     open(os.path.join(d, 'ref.out'), 'w').write(ref_out)
@@ -208,7 +264,7 @@ def one(src, cc, opt, out, decompiler, nvec):
         res['status'] = 'ok'
         res['msg'] = ''
         return res
-    res['culprits'] = localise(d, funcs, sigs, defs, ref_out)
+    res['culprits'] = localise(arch, d, funcs, sigs, defs, ref_out)
     rl, dl = ref_out.splitlines(), dec_out.splitlines()
     for i, (a, b) in enumerate(zip(rl, dl)):
         if a != b:
@@ -219,7 +275,7 @@ def one(src, cc, opt, out, decompiler, nvec):
     return fail('mismatch', f'output length {len(rl)} vs {len(dl)}' + (f': {dl[len(rl)]}' if len(dl) > len(rl) else (f': {dl[-1]}' if dl else '')))
 
 
-def localise(d, funcs, sigs, defs, ref_out):
+def localise(arch, d, funcs, sigs, defs, ref_out):
     """Which decompiled functions are wrong on their own: build the program
     with one decompiled function and every other function a trampoline into
     the original machine code (mapped executable at its address)."""
@@ -238,19 +294,19 @@ def localise(d, funcs, sigs, defs, ref_out):
             ps = [] if params.strip() == 'void' else [p.strip() for p in params.split(',')]
             names = ', '.join(p.split()[-1] for p in ps)
             types = ', '.join(p.rsplit(None, 1)[0] for p in ps) or 'void'
-            call = f'(({ret} (*)({types}))0x{w:x})({names})'
+            call = f'(({ret} (*)({types}))0x{w + (arch is Arm):x})({names})'
             parts.append(f'{ret} sub_{w:x}({params}) {{ {"return " if ret != "void" else ""}{call}; }}')
         parts.append(open(os.path.join(d, 'dec', f'0x{v:x}.c')).read())
         src = os.path.join(d, f'one_{v:x}.c')
         open(src, 'w').write('\n'.join(parts) + '\n')
         exe = os.path.join(d, f'one_{v:x}.exe')
-        rc, _o, e = sh(['gcc', '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-DDEC', '-DHYBRID',
-                        '-no-pie', '-Wl,-Ttext-segment=0x20000000', src, 'harness.c', '-o', exe, *defs], cwd=d)
+        rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-DDEC', '-DHYBRID',
+                        *arch.link_dec, src, 'harness.c', '-o', exe, *defs], cwd=d)
         if rc:
             bad.append(nm + '(compile)')
             continue
         try:
-            rc, out, _e = sh([exe], cwd=d, timeout=60)
+            rc, out, _e = sh([*arch.run, exe], cwd=d, timeout=60)
         except subprocess.TimeoutExpired:
             out = 'TIMEOUT'
         if out != ref_out:
@@ -260,6 +316,7 @@ def localise(d, funcs, sigs, defs, ref_out):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--arch', default='x86', choices=sorted(ARCHS))
     ap.add_argument('--out', default=os.environ.get('RT_OUT', '/tmp/roundtrip'))
     ap.add_argument('--cc', default='gcc,clang')
     ap.add_argument('--opt', default='O0,O1,O2,Os')
@@ -279,7 +336,7 @@ def main():
     jobs = [(f, cc, o) for f in files for cc in a.cc.split(',') for o in a.opt.split(',')]
     results = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        futs = {ex.submit(one, f, cc, o, a.out, decompiler, a.vectors): (f, cc, o) for f, cc, o in jobs}
+        futs = {ex.submit(one, ARCHS[a.arch], f, cc, o, a.out, decompiler, a.vectors): (f, cc, o) for f, cc, o in jobs}
         for fu in cf.as_completed(futs):
             f, cc, o = futs[fu]
             try:

@@ -31,11 +31,11 @@ memSym a _
       [] -> Nothing
 
 -- | Name for a constant that is a peripheral base or RAM variable address.
-ptrSym :: Integer -> Maybe String
+ptrSym :: Integer -> Maybe MemSym
 ptrSym a
-  | a >= 0x20000000, a < 0x20020000 = Just ("&g_" ++ hex a)
+  | a >= 0x20000000, a < 0x20020000 = Just (MemVar ("g_" ++ hex a))
   | otherwise = case [ n | (n, b, _, _) <- blocks, a == b ] of
-      (n : _) -> Just n
+      (n : _) -> Just (MemIO n)
       []      -> Nothing
 
 hex :: Integer -> String

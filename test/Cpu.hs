@@ -11,7 +11,10 @@
 -- Not compared: what the CPU traps on (divide error: undefined in C too),
 -- flags the lifter leaves unknown ("?"), and instructions still TODO
 -- (counted in the report, so the coverage is visible).
-module Cpu (cpuTests) where
+module Cpu
+  ( cpuTests
+  , hexBytes
+  ) where
 
 import           Data.Bits ((.&.), (.|.), testBit)
 import           Data.Char (intToDigit)

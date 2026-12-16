@@ -39,9 +39,9 @@ import           Disasm.Core
 import           Disasm.IR
   ( MemSym(MemVar)
   , RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
-          rmStackDown, rmViews, rmVirtual )
+        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
+          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -147,6 +147,7 @@ regModel = RegModel
   , rmStackDown  = True
   , rmLinkReg    = Nothing
   , rmIO         = const False
+  , rmCodeBits   = 0
   , rmCodePtr    = const Nothing
   , rmCallPush   = 8
   , rmMemSym     = \k _ -> if k >= 0x400000 && k < 0x80000000 then Just (MemVar ("g_" ++ showHex k "")) else Nothing

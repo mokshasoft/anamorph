@@ -36,9 +36,9 @@ import           Disasm.Core
   )
 import           Disasm.IR
   ( RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
-          rmStackDown, rmViews, rmVirtual )
+        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
+          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -483,6 +483,7 @@ regModel = RegModel
   , rmLinkReg    = Just "XAR7"              -- FFC's; LCR pushes the return address itself
   , rmCallPush   = 2                      -- LCR pushes the 32-bit return address
   , rmIO         = (`elem` ["IER", "IFR"])
+  , rmCodeBits   = 0
   , rmCodePtr    = const Nothing          -- code and data pointers look alike
   , rmMemSym     = Chip.memSym
   , rmPtrSym     = Chip.ptrSym

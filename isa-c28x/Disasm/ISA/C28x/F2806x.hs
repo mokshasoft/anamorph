@@ -28,9 +28,9 @@ memSym a _
 -- | Constants used as pointers: peripheral frame bases only. (RAM
 -- addresses are 16-bit numbers like any other here: 0xFFFF or 0x8000 are
 -- far more often masks and limits than pointers.)
-ptrSym :: Integer -> Maybe String
+ptrSym :: Integer -> Maybe MemSym
 ptrSym a = case [ n | (n, b, _, _) <- blocks, a == b ] of
-      (n : _) -> Just ("&" ++ n)
+      (n : _) -> Just (MemIO ("&" ++ n))
       []      -> Nothing
 
 -- M0/M1 SARAM and L0-L8 SARAM; CLA message RAMs.

@@ -27,9 +27,9 @@ the squashed commit on `main`.
 
 | When | Gate | Time |
 |---|---|---|
-| Every commit on the branch | `./build.sh scope` (the scope gate, `tools/scope-gate.py`: no open imports, no `hiding`, no re-exports, imports sorted; zero tolerance); `./build.sh` warning-free (and `-Werror=incomplete-patterns` still on); all properties (`./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k); surveys unchanged or every difference understood (a bug fixed, a deliberate change); round trip on a subset (`./build.sh roundtrip --jobs 4 roundtrip/corpus/0*.c roundtrip/corpus/1*.c`) | ~5 min |
-| End of a plan step | The above, with the full round trip: 400/400 (`./build.sh roundtrip --jobs 4`) | ~15 min |
-| Before the merge | The above, plus `nix flake check` (the round trip with the flake's pinned, newer gcc and clang) | ~30 min |
+| Every commit on the branch | `./build.sh scope` (the scope gate, `tools/scope-gate.py`: no open imports, no `hiding`, no re-exports, imports sorted; zero tolerance); `./build.sh` warning-free (and `-Werror=incomplete-patterns` still on); all properties (`./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100); surveys unchanged or every difference understood (a bug fixed, a deliberate change); round trip on a subset (`./build.sh roundtrip --jobs 4 roundtrip/corpus/0*.c roundtrip/corpus/1*.c`) and on ARM in full (`./build.sh roundtrip --arch arm --jobs 4`, about 2 min) | ~12 min |
+| End of a plan step | The above, with the full round trip: 408/408 on x86 (`./build.sh roundtrip --jobs 4`) and on ARM | ~15 min |
+| Before the merge | The above, plus `nix flake check` (both round trips with the flake's pinned, newer gcc and clang) | ~30 min |
 
 Build only with `./build.sh` (it caps memory), and never run two builds or
 gates at once.

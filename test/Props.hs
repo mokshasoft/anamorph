@@ -12,6 +12,7 @@ module Main (main) where
 
 import           Control.Monad (foldM)
 import           Cpu (cpuTests)
+import           CpuArm (cpuArmTests)
 import           Data.Bits (shiftL)
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
@@ -51,9 +52,9 @@ import           Disasm.IR
           Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodePtr,
-          rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs, rmRetRegs, rmSP,
-          rmStackDown, rmViews, rmVirtual )
+        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRegs,
+          rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
   , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
   , flatModel
@@ -72,6 +73,7 @@ import           Disasm.IR.Eval
   , wrap
   )
 import qualified Disasm.IR.Typed as T
+import           Functions (functionTests)
 import           JumpTable (jumpTableTests)
 import           PrintC (printTests)
 import           Regs (regTests)
@@ -102,7 +104,7 @@ import           Trees (treeTests)
 import           Typed (typedTests)
 
 main :: IO ()
-main = defaultMain $ testGroup "properties"
+main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   [ adjustOption (max (QuickCheckTests 20000)) (testProperty "simplifyE keeps the value" propSimplify)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
@@ -111,11 +113,13 @@ main = defaultMain $ testGroup "properties"
   , testProperty "function graphs are closed: link register returns" propLinkReturn
   , testProperty "propagation: modes the calling convention fixes" propModes
   , cpuTests
+  , armTests
   , printTests
   , typedTests
   , regTests
   , signatureTests
   , jumpTableTests
+  , functionTests
   , treeTests
   ]
 
@@ -313,7 +317,7 @@ testRm = RegModel
   , rmRetRegs = ["r0"], rmArgsPositional = True
   , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews)
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
-  , rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
+  , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
   , rmAddrBits = 64 }
 
 
