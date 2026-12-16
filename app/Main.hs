@@ -8,6 +8,7 @@ module Main (main) where
 
 import qualified Cli.Decompile as Decompile
 import qualified Cli.Disasm as Disasm
+import qualified Cli.Notes as Notes
 import           System.Environment (getArgs, withArgs)
 import           System.Exit (exitFailure)
 import           System.IO (hPutStrLn, stderr)
@@ -18,8 +19,17 @@ main = do
   case args of
     ("disasm" : rest)    -> withArgs rest Disasm.main
     ("decompile" : rest) -> withArgs rest Decompile.main
+    (cmd : rest) | cmd `elem` Notes.commands -> Notes.main cmd rest
     _ -> do
-      hPutStrLn stderr "usage: anamorph (disasm | decompile) ARGS...\n\
+      hPutStrLn stderr "usage: anamorph (disasm | decompile | init | show | name | comment | type | struct | orphans) ARGS...\n\
                        \  anamorph disasm    <isa> <image.bin> [--base 0xHEX] [--start 0xHEX]\n\
-                       \  anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR]"
+                       \  anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR]\n\
+                       \  anamorph init FILE.anamorph.toml <isa> <image.bin> --base 0xHEX\n\
+                       \and, about the image of the *.anamorph.toml here (or --notes FILE):\n\
+                       \  anamorph show FUNCTION...\n\
+                       \  anamorph name (FUNCTION | GLOBAL | FUNCTION:VARIABLE) NAME\n\
+                       \  anamorph comment (FUNCTION | GLOBAL) TEXT\n\
+                       \  anamorph type GLOBAL (u8 | u16 | u32 | i8 | i16 | i32 | 'struct NAME[COUNT]')\n\
+                       \  anamorph struct NAME SIZE OFFSET:TYPE:FIELD...\n\
+                       \  anamorph orphans"
       exitFailure

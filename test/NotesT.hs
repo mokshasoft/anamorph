@@ -1,0 +1,146 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | The notes of a person about an image: renaming in the printed C
+-- ("Disasm.Decompile.Rename"), the file ("Disasm.Notes.File") and the
+-- changes to it ("Disasm.Notes.Edit").
+module NotesT
+  ( notesTests
+  ) where
+
+import           Data.Either (isLeft)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import           Disasm.Decompile.Rename
+  ( Refused(refOld)
+  , Token(Ident, Other)
+  , identifiers
+  , rename
+  , tokens
+  )
+import           Disasm.Notes
+  ( Field(Field)
+  , FuncNote(FuncNote)
+  , GlobalNote(GlobalNote)
+  , Notes(Notes)
+  , Scalar
+  , Struct(Struct)
+  , Type(Scalar, Structs)
+  , checkStruct
+  , noNotes
+  , readType
+  , showType
+  , validName
+  )
+import           Disasm.Notes.Edit (Thing(Func, Global, Var), resolve, setName)
+import           Disasm.Notes.File
+  ( ImageRef(ImageRef)
+  , NotesFile(NotesFile)
+  , parseNotes
+  , renderNotes
+  )
+import           Test.Tasty (TestTree, testGroup)
+import           Test.Tasty.QuickCheck
+  ( Gen
+  , Property
+  , (.&&.)
+  , (===)
+  , arbitrary
+  , arbitraryBoundedEnum
+  , choose
+  , conjoin
+  , counterexample
+  , elements
+  , forAll
+  , listOf
+  , listOf1
+  , once
+  , oneof
+  , property
+  , resize
+  , testProperty
+  )
+
+notesTests :: TestTree
+notesTests = testGroup "notes"
+  [ testProperty "the tokens are the text" $ forAll cText $ \s ->
+      concat [ case t of { Ident i -> i; Other o -> o } | t <- tokens s ] === s
+  , testProperty "renaming is undone by renaming back" propUndo
+  , testProperty "renaming leaves comments, strings, members and numbers" $ once $
+      fst (rename (M.fromList [("x", "y"), ("f", "g"), ("u", "v")]) "x /* x */ = a.x + p->x + \"x\" + 1u + 0xf; // x\nx")
+        === "y /* x */ = a.x + p->x + \"x\" + 1u + 0xf; // x\ny"
+  , testProperty "two things never get one name" $ once $
+      let (t, refused) = rename (M.fromList [("a", "n"), ("b", "n"), ("c", "d")]) "a b c d"
+      in (t, map refOld refused) === ("a b c d", ["a", "b", "c"])
+  , testProperty "names the decompiler makes, and C's, are not given" $ once $ conjoin
+      [ counterexample n (isLeft (validName n)) | n <- ["", "1a", "a-b", "while", "uint8_t", "sub_12", "g_8050", "local_4", "arr_8000_u8", "L_1"] ]
+      .&&. conjoin [ counterexample n (validName n === Right ()) | n <- ["gain", "g_count", "sub_total", "r_3"] ]
+  , testProperty "the file says what the notes do" $ forAll (resize 8 notesFile) $ \f ->
+      counterexample (renderNotes f) (parseNotes (renderNotes f) === Right f)
+  , testProperty "what would be lost on writing is an error on reading" $ once $ conjoin
+      [ counterexample t (isLeft (parseNotes (image ++ t)))
+      | t <- [ "[function.0x10]\nnmae = \"x\"\n", "[function.main]\nname = \"x\"\n", "[funtion.0x10]\nname = \"x\"\n"
+             , "[global.0x10]\nname = \"x\"\n[global.0x0010]\nname = \"y\"\n", "[global.0x10]\ntype = \"u17\"\n" ] ]
+      .&&. counterexample "the image alone" (parseNotes image === Right (NotesFile (ImageRef "fw.bin" "C28x" 0) noNotes))
+  , testProperty "a struct has a layout C can have" $ once $ conjoin
+      [ counterexample (show fs) (isLeft (checkStruct 8 (Struct 8 (map field fs))) === bad)
+      | (fs, bad) <- [ ([(4, "u32"), (0, "u16")], False), ([(2, "u32")], True), ([(0, "u32"), (2, "u16")], True)
+                     , ([(8, "u8")], True), ([(0, "u8"), (0, "u8")], True) ] ]
+      .&&. conjoin [ counterexample n (isLeft (checkStruct 8 (Struct 8 [Field 0 (scalarOf "u8") n])) === bad)
+                   | (n, bad) <- [("gain", False), ("pad", False), ("a-b", True), ("while", True), ("pad6", True)] ]
+  , testProperty "types read back" $ forAll type_ $ \t -> readType (showType t) === Right t
+  , testProperty "a name is taken once in a scope" propScope ]
+  where
+    image = "[image]\nfile = \"fw.bin\"\nisa = \"C28x\"\nbase = 0\n"
+    field (o, t) = Field o (scalarOf t) ("f" ++ show o)
+    scalarOf t = case readType t of { Right (Scalar s) -> s; _ -> error t }
+
+-- | C-like text: words, comments, member accesses, strings, loose ends.
+cText :: Gen String
+cText = concat <$> listOf (oneof
+  [ elements ["a", "b1", "_c", "sub_10", "g_20"], elements [" ", "\n", "+", "(", ")", ".", "->", "/", "*", "\"", "'", "\\", "0x1f", "12u"]
+  , elements ["/* a */", "// b1\n", "\"a\\\"b\"", "x.a", "x->a", "/*", "a. b"] ])
+
+propUndo :: Property
+propUndo = forAll cText $ \s ->
+  let there = M.fromList [ (i, "new" ++ show n) | (i, n) <- zip (S.toList (identifiers s)) [0 :: Int ..] ]
+      (t, refused) = rename there s
+      back = M.fromList [ (n, i) | (i, n) <- M.toList there ]
+  in conjoin [ refused === []
+             , S.size (identifiers t) === S.size (identifiers s)
+             , concat [ case x of { Ident i -> M.findWithDefault i i back; Other o -> o } | x <- tokens t ] === s ]
+
+-- | A global's name is in scope in every function, a variable's only in
+-- its own.
+propScope :: Property
+propScope = once $ case start of
+  Left e  -> counterexample e False
+  Right n -> conjoin
+    [ resolve n "run" === Right (Func 0x10), resolve n "count" === Right (Global 0x20), resolve n "run:speed" === Right (Var 0x10 "r0")
+    , resolve n "run:r1" === Right (Var 0x10 "r1"), resolve n "g_30" === Right (Global 0x30), property (isLeft (resolve n "no"))
+    , taken n (Global 0x30) "run", taken n (Global 0x30) "speed", taken n (Func 0x40) "count", taken n (Var 0x10 "r1") "speed"
+    , taken n (Var 0x50 "r1") "count", taken n (Global 0x30) "AL"
+    , free n (Var 0x50 "r1") "speed", free n (Global 0x20) "count", free n (Func 0x10) ""
+    , (setName regs (Func 0x10) "" n >>= setName regs (Global 0x20) "" >>= setName regs (Var 0x10 "r0") "") === Right noNotes ]
+  where
+    regs = S.fromList ["AL"]
+    start = setName regs (Func 0x10) "run" noNotes >>= setName regs (Global 0x20) "count" >>= setName regs (Var 0x10 "r0") "speed"
+    taken n t new = counterexample (show t ++ " " ++ new) (isLeft (setName regs t new n))
+    free n t new = counterexample (show t ++ " " ++ new) (not (isLeft (setName regs t new n)))
+
+notesFile :: Gen NotesFile
+notesFile = NotesFile <$> (ImageRef <$> text <*> text <*> (fromInteger <$> number)) <*> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> mapOf text struct)
+  where
+    func = FuncNote <$> opt text <*> opt text <*> mapOf text text
+    global = GlobalNote <$> opt text <*> opt text <*> opt type_
+    struct = Struct <$> number <*> listOf (Field <$> number <*> scalar <*> text)
+    number = choose (0, 0xFFFFFFFF)
+    opt g = oneof [pure Nothing, Just <$> g]
+    mapOf k v = M.fromList <$> listOf ((,) <$> k <*> v)
+    -- anything a person can type
+    text = listOf (oneof [elements "ab_-.\"\\\n\t#[]= ", arbitrary])
+
+type_ :: Gen Type
+type_ = oneof [Scalar <$> scalar, Structs <$> listOf1 (elements "abc_1") <*> choose (1, 99)]
+
+scalar :: Gen Scalar
+scalar = arbitraryBoundedEnum

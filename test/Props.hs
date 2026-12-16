@@ -75,6 +75,7 @@ import           Disasm.IR.Eval
 import qualified Disasm.IR.Typed as T
 import           Functions (functionTests)
 import           JumpTable (jumpTableTests)
+import           NotesT (notesTests)
 import           PrintC (printTests)
 import           Regs (regTests)
 import           Signatures (signatureTests)
@@ -120,6 +121,7 @@ main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   , signatureTests
   , jumpTableTests
   , functionTests
+  , notesTests
   , treeTests
   ]
 

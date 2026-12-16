@@ -2,7 +2,7 @@
 
 Written 2026-12-15. This is the mathematical picture behind the design: what
 "correct" means for a decompiler, why the tests look the way they do, and
-where the annotation layer (plan 0.5) fits in. The picture has no proof
+where the annotation layer fits in. The picture has no proof
 behind it. Each claim below is checked by a property test (named in §6), not
 proved.
 
@@ -22,7 +22,7 @@ direction. Every rung is a small language **with its own interpreter**:
 | L5 | propagated, simplified blocks | `runBlocks` | `Disasm.Decompile.Flow` |
 | L6 | structured C tree | `runC` | `Disasm.Decompile.Structure` |
 | L7 | C text | a C compiler and the CPU | `Disasm.Decompile` (printer) |
-| L8 | annotated C text | as L7 | plan 0.5 |
+| L8 | annotated C text | as L7 | `Disasm.Decompile.Rename` |
 
 Each arrow between rungs is a **translation** `T : Lᵢ → Lᵢ₊₁`. Some
 translations stay on one rung and only rewrite: the simplifier, and each
@@ -97,7 +97,7 @@ In that space:
   ends.** Improving a pass changes the route, not the endpoints. That is the
   sense in which a better decompiler "agrees" with a worse one.
 - **A rename is a trivial path.** It changes no observation
-  (α-equivalence). The annotation file (plan 0.5) is a list of such paths,
+  (α-equivalence). The annotation file (`Disasm.Notes`) is a list of such paths,
   applied at the last layer. That is why a checked rename is "correct by
   construction": it never moves the program out of its point.
 - **Transport.** An annotation attached to a stable key (an entry address, a
@@ -116,7 +116,7 @@ so far nothing in Anamorph needs that.
 
 The last layer pairs the program with human knowledge: names, types,
 structs, comments. Its interface (`anamorph name sub_3e1234
-set_modbus_protocol`, plan 0.5) is a **lens** from (program, annotations)
+set_modbus_protocol`) is a **lens** from (program, annotations)
 to the printed C:
 
 - `get (p, a)`: print program p with annotations a.

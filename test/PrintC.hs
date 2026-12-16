@@ -10,7 +10,7 @@
 -- where the IR has no value (division by zero, Unk), the C is not run.
 module PrintC (printTests) where
 
-import           Data.List (intercalate, isPrefixOf)
+import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Disasm.Decompile.Print (printAccesses, printExpr, printExprN, stype)
@@ -30,6 +30,17 @@ import           Disasm.IR
 import           Disasm.IR.Eval (evalE, initSt)
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Disasm.Notes
+  ( Field(Field)
+  , GlobalNote(gnType)
+  , Notes(nGlobals, nStructs)
+  , Scalar(I16, I8, U32, U8)
+  , Struct(Struct)
+  , Type(Structs)
+  , checkNotes
+  , noGlobal
+  , noNotes
+  )
 import           Numeric (readHex, showHex)
 import           System.Directory (getTemporaryDirectory, makeAbsolute, removeFile)
 import           System.Exit (ExitCode(ExitFailure, ExitSuccess))
@@ -243,8 +254,10 @@ instance Arbitrary Accesses where
       a <- summed (Const k : [ Const off | off /= 0 ] ++ ts)
       n <- elements [8, 16, 32]
       pure (a, n)
+    -- fields of the structs the notes give, at fixed addresses
+    fixed <- vectorOf 10 ((\i (o, n) -> (Const (0x8000 + 12 * i + o), n)) <$> choose (0, 3) <*> elements [(0, 32), (4, 16), (6, 8), (7, 8), (8, 32)])
     vss <- vectorOf 6 (mapM (\(_, b) -> choose (1, 2 ^ min 20 b - 1)) vars)
-    pure (Accesses (as, vss))
+    pure (Accesses (as ++ fixed, vss))
     where
       term = do
         v <- RegE <$> elements ["v8", "v16", "v32"]
@@ -260,12 +273,21 @@ instance Arbitrary Accesses where
         Bin Add <$> summed (take j rotated) <*> summed (drop j rotated)
 
 propAccess :: Accesses -> Property
-propAccess (Accesses (as, vss)) = forAll signedVars $ \sg ->
-  let (decls, lvals) = printAccesses ramRm bitsOf sg 8 as'
+propAccess (Accesses (as, vss)) = forAll signedVars $ \sg -> forAll arbitrary $ \noted ->
+ flip (either (`counterexample` False)) (checkNotes 8 (if noted then notes else noNotes)) $ \valid ->
+  let (decls, lvals) = printAccesses valid ramRm bitsOf sg 8 (if noted then as' else random)
+      as'' = if noted then as' else random
   in -- (the declarations twice: every function printed to a file has its own)
-     conjoin [ runTexts sg (decls ++ decls) [ (a, 64) | (a, _) <- as' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
+     conjoin [ runTexts sg (decls ++ decls) [ (a, 64) | (a, _) <- as'' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
              , counterexample "no record is accessed" (any ("rec_" `isPrefixOf`) lvals)
+             , counterexample "no field of a known struct is accessed" (not noted || or [ ("." ++ f) `isSuffixOf` l | f <- ["total", "gain", "lo", "hi", "last"], l <- lvals ])
              , counterexample "no array is accessed" (any ("arr_" `isPrefixOf`) lvals) ]
   where
     as' = [ (simplifyE a, n) | (a, n) <- as ]
+    -- (a fixed address is otherwise a variable, which has no declaration here)
+    random = [ (a, n) | (a, n) <- as', not (isConst a) ]
+    isConst a = case a of { Const _ -> True; _ -> False }
+    notes = noNotes
+      { nGlobals = M.singleton 0x8000 noGlobal { gnType = Just (Structs "channel" 4) }
+      , nStructs = M.singleton "channel" (Struct 12 [Field 0 U32 "total", Field 4 I16 "gain", Field 6 U8 "lo", Field 7 I8 "hi", Field 8 U32 "last"]) }
     ramRm = rm { rmMemSym = \k _ -> if k >= 0x1000 then Just (MemVar ("g_" ++ showHex k "")) else Nothing }

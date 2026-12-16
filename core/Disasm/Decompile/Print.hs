@@ -13,6 +13,8 @@ module Disasm.Decompile.Print
   , Globals(gSizes, gVotes)
   , globalsOf
   , recordsOf
+  , structRecords
+  , intoStructs
   , recordsIn
   , recordDecls
   , usedRegs
@@ -57,6 +59,17 @@ import           Disasm.IR
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Disasm.Notes
+  ( Field(fdName, fdOffset, fdType)
+  , GlobalNote(gnType)
+  , Notes(nGlobals, nStructs)
+  , Struct(stFields, stSize)
+  , Type(Structs)
+  , Valid
+  , scalarBits
+  , scalarSigned
+  , validNotes
+  )
 import           Numeric (readHex, showHex)
 
 -- | Storage for a stack frame kept as memory: a buffer covering every
@@ -168,7 +181,64 @@ stridedIn rm unitBits es = S.fromList
 
 -- | An array of records: its address, the stride, and the fields (offset
 -- in address units, width in bits).
-data Record = Record { recName :: !String, recBase :: !Integer, recStride :: !Integer, recFields :: ![(Integer, Int)] }
+data Record = Record
+  { recName :: !String, recBase :: !Integer, recStride :: !Integer, recFields :: ![(Integer, Int)]
+  , recKnown :: !(M.Map Integer (String, Bool))  -- ^ from the notes: a field's name, and whether it is signed
+  }
+
+-- | The arrays of structs the notes give, with how many structs each has.
+structRecords :: Valid -> [(Record, Integer)]
+structRecords valid =
+  [ ( Record (showHex a "") a (stSize s) [ (fdOffset f, scalarBits (fdType f)) | f <- stFields s ]
+        (M.fromList [ (fdOffset f, (fdName f, scalarSigned (fdType f))) | f <- stFields s ])
+    , count )
+  | (a, g) <- M.toList (nGlobals notes), Just (Structs n count) <- [gnType g], Just s <- [M.lookup n (nStructs notes)] ]
+  where notes = validNotes valid
+
+-- | The address of an n-bit access, as 'intoStructs' has it.
+structAddr :: Int -> [(Record, Integer)] -> Int -> Expr -> Expr
+structAddr unitBits known n e = case e of
+  Const a | (r, i, o) : _ <- [ (r, i, o) | (r, count) <- known, a >= recBase r
+                                         , let (i, o) = (a - recBase r) `divMod` recStride r
+                                         , i < count, (o, n) `elem` recFields r, recStride r > toInteger (n `div` unitBits) ]
+    -> Bin Add (Bin Mul (Const i) (Const (recStride r))) (Const (recBase r + o))
+  _ -> e
+
+-- | An access to a field of a known struct at a fixed address, as the
+-- access to an array of structs it is: @base + i * size + offset@. From
+-- here on it is an access like any other to that array (declared, and its
+-- sign counted, as one), not to a variable of its own.
+intoStructs :: Int -> [(Record, Integer)] -> PC -> PC
+intoStructs unitBits known = mapExprs go
+  where
+    go e = case e of
+      MemE a n  -> MemE (place n (go a)) n
+      Bin o a b -> Bin o (go a) (go b)
+      Un o a    -> Un o (go a)
+      Sel c a b -> Sel (go c) (go a) (go b)
+      _         -> e
+    place = structAddr unitBits known
+    mapExprs f c = case c of
+      PStmt s       -> PStmt (stmt f s)
+      PIf e a b     -> PIf (f e) (map (mapExprs f) a) (map (mapExprs f) b)
+      PLoop k b     -> PLoop (loop f k) (map (mapExprs f) b)
+      PIfGoto e l   -> PIfGoto (f e) l
+      PIfBreak e    -> PIfBreak (f e)
+      PRet rs       -> PRet [ (r, f e) | (r, e) <- rs ]
+      PSwitch e ts  -> PSwitch (f e) ts
+      PRetCall s    -> PRetCall (stmt f s)
+      PSwitchS e as -> PSwitchS (f e) [ (is, map (mapExprs f) b) | (is, b) <- as ]
+      _             -> c
+    loop f k = case k of
+      PDoWhile e -> PDoWhile (f e)
+      PWhile e   -> PWhile (f e)
+      PFor a e b -> PFor (stmt f a) (f e) (stmt f b)
+      PForever   -> PForever
+    stmt f s = case s of
+      Set r e           -> Set r (f e)
+      Store a n e       -> Store (place n (f a)) n (f e)
+      Call t c args res -> Call (f t) c [ (r, f e) | (r, e) <- args ] res
+      _                 -> s
 
 -- | Addresses accessed with the same stride and less than a stride apart
 -- are fields of the same records. The lowest one is taken for the start (a
@@ -176,17 +246,19 @@ data Record = Record { recName :: !String, recBase :: !Integer, recStride :: !In
 -- the same either way). A C struct must be able to have the layout: a field
 -- that overlaps another or is not aligned is left out, and prints as an
 -- array of its own.
-recordsOf :: Int -> Globals -> [Record]
-recordsOf unitBits g =
-  [ r { recName = showHex (recBase r) (if shared r then "_" ++ showHex (recStride r) "" else "") } | r <- found ]
+recordsOf :: Int -> [(Record, Integer)] -> Globals -> [Record]
+recordsOf unitBits known g0 =
+  map fst known ++ [ r { recName = showHex (recBase r) (if shared r then "_" ++ showHex (recStride r) "" else "") } | r <- found ]
   where
     -- named by the address, and by the stride too when two layouts start there
-    found = layouts unitBits g
-    shared r = length (filter ((== recBase r) . recBase) found) > 1
+    found = [ r | r <- layouts unitBits g, (recBase r, recStride r) `notElem` [ (recBase k, recStride k) | (k, _) <- known ] ]
+    -- what the notes give a layout for is not guessed at
+    g = g0 { gStrided = S.filter (\(s, k, n) -> null [ () | (r, _) <- known, recStride r == s, (k - recBase r, n) `elem` recFields r ]) (gStrided g0) }
+    shared r = length (filter ((== recBase r) . recBase) (map fst known ++ found)) > 1
 
 layouts :: Int -> Globals -> [Record]
 layouts unitBits g =
-  [ Record "" b s fs
+  [ Record "" b s fs M.empty
   | (s, kns) <- M.toList (M.fromListWith (++) [ (s, [(k, n)]) | (s, k, n) <- S.toList (gStrided g) ])
   , (b, grp) <- groups s (S.toList (S.fromList kns))
   , let fs = clean [ (k - b, n) | (k, n) <- grp, units n > 0, (k - b) `mod` units n == 0, s `mod` units n == 0, k - b + units n <= s ]
@@ -223,7 +295,7 @@ recordDecls unitBits rs = concat
   [ [ "#define " ++ recordName r ++ " ((struct { " ++ unwords (fields 0 (S.toList (S.fromList (recFields r)))) ++ " } *)0x" ++ showHex (recBase r) ")" ]
   | r <- rs, let
       fields at [] = pad at (recStride r)
-      fields at ((o, n) : more) = pad at o ++ [ctype n ++ " " ++ fieldName o ++ ";"] ++ fields (o + toInteger (n `div` unitBits)) more ]
+      fields at ((o, n) : more) = pad at o ++ [stype (fieldSigned r o) n ++ " " ++ fieldName r o ++ ";"] ++ fields (o + toInteger (n `div` unitBits)) more ]
   where
     pad at o | o > at    = ["uint" ++ show unitBits ++ "_t pad" ++ showHex at "" ++ "[" ++ show (o - at) ++ "];"]
              | otherwise = []
@@ -231,8 +303,11 @@ recordDecls unitBits rs = concat
 recordName :: Record -> String
 recordName r = "rec_" ++ recName r
 
-fieldName :: Integer -> String
-fieldName o = 'f' : showHex o ""
+fieldName :: Record -> Integer -> String
+fieldName r o = maybe ('f' : showHex o "") fst (M.lookup o (recKnown r))
+
+fieldSigned :: Record -> Integer -> Bool
+fieldSigned r o = maybe False snd (M.lookup o (recKnown r))
 
 -- | The arrays the code accesses (but not as a record's field): address,
 -- and the element widths used.
@@ -477,7 +552,6 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg 
     argBits r = if r == "stk" then 64 else cxBits ctx r
 callText _ _ = ""
 
--- | A value: a constant that is a known address prints as its name.
 -- | A value of which only the low nd bits are kept (an assignment to an
 -- nd-bit variable, an nd-bit store, an nd-bit argument).
 cValN :: Ctx -> Int -> Expr -> String
@@ -495,7 +569,7 @@ cLval ctx (Const a) n | a >= 0 = case rmMemSym (cxRm ctx) a n of
   Nothing -> "*(volatile " ++ ctype n ++ " *)0x" ++ showHex a ""
 cLval ctx e n
   | Just (r, i, o) <- fieldAccess (cxRm ctx) (cxUnit ctx) (cxRecords ctx) e n =
-      recordName r ++ "[" ++ cAddr ctx i ++ "]." ++ fieldName o
+      recordName r ++ "[" ++ cAddr ctx i ++ "]." ++ fieldName r o
   | Just (k, i) <- arrayAccess (cxRm ctx) (cxUnit ctx) e n = arrayName (cxArrays ctx) k n ++ "[" ++ cAddr ctx i ++ "]"
   | "sp0" `elem` regsOf e = "*(" ++ ctype n ++ " *)(" ++ cAddr ctx e ++ ")"
   | otherwise             = "*(volatile " ++ ctype n ++ " *)(" ++ cAddr ctx e ++ ")"
@@ -555,7 +629,11 @@ promoted n | n < 32    = CT True 32
 -- the zero-extended ones.
 readP :: Ctx -> Int -> String -> Int -> P
 readP ctx nd v n
-  | v `S.notMember` cxSigned ctx = varP v n
+  | v `S.member` cxSigned ctx = readSigned nd v n
+  | otherwise                 = varP v n
+
+readSigned :: Int -> String -> Int -> P
+readSigned nd v n
   | nd <= n   = signedP v n
   | otherwise = varP ("(" ++ ctype n ++ ")" ++ v) n
 
@@ -743,6 +821,8 @@ cP ctx nd ex = case ex of
   MemE (Const a) n | a >= 0, Just (MemVar nm) <- rmMemSym (cxRm ctx) a n
                    , M.lookup nm (cxGlobals ctx) /= Just n -> varP ("(" ++ ctype n ++ ")" ++ nm) n
   MemE (Const a) n | a >= 0, Just (MemVar nm) <- rmMemSym (cxRm ctx) a n -> readP ctx nd nm n
+  MemE a n | Just (r, _, o) <- fieldAccess (cxRm ctx) (cxUnit ctx) (cxRecords ctx) a n
+           , fieldSigned r o -> readSigned nd (cLval ctx a n) n
   MemE a n           -> varP (cLval ctx a n) n
   -- a small constant compares with a signed variable as it is; one with
   -- the sign bit set is the negative number the variable then holds
@@ -934,11 +1014,13 @@ printExprN rm bits sg nd = cValN (Ctx rm M.empty 8 M.empty [] sg M.empty bits (c
 -- | An expression in a position that supplies its own parentheses.
 -- | Memory accesses (address, width) as lvalues, with the declarations they
 -- need (for the test suite).
-printAccesses :: RegModel -> (String -> Int) -> S.Set String -> Int -> [(Expr, Int)] -> ([String], [String])
-printAccesses rm bits sg unitBits as = (recordDecls unitBits (recordsIn rm unitBits recs es) ++ arrayDecls arrs, [ cLval ctx a n | (a, n) <- as ])
+printAccesses :: Valid -> RegModel -> (String -> Int) -> S.Set String -> Int -> [(Expr, Int)] -> ([String], [String])
+printAccesses notes rm bits sg unitBits as0 = (recordDecls unitBits (recordsIn rm unitBits recs es) ++ arrayDecls arrs, [ cLval ctx a n | (a, n) <- as ])
   where
+    as   = [ (structAddr unitBits known n a, n) | (a, n) <- as0 ]
+    known = structRecords notes
     es   = [ MemE a n | (a, n) <- as ]
-    recs = recordsOf unitBits (Globals M.empty (stridedIn rm unitBits es) M.empty)
+    recs = recordsOf unitBits known (Globals M.empty (stridedIn rm unitBits es) M.empty)
     arrs = arraysOf rm unitBits recs es
     ctx  = Ctx rm M.empty unitBits arrs recs sg M.empty bits (const [])
 

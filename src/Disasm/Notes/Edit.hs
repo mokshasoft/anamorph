@@ -1,0 +1,115 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | Changes to the notes, as a person asks for them: things are called by
+-- the name they print with, the decompiler's or a given one, and are
+-- found back as what the notes key them by. A change that would give two
+-- things one name in the same scope is refused.
+module Disasm.Notes.Edit
+  ( Thing(..)
+  , resolve
+  , setName
+  , setComment
+  , setType
+  , setStruct
+  ) where
+
+import           Control.Monad (unless, when)
+import qualified Data.Map.Strict as M
+import           Data.Maybe (mapMaybe)
+import qualified Data.Set as S
+import           Data.Word (Word64)
+import           Disasm.Notes
+  ( FuncNote(fnComment, fnName, fnVars)
+  , GlobalNote(gnComment, gnName, gnType)
+  , Notes(nFuncs, nGlobals, nStructs)
+  , Struct
+  , checkNotes
+  , noFunc
+  , noGlobal
+  , readType
+  , validName
+  , validNotes
+  )
+import           Numeric (readHex, showHex)
+
+-- | A function; a global variable; or a function's variable, by the
+-- register or stack slot that holds it.
+data Thing = Func !Word64 | Global !Integer | Var !Word64 !String
+  deriving (Eq, Show)
+
+-- | What a name stands for: @sub_1234@ or a given function name, @g_8050@
+-- (or @c_@, @rom_@) or a given global name, and @function:variable@.
+resolve :: Notes -> String -> Either String Thing
+resolve notes s = case break (== ':') s of
+  (f, ':' : v) -> do
+    t <- resolve notes f
+    case t of
+      Func a -> case [ k | (k, n) <- maybe [] (M.toList . fnVars) (M.lookup a (nFuncs notes)), n == v ] of
+        k : _ -> Right (Var a k)
+        [] | null v    -> Left "no variable name after the ':'"
+           | otherwise -> Right (Var a v)
+      _ -> Left (f ++ " is not a function")
+  _ | Just a <- from "sub" -> Right (Func (fromInteger a))
+    | a : _ <- mapMaybe from ["g", "c", "rom"] -> Right (Global a)
+    | a : _ <- [ a | (a, f) <- M.toList (nFuncs notes), fnName f == Just s ] -> Right (Func a)
+    | a : _ <- [ a | (a, g) <- M.toList (nGlobals notes), gnName g == Just s ] -> Right (Global a)
+    | otherwise -> Left ("nothing is called " ++ s)
+  where
+    from p = case break (== '_') s of
+      (q, '_' : h) | q == p, [(a, "")] <- readHex h -> Just a
+      _ -> Nothing
+
+-- | Name a thing (an empty name takes it away). Besides the notes' own
+-- names, those in the set are taken: the machine's registers.
+setName :: S.Set String -> Thing -> String -> Notes -> Either String Notes
+setName taken thing new notes = do
+  unless (null new) $ do
+    validName new
+    when (new `S.member` taken) $ Left (new ++ " is a register")
+    case [ what | (what, t) <- others, t /= thing ] of
+      what : _ -> Left (new ++ " is already " ++ what)
+      []       -> Right ()
+  pure $ case thing of
+    Func a   -> onFunc a (\f -> f { fnName = name }) notes
+    Global a -> onGlobal a (\g -> g { gnName = name }) notes
+    Var a v  -> onFunc a (\f -> f { fnVars = M.alter (const name) v (fnVars f) }) notes
+  where
+    name = if null new then Nothing else Just new
+    others =
+      [ ("the function sub_" ++ showHex a "", Func a) | (a, f) <- M.toList (nFuncs notes), fnName f == Just new ] ++
+      [ ("the global at 0x" ++ showHex a "", Global a) | (a, g) <- M.toList (nGlobals notes), gnName g == Just new ] ++
+      [ (v ++ " in " ++ maybe ("sub_" ++ showHex a "") id (fnName f), Var a v)
+      | (a, f) <- M.toList (nFuncs notes), inScope a, (v, n) <- M.toList (fnVars f), n == new ]
+    -- a function's variables hide a global name from its code
+    inScope a = case thing of { Var b _ -> a == b; _ -> True }
+
+setComment :: Thing -> String -> Notes -> Either String Notes
+setComment thing text notes = case thing of
+  Func a   -> Right (onFunc a (\f -> f { fnComment = c }) notes)
+  Global a -> Right (onGlobal a (\g -> g { gnComment = c }) notes)
+  Var _ _  -> Left "a comment goes on a function or a global"
+  where c = if null text then Nothing else Just text
+
+-- | Give a global a type (an empty one takes it away), on a machine with
+-- address units of so many bits.
+setType :: Int -> Thing -> String -> Notes -> Either String Notes
+setType unitBits thing text notes = case thing of
+  Global a
+    | null text -> Right (onGlobal a (\g -> g { gnType = Nothing }) notes)
+    | otherwise -> do
+        t <- readType text
+        validNotes <$> checkNotes unitBits (onGlobal a (\g -> g { gnType = Just t }) notes)
+  _ -> Left "a type goes on a global"
+
+setStruct :: Int -> String -> Struct -> Notes -> Either String Notes
+setStruct unitBits name s notes =
+  validNotes <$> checkNotes unitBits notes { nStructs = M.insert name s (nStructs notes) }
+
+-- An entry that says nothing any more is no entry.
+onFunc :: Word64 -> (FuncNote -> FuncNote) -> Notes -> Notes
+onFunc a f notes = notes { nFuncs = M.alter (keep . f . maybe noFunc id) a (nFuncs notes) }
+  where keep x = if x == noFunc then Nothing else Just x
+
+onGlobal :: Integer -> (GlobalNote -> GlobalNote) -> Notes -> Notes
+onGlobal a f notes = notes { nGlobals = M.alter (keep . f . maybe noGlobal id) a (nGlobals notes) }
+  where keep x = if x == noGlobal then Nothing else Just x

@@ -14,6 +14,9 @@
 module Disasm.Decompile
   ( decompileFunc
   , decompileMany
+  , Printed(..)
+  , decompileNoted
+  , functionsOf
   ) where
 
 import           Data.Char (isAlphaNum)
@@ -66,6 +69,7 @@ import           Disasm.Decompile.Print
   , frameStorage
   , globalsOf
   , hexA
+  , intoStructs
   , ioRead
   , lowerC
   , recordDecls
@@ -73,6 +77,7 @@ import           Disasm.Decompile.Print
   , recordsOf
   , render
   , signVotes
+  , structRecords
   , stype
   , usedRegs
   )
@@ -83,17 +88,31 @@ import           Disasm.Decompile.Program
   , sigOf
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
+import           Disasm.Decompile.Rename (Refused, identifiers, namesFrom, rename)
 import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (gotoCounts, returnTails, structure, sugar)
 import           Disasm.IR
   ( BinOp(Add)
   , Expr(Bin, Const, MemE, RegE)
-  , RegModel(rmArgRegs, rmCallerSave, rmIO, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
+  , MemSym(MemVar)
+  , RegModel(rmArgRegs, rmCallerSave, rmIO, rmMemSym, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
   , flatModel
   , rmOverlaps
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Disasm.Notes
+  ( FuncNote(fnComment)
+  , GlobalNote(gnComment, gnType)
+  , Notes(nFuncs, nGlobals)
+  , Type(Scalar)
+  , Valid
+  , checkNotes
+  , noNotes
+  , scalarBits
+  , scalarSigned
+  , validNotes
+  )
 import           Numeric (showHex)
 
 -- ---------------------------------------------------------------------------
@@ -105,21 +124,48 @@ decompileFunc isa img entry = fmap (snd . head) (decompileMany isa img [entry])
 
 -- | Decompile several functions sharing one whole-image analysis.
 decompileMany :: Isa -> Image -> [Word64] -> Either String [(Word64, String)]
-decompileMany isa img entries = case isaSem isa of
+decompileMany isa img entries = map (\p -> (prEntry p, prText p)) <$> decompileNoted isa img noNotes entries
+
+-- | A function's C with the notes in it.
+data Printed = Printed
+  { prEntry   :: !Word64
+  , prText    :: String
+  , prNames   :: S.Set String   -- ^ the identifiers it uses, before renaming
+  , prRefused :: [Refused]      -- ^ names from the notes that could not be given
+  }
+
+-- | 'decompileMany' with what a person noted about the image. Types and
+-- structs decide how memory is declared and accessed; names come last, on
+-- the finished text ("Disasm.Decompile.Rename").
+decompileNoted :: Isa -> Image -> Notes -> [Word64] -> Either String [Printed]
+decompileNoted isa img notes entries = case isaSem isa of
   Nothing  -> Left ("no decompiler semantics for ISA " ++ isaName isa)
-  Just sem ->
+  Just sem -> do
+    valid <- checkNotes (unitOf isa) notes
     let prog = buildProgram isa sem img entries
-        fs   = [ (e, decompileWith isa sem img prog e) | e <- entries ]
+        fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
         gl   = mconcat [ g | (_, (g, _)) <- fs ]
-    in Right [ (e, render' gl) | (e, (_, render')) <- fs ]
+        printed e text =
+          let names = identifiers text
+              (text', refused) = rename (namesFrom notes e names) text
+          in Printed e text' names refused
+    pure [ printed e (render' gl) | (e, (_, render')) <- fs ]
+
+unitOf :: Isa -> Int
+unitOf isa = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
+
+-- | The functions found in an image (besides the ones asked for).
+functionsOf :: Isa -> Image -> [Word64] -> [Word64]
+functionsOf isa img entries = maybe [] (\sem -> S.toList (pFuncs (buildProgram isa sem img entries))) (isaSem isa)
 
 -- | One function: what it says about the globals it uses, and its text,
 -- given what all the functions printed say.
-decompileWith :: Isa -> Semantics -> Image -> Program -> Word64 -> (Globals, Globals -> String)
-decompileWith isa sem img prog entry =
+decompileWith :: Isa -> Semantics -> Image -> Valid -> Program -> Word64 -> (Globals, Globals -> String)
+decompileWith isa sem img valid prog entry =
   let rm0      = semRegs sem
-      unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
+      notes    = validNotes valid
+      unitBits = unitOf isa
       raw      = linkReturns rm0 (functionBlocks isa (semLift sem) (pFuncs prog) img entry)
       sigAt    = sigOf prog
       ann      = map (annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt)) raw
@@ -192,7 +238,9 @@ decompileWith isa sem img prog entry =
       csT      = sugar (structure retBs Nothing bs3)
       used     = gotoCounts csT
       -- the printer reads the lowered IR
-      cs       = map lowerC csT
+      cs       = map (intoStructs unitBits structs . lowerC) csT
+      structs  = structRecords valid
+      recs     = recordsOf unitBits structs
       stkSlots = [ (slotName rm c, s) | s@(c, _) <- maybe [] sigStack (sigAt entry)
                                       , s `elem` frIncoming frame || c `elem` M.elems (frSlots frame) ]
       stkParams = map fst stkSlots
@@ -201,13 +249,20 @@ decompileWith isa sem img prog entry =
       fillFrame = [ "*(" ++ ctype n ++ " *)(sp0 " ++ (if c < 0 then "- 0x" else "+ 0x") ++ showHex (abs c) (") = " ++ nm ++ ";") | (nm, c, n) <- stkInMemory ]
       params   = maybe [] sigParams (sigAt entry) ++ stkParams
       retsOf g = maybe [] sigRets (sigAt g)
-      ctx gl   = Ctx rm (gSizes gl) unitBits (arrays gl) (recordsOf unitBits gl) (signed gl) used varBits retsOf
+      ctx gl   = Ctx rm (gSizes gl) unitBits (arrays gl) (recs gl) (signed gl) used varBits retsOf
       -- declared signed: the variables mostly read that way
-      signed gl = S.filter (not . rmIO rm) $ M.keysSet $ M.filter (> 0) $
+      signed gl = (`S.difference` S.fromList [ v | (v, False) <- M.toList typed ]) . S.union (S.fromList [ v | (v, True) <- M.toList typed ]) $
+                  S.filter (not . rmIO rm) $ M.keysSet $ M.filter (> 0) $
                   M.union (gVotes gl) (M.withoutKeys (signVotes rm varBits cs) (M.keysSet (gSizes gl)))
+      -- a type from the notes settles the sign; the size only where the
+      -- code never accesses more ('globals')
+      typed = M.fromList [ (v, scalarSigned t) | (v, _, t) <- scalars ]
+      scalars = [ (v, scalarBits t, t) | (a, g) <- M.toList (nGlobals notes), Just (Scalar t) <- [gnType g]
+                                       , Just (MemVar v) <- [rmMemSym rm a (scalarBits t)] ]
       typeOf gl v = stype (v `S.member` signed gl) :: Int -> String
-      arrays gl = arraysOf rm unitBits (recordsOf unitBits gl) (concatMap cExprs cs)
-      globals  = globalsOf rm varBits unitBits cs
+      arrays gl = arraysOf rm unitBits (recs gl) (concatMap cExprs cs)
+      globals  = let gl = globalsOf rm varBits unitBits cs
+                 in gl { gSizes = M.unionWith max (gSizes gl) (M.fromList [ (v, n) | (v, n, _) <- scalars, M.member v (gSizes gl) ]) }
       -- every name the printed code uses has a width: a frame local, a
       -- register of the function's typed IR (machine registers, the core's
       -- temporaries, flag copies) or one of the register file's (a
@@ -229,7 +284,11 @@ decompileWith isa sem img prog entry =
       sig gl   = retType ++ " sub_" ++ hexA entry ++ "("
                  ++ (if null params then "void" else intercalate ", " [ typeOf gl r (varBits r) ++ " " ++ r | r <- params ])
                  ++ ")"
-      notes    = [ "/* " ++ n ++ " */" | Just n <- [frNote frame] ]
+      aboutGlobal = M.fromList [ (v, comment c) | (a, g) <- M.toList (nGlobals notes), Just c <- [gnComment g], Just (MemVar v) <- [rmMemSym rm a 8, rmMemSym rm a 16] ]
+      -- (a comment cannot end itself)
+      comment t = "/* " ++ concat [ if c == '/' && p == '*' then " /" else [c] | (p, c) <- zip (' ' : t) t ] ++ " */"
+      remarks  = [ comment c | Just c <- [fnComment =<< M.lookup entry (nFuncs notes)] ]
+                 ++ [ "/* " ++ n ++ " */" | Just n <- [frNote frame] ]
                  ++ [ "/* no direct callers (interrupt handler or called through a pointer): return value unknown */"
                     | not callersKnown ]
       used'    = usedRegs cs
@@ -250,13 +309,13 @@ decompileWith isa sem img prog entry =
       -- a frame whose address escapes stays memory: give it storage
       frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame)
                     ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
-      text gl  = unlines $ [ "extern " ++ typeOf gl g n ++ " " ++ g ++ ";" | (g, _) <- M.toList (gSizes globals)
+      text gl  = unlines $ [ "extern " ++ typeOf gl g n ++ " " ++ g ++ ";" ++ maybe "" (' ' :) (M.lookup g aboutGlobal) | (g, _) <- M.toList (gSizes globals)
                            , let n = M.findWithDefault 8 g (gSizes gl) ]
              -- a CPU control register is the machine's, not the function's
              ++ [ "extern volatile " ++ ctype (varBits r) ++ " " ++ r ++ ";" | r <- S.toList used', rmIO rm r ]
-             ++ recordDecls unitBits (recordsIn rm unitBits (recordsOf unitBits gl) (concatMap cExprs cs))
+             ++ recordDecls unitBits (recordsIn rm unitBits (recs gl) (concatMap cExprs cs))
              ++ arrayDecls (arrays gl)
-             ++ notes ++ [sig gl, "{"]
+             ++ remarks ++ [sig gl, "{"]
              ++ map ("    " ++) (regDecls gl ++ decls gl ++ frameDecl ++ fillFrame
                                 ++ [ "" | not (null (regDecls gl ++ decls gl ++ frameDecl)) ]
                                 ++ concatMap (render (ctx gl) 0) cs)

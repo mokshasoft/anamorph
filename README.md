@@ -39,7 +39,7 @@ core/        library core: CPU-agnostic
 isa-x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
 isa-thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
 isa-c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
-src/         main library: Disasm.Registry, the one list of known ISAs
+src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
 
@@ -152,6 +152,42 @@ The survey decompiles every direct call target found in a listing (from
 `anamorph disasm`) in a few seconds and counts what is left (TODO holes,
 gotos, loops).
 
+### Notes: names, types, structs, comments
+
+What only a person knows is kept in a file next to the image, not in edited
+C. The output is made again from both, so a better decompiler loses nothing:
+
+```sh
+anamorph init fw.anamorph.toml C28x fw.bin --base 0x3d8000
+anamorph name sub_3e1234 read_channel          # a function, as it prints
+anamorph name read_channel:AL index            # its parameter or local
+anamorph name g_9000 channels                  # a global
+anamorph struct channel 0x20 2:u16:gain 3:i16:offset   # size, offset:type:name ...
+anamorph type channels 'struct channel[8]'     # or u8 u16 u32 i8 i16 i32
+anamorph comment read_channel "one channel's settings"
+anamorph show read_channel                     # its C, with the notes
+anamorph orphans                               # entries the image has nothing for
+```
+
+```c
+/* one channel's settings */
+uint32_t read_channel(uint16_t index)
+{
+    return channels[index].gain;
+}
+```
+
+The file (TOML) is sorted, so it works well under git. An entry is keyed by
+what does not change: an entry address, a global's address, the register or
+stack slot of a variable. A name that is already used in the same scope, a
+C keyword or a register is refused; if a later version of the decompiler
+makes one clash, the old name is printed and the clash reported.
+`anamorph decompile ... --notes FILE` uses the notes too.
+
+The tool rewrites the file after a change, and TOML comments in it are
+lost: use `comment`. A key it does not know is an error, and so is a struct
+or a type C cannot have, however it got into the file.
+
 ### Modules
 
 - `Disasm.IR.Typed`: the width-typed IR the lifters produce and every pass
@@ -172,6 +208,10 @@ gotos, loops).
   parts of a register hold values of their own. `Structure`:
   loops/if/switch and sugar. `Disasm.Decompile`: the pipeline and the C
   emitter. None of these know any CPU.
+- `Disasm.Notes`: what a person noted. Types and structs go into the
+  printer; names are given last, by `Disasm.Decompile.Rename`, on the
+  finished text. `Disasm.Notes.File` is the TOML, `Disasm.Notes.Edit` the
+  changes.
 
 ### Pipeline
 
@@ -259,6 +299,8 @@ unknown values stay visible, shapes not proven stay `goto`.
   after.
 - P3 `C printer matches the IR`: random expressions printed, compiled
   with clang `-fsanitize=undefined`, compared with the interpreter.
+- `notes`: renaming can be undone and never joins two names; the file reads
+  back as written.
 - P4 `x86 lifter matches the CPU`: random instructions run natively
   (`test/cpu/oracle.c`) and lifted. `Thumb-2 lifter matches the CPU`: the
   same on qemu's Cortex-M3 (`test/cpu/oracle_arm.c`), with and without an IT.
