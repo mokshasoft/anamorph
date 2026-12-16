@@ -11,6 +11,7 @@
 module Disasm.ISA.C28x.F2806x
   ( memSym
   , ptrSym
+  , trapVector
   ) where
 
 import           Disasm.IR (MemSym(MemIO, MemVar))
@@ -33,6 +34,12 @@ ptrSym a = case [ n | (n, b, _, _) <- blocks, a == b ] of
       (n : _) -> Just (MemIO ("&" ++ n))
       []      -> Nothing
 
+-- | Where the handler of a CPU interrupt vector is, as TRAP takes it: the
+-- PIE's table. (Until the program turns the PIE on it is the boot ROM's,
+-- whose handlers are not in the image.)
+trapVector :: Integer -> Integer
+trapVector n = 0x0D00 + 2 * n
+
 -- M0/M1 SARAM and L0-L8 SARAM; CLA message RAMs.
 ram :: Integer -> Bool
 ram a = a < 0x800 || (a >= 0x8000 && a < 0x14000) || (a >= 0x1480 && a < 0x1580)
@@ -49,7 +56,8 @@ blocks =
   , ("CpuTimer0Regs", 0x0C00, 8, timer), ("CpuTimer1Regs", 0x0C08, 8, timer), ("CpuTimer2Regs", 0x0C10, 8, timer)
   , ("PieCtrlRegs", 0x0CE0, 0x20, [(0, "PIECTRL"), (1, "PIEACK")]
        ++ concat [ [(2 * g, "PIEIER" ++ show g), (2 * g + 1, "PIEIFR" ++ show g)] | g <- [1 .. 12] ])
-  , ("PieVectTable", 0x0D00, 0x100, [])
+  , ("PieVectTable", 0x0D00, 0x100, zip [2 * 13, 2 * 14 ..]
+       (["TINT1", "TINT2", "DATALOG", "RTOSINT", "EMUINT", "NMI", "ILLEGAL"] ++ [ "USER" ++ show k | k <- [1 .. 12 :: Int] ]))
   , ("DmaRegs", 0x1000, 0x200, [])
   , ("Cla1Regs", 0x1400, 0x80, [])
   , ("ECanaRegs", 0x6000, 0x40, [ (2 * i, r) | (i, r) <- zip [0 ..] ecan ])

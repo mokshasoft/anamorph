@@ -40,6 +40,7 @@ import           Disasm.Decompile.CFG
   , functionBlocks
   , linkReturns
   )
+import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
   , annotateCalls
@@ -53,6 +54,7 @@ import           Disasm.Decompile.Flow
   , pruneUnreachable
   , someRegOf
   , stmtNames
+  , threadJumps
   )
 import           Disasm.Decompile.Frame
   ( Frame(frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots, frSpRange)
@@ -90,7 +92,7 @@ import           Disasm.Decompile.Program
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Rename (Refused, identifiers, namesFrom, rename)
 import           Disasm.Decompile.Storage (separate)
-import           Disasm.Decompile.Structure (gotoCounts, returnTails, structure, sugar)
+import           Disasm.Decompile.Structure (gotoCounts, structured, sugar)
 import           Disasm.IR
   ( BinOp(Add)
   , Expr(Bin, Const, MemE, RegE)
@@ -224,7 +226,7 @@ decompileWith isa sem img valid prog entry =
         , lcKeep    = \(T.SomeExpr e) -> ioRead rm unitBits (Lo.exact e)
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = closed (foldConds entry (constBranches entry (foldTemps cfg (dse cfg bsC))))
+      bs3      = closed (dse cfg (casesFromTests (liveIns cfg) entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
       -- From here on a register name is a C variable: no two overlap. The
       -- calls' results are known first ('dse' records them), and dead
       -- writes are gone, so they ask for no merging.
@@ -234,8 +236,7 @@ decompileWith isa sem img valid prog entry =
       cfg      = liveCfg (flatModel rm) bsC
       returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
-      retBs    = returnTails entry bs3
-      csT      = sugar (structure retBs Nothing bs3)
+      csT      = sugar (structured bs3)
       used     = gotoCounts csT
       -- the printer reads the lowered IR
       cs       = map (intoStructs unitBits structs . lowerC) csT

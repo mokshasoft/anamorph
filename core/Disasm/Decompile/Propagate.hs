@@ -158,10 +158,9 @@ propagateBlock rm seed0 (Block a ss t) =
             env' = M.union (case conv of { Std _ -> modesAtCalls rm; _ -> M.empty })
                            (M.filterWithKey (\k v -> survive k v || (keptFlag rm k && isFlagCopy k v)) env1)
         in (Call (subst env tgt) conv [ Arg r (subst env e) | Arg r e <- args ] res : out0, env')
-      -- unknown effects: forget everything but the mode registers (Sem
-      -- emits explicit clobbers when an instruction could change those)
-      Todo _ _ -> let (out0, _) = keepAll out env0
-                in (s : out0, M.filterWithKey (\k _ -> k `elem` rmModes rm) env0)
+      -- unknown effects: forget everything, the mode registers included (a
+      -- lifter cannot be relied on to say which its unlifted ones change)
+      Todo _ _ -> (s : fst (keepAll out env0), M.empty)
       _      -> (s : out, env0)
 
     bindHasMem (Bind _ v) = hasMem v

@@ -27,6 +27,8 @@ module Disasm.Decompile.Flow
   , constBranches
   , boundSwitches
   , pruneUnreachable
+  , threadJumps
+  , onward
   , termRegs
   , stmtNames
   , predMap
@@ -39,11 +41,13 @@ import           Data.Word (Word64)
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(bStart, bStmts, bTerm)
+  , Cases(Cases)
   , CfgStmt(succsOf)
   , TBlock
   , Term(TIf, TRet, TSwitch)
   , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet, TTSwitch)
   , lowerBlock
+  , mapTargets
   , mapTTerm
   , ttermExprs
   )
@@ -380,8 +384,8 @@ boundSwitches bs = map trim bs
     preds = predMap bs
     byA   = M.fromList [ (bStart b, b) | b <- bs ]
     trim b = case bTerm b of
-      TTSwitch e ts | Just k <- bound (3 :: Int) (key e) (bStart b), k < toInteger (length ts) ->
-        b { bTerm = TTSwitch e (take (fromInteger k) ts) }
+      TTSwitch e (Cases arms Nothing) | Just n <- bound (3 :: Int) (key e) (bStart b) ->
+        b { bTerm = TTSwitch e (Cases [ (ks', t) | (ks, t) <- arms, let ks' = filter (< n) ks, not (null ks') ] Nothing) }
       _ -> b
     key :: Expr w -> L.Expr
     key = L.simplifyE . Lo.exact
@@ -408,6 +412,26 @@ boundSwitches bs = map trim bs
         guardIn (Rel ULt x (Const k)) | key x == e = Just k
         guardIn (Rel ULe x (Const k)) | key x == e = Just (k + 1)
         guardIn _ = Nothing
+
+-- | A jump to a block that only jumps on goes where that one does (Thumb-2
+-- reaches a far target by hops; a shared return is then out of sight).
+threadJumps :: Word64 -> [TBlock] -> [TBlock]
+threadJumps entry bs = onward (pruneUnreachable entry [ b { bTerm = mapTargets (follow S.empty) (bTerm b) } | b <- bs ])
+  where
+    hops = M.fromList [ (bStart b, t) | b <- bs, null (bStmts b), TTGoto t <- [bTerm b] ]
+    follow seen a = case M.lookup a hops of
+      Just t | a `S.notMember` seen -> follow (S.insert a seen) t
+      _ -> a
+
+-- | For the order the blocks are in: what does not go on to the next block
+-- is a jump; of a condition, the side that does is the fallthrough.
+onward :: [TBlock] -> [TBlock]
+onward bs = zipWith go bs (map (Just . bStart) (drop 1 bs) ++ [Nothing])
+  where
+    go b next = b { bTerm = case bTerm b of
+      TTFall n | Just n /= next -> TTGoto n
+      TTIf c t n | Just n /= next, Just t == next -> TTIf (notE c) n t
+      t -> t }
 
 -- | Drop blocks no path from the entry reaches.
 pruneUnreachable :: CfgStmt s => Word64 -> [BlockOf s] -> [BlockOf s]

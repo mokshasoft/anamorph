@@ -5,9 +5,10 @@
 -- The C28x is word-addressed: one address = one 16-bit word, and
 -- instructions are 1 or 2 words long. Decoding is table-driven
 -- ("Disasm.ISA.C28x.Tables", generated from TI SPRU430F): the first
--- entry whose fixed bits match the fetched word wins. Its length comes
+-- entry whose fixed bits match the fetched words wins. Its length comes
 -- from how many words the manual draws, so a 2-word instruction fetches
--- its second word too. Operand field bits are pulled out generically by
+-- its second word too. An instruction that RPT repeats and that is lifted
+-- with its count is an entry of two words, @RPT || x@. Operand field bits are pulled out generically by
 -- "Disasm.ISA.C28x.Pattern".
 --
 -- Anything not in the table decodes to a one-word @.word@ placeholder so
@@ -31,7 +32,7 @@ import           Disasm.Core
   , imgUnitsFrom
   )
 import           Disasm.ISA.C28x.Pattern
-  ( Pattern(patLen, patMask, patMatch, patMnem, patSyntax)
+  ( Pattern(patFixed, patLen, patMnem, patSyntax)
   , extractOperands
   )
 import qualified Disasm.ISA.C28x.Sem as Sem
@@ -60,8 +61,7 @@ decode img addr = do
   case find (matches w0) patterns of
     Nothing  -> pure (placeholder addr w0)
     Just pat -> do
-      extra <- imgUnitsFrom img (addr + 1) (patLen pat - 1)
-      let raws = w0 : extra
+      raws <- imgUnitsFrom img addr (patLen pat)
       pure Instruction
         { insnAddr     = addr
         , insnUnits    = patLen pat
@@ -71,7 +71,9 @@ decode img addr = do
         , insnComment  = Just (patSyntax pat)
         }
   where
-    matches w0 p = (w0 .&. patMask p) == patMatch p
+    matches w0 p = and (zipWith fits (Just w0 : map later [1 ..]) (patFixed p))
+    later i = either (const Nothing) Just (imgUnit img (addr + i))
+    fits w (mask, match) = mask == 0 || fmap (.&. mask) w == Just match
 
 -- | One-word unknown: rendered as data, flagged so it stands out.
 placeholder :: Word64 -> Word16 -> Instruction

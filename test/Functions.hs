@@ -85,6 +85,16 @@ functionTests = testGroup "whole functions"
     check "an argument of a call through a pointer has its register's width" 0
       [[0xB570, 0xFA25, 0xF104, 0x4798, 0xBD70]]
       ["(uint32_t)shr64("] []
+  , -- b T; B: adds r1,#1; T: cmp r1,r0; blt B; mov r0,r1; bx lr
+    check "a loop entered at its test is a while" 0 [[0xE000, 0x3101, 0x4281, 0xDBFC, 0x4608, 0x4770]]
+      ["while ("] ["goto", "for (;;)"]
+  , -- cmp r0,#2; bne E; L: cmp r1,#9; bge X; adds r1,#1; b L; E: adds r1,#5; X: mov r0,r1; bx lr
+    check "an arm that ends in a loop keeps its else" 0
+      [[0x2802, 0xD103, 0x2909, 0xDA02, 0x3101, 0xE7FB, 0x3105, 0x4608, 0x4770]] ["} else {", "while ("] ["goto"]
+  , -- cmp r0,#1; beq A; cmp r0,#2; beq B; b C; A, B, C: three stores and bx lr each
+    check "tests before all the bodies need no goto" 0
+      [[0x2801, 0xD002, 0x2802, 0xD004, 0xE007, 0x6008, 0x6048, 0x6088, 0x4770, 0x6008, 0x6048, 0x6088, 0x4770, 0x6048, 0x6008, 0x6088, 0x4770]]
+      ["if ("] ["goto"]
   , noted "names, comments and a struct's layout from the notes" (Structs "channel" 2) [("r0", "total")]
       [ "/* adds * / up */\n", "uint32_t sum_up(void)", "uint32_t total, r1;", "int16_t gain; ", "pad6[1]; int8_t hi; "
       , "channels[0].sum", "(uint16_t)channels[0].gain", "channels[1].hi = r1;" ]

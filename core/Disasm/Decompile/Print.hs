@@ -33,17 +33,18 @@ module Disasm.Decompile.Print
   , printAccesses
   ) where
 
-import           Data.List (intercalate, nub)
+import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isNothing)
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.Decompile.CFG (Cases, Label(Default, Is), labelled)
 import           Disasm.Decompile.Expr (regsOf)
 import           Disasm.Decompile.Flow (lowerStmtS)
 import           Disasm.Decompile.Structure
   ( C
-        ( CBreak, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt, CSwitch,
-          CSwitchS )
+        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
+          CSwitch, CSwitchS )
   , LoopKind(DoWhile, For, Forever, While)
   )
 import           Disasm.IR
@@ -373,11 +374,12 @@ data PC
   | PIfGoto  !Expr !Word64
   | PBreak
   | PIfBreak !Expr
+  | PContinue
   | PLabel   !Word64
   | PRet     ![(String, Expr)]
-  | PSwitch  !Expr ![Word64]
+  | PSwitch  !Expr !Cases
   | PRetCall !Stmt
-  | PSwitchS !Expr ![([Int], [PC])]
+  | PSwitchS !Expr ![([Label], [PC])]
 
 data PLoopKind = PDoWhile !Expr | PForever | PWhile !Expr | PFor !Stmt !Expr !Stmt
 
@@ -390,6 +392,7 @@ lowerC c = case c of
   CIfGoto e t  -> PIfGoto (lx e) t
   CBreak       -> PBreak
   CIfBreak e   -> PIfBreak (lx e)
+  CContinue    -> PContinue
   CLabel a     -> PLabel a
   CRet rs      -> PRet [ (T.regName r, v) | T.Arg r e <- rs, Set _ v <- [ls (T.Set r e)] ]
   CSwitch (T.SomeExpr e) ts -> PSwitch (lx e) ts
@@ -468,16 +471,15 @@ render ctx ind c = case c of
     | M.member a (cxUsed ctx) -> ["L_" ++ hexA a ++ ":;"]
     | otherwise               -> []
   PBreak      -> [pad "break;"]
+  PContinue   -> [pad "continue;"]
   PIfBreak e  -> [pad ("if (" ++ cCond ctx e ++ ") break;")]
   PSwitch e ts ->
     [pad ("switch (" ++ cCond ctx e ++ ") {")]
-    ++ [ pad ("    " ++ unwords [ "case " ++ show i ++ ":" | (i, t') <- zip [0 :: Int ..] ts, t' == t ]
-              ++ " goto L_" ++ hexA t ++ ";")
-       | t <- nub ts ]
+    ++ [ pad ("    " ++ unwords (map label ls) ++ " goto L_" ++ hexA t ++ ";") | (ls, t) <- labelled ts ]
     ++ [pad "}"]
   PSwitchS e arms ->
     [pad ("switch (" ++ cCond ctx e ++ ") {")]
-    ++ concat [ pad (unwords [ "case " ++ show i ++ ":" | i <- ls ]) : concatMap (render ctx (ind + 1)) body
+    ++ concat [ pad (unwords (map label ls)) : concatMap (render ctx (ind + 1)) body
               | (ls, body) <- arms ]
     ++ [pad "}"]
   PLoop k body ->
@@ -494,6 +496,10 @@ render ctx ind c = case c of
         else [pad "} else {"] ++ concatMap (render ctx (ind + 1)) el ++ [pad "}"])
   where
     pad s = replicate (ind * 4) ' ' ++ s
+    label l = case l of
+      Is k | k > 0xFFFF -> "case 0x" ++ showHex k ":"      -- (hex: any unsigned type will do)
+           | otherwise  -> "case " ++ show k ++ ":"
+      Default -> "default:"
     assign s = case emitStmt ctx s of
       [l] -> init l
       ls  -> concat ls

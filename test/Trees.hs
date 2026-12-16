@@ -10,8 +10,10 @@ module Trees
 
 import           Control.Monad.State.Strict (StateT, evalStateT, get, lift, put)
 import           Data.Word (Word64)
+import           Disasm.Decompile.CFG (Label(Default, Is))
+import           Disasm.Decompile.RunC (runC)
 import           Disasm.Decompile.Structure
-  ( C(CBreak, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CStmt, CSwitchS)
+  ( C(CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CStmt, CSwitchS)
   , LoopKind(DoWhile, Forever, While)
   , sugar
   )
@@ -19,7 +21,6 @@ import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
   , Outcome(Done, OutOfFuel, Undefined)
   , initSt
-  , runC
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
@@ -45,6 +46,7 @@ import           Test.Tasty.QuickCheck
   , chooseInt
   , chooseInteger
   , counterexample
+  , elements
   , frequency
   , testProperty
   )
@@ -88,7 +90,7 @@ drawn i c = case c of
 instance Arbitrary Tree where
   arbitrary = do
     n <- chooseInt (2, 5)
-    (cs, labels) <- evalStateT ((,) <$> block n 3 False <*> get) 1
+    (cs, labels) <- evalStateT ((,) <$> block n 3 (False, False) <*> get) 1
     Tree . (++ [CRet result]) <$> mapM (aim labels) cs
     where
       -- jumps get their targets once all labels are known
@@ -106,9 +108,9 @@ result :: [Arg]
 result = [Arg path (RegE path)]
 
 -- | Statements, each with a label of its own after it (0 is the label that
--- starts the program).
-block :: Int -> Int -> Bool -> StateT Word64 Gen [C]
-block n depth inLoop = do
+-- starts the program). The flags: a break, a continue may stand here.
+block :: Int -> Int -> (Bool, Bool) -> StateT Word64 Gen [C]
+block n depth (inLoop, inContinue) = do
   l0 <- get
   let start = [ CLabel 0 | l0 == 1, depth == 3 ]
   (start ++) . concat <$> mapM (const one) [1 .. n]
@@ -122,23 +124,26 @@ block n depth inLoop = do
     pick = do
       k <- lift (frequency ([ (2, pure 0), (4, pure 1), (3, pure (2 :: Int)), (1, pure 9) ]
                             ++ [ (3, pure j) | depth > 0, j <- [3, 4, 5, 6] ]
-                            ++ [ (3, pure j) | inLoop, j <- [7, 8] ]))
+                            ++ [ (3, pure j) | inLoop, j <- [7, 8] ] ++ [ (3, pure 10) | inContinue ]))
       case k of
         0 -> pure []
         1 -> pure [CGoto 0]
         2 -> pure [CIfGoto flipped 0]
-        3 -> (\a -> [CIf flipped a []]) <$> inner inLoop
-        4 -> (\a b -> [CIf flipped a b]) <$> inner inLoop <*> inner inLoop
+        3 -> (\a -> [CIf flipped a []]) <$> inner here
+        4 -> (\a b -> [CIf flipped a b]) <$> inner here <*> inner here
         5 -> do
           kind <- lift (frequency [(2, pure Forever), (1, pure (DoWhile flipped)), (1, pure (While flipped))])
-          b <- inner True
+          b <- inner (True, True)
           pure [CLoop kind b]
         6 -> do
-          arms <- mapM (const (inner True)) [1 .. 3 :: Int]
-          pure [CSwitchS (SomeExpr (coin 3)) (zip [[0, 3], [1], [2]] arms)]
+          arms <- mapM (const (inner (True, inContinue))) [1 .. 3 :: Int]
+          labels <- lift (elements [[[Is 0, Is 3], [Is 1], [Is 2]], [[Is 0], [Default], [Is 2]], [[Is 1, Default], [Is 3], [Is 0]]])
+          pure [CSwitchS (SomeExpr (coin 3)) (zip labels arms)]
         7 -> pure [CBreak]
         8 -> pure [CIfBreak flipped]
+        10 -> pure [CContinue]
         _ -> pure [CRet result]
+    here = (inLoop, inContinue)
     inner b = do
       m <- lift (chooseInt (1, 2))
       block m (depth - 1) b

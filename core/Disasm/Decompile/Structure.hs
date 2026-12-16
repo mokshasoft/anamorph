@@ -9,24 +9,30 @@
 module Disasm.Decompile.Structure
   ( C(..)
   , LoopKind(..)
-  , structure
-  , returnTails
+  , structured
   , sugar
   , gotoCounts
-  , Rets
   , negT
   ) where
 
-import           Data.List (nub, sort, sortOn)
+import           Data.List (inits, sortOn)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (isJust)
+import           Data.Maybe (isJust, listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
+  , Cases
+  , CfgStmt(succsOf)
+  , Label(Default)
   , TBlock
   , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet, TTSwitch)
+  , caseTargets
+  , labelled
+  , mapCases
+  , mapTargets
   )
+import           Disasm.Decompile.Layout (layout)
 import           Disasm.IR.Typed
   ( Arg(Arg)
   , Expr(Const, Logic, Not, RegE, Rel)
@@ -41,16 +47,56 @@ import           Disasm.IR.Typed
   , someName
   )
 
+-- | A function's blocks (the entry first) as structured code. They are put
+-- in order first ('layout') and numbered: "before" and "after" below are
+-- in that order, and the labels are the blocks' addresses again at the
+-- end.
+structured :: [TBlock] -> [C]
+structured bs0 = map (relabel (\k -> M.findWithDefault k k starts)) (returns rets (structure rets Nothing bs))
+  where
+    order  = layout bs0
+    rets   = returnTails bs
+    starts = M.fromList (zip [0 ..] (map bStart order))
+    number = M.fromList (zip (map bStart order) [0 ..])
+    to a   = M.findWithDefault (maxBound - a) a number    -- (no block: there are none, 'checkFunction')
+    bs     = [ b { bStart = to (bStart b), bTerm = mapTargets to (bTerm b) } | b <- order ]
+
+relabel :: (Word64 -> Word64) -> C -> C
+relabel f = go
+  where
+    go c = case c of
+      CIf e a b       -> CIf e (map go a) (map go b)
+      CLoop k b       -> CLoop k (map go b)
+      CGoto a         -> CGoto (f a)
+      CIfGoto e a     -> CIfGoto e (f a)
+      CLabel a        -> CLabel (f a)
+      CSwitch e cs    -> CSwitch e (mapCases f cs)
+      CSwitchS e arms -> CSwitchS e [ (ls, map go b) | (ls, b) <- arms ]
+      _               -> c
+
 -- | Blocks that return (these values) after at most a few statements: a
 -- jump to one is printed as the block itself.
 type Rets = M.Map Word64 ([Stmt], [Arg])
 
-returnTails :: Word64 -> [TBlock] -> Rets
-returnTails entry bs = M.fromList
-  [ (bStart b, (bStmts b, rs)) | b <- bs, length (bStmts b) <= 2, TTRet rs <- [bTerm b], bStart b /= entry ]
+returnTails :: [TBlock] -> Rets
+returnTails bs = M.fromList
+  [ (bStart b, (bStmts b, rs)) | b <- drop 1 bs, length (bStmts b) <= 2, TTRet rs <- [bTerm b] ]
 
 tailC :: ([Stmt], [Arg]) -> [C]
 tailC (ss, rs) = map CStmt ss ++ [CRet rs]
+
+-- | The jumps to a shared return that nothing made a break (or left out)
+-- become the return itself.
+returns :: Rets -> [C] -> [C]
+returns rets = concatMap go
+  where
+    go c = case c of
+      CGoto t     | Just r <- M.lookup t rets -> tailC r
+      CIfGoto e t | Just r <- M.lookup t rets -> [CIf e (tailC r) []]
+      CIf e a b       -> [CIf e (concatMap go a) (concatMap go b)]
+      CLoop k b       -> [CLoop k (concatMap go b)]
+      CSwitchS e arms -> [CSwitchS e [ (ls, concatMap go b) | (ls, b) <- arms ]]
+      _               -> [c]
 
 data LoopKind = DoWhile !(Expr 'W1) | Forever | While !(Expr 'W1) | For !Stmt !(Expr 'W1) !Stmt
   deriving (Show)
@@ -63,11 +109,12 @@ data C
   | CIfGoto  !(Expr 'W1) !Word64
   | CBreak
   | CIfBreak !(Expr 'W1)
+  | CContinue
   | CLabel   !Word64
   | CRet     ![Arg]
-  | CSwitch  !SomeExpr ![Word64]
+  | CSwitch  !SomeExpr !Cases
   | CRetCall !Stmt                -- ^ return f(...);
-  | CSwitchS !SomeExpr ![([Int], [C])]
+  | CSwitchS !SomeExpr ![([Label], [C])]
                                   -- ^ structured switch: case labels + body
                                   --   (a body of [CBreak] for cases that go
                                   --   straight to the join)
@@ -80,17 +127,44 @@ data C
 structure :: Rets -> Maybe Word64 -> [TBlock] -> [C]
 structure _ _ [] = []
 structure rets end (b:bs)
-  | Just (kind, body, rest) <- loopAt rets b bs =
-      let exitA | not (null leave) = Nothing    -- break would land on that goto
+  | Just (body, rest) <- loopAt rets b bs =
+      let h = bStart b
+          exitA | not (null leave) = Nothing    -- break would land on that goto
                 | otherwise = case rest of (x:_) -> Just (bStart x); [] -> end
-          -- the loop's last block leaves to its fallthrough: when that is
+          -- a conditional jump back leaves to its fallthrough: when that is
           -- not the next block, say so
-          leave = case bTerm (last body0) of
-            TTIf _ _ n | not (isNext n rest) -> [CGoto n]
+          leaveOf x after = case bTerm x of
+            TTIf _ _ n | not (isNext n after) -> [CGoto n]
             _ -> []
-          body0 = b : take (length body - 1) bs
-      in CLoop kind (breakify exitA (structure rets Nothing body)) : leave ++ structure rets end rest
-  | otherwise =
+          leave = leaveOf (last body) rest
+          ended x = x { bTerm = TTEnd }
+          plain run = straight rets Nothing (init run ++ [ended (last run)])
+          -- the jumps back before the last one
+          others = [ x | x <- init body, jumpsBack rets h x ]
+          loop = case others of
+            [] -> CLoop (case bTerm (last body) of { TTIf c _ _ -> DoWhile c; _ -> Forever }) (breakify exitA (plain body))
+            -- the first of them closes a do-while of its own, at the start
+            x : _ | TTIf c _ _ <- bTerm x, (inner, _ : more) <- break ((== bStart x) . bStart) body
+                  , out <- leaveOf x more
+                  , exitI <- if null out then bStart <$> listToMaybe more else Nothing ->
+              CLoop Forever (breakify exitA (continues h
+                (CLoop (DoWhile c) (breakify exitI (plain (inner ++ [x]))) : out ++ structure rets Nothing (closing more))))
+            _ -> CLoop Forever (breakify exitA (continues h (straight rets Nothing (closing body))))
+          -- the last jump back is the end of the body; a conditional one
+          -- leaves the loop otherwise
+          closing run = init run ++ [ended (last run)]
+          end' = case bTerm (last body) of
+            TTIf c _ _ | not (null others) -> [CIfBreak (negT c)]
+            _ -> []
+      in addTo end' loop : leave ++ structure rets end rest
+  | otherwise = straight rets end (b:bs)
+  where addTo e l = case l of { CLoop k body -> CLoop k (body ++ e); _ -> l }
+
+-- | 'structure' for a run whose first block heads no loop (or one that is
+-- being printed already).
+straight :: Rets -> Maybe Word64 -> [TBlock] -> [C]
+straight _ _ [] = []
+straight rets end (b:bs) =
       let body = CLabel (bStart b) : map CStmt (bStmts b) in
       case bTerm b of
         TTRet rs     -> body ++ [CRet rs] ++ structure rets end bs
@@ -101,77 +175,92 @@ structure rets end (b:bs)
         -- the shapes below assume the fallthrough is the next block, as it
         -- is in lifted code; anything else gets an explicit goto
         TTIf c t n
-          | not (isNext n bs || (null bs && Just n == end)) -> body ++ [CIfGoto c t, CGoto n] ++ structure rets end bs
-        TTSwitch e ts
-          | Just (arms, rest) <- switchArms rets end ts bs -> body ++ [CSwitchS (SomeExpr e) arms] ++ structure rets end rest
-          | otherwise -> body ++ [CSwitch (SomeExpr e) ts] ++ structure rets end bs
+          | not (isNext n bs || (null bs && Just n == end)) -> body ++ [CIfGoto c t] ++ [CGoto n] ++ structure rets end bs
+        TTSwitch e cs
+          | Just (arms, rest) <- switchArms rets end cs bs -> body ++ [CSwitchS (SomeExpr e) arms] ++ structure rets end rest
+          | otherwise -> body ++ [CSwitch (SomeExpr e) cs] ++ structure rets end bs
         TTGoto t
           | isNext t bs || (null bs && Just t == end)
                         -> body ++ structure rets end bs
-          | Just r <- M.lookup t rets -> body ++ tailC r ++ structure rets end bs
           | otherwise   -> body ++ [CGoto t] ++ structure rets end bs
         TTIf c t n   -> body ++ structureIf rets end c t n bs
 
 -- | Is block b the head of a loop closed later in this run? Take the last
--- back edge to it; the body is [b .. that block] with the back edge
--- removed (it becomes the loop's own repetition).
-loopAt :: Rets -> TBlock -> [TBlock] -> Maybe (LoopKind, [TBlock], [TBlock])
+-- back edge to it; the body is [b .. that block].
+loopAt :: Rets -> TBlock -> [TBlock] -> Maybe ([TBlock], [TBlock])
 loopAt rets b bs =
-  case [ i | (i, x) <- zip [0 :: Int ..] run, backTo (bTerm x) ] of
+  case [ i | (i, x) <- zip [0 :: Int ..] run, jumpsBack rets (bStart b) x ] of
     [] -> Nothing
-    is ->
-      let i            = last is
-          (body, rest) = splitAt (i + 1) run
-          lastB        = last body
-          kind         = case bTerm lastB of
-                           TTIf c _ _ -> DoWhile c
-                           _         -> Forever
-          body'        = init body ++ [lastB { bTerm = TTEnd }]
-      in Just (kind, body', rest)
-  where
-    run = b : bs
-    h   = bStart b
-    -- a jump back to a block that only returns is not a loop
-    backTo (TTIf _ t _) = t == h && not (M.member h rets)
-    backTo (TTGoto t)   = t == h && not (M.member h rets)
-    backTo _           = False
+    is -> Just (splitAt (last is + 1) run)
+  where run = b : bs
 
--- | A jump table whose cases are laid out in order right after it, each
--- running into the next or jumping to one common join J (the most common
--- forward jump target past the last case): case i is the blocks from its
--- target up to the next case's target (or J), jumps to J become break.
--- Cases whose target is J itself are just "break"; cases jumping past J
--- keep a goto.
-switchArms :: Rets -> Maybe Word64 -> [Word64] -> [TBlock] -> Maybe ([([Int], [C])], [TBlock])
-switchArms rets end ts bs = do
-  first <- case bs of { (b : _) -> Just (bStart b); [] -> Nothing }
-  let lastStart = maximum ts
-      cands = [ t | b <- bs, bStart b >= first, bStart b <= lastStart
-                  , t <- jumps (bTerm b), t > bStart b, t >= lastStart ]
-  j <- case sortOn (\(t, n) -> (negate n, t)) (M.toList (M.fromListWith (+) [ (t, 1 :: Int) | t <- cands ])) of
-         ((t, _) : _) -> Just t
-         []           -> Nothing
-  let starts = sort (nub [ t | t <- ts, t < j ])
-  -- break lands right after the switch: the join must be the next block of
-  -- this run, or the end the run falls into (when nothing follows in it)
-  if isJust (blockAt j bs) || (Just j == end && all ((< j) . bStart) bs) then Just () else Nothing
-  if null starts || head starts /= first then Nothing else do
-    _ <- mapM (\t -> lookup t [ (bStart b, ()) | b <- bs ]) starts
-    let region s = takeWhile ((< nextAfter s) . bStart) (dropWhile ((< s) . bStart) bs)
-        nextAfter s = case [ t | t <- starts, t > s ] of { (t : _) -> t; [] -> j }
-        labels t = [ i | (i, t') <- zip [0 :: Int ..] ts, t' == t ]
-        -- the last case runs into J; an explicit break keeps it from
-        -- running into the goto arms listed after it
-        arms = [ (labels s, breakify (Just j) (structure rets Nothing (region s)) ++ [ CBreak | s == last starts ])
-               | s <- starts ]
-               ++ [ (labels j, [CBreak]) | not (null (labels j)) ]
-               ++ [ (labels t, [CGoto t]) | t <- nub ts, t > j ]
-        rest = dropWhile ((< j) . bStart) bs
-    Just (arms, rest)
+-- | Ends with a jump to this loop head? (A jump back to a block that only
+-- returns is no loop.)
+jumpsBack :: Rets -> Word64 -> TBlock -> Bool
+jumpsBack rets h x = case bTerm x of
+  TTIf _ t _ -> t == h && not (M.member h rets)
+  TTGoto t   -> t == h && not (M.member h rets)
+  _          -> False
+
+-- | Inside a 'Forever' loop, jumps to its head become continue: also from
+-- a switch, not from a loop in it.
+continues :: Word64 -> [C] -> [C]
+continues h = concatMap go
   where
-    jumps (TTGoto t)   = [t]
-    jumps (TTIf _ t _) = [t]
-    jumps _           = []
+    go c = case c of
+      CGoto t     | t == h -> [CContinue]
+      CIfGoto e t | t == h -> [CIf e [CContinue] []]
+      CIf e a b            -> [CIf e (concatMap go a) (concatMap go b)]
+      CSwitchS e arms      -> [CSwitchS e [ (ls, concatMap go b) | (ls, b) <- arms ]]
+      _                    -> [c]
+
+-- | A switch whose cases are laid out right after it, running into each
+-- other, returning, or jumping to a common join J, the code after the
+-- switch: case i is the blocks from its target up to the next case's
+-- target (or J), and jumps to J become break. Cases whose target is J
+-- itself are just "break" (the default: nothing); other targets keep a
+-- goto.
+--
+-- Every block the run goes on with may be J, or the end the run falls
+-- into: the one that leaves the fewest gotos is taken; then the one most
+-- jumps go to; then the first that no case runs into.
+switchArms :: Rets -> Maybe Word64 -> Cases -> [TBlock] -> Maybe ([([Label], [C])], [TBlock])
+switchArms rets end cases bs = do
+  first <- bStart <$> listToMaybe bs
+  if first `elem` map snd arms then Just () else Nothing
+  (j, inside) <- snd <$> listToMaybe (sortOn fst [ (cost c, c) | c <- cands ])
+  let starts = startsIn inside
+      region s = takeWhile (\b -> bStart b == s || bStart b `notElem` starts) (dropWhile ((/= s) . bStart) inside)
+      labels t = concat [ ls | (ls, t') <- arms, t' == t ]
+      -- a case runs into the next one, or ends with a break: J is then
+      -- where it goes on
+      bodies = [ (labels s, body s next) | (s, next) <- zip starts (map Just (drop 1 starts) ++ [Nothing]) ]
+      body s next
+        | Just n <- next, runsInto n (bTerm (last (region s))) = breakify j (structure rets next (region s))
+        | otherwise = breakify j (structure rets j (region s)) ++ [CBreak]
+      runsInto n t = fallOf t == Just n || (case t of { TTGoto g -> g == n; _ -> False })
+      others = [ (ls, if Just t == j then [CBreak] else [CGoto t])
+               | (ls, t) <- arms, t `notElem` starts, not (Just t == j && Default `elem` ls) ]
+  Just (bodies ++ others, drop (length inside) bs)
+  where
+    arms = labelled cases
+    cands = [ (Just (bStart b), before) | (b, before) <- zip bs (inits bs), not (null before) ] ++ [(end, bs)]
+    startsIn inside = [ bStart b | b <- inside, bStart b `elem` map snd arms ]
+    -- The gotos of the whole run, so that those between two cases count
+    -- the same wherever the switch ends.
+    cost (j, inside) =
+      ( length gotos, negate (length (filter ((== j) . Just) (concatMap (jumps . bTerm) inside)))
+      , length [ () | b <- take 1 (reverse inside), Just n <- [fallOf (bTerm b)], Just n == j ], length inside )
+      where
+        within = S.fromList (map bStart inside)
+        seg = M.fromList (zip (map bStart bs) (drop 1 (scanl (\k b -> if bStart b `S.member` heads then k + 1 else k) (0 :: Int) bs)))
+        heads = S.fromList (maybe id (:) j (startsIn bs))
+        gotos = [ t | (b, n) <- zip bs (map (Just . bStart) (drop 1 bs) ++ [end]), t <- succsOf (bTerm b)
+                    , not (Just t == j && bStart b `S.member` within), Just t /= n, t `M.notMember` rets
+                    , M.lookup t seg /= M.lookup (bStart b) seg ]
+                ++ [ t | (_, t) <- arms, Just t /= j, t `S.notMember` within, t `M.notMember` rets ]
+    jumps t = case t of { TTGoto a -> [a]; TTIf _ a _ -> [a]; _ -> [] }
+    fallOf t = case t of { TTFall a -> Just a; TTIf _ _ a -> Just a; _ -> Nothing }
 
 -- | Inside a loop body, jumps to the loop's exit become break. Nested
 -- loops are not entered (break would bind to them).
@@ -191,7 +280,7 @@ breakify (Just x) = map go
 structureIf :: Rets -> Maybe Word64 -> Expr 'W1 -> Word64 -> Word64 -> [TBlock] -> [C]
 structureIf rets end c t _ bs
   | t == curStart = structure rets end bs                      -- branch to next
-  | Just r <- M.lookup t rets = CIf c (tailC r) [] : structure rets end bs   -- jump to a shared return
+  | M.member t rets = CIfGoto c t : structure rets end bs              -- jump to a shared return
   | t > curStart, Just _ <- blockAt t bs =
       let (thenBs, afterBs) = span ((< t) . bStart) bs
       in case elseSkip thenBs afterBs of
@@ -199,7 +288,7 @@ structureIf rets end c t _ bs
              let (elseBs, rest) = span ((< j) . bStart) afterBs
              -- falling off the then-arm reaches the join j (its jump there
              -- is dropped), not t: a jump to t from inside it stays a goto
-             in CIf (negT c) (structure rets (Just j) (dropLastTerm thenBs)) (structure rets (Just j) elseBs)
+             in CIf (negT c) (structure rets (Just j) (dropSkip j thenBs)) (structure rets (Just j) elseBs)
                   : structure rets end rest
            Nothing -> CIf (negT c) (structure rets (Just t) thenBs) [] : structure rets end afterBs
   | Just t == end, not (null bs) =                        -- skip rest of this arm
@@ -207,10 +296,17 @@ structureIf rets end c t _ bs
   | otherwise = CIfGoto c t : structure rets end bs            -- backward / outside
   where
     curStart = case bs of (b:_) -> bStart b; [] -> maxBound
+    -- (j may be where this run ends; if that only returns, a then-body that
+    -- returns and no else reads better)
     elseSkip thenBs afterBs = case reverse thenBs of
-      (lb:_) | TTGoto j <- bTerm lb, j > t, Just _ <- blockAt j afterBs -> Just j
+      (lb:_) | TTGoto j <- bTerm lb, j > t, isJust (blockAt j afterBs) || (Just j == end && M.notMember j rets) -> Just j
+               -- it ends with a loop, left for j
+               | TTGoto h <- bTerm lb, h < t, j : js <- leaving, all (== j) js, j > t, isJust (blockAt j afterBs) -> Just j
       _ -> Nothing
-    dropLastTerm xs = init xs ++ [(last xs) { bTerm = TTEnd }]
+      where leaving = [ x | b <- thenBs, x <- succsOf (bTerm b), x `notElem` map bStart thenBs ]
+    dropSkip j xs = case bTerm (last xs) of
+      TTGoto g | g == j -> init xs ++ [(last xs) { bTerm = TTEnd }]
+      _ -> xs
 
 blockAt :: Word64 -> [TBlock] -> Maybe TBlock
 blockAt a = lookup a . map (\b -> (bStart b, b))
@@ -225,7 +321,7 @@ gotoCounts = M.fromListWith (+) . map (\t -> (t, 1)) . concatMap go
   where
     go (CGoto t)      = [t]
     go (CIfGoto _ t)  = [t]
-    go (CSwitch _ ts) = ts
+    go (CSwitch _ cs) = caseTargets cs
     go (CSwitchS _ arms) = concatMap (concatMap go . snd) arms
     go (CIf _ a b)    = concatMap go a ++ concatMap go b
     go (CLoop _ b)    = concatMap go b
@@ -245,13 +341,13 @@ gotoCounts = M.fromListWith (+) . map (\t -> (t, 1)) . concatMap go
 sugar :: [C] -> [C]
 sugar cs0 = iterate pass cs0 !! 3
   where
-    pass cs = let cs' = reached (gotoCounts cs) cs in joins S.empty S.empty (top (gotoCounts cs') cs')
+    pass cs = let cs' = reached (gotoCounts cs) cs in joins False S.empty S.empty (top (gotoCounts cs') cs')
     top used = goList
       where
         goList (CGoto l : CLoop (DoWhile c) body : rest)
           | M.lookup l used == Just 1
           , (pre, CLabel l' : post) <- break isLabelL body, l' == l
-          , all isPlain post
+          , all isPlain post, not (any continuing pre)
           = goList (loopOf (map go post ++ [CIfBreak (negT c)]) pre : rest)
           where isLabelL (CLabel x) = x == l
                 isLabelL _          = False
@@ -259,13 +355,14 @@ sugar cs0 = iterate pass cs0 !! 3
           | M.lookup l used == Just 1
           , (pre, CLabel l' : post) <- break isLabelL body, l' == l
           , all isPlain post
+          , not (any continuing (post ++ pre))                    -- (it would now go to the new start)
           = goList (CLoop Forever (post ++ pre) : rest)
           where isLabelL (CLabel x) = x == l
                 isLabelL _          = False
         goList (CStmt s@(Set v _) : CLoop (While c) body : rest)
           | regName v `elem` names c
           , not (null body), CStmt u@(Set v' e) <- last body, regName v' == regName v, regName v `elem` names e
-          , not (any hasGotoOrLabel body)
+          , not (any hasGotoOrLabel body), not (any continuing body)
           = goList (CLoop (For s c u) (init body) : rest)
         goList (CStmt (Call t ks args [r]) : CRet [Arg r' (RegE r'')] : rest)
           | someName r == regName r', regName r' == regName r'' = CRetCall (Call t ks args [r]) : goList rest
@@ -291,6 +388,12 @@ sugar cs0 = iterate pass cs0 !! 3
         isPlain (CStmt _)  = True
         isPlain (CLabel x) = not (M.member x used)
         isPlain _          = False
+        -- a continue of the loop this is in
+        continuing c = case c of
+          CContinue       -> True
+          CIf _ a b       -> any continuing a || any continuing b
+          CSwitchS _ arms -> any (any continuing . snd) arms
+          _               -> False
         hasGotoOrLabel c = case c of
           CGoto _     -> True
           CIfGoto _ _ -> True
@@ -300,7 +403,8 @@ sugar cs0 = iterate pass cs0 !! 3
           CSwitchS _ arms -> any (any hasGotoOrLabel . snd) arms
           _           -> False
 
--- | Jumps to where control goes anyway. @fall@ holds the labels reached by
+-- | Jumps to where control goes anyway. @again@: running off the end of this
+-- list starts the loop it is in again, as a continue does. @fall@ holds the labels reached by
 -- running off the end of this list, @brk@ those a break here reaches:
 --
 --  * a jump to the next statement is nothing, one to a label in @brk@ a break;
@@ -309,8 +413,8 @@ sugar cs0 = iterate pass cs0 !! 3
 --
 -- Labels inside B may still be jumped to from outside: C allows a jump into
 -- a block, and it means the same there.
-joins :: S.Set Word64 -> S.Set Word64 -> [C] -> [C]
-joins fall brk = go
+joins :: Bool -> S.Set Word64 -> S.Set Word64 -> [C] -> [C]
+joins again fall brk = go
   where
     go [] = []
     go (c : rest) = case c of
@@ -321,22 +425,28 @@ joins fall brk = go
         | l `S.member` next -> [ c | hasMem e ] ++ go rest       -- (it may read a device)
         | l `S.member` brk  -> CIfBreak e : go rest
         | l `S.member` fall -> [CIf (negT e) (go rest) []]
+      CContinue | again, null rest -> []
       CIf e a []
+        | (CContinue : a') <- reverse a, again, not (null rest)
+        -> [tidy e (go (reverse a')) (go rest)]
         | (CGoto l : a') <- reverse a, l `S.member` fall, l `S.notMember` next
         -> [tidy e (go (reverse a')) (go rest)]
-      CIf e a b       -> tidy e (joins next brk a) (joins next brk b) : go rest
-      CLoop Forever b -> CLoop Forever (joins (entry b S.empty) next b) : go rest
-      CLoop k b       -> CLoop k (joins S.empty next b) : go rest
+      CIf e a b       -> tidy e (joins again' next brk a) (joins again' next brk b) : go rest
+      CLoop Forever b -> CLoop Forever (joins True (entry next b S.empty) next b) : go rest
+      CLoop k b       -> CLoop k (joins False S.empty next b) : go rest
       CSwitchS e arms -> CSwitchS e (arm arms) : go rest
       _               -> c : go rest
       where
-        next = entry rest fall
-        arm ((ls, b) : more) = (ls, joins (foldr (entry . snd) next more) next b) : arm more
+        next = entry brk rest fall
+        again' = again && null rest
+        arm ((ls, b) : more) = (ls, joins (again' && null more) (foldr (entry next . snd) next more) next b) : arm more
         arm [] = []
     -- the labels at the start of a list, and what follows an empty one
-    entry (CLabel l : cs) after = S.insert l (entry cs after)
-    entry [] after = after
-    entry _ _ = S.empty
+    -- (what a break reaches, when it starts with one)
+    entry out (CLabel l : cs) after = S.insert l (entry out cs after)
+    entry out (CBreak : _) _ = out
+    entry _ [] after = after
+    entry _ _ _ = S.empty
     tidy e [] b@(_ : _) = CIf (negT e) b []
     tidy e a b = CIf e a b
 
@@ -358,6 +468,7 @@ reached used = go
       CRetCall _ -> True
       CGoto _    -> True
       CBreak     -> True
+      CContinue  -> True
       CIf _ a b  -> not (null b) && ends a && ends b
       _          -> False
     ends cs = not (null cs) && leaves (last cs)

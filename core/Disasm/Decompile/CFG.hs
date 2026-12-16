@@ -16,7 +16,15 @@ module Disasm.Decompile.CFG
   , Term(..)
   , Block
   , TTerm(..)
+  , Cases(..)
+  , Label(..)
+  , tableCases
+  , mapCases
+  , caseFor
+  , caseTargets
+  , labelled
   , mapTTerm
+  , mapTargets
   , ttermExprs
   , TBlock
   , lowerBlock
@@ -28,6 +36,7 @@ module Disasm.Decompile.CFG
   ) where
 
 import           Data.Kind (Type)
+import           Data.List (nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
@@ -85,6 +94,40 @@ data BlockOf s = Block
 
 deriving instance (Show s, Show (TermOf s)) => Show (BlockOf s)
 
+-- | Where each value of a switch goes: the values listed, and all others
+-- (nothing: there are no others). The one form for a jump table and for a
+-- switch made from comparisons.
+data Cases = Cases { caseArms :: ![([Integer], Word64)], caseElse :: !(Maybe Word64) }
+  deriving (Eq, Show)
+
+-- | A jump table: the target of 0, 1, ...
+tableCases :: [Word64] -> Cases
+tableCases ts = byTarget [ ([i], t) | (i, t) <- zip [0 ..] ts ] Nothing
+
+-- | Each target once.
+byTarget :: [([Integer], Word64)] -> Maybe Word64 -> Cases
+byTarget arms = Cases [ (concat [ ks | (ks, t') <- arms, t' == t ], t) | t <- nub (map snd arms) ]
+
+mapCases :: (Word64 -> Word64) -> Cases -> Cases
+mapCases f (Cases arms other) = byTarget [ (ks, f a) | (ks, a) <- arms ] (f <$> other)
+
+caseFor :: Cases -> Integer -> Maybe Word64
+caseFor (Cases arms other) k = case [ t | (ks, t) <- arms, k `elem` ks ] of
+  t : _ -> Just t
+  []    -> other
+
+caseTargets :: Cases -> [Word64]
+caseTargets = map snd . labelled
+
+-- | A label in C.
+data Label = Is !Integer | Default
+  deriving (Eq, Show)
+
+-- | Each target once, with its labels.
+labelled :: Cases -> [([Label], Word64)]
+labelled (Cases arms other) =
+  [ (map Is ks ++ [ Default | other == Just t ], t) | (ks, t) <- arms ] ++ [ ([Default], t) | Just t <- [other], t `notElem` map snd arms ]
+
 -- ---------------------------------------------------------------------------
 -- The 64-bit-pattern IR
 
@@ -93,7 +136,7 @@ data Term
   | TFall  !Word64              -- ^ fall through to addr
   | TGoto  !Word64
   | TIf    !Expr !Word64 !Word64   -- ^ cond, taken target, fallthrough
-  | TSwitch !Expr ![Word64]     -- ^ jump table: index, target per index
+  | TSwitch !Expr !Cases
   | TEnd                        -- ^ lifting stopped here (unknown continuation)
   deriving (Eq, Show)
 
@@ -126,7 +169,7 @@ instance CfgStmt Stmt where
   mkTerm s n = case (s, n) of
     (Ret, _) -> TRet []
     (Goto t, _) -> TGoto t
-    (Switch e ts, _) -> TSwitch e ts
+    (Switch e ts, _) -> TSwitch e (tableCases ts)
     (IfGoto c t, Just m) -> TIf c t m
     (IfGoto c t, Nothing) -> TIf c t t
     (_, Just m) -> TFall m
@@ -138,7 +181,7 @@ instance CfgStmt Stmt where
     TFall n -> [n]
     TGoto g -> [g]
     TIf _ g n -> [g, n]
-    TSwitch _ ts -> ts
+    TSwitch _ cs -> caseTargets cs
     _ -> []
   termGoto (TGoto g) = Just g
   termGoto _ = Nothing
@@ -153,8 +196,7 @@ data TTerm where
   TTGoto :: !Word64 -> TTerm
   -- | cond, taken target, fallthrough
   TTIf :: !(T.Expr 'T.W1) -> !Word64 -> !Word64 -> TTerm
-  -- | jump table: index, target per index
-  TTSwitch :: !(T.Expr w) -> ![Word64] -> TTerm
+  TTSwitch :: !(T.Expr w) -> !Cases -> TTerm
   TTEnd :: TTerm
 
 instance Show TTerm where
@@ -196,7 +238,7 @@ instance CfgStmt T.Stmt where
   mkTerm s n = case (s, n) of
     (T.Ret, _) -> TTRet []
     (T.Goto t, _) -> TTGoto t
-    (T.Switch e ts, _) -> TTSwitch e ts
+    (T.Switch e ts, _) -> TTSwitch e (tableCases ts)
     (T.IfGoto c t, Just m) -> TTIf c t m
     (T.IfGoto c t, Nothing) -> TTIf c t t
     (_, Just m) -> TTFall m
@@ -208,7 +250,7 @@ instance CfgStmt T.Stmt where
     TTFall n -> [n]
     TTGoto g -> [g]
     TTIf _ g n -> [g, n]
-    TTSwitch _ ts -> ts
+    TTSwitch _ cs -> caseTargets cs
     _ -> []
   termGoto (TTGoto g) = Just g
   termGoto _ = Nothing
@@ -220,6 +262,16 @@ mapTTerm f t = case t of
   TTIf c g n -> TTIf (f c) g n
   TTSwitch e ts -> TTSwitch (f e) ts
   _ -> t
+
+-- | Send a terminator's edges elsewhere.
+mapTargets :: (Word64 -> Word64) -> TTerm -> TTerm
+mapTargets f t = case t of
+  TTFall n -> TTFall (f n)
+  TTGoto g -> TTGoto (f g)
+  TTIf c g n -> TTIf c (f g) (f n)
+  TTSwitch e cs -> TTSwitch e (mapCases f cs)
+  TTRet _ -> t
+  TTEnd -> t
 
 ttermExprs :: TTerm -> [T.SomeExpr]
 ttermExprs t = case t of

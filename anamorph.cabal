@@ -44,12 +44,15 @@ library core
       Disasm.Decompile
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
+      Disasm.Decompile.Cases
       Disasm.Decompile.Flow
       Disasm.Decompile.Frame
+      Disasm.Decompile.Layout
       Disasm.Decompile.Propagate
       Disasm.Decompile.Print
       Disasm.Decompile.Program
       Disasm.Decompile.Rename
+      Disasm.Decompile.RunC
       Disasm.Decompile.Storage
       Disasm.Decompile.Structure
   build-depends:
@@ -148,7 +151,7 @@ test-suite props
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Props.hs
-  other-modules:    Cpu, CpuArm, Functions, JumpTable, NotesT, PrintC, Regs, Signatures, Trees, Typed
+  other-modules:    CasesT, Cpu, CpuArm, Functions, FunctionsC28x, JumpTable, NotesT, PrintC, Regs, Signatures, Trees, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:
@@ -157,6 +160,7 @@ test-suite props
     , containers
     , core
     , directory
+    , isa-c28x
     , isa-thumb2
     , isa-x86
     , mtl

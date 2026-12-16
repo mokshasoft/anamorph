@@ -20,7 +20,7 @@ direction. Every rung is a small language **with its own interpreter**:
 | L3 | 64-bit-pattern IR | `Disasm.IR.Eval` (`evalE`) | `Disasm.IR` |
 | L4 | basic blocks (a graph) | `runBlocks` | `Disasm.Decompile.CFG` |
 | L5 | propagated, simplified blocks | `runBlocks` | `Disasm.Decompile.Flow` |
-| L6 | structured C tree | `runC` | `Disasm.Decompile.Structure` |
+| L6 | structured C tree | `Disasm.Decompile.RunC` (`runC`) | `Disasm.Decompile.Structure` |
 | L7 | C text | a C compiler and the CPU | `Disasm.Decompile` (printer) |
 | L8 | annotated C text | as L7 | `Disasm.Decompile.Rename` |
 
@@ -68,7 +68,7 @@ compile (decompile b)  ≈  b          (same behaviour, not the same bytes)
 decompile (compile s)  ≠  s          (in general: names, shapes are lost)
 ```
 
-The round trip (`roundtrip/`, 408/408 on x86-64 and on ARM Cortex-M3) tests exactly the first
+The round trip (`roundtrip/`, 416/416 on x86-64 and on ARM Cortex-M3) tests exactly the first
 line.
 
 Sections are not unique: many C programs compile to something that behaves

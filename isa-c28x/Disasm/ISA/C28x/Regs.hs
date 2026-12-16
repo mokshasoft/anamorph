@@ -22,7 +22,7 @@
 --    SUBCUL's quotient.
 module Disasm.ISA.C28x.Regs
   ( r16, r32
-  , acc, p, xt, t, sp, dp, ier, ifr
+  , acc, p, xt, t, sp, dp, ier, ifr, st1, rpc
   , xar, ar, rh, stf, rb
   , cmpW, cmpL, cmpR, cmpQ, tc, sxm, pm, rpt
   , someReg
@@ -46,12 +46,17 @@ cmpR = r32 "cmp.rhs"
 cmpQ = r32 "cmp.q"
 rpt = r32 "rpt"
 
-t, sp, dp, ier, ifr :: Reg 'W16
+t, sp, dp, ier, ifr, st1 :: Reg 'W16
 t = r16 "T"
 sp = r16 "SP"
 dp = r16 "DP"
 ier = r16 "IER"
 ifr = r16 "IFR"
+st1 = r16 "ST1"
+
+-- | The return address (LCR pushes the old one, LRETR jumps to it).
+rpc :: Reg 'W32
+rpc = r32 "RPC"
 
 -- | The FPU registers R0H-R7H and the FPU's status register; RB, the
 -- FPU's repeat block register.
@@ -80,7 +85,7 @@ sxm = reg "sxm"
 -- model names, at the width the lifter uses ('someReg').
 registers :: [SomeReg]
 registers = map someReg $
-  ["ACC", "AL", "AH", "P", "PL", "PH", "XT", "T", "TL", "SP", "DP", "IER", "IFR"]
+  ["ACC", "AL", "AH", "P", "PL", "PH", "XT", "T", "TL", "SP", "DP", "IER", "IFR", "ST1", "RPC"]
   ++ concat [ ["XAR" ++ show n, "AR" ++ show n] | n <- [0 .. 7 :: Int] ]
   ++ [ "R" ++ show n ++ "H" | n <- [0 .. 7 :: Int] ] ++ ["STF", "RB"]
   ++ ["tc", "sxm", "pm", "rpt", "cmp.w", "cmp.lhs", "cmp.rhs", "cmp.q"]
@@ -88,7 +93,7 @@ registers = map someReg $
 -- | The width of a register, by name.
 regBits :: String -> Int
 regBits n
-  | n `elem` ["AL", "AH", "PL", "PH", "T", "TL", "SP", "DP", "IER", "IFR"] || take 2 n == "AR" = 16
+  | n `elem` ["AL", "AH", "PL", "PH", "T", "TL", "SP", "DP", "IER", "IFR", "ST1"] || take 2 n == "AR" = 16
   | n `elem` ["tc", "sxm"] = 1
   | n `elem` ["cmp.w", "pm"] = 8
   | otherwise = 32

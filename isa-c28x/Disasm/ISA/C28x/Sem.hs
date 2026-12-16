@@ -87,8 +87,10 @@ import           Disasm.ISA.C28x.Regs
   , rb
   , registers
   , rh
+  , rpc
   , rpt
   , sp
+  , st1
   , stf
   , sxm
   , t
@@ -339,6 +341,22 @@ liftT insn = case opOf syntax of
   Just Op.POP_AR1H_Colon_AR0H -> load32' 0xBE (\v ->
     [ Set (xar 1) (Bin Or (Bin And (RegE (xar 1)) (k32 0xFFFF)) (Bin And v (k32 0xFFFF0000)))
     , Set (xar 0) (Bin Or (Bin And (RegE (xar 0)) (k32 0xFFFF)) (Shift Shl v (k32 16))) ])
+  -- ST1 and the return address, as a task switch saves and restores them:
+  -- what is written there decides what runs next, so it is shown.
+  -- (Two words each, not one of 32 bits: the data page stays known.)
+  Just Op.PUSH_DP_Colon_ST1 ->
+    [Store (stack 0) (RegE st1), Store (stack 1) (RegE dp), Set sp (Bin Add (RegE sp) (k16 2))]
+  Just Op.POP_DP_Colon_ST1 ->
+    [Set sp (Bin Sub (RegE sp) (k16 2)), Set st1 (MemE (stack 0)), Set dp (MemE (stack 1))]
+  Just Op.PUSH_RPC         -> store32' 0xBD (RegE rpc)
+  Just Op.POP_RPC          -> load32' 0xBE (\v -> [Set rpc v])
+  -- the handler finds the registers on the stack and IRET puts them back;
+  -- memory it may change, like any call
+  Just Op.TRAP_KVectorNumber -> [Call (MemE (k32 (Chip.trapVector (f "C"))) :: E32) (Own registers) [] []]
+  -- a breakpoint with a debugger connected, else nothing
+  Just Op.ESTOP0           -> [Intrinsic "ESTOP0"]
+  Just Op.PREAD_loc16_IndXAR7 | Just ss <- pread 1 -> ss
+  Just Op.RPT_K8bit_PREAD_loc16_IndXAR7 | f "C" < 32, Just ss <- pread (f "C" + 1) -> ss
   -- ASP makes an odd SP even and NASP takes that back. Nothing between them
   -- depends on it: the frame's addresses are relative to the aligned SP.
   Just Op.ASP              -> [Intrinsic "ASP"]
@@ -358,7 +376,7 @@ liftT insn = case opOf syntax of
     | Just r <- movlXarImm -> [Set r (k32 (f "C"))]               -- MOVL XARn, #22bit
     | Just r <- movlXarLoc -> load32 (\v -> [Set r v])            -- MOVL XARn, loc32
     | Just r <- movlLocXar -> store32 (RegE r)                    -- MOVL loc32, XARn
-    | otherwise            -> Todo syntax todoReads : clobberModes ++ clobberSP
+    | otherwise            -> Todo syntax todoReads : clobberSP
   where
     syntax = fromMaybe (insnMnemonic insn) (insnComment insn)
     -- SETC / CLRC with a mask of status bits: SXM and TC are tracked, the
@@ -370,20 +388,28 @@ liftT insn = case opOf syntax of
       where
         has n = odd (head raws `div` 2 ^ (n :: Int))
         cpu = [ nm | (n, nm) <- [(1, "OVM"), (4, "INTM"), (5, "DBGM"), (6, "PAGE0"), (7, "VMAP")], has n ]
-    -- What an unmodelled instruction may read. A pop, a stack alignment or a
+    -- What an unmodelled instruction may read. A pop or a
     -- debug stop reads no register a caller or a callee could have left a
     -- value in; saying so keeps it from looking like a use of the return
     -- registers of every function called before it.
     todoReads
-      | take 4 syntax == "POP " || syntax `elem` ["ASP", "NASP", "ESTOP0", "ESTOP1"] = ReadsRegs [SomeReg sp]
+      | take 4 syntax == "POP " || syntax == "ESTOP1" = ReadsRegs [SomeReg sp]
       | otherwise = ReadsAny
-    -- an unmodelled instruction keeps the mode registers unless it could
-    -- touch them (DP, status register ST1 = SXM/PM/..., mode set/clear);
-    -- "m := m" leaves m unknown without emitting anything
-    clobberModes
-      | any (`isInfixOf'` syntax) ["DP", "ST1", "SXM", "PM", "SETC", "CLRC", "SPM"]
-                  = [Set dp (RegE dp), Set sxm (RegE sxm), Set pm (RegE pm)]
-      | otherwise = []
+    -- the word n above the stack pointer
+    stack n = Bin Add (ZExt (RegE sp)) (k32 n)
+    -- n words from program memory at XAR7. Repeated, the address goes up in
+    -- a copy and XAR7 stays; a destination that changes XAR7 has its own
+    -- rules and is left out.
+    pread n
+      | any writesXar7 once = Nothing
+      | otherwise = Just (concat [ copy i | i <- [0 .. n - 1] ] ++ flags)
+      where
+        copy i = store16 (MemE (Bin Add (RegE (xar 7)) (k32 i)))
+        once   = copy 0
+        flags  = concat [ nz16 ax' | n' <- ["AL", "AH"], let ax' = r16 n', any (sets n') once ]
+        writesXar7 s = sets "XAR7" s || sets "AR7" s
+        sets n' (Set r _) = regName r == n'
+        sets _ _          = False
     -- an unmodelled instruction that moves the stack pointer (PUSH/POP,
     -- or a loc operand *SP++ / *--SP) makes the frame unknown from here
     clobberSP
@@ -482,7 +508,7 @@ regModel = RegModel
   , rmStackDown  = False                    -- C28x stacks grow upward
   , rmLinkReg    = Just "XAR7"              -- FFC's; LCR pushes the return address itself
   , rmCallPush   = 2                      -- LCR pushes the 32-bit return address
-  , rmIO         = (`elem` ["IER", "IFR"])
+  , rmIO         = (`elem` ["IER", "IFR", "ST1", "RPC"])
   , rmCodeBits   = 0
   , rmCodePtr    = const Nothing          -- code and data pointers look alike
   , rmMemSym     = Chip.memSym

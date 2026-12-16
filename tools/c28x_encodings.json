@@ -2823,6 +2823,14 @@
   ]
  },
  {
+  "syntax": "RPT #8bit || PREAD loc16,*XAR7",
+  "mnemonic": "RPT",
+  "words": [
+   "11110110CCCCCCCC",
+   "00100100LLLLLLLL"
+  ]
+ },
+ {
   "syntax": "RPT #8bit",
   "mnemonic": "RPT",
   "words": [

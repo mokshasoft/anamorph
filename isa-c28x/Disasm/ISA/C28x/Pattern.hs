@@ -17,16 +17,15 @@ import           Data.Word (Word16)
 import           Disasm.Core (Operand(Field))
 import           Disasm.ISA.C28x.Op (Op)
 
--- | One decoded encoding. @patMask@/@patMatch@ are derived from the first
--- word's fixed bits; @patWords@ keeps every word's raw pattern string so
+-- | One decoded encoding. @patFixed@ is derived from the words'
+-- fixed bits; @patWords@ keeps every word's raw pattern string so
 -- operands can be pulled out generically at decode time.
 data Pattern = Pattern
   { patOp     :: !Op          -- ^ the encoding, as the lifter matches it
   , patSyntax :: !String      -- ^ SPRU430 syntax, shown as a comment
   , patMnem   :: !String      -- ^ mnemonic (first token of the syntax)
   , patWords  :: ![String]    -- ^ per-word 16-char bit patterns (spaces stripped)
-  , patMask   :: !Word16      -- ^ which bits of word1 are fixed
-  , patMatch  :: !Word16      -- ^ required values of the fixed bits
+  , patFixed  :: ![(Word16, Word16)] -- ^ per word: which bits are fixed, and their values
   , patLen    :: !Int         -- ^ length in words (= length patWords)
   }
 
@@ -39,14 +38,11 @@ mkPattern op syn mnem rawWords =
           , patSyntax = syn
           , patMnem   = mnem
           , patWords  = ws
-          , patMask   = mask
-          , patMatch  = match
+          , patFixed  = map (\w -> L.foldl' step (0, 0) (zip [15,14..0] w)) ws
           , patLen    = length ws
           }
   where
     ws = map (filter (/= ' ')) rawWords
-    w1 = head ws
-    (mask, match) = L.foldl' step (0, 0) (zip [15,14..0] w1)
     step (m, v) (i, c)
       | c == '0'  = (setBit m i, v)
       | c == '1'  = (setBit m i, setBit v i)

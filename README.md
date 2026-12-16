@@ -5,7 +5,7 @@ width-typed intermediate representation, runs meaning-preserving passes over
 it (each checked by property tests against an interpreter), and prints C.
 
 - **x86-64**: decompiled C recompiles and behaves like the original for a
-  corpus of 51 programs × gcc/clang × -O0/-O1/-O2/-Os (408/408).
+  corpus of 52 programs × gcc/clang × -O0/-O1/-O2/-Os (416/416).
 - **ARM Thumb-2** (ARMv7-M, Cortex-M3) and **TI C28x** (TMS320F28x DSPs):
   disassembler and decompiler, used on real firmware. Round trips for both
   are planned (`plans/0.4-roundtrip-three-archs.md`).
@@ -101,7 +101,8 @@ validate a listing.
 ## Status
 
 - [x] Core framework, image loader, registry, sweep — building, running.
-- [x] C28x opcode table: 421 encodings generated from TI SPRU430F.
+- [x] C28x opcode table: 428 encodings generated from TI SPRU430F,
+      and `RPT || PREAD` as one (a row of two words, before plain `RPT`).
       Extraction errors fixed and re-verified against the manual (2026-12-14):
       Objmode-0 (C27x) alternates had been merged in as extra words
       (`MOV ACC,loc16<<#0`, `SUB ACC,loc16<<#0`, `MOV/MOVH loc16,ACC<<2..8`),
@@ -205,8 +206,9 @@ or a type C cannot have, however it got into the file.
   `Disasm.ISA.Thumb2.STM32F1`).
 - `Disasm.Decompile.Program`: whole-image facts. `CFG`: lifting and basic
   blocks. `Flow`: frame, propagation, liveness, folding. `Storage`: which
-  parts of a register hold values of their own. `Structure`:
-  loops/if/switch and sugar. `Disasm.Decompile`: the pipeline and the C
+  parts of a register hold values of their own. `Cases`: a switch from a
+  tree of comparisons. `Layout`: the order of the blocks. `Structure`:
+  loops/if/switch and sugar; `RunC` is its interpreter. `Disasm.Decompile`: the pipeline and the C
   emitter. None of these know any CPU.
 - `Disasm.Notes`: what a person noted. Types and structs go into the
   printer; names are given last, by `Disasm.Decompile.Rename`, on the
@@ -256,35 +258,43 @@ unknown values stay visible, shapes not proven stay `goto`.
    `RCC->CR = RCC->CR | 1`.
 7. **Short-circuit**: a branch block that does nothing but test is merged
    into its only predecessor, giving `&&` / `||`.
-8. **Structuring**:
-   - loops with `break` (`do`/`while`/`for`, rotated loops entered at their
+8. **Switches from comparisons** (`Cases`): blocks that only test one value
+   against constants (a compiler's binary search, with jump tables in it)
+   become one `switch`. Which values reach each exit is computed, so the
+   tree's shape does not matter. Jumps to a block that only jumps go where
+   it goes.
+9. **Structuring**:
+   - the blocks are first put in an order that can be structured (`Layout`):
+     code that stands before what enters it goes after it;
+   - loops with `break` and `continue` (`do`/`while`/`for`, rotated loops entered at their
      test);
    - if/else, plus nested ifs folded to `&&`;
-   - `switch` with `case`/`break`;
+   - `switch` with `case`/`default`/`break`, ending at the join that leaves
+     the fewest gotos;
    - jumps to a shared return become `return`; a jump to where control
      goes anyway (the end of an enclosing if, loop or switch arm) goes
      away, and so does a branch on a constant;
    - `return f(...)`.
-9. **Emit**:
-   - the signature comes from step 1;
-   - globals are named (`g_ADDR` in RAM) and peripheral registers get the
-     vendor names (`RCC->CR`, `GpioDataRegs.GPBSET`);
-   - a fixed address plus a whole number of elements prints as
-     `arr_ADDR[i]`, and accesses with one stride as `rec_ADDR[i].fN`;
-   - a variable mostly read as signed is declared signed;
-   - known compiler idioms print as C: `x - (x/k)*k` as `x % k`, `RPT ||
-     SUBCU(L)` as `/` and `%`, shift-and-add as `*`;
-   - expressions keep the IR's meaning (every value a 64-bit pattern, see
-     `Disasm.IR.Eval`). Each printed subexpression carries its C type and
-     a bound on its value; an operator prints in its natural C type when
-     that provably computes the same value, else one operand is widened
-     (`uint32_t` when only the low 32 bits are kept, e.g. an assignment
-     to a 32-bit variable, otherwise `uint64_t`). A shift whose count may
-     reach the width prints as `shl64`/`shr64`/`sar64`. The output
-     includes `include/fwdec.h`, which defines these, `sext_if`, and
-     `fw_ret`: what a function returning several registers returns
-     (x86-64 `rax:rdx`, C28x `ACC:XAR4`); callers unpack the ones they read;
-     Checked by property P3 (random expressions compiled with UBSan).
+10. **Emit**:
+    - the signature comes from step 1;
+    - globals are named (`g_ADDR` in RAM) and peripheral registers get the
+      vendor names (`RCC->CR`, `GpioDataRegs.GPBSET`);
+    - a fixed address plus a whole number of elements prints as
+      `arr_ADDR[i]`, and accesses with one stride as `rec_ADDR[i].fN`;
+    - a variable mostly read as signed is declared signed;
+    - known compiler idioms print as C: `x - (x/k)*k` as `x % k`, `RPT ||
+      SUBCU(L)` as `/` and `%`, shift-and-add as `*`;
+    - expressions keep the IR's meaning (every value a 64-bit pattern, see
+      `Disasm.IR.Eval`). Each printed subexpression carries its C type and
+      a bound on its value; an operator prints in its natural C type when
+      that provably computes the same value, else one operand is widened
+      (`uint32_t` when only the low 32 bits are kept, e.g. an assignment
+      to a 32-bit variable, otherwise `uint64_t`). A shift whose count may
+      reach the width prints as `shl64`/`shr64`/`sar64`. The output
+      includes `include/fwdec.h`, which defines these, `sext_if`, and
+      `fw_ret`: what a function returning several registers returns
+      (x86-64 `rax:rdx`, C28x `ACC:XAR4`); callers unpack the ones they read;
+      Checked by property P3 (random expressions compiled with UBSan).
 
 ### Tests
 
@@ -311,11 +321,15 @@ unknown values stay visible, shapes not proven stay `goto`.
 - `register file`: per CPU, the register model only names declared
   registers, and lifters use them at their declared widths.
 - `structured code`: random structured code before and after the goto
-  rewrites. `jump tables`, `signatures`, `propagation`: the bound of a
+  rewrites. `from comparisons`: a switch takes the exit the comparisons
+  took, for every value. `jump tables`, `signatures`, `propagation`: the bound of a
   Thumb-2 table, parameters and results, modes a call leaves fixed.
+- `whole functions`, `whole C28x functions`: small functions in machine
+  code, and what their C must and must not say. There is no C28x round
+  trip, so those follow the manual.
 - `function graphs are closed`: every jump goes to a block of the function,
   for any lifted code (gaps, overlaps, targets that were not lifted).
-- Round trip (`roundtrip/`): 51 C programs x gcc/clang x O0/O1/O2/Os,
+- Round trip (`roundtrip/`): 52 C programs x gcc/clang x O0/O1/O2/Os,
   decompiled and recompiled; results and globals compared. On x86-64, and
   with `--arch arm` on a Cortex-M3 under qemu.
 

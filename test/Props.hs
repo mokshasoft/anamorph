@@ -10,6 +10,7 @@
 {-# LANGUAGE DataKinds, GADTs #-}
 module Main (main) where
 
+import           CasesT (casesTests)
 import           Control.Monad (foldM)
 import           Cpu (cpuTests)
 import           CpuArm (cpuArmTests)
@@ -28,8 +29,10 @@ import           Disasm.Decompile.CFG
   , linkReturns
   , lowerBlock
   , mapTTerm
+  , tableCases
   , toBlocks
   )
+import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Expr (exprSize)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
@@ -42,10 +45,12 @@ import           Disasm.Decompile.Flow
   , lowerSimplified
   , pruneUnreachable
   , stmtNames
+  , threadJumps
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
+import           Disasm.Decompile.RunC (runC)
 import           Disasm.Decompile.Storage (separate)
-import           Disasm.Decompile.Structure (C, returnTails, structure, sugar)
+import           Disasm.Decompile.Structure (C, structured, sugar)
 import           Disasm.IR
   ( BinOp
         ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
@@ -69,11 +74,11 @@ import           Disasm.IR.Eval
   , evalE
   , initSt
   , runBlocks
-  , runC
   , wrap
   )
 import qualified Disasm.IR.Typed as T
 import           Functions (functionTests)
+import           FunctionsC28x (c28xFunctionTests)
 import           JumpTable (jumpTableTests)
 import           NotesT (notesTests)
 import           PrintC (printTests)
@@ -121,7 +126,9 @@ main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   , signatureTests
   , jumpTableTests
   , functionTests
+  , c28xFunctionTests
   , notesTests
+  , casesTests
   , treeTests
   ]
 
@@ -388,12 +395,16 @@ stages bs1 =
       dead   = dse cfg apart
       folded = foldTemps cfg dead
       consts = constBranches entry folded
-      conds  = foldConds entry consts
-      cs     = structure (returnTails entry conds) Nothing conds
+      hops   = threadJumps entry consts
+      conds  = foldConds entry hops
+      cases  = dse cfg (casesFromTests (liveIns cfg) entry conds)
+      cs     = structured cases
       over   = map (lowered . onWholes)
   in ( [ (n, over b) | (n, b) <- zip overlapping [prop, bound, deadR] ]
        ++ [ ("separate", map lowered apart), ("dse", map lowered dead)
-       , ("foldTemps", map lowered folded), ("constBranches", map lowered consts), ("foldConds", map lowered conds) ]
+       , ("foldTemps", map lowered folded), ("constBranches", map lowered consts), ("threadJumps", map lowered hops)
+       , ("foldConds", map lowered conds)
+       , ("casesFromTests", map lowered cases) ]
      , [ ("structure", cs), ("sugar", sugar cs) ] )
 
 -- | The CFG builder's graphs are closed (every successor is a block) on
@@ -577,7 +588,7 @@ genTBlock n i = do
       r <- elements tRegs
       k <- elements [2, 4]
       ts <- vectorOf k (addr <$> choose (0, n - 1))
-      pure (TTSwitch (T.Bin T.And (T.RegE r) (T.cnst (toInteger (k - 1 :: Int)))) ts)
+      pure (TTSwitch (T.Bin T.And (T.RegE r) (T.cnst (toInteger (k - 1 :: Int)))) (tableCases ts))
 
 genTStmt :: Gen T.Stmt
 genTStmt = frequency

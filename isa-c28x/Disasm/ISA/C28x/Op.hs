@@ -391,6 +391,7 @@ data Op
   | MOVL_XAR7_loc32
   | MOVZ_AR6_loc16
   | MOVZ_AR7_loc16
+  | RPT_K8bit_PREAD_loc16_IndXAR7
   | RPT_K8bit
   | RPT_loc16
   | SBF_8bitOffset_EQ

@@ -397,6 +397,7 @@ patterns =
   , mkPattern Op.MOVL_XAR7_loc32 "MOVL XAR7, loc32" "MOVL" ["11000101LLLLLLLL"]
   , mkPattern Op.MOVZ_AR6_loc16 "MOVZ AR6, loc16" "MOVZ" ["10001000LLLLLLLL"]
   , mkPattern Op.MOVZ_AR7_loc16 "MOVZ AR7, loc16" "MOVZ" ["10000000LLLLLLLL"]
+  , mkPattern Op.RPT_K8bit_PREAD_loc16_IndXAR7 "RPT #8bit || PREAD loc16,*XAR7" "RPT" ["11110110CCCCCCCC", "00100100LLLLLLLL"]
   , mkPattern Op.RPT_K8bit "RPT #8bit" "RPT" ["11110110CCCCCCCC"]
   , mkPattern Op.RPT_loc16 "RPT loc16" "RPT" ["11110111LLLLLLLL"]
   , mkPattern Op.SBF_8bitOffset_EQ "SBF 8bitOffset,EQ" "SBF" ["11101100CCCCCCCC"]
