@@ -11,6 +11,7 @@ module Disasm.Decompile.Propagate
   ( Env
   , Bind(..)
   , modeDataflow
+  , selectRegisters
   , propagateAll
   , propagateBlock
   , maxInline
@@ -23,7 +24,7 @@ import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG
-  ( BlockOf(Block, bStart, bTerm)
+  ( BlockOf(Block, bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
   , TBlock
   , mapTTerm
@@ -31,29 +32,34 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Flow (someRegOf)
 import           Disasm.IR
-  ( RegModel(rmIO, rmModes, rmModesAtCalls, rmVirtual)
-  , callClobbers
+  ( RegModel(rmModes, rmModesAtCalls, rmVirtual)
+  , callChanges
+  , rmIO
   , rmOverlaps
   , rmParts
   , rmSplit
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
-  , Conv(Std)
-  , Expr(Const, RegE, SExt, Trunc, ZExt)
+  , Expr(Const, RegE, Rel, Sel, SExt, Trunc, ZExt)
   , Reg(Reg, regName, regW)
+  , RelOp(Eq)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
   , Stmt(Call, Set, Store, Todo)
+  , alwaysUnk
   , children
   , cnst
   , eqE
   , hasMem
   , hasUnk
+  , mapStmtExprs
   , regsOf
   , someBits
   , someName
+  , stmtExprs
   , stmtReads
+  , subExprs
   , substWith
   , withKnown
   )
@@ -130,8 +136,12 @@ propagateBlock rm seed0 (Block a ss t) =
     -- flag copies emitted in front of it: a copy may reassign a variable
     -- that the older bindings read.
     step (out, env0) s = case s of
+      -- (a register set to itself, once the modes are known, is no read)
+      Set r e | RegE r' <- subst (withSplits rm env0) e, regName r' == regName r, not (rmIO rm (regName r)), not (rmVirtual rm (regName r)) -> (out, env0)
       Set r e ->
-        let (out0, envK) = keep out env0 (invalidate rm (regName r) env0)
+        let -- (the flag that is set needs no copy of its old value: where the
+            -- new one reads it, it is put in)
+            (out0, envK) = keepBut (regName r) out env0 (invalidate rm (regName r) env0)
             e'   = subst (withSplits rm envK) e
             env1 = invalidate rm (regName r) envK
             -- (a CPU control register is read each time: an interrupt, a
@@ -156,7 +166,7 @@ propagateBlock rm seed0 (Block a ss t) =
             env = withSplits rm env1
         in (Store (subst env ad) (subst env e) : out0, M.filter (not . bindHasMem) env1)
       Call tgt conv args res ->
-        let changed = S.fromList (concatMap (rmOverlaps rm) (callClobbers rm conv))
+        let changed = S.fromList (concatMap (rmOverlaps rm) (callChanges rm conv res))
             -- what the call may change, and memory, is forgotten
             survive k (Bind _ v) =
               not (k `S.member` changed) && not (hasMem v)
@@ -164,7 +174,9 @@ propagateBlock rm seed0 (Block a ss t) =
             (out0, env1) = keep out env0 (M.filterWithKey survive env0)
             env = withSplits rm env1
             -- flag copies are ordinary variables: they survive the call
-            env' = M.union (case conv of { Std _ -> modesAtCalls rm; _ -> M.empty })
+            -- (what the convention fixes holds after a helper with its own
+            -- registers too: the caller's code relies on it all the same)
+            env' = M.union (modesAtCalls rm)
                            (M.filterWithKey (\k v -> survive k v || (keptFlag rm k && isFlagCopy k v)) env1)
         in (Call (subst env tgt) conv [ Arg r (subst env e) | Arg r e <- args ] res : out0, env')
       -- unknown effects: forget everything, the mode registers included (a
@@ -178,8 +190,9 @@ propagateBlock rm seed0 (Block a ss t) =
     -- first copied into a real variable, which the flag then names: the
     -- flag keeps its value, exactly. @after@ is the environment the
     -- statement would leave.
-    keep out env0 after =
-      let lost = [ k | (k, v) <- M.toList env0, keptFlag rm k, not (isFlagCopy k v)
+    keep = keepBut ""
+    keepBut r out env0 after =
+      let lost = [ k | (k, v) <- M.toList env0, k /= r, keptFlag rm k, not (isFlagCopy k v)
                      , M.lookup k after /= Just v ]
       in foldl copyFlag (out, env0) lost
     keepAll out env0 =
@@ -191,7 +204,7 @@ propagateBlock rm seed0 (Block a ss t) =
     -- may: then the value of the one being copied is saved first.
     copyFlag = copyFlagIn S.empty
     copyFlagIn busy (out, env) k = case M.lookup k env of
-      Just b@(Bind f v0) | not (isFlagCopy k b), not (hasUnk v0) ->
+      Just b@(Bind f v0) | not (isFlagCopy k b), not (alwaysUnk v0) ->
         let var = flagReg f
             deps = [ j | (j, w) <- M.toList env, j /= k, bindMentions (regName var) w ]
             before st j | j `S.member` busy = save st j
@@ -202,7 +215,7 @@ propagateBlock rm seed0 (Block a ss t) =
         in (Set var v : out1, bind f (RegE var) env2)
       _ -> (out, env)
     save (out, env) j = case M.lookup j env of
-      Just (Bind f v) | not (hasUnk v) ->
+      Just (Bind f v) | not (alwaysUnk v) ->
         let old = Reg (flagVar (regName f) ++ "_was") (regW f)
         in (Set old v : out, bind f (RegE old) env)
       _ -> (out, env)
@@ -304,6 +317,28 @@ modeDataflow rm entry bs = go (M.singleton entry (modesAtCalls rm)) [entry]
                   in if M.size new /= M.size old then (M.insert s new ins, s : ch) else (ins, ch)
     isConst (Bind _ (Const _)) = True
     isConst _                  = False
+
+-- | Where a mode register says which register is meant (the C28x's ARP), the
+-- lifted code reads and sets all it could be. Put the mode's value in
+-- wherever it is known, so that only the one is left, before anything asks
+-- what a function reads, changes or takes as parameters. Other code stays as
+-- it is.
+selectRegisters :: RegModel -> Word64 -> [TBlock] -> [TBlock]
+selectRegisters rm entry bs
+  | not (any selects (concatMap blockExprs bs)) = bs
+  | otherwise = [ b { bStmts = reverse ss, bTerm = mapTTerm (subst out) (bTerm b) }
+                | b <- bs, let (ss, out) = foldl step ([], M.findWithDefault M.empty (bStart b) ins) (bStmts b) ]
+  where
+    ins = modeDataflow rm entry bs
+    isMode r = r `elem` rmModes rm
+    blockExprs b = concatMap stmtExprs (bStmts b) ++ ttermExprs (bTerm b)
+    selects (SomeExpr e) = or [ isMode (regName m) | SomeExpr (Sel (Rel Eq (RegE m) (Const _)) (RegE _) _) <- subExprs e ]
+    step (ss, env) s = case mapStmtExprs (subst env) s of
+      Set r (RegE r') | regName r == regName r', not (rmIO rm (regName r)) -> (ss, env)
+      s'@(Set r e) | isMode (regName r) -> (s' : ss, case e of { Const _ -> bind r e env; _ -> M.delete (regName r) env })
+      s'@(Call _ conv _ res) -> (s' : ss, M.union (modesAtCalls rm) (foldr M.delete env (callChanges rm conv res)))
+      s'@(Todo _ _) -> (s' : ss, M.empty)
+      s' -> (s' : ss, env)
 
 -- | Drop every binding for r (and overlapping regs) and every binding
 -- whose value reads any of them.

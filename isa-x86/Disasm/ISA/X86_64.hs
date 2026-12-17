@@ -11,16 +11,24 @@ module Disasm.ISA.X86_64
   ( isa
   ) where
 
-import           Data.Bits ((.&.), shiftL)
+import           Data.Bits ((.&.), shiftL, shiftR)
+import           Data.List (intercalate, isPrefixOf, partition)
+import           Data.Maybe (listToMaybe)
 import           Data.Word (Word64, Word8)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
+  , AsmStyle(OneStatement)
+  , Assembler
+        ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
+          asUnits )
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgBase, imgRead, imgSize)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(Isa, isaAlign, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
   , Operand(Field, Imm)
+  , Piece(Name, Text)
+  , Target(There)
   )
 import           Disasm.ISA.X86_64.Decode
   ( D(dLen, dMn, dOps)
@@ -43,6 +51,7 @@ isa = Isa
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 1
+  , isaAsm    = Just assembler
   }
 
 byteAt :: Image -> Word64 -> Int -> Maybe Word8
@@ -65,12 +74,44 @@ decodeAt img a = case imgRead img a of
       , insnComment  = Nothing
       }
 
+-- | For GNU as. What an instruction has relative to itself that leads out
+-- of the function is found in its bytes (the last four that hold the
+-- distance: the decoder does not say where it was).
+assembler :: Assembler
+assembler = Assembler
+  { asStyle = OneStatement
+  , asPrologue = const [[Text ".pushsection .text,\"ax\""], [Text ".p2align 4"]]
+  , asEntry = \f -> [[Text ".globl ", Name f], [Text ".type ", Name f, Text ", @function"], [Name f, Text ":"]]
+  , asOutside = const []
+  , asEnd = [[Text ".popsection"]]
+  , asInsn = insn
+  , asUnits = bytes
+  , asConstants = const Nothing
+  , asPassed = \ps stack -> let { (fs, is) = partition ("xmm" `isPrefixOf`) (map fst ps); ints = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] }
+                            in is == take (length is) ints && (not stack || length is == 6) && length fs <= 8
+  }
+  where
+    bytes ws = ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
+    insn goals dataName i
+      | [] /= [ () | Field k _ <- insnOps i, k `elem` ["case", "swidx"] ] = Left "a jump table of whole addresses"
+      | otherwise = case [ (t, Name n) | (t, There n) <- goals ] ++ [ (t, dataName t) | Just d <- [decoded i], M m <- dOps d, Just t <- [mRip m] ] of
+          [] -> Right [Text (bytes raw)]
+          (t, n) : _ -> case [ k | k <- [length raw - 4, length raw - 5 .. 1], take 4 (drop k raw) == distance t ] of
+            k : _ -> Right ([ Text (bytes (take k raw) ++ "; .long "), n, Text (" - . - " ++ show (length raw - k)) ]
+                            ++ [ Text ("; " ++ bytes (drop (k + 4) raw)) | length raw > k + 4 ])
+            [] -> Left "a short jump out of the function"
+      where
+        raw = insnRaw i
+        distance t = [ fromIntegral ((t - insnAddr i - fromIntegral (length raw)) `shiftR` s .&. 0xFF) | s <- [0, 8, 16, 24] ]
+
+decoded :: Instruction -> Maybe D
+decoded insn = decode (insnAddr insn) (\i -> fromIntegral <$> listToMaybe (drop i (insnRaw insn)))
+
 format :: Instruction -> String
-format insn = case decode (insnAddr insn) (\i -> fromIntegral <$> nth i (insnRaw insn)) of
+format insn = case decoded insn of
   Nothing -> ".byte 0x" ++ concatMap (\w -> showHex w "") (take 1 (insnRaw insn))
   Just d  -> formatD d ++ (let n = length [ () | Field "case" _ <- insnOps insn ] in
                            if n > 0 then " ; switch, " ++ show n ++ " cases" else "")
-  where nth i xs = if i < length xs then Just (xs !! i) else Nothing
 
 -- | @mov reg,QWORD PTR [idx*8+table]@ directly followed by @jmp reg@:
 -- the index register, which the semantics save for the switch.

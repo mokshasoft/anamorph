@@ -51,6 +51,8 @@ data FuncNote = FuncNote
   , fnVars    :: !(M.Map String String)
     -- ^ names of its parameters and locals, by what holds them: a register
     --   (@XAR4@) or a stack slot (@local_8@, @stk_0@)
+  , fnTypes   :: !(M.Map String String)
+    -- ^ the structs its pointers point at, by the same
   } deriving (Eq, Show)
 
 data GlobalNote = GlobalNote
@@ -72,13 +74,14 @@ data Scalar = U8 | U16 | U32 | I8 | I16 | I32
 data Type
   = Scalar !Scalar
   | Structs !String !Integer      -- ^ an array of that many structs
+  | Pointer !String               -- ^ to a struct
   deriving (Eq, Show)
 
 noNotes :: Notes
 noNotes = Notes M.empty M.empty M.empty
 
 noFunc :: FuncNote
-noFunc = FuncNote Nothing Nothing M.empty
+noFunc = FuncNote Nothing Nothing M.empty M.empty
 
 noGlobal :: GlobalNote
 noGlobal = GlobalNote Nothing Nothing Nothing
@@ -98,17 +101,20 @@ readScalar t = case [ s | s <- [minBound .. maxBound], t `elem` [showScalar s, c
   []      -> Left ("not a type: " ++ t ++ " (u8, u16, u32, i8, i16 or i32)")
   where cName s = (if s `elem` [U8, U16, U32] then "uint" else "int") ++ show (scalarBits s) ++ "_t"
 
--- | As the file has it: @u16@, @struct channel@, @struct channel[8]@.
+-- | As the file has it: @u16@, @struct channel@, @struct channel[8]@,
+-- @struct channel *@.
 showType :: Type -> String
 showType t = case t of
   Scalar s    -> showScalar s
   Structs n 1 -> "struct " ++ n
   Structs n k -> "struct " ++ n ++ "[" ++ show k ++ "]"
+  Pointer n   -> "struct " ++ n ++ " *"
 
 readType :: String -> Either String Type
 readType s = case words s of
-  ("struct" : rest) -> case break (== '[') (filter (not . isSpace) (concat rest)) of
+  ("struct" : rest) -> case break (`elem` "[*") (filter (not . isSpace) (concat rest)) of
     (n@(_ : _), "") -> Right (Structs n 1)
+    (n@(_ : _), "*") -> Right (Pointer n)
     (n@(_ : _), '[' : r) | (ds@(_ : _), "]") <- span isDigit r, read ds > (0 :: Integer) -> Right (Structs n (read ds))
     _ -> Left ("not a struct type: " ++ s)
   [w] -> Scalar <$> readScalar w
@@ -146,12 +152,17 @@ checkType unitBits structs a t = case t of
   Scalar s
     | scalarBits s < unitBits -> Left "smaller than an address unit of this machine"
     | otherwise -> aligned [s]
-  Structs n count -> case M.lookup n structs of
-    Nothing -> Left ("no struct " ++ n ++ " yet: anamorph struct " ++ n ++ " SIZE OFFSET:TYPE:NAME ...")
-    Just s | count < 1 -> Left "an array needs an element"
-           | otherwise -> aligned (map fdType (stFields s))
-  where aligned ss = unless (all (\s -> a `mod` toInteger (max 1 (scalarBits s `div` unitBits)) == 0) ss) $
+  Pointer n -> layout n >> aligned [U32]
+  Structs n count -> layout n >>= \s -> case () of
+    _ | count < 1 -> Left "an array needs an element"
+      | otherwise -> aligned (map fdType (stFields s))
+  where layout n = structNamed structs n
+        aligned ss = unless (all (\s -> a `mod` toInteger (max 1 (scalarBits s `div` unitBits)) == 0) ss) $
                        Left "the address is not aligned for that type"
+
+-- | The layout a type in the notes is about.
+structNamed :: M.Map String Struct -> String -> Either String Struct
+structNamed structs n = maybe (Left ("no struct " ++ n ++ " yet: anamorph struct " ++ n ++ " SIZE OFFSET:TYPE:NAME ...")) Right (M.lookup n structs)
 
 -- | Notes whose layouts and types C can have, on one machine. Only
 -- 'checkNotes' makes them, and the printer takes no others: notes come
@@ -167,6 +178,7 @@ checkNotes :: Int -> Notes -> Either String Valid
 checkNotes unitBits notes = do
   structs <- M.traverseWithKey (\n s -> about ("struct " ++ n) (validName n >> checkStruct unitBits s)) (nStructs notes)
   _ <- M.traverseWithKey (\a g -> about ("the global at 0x" ++ showHex a "") (mapM_ (checkType unitBits structs a) (gnType g))) (nGlobals notes)
+  _ <- M.traverseWithKey (\a f -> about ("the function at 0x" ++ showHex a "") (mapM_ (structNamed structs) (fnTypes f))) (nFuncs notes)
   pure (Valid notes { nStructs = structs })
   where about what = either (\e -> Left (what ++ ": " ++ e)) Right
 
@@ -185,7 +197,7 @@ validName n
   | otherwise = Right ()
   where
     head' = foldr const ' '
-    prefixes = ["sub_", "g_", "c_", "rom_", "arr_", "rec_", "local_", "stk_", "L_", "cc_"]
+    prefixes = ["sub_", "g_", "c_", "rom_", "arr_", "rec_", "local_", "stk_", "L_", "cc_", "s_", "HAVE_"]
     generated p = p `isPrefixOf` n && let r = drop (length p) n in not (null r) && all hex (takeWhile (/= '_') r)
     hex c = isAlphaNum c && (isDigit c || c `elem` "abcdef")
 

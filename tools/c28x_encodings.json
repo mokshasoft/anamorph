@@ -270,7 +270,7 @@
   ]
  },
  {
-  "syntax": "BANZ 16bitOffset,ARn− −",
+  "syntax": "BANZ 16bitOffset,ARn\u2212 \u2212",
   "mnemonic": "BANZ",
   "words": [
    "0000000000001nnn",
@@ -3015,42 +3015,42 @@
   ]
  },
  {
-  "syntax": "SPM –1",
+  "syntax": "SPM \u20131",
   "mnemonic": "SPM",
   "words": [
    "1111111101101010"
   ]
  },
  {
-  "syntax": "SPM –2",
+  "syntax": "SPM \u20132",
   "mnemonic": "SPM",
   "words": [
    "1111111101101011"
   ]
  },
  {
-  "syntax": "SPM –3",
+  "syntax": "SPM \u20133",
   "mnemonic": "SPM",
   "words": [
    "1111111101101100"
   ]
  },
  {
-  "syntax": "SPM –4 (Valid only when",
+  "syntax": "SPM \u20134 (Valid only when",
   "mnemonic": "SPM",
   "words": [
    "1111111101101101"
   ]
  },
  {
-  "syntax": "SPM –5",
+  "syntax": "SPM \u20135",
   "mnemonic": "SPM",
   "words": [
    "1111111101101110"
   ]
  },
  {
-  "syntax": "SPM –6",
+  "syntax": "SPM \u20136",
   "mnemonic": "SPM",
   "words": [
    "1111111101101111"
@@ -3098,7 +3098,7 @@
   ]
  },
  {
-  "syntax": "XBANZ pma,*––",
+  "syntax": "XBANZ pma,*\u2013\u2013",
   "mnemonic": "XBANZ",
   "words": [
    "0101011000001011",
@@ -3114,7 +3114,7 @@
   ]
  },
  {
-  "syntax": "XBANZ pma,*0––",
+  "syntax": "XBANZ pma,*0\u2013\u2013",
   "mnemonic": "XBANZ",
   "words": [
    "0101011000001111",
@@ -3138,7 +3138,7 @@
   ]
  },
  {
-  "syntax": "XBANZ pma,*––’,ARPn",
+  "syntax": "XBANZ pma,*\u2013\u2013\u2019,ARPn",
   "mnemonic": "XBANZ",
   "words": [
    "0011111001000nnn",
@@ -3154,7 +3154,7 @@
   ]
  },
  {
-  "syntax": "XBANZ pma,*0––,ARPn",
+  "syntax": "XBANZ pma,*0\u2013\u2013,ARPn",
   "mnemonic": "XBANZ",
   "words": [
    "0011111001010nnn",
@@ -3229,6 +3229,497 @@
   "mnemonic": "POP",
   "words": [
    "1111111111110001"
+  ]
+ },
+ {
+  "syntax": "ABSF32 RaH,RbH",
+  "mnemonic": "ABSF32",
+  "words": [
+   "1110011010010101",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "ADDF32 RaH,#16FHi,RbH",
+  "mnemonic": "ADDF32",
+  "words": [
+   "1110100010IIIIII",
+   "IIIIIIIIIIbbbaaa"
+  ]
+ },
+ {
+  "syntax": "ADDF32 RaH,RbH,RcH",
+  "mnemonic": "ADDF32",
+  "words": [
+   "1110011100010000",
+   "0000000cccbbbaaa"
+  ]
+ },
+ {
+  "syntax": "ADDF32 RdH,ReH,RfH || MOV32 mem32,RaH",
+  "mnemonic": "ADDF32",
+  "words": [
+   "111000000001fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "ADDF32 RdH,ReH,RfH || MOV32 RaH,mem32",
+  "mnemonic": "ADDF32",
+  "words": [
+   "111000110001fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "CMPF32 RaH,RbH",
+  "mnemonic": "CMPF32",
+  "words": [
+   "1110011010010100",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "CMPF32 RaH,#16FHi",
+  "mnemonic": "CMPF32",
+  "words": [
+   "1110100000010III",
+   "IIIIIIIIIIIIIaaa"
+  ]
+ },
+ {
+  "syntax": "CMPF32 RaH,#0.0",
+  "mnemonic": "CMPF32",
+  "words": [
+   "1110010110100aaa"
+  ]
+ },
+ {
+  "syntax": "EINVF32 RaH,RbH",
+  "mnemonic": "EINVF32",
+  "words": [
+   "1110011010010011",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "EISQRTF32 RaH,RbH",
+  "mnemonic": "EISQRTF32",
+  "words": [
+   "1110011010010010",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "F32TOI16 RaH,RbH",
+  "mnemonic": "F32TOI16",
+  "words": [
+   "1110011010001100",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "F32TOI16R RaH,RbH",
+  "mnemonic": "F32TOI16R",
+  "words": [
+   "1110011010001100",
+   "1000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "F32TOI32 RaH,RbH",
+  "mnemonic": "F32TOI32",
+  "words": [
+   "1110011010001000",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "F32TOUI16 RaH,RbH",
+  "mnemonic": "F32TOUI16",
+  "words": [
+   "1110011010001110",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "F32TOUI16R RaH,RbH",
+  "mnemonic": "F32TOUI16R",
+  "words": [
+   "1110011010001110",
+   "1000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "F32TOUI32 RaH,RbH",
+  "mnemonic": "F32TOUI32",
+  "words": [
+   "1110011010001010",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "FRACF32 RaH,RbH",
+  "mnemonic": "FRACF32",
+  "words": [
+   "1110011011110001",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "I16TOF32 RaH,RbH",
+  "mnemonic": "I16TOF32",
+  "words": [
+   "1110011010001101",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "I16TOF32 RaH,mem16",
+  "mnemonic": "I16TOF32",
+  "words": [
+   "1110001011001000",
+   "00000aaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "I32TOF32 RaH,mem32",
+  "mnemonic": "I32TOF32",
+  "words": [
+   "1110001010001000",
+   "00000aaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "I32TOF32 RaH,RbH",
+  "mnemonic": "I32TOF32",
+  "words": [
+   "1110011010001001",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "MACF32 R3H,R2H,RdH,ReH,RfH || MOV32 RaH,mem32",
+  "mnemonic": "MACF32",
+  "words": [
+   "111000110011fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MACF32 R7H,R3H,mem32,*XAR7++",
+  "mnemonic": "MACF32",
+  "words": [
+   "1110001001010000",
+   "00011111LLLLLLLL"
+  ],
+  "repeat": true
+ },
+ {
+  "syntax": "MACF32 R7H,R6H,RdH,ReH,RfH || MOV32 RaH,mem32",
+  "mnemonic": "MACF32",
+  "words": [
+   "111000111100fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MAXF32 RaH,RbH",
+  "mnemonic": "MAXF32",
+  "words": [
+   "1110011010010110",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "MAXF32 RaH,#16FHi",
+  "mnemonic": "MAXF32",
+  "words": [
+   "1110100000100III",
+   "IIIIIIIIIIIIIaaa"
+  ]
+ },
+ {
+  "syntax": "MAXF32 RaH,RbH || MOV32 RcH,RdH",
+  "mnemonic": "MAXF32",
+  "words": [
+   "1110011010011100",
+   "0000dddcccbbbaaa"
+  ]
+ },
+ {
+  "syntax": "MINF32 RaH,RbH",
+  "mnemonic": "MINF32",
+  "words": [
+   "1110011010010111",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "MINF32 RaH,#16FHi",
+  "mnemonic": "MINF32",
+  "words": [
+   "1110100000110III",
+   "IIIIIIIIIIIIIaaa"
+  ]
+ },
+ {
+  "syntax": "MINF32 RaH,RbH || MOV32 RcH,RdH",
+  "mnemonic": "MINF32",
+  "words": [
+   "1110011010011101",
+   "0000dddcccbbbaaa"
+  ]
+ },
+ {
+  "syntax": "MOV16 mem16,RaH",
+  "mnemonic": "MOV16",
+  "words": [
+   "1110001000010011",
+   "00000aaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV32 *(0:16bitAddr),loc32",
+  "mnemonic": "MOV32",
+  "words": [
+   "10111101LLLLLLLL",
+   "IIIIIIIIIIIIIIII"
+  ]
+ },
+ {
+  "syntax": "MOV32 loc32,*(0:16bitAddr)",
+  "mnemonic": "MOV32",
+  "words": [
+   "10111111LLLLLLLL",
+   "IIIIIIIIIIIIIIII"
+  ]
+ },
+ {
+  "syntax": "MOV32 RaH,mem32,CNDF",
+  "mnemonic": "MOV32",
+  "words": [
+   "111000101010CNDF",
+   "00000aaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOV32 RaH,RbH,CNDF",
+  "mnemonic": "MOV32",
+  "words": [
+   "111001101100CNDF",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "MOVD32 RaH,mem32",
+  "mnemonic": "MOVD32",
+  "words": [
+   "1110001000100011",
+   "00000aaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MOVIZ RaH,#16FHiHex",
+  "mnemonic": "MOVIZ",
+  "words": [
+   "1110100000000III",
+   "IIIIIIIIIIIIIaaa"
+  ]
+ },
+ {
+  "syntax": "MOVXI RaH,#16FLoHex",
+  "mnemonic": "MOVXI",
+  "words": [
+   "1110100000001III",
+   "IIIIIIIIIIIIIaaa"
+  ]
+ },
+ {
+  "syntax": "MOVST0 FLAG",
+  "mnemonic": "MOVST0",
+  "words": [
+   "10101101FFFFFFFF"
+  ]
+ },
+ {
+  "syntax": "MPYF32 RaH,RbH,RcH",
+  "mnemonic": "MPYF32",
+  "words": [
+   "1110011100000000",
+   "0000000cccbbbaaa"
+  ]
+ },
+ {
+  "syntax": "MPYF32 RaH,#16FHi,RbH",
+  "mnemonic": "MPYF32",
+  "words": [
+   "1110100001IIIIII",
+   "IIIIIIIIIIbbbaaa"
+  ]
+ },
+ {
+  "syntax": "MPYF32 RaH,RbH,RcH || ADDF32 RdH,ReH,RfH",
+  "mnemonic": "MPYF32",
+  "words": [
+   "11100111010000ff",
+   "feeedddcccbbbaaa"
+  ]
+ },
+ {
+  "syntax": "MPYF32 RaH,RbH,RcH || SUBF32 RdH,ReH,RfH",
+  "mnemonic": "MPYF32",
+  "words": [
+   "11100111010100ff",
+   "feeedddcccbbbaaa"
+  ]
+ },
+ {
+  "syntax": "MPYF32 RdH,ReH,RfH || MOV32 RaH,mem32",
+  "mnemonic": "MPYF32",
+  "words": [
+   "111000110000fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "MPYF32 RdH,ReH,RfH || MOV32 mem32,RaH",
+  "mnemonic": "MPYF32",
+  "words": [
+   "111000000000fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "NEGF32 RaH,RbH,CNDF",
+  "mnemonic": "NEGF32",
+  "words": [
+   "111001101010CNDF",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "RESTORE",
+  "mnemonic": "RESTORE",
+  "words": [
+   "1110010101100010"
+  ]
+ },
+ {
+  "syntax": "RPTB label,loc16",
+  "mnemonic": "RPTB",
+  "words": [
+   "101101010bbbbbbb",
+   "00000000LLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "RPTB label,#RC",
+  "mnemonic": "RPTB",
+  "words": [
+   "101101011bbbbbbb",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SAVE FLAG,VALUE",
+  "mnemonic": "SAVE",
+  "words": [
+   "1110011001CCCCCC",
+   "CCCCCCCCCCCCCCCC"
+  ]
+ },
+ {
+  "syntax": "SUBF32 RaH,RbH,RcH",
+  "mnemonic": "SUBF32",
+  "words": [
+   "1110011100100000",
+   "0000000cccbbbaaa"
+  ]
+ },
+ {
+  "syntax": "SUBF32 RaH,#16FHi,RbH",
+  "mnemonic": "SUBF32",
+  "words": [
+   "1110100011IIIIII",
+   "IIIIIIIIIIbbbaaa"
+  ]
+ },
+ {
+  "syntax": "SUBF32 RdH,ReH,RfH || MOV32 RaH,mem32",
+  "mnemonic": "SUBF32",
+  "words": [
+   "111000110010fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SUBF32 RdH,ReH,RfH || MOV32 mem32,RaH",
+  "mnemonic": "SUBF32",
+  "words": [
+   "111000000010fffe",
+   "eedddaaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "SWAPF RaH,RbH,CNDF",
+  "mnemonic": "SWAPF",
+  "words": [
+   "111001101110CNDF",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "TESTTF CNDF",
+  "mnemonic": "TESTTF",
+  "words": [
+   "111001011000CNDF"
+  ]
+ },
+ {
+  "syntax": "UI16TOF32 RaH,mem16",
+  "mnemonic": "UI16TOF32",
+  "words": [
+   "1110001011000100",
+   "00000aaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "UI16TOF32 RaH,RbH",
+  "mnemonic": "UI16TOF32",
+  "words": [
+   "1110011010001111",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "UI32TOF32 RaH,mem32",
+  "mnemonic": "UI32TOF32",
+  "words": [
+   "1110001010000100",
+   "00000aaaLLLLLLLL"
+  ]
+ },
+ {
+  "syntax": "UI32TOF32 RaH,RbH",
+  "mnemonic": "UI32TOF32",
+  "words": [
+   "1110011010001011",
+   "0000000000bbbaaa"
+  ]
+ },
+ {
+  "syntax": "ZERO RaH",
+  "mnemonic": "ZERO",
+  "words": [
+   "1110010110010aaa"
+  ]
+ },
+ {
+  "syntax": "ZEROA",
+  "mnemonic": "ZEROA",
+  "words": [
+   "1110010101100011"
   ]
  }
 ]

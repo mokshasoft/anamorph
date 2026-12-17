@@ -29,6 +29,7 @@ module Disasm.Decompile.CFG
   , TBlock
   , lowerBlock
   , liftFunction
+  , liftInsns
   , toBlocks
   , functionBlocks
   , checkFunction
@@ -40,13 +41,18 @@ import           Data.List (nub)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
-import           Disasm.Core (Image, Instruction(insnUnits), Isa(isaDecode))
+import           Disasm.Core
+  ( Image(imgRead)
+  , Instruction(insnAddr, insnOps, insnUnits)
+  , Isa(isaDecode)
+  , Operand(Field)
+  )
 import           Disasm.IR
   ( Expr(Const)
   , Reads(ReadsAny)
   , RegModel(rmLinkReg)
   , Stmt(Call, Goto, IfGoto, Ret, Set, Switch, Todo)
-  , callClobbers
+  , callChanges
   , rmOverlaps
   )
 import qualified Disasm.IR.Lower as Lo
@@ -317,7 +323,7 @@ linkReturns rm bs = case rmLinkReg rm of
   where
     writes ovl s = case s of
       T.Set r _ -> T.regName r `elem` ovl
-      T.Call _ c _ rs -> any ((`elem` ovl) . T.someName) rs || any (`elem` ovl) (callClobbers rm c)
+      T.Call _ c _ rs -> any (`elem` ovl) (callChanges rm c rs)
       _ -> False
     ret l b = case (bTerm b, reverse (bStmts b)) of
       (TTRet _, T.Call (T.RegE r) _ _ _ : before) | T.regName r == l -> b { bStmts = reverse before }
@@ -358,30 +364,55 @@ liftInsns :: CfgStmt s => Isa -> (Instruction -> [s]) -> S.Set Word64 -> Image -
 liftInsns isa liftInsn funcs img entry =
   -- the entry's code first (passes start at the first block), then any
   -- shared tail lifted from before the entry, each in address order
-  let (before, from) = span ((< entry) . fst) (M.toAscList (go M.empty [entry]))
+  let (before, from) = span ((< entry) . fst) (M.toAscList (repeatBlocks (go M.empty M.empty [entry])))
   in [ (a, n, ss) | (a, (n, ss)) <- from ++ before ]
   where
     limit = entry + 0x10000
     lower = entry - min entry 0x10000
-    go done [] = done
-    go done (a : work)
-      | a `M.member` done || a < lower || a >= limit || M.size done > 4000 = go done work
-      | otherwise = case isaDecode isa img a of
-          Left _ -> go done work
+    go seen done [] = (seen, done)
+    go seen done (a : work)
+      | a `M.member` done || a < lower || a >= limit || M.size done > 4000 = go seen done work
+      | otherwise = case decodeAfter seen img a of
+          Left _ -> go seen done work
           Right insn ->
-            let ss   = concatMap tailCallOf (liftInsn insn)
-                next = a + fromIntegral (max 1 (insnUnits insn))
+            let ss   = lifted insn
+                next = after insn
                 tgts = [ t | s <- ss, t <- targetOf s ]
                 more = tgts ++ [ next | not (any noFall ss) ]
-            in go (insertSplit a next (insnUnits insn) ss done) (more ++ work)
-    -- an instruction that loops on itself (x86 rep movs: test rcx, one
-    -- step, back to the start) branches in the middle of its statements;
-    -- the part after the branch becomes its own block at a synthetic
-    -- address inside the instruction (no instruction starts there)
-    insertSplit a next units ss done = case break isTermS ss of
-      (pre, t : post@(_ : _)) | isIfGoto t, units >= 2 ->
-        M.insert (a + 1) (next, post) (M.insert a (a + 1, pre ++ [t]) done)
+            in go (M.insert a insn seen) (insert insn ss done) (more ++ work)
+    -- A decoder that looks back for what an instruction depends on (a
+    -- Thumb-2 IT) says where it found that. It counts if it was run before
+    -- this instruction; else it is something else that looks like it, and
+    -- the instruction is decoded without it.
+    decodeAfter seen im a = case isaDecode isa im a of
+      Right insn | p : _ <- [ fromInteger q | Field "after" q <- insnOps insn ], p `M.notMember` seen ->
+        decodeAfter seen im { imgRead = \x -> if x == p then Nothing else imgRead im x } a
+      r -> r
+    lifted insn = concatMap tailCallOf (liftInsn insn)
+    after insn  = insnAddr insn + fromIntegral (max 1 (insnUnits insn))
+    insert insn = insertSplit (insnAddr insn : parts (insnAddr insn) (insnUnits insn)) (after insn)
+    -- An instruction may say that the code after it, up to an address
+    -- (@Field "until"@), is a loop (C28x RPTB). Nothing in that code says
+    -- so: the instruction that ends there is lifted again, knowing where
+    -- the loop starts (@Field "again"@). Only here is it known which
+    -- instructions there are: the same bits elsewhere may be an operand.
+    repeatBlocks (seen, done) = foldr close done
+      [ (insn, fromInteger end) | insn <- M.elems seen, Field "until" end <- insnOps insn ]
+      where
+        close (insn, end) done' =
+          case [ x | x <- M.elems seen, insnAddr x > insnAddr insn, after x == end ] of
+            x : _ -> let x' = x { insnOps = insnOps x ++ [Field "again" (toInteger (after insn))] } in insert x' (lifted x') done'
+            []    -> insert insn (lifted insn ++ holeAt end) done'
+    -- an instruction may branch in the middle of its statements (x86 rep
+    -- movs: test rcx, one step, back to the start; a conditional return);
+    -- what comes after each branch becomes a block of its own, at the next
+    -- of the addresses given: inside the instruction, where no other
+    -- starts, or past all code if it has no more units
+    insertSplit (a : as@(a' : _)) next ss done = case break isTermS ss of
+      (pre, t : post@(_ : _)) | isIfGoto t -> insertSplit as next post (M.insert a (a', pre ++ [t]) done)
       _ -> M.insert a (next, ss) done
+    insertSplit _ _ _ done = done
+    parts a units = [ a + i | i <- [1 .. fromIntegral units - 1] ] ++ [ a + i * 2 ^ (48 :: Int) | i <- [1 ..] ]
     tailCallOf s = case gotoOf s of
       Just t | t /= entry, t `S.member` funcs -> tailCall t
       _ -> [s]

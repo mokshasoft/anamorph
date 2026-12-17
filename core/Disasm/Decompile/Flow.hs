@@ -8,7 +8,7 @@
 --  * 'liveness' / 'dse': global liveness and dead-store elimination.
 --  * 'foldTemps': fold a temporary into its only use.
 --  * 'foldConds': merge chains of conditional branches into && / ||.
---  * 'boundSwitches' / 'pruneUnreachable': trim jump tables, drop dead blocks.
+--  * 'pruneUnreachable': drop dead blocks.
 --
 -- Liveness works on register names (a value's width does not matter to
 -- whether it is read).
@@ -25,10 +25,10 @@ module Disasm.Decompile.Flow
   , foldTemps
   , foldConds
   , constBranches
-  , boundSwitches
   , pruneUnreachable
   , threadJumps
   , onward
+  , slotOff
   , termRegs
   , stmtNames
   , predMap
@@ -36,25 +36,29 @@ module Disasm.Decompile.Flow
 
 import           Data.List (nub)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
+import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
+import           Disasm.Decompile.Access (ioRead)
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(bStart, bStmts, bTerm)
-  , Cases(Cases)
   , CfgStmt(succsOf)
   , TBlock
   , Term(TIf, TRet, TSwitch)
-  , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet, TTSwitch)
+  , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet)
   , lowerBlock
   , mapTargets
   , mapTTerm
   , ttermExprs
   )
 import           Disasm.IR
-  ( RegModel(rmIO, rmRegs, rmVirtual)
+  ( MemSym(MemIO)
+  , RegModel(rmArgOrder, rmFloatReg, rmMemSym, rmRareArgs, rmRegs, rmVirtual)
   , callClobbers
   , rmCallerSave
+  , rmIO
   , rmOverlaps
   , rmParts
   , rmSplit
@@ -64,27 +68,41 @@ import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
 import           Disasm.IR.Typed
   ( Arg(Arg)
+  , BinOp(Add, And, Mul, Or, Sub, Xor)
   , Conv(Own)
   , Conv(Std)
-  , Expr(Const, Logic, RegE, Rel)
+  , Expr(Bin, Const, Logic, MemE, RegE, Sel, Shift, Un, ZExt)
+  , KnownW
   , LogOp(LAnd, LOr)
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName, regW)
-  , RelOp(UGe, UGt, ULe, ULt)
+  , Res(Res)
+  , ShOp(Shr)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
   , Stmt(Call, Comment, Set, Store, Todo)
-  , W(W1)
+  , SW
+  , UnOp(Inv)
+  , W(W8)
+  , children
   , cnst
+  , eqE
   , hasMem
+  , mapExpr
   , mapStmtExprs
   , regsOf
+  , resize
+  , resVar
+  , signedAt
+  , someBits
   , someName
+  , stmtExprs
   , stmtReads
+  , subExprs
   , substReg
   , withKnown
   )
-import           Disasm.IR.Typed.Simplify (notE, simplifyT)
+import           Disasm.IR.Typed.Simplify (logicE, notE, simplifyT)
 
 -- | A typed block in the lowered IR, every expression simplified with
 -- 'L.simplifyE' (the printer reads that form).
@@ -124,14 +142,23 @@ simplifyStmt s = case s of
 -- (a part of a register already passed whole would only repeat it). A
 -- direct call with the usual convention to a function whose clobbers are
 -- known keeps the caller-save registers it leaves alone.
-annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> (Word64 -> [(String, Integer)]) -> TBlock -> TBlock
-annotateCalls rm params clobbers leaves b = b { bStmts = concatMap (\s -> ann s : modesAfter s) (bStmts b) }
+--
+-- Floats are passed beside the others, in registers few functions take
+-- arguments in. A call to a function nobody knows gets those the caller has
+-- set since its start or the last call ('floatsSet'). And of the rare
+-- argument registers (the low half of a 64-bit argument on the C28x) those
+-- the caller wrote and has not read since: the value is for the callee. (A
+-- flag computed from it is no reader: a 64-bit sum takes the carry of its
+-- low half.)
+annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> (Word64 -> [(String, Integer)]) -> [TBlock] -> [TBlock]
+annotateCalls rm params clobbers leaves bs =
+  [ b { bStmts = concat [ ann (rs ++ fs) s : modesAfter s | (rs, (fs, s)) <- zip (leftForCall rm bs b) (floatsSet rm bs b) ] } | b <- bs ]
   where
-    ann s = case s of
+    ann fs s = case s of
       Call t c _ res ->
         let rs = case t of
               Const g | Just ps <- params (fromInteger g) -> ps
-              _ -> [ r | r <- usualArgs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (usualArgs rm)) ]
+              _ -> [ r | r <- usualArgs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (usualArgs rm)) ] ++ fs
             c' = case (t, c) of
               (Const g, Std _) | Just cs <- clobbers (fromInteger g) ->
                 Std [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ]
@@ -142,6 +169,58 @@ annotateCalls rm params clobbers leaves b = b { bStmts = concatMap (\s -> ann s 
     modesAfter s = case s of
       Call (Const g) (Std _) _ _ -> [ Set r (withKnown (regW r) (cnst v)) | (n, v) <- leaves (fromInteger g), SomeReg r <- [someRegOf rm n] ]
       _ -> []
+
+-- | For each statement of the block, the rare argument registers written
+-- (somewhere on the way there since the last call) and not read since.
+leftForCall :: RegModel -> [TBlock] -> TBlock -> [[String]]
+leftForCall rm bs
+  | null rare = \b -> [ [] | _ <- bStmts b ]
+  | otherwise = \b -> [ filter (`S.member` k) rare | k <- scanl after (M.findWithDefault S.empty (bStart b) ins) (bStmts b) ]
+  where
+    rare = [ r | r <- rmRareArgs rm, not (rmFloatReg rm r) ]
+    ins = settle (M.fromList [ (bStart b, S.empty) | b <- bs ])
+    settle m = if m' == m then m else settle m'
+      where m' = M.unionWith S.union m $ M.fromListWith S.union
+                   [ (t, foldl after (M.findWithDefault S.empty (bStart b) m) (bStmts b)) | b <- bs, t <- succsOf (bTerm b) ]
+    after k s = case s of
+      Set r _ -> S.union (S.fromList [ x | x <- rare, regName r `elem` rmOverlaps rm x ]) (unread s k)
+      Call {} -> S.empty
+      _       -> unread s k
+    unread s = case s of
+      Set f _ | rmVirtual rm (regName f) -> id
+      _ -> S.filter (\x -> not (any ((`elem` rmOverlaps rm x) . someName) (stmtReads s)))
+
+-- | The block's statements, each with the float argument registers set when
+-- it is reached: what a call there may pass. Of a register with a narrow
+-- and a wide name (x86: a single or a double in xmm0), the one it was last
+-- written by. The wide one if that is not known: it has all the bits.
+floatsSet :: RegModel -> [TBlock] -> TBlock -> [([String], Stmt)]
+floatsSet rm bs
+  | null rows = \b -> [ ([], s) | s <- bStmts b ]
+  | otherwise = \b -> walk (M.findWithDefault M.empty (bStart b) ins) (bStmts b)
+  where
+    rows = filter (all (all (rmFloatReg rm))) (rmArgOrder rm)
+    ins = settle (M.fromList [ (bStart b, M.empty) | b <- bs ])
+    settle m = if m' == m then m else settle m'
+      where m' = M.unionWith (M.unionWith (||)) m $ M.fromListWith (M.unionWith (||))
+                   [ (t, foldl after (M.findWithDefault M.empty (bStart b) m) (bStmts b)) | b <- bs, t <- succsOf (bTerm b) ]
+    walk _ [] = []
+    walk k (s : ss) = (concatMap (passed k) rows, s) : walk (after k s) ss
+    -- the registers of a row up to the last one set
+    passed k row = case [ i | (i, ns) <- zip [0 :: Int ..] row, any (`M.member` k) (map lowest ns) ] of
+      [] -> []
+      is -> [ if M.findWithDefault True (lowest n) k then n else last ns | ns@(n : _) <- take (maximum is + 1) row ]
+    -- by its lowest part: whether the register was written whole
+    after :: M.Map String Bool -> Stmt -> M.Map String Bool
+    after k s = case s of
+      Set r e -> M.insert (lowest (regName r)) (not (null (rmSplit rm (regName r))) && wide k e) k
+      Call _ c _ _ -> foldr (M.delete . lowest) k (callClobbers rm c)
+      _ -> k
+    wide :: M.Map String Bool -> Expr w -> Bool
+    wide k e = case e of
+      RegE r -> M.findWithDefault True (lowest (regName r)) k
+      _ -> True
+    lowest r = case rmSplit rm r of { p : _ -> lowest p; [] -> r }
 
 -- | A register the register model names (an argument, a result, the
 -- stack pointer, a part of a split register), from the architecture's
@@ -185,7 +264,7 @@ data LiveCfg = LiveCfg
   , lcCallRd  :: SomeExpr -> S.Set String    -- ^ extra regs a call to this target reads
                                              --   (stack slots holding its stack arguments)
   , lcResults :: SomeExpr -> S.Set String -> [SomeReg]  -- ^ results of a call used afterwards
-  , lcKeep    :: SomeExpr -> Bool            -- ^ keep a dead write of this value (I/O read)
+  , lcUnit    :: Int                         -- ^ bits per address unit
   }
 
 -- | Live registers at the end of each block's statements.
@@ -222,22 +301,27 @@ backBlock cfg liveEnd ss = foldr step ([], expandLive (lcRm cfg) liveEnd) ss
     reads es = expandLive rm (S.fromList (concat [ namesOf e | SomeExpr e <- es ]))
     step s (acc, live) = case s of
       Set r e
-        | not (any (`S.member` live) (rmOverlaps rm (regName r))) && not (lcKeep cfg (SomeExpr e))
+        | not (any (`S.member` live) (rmOverlaps rm (regName r))) && not (ioRead rm (lcUnit cfg) (Lo.exact e))
           && not (rmIO rm (regName r)) -> (acc, live)
+        | Just ss <- usedParts r e live -> foldr step (acc, live) ss
         | otherwise -> (s : acc, S.union (reads [SomeExpr e]) (killAll live [regName r]))
       -- Every call's results are the registers read after it that it may
       -- write ('lcResults'), whatever its convention: a register a call
       -- writes and the code then reads is assigned by the call in the C.
-      Call t c args _ ->
-        let res = lcResults cfg (SomeExpr t) live
+      Call t c args was ->
+        let res = [ Res r r | SomeReg r <- lcResults cfg (SomeExpr t) live ]
+                  -- (and on the stack, of the variables they are given to)
+                  ++ [ r | r@(Res m v) <- was, M.notMember (regName m) (rmRegs rm), any (`S.member` live) (rmOverlaps rm (regName v)) ]
             -- a helper with its own convention (C28x FFC) may read any
             -- machine register (its reads are not known until its return
             -- is) and need not change any: what is live after it is live
             -- before it
+            -- (a result may have a variable of its own already)
+            after = live S.\\ S.fromList (map (someName . resVar) was)
             liveBefore = case c of
-              Own _ -> S.union live (expandLive rm (lcAll cfg))
+              Own _ -> S.union after (expandLive rm (lcAll cfg))
               Std _ ->
-                  S.unions [ killAll live (callClobbers rm c)
+                  S.unions [ killAll after (callClobbers rm c)
                            , reads (SomeExpr t : [ SomeExpr e | Arg _ e <- args ])
                            , expandLive rm (lcCallRd cfg (SomeExpr t)) ]
         in (Call t c args res : acc, liveBefore)
@@ -246,6 +330,35 @@ backBlock cfg liveEnd ss = foldr step ([], expandLive (lcRm cfg) liveEnd) ss
       Todo _ (ReadsRegs rs) -> (s : acc, S.union live (expandLive rm (S.fromList (map someName rs))))
       Todo _ ReadsAny       -> (s : acc, S.union live (expandLive rm (lcAll cfg)))
       _      -> (s : acc, S.union live (expandLive rm (S.fromList (stmtNames s))))
+
+    -- Of a register copied whole (or changed bit by bit) of which only some
+    -- parts are needed, those are copied: a float in a register twice its
+    -- size stays a float (x86 MOVAPS). Each part depends on the same part
+    -- of what it is made of, so they can be written one after the other.
+    usedParts :: Reg w -> Expr w -> S.Set String -> Maybe [Stmt]
+    usedParts r e live
+      | null needed || length needed == length ps || not (bitwise e) = Nothing
+      | otherwise = Just [ Set p (simplifyT (withKnown (regW p) (partOf (regW p) o e))) | (o, SomeReg p) <- needed ]
+      where ps = partsAt r
+            needed = [ q | q@(_, p) <- ps, someName p `S.member` live ]
+    -- the parts that make up a register, each from its lowest bit
+    partsAt :: Reg w -> [(Int, SomeReg)]
+    partsAt r = zip (scanl (+) 0 (map someBits ps)) ps
+      where ps = [ p | n <- rmSplit rm (regName r), Just p <- [M.lookup n (rmRegs rm)] ]
+    bitwise :: Expr w -> Bool
+    bitwise e = case e of
+      RegE _ -> True
+      Const _ -> True
+      Bin op a b -> op `elem` [And, Or, Xor] && bitwise a && bitwise b
+      Un Inv a -> bitwise a
+      _ -> False
+    partOf :: KnownW v => SW v -> Int -> Expr w -> Expr v
+    partOf w o e = case e of
+      Const k -> cnst (k `div` 2 ^ o)
+      Bin op a b -> Bin op (partOf w o a) (partOf w o b)
+      Un op a -> Un op (partOf w o a)
+      RegE r | Just (SomeReg p) <- lookup o (partsAt r), Just Refl <- testEquality (regW p) w -> RegE p
+      _ -> resize w (if o == 0 then e else Shift Shr e (cnst (toInteger o) :: Expr 'W8))
 
 -- | A register that is exactly a pair of halves is live as its halves, so
 -- writing both halves kills it (C28x: MOV AL; MOV AH; then reading ACC).
@@ -265,7 +378,8 @@ liveIns cfg bs = M.fromList [ (bStart b, snd (backBlock cfg (M.findWithDefault S
 -- what turns @r0 = RCC->CR; r0 = r0 | 1; RCC->CR = r0@ into
 -- @RCC->CR = RCC->CR | 1@. It never changes the order of memory accesses:
 -- when e reads memory, only register-only statements may lie between the
--- definition and the use; nothing in between may write r or anything e
+-- definition and the use, and the use must still read in that order
+-- ('inOrder'); nothing in between may write r or anything e
 -- reads; the use may not read r twice (a load is never duplicated).
 foldTemps :: LiveCfg -> [TBlock] -> [TBlock]
 foldTemps cfg bs
@@ -306,14 +420,14 @@ foldTemps cfg bs
             _        -> False
           once s = length (filter (`elem` ov rn) (stmtNames s)) == 1 && rn `elem` stmtNames s
           sub :: Expr v -> Expr v
-          sub = simplifyT . substReg r e
+          sub = (if hasMem e then firstRead e else id) . simplifyT . substReg r e
       in if not okBetween then Nothing else case after of
            (u : rest2)
-             | once u, deadAfter out rn u rest2 t ->
-                 Just (between ++ [mapStmtExprs sub u] ++ rest2, t)
+             | once u, deadAfter out rn u rest2 t, let u' = mapStmtExprs sub u, inOrder rm e (apart u') ->
+                 Just (between ++ [u'] ++ rest2, t)
              | otherwise -> Nothing
-           [] | termUses rn t == 1, not (any (`elem` ov rn) (S.toList out)) ->
-                 Just (between, mapTTerm sub t)
+           [] | termUses rn t == 1, not (any (`elem` ov rn) (S.toList out)), let t' = mapTTerm sub t, inOrder rm e [ [x] | x <- ttermExprs t' ] ->
+                 Just (between, t')
               | otherwise -> Nothing
 
     termUses r t = length (filter (== r) (termRegs t)) + length (filter (\x -> x /= r && x `elem` ov r) (termRegs t)) * 100
@@ -331,6 +445,77 @@ foldTemps cfg bs
           | Call _ c@(Std _) _ _ <- s, r `elem` callClobbers rm c = True
           | Todo _ _ <- s = False
           | otherwise = walk more
+
+    -- the expressions of a statement, which C evaluates in any order
+    apart s = [ [x] | x <- stmtExprs s ]
+
+-- | An address @sp0 + k@ (at any width: a 16-bit stack pointer is widened
+-- to form a 32-bit address) as k.
+slotOff :: Expr w -> Maybe Integer
+slotOff e = case e of
+  RegE r | regName r == "sp0" -> Just 0
+  Bin Add a k@(Const v) -> (+ signedAt k v) <$> slotOff a
+  Bin Sub a k@(Const v) -> subtract (signedAt k v) <$> slotOff a
+  ZExt a -> slotOff a
+  _ -> Nothing
+
+-- | Put the operand that has the reads of @e@ first, where the order of the
+-- operands makes no difference to the value.
+firstRead :: Expr v -> Expr w -> Expr w
+firstRead e = mapExpr (\x -> case x of
+  Bin op a b | op `elem` [Add, And, Mul, Or, Xor], hasMem a, not (has a), has b -> Bin op b a
+  _ -> x)
+  where
+    has :: Expr u -> Bool
+    has x = or [ eqE a b | SomeExpr (MemE a) <- subExprs e, SomeExpr (MemE b) <- subExprs x ]
+
+-- | Does a statement, given as the expressions C evaluates in any order,
+-- read memory in the order the machine does, when the reads of @e@ come
+-- before all its others? C orders only what depends on another read (the
+-- pointer before what it points to). What compilers do is go from left to
+-- right through one expression, which is relied on for two variables, or
+-- no two of them could be in one; not for a device, where a read does
+-- something, nor for one location read twice, where the second read is there
+-- because something else may have written it. (Slots of the function's own
+-- frame can be read in any order.) And does it always read them: what
+-- follows @&&@, or is one side of @?:@, is not always evaluated.
+inOrder :: RegModel -> Expr w -> [[SomeExpr]] -> Bool
+inOrder rm e groups
+  | null first = True
+  | not (all (\a -> any (eq a) always) first) = False
+  | null others = True
+  | otherwise = length [ () | g <- groups, not (null (concatMap reads' g)) ] == 1
+                && take (length first) found `same` first
+                && not (any device (first ++ others))
+                && and [ not (SomeExpr a `eq` SomeExpr b) | SomeExpr a <- first, SomeExpr b <- others ]
+  where
+    first  = reads' (SomeExpr e)
+    found  = concatMap (concatMap reads') groups
+    others = [ x | x <- drop (length first) found, not (dependent x) ]
+    dependent (SomeExpr x) = any (\f -> any (eq f) (concatMap inner (subExprs x))) first
+    inner (SomeExpr x) = case x of { MemE a -> [SomeExpr a]; _ -> [] }
+    same as bs = length as == length bs && and (zipWith eq as bs)
+    eq (SomeExpr a) (SomeExpr b) = eqE a b
+    -- the addresses read, in order of evaluation
+    reads' :: SomeExpr -> [SomeExpr]
+    reads' (SomeExpr x) = case x of
+      Sel c a b | Just rs <- oneRead a b -> reads' (SomeExpr c) ++ rs
+      MemE a | isNothing (slotOff a) -> reads' (SomeExpr a) ++ [SomeExpr a]
+      _ -> concatMap reads' (children x)
+    -- (a value widened with or without its sign, as a mode says, is read once)
+    oneRead :: Expr v -> Expr v -> Maybe [SomeExpr]
+    oneRead a b = case (reads' (SomeExpr a), reads' (SomeExpr b)) of
+      (rs, rs') | rs `same` rs' -> Just rs
+      _ -> Nothing
+    always = concatMap (concatMap surely) groups
+    surely (SomeExpr x) = case x of
+      Logic _ a _ -> surely (SomeExpr a)
+      Sel c a b   -> surely (SomeExpr c) ++ if isJust (oneRead a b) then surely (SomeExpr a) else []
+      MemE a      -> SomeExpr a : surely (SomeExpr a)
+      _           -> concatMap surely (children x)
+    device (SomeExpr a) = case a of
+      Const v | Just (MemIO _) <- rmMemSym rm v 8 -> True
+      _ -> False
 
 -- ---------------------------------------------------------------------------
 -- Short-circuit conditions
@@ -360,8 +545,8 @@ foldConds entry = go
       | otherwise = (a :) <$> merge preds (b : rest)
     merge _ _ = Nothing
     combine c1 t1 c2 t2 n2
-      | t2 == t1  = Just (TTIf (Logic LOr c1 c2) t1 n2)
-      | n2 == t1  = Just (TTIf (Logic LAnd (notE c1) c2) t2 n2)
+      | t2 == t1  = Just (TTIf (logicE LOr c1 c2) t1 n2)
+      | n2 == t1  = Just (TTIf (logicE LAnd (notE c1) c2) t2 n2)
       | otherwise = Nothing
 
 -- | A condition that became constant is no branch: what it never reaches
@@ -375,50 +560,8 @@ constBranches entry = pruneUnreachable entry . map fixed
       _                  -> b
 
 -- ---------------------------------------------------------------------------
--- Jump tables and reachability
+-- Reachability
 -- ---------------------------------------------------------------------------
-
--- | A jump table's length is not always visible next to it (the bounds
--- check can sit in another block that then jumps to the table). Every
--- path into the switch passes a guard @if (idx >= n) goto default@ on the
--- same index (through empty jump-only blocks): cases from n on are
--- unreachable and are dropped. Exact: those entries can never be taken.
--- (The index and the guard's operand are compared by value: the guard may
--- compare it widened.)
-boundSwitches :: [TBlock] -> [TBlock]
-boundSwitches bs = map trim bs
-  where
-    preds = predMap bs
-    byA   = M.fromList [ (bStart b, b) | b <- bs ]
-    trim b = case bTerm b of
-      TTSwitch e (Cases arms Nothing) | Just n <- bound (3 :: Int) (key e) (bStart b) ->
-        b { bTerm = TTSwitch e (Cases [ (ks', t) | (ks, t) <- arms, let ks' = filter (< n) ks, not (null ks') ] Nothing) }
-      _ -> b
-    key :: Expr w -> L.Expr
-    key = L.simplifyE . Lo.exact
-    bound d e s = case M.findWithDefault [] s preds of
-      [] -> Nothing
-      ps -> maximum <$> mapM (\p -> via d e s p) ps
-    via d e s p = case M.lookup p byA of
-      Nothing -> Nothing
-      Just pb -> case bTerm pb of
-        TTIf c t n
-          | n == s, t /= s -> guardOut c
-          | t == s, n /= s -> guardIn c
-        TTGoto _ | null (bStmts pb), d > 0 -> bound (d - 1) e p
-        TTFall _ | null (bStmts pb), d > 0 -> bound (d - 1) e p
-        _ -> Nothing
-      where
-        -- taken edge leaves the switch: the switch runs when c is false
-        guardOut :: Expr 'W1 -> Maybe Integer
-        guardOut (Rel UGe x (Const k)) | key x == e = Just k
-        guardOut (Rel UGt x (Const k)) | key x == e = Just (k + 1)
-        guardOut _ = Nothing
-        -- taken edge enters the switch: it runs when c is true
-        guardIn :: Expr 'W1 -> Maybe Integer
-        guardIn (Rel ULt x (Const k)) | key x == e = Just k
-        guardIn (Rel ULe x (Const k)) | key x == e = Just (k + 1)
-        guardIn _ = Nothing
 
 -- | A jump to a block that only jumps on goes where that one does (Thumb-2
 -- reaches a far target by hops; a shared return is then out of sight).

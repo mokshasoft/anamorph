@@ -15,7 +15,7 @@ module Disasm.Decompile.Structure
   , gotoCounts
   ) where
 
-import           Data.List (inits, sortOn)
+import           Data.List (find, inits, sortOn)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust, listToMaybe)
 import qualified Data.Set as S
@@ -40,6 +40,7 @@ import           Disasm.IR.Typed
   , LogOp(LAnd, LOr)
   , Reg(regName)
   , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , Res(Res)
   , SomeExpr(SomeExpr)
   , Stmt(Call, Set)
   , W(W1)
@@ -49,6 +50,7 @@ import           Disasm.IR.Typed
   , someName
   , stmtRegs
   )
+import           Disasm.IR.Typed.Simplify (logicE)
 
 -- | A function's blocks (the entry first) as structured code. They are put
 -- in order first ('layout') and numbered: "before" and "after" below are
@@ -372,10 +374,14 @@ sugar cs0 = iterate pass cs0 !! 3
           , not (null body), CStmt u@(Set v' e) <- last body, regName v' == regName v, regName v `elem` names e
           , not (any hasGotoOrLabel body), not (any continuing body)
           = goList (CLoop (For s c u) (init body) : rest)
-        goList (CStmt (Call t ks args [r]) : CRet [Arg r' (RegE r'')] : rest)
-          | someName r == regName r', regName r' == regName r'' = CRetCall (Call t ks args [r]) : goList rest
+        goList (CStmt (Call t ks args [r@(Res m v)]) : CRet [Arg r' (RegE r'')] : rest)
+          | regName m == regName r', regName v == regName r'' = CRetCall (Call t ks args [r]) : goList rest
+        -- (of several results, in the order this function returns them)
+        goList (CStmt (Call t ks args res@(_ : _ : _)) : CRet as : rest)
+          | Just res' <- mapM (\a -> find (`returnedAs` a) res) as, length res' == length res = CRetCall (Call t ks args res') : goList rest
         goList (x : rest) = go x : goList rest
         goList [] = []
+        returnedAs (Res m v) (Arg r' e) = case e of { RegE r'' -> regName m == regName r' && regName v == regName r''; _ -> False }
 
         loopOf body pre = CLoop Forever (map go body ++ map go pre)
 
@@ -505,13 +511,13 @@ reached used = go
       _               -> False
 
 andC :: Condition -> Condition -> Condition
-andC = both (Logic LAnd)
+andC = both (logicE LAnd)
 
 negC :: Condition -> Condition
 negC c = case c of
   Test e    -> Test (negT e)
   After s d -> After s (negC d)
-  Both a b  -> oneOf (Logic LOr) (negC a) (negC b)
+  Both a b  -> oneOf (logicE LOr) (negC a) (negC b)
   OneOf a b -> andC (negC a) (negC b)
 
 condNames :: Condition -> [String]
@@ -530,8 +536,8 @@ names = map someName . regsOf
 negT :: Expr 'W1 -> Expr 'W1
 negT e = case e of
   Rel o a b | Just o' <- lookup o flips -> Rel o' a b
-  Logic LAnd a b -> Logic LOr (negT a) (negT b)
-  Logic LOr a b  -> Logic LAnd (negT a) (negT b)
+  Logic LAnd a b -> logicE LOr (negT a) (negT b)
+  Logic LOr a b  -> logicE LAnd (negT a) (negT b)
   Not a          -> a
   Const k        -> Const (if k == 0 then 1 else 0)
   _              -> Not e

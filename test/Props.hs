@@ -11,6 +11,7 @@
 module Main (main) where
 
 import           CasesT (casesTests)
+import           Chips (chipTests)
 import           Control.Monad (foldM)
 import           Cpu (cpuTests)
 import           CpuArm (cpuArmTests)
@@ -35,8 +36,7 @@ import           Disasm.Decompile.CFG
 import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Expr (exprSize)
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
-  , boundSwitches
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , constBranches
   , dse
   , foldConds
@@ -51,20 +51,25 @@ import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.RunC (runC)
 import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (C, structured, sugar)
+import           Disasm.Decompile.Tables (boundSwitches)
+import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR
   ( BinOp
-        ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
-          Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
+        ( Add, And, Eq, Fp, FpIs, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64,
+          SDiv, SDiv64, Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod,
+          UMulHi64, Xor )
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
-          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+        ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
+          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmViews, rmVirtual )
   , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
-  , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+  , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   , flatModel
   , rmOverlaps
   , simplifyE
+  , views
   )
 import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
@@ -79,6 +84,7 @@ import           Disasm.IR.Eval
 import qualified Disasm.IR.Typed as T
 import           Functions (functionTests)
 import           FunctionsC28x (c28xFunctionTests)
+import           FunctionsX86 (x86FunctionTests)
 import           JumpTable (jumpTableTests)
 import           NotesT (notesTests)
 import           PrintC (printTests)
@@ -127,7 +133,9 @@ main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   , signatureTests
   , jumpTableTests
   , functionTests
+  , chipTests
   , c28xFunctionTests
+  , x86FunctionTests
   , notesTests
   , casesTests
   , treeTests
@@ -232,10 +240,10 @@ genConst = frequency
 
 allBin :: [BinOp]
 allBin = [ Add, Sub, And, Or, Xor, Shl, Shr, Mul, Sar16, Sar32, SDiv, UDiv, Sar64, SDiv64, SMod64
-         , UMulHi64, SMulHi64, UMod, SMod, LAnd, LOr, Eq, Ne, Lt, Gt, Le, Ge, ULt, UGt, ULe, UGe ]
+         , UMulHi64, SMulHi64, UMod, SMod, LAnd, LOr, Eq, Ne, Lt, Gt, Le, Ge, ULt, UGt, ULe, UGe ] ++ [ Fp n o | n <- [32, 64], o <- [minBound ..] ] ++ [ FpIs n o | n <- [32, 64], o <- [minBound ..] ]
 
 allUn :: [UnOp]
-allUn = [Neg, Not, Inv, SExt8, SExt16, SExt32, SExt64, Popcnt, Ctz64, Clz64]
+allUn = [Neg, Not, Inv, SExt8, SExt16, SExt32, SExt64, Popcnt, Ctz64, Clz64, Sat32] ++ map FpTo [minBound ..]
 
 newtype AnExpr = AnExpr Expr
 instance Show AnExpr where show (AnExpr e) = show e
@@ -322,17 +330,17 @@ apartSt st = st { stRegInit = \r -> case r of
 
 testRm :: RegModel
 testRm = RegModel
-  { rmViews = [ (w, map T.someName ps) | (w, ps) <- tViews ]
-  , rmVirtual = \r -> '.' `elem` r || r == "tf", rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmArgRegs = regNames, rmCallerSave = concatMap withParts regNames
-  , rmRetRegs = ["r0"], rmArgsPositional = True
+  { rmViews = views [ (w, map T.someName ps) | (w, ps) <- tViews ]
+  , rmVirtual = \r -> '.' `elem` r || r == "tf", rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmRareRets = [], rmPair = Nothing, rmFloatReg = const False, rmArgRegs = regNames, rmCallerSave = concatMap withParts regNames
+  , rmRetRegs = ["r0"], rmArgOrder = [map (: []) regNames]
   , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews)
-  , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
+  , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmControl = const Nothing, rmDeclares = const [], rmDevice = const Nothing, rmHandler = Nothing
   , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
   , rmAddrBits = 64 }
 
 
 testCfg :: Cfg
-testCfg = Cfg { cfgBits = \r -> maybe 64 T.someBits (lookup r [ (T.someName p, p) | p <- concatMap snd tViews ]), cfgResults = ["r0"]
+testCfg = Cfg { cfgBits = \r -> maybe 64 T.someBits (lookup r [ (T.someName p, p) | p <- concatMap snd tViews ]), cfgResults = [("r0", "r0")]
               , cfgClobber = \t -> case t of
                   0x940 -> withParts "r1"
                   0x980 -> concatMap withParts [ r | r <- drop 1 regNames, r /= "r2" ]
@@ -356,7 +364,7 @@ liveCfg rm bs = LiveCfg
   , lcAtRet = \rs -> S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
   , lcCallRd = const S.empty
   , lcResults = \_ live -> [ T.SomeReg r | r <- take 1 tRegs, any (`S.member` live) (rmOverlaps rm (T.regName r)) ]
-  , lcKeep = const False }
+  , lcUnit = 8 }
 
 addr :: Int -> Word64
 addr i = fromIntegral i `shiftL` 4
@@ -388,7 +396,7 @@ stages :: [TBlock] -> ([(String, [Block])], [(String, [C])])
 stages bs1 =
   let entry  = 0
       prop   = propagateT bs1
-      bound  = pruneUnreachable entry (boundSwitches prop)
+      bound  = pruneUnreachable entry (boundSwitches testRm entry prop)
       cfgR   = liveCfg testRm bound
       deadR  = dse cfgR bound
       apart  = separate testRm paramNames (liveIns cfgR deadR) entry deadR
@@ -399,13 +407,14 @@ stages bs1 =
       hops   = threadJumps entry consts
       conds  = foldConds entry hops
       cases  = dse cfg (casesFromTests (liveIns cfg) entry conds)
-      cs     = structured cases
+      split  = fst (splitPointers testRm 8 (`elem` regNames) (\_ _ -> True) entry cases)
+      cs     = structured split
       over   = map (lowered . onWholes)
   in ( [ (n, over b) | (n, b) <- zip overlapping [prop, bound, deadR] ]
        ++ [ ("separate", map lowered apart), ("dse", map lowered dead)
        , ("foldTemps", map lowered folded), ("constBranches", map lowered consts), ("threadJumps", map lowered hops)
        , ("foldConds", map lowered conds)
-       , ("casesFromTests", map lowered cases) ]
+       , ("casesFromTests", map lowered cases), ("splitPointers", map lowered split) ]
      , [ ("structure", cs), ("sugar", sugar cs) ] )
 
 -- | The CFG builder's graphs are closed (every successor is a block) on
@@ -468,7 +477,8 @@ propModes = conjoin
   [ counterexample name (values ss === want)
   | (name, ss, want) <-
       [ ("entry", [use], [Const 5])
-      , ("after a call", [T.Set mode (T.cnst 7), use, T.Call (T.cnst 0x900 :: T.Expr 'T.W64) T.std [] [], use], [Const 7, Const 5]) ] ]
+      , ("after a call", [T.Set mode (T.cnst 7), use, T.Call (T.cnst 0x900 :: T.Expr 'T.W64) T.std [] [], use], [Const 7, Const 5])
+      , ("after a helper with its own convention", [T.Set mode (T.cnst 7), T.Call (T.cnst 0x900 :: T.Expr 'T.W64) (T.Own []) [] [], use], [Const 5]) ] ]
   where
     rm = testRm { rmModes = ["r2"], rmModesAtCalls = [("r2", 5)] }
     (r0, mode) = case tRegs of { a : _ : c : _ -> (a, c); _ -> error "tRegs" }

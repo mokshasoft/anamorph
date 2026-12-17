@@ -29,6 +29,7 @@ module Disasm.ISA.Thumb2.Sem
   ) where
 
 import           Data.Bits ((.&.), xor)
+import           Data.Char (toUpper)
 import           Data.List (isPrefixOf, nub, stripPrefix)
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -41,10 +42,13 @@ import           Disasm.Core
   )
 import qualified Disasm.Core as C
 import           Disasm.IR
-  ( RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
-          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+  ( Control(Accessors)
+  , RegModel
+        ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
+          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmViews, rmVirtual )
+  , views
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -85,17 +89,37 @@ semantics = mkSemantics liftT regModel
 
 -- | AAPCS: arguments in r0-r3, result in r0(/r1); r4-r11 and sp are
 -- callee-saved; r0-r3, ip (r12), lr and the flags are not.
+-- | The instructions C has no word for, by the names CMSIS gives them.
+cmsis :: [String]
+cmsis =
+  [ "#ifndef __CM_CMSIS_VERSION     /* CMSIS has them too */" ]
+  ++ [ "static inline void " ++ f ++ "(void) { __asm volatile (\"" ++ i ++ "\" ::: \"memory\"); }"
+     | (f, i) <- [ ("__disable_irq", "cpsid i"), ("__enable_irq", "cpsie i"), ("__disable_fault_irq", "cpsid f"), ("__enable_fault_irq", "cpsie f")
+                 , ("__DSB", "dsb"), ("__DMB", "dmb"), ("__ISB", "isb"), ("__WFI", "wfi"), ("__WFE", "wfe"), ("__SEV", "sev") ] ]
+  ++ concat [ [ "static inline uint32_t __get_" ++ map toUpper r ++ "(void) { uint32_t v; __asm volatile (\"mrs %0, " ++ r ++ "\" : \"=r\" (v)); return v; }"
+              , "static inline void __set_" ++ map toUpper r ++ "(uint32_t v) { __asm volatile (\"msr " ++ r ++ ", %0\" :: \"r\" (v) : \"memory\"); }" ]
+            | r <- controls ]
+  ++ [ "#define __BKPT(n) __asm volatile (\"bkpt \" #n)", "#endif"
+     , "#define __svc(n) __asm volatile (\"svc \" #n ::: \"r0\", \"r1\", \"r2\", \"r3\", \"memory\")" ]
+
+-- | Registers of the CPU that only MRS and MSR reach.
+controls :: [String]
+controls = ["primask", "faultmask", "basepri", "basepri_max", "control", "msp", "psp"]
+
 regModel :: RegModel
 regModel = RegModel
-  { rmViews      = []
+  { rmViews      = views []
   , rmVirtual    = \r -> "cc." `isPrefixOf` r
   , rmModes      = []
   , rmModesAtCalls = []
   , rmArgRegs    = ["r0", "r1", "r2", "r3"]
   , rmRareArgs   = []
+  , rmPair       = Just ("r0", "r1")
+  , rmFloatReg   = const False
   , rmCallerSave = ["r0", "r1", "r2", "r3", "ip", "lr", "tmp", "rrx"] ++ map regName flagRegs
   , rmRetRegs    = ["r0", "r1"]
-  , rmArgsPositional = True
+  , rmRareRets   = ["r2", "r3"]           -- the remainder, from __aeabi_ldivmod
+  , rmArgOrder = [map (: []) ["r0", "r1", "r2", "r3"]]
   , rmRegs       = regFile (map (SomeReg . r32) (map Decode.regName [0 .. 15]
                             ++ ["primask", "faultmask", "basepri", "basepri_max", "control", "msp", "psp"])
                             ++ SomeReg tmp : SomeReg rrxValue : map SomeReg flagRegs)
@@ -103,7 +127,11 @@ regModel = RegModel
   , rmStackDown  = True
   , rmLinkReg    = Just "lr"
   , rmCallPush   = 0
-  , rmIO         = (`elem` ["primask", "faultmask", "basepri", "basepri_max", "control", "msp", "psp"])
+  , rmControl    = \r -> if r `elem` controls then Just (Accessors ("__get_" ++ map toUpper r ++ "()") ("__set_" ++ map toUpper r)) else Nothing
+  , rmDeclares   = \used -> cmsis ++ Chip.declares used
+  , rmDevice     = Chip.device
+    -- (the CPU saves what a call may change: handlers are C functions)
+  , rmHandler    = Nothing
   , rmCodeBits   = 1
   , rmCodePtr    = \v -> if odd v && v >= 0x08000000 && v < 0x08080000 then Just (fromInteger (v - 1)) else Nothing
   , rmMemSym     = Chip.memSym
@@ -328,8 +356,8 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Adc, [C.Reg rd, C.Reg rn, o])  -> withCarry rd (rE rn) (val o) False
   (Mn.Sbc, [C.Reg rd, o])            -> withCarry rd (rE rd) (val o) True
   (Mn.Sbc, [C.Reg rd, C.Reg rn, o])  -> withCarry rd (rE rn) (val o) True
-  (Mn.Addw, [C.Reg rd, C.Reg rn, C.Imm n]) -> [Set (r32 rd) (Bin Add (val (C.Reg rn)) (k32 n))]
-  (Mn.Subw, [C.Reg rd, C.Reg rn, C.Imm n]) -> [Set (r32 rd) (Bin Sub (val (C.Reg rn)) (k32 n))]
+  (Mn.Addw, [C.Reg rd, C.Reg rn, C.Imm n]) -> [Set (r32 rd) (Bin Add (base rn) (k32 n))]
+  (Mn.Subw, [C.Reg rd, C.Reg rn, C.Imm n]) -> [Set (r32 rd) (Bin Sub (base rn) (k32 n))]
   (Mn.Lsl, [C.Reg rd, C.Reg rm, C.Imm n]) ->
       setF rd (Shift Shl (rE rm) (k32 n)) (Just (bitOf (rE rm) (32 - n)))
   (Mn.Lsr, [C.Reg rd, C.Reg rm, C.Imm n]) ->
@@ -446,6 +474,8 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
     -- a code pointer has the Thumb bit set; the function starts one lower
     thumbPtr rm = Bin And (rE rm) (k32 0xFFFFFFFE)
     pcAlign = toInteger ((addr + 4) .&. complement3)
+    -- a register that an offset is added to: for pc, its word
+    base b = if b == "pc" then k32 pcAlign else rE b
     complement3 = fromIntegral (mask32 `xor` 3)
 
     -- operand value
@@ -498,7 +528,7 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
       , (Mn.Eor, Bin Xor), (Mn.Bic, \a b -> Bin And a (Bin Xor b (k32 mask32)))
       , (Mn.Orn, \a b -> Bin Or a (Bin Xor b (k32 mask32))), (Mn.Rsb, \a b -> Bin Sub b a) ]
     arith mn rd e a o
-      | rd == "pc"  = todo
+      | rd == "pc"  = todo ++ [Ret]
       | not setsFlags = [Set r e]
       | mn == Mn.Add = addFlags a b ++ [Set r e] ++ resultZN (RegE r)
       | mn == Mn.Sub = subFlags a b ++ [Set r e] ++ resultZN (RegE r)
@@ -566,7 +596,10 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
     load rt bits sgn m
       | C.Mem "pc" _ _ <- m, Just v <- lit = [Set (r32 rt) (k32 (if sgn then sextI bits v else v))]
       | rt == "pc", C.Mem "sp" (ImmOff False 4) PostIndex <- m = popRegs ["pc"]
-      | rt == "pc" = todo
+      | rt == "pc", C.Mem _ (RegOff rm 2) Offset <- m, not (null cases) = [Switch (rE rm) cases]
+      -- (a jump through a pointer, as bx is)
+      | rt == "pc", C.Mem _ _ mode <- m, mode /= PostIndex = memAccess m $ \a -> [Call (Bin And (MemE a) (k32 0xFFFFFFFE)) std [] [], Ret]
+      | rt == "pc" = todo ++ [Ret]
       | otherwise = memAccess m $ \a -> [Set (r32 rt) (loadW bits sgn a)]
     loadW :: Int -> Bool -> E -> E
     loadW bits sgn a = case (bits, sgn) of
@@ -584,16 +617,15 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
     -- address of a memory operand, with base writeback around the access
     memAccess m k = case m of
       C.Mem b off mode ->
-        let base = if b == "pc" then k32 pcAlign else rE b
-            o = case off of
+        let o = case off of
                   NoOff         -> k32 0
                   ImmOff neg n  -> k32 (if neg then negate n else n)
                   RegOff x 0    -> rE x
                   RegOff x s    -> Shift Shl (rE x) (k32 s)
         in case mode of
-             Offset    -> k (Bin Add base o)
-             PreIndex  -> Set (r32 b) (Bin Add base o) : k (rE b)
-             PostIndex -> k base ++ [Set (r32 b) (Bin Add base o)]
+             Offset    -> k (Bin Add (base b) o)
+             PreIndex  -> Set (r32 b) (Bin Add (base b) o) : k (rE b)
+             PostIndex -> k (base b) ++ [Set (r32 b) (Bin Add (base b) o)]
       _ -> todo
 
     popRegs rs =
@@ -606,12 +638,12 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
       let (b, wb) = splitWb b0; n = toInteger (length rs)
           at = [ (x, Bin Add (rE b) (k32 (4 * i))) | (i, x) <- zip [0 ..] rs ]
           acc = if isLoad then loads b at else [ Store a (rE x) | (x, a) <- at ]
-      in if isLoad && "pc" `elem` rs then todo
+      in if isLoad && "pc" `elem` rs then todo ++ [Ret]
          else acc ++ [Set (r32 b) (Bin Add (rE b) (k32 (4 * n))) | wb]
     multiDb isLoad b0 rs =
       let (b, wb) = splitWb b0; n = toInteger (length rs)
           at = [ (x, Bin Add (rE b) (k32 (4 * (i - n)))) | (i, x) <- zip [0 ..] rs ]
           acc = if isLoad then loads b at else [ Store a (rE x) | (x, a) <- at ]
-      in if "pc" `elem` rs then todo
+      in if "pc" `elem` rs then todo ++ [Ret]
          else acc ++ [Set (r32 b) (Bin Sub (rE b) (k32 (4 * n))) | wb]
     splitWb s = case reverse s of { ('!' : r) -> (reverse r, True); _ -> (s, False) }

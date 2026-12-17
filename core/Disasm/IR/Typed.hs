@@ -62,6 +62,7 @@ module Disasm.IR.Typed
   , substWith
   , substReg
   , hasMem
+  , alwaysUnk
   , hasUnk
   , signedAt
     -- * Statements
@@ -70,6 +71,8 @@ module Disasm.IR.Typed
   , std
   , convKeeps
   , Arg(..)
+  , Res(..)
+  , resVar
   , Reads(..)
   , mapStmtExprs
   , stmtExprs
@@ -87,6 +90,7 @@ module Disasm.IR.Typed
 import qualified Data.Map.Strict as M
 import           Data.Type.Equality (TestEquality(testEquality), (:~:)(Refl))
 import           Data.Word (Word64)
+import           Disasm.IR.Float (FpFun, FpOp, FpRel)
 import           Numeric (showHex)
 
 -- ---------------------------------------------------------------------------
@@ -239,6 +243,7 @@ data BinOp
   | SDiv | SMod                     -- ^ signed, truncating (C); by zero or
                                     --   MIN / -1: no value
   | UMulHi | SMulHi                 -- ^ the high w bits of the 2w-bit product
+  | Fp !FpOp                        -- ^ of floats (32 or 64 bits)
   deriving (Eq, Show)
 
 -- | Shifts: the count may have any width. A count of w or more gives 0
@@ -251,6 +256,7 @@ data RelOp
   = Eq | Ne
   | Lt | Gt | Le | Ge               -- ^ signed
   | ULt | UGt | ULe | UGe           -- ^ unsigned
+  | FpIs !FpRel                     -- ^ of floats (32 or 64 bits)
   deriving (Eq, Show)
 
 -- | Short-circuit && and || on truth values.
@@ -261,6 +267,8 @@ data UnOp
   = Neg | Inv                       -- ^ modulo 2^w
   | Popcnt                          -- ^ number of set bits
   | Ctz | Clz                       -- ^ trailing / leading zero bits; w for 0
+  | Sat32                           -- ^ the nearest signed 32-bit number
+  | FpTo !FpFun                     -- ^ float conversions (64 bits)
   deriving (Eq, Show)
 
 data Expr (w :: W) where
@@ -467,7 +475,8 @@ children e = case e of
 
 -- | Every node, the expression itself first.
 subExprs :: Expr w -> [SomeExpr]
-subExprs e = SomeExpr e : concat [ subExprs x | SomeExpr x <- children e ]
+subExprs e0 = go (SomeExpr e0) []
+  where go s@(SomeExpr e) rest = s : foldr go rest (children e)
 
 -- | Replace registers: each by the value the function gives at its width,
 -- or kept. One level (a value put in is not rewritten again).
@@ -504,6 +513,15 @@ hasMem e = or [ True | SomeExpr (MemE _) <- subExprs e ]
 hasUnk :: Expr w -> Bool
 hasUnk e = or [ True | SomeExpr (Unk _) <- subExprs e ]
 
+-- | Unknown whichever way its conditions go. What is unknown in one case
+-- only is a value in the others.
+alwaysUnk :: Expr w -> Bool
+alwaysUnk e = case e of
+  Unk _     -> True
+  Sel c a b -> alwaysUnk c || (alwaysUnk a && alwaysUnk b)
+  Logic _ a _ -> alwaysUnk a
+  _         -> or [ alwaysUnk x | SomeExpr x <- children e ]
+
 -- | A value of an expression's width read as signed (two's complement).
 signedAt :: Expr w -> Integer -> Integer
 signedAt e k = let n = bitsW (widthOf e); m = k `mod` 2 ^ n
@@ -518,10 +536,9 @@ data Stmt where
   -- | mem[address] := value; the access is the value's width
   Store :: !(Expr a) -> !(Expr w) -> Stmt
   Ret :: Stmt
-  -- | Call target; what it may change ('Conv'); arguments and the result
-  -- registers that are used (both filled in by the decompiler; lifters
-  -- give []).
-  Call :: !(Expr a) -> !Conv -> ![Arg] -> ![SomeReg] -> Stmt
+  -- | Call target; what it may change ('Conv'); arguments and the results
+  -- that are used (both filled in by the decompiler; lifters give []).
+  Call :: !(Expr a) -> !Conv -> ![Arg] -> ![Res] -> Stmt
   Goto :: !Word64 -> Stmt
   IfGoto :: !(Expr 'W1) -> !Word64 -> Stmt
   -- | Jump table: index, target per index.
@@ -532,7 +549,16 @@ data Stmt where
   -- | An instruction not lifted (an honest hole), and what it may read.
   Todo :: !String -> !Reads -> Stmt
 
+-- | The callee's register, and the caller's value for it.
 data Arg = forall w. Arg !(Reg w) !(Expr w)
+
+-- | The callee's register, and the caller's variable it is assigned to.
+-- (Two things also where they have the same name: a caller may rename its
+-- variables.)
+data Res = forall w. Res !(Reg w) !(Reg w)
+
+resVar :: Res -> SomeReg
+resVar (Res _ v) = SomeReg v
 
 -- | What a call may change, as its caller sees it. The statement says it,
 -- so every pass reads the same answer.
@@ -553,6 +579,9 @@ convKeeps c = case c of { Std ks -> ks; Own ks -> ks }
 
 instance Show Arg where
   show (Arg r e) = regName r ++ "=" ++ show e
+
+instance Show Res where
+  show (Res r v) = regName v ++ "=" ++ regName r
 
 instance Show Stmt where
   show s = case s of
@@ -596,7 +625,7 @@ stmtReads s = concat [ regsOf e | SomeExpr e <- stmtExprs s ]
 stmtRegs :: Stmt -> [SomeReg]
 stmtRegs s = stmtReads s ++ case s of
   Set r _ -> [SomeReg r]
-  Call _ c args rs -> convKeeps c ++ [ SomeReg r | Arg r _ <- args ] ++ rs
+  Call _ c args rs -> convKeeps c ++ [ SomeReg r | Arg r _ <- args ] ++ concat [ [SomeReg r, SomeReg v] | Res r v <- rs ]
   Todo _ (ReadsRegs rs) -> rs
   _ -> []
 

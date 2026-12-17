@@ -54,7 +54,7 @@
           testFlags = [ "+RTS" "-M1500m" "-RTS" ];
         }) (hlib.doCheck base);
 
-        # The round trips: 53 C programs x gcc/clang x O0/O1/O2/Os,
+        # The round trips: the C programs x gcc/clang x O0/O1/O2/Os,
         # decompiled with the built executable and recompiled.
         roundtripOn = arch: pkgs.runCommand "anamorph-roundtrip-${arch}" {
           nativeBuildInputs = testTools ++ [ pkgs.python3 ];
@@ -64,7 +64,12 @@
             python3 -I roundtrip/run.py --arch ${arch} --out "$TMPDIR/rt" --jobs $NIX_BUILD_CORES \
             | tee summary.txt
           grep -q '^summary: ok \([0-9]*\)  (of \1)$' summary.txt
-          mkdir -p $out && cp summary.txt $out/
+          # every function as assembly
+          ANAMORPH=${anamorph}/bin/anamorph ARM_CLANG=arm-clang \
+            python3 -I roundtrip/run.py --arch ${arch} --assembly --opt O1,Os --out "$TMPDIR/as" --jobs $NIX_BUILD_CORES \
+            | tee assembly.txt
+          grep -q '^summary: ok \([0-9]*\)  (of \1)$' assembly.txt
+          mkdir -p $out && cp summary.txt assembly.txt $out/
         '';
 
         # The same on the C28x: TI's compiler x its optimisation levels. The
@@ -78,6 +83,13 @@
             python3 -I roundtrip/run_c28x.py --out "$TMPDIR/rt" --jobs $NIX_BUILD_CORES \
             | tee summary.txt
           grep -q '^summary: ok \([0-9]*\)  (of \1)$' summary.txt
+          ANAMORPH=${anamorph}/bin/anamorph C2000_CGT=${c2000-cgt} \
+            python3 -I roundtrip/decode_c28x.py --out "$TMPDIR/dec"
+          # each function alone, against its lifted instructions
+          for d in "$TMPDIR"/rt/*.2; do
+            ANAMORPH=${anamorph}/bin/anamorph python3 -I roundtrip/functions_c28x.py "$d/ref.bin" \
+              --base 0x3d8000 --dec "$d/dec" --jobs $NIX_BUILD_CORES
+          done
           mkdir -p $out && cp summary.txt $out/
         '';
       in
@@ -105,7 +117,8 @@
             haskellPackages.ghc
             haskellPackages.cabal-install
             haskellPackages.haskell-language-server
-            pkgs.python3
+            # (unicorn: an emulator, for roundtrip/functions.py)
+            (pkgs.python3.withPackages (p: [ p.unicorn ]))
           ] ++ testTools;
           inputsFrom = [ anamorph.env ];
           ARM_CLANG = "arm-clang";

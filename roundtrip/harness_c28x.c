@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include "vars.h"
 
@@ -50,6 +51,20 @@ static void on_signal(int sig)
     if (write(1, buf, n) < 0) _exit(4);
     _exit(3);
 }
+
+#ifdef IRQ
+/* The program's interrupt handler, every 50 microseconds */
+void IRQ(void);
+static void interrupt(int sig) { (void)sig; IRQ(); }
+static void start_interrupts(void)
+{
+    timer_t t;
+    struct sigevent e = { .sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1 };
+    struct itimerspec every = { { 0, 50000 }, { 0, 50000 } };
+    signal(SIGUSR1, interrupt);
+    if (timer_create(CLOCK_MONOTONIC, &e, &t) || timer_settime(t, 0, &every, 0)) { perror("timer"); exit(2); }
+}
+#endif
 
 static uint32_t xs;
 static uint32_t rnd(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; return xs; }
@@ -93,6 +108,9 @@ int main(int argc, char **argv)
     }
     volatile uint16_t *sel = var("rt_sel"), *sink = var("rt_sink");
     volatile uint16_t *ins[4] = { var("rt_in0"), var("rt_in1"), var("rt_in2"), var("rt_in3") };
+#ifdef IRQ
+    start_interrupts();
+#endif
     for (int t = 0; t < tests; t++) {
         xs = 0x9e3779b9u ^ (uint32_t)(t * 7919);
         for (int v = 0; v < vectors; v++) {

@@ -16,6 +16,10 @@ module Disasm.Core
   , DecodeError(..)
   , Image(..)
   , Isa(..)
+  , Assembler(..)
+  , AsmStyle(..)
+  , Piece(..)
+  , Target(..)
   , Semantics
   , mkSemantics
   , semLift
@@ -117,7 +121,44 @@ data Isa = Isa
     -- | Instruction alignment in address units (Thumb: 2 bytes, C28x: 1
     -- word): the step for a whole-image sweep for call sites.
   , isaAlign  :: Int
+    -- | How its code is written for the C compiler's assembler.
+  , isaAsm    :: Maybe Assembler
   }
+
+-- | How to write an ISA's code as assembly within C
+-- ("Disasm.Decompile.Assembly").
+data Assembler = Assembler
+  { asStyle     :: AsmStyle
+  , asPrologue  :: Word64 -> [[Piece]]  -- ^ before the code that starts at this address
+                                        --   (section, alignment)
+  , asEntry     :: String -> [[Piece]]  -- ^ where the function of this name starts
+  , asOutside   :: String -> [[Piece]]  -- ^ declares another function it leads to
+  , asEnd       :: [[Piece]]
+    -- | One instruction: its bits, with what leads out of the function by
+    -- name. Given each code address it leads to, and the names of data.
+    -- 'Left': it cannot be moved.
+  , asInsn      :: [(Word64, Target)] -> (Word64 -> Piece) -> Instruction -> Either String [Piece]
+  , asUnits     :: [Word16] -> String   -- ^ data between the instructions
+  , asConstants :: Instruction -> Maybe (Word64, Word64)
+                                        -- ^ constants it reads from near the code, which
+                                        --   must move with it: from, to
+  , asPassed    :: [(String, Bool)] -> Bool -> Bool
+                                        -- ^ whether the C compiler passes a function's
+                                        --   parameters, printed in this order, in these
+                                        --   registers; with each, whether it is declared a
+                                        --   pointer (and whether others are on the stack)
+  }
+
+-- | GNU C takes any number of lines in a statement, TI's one, and keeps
+-- the statements' order.
+data AsmStyle = OneStatement | PerLine
+
+-- | Text for the assembler, or the name of something in the C text.
+data Piece = Text !String | Name !String
+
+-- | A code address an instruction leads to: in the function (its label), or
+-- another function.
+data Target = Here !String | There !String
 
 -- | What an ISA supplies so "Disasm.Decompile" can lift its code. Built
 -- only by 'mkSemantics', so every lifter's output keeps the rules the

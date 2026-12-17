@@ -14,7 +14,9 @@ program should do is known without one:
      the C28x's memory (c28x_mem.h);
   3. results and variables are compared after every call;
   4. cl2000 compiles the decompiled C too, as it is (compile only: there is
-     nothing to run it on).
+     nothing to run it on);
+  5. the functions printed as assembly, compiled and put where they were,
+     have the bits they had.
 
 So the lifter is tested against a compiler that did not read the manual
 with our eyes. On the C28x a char has 16 bits: (u)int8_t is (u)int16_t in
@@ -41,7 +43,6 @@ import run as common  # noqa: E402  (the corpus' test functions and their driver
 
 FLASH = 0x3d8000
 MEM = 0x60000000        # c28x_mem.h
-CPU_OPS = ['EALLOW', 'EDIS', 'DINT', 'EINT', 'ESTOP0', 'ASP', 'NASP', 'C28ADDR', 'SETC(x)', 'CLRC(x)']
 
 # The C28x aligns values of two and four words to two words, the MSP430 to
 # one.
@@ -103,38 +104,90 @@ def spelled_out(text):
     return re.sub(r'(uint8_t \w+\[\w*\] = )"((?:[^"\\]|\\.)*)"', chars, text)
 
 
+PERIPHERALS = {n: int(a, 16) for n, a in re.findall(
+    r'\("(\w+)", (0x[0-9A-F]+), ', open(os.path.join(common.DISASM, 'isa-c28x', 'Disasm', 'ISA', 'C28x', 'F2806x.hs')).read())}
+
+
+def peripherals(text):
+    """A peripheral's address, which TI's headers would declare (here a
+    number that happens to be one)."""
+    return re.sub(r'&(\w+)\b', lambda m: hex(PERIPHERALS[m[1]]) if m[1] in PERIPHERALS else m[0], text)
+
+
 def on_host(text):
     """The decompiled C with its memory in MEM."""
+    text = peripherals(text)
     text = re.sub(r'uint16_t frame\[(0x[0-9a-f]+)\];', r'uint16_t *frame FRAME = rt_push(\1);', text)
     text = re.sub(r'\(uintptr_t\)&frame\[(0x[0-9a-f]+)\]', r'ADDR(&frame[\1])', text)
     # an address, in parentheses or a number, right after a pointer cast
     text = re.sub(r'(\*\))(0x[0-9a-f]+)', r'\1W(\2)', text)
-    text = re.sub(r'((?:_t|\}) \*\))\(', r'\1W(', text)
+    text = re.sub(r'(\(volatile [\w ]+ \*\))(\w+)', lambda m: m[0] if m[2] == 'W' else f'{m[1]}W({m[2]})', text)
+    text = re.sub(r'((?:_t|float|\}|struct \w+) \*\))\(', r'\1W(', text)
+    # a variable that is a pointer, read as a number
+    for p in pointers(text):
+        text = re.sub(rf'\(uint32_t\){p}\b(?!->|\[)', f'((uint32_t)ADDR({p}))', text)
+        text = wrapped(text, p)
     return text
+
+
+def wrapped(text, p):
+    """An index wraps around like the address, at 32 bits: here it must be
+    signed for that."""
+    out = ''
+    while m := re.search(rf'(?<!\w){p}\[', text):
+        inside, rest = closing(text[m.end():], '[]')
+        out += f'{text[:m.end()]}(int32_t)({inside})]'
+        text = rest
+    return out + text
+
+
+def pointers(text):
+    """The variables and parameters of one function declared as pointers."""
+    return set(re.findall(r'\bvolatile (?:struct )?\w+ \*(\w+)(?=[;,)]| = )', text))
 
 
 def through_pointers(text):
     """Calls through pointers, (*(T (*)())F)(/*ACC*/ x, /*stk_m4*/ y), as
     rt_call(F, (struct rt_args){ .ACC = x, .stk_m4 = y }): an argument on the
-    C28x is in the register it is named for, not in a position."""
+    C28x is in the register it is named for, not in a position. A float is
+    there as its bits (the types are given if there is one). What it returns
+    is ACC:P, so a result of 32 bits or less is in the high half. The stack is
+    memory: its arguments are passed by the 16-bit unit, as the function may
+    read one in two halves."""
     out, names = '', set()
     while True:
-        m = re.search(r'\(\*\((\w+) \(\*\)\(\)\)', text)
+        m = re.search(r'\(\*\((\w+) \(\*\)\(([^()]*)\)\)', text)
         if not m:
             return out + text, names
         f, rest = closing(text[m.end():])
         args, rest = closing(rest[1:])
         pairs = re.findall(r'/\*(\w+)\*/ (.*?)(?=, /\*\w+\*/ |$)', args, re.S)
+        types = m.group(2).split(', ') if m.group(2) else [''] * len(pairs)
+        pairs = units([(n, f'as_u32({e})' if t == 'float' else e) for (n, e), t in zip(pairs, types, strict=True)])
         names |= {n for n, _e in pairs}
-        out += text[:m.start()] + f'(({m.group(1)})rt_call({f}, (struct rt_args){{ {", ".join(f".{n} = {e}" for n, e in pairs)} }}))'
+        result = 'as_f32(' if m.group(1) == 'float' else f'(({m.group(1)})'
+        wide = m.group(1) == 'uint64_t'
+        result, high = (result, '') if wide else (result + '(', ' >> 32)')
+        out += text[:m.start()] + f'{result}rt_call({f}, (struct rt_args){{ {", ".join(f".{n} = {e}" for n, e in pairs)} }}){high})'
         text = rest
 
 
-def closing(text):
+def units(pairs):
+    """The arguments, those on the stack cut into 16-bit units. They lie next
+    to each other from SP-3 down, which says how long each is."""
+    out, edge = [], 2
+    stack = sorted((int(n[5:], 16), e) for n, e in pairs if n.startswith('stk_m'))
+    for at, e in stack:
+        out += [(f'stk_m{at - i:x}', f'(uint16_t)((uint32_t)({e}) >> {16 * i})') for i in range(at - edge)]
+        edge = at
+    return [(n, e) for n, e in pairs if not n.startswith('stk_m')] + out
+
+
+def closing(text, pair='()'):
     """What comes before the parenthesis that closes an open one, and after."""
     depth = 1
     for i, c in enumerate(text):
-        depth += (c == '(') - (c == ')')
+        depth += (c == pair[0]) - (c == pair[1])
         if depth == 0:
             return text[:i], text[i + 1:]
     raise ValueError('no closing parenthesis')
@@ -151,16 +204,29 @@ def dispatch(sigs, names):
         args = []
         for p in ([] if params == 'void' else params.split(', ')):
             n = p.split()[-1]
+            ptr, n = n.startswith('*'), n.lstrip('*')
             w, sh = (n, 0) if n in names else whole.get(n, (n, 0))
             names.add(w)
-            args.append(f'a.{w} >> {sh}')
+            # (a 32-bit one on the stack is two units)
+            if n.startswith('stk_m') and not p.startswith(('uint16_t ', 'int16_t ', 'uint8_t ', 'int8_t ')):
+                high = f'stk_m{int(n[5:], 16) - 1:x}'
+                names.add(high)
+                value = f'(a.{n} | a.{high} << 16)'
+            else:
+                value = f'a.{w}'
+            args.append(f'W({value})' if ptr else f'as_f32({value})' if p.startswith('float ') else f'{value} >> {sh}')
         call = f'sub_{a}({", ".join(args)})'
-        cases += f'    case 0x{a}: ' + (f'{call}; return 0;' if ret == 'void' else f'return {call}{".r[0]" if ret == "fw_ret" else ""};') + '\n'
+        if ret == 'float':
+            call = f'as_u32({call})'
+        result = call if ret == 'uint64_t' else f'(uint64_t){call}{".r[0]" if ret == "fw_ret" else ""} << 32'
+        cases += f'    case 0x{a}: ' + (f'{call}; return 0;' if ret == 'void' else f'return {result};') + '\n'
     return (f'struct rt_args {{ uint32_t {", ".join(sorted(names | {"ACC"}))}; }};\nuint64_t rt_call(uint32_t f, struct rt_args a);\n',
             f'\nuint64_t rt_call(uint32_t f, struct rt_args a)\n{{\n    switch (f & 0x3fffff) {{\n{cases}    }}\n    __builtin_trap();\n}}\n')
 
 
 def one(src, opt, out, decompiler, cgt, nvec):
+    # (a program for the C28x alone has assembly in it: the host cannot run it)
+    runs = os.path.basename(os.path.dirname(src)) != 'c28x'
     name = os.path.splitext(os.path.basename(src))[0]
     d = os.path.join(out, f'{name}.{opt}')
     shutil.rmtree(d, ignore_errors=True)
@@ -180,6 +246,8 @@ def one(src, opt, out, decompiler, cgt, nvec):
 
     text = open(src).read()
     tests = common.protos(text)
+    # (these wait for an interrupt)
+    nvec = min(nvec, 40) if 'on_irq(void)' in text else nvec
     open(os.path.join(d, 'prog.c'), 'w').write(spelled_out(text))
     open(os.path.join(d, 'driver.c'), 'w').write(common.driver(tests))
     os.makedirs(os.path.join(d, 'inc'))
@@ -188,12 +256,15 @@ def one(src, opt, out, decompiler, cgt, nvec):
     # 1. the C28x program
     cl = [f'{cgt}/bin/cl2000', '-v28', '-ml', '-mt', '--abi=eabi', f'-O{opt}', '--c11', f'-I{cgt}/include',
           '-Duint8_t=uint16_t', '-Dint8_t=int16_t', '-c']
+    fpu = common.needs_floats(text)
+    if fpu:
+        cl.insert(2, '--float_support=fpu32')
     for f in ('prog', 'driver'):
         rc, o, e = sh([*cl, f + '.c', f'--output_file={f}.obj'])
         if rc:
             return fail('c28x-compile', errors(o, e))
     rc, o, e = sh([f'{cgt}/bin/lnk2000', '--abi=eabi', '--ram_model', '--entry_point=rt_drive', 'prog.obj', 'driver.obj',
-                   os.path.join(HERE, 'c28x.cmd'), f'-i{cgt}/lib', '-l', 'rts2800_ml_eabi.lib', '-o', 'c28x.out'])
+                   os.path.join(HERE, 'c28x.cmd'), f'-i{cgt}/lib', '-l', 'rts2800_fpu32_eabi.lib' if fpu else 'rts2800_ml_eabi.lib', '-o', 'c28x.out'])
     if rc or not os.path.exists(os.path.join(d, 'c28x.out')):
         return fail('c28x-link', errors(o, e))
     elf = Elf(os.path.join(d, 'c28x.out'))
@@ -205,6 +276,8 @@ def one(src, opt, out, decompiler, cgt, nvec):
                 flash.update((a + i, w) for i, w in enumerate(ws))
     image = [flash.get(a, 0xffff) for a in range(FLASH, max(flash) + 1)]
     open(os.path.join(d, 'ref.bin'), 'wb').write(struct.pack('>%dH' % len(image), *image))
+
+    funcs = {v: nm for nm, v, _s, typ, _b in elf.syms if typ == 2 and v >= FLASH}
 
     # 2. the reference
     ir = ['clang', '--target=msp430', '-std=c11', '-O0', '-Xclang', '-disable-O0-optnone', '-ffreestanding', '-w',
@@ -222,47 +295,55 @@ def one(src, opt, out, decompiler, cgt, nvec):
                 return errors(o, e)
         return ''
 
-    bad = ref_objects('zero')
-    if bad:
-        return fail('ref-compile', bad)
-    size = {nm: s for _v, s, typ, bind, _f, nm in
-            common.syms(os.path.join(d, 'prog.o')) + common.syms(os.path.join(d, 'driver.o')) if typ == 1 and bind}
-    # (the variables of one size in both: a pointer has two words there)
-    both = sorted((v, nm, s) for nm, v, s, typ, bind in elf.syms
-                  if typ == 1 and bind and v < FLASH and size.get(nm) == s)
-    open(os.path.join(d, 'vars.h'), 'w').write(
-        '#define VARS ' + ' '.join(f'X(0x{v:x}, {nm}, {s // 2})' for v, nm, s in both) + '\n')
     inc = ['-I.', f'-I{HERE}']
+    irq = next((v for v, nm in funcs.items() if nm == 'on_irq'), None)     # a program with an interrupt handler
     args = [str(len(tests)), str(nvec)]
 
     def ref_run(exe):
-        rc, o, e = sh(['gcc', '-O1', '-w', '-no-pie', *inc, 'prog.o', 'driver.o', os.path.join(HERE, 'harness_c28x.c'), '-o', exe])
+        rc, o, e = sh(['gcc', '-O1', '-w', '-no-pie', *(['-DIRQ=on_irq'] if irq else []), *inc, 'prog.o', 'driver.o', os.path.join(HERE, 'harness_c28x.c'), '-o', exe])
         if rc:
             return fail('ref-link', errors(o, e)), ''
         rc, o, e = sh([f'./{exe}', *args])
         return (fail('ref-run', o[-100:] + e) if rc else None), o
 
-    failed, ref_out = ref_run('ref.exe')
-    if failed:
-        return failed
-    # A program that reads a local it never set has no one right answer, and
-    # on the C28x that is easy to write: a uint8_t b[4] is twice as large as
-    # the uint32_t it shares a union with. So what locals hold at first must
-    # not show.
-    bad = ref_objects('pattern')
-    if bad:
-        return fail('ref-compile', bad)
-    failed, other = ref_run('ref-pattern.exe')
-    if failed:
-        return failed
-    if other != ref_out:
-        t = next((a.split()[0] for a, b in zip(ref_out.splitlines(), other.splitlines()) if a != b), '0')
-        return fail('ref-unset', f'{tests[int(t)][1]}: the result depends on a local that was never set')
+    def reference():
+        """What the program prints; else what is wrong with it."""
+        bad = ref_objects('zero')
+        if bad:
+            return fail('ref-compile', bad), ''
+        size = {nm: s for _v, s, typ, bind, _f, nm in
+                common.syms(os.path.join(d, 'prog.o')) + common.syms(os.path.join(d, 'driver.o')) if typ == 1 and bind}
+        # (the variables of one size in both: a pointer has two words there)
+        both = sorted((v, nm, s) for nm, v, s, typ, bind in elf.syms
+                      if typ == 1 and bind and v < FLASH and size.get(nm) == s)
+        open(os.path.join(d, 'vars.h'), 'w').write(
+            '#define VARS ' + ' '.join(f'X(0x{v:x}, {nm}, {s // 2})' for v, nm, s in both) + '\n')
+        failed, ref_out = ref_run('ref.exe')
+        if failed:
+            return failed, ''
+        # A program that reads a local it never set has no one right answer, and
+        # on the C28x that is easy to write: a uint8_t b[4] is twice as large as
+        # the uint32_t it shares a union with. So what locals hold at first must
+        # not show.
+        bad = ref_objects('pattern')
+        if bad:
+            return fail('ref-compile', bad), ''
+        failed, other = ref_run('ref-pattern.exe')
+        if failed:
+            return failed, ''
+        if other != ref_out:
+            t = next((a.split()[0] for a, b in zip(ref_out.splitlines(), other.splitlines()) if a != b), '0')
+            return fail('ref-unset', f'{tests[int(t)][1]}: the result depends on a local that was never set'), ''
+        return None, ref_out
+
+    if runs:
+        failed, ref_out = reference()
+        if failed:
+            return failed
 
     # 3. decompile: the program's functions, and whatever they call
-    funcs = {v: nm for nm, v, _s, typ, _b in elf.syms if typ == 2 and v >= FLASH}
-    own = {nm for _v, _s, typ, _b, _f, nm in
-           common.syms(os.path.join(d, 'prog.o')) + common.syms(os.path.join(d, 'driver.o')) if typ == 2}
+    # (the compiler's labels, $C$L1, are called functions too)
+    own = {nm for f in ('prog.obj', 'driver.obj') for nm, *_ in Elf(os.path.join(d, f)).syms if '$' not in nm}
     todo = {v for v, nm in funcs.items() if nm in own}
     drive = next(v for v, nm in funcs.items() if nm == 'rt_drive')
     dec = {}
@@ -274,39 +355,54 @@ def one(src, opt, out, decompiler, cgt, nvec):
         rc, _o, e = sh(cmd, timeout=300)
         if rc:
             return fail('decompile', e)
-        dec = {v: open(os.path.join(d, 'dec', f'0x{v:x}.c')).read() for v in todo}
+        dec = {v: common.function(os.path.join(d, 'dec'), v) for v in todo}
         called = {int(x, 16) for t in dec.values() for x in re.findall(r'\bsub_([0-9a-f]+)\(', t)}
         if called <= todo:
             break
         todo |= called
     sigs = [l + ';' for v in sorted(dec) for l in dec[v].splitlines()
-            if re.match(r'^(void|u?int\d+_t|fw_ret) sub_[0-9a-f]+\(.*\)$', l)]
+            if re.match(r'^(void|u?int\d+_t|float|fw_ret) sub_[0-9a-f]+\(.*\)$', l)]
     whole = '\n'.join(f'/* {funcs.get(v, "?")} */\n{dec[v]}' for v in sorted(dec))
     res['gotos'] = len(re.findall(r'\bgoto\b', whole))
     res['todo'] = whole.count('TODO')
-    body, names = through_pointers(whole)
+    structs = common.struct_defs(dec.values())
+    body, names = through_pointers('\n'.join(on_host(dec[v]) for v in sorted(dec)))
     rt_args, rt_call = dispatch(sigs, names)
     open(os.path.join(d, 'dec.c'), 'w').write(
-        f'#include "{common.FWDEC}"\n#include "c28x_mem.h"\n' + rt_args + '\n'.join(sigs) + '\n\n' + on_host(body) + rt_call)
+        f'#include "{common.FWDEC}"\n#include "c28x_mem.h"\n' + structs + rt_args + '\n'.join(sigs) + '\n\n' + body + rt_call)
+    got = {funcs.get(v, '?') for v, t in dec.items() if '/* Assembly' in t}
+    if got != common.must_be_assembly(text):
+        return fail('form', f'printed as assembly: {", ".join(sorted(got)) or "nothing"}')
+    got = {funcs.get(v, '?') for v, t in dec.items() if re.search(r'^__interrupt void sub_\w+\(void\)$', t, re.M)}
+    if got != set(re.findall(r'^__interrupt void (\w+)', text, re.M)):
+        return fail('form', f'printed as interrupt handlers: {", ".join(sorted(got)) or "nothing"}')
     defs = [f'-Wl,--defsym,{nm}=0x{MEM + 2 * int(a, 16):x}'
             for nm, a in sorted(set(re.findall(r'\b((?:g|c)_([0-9a-f]+))\b', whole)))]
-    rc, o, e = sh(['gcc', '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-no-pie', *inc, '-c', 'dec.c', '-o', 'dec.o'])
-    if rc:
-        return fail('dec-compile', errors(o, e))
-    rc, o, e = sh(['gcc', '-O1', '-w', '-no-pie', '-DDEC', f'-DDRIVE=sub_{drive:x}', *inc, 'dec.o',
-                   os.path.join(HERE, 'harness_c28x.c'), '-o', 'dec.exe', *defs])
-    if rc:
-        return fail('dec-link', errors(o, e))
+    if runs:
+        rc, o, e = sh(['gcc', '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-no-pie', *inc, '-c', 'dec.c', '-o', 'dec.o'])
+        if rc:
+            return fail('dec-compile', errors(o, e))
+        rc, o, e = sh(['gcc', '-O1', '-w', '-no-pie', '-DDEC', f'-DDRIVE=sub_{drive:x}', *([f'-DIRQ=sub_{irq:x}'] if irq else []), *inc, 'dec.o',
+                       os.path.join(HERE, 'harness_c28x.c'), '-o', 'dec.exe', *defs])
+        if rc:
+            return fail('dec-link', errors(o, e))
 
-    # 4. is it C that cl2000 takes? (the CPU control operations are the
-    # reader's to define)
+    # 4. is it C that cl2000 takes, with the header it comes with?
     open(os.path.join(d, 'again.c'), 'w').write(
-        f'#include "{common.FWDEC}"\n' + ''.join(f'#define {m}\n' for m in CPU_OPS) + '\n'.join(sigs) + '\n\n' + whole)
-    rc, o, e = sh([*cl, '-O0', f'-I{cgt}/include', 'again.c'])
+        '#include "dec/image.h"\n\n' + whole)
+    rc, o, e = sh([*cl, '-O0', f'-I{cgt}/include', f'-I{os.path.dirname(common.FWDEC)}', 'again.c'])
     if rc:
         return fail('ti-compile', errors(o, e))
 
-    # 5. compare
+    # 5. the same functions as assembly, at their addresses: the same bits
+    bad = same_bits(d, sh, cmd, dec, image, [*cl, f'-I{os.path.dirname(common.FWDEC)}'], cgt)
+    if bad:
+        return fail('assembly', bad)
+
+    # 6. compare
+    if not runs:
+        res['status'] = 'ok'
+        return res
     rc, dec_out, e = sh(['./dec.exe', *args], timeout=60)
     if dec_out == ref_out:
         res['status'] = 'ok'
@@ -322,6 +418,37 @@ def one(src, opt, out, decompiler, cgt, nvec):
     return fail('dec-short', dec_out[-100:] + e)
 
 
+def same_bits(d, sh, cmd, dec, image, cl, cgt):
+    """What is wrong with the functions printed as assembly, if anything."""
+    os.makedirs(os.path.join(d, 'asm'), exist_ok=True)
+    rc, o, e = sh([x if x != 'dec' else 'asm' for x in cmd] + ['--assembly'], timeout=300)
+    if rc:
+        return e
+    texts = {v: open(os.path.join(d, 'asm', f'0x{v:x}.c')).read() for v in dec}
+    # (a jump table is not moved: such a function is C there too)
+    done = [v for v in sorted(dec) if '/* Assembly' in texts[v]]
+    for v in done:
+        rc, o, e = sh([*cl, f'asm/0x{v:x}.c', f'--output_file=asm/{v:x}.obj'])
+        if rc:
+            return f'sub_{v:x}: ' + next((x for x in (o + e).splitlines() if 'error' in x), o + e)
+    for v in done:
+        obj = Elf(os.path.join(d, 'asm', f'{v:x}.obj'))
+        at = v - next(x for n, x, *_ in obj.syms if n == f'sub_{v:x}')
+        # (one at a time: functions can share code)
+        open(os.path.join(d, 'asm', 'at.cmd'), 'w').write(
+            ''.join(f'sub_{w:x} = 0x{w:x};\n' for w in sorted(dec) if w != v) +
+            f'MEMORY {{ PAGE 0: ALL : origin = 0x{at:x}, length = 0x10000 }}\nSECTIONS {{ .text : > ALL PAGE 0 }}\n')
+        rc, o, e = sh([f'{cgt}/bin/lnk2000', '--abi=eabi', f'--entry_point=sub_{v:x}', f'asm/{v:x}.obj', 'asm/at.cmd', '-o', 'asm/at.out'])
+        if rc:
+            return f'sub_{v:x}: ' + (next((x for x in (o + e).splitlines() if 'error' in x), o + e))
+        for a, ws in Elf(os.path.join(d, 'asm', 'at.out')).loads():
+            was = image[a - FLASH:a - FLASH + len(ws)]
+            if list(ws) != was:
+                k = next(i for i, (x, y) in enumerate(zip(ws, was)) if x != y)
+                return f'sub_{v:x}: 0x{a + k:x} is {ws[k]:#x}, was {was[k]:#x}'
+    return ''
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--cgt', default=os.environ.get('C2000_CGT', ''))
@@ -333,8 +460,9 @@ def main():
     a = ap.parse_args()
     if not os.path.exists(os.path.join(a.cgt, 'bin', 'cl2000')):
         sys.exit("no cl2000: give --cgt DIR (nix build .#c2000-cgt) or $C2000_CGT")
-    corpus = os.path.join(HERE, 'corpus')
-    files = a.files or sorted(os.path.join(corpus, f) for f in os.listdir(corpus) if f.endswith('.c'))
+    files = a.files or common.corpus('') + common.corpus('c28x')
+    # (TI's fpu32 computes doubles in software)
+    files = [f for f in files if not common.needs_doubles(open(f).read())]
     files = [os.path.abspath(f) for f in files]
     decompiler = common.find_decompiler()
     results = []

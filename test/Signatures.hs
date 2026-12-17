@@ -18,15 +18,17 @@ import           Disasm.Core
   , Endian(LittleEndian)
   , Image(Image, imgBase, imgRead, imgSize)
   , Instruction(Instruction, insnAddr)
-  , Isa(Isa, isaAlign, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
   , mkSemantics
   )
 import           Disasm.Decompile.Program (Sig(sigParams, sigRets), buildProgram, sigOf)
 import           Disasm.IR
   ( RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
-          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+        ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
+          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmViews, rmVirtual )
+  , views
   )
 import           Disasm.IR.Typed
   ( Expr(RegE, Rel)
@@ -56,12 +58,12 @@ s = reg "S"
 
 rm :: RegModel
 rm = RegModel
-  { rmViews = [("A", ["AL", "AH"])]
-  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmRareArgs = []
+  { rmViews = views [("A", ["AL", "AH"])]
+  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmRareRets = [], rmPair = Nothing, rmFloatReg = const False
   , rmArgRegs = ["A", "AL", "AH", "X", "Y"], rmCallerSave = ["A", "AL", "AH", "X", "Y"]
-  , rmRetRegs = ["A", "X"], rmArgsPositional = False
+  , rmRetRegs = ["A", "X"], rmArgOrder = []
   , rmRegs = regFile [SomeReg a, SomeReg x, SomeReg y, SomeReg al, SomeReg ah, SomeReg s]
-  , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
+  , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmControl = const Nothing, rmDeclares = const [], rmDevice = const Nothing, rmHandler = Nothing
   , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
   , rmAddrBits = 32 }
 
@@ -79,7 +81,7 @@ signatures fs =
     isa = Isa { isaName = "test", isaUnit = WordAddressed 16, isaEndian = LittleEndian
               , isaDecode = \_ at -> if M.member at code then Right (Instruction at 1 "" [] [] Nothing)
                                                          else Left (DecodeError at "no code")
-              , isaFormat = const "", isaSem = Just sem, isaAlign = 1 }
+              , isaFormat = const "", isaSem = Just sem, isaAlign = 1, isaAsm = Nothing }
 
 call :: Word64 -> Stmt
 call f = Call (cnst (toInteger f) :: Expr 'W32) std [] []

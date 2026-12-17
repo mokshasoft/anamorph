@@ -6,3 +6,6 @@ HANDOFF.md
 result
 result-*
 __pycache__/
+# what a compiler leaves
+*.obj
+*.o

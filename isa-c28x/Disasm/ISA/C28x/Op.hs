@@ -225,6 +225,37 @@ data Op
   | MOV32_STF_mem32
   | PUSH_RB
   | POP_RB
+  | ABSF32_RaH_RbH
+  | ADDF32_RaH_RbH_RcH
+  | CMPF32_RaH_RbH
+  | EINVF32_RaH_RbH
+  | EISQRTF32_RaH_RbH
+  | F32TOI16_RaH_RbH
+  | F32TOI16R_RaH_RbH
+  | F32TOI32_RaH_RbH
+  | F32TOUI16_RaH_RbH
+  | F32TOUI16R_RaH_RbH
+  | F32TOUI32_RaH_RbH
+  | FRACF32_RaH_RbH
+  | I16TOF32_RaH_RbH
+  | I16TOF32_RaH_mem16
+  | I32TOF32_RaH_mem32
+  | I32TOF32_RaH_RbH
+  | MACF32_R7H_R3H_mem32_IndXAR7_Inc
+  | MAXF32_RaH_RbH
+  | MAXF32_RaH_RbH_MOV32_RcH_RdH
+  | MINF32_RaH_RbH
+  | MINF32_RaH_RbH_MOV32_RcH_RdH
+  | MOV16_mem16_RaH
+  | MOVD32_RaH_mem32
+  | MPYF32_RaH_RbH_RcH
+  | RESTORE
+  | SUBF32_RaH_RbH_RcH
+  | UI16TOF32_RaH_mem16
+  | UI16TOF32_RaH_RbH
+  | UI32TOF32_RaH_mem32
+  | UI32TOF32_RaH_RbH
+  | ZEROA
   | ASR_AX_T
   | FLIP_AX
   | LSL_AX_T
@@ -235,6 +266,8 @@ data Op
   | MOV_PM_AX
   | NEG_AX
   | NOT_AX
+  | MPYF32_RaH_RbH_RcH_ADDF32_RdH_ReH_RfH
+  | MPYF32_RaH_RbH_RcH_SUBF32_RdH_ReH_RfH
   | BANZ_16bitOffset_ARn_Dec
   | LCR_IndXARn
   | MOV_XARn_PC
@@ -247,6 +280,13 @@ data Op
   | XBANZ_pma_Ind_Dec_ARPn
   | XBANZ_pma_Ind0_Inc_ARPn
   | XBANZ_pma_Ind0_Dec_ARPn
+  | CMPF32_RaH_K16FHi
+  | CMPF32_RaH_K0_0
+  | MAXF32_RaH_K16FHi
+  | MINF32_RaH_K16FHi
+  | MOVIZ_RaH_K16FHiHex
+  | MOVXI_RaH_K16FLoHex
+  | ZERO_RaH
   | ADD_ACC_K16bit_Shl_K0_15
   | ASR64_ACC_Colon_P_K1_16
   | B_16bitOffset_COND
@@ -265,6 +305,19 @@ data Op
   | INTR_INTx
   | OR_ACC_K16bit_Shl_K0_15
   | XOR_ACC_K16bit_Shl_K0_15
+  | ADDF32_RdH_ReH_RfH_MOV32_mem32_RaH
+  | ADDF32_RdH_ReH_RfH_MOV32_RaH_mem32
+  | MACF32_R3H_R2H_RdH_ReH_RfH_MOV32_RaH_mem32
+  | MACF32_R7H_R6H_RdH_ReH_RfH_MOV32_RaH_mem32
+  | MOV32_RaH_mem32_CNDF
+  | MOV32_RaH_RbH_CNDF
+  | MPYF32_RdH_ReH_RfH_MOV32_RaH_mem32
+  | MPYF32_RdH_ReH_RfH_MOV32_mem32_RaH
+  | NEGF32_RaH_RbH_CNDF
+  | SUBF32_RdH_ReH_RfH_MOV32_RaH_mem32
+  | SUBF32_RdH_ReH_RfH_MOV32_mem32_RaH
+  | SWAPF_RaH_RbH_CNDF
+  | TESTTF_CNDF
   | ASR_AX_K1_16
   | LSL_AX_K1_16
   | LSR_AX_K1_16
@@ -284,8 +337,14 @@ data Op
   | MOVL_XAR6_K22bit
   | MOVL_XAR7_K22bit
   | SETFLG_FLAG_VALUE
+  | ADDF32_RaH_K16FHi_RbH
+  | MPYF32_RaH_K16FHi_RbH
+  | SAVE_FLAG_VALUE
+  | SUBF32_RaH_K16FHi_RbH
   | ADDB_SP_K7bit
   | SUBB_SP_K7bit
+  | RPTB_label_loc16
+  | RPTB_label_KRC
   | ADD_loc16_K16bitSigned
   | ADDB_ACC_K8bit
   | ADDCU_ACC_loc16
@@ -401,6 +460,9 @@ data Op
   | SETC_Mode
   | SUB_ACC_loc16_Shl_K0
   | SUB_ACC_loc16_Shl_K16
+  | MOV32_Ind_0_Colon_16bitAddr_loc32
+  | MOV32_loc32_Ind_0_Colon_16bitAddr
+  | MOVST0_FLAG
   | ADD_AX_loc16
   | ADD_loc16_AX
   | ADDB_AX_K8bitSigned

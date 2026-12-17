@@ -3,14 +3,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Flatten an ELF executable (32 or 64 bits) into a raw image, and list its symbols.
 
-    elfimg.py image  <elf> <out.bin> [limit]
+    elfimg.py image  <elf> <out.bin> [code end]
                                        -> prints the base address (hex)
     elfimg.py syms   <elf>             -> "value size type bind file name" per symbol
     elfimg.py segs   <elf>             -> "vaddr filesz memsz flags offset" per PT_LOAD
 
 The image covers every PT_LOAD segment from the lowest address, gaps and
-.bss zero-filled (with a limit, only what is below that address: the
-code under test without the libraries and data after it), so addresses in it are the program's run-time addresses.
+.bss zero-filled, so addresses in it are the program's run-time addresses.
+With a code end, the code from that address on (the libraries) is all ones,
+while the constants stay: a table of handlers there says what is called
+through it. And it ends at a gap of more than 1 MB (the RAM of a
+microcontroller, far from its flash).
 Only the standard library is used.
 """
 import struct
@@ -91,14 +94,28 @@ def main():
     cmd, path = sys.argv[1], sys.argv[2]
     b = read(path)
     if cmd == 'image':
-        limit = int(sys.argv[4], 0) if len(sys.argv) > 4 else 1 << 64
-        segs = [s for s in segments(b) if s[0] < limit]
-        base = min(v for v, *_ in segs)
-        end = min(limit, max(v + m for v, _f, m, *_ in segs))
+        code_end = int(sys.argv[4], 0) if len(sys.argv) > 4 else None
+        segs = sorted(segments(b))
+        # From the first code on: the ELF headers and symbol tables before it
+        # are no part of a firmware image, and full of bytes that look like
+        # calls.
+        base = min((s[3] for s in sections(b) if s[2] & 4), default=segs[0][0])      # SHF_EXECINSTR
+        if code_end is not None:
+            for i in range(1, len(segs)):
+                if segs[i][0] - (segs[i - 1][0] + segs[i - 1][2]) > 1 << 20:
+                    segs = segs[:i]
+                    break
+        # (nor is memory that starts as zeros)
+        end = max(v + f for v, f, *_ in segs)
         img = bytearray(end - base)
         for v, f, _m, _fl, o in segs:
-            part = b[o:o + min(f, end - v)]
-            img[v - base:v - base + len(part)] = part
+            skip = max(0, base - v)
+            part = b[o + skip:o + min(f, end - v)]
+            img[v + skip - base:v + skip - base + len(part)] = part
+        for s in sections(b) if code_end is not None else []:
+            lo, hi = max(s[3], code_end), min(s[3] + s[5], end)
+            if s[2] & 4 and lo < hi:           # SHF_EXECINSTR
+                img[lo - base:hi - base] = b'\xff' * (hi - lo)
         with open(sys.argv[3], 'wb') as out:
             out.write(img)
         print(hex(base))

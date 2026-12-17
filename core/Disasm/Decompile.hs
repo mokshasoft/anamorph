@@ -16,35 +16,41 @@ module Disasm.Decompile
   , decompileMany
   , Printed(..)
   , decompileNoted
+  , decompileAs
+  , decompileInSteps
+  , Work(..)
+  , Form(..)
+  , header
   , functionsOf
   ) where
 
 import           Data.Char (isAlphaNum)
-import           Data.List (intercalate, nub, sortOn)
+import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
-  , Image
-  , Isa(isaName, isaSem, isaUnit)
+  , Image(imgBase, imgSize)
+  , Isa(isaAsm, isaName, isaSem, isaUnit)
+  , Piece(Name, Text)
   , Semantics
   , semLift
   , semRegs
   )
+import           Disasm.Decompile.Assembly (assembly, joined)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
   , TTerm(TTIf, TTRet, TTSwitch)
   , checkFunction
-  , functionBlocks
-  , linkReturns
+  , liftInsns
   )
 import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcKeep, lcResults, lcRm)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , annotateCalls
-  , boundSwitches
   , constBranches
   , dse
   , foldConds
@@ -57,24 +63,45 @@ import           Disasm.Decompile.Flow
   , threadJumps
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots, frSpRange)
+  ( Frame(frAtEntry, frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots, frSpRange)
+  , OnStack(OnStack)
   , framePass
   , isStackArg
   , slotName
+  , stackArg
+  )
+import           Disasm.Decompile.Pointers
+  ( Kind(Floating, Signed, Unsigned)
+  , Layout(loName, loOnly)
+  , Place(Global, Var)
+  , Solved
+  , fromNotes
+  , scalarKind
+  , solve
   )
 import           Disasm.Decompile.Print
   ( Ctx(Ctx)
-  , Globals(gSizes, gVotes)
+  , FloatVotes(fvNamed)
+  , Globals(gFloatAt, gFloats, gPointers, gSizes, gVotes)
   , arrayDecls
   , arraysOf
+  , called
   , cExprs
   , ctype
+  , floatVotes
   , frameStorage
   , globalsOf
   , hexA
   , intoStructs
-  , ioRead
+  , layoutDecl
+  , loadedPointers
   , lowerC
+  , passed
+  , passedKind
+  , placeOf
+  , pointedVars
+  , pointerFacts
+  , pointerType
   , recordDecls
   , recordsIn
   , recordsOf
@@ -86,7 +113,9 @@ import           Disasm.Decompile.Print
   )
 import           Disasm.Decompile.Program
   ( Program(pFuncs)
-  , Sig(sigCalled, sigClobbers, sigLeaves, sigParams, sigRets, sigStack)
+  , Sig
+        ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
+          sigStack )
   , buildProgram
   , sigOf
   )
@@ -94,29 +123,38 @@ import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Rename (Refused, identifiers, namesFrom, rename)
 import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (gotoCounts, structured, sugar)
+import           Disasm.Decompile.Tables (boundSwitches, functionCode)
+import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR
   ( BinOp(Add)
+  , Control(Declared)
   , Expr(Bin, Const, MemE, RegE)
+  , Handler(hdCompiler, hdKeyword, hdReturn)
   , MemSym(MemVar)
-  , RegModel(rmArgRegs, rmCallerSave, rmIO, rmMemSym, rmRegs, rmRetRegs, rmStackDown, rmVirtual)
+  , RegModel
+        ( rmAddrBits, rmArgRegs, rmCallerSave, rmControl, rmDeclares, rmDevice, rmFloatReg,
+          rmHandler, rmMemSym, rmPair, rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmStackDown,
+          rmVirtual )
   , flatModel
+  , isPair
+  , pairSecond
+  , rmIO
   , rmOverlaps
+  , rmSplit
   )
-import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
 import           Disasm.Notes
-  ( FuncNote(fnComment)
+  ( FuncNote(fnComment, fnTypes)
   , GlobalNote(gnComment, gnType)
-  , Notes(nFuncs, nGlobals)
-  , Type(Scalar)
+  , Notes(nFuncs, nGlobals, nStructs)
+  , Type(Pointer, Scalar)
   , Valid
   , checkNotes
   , noNotes
   , scalarBits
-  , scalarSigned
   , validNotes
   )
-import           Numeric (showHex)
+import           Numeric (readHex, showHex)
 
 -- ---------------------------------------------------------------------------
 -- Entry points
@@ -133,6 +171,10 @@ decompileMany isa img entries = map (\p -> (prEntry p, prText p)) <$> decompileN
 data Printed = Printed
   { prEntry   :: !Word64
   , prText    :: String
+  , prProto   :: [String]       -- ^ its prototype, after the structs it names
+  , prCallees :: M.Map String String
+                                -- ^ the functions it calls, each with a prototype
+                                --   from its registers alone
   , prNames   :: S.Set String   -- ^ the identifiers it uses, before renaming
   , prRefused :: [Refused]      -- ^ names from the notes that could not be given
   }
@@ -141,19 +183,107 @@ data Printed = Printed
 -- structs decide how memory is declared and accessed; names come last, on
 -- the finished text ("Disasm.Decompile.Rename").
 decompileNoted :: Isa -> Image -> Notes -> [Word64] -> Either String [Printed]
-decompileNoted isa img notes entries = case isaSem isa of
+decompileNoted = decompileAs AsC
+
+-- | How functions are printed: as C, where C can say what they do and else
+-- as assembly, or all as assembly.
+data Form = AsC | AsAssembly
+  deriving Eq
+
+-- | A part of the work that can be done by itself, to see how long it takes:
+-- the analysis of the whole image, or of one function.
+data Work = Work
+  { wkFunction :: Maybe Word64
+  , wkSize     :: Int            -- ^ in instructions
+  , wkDone     :: Int            -- ^ evaluated, the work is done
+  }
+
+decompileAs :: Form -> Isa -> Image -> Notes -> [Word64] -> Either String [Printed]
+decompileAs form isa img notes entries = snd <$> decompileInSteps form isa img notes entries
+
+-- | 'decompileAs', and the work for it in the order it is needed.
+decompileInSteps :: Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
+decompileInSteps form isa img notes entries = case isaSem isa of
   Nothing  -> Left ("no decompiler semantics for ISA " ++ isaName isa)
+  Just _ | e : _ <- filter (\e -> e < imgBase img || e >= imgBase img + imgSize img) entries -> Left ("0x" ++ showHex e " is not in the image")
   Just sem -> do
     valid <- checkNotes (unitOf isa) notes
     let prog = buildProgram isa sem img entries
         fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
-        gl   = mconcat [ g | (_, (g, _)) <- fs ]
-        printed e text =
+        gl   = mconcat [ g | (_, (_, g, _)) <- fs ]
+        solved = solvedPointers (unitOf isa) (semRegs sem) (validNotes valid) gl
+        -- in assembly, with the C (or why not) for who reads it
+        inForm e (proto, text) = case (M.lookup e asmOf, M.lookup e unsaid) of
+          (Just (Right ls), w) ->
+            "/* Assembly" ++ maybe "" (": " ++) w ++ " */\n" ++ unlines (filter ("sub_" `isInfixOf`) proto ++ ls)
+            ++ (if form == AsAssembly then "" else "#if 0  /* as C" ++ maybe "" (const ", which is not all it does") w ++ " */\n" ++ text ++ "#endif\n")
+          (Just (Left no), Just w)  -> "/* TODO: not all the machine code does: " ++ w ++ " (nor as assembly: " ++ no ++ ") */\n" ++ text
+          (Just (Left no), Nothing) | form == AsAssembly -> "/* not as assembly: " ++ no ++ " */\n" ++ text
+          _ -> text
+        unsaid = M.fromList [ (e, w) | (e, (Just w, _, _)) <- fs ]
+        declared = M.fromList [ (e, ps) | (e, (_, _, render')) <- fs, let (ps, _, _) = render' gl solved ]
+        -- functions that must be printed in one form go together
+        asmOf = M.unions [ inOne group | group <- groups (S.fromList (if form == AsAssembly then entries else M.keys unsaid)) ]
+        inOne group =
+          let ls = M.fromSet (\e -> maybe (Left "not for this CPU") (\a -> assembly isa sem a (pFuncs prog) dataName img e) (isaAsm isa)) group
+          in case [ no | Left no <- M.elems ls ] of
+               no : _ -> Left no <$ ls
+               []     -> ls
+        groups todo = case S.minView todo of
+          Nothing -> []
+          Just (e, more) -> let g = grow (S.singleton e) (S.singleton e) in g : groups (S.difference more g)
+        grow have new
+          | S.null new = have
+          | otherwise  = let next = S.difference (S.unions [ M.findWithDefault S.empty e links | e <- S.toList new ]) have
+                         in grow (S.union have next) next
+        links = M.fromListWith S.union (concat [ [ (e, S.singleton g), (g, S.singleton e) ]
+                                               | Just a <- [isaAsm isa], e <- entries, g <- S.toList (joined isa sem a prog (\f r -> maybe False (S.member r) (M.lookup f declared)) img e), g `elem` entries ])
+        dataName a = case rmPtrSym (semRegs sem) (toInteger a) of
+          Just (MemVar v) -> Name v
+          _               -> Text ("0x" ++ showHex a "")
+        printed e (proto, text) =
           let names = identifiers text
               (text', refused) = rename (namesFrom notes e names) text
-          in Printed e text' names refused
-    pure [ printed e (render' gl) | (e, (_, render')) <- fs ]
+              named = fst . rename (namesFrom notes e (S.fromList (concatMap (S.toList . identifiers) proto)))
+          in Printed e text' (map named proto) (M.fromList [ (c, p) | c <- S.toList names, Just p <- [plain c] ]) names refused
+        plain c = case stripPrefix "sub_" c of
+          Just h | [(g, "")] <- readHex h -> Just (maybe (unseen c) (plainProto (semRegs sem) c) (sigOf prog g))
+          _ -> Nothing
+        -- not in the image: any arguments, one register of result
+        unseen c = ctype (maximum (rmAddrBits rm : [ T.someBits r | n <- take 1 (rmRetRegs rm), Just r <- [M.lookup n (rmRegs rm)] ])) ++ " " ++ c ++ "();"
+          where rm = semRegs sem
+        -- (calls say what they take, so this asks for every signature)
+        analysis = Work Nothing (sum (map instructions (S.toList (pFuncs prog))))
+                        (sum [ length (sigParams s ++ sigRets s) | f <- S.toList (pFuncs prog), Just s <- [sigOf prog f] ])
+        instructions f = length (liftInsns isa (semLift sem) (pFuncs prog) img f)
+        work (e, (w, g, _)) = Work (Just e) (instructions e) (maybe 0 length w + sum (M.elems (gSizes g)))
+    pure $ (,) (analysis : map work fs) [ printed e (proto, inForm e (proto, text)) | (e, (_, _, render')) <- fs, let (_, proto, text) = render' gl solved ]
+
+-- | A prototype that says only which registers: for a function that is
+-- called and not printed.
+plainProto :: RegModel -> String -> Sig -> String
+plainProto rm name s = (if sigHandler s then maybe "" ((++ " ") . hdKeyword) (rmHandler rm) else "") ++ ret ++ " " ++ name ++ "(" ++ (if null ps then "void" else intercalate ", " ps) ++ ");"
+  where
+    ps = [ typed r ++ " " ++ r | r <- sigParams s ] ++ [ ctype n ++ " " ++ slotName rm c | (c, n) <- sigStack s ]
+    typed r = stype (passedKind rm r) (maybe (rmAddrBits rm) T.someBits (M.lookup r (rmRegs rm)))
+    ret = case sigRets s of
+      _ | not (null (sigLeft s)) -> "fw_ret"
+      []  -> "void"
+      [r] -> typed r
+      rs | isPair rm rs -> ctype 64
+         | otherwise    -> "fw_ret"
+
+-- | What the C of these functions needs declared: the helpers, the CPU's
+-- devices and instructions, and every function's prototype. With it each
+-- function compiles on its own.
+header :: Isa -> [Printed] -> String
+header isa ps = unlines $
+  [ "#ifndef IMAGE_H", "#define IMAGE_H", "#include \"fwdec.h\"" ]
+  ++ maybe [] (\sem -> rmDeclares (semRegs sem) (`S.member` S.unions (map prNames ps))) (isaSem isa)
+  ++ nub (concatMap prProto ps)
+  ++ M.elems (M.withoutKeys (M.unions (map prCallees ps)) (S.fromList [ "sub_" ++ hexA (prEntry p) | p <- ps ]))
+  ++ [ "#endif" ]
 
 unitOf :: Isa -> Int
 unitOf isa = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
@@ -162,30 +292,46 @@ unitOf isa = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
 functionsOf :: Isa -> Image -> [Word64] -> [Word64]
 functionsOf isa img entries = maybe [] (\sem -> S.toList (pFuncs (buildProgram isa sem img entries))) (isaSem isa)
 
--- | One function: what it says about the globals it uses, and its text,
--- given what all the functions printed say.
-decompileWith :: Isa -> Semantics -> Image -> Valid -> Program -> Word64 -> (Globals, Globals -> String)
+-- | Which variables point to which structs: what all the functions printed
+-- say, and a person.
+solvedPointers :: Int -> RegModel -> Notes -> Globals -> Solved
+solvedPointers unitBits rm notes gl = solve unitBits (rmDevice rm) said (gPointers gl)
+  where
+    said = M.fromList ([ (Var f v, l) | (f, fn) <- M.toList (nFuncs notes), (v, n) <- M.toList (fnTypes fn), Just l <- [saidLayout n] ]
+                       ++ [ (Global a, l) | (a, g) <- M.toList (nGlobals notes), Just (Pointer n) <- [gnType g], Just l <- [saidLayout n] ])
+    saidLayout n = fromNotes n <$> M.lookup n (nStructs notes)
+
+-- | One function: what it says about the globals it uses; and its
+-- prototype and its text, given what all the functions printed say (the
+-- globals, and 'solvedPointers').
+decompileWith :: Isa -> Semantics -> Image -> Valid -> Program -> Word64 -> (Maybe String, Globals, Globals -> Solved -> (S.Set String, [String], String))
 decompileWith isa sem img valid prog entry =
   let rm0      = semRegs sem
       notes    = validNotes valid
       unitBits = unitOf isa
-      raw      = linkReturns rm0 (functionBlocks isa (semLift sem) (pFuncs prog) img entry)
+      raw      = maybe id withoutOwn handler (functionCode isa sem (pFuncs prog) img entry)
+      handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
+      -- (what the compiler does in every interrupt handler itself)
+      withoutOwn h bs = [ b { bStmts = filter (\s -> case s of { T.Intrinsic i -> i `notElem` hdReturn h : hdCompiler h; _ -> True }) (bStmts b) } | b <- bs ]
       sigAt    = sigOf prog
-      ann      = map (annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt)) raw
+      ann      = annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) raw
       slotsOf (T.SomeExpr t) = case t of
-        T.Const g -> maybe [] sigStack (sigAt (fromInteger g))
-        _         -> []
-      frame    = framePass rm0 unitBits slotsOf entry ann
+        T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
+        _         -> OnStack [] []
+      frame    = framePass rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
       locals   = frLocals frame
+      -- (no type is narrower than what an address holds: the C28x has no uint8_t)
+      stypeHere k = stype k . max unitBits
+      ctypeHere = stypeHere Unsigned
       rm       = rm0
       rets     = maybe [] sigRets (sigAt entry)
-      callersKnown = maybe False sigCalled (sigAt entry)
+      callersKnown = maybe False (\s -> sigCalled s || sigHandler s) (sigAt entry)
       bs1      = [ case bTerm b of
-                     TTRet _ -> b { bTerm = TTRet [ T.Arg r (T.RegE r) | n <- take 4 rets, T.SomeReg r <- [someRegOf rm n] ] }
+                     TTRet onStack -> b { bTerm = TTRet ([ T.Arg r (T.RegE r) | n <- rets, T.SomeReg r <- [someRegOf rm n] ] ++ onStack) }
                      _       -> b
                  | b <- frBlocks frame ]
       seeds    = modeDataflow rm entry bs1
-      bs2      = pruneUnreachable entry (boundSwitches (map resolved (propagateAll rm entry seeds bs1)))
+      bs2      = pruneUnreachable entry (boundSwitches rm entry (map resolved (propagateAll rm entry seeds bs1)))
       -- an indirect call whose target propagation made constant gets the
       -- callee's real parameters instead of the heuristic argument list
       resolved b = b { bStmts = map fixCall (bStmts b) }
@@ -203,7 +349,7 @@ decompileWith isa sem img valid prog entry =
         -- repeated load's register) the caller may expect kept
         ([ r | r <- written, M.member r (rmRegs rm), not (r `S.member` callerSave), not (rmVirtual rm r)
              , not (M.member r locals), r `notElem` frSaved frame ]
-         ++ (if callersKnown then drop 1 rets else take 1 (rmRetRegs rm)))
+         ++ (if callersKnown then drop 1 rets else [ r | r <- take 1 (rmRetRegs rm), not (any (rmFloatReg rm) rets) ]))
       -- what code the function cannot see may read: the machine's
       -- registers and the frame, never the core's own variables (a
       -- repeated load's register, a flag's copy)
@@ -221,13 +367,26 @@ decompileWith isa sem img valid prog entry =
             _         -> S.fromList (M.keys locals)
         , lcResults = \(T.SomeExpr t) live ->
             let cands = case t of
-                  T.Const g -> retsOf (fromInteger g)
-                  _         -> take 1 (rmRetRegs rm)
+                  T.Const g -> maybe [] sigRets (sigAt (fromInteger g))
+                  -- of a function nobody knows: its first result, or a float,
+                  -- or an integer in two registers when the second is read
+                  -- (a call by the calling convention changes both)
+                  _ | Just (lo, hi) <- rmPair rm, Just second <- pairSecond rm, any (`S.member` live) (rmOverlaps m second) -> [lo, hi]
+                    | otherwise -> take 1 (filter (any (`S.member` live) . rmOverlaps m)
+                                              (take 1 (rmRetRegs rm) ++ [ part r | r <- rmRetRegs rm, rmFloatReg rm r ]))
+                part r = case filter (`S.member` live) (rmSplit rm r) of { [p] -> p; _ -> r }
             in [ someRegOf rm r | r <- cands, any (`S.member` live) (rmOverlaps m r) ]
-        , lcKeep    = \(T.SomeExpr e) -> ioRead rm unitBits (Lo.exact e)
+        , lcUnit    = unitBits
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = closed (dse cfg (casesFromTests (liveIns cfg) entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
+      bs3      = closed bsW
+      -- which variables are pointers is known from here: those, and those a
+      -- person said
+      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) entry (dse cfg (casesFromTests (liveIns cfg) entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
+      -- a register or frame slot can be two variables; a CPU control
+      -- register and the frame's address are themselves
+      ownName v = (M.lookup v locals `orElse` (T.someBits <$> M.lookup v (rmRegs rm))) == Just (rmAddrBits rm) && not (rmIO rm v || v == "sp0" || isStackArg v)
+      orElse a b = maybe b Just a
       -- From here on a register name is a C variable: no two overlap. The
       -- calls' results are known first ('dse' records them), and dead
       -- writes are gone, so they ask for no merging.
@@ -248,23 +407,20 @@ decompileWith isa sem img valid prog entry =
       stkParams = map fst stkSlots
       -- slots kept as memory start with the stack arguments in them
       stkInMemory = [ (nm, c, n) | (nm, s@(c, n)) <- stkSlots, s `elem` frIncoming frame ]
-      fillFrame = [ "*(" ++ ctype n ++ " *)(sp0 " ++ (if c < 0 then "- 0x" else "+ 0x") ++ showHex (abs c) (") = " ++ nm ++ ";") | (nm, c, n) <- stkInMemory ]
+      fillFrame = [ "*(" ++ ctypeHere n ++ " *)(sp0 " ++ (if c < 0 then "- 0x" else "+ 0x") ++ showHex (abs c) (") = " ++ nm ++ ";") | (nm, c, n) <- stkInMemory ]
       params   = maybe [] sigParams (sigAt entry) ++ stkParams
-      retsOf g = maybe [] sigRets (sigAt g)
-      ctx gl   = Ctx rm (gSizes gl) unitBits (arrays gl) (recs gl) (signed gl) used varBits retsOf
-      -- declared signed: the variables mostly read that way
-      signed gl = (`S.difference` S.fromList [ v | (v, False) <- M.toList typed ]) . S.union (S.fromList [ v | (v, True) <- M.toList typed ]) $
-                  S.filter (not . rmIO rm) $ M.keysSet $ M.filter (> 0) $
-                  M.union (gVotes gl) (M.withoutKeys (signVotes rm varBits cs) (M.keysSet (gSizes gl)))
+      -- results by name: registers, then those on the stack
+      retsOf g = maybe [] (\s -> sigRets s ++ [ stackArg (slotName rm c) | (c, _) <- sigLeft s ]) (sigAt g)
+      said = maybe S.empty (M.keysSet . fnTypes) (M.lookup entry (nFuncs notes))
+      floats   = floatVotes rm varBits unitBits params [ (g, retsOf g) | c <- cs, g <- called c ++ [entry] ] entry cs
       -- a type from the notes settles the sign; the size only where the
       -- code never accesses more ('globals')
-      typed = M.fromList [ (v, scalarSigned t) | (v, _, t) <- scalars ]
+      typed = M.fromList [ (v, scalarKind t) | (v, _, t) <- scalars ]
       scalars = [ (v, scalarBits t, t) | (a, g) <- M.toList (nGlobals notes), Just (Scalar t) <- [gnType g]
                                        , Just (MemVar v) <- [rmMemSym rm a (scalarBits t)] ]
-      typeOf gl v = stype (v `S.member` signed gl) :: Int -> String
-      arrays gl = arraysOf rm unitBits (recs gl) (concatMap cExprs cs)
-      globals  = let gl = globalsOf rm varBits unitBits cs
-                 in gl { gSizes = M.unionWith max (gSizes gl) (M.fromList [ (v, n) | (v, n, _) <- scalars, M.member v (gSizes gl) ]) }
+      globals  = let gl = globalsOf rm varBits unitBits floats cs
+                 in gl { gPointers = pointerFacts rm unitBits varBits entry params said (S.union ptrs said) floats cs
+                       , gSizes = M.unionWith max (gSizes gl) (M.fromList [ (v, n) | (v, n, _) <- scalars, M.member v (gSizes gl) ]) }
       -- every name the printed code uses has a width: a frame local, a
       -- register of the function's typed IR (machine registers, the core's
       -- temporaries, flag copies) or one of the register file's (a
@@ -279,13 +435,11 @@ decompileWith isa sem img valid prog entry =
         _            -> []
       varBits v | v == "sp0" = 64
                 | otherwise  = M.findWithDefault (error ("no width for " ++ v)) v widths
-      retType  = case rets of
-                   [r]     -> ctype (varBits r)
+      retType  = case retsOf entry of
+                   [r]     -> stypeHere (passedKind rm r) (varBits r)
                    []      -> "void"
-                   _       -> "fw_ret"
-      sig gl   = retType ++ " sub_" ++ hexA entry ++ "("
-                 ++ (if null params then "void" else intercalate ", " [ typeOf gl r (varBits r) ++ " " ++ r | r <- params ])
-                 ++ ")"
+                   rs | isPair rm rs -> ctypeHere 64
+                      | otherwise    -> "fw_ret"
       aboutGlobal = M.fromList [ (v, comment c) | (a, g) <- M.toList (nGlobals notes), Just c <- [gnComment g], Just (MemVar v) <- [rmMemSym rm a 8, rmMemSym rm a 16] ]
       -- (a comment cannot end itself)
       comment t = "/* " ++ concat [ if c == '/' && p == '*' then " /" else [c] | (p, c) <- zip (' ' : t) t ] ++ " */"
@@ -294,35 +448,69 @@ decompileWith isa sem img valid prog entry =
                  ++ [ "/* no direct callers (interrupt handler or called through a pointer): return value unknown */"
                     | not callersKnown ]
       used'    = usedRegs cs
-      decls gl = [ typeOf gl v n ++ " " ++ v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | (v, n) <- sortOn fst (M.toList locals), v `S.member` used'
-                                            , v `notElem` stkParams ]
-      -- registers used as variables, by width
-      regVars gl = [ (typeOf gl r (varBits r), r) | r <- S.toList used', r `notElem` params, not (M.member r locals)
-                                       , r /= "sp0", not (rmIO rm r), all (\c -> c == '_' || isAlphaNum c) r ]
       -- A register read before it is written (the caller's value: the upper
       -- bits around a byte write such as setcc, a callee-saved register
       -- being saved) has no value in C, and a compiler may assume anything
       -- of it. The machine code never depends on those bits, so 0 is as
       -- good as any value, and defined.
       liveAtEntry = liveIn cfg entry bs3
-      regDecls gl = [ t ++ " " ++ intercalate ", " [ r ++ (if r `S.member` liveAtEntry then " = 0" else "")
-                                                       | (t', r) <- regVars gl, t' == t ] ++ ";"
-                 | t <- nub (sortOn (\t -> (length t, t)) (map fst (regVars gl))) ]
       -- a frame whose address escapes stays memory: give it storage
       frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame)
                     ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
-      text gl  = unlines $ [ "extern " ++ typeOf gl g n ++ " " ++ g ++ ";" ++ maybe "" (' ' :) (M.lookup g aboutGlobal) | (g, _) <- M.toList (gSizes globals)
-                           , let n = M.findWithDefault 8 g (gSizes gl) ]
-             -- a CPU control register is the machine's, not the function's
-             ++ [ "extern volatile " ++ ctype (varBits r) ++ " " ++ r ++ ";" | r <- S.toList used', rmIO rm r ]
-             ++ recordDecls unitBits (recordsIn rm unitBits (recs gl) (concatMap cExprs cs))
-             ++ arrayDecls (arrays gl)
-             ++ remarks ++ [sig gl, "{"]
-             ++ map ("    " ++) (regDecls gl ++ decls gl ++ frameDecl ++ fillFrame
-                                ++ [ "" | not (null (regDecls gl ++ decls gl ++ frameDecl)) ]
-                                ++ concatMap (render (ctx gl) 0) cs)
-             ++ ["}"]
-  in (globals, text)
+      -- what the C does not do
+      unsaid   = listToMaybe ([ maybe "its stack" id (frNote frame) | null (frAtEntry frame), not (null ann) ]
+                              ++ [ t | b <- bs3, T.Todo t _ <- bStmts b ])
+      -- given what all the functions printed say of the globals
+      rendered gl solved = (M.keysSet pointers, proto, text)
+        where
+          -- (those whose address is all that is used here, as their first unit)
+          sizes = M.unionWith max (gSizes gl) pointed
+          pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
+          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved)
+          loaded e = placeOf rm entry (`M.member` pointers) e >>= (`M.lookup` solved)
+          pointers = M.fromList [ (v, l) | (Var f v, l) <- M.toList solved, f == entry ]
+          -- declared signed: the variables mostly read that way
+          signed = S.filter (not . rmIO rm) $ M.keysSet $ M.filter (> 0) $
+                      M.union (gVotes gl) (M.withoutKeys (fst (signVotes rm varBits cs)) (M.keysSet (sizes)))
+          -- declared as floats: the variables mostly used so; but a parameter by
+          -- the calling convention alone, which is all its callers know
+          floating = S.filter (\v -> not (rmIO rm v) && not (M.member v pointers)) $ S.union (S.fromList (filter ((== Floating) . passedKind rm) params)) $
+                        S.filter (`notElem` params) $ M.keysSet $ M.filter (> 0) $ M.union (M.filterWithKey (\v _ -> M.findWithDefault 8 v (sizes) `elem` [32, 64]) (gFloats gl))
+                                                             (M.withoutKeys (fvNamed floats) (M.keysSet (sizes)))
+          floatAt = M.keysSet (M.filter (> 0) (gFloatAt gl))
+          kinds = M.unions [typed, M.fromSet (const Floating) floating, M.fromSet (const Signed) signed]
+          typeOf v = stypeHere (M.findWithDefault Unsigned v kinds) :: Int -> String
+          arrays = arraysOf rm unitBits (recs gl) (concatMap cExprs cs)
+          sig   = maybe "" ((++ " ") . hdKeyword) handler ++ retType ++ " sub_" ++ hexA entry ++ "("
+                     ++ (if null params then "void" else intercalate ", " [ declared r | r <- params ])
+                     ++ ")"
+          declared r = maybe (typeOf r (varBits r) ++ " ") pointerType (M.lookup r pointers) ++ r
+          decls = [ declared v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | v <- M.keys locals, v `S.member` used'
+                                                , v `notElem` stkParams ]
+          -- registers used as variables, by width
+          regVars = [ (typeOf r (varBits r), r) | r <- S.toList used', not (M.member r pointers), r `notElem` params, not (M.member r locals)
+                                           , r /= "sp0", not (rmIO rm r), all (\c -> c == '_' || isAlphaNum c) r ]
+          regDecls = [ t ++ " " ++ intercalate ", " [ r ++ (if r `S.member` liveAtEntry then " = 0" else "")
+                                                           | (t', r) <- regVars, t' == t ] ++ ";"
+                     | t <- nub (sortOn (\t -> (length t, t)) (map fst regVars)) ]
+            ++ [ declared r ++ (if r `S.member` liveAtEntry then " = 0;" else ";") | r <- M.keys pointers, r `S.member` used', r `notElem` params, not (M.member r locals) ]
+          -- (all volatile: the text of one function cannot tell what an
+          -- interrupt handler or another task changes)
+          text  = unlines $ [ "extern volatile " ++ typeOf g n ++ " " ++ g ++ ";" ++ maybe "" (' ' :) (M.lookup g aboutGlobal) | (g, _) <- M.toList (M.union (gSizes globals) pointed)
+                               , let n = M.findWithDefault 8 g (sizes) ]
+                 -- a CPU control register is the machine's, not the function's
+                 ++ [ d | r <- S.toList used', Just (Declared d) <- [rmControl rm r] ]
+                 ++ recordDecls unitBits floatAt (recordsIn rm unitBits (recs gl) (concatMap cExprs cs))
+                 ++ arrayDecls floatAt arrays
+                 ++ concatMap (layoutDecl unitBits) (nub (M.elems pointers ++ mapMaybe loaded (loadedPointers rm cs) ++ [ l | c <- cs, (g, v) <- passed c, Just l <- [M.lookup (Var g v) (solved)] ]))
+                 ++ remarks ++ [sig, "{"]
+                 ++ map ("    " ++) (regDecls ++ decls ++ frameDecl ++ fillFrame
+                                    ++ [ "" | not (null (regDecls ++ decls ++ frameDecl)) ]
+                                    ++ concatMap (render ctx 0) cs)
+                 ++ ["}"]
+          -- (a struct a parameter points to is defined in each text that uses it)
+          proto = nub [ "struct " ++ loName l ++ ";" | r <- params, Just l <- [M.lookup r pointers], loOnly l == Nothing ] ++ [ sig ++ ";" ]
+  in (unsaid, globals, rendered)
 
 -- | The argument passed in a register, or the register itself.
 argFor :: forall w. T.Reg w -> [T.Arg] -> T.Arg

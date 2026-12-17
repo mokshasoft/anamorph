@@ -1,17 +1,24 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- | x86-64 instruction decoder: the general-purpose integer subset that
--- C compilers emit (no x87, SSE or AVX: the round-trip corpus is built
--- with -mgeneral-regs-only, and the firmware CPUs have no SIMD either).
+-- | x86-64 instruction decoder: the general-purpose integer instructions
+-- that C compilers emit, and the SSE and SSE2 ones they use for floats and
+-- to copy memory.
 --
--- Anything outside the subset decodes to 'Nothing'; the plugin then
--- prints one @.byte@ and steps a single byte, as the other plugins do.
+-- Of the rest of SSE, AVX and x87 it knows the length ('Other'), so that
+-- what follows such an instruction is still read from where it starts.
+-- What is not even that decodes to 'Nothing'; the plugin then prints one
+-- @.byte@ and steps a single byte, as the other plugins do.
 --
 -- Text follows GNU objdump's Intel syntax (@objdump -d -M intel@), so a
 -- listing can be diffed against it (tools/x86_check.py).
 module Disasm.ISA.X86_64.Decode
   ( D(..)
   , Mn(..)
+  , Sse(..)
+  , Fmt(..)
+  , Arith(..)
+  , Logic(..)
+  , Cmp(..)
   , mnText
   , Op(..)
   , MemX(..)
@@ -43,6 +50,7 @@ data MemX = MemX
 data Op
   = R !Int !Int        -- ^ register number, size in bits (8: al..r15b incl. spl..dil)
   | RH !Int            -- ^ ah, ch, dh, bh (0-3)
+  | V !Int             -- ^ xmm0 to xmm15
   | M !MemX
   | I !Integer !Int    -- ^ immediate (sign-extended value), operand size for printing
   | One                -- ^ the implicit shift count 1
@@ -66,7 +74,44 @@ data Mn
   | Movs | Stos
   | Nop | Pause | Endbr64 | Endbr32 | Clc | Stc | Cld | Std
   | Int3 | Ud2 | Hlt | Syscall | Cpuid
+  | Sse !Sse
+  | Other !String      -- ^ one of which only the length is known, by its opcode
   deriving (Eq, Show)
+
+-- | The SSE and SSE2 instructions.
+data Sse
+  = Arith !Arith !Fmt | Compare !Cmp !Fmt | Comis !Fmt | Ucomis !Fmt
+  | Logic !Logic !(Maybe Fmt)   -- ^ PS, PD, or Nothing for the integer form
+  | MovF !Fmt                  -- ^ movss, movsd
+  | Movaps | Movapd | Movups | Movupd | Movdqa | Movdqu
+  | Movd | Movq
+  | Movlps | Movlpd | Movhps | Movhpd | Movhlps | Movlhps
+  | Unpcklps | Unpckhps | Unpcklpd | Unpckhpd
+  | Punpcklbw | Punpckhbw | Punpcklwd | Punpckhwd | Pshuflw | Pshufhw
+  | Punpckldq | Punpckhdq | Punpcklqdq | Punpckhqdq
+  | Shufps | Shufpd | Pshufd
+  | Cvtsi2ss | Cvtsi2sd | Cvttss2si | Cvttsd2si | Cvtss2si | Cvtsd2si
+  | Cvtss2sd | Cvtsd2ss | Cvtps2pd | Cvtpd2ps
+  | Cvtdq2ps | Cvtdq2pd | Cvttps2dq | Cvttpd2dq | Cvtps2dq | Cvtpd2dq
+  | Psrld | Psrad | Pslld | Psrlq | Psllq | Psrldq | Pslldq
+  | Paddd | Paddq | Psubd | Psubq | Pcmpeqd | Pcmpgtd | Pmuludq
+  | Movmskps | Movmskpd
+  deriving (Eq, Show)
+
+-- | What an instruction works on: one single or double (the rest of the
+-- register stays), or a register full of them.
+data Fmt = SS | SD | PS | PD
+  deriving (Eq, Show)
+
+data Arith = FSqrt | FAdd | FMul | FSub | FMin | FDiv | FMax
+  deriving (Eq, Show)
+
+data Logic = LAnd | LAndn | LOr | LXor
+  deriving (Eq, Show)
+
+-- | The comparisons, by number (the negated ones are true of a NaN).
+data Cmp = CEq | CLt | CLe | CUnord | CNeq | CNlt | CNle | COrd
+  deriving (Eq, Show, Enum)
 
 -- | The mnemonic as objdump prints it.
 mnText :: Mn -> String
@@ -74,7 +119,21 @@ mnText m = case m of
   Jcc c    -> 'j' : condName c
   Setcc c  -> "set" ++ condName c
   Cmovcc c -> "cmov" ++ condName c
+  Sse o    -> sseText o
+  Other o  -> o
   _        -> map toLower (show m)
+
+sseText :: Sse -> String
+sseText o = case o of
+  Arith a f -> low (drop 1 (show a)) ++ low (show f)
+  Compare c f -> "cmp" ++ low (drop 1 (show c)) ++ low (show f)
+  Comis f   -> "comi" ++ low (show f)
+  Ucomis f  -> "ucomi" ++ low (show f)
+  Logic l (Just f) -> low (drop 1 (show l)) ++ low (show f)
+  Logic l Nothing  -> 'p' : low (drop 1 (show l))
+  MovF f   -> "mov" ++ low (show f)
+  _         -> low (show o)
+  where low = map toLower
 
 data D = D
   { dMn  :: !Mn
@@ -281,10 +340,13 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
       | op == 0xF9 = mk p Stc [] i
       | op == 0xFC = mk p Cld [] i
       | op == 0xFD = mk p Std [] i
+      | op `elem` [0x62, 0xC4, 0xC5] = vex i p op
+      | op >= 0xD8 && op <= 0xDF = do { (_, _, _, j) <- modrm i p; mk p (Other ("(x87 " ++ byte op ++ ")")) [] j }
       | otherwise = Nothing
 
     -- two-byte opcodes (0F xx) ---------------------------------------------
     two i p op
+      | Just d <- sse i p op = Just d
       | op == 0x05 = mk p Syscall [] i
       | op == 0x0B = mk p Ud2 [] i
       | op == 0x1E, pF3 p = do
@@ -324,7 +386,166 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
       | op == 0xBC = do { (r, rm, _, j) <- modrm i p; mk p (if pF3 p then Tzcnt else Bsf) [reg p (osz p) r, rm (osz p)] j }
       | op == 0xBD = do { (r, rm, _, j) <- modrm i p; mk p (if pF3 p then Lzcnt else Bsr) [reg p (osz p) r, rm (osz p)] j }
       | op >= 0xC8 && op <= 0xCF = mk p Bswap [R (fromIntegral op - 0xC8 + rexB p) (osz p)] i
-      | otherwise = Nothing
+      | op == 0x38 = byteAt i >>= \o -> other p 2 o (i + 1)
+      | op == 0x3A = byteAt i >>= \o -> other p 3 o (i + 1)
+      | otherwise = other p 1 op i
+
+    -- instructions of which only the length is known ---------------------------
+    -- (of the 0F page, 0F38 or 0F3A: they differ in what follows the opcode)
+    other :: Pfx -> Int -> Word8 -> Int -> Maybe D
+    other p page op i
+      | page == 1 && plain = mk p (Other name) [] i
+      | page < 1 || page > 3 = Nothing
+      | otherwise = do
+          (_, _, _, j) <- modrm i p
+          mk p (Other name) [] (if page == 3 || page == 1 && withByte then j + 1 else j)
+      where
+        name = "(0f" ++ ["", "", "38", "3a"] !! page ++ byte op ++ ")"
+        plain = op <= 0x0C || op == 0x0E || op >= 0x30 && op <= 0x37 || op == 0x77
+                || op >= 0xA0 && op <= 0xAA
+        withByte = op == 0x0F || op >= 0x70 && op <= 0x73 || op `elem` [0xC2, 0xC4, 0xC5, 0xC6]
+    byte b = (if b < 16 then "0" else "") ++ showHex b ""
+    -- AVX: a prefix of its own, with the page and the REX bits inverted in it
+    vex i p b = case b :: Word8 of
+      0xC5 -> do { x <- byteAt i; o <- byteAt (i + 1); other (p { pRex = Just (rex x 0xFF) }) 1 o (i + 2) }
+      0xC4 -> do { x <- byteAt i; o <- byteAt (i + 2); other (p { pRex = Just (rex x x) }) (fromIntegral (x .&. 31)) o (i + 3) }
+      _    -> do { x <- byteAt i; o <- byteAt (i + 3); other (p { pRex = Just (rex x x) }) (fromIntegral (x .&. 7)) o (i + 4) }
+      where
+        rex :: Word8 -> Word8 -> Word8
+        rex x y = 0x40 + (if testBit x 7 then 0 else 4) + (if testBit y 6 then 0 else 2) + (if testBit y 5 then 0 else 1)
+
+    -- SSE and SSE2: the prefixes 66, F3 and F2 are part of the opcode (F2
+    -- and F3 win over 66) ---------------------------------------------------
+    sse i p op = case op of
+      0x10 -> at (\j f v m _ -> full j f v (m (sizeF f)))
+      0x11 -> at (\j f v m _ -> full j f (m (sizeF f)) v)
+      0x12 -> at (\j f v m isV -> case f of
+                PS | isV -> go Movhlps [v, m 64] j
+                   | otherwise -> go Movlps [v, m 64] j
+                PD | not isV -> go Movlpd [v, m 64] j
+                _ -> Nothing)
+      0x13 -> at (\j f v m isV -> if isV then Nothing else packed f (go Movlps [m 64, v] j) (go Movlpd [m 64, v] j))
+      0x14 -> at (\j f v m _ -> packed f (go Unpcklps [v, m 128] j) (go Unpcklpd [v, m 128] j))
+      0x15 -> at (\j f v m _ -> packed f (go Unpckhps [v, m 128] j) (go Unpckhpd [v, m 128] j))
+      0x16 -> at (\j f v m isV -> case f of
+                PS | isV -> go Movlhps [v, m 64] j
+                   | otherwise -> go Movhps [v, m 64] j
+                PD | not isV -> go Movhpd [v, m 64] j
+                _ -> Nothing)
+      0x17 -> at (\j f v m isV -> if isV then Nothing else packed f (go Movhps [m 64, v] j) (go Movhpd [m 64, v] j))
+      0x28 -> at (\j f v m _ -> packed f (go Movaps [v, m 128] j) (go Movapd [v, m 128] j))
+      0x29 -> at (\j f v m _ -> packed f (go Movaps [m 128, v] j) (go Movapd [m 128, v] j))
+      0x2A -> do
+        (r, rm, _, j) <- modrm i p
+        case fmt of { SS -> go Cvtsi2ss [V r, rm intSize] j; SD -> go Cvtsi2sd [V r, rm intSize] j; _ -> Nothing }
+      0x2C -> toInt Cvttss2si Cvttsd2si
+      0x2D -> toInt Cvtss2si Cvtsd2si
+      0x2E -> at (\j f v m _ -> packed f (go (Ucomis SS) [v, m 32] j) (go (Ucomis SD) [v, m 64] j))
+      0x2F -> at (\j f v m _ -> packed f (go (Comis SS) [v, m 32] j) (go (Comis SD) [v, m 64] j))
+      0x50 -> do
+        (r, rm, md, j) <- modrm i p
+        if md /= 3 then Nothing else packed fmt (go Movmskps [R r 32, vec rm 128] j) (go Movmskpd [R r 32, vec rm 128] j)
+      0x51 -> arith FSqrt
+      0x54 -> logic LAnd
+      0x55 -> logic LAndn
+      0x56 -> logic LOr
+      0x57 -> logic LXor
+      0x58 -> arith FAdd
+      0x59 -> arith FMul
+      0x5A -> at (\j f v m _ -> case f of
+                SS -> go Cvtss2sd [v, m 32] j
+                SD -> go Cvtsd2ss [v, m 64] j
+                PS -> go Cvtps2pd [v, m 64] j
+                PD -> go Cvtpd2ps [v, m 128] j)
+      0x5B -> at (\j f v m _ -> case f of
+                PS -> go Cvtdq2ps [v, m 128] j
+                PD -> go Cvtps2dq [v, m 128] j
+                SS -> go Cvttps2dq [v, m 128] j
+                SD -> Nothing)
+      0x5C -> arith FSub
+      0x5D -> arith FMin
+      0x5E -> arith FDiv
+      0x5F -> arith FMax
+      0x60 -> int Punpcklbw
+      0x61 -> int Punpcklwd
+      0x62 -> int Punpckldq
+      0x68 -> int Punpckhbw
+      0x69 -> int Punpckhwd
+      0x6A -> int Punpckhdq
+      0x6C -> int Punpcklqdq
+      0x6D -> int Punpckhqdq
+      0x6E | fmt == PD -> do { (r, rm, _, j) <- modrm i p; go movdq [V r, rm intSize] j }
+      0x7E | fmt == PD -> do { (r, rm, _, j) <- modrm i p; go movdq [rm intSize, V r] j }
+           | fmt == SS -> at (\j _ v m _ -> go Movq [v, m 64] j)
+      0xD6 | fmt == PD -> at (\j _ v m _ -> go Movq [m 64, v] j)
+      0x6F -> at (\j f v m _ -> case f of { PD -> go Movdqa [v, m 128] j; SS -> go Movdqu [v, m 128] j; _ -> Nothing })
+      0x7F -> at (\j f v m _ -> case f of { PD -> go Movdqa [m 128, v] j; SS -> go Movdqu [m 128, v] j; _ -> Nothing })
+      0x70 -> at (\j f v m _ -> do
+                k <- u8 j
+                o <- case f of { PD -> Just Pshufd; SS -> Just Pshufhw; SD -> Just Pshuflw; PS -> Nothing }
+                go o [v, m 128, I k 8] (j + 1))
+      0x72 -> byCount [(2, Psrld), (4, Psrad), (6, Pslld)]
+      0x73 -> byCount [(2, Psrlq), (3, Psrldq), (6, Psllq), (7, Pslldq)]
+      0x76 -> int Pcmpeqd
+      0x66 -> int Pcmpgtd
+      0xC2 -> at (\j f v m _ -> do
+                k <- u8 j
+                if k > 7 then Nothing else go (Compare (toEnum (fromInteger k)) f) [v, m (sizeF f)] (j + 1))
+      0xC6 -> at (\j f v m _ -> do
+                k <- u8 j
+                packed f (go Shufps [v, m 128, I k 8] (j + 1)) (go Shufpd [v, m 128, I k 8] (j + 1)))
+      0xD4 -> int Paddq
+      0xDB -> intLogic LAnd
+      0xDF -> intLogic LAndn
+      0xE6 -> at (\j f v m _ -> case f of
+                SS -> go Cvtdq2pd [v, m 64] j
+                SD -> go Cvtpd2dq [v, m 128] j
+                PD -> go Cvttpd2dq [v, m 128] j
+                PS -> Nothing)
+      0xEB -> intLogic LOr
+      0xEF -> intLogic LXor
+      0xF4 -> int Pmuludq
+      0xFA -> int Psubd
+      0xFB -> int Psubq
+      0xFE -> int Paddd
+      _ -> Nothing
+      where
+        fmt | pF2 p && pF3 p = PS        -- (not a thing compilers write; see 'go')
+            | pF3 p = SS
+            | pF2 p = SD
+            | p66 p = PD
+            | otherwise = PS
+        sizeF f = case f of { SS -> 32; SD -> 64; _ -> 128 }
+        packed f ps pd = case f of { PS -> ps; PD -> pd; _ -> Nothing }
+        go o ops n | pF2 p && pF3 p = Nothing
+                   | otherwise = mk p (Sse o) ops n
+        intSize = if rexW p then 64 else 32
+        movdq = if rexW p then Movq else Movd
+        -- the r/m operand where a register is an xmm register
+        vec rm s = case rm 64 of { R n _ -> V n; _ -> rm s }
+        at k = do
+          (r, rm, md, j) <- modrm i p
+          k j fmt (V r) (vec rm) (md == 3)
+        full j f a b = case f of
+          PS -> go Movups [a, b] j
+          PD -> go Movupd [a, b] j
+          _  -> go (MovF f) [a, b] j
+        arith a = at (\j f v m _ -> go (Arith a f) [v, m (sizeF f)] j)
+        logic l = at (\j f v m _ -> packed f (go (Logic l (Just PS)) [v, m 128] j) (go (Logic l (Just PD)) [v, m 128] j))
+        int o = at (\j f v m _ -> if f == PD then go o [v, m 128] j else Nothing)
+        intLogic l = int (Logic l Nothing)
+        toInt ss sd = do
+          (r, rm, _, j) <- modrm i p
+          case fmt of
+            SS -> go ss [R r intSize, vec rm 32] j
+            SD -> go sd [R r intSize, vec rm 64] j
+            _  -> Nothing
+        byCount os = do
+          (r, rm, md, j) <- modrm i p
+          k <- u8 j
+          case lookup (r .&. 7) os of
+            Just o | fmt == PD, md == 3 -> go o [vec rm 128, I k 8] (j + 1)
+            _ -> Nothing
 
 -- ---------------------------------------------------------------------------
 -- text
@@ -342,7 +563,7 @@ regName s n = case s of
 
 sizeKw :: Int -> String
 sizeKw s = case s of
-  8 -> "BYTE PTR "; 16 -> "WORD PTR "; 32 -> "DWORD PTR "; 64 -> "QWORD PTR "; _ -> ""
+  8 -> "BYTE PTR "; 16 -> "WORD PTR "; 32 -> "DWORD PTR "; 64 -> "QWORD PTR "; 128 -> "XMMWORD PTR "; _ -> ""
 
 hex :: Integer -> String
 hex v = "0x" ++ showHex v ""
@@ -354,6 +575,7 @@ formatD d = unwords (dPfx d ++ [mnText (dMn d)]) ++ (if null (dOps d) then "" el
     fmt o = case o of
       R n s -> regName s n
       RH n  -> ["ah", "ch", "dh", "bh"] !! n
+      V n   -> "xmm" ++ show n
       I v s -> hex (v `mod` (2 ^ s))
       One   -> "1"
       T a   -> showHex a ""

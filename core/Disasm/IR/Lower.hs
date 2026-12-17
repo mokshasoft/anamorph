@@ -26,17 +26,18 @@ module Disasm.IR.Lower
 import qualified Disasm.IR as L
 import           Disasm.IR.Typed
   ( Arg(Arg)
-  , BinOp(Add, And, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
+  , BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , KnownW
   , LogOp(LAnd, LOr)
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName, regW)
-  , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , Res(Res)
   , ShOp(Sar, Shl, Shr)
   , SomeReg(SomeReg)
   , Stmt(Call, Comment, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
-  , UnOp(Clz, Ctz, Inv, Neg, Popcnt)
+  , UnOp(Clz, Ctz, FpTo, Inv, Neg, Popcnt, Sat32)
   , bitsW
   , convKeeps
   , regsOf
@@ -72,6 +73,8 @@ exact e = case e of
     SMulHi
       | w == 64 -> L.Bin L.SMulHi64 (exact a) (exact b)
       | otherwise -> masked (L.Bin L.Sar64 (L.Bin L.Mul (sx w a) (sx w b)) (L.Const (toInteger w)))
+    Fp o | w `elem` [32, 64] -> L.Bin (L.Fp w o) (exact a) (exact b)
+         | otherwise -> L.Unk "float"
   Shift op a c -> case op of
     Shl -> masked (L.Bin L.Shl (low w a) (exact c))
     Shr -> L.Bin L.Shr (exact a) (exact c)
@@ -95,6 +98,8 @@ exact e = case e of
       Gt -> signedOp L.Gt
       Le -> signedOp L.Le
       Ge -> signedOp L.Ge
+      FpIs o | n `elem` [32, 64] -> L.Bin (L.FpIs n o) (exact a) (exact b)
+             | otherwise -> L.Unk "float"
   Logic LAnd a b -> L.Bin L.LAnd (exact a) (exact b)
   Logic LOr a b -> L.Bin L.LOr (exact a) (exact b)
   Not a -> L.Un L.Not (exact a)
@@ -103,6 +108,10 @@ exact e = case e of
     Inv | w == 64 -> L.Un L.Inv (exact a)
         | otherwise -> L.Bin L.Xor (exact a) (L.Const (ones w))
     Popcnt -> L.Un L.Popcnt (exact a)
+    Sat32 | w == 64 -> L.Un L.Sat32 (exact a)
+          | otherwise -> exact a
+    FpTo o | w == 64 -> L.Un (L.FpTo o) (exact a)
+           | otherwise -> L.Unk "float"
     Ctz | w == 64 -> L.Un L.Ctz64 (exact a)
         | otherwise -> L.Sel (L.Bin L.Eq (exact a) (L.Const 0)) (L.Const (toInteger w)) (L.Un L.Ctz64 (exact a))
     Clz | w == 64 -> L.Un L.Clz64 (exact a)
@@ -207,7 +216,7 @@ lowerStmt s = case s of
   Ret -> L.Ret
   Call t c args rs -> L.Call (exact t) (map someName (convKeeps c))
                               [ (regName r, toReg e) | Arg r e <- args ]
-                              (map someName rs)
+                              [ (regName r, regName v) | Res r v <- rs ]
   Goto a -> L.Goto a
   IfGoto c a -> L.IfGoto (exact c) a
   Switch e ts -> L.Switch (exact e) ts

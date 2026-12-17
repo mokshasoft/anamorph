@@ -177,7 +177,7 @@ propSugar t@(Tree cs) (Coins w) = case run 600 cs of
       Done _ _ vs   -> Right vs
       Undefined why -> Left why
       OutOfFuel     -> Left "out of fuel"
-    cfg = Cfg { cfgBits = const 64, cfgResults = ["path"], cfgClobber = const [] }
+    cfg = Cfg { cfgBits = const 64, cfgResults = [("path", "path")], cfgClobber = const [] }
 
 treeTests :: TestTree
 treeTests = adjustOption (max (QuickCheckTests 5000)) $

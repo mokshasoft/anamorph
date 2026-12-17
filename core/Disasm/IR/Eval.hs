@@ -51,12 +51,14 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.IR
   ( BinOp
-        ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
-          Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
+        ( Add, And, Eq, Fp, FpIs, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64,
+          SDiv, SDiv64, Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod,
+          UMulHi64, Xor )
   , Expr(Bin, Const, MemE, RegE, Sel, Un, Unk)
   , Stmt(Call, Comment, Intrinsic, Set, Store, Todo)
-  , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+  , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   )
+import           Disasm.IR.Float (fpArith, fpFun, fpRel)
 
 -- | Machine state: registers and byte memory, each with a default for
 -- locations never written (so random initial states need no enumeration).
@@ -76,7 +78,7 @@ data Event = ECall !Integer ![Integer]     -- ^ call: target, argument values
 
 data Cfg = Cfg
   { cfgBits    :: String -> Int        -- ^ register width
-  , cfgResults :: [String]             -- ^ registers a call returns its value in
+  , cfgResults :: [(String, String)]   -- ^ registers a call returns its value in, and the variables that get them
   , cfgClobber :: Integer -> [String]  -- ^ other registers a call to this
                                        --   target destroys
   }
@@ -125,6 +127,7 @@ bool :: Bool -> Integer
 bool b = if b then 1 else 0
 
 unop :: UnOp -> Integer -> Maybe Integer
+unop (FpTo o) x = fpFun o x
 unop op x = Just $ case op of
   Neg    -> wrap (negate x)
   Not    -> bool (x == 0)
@@ -134,6 +137,7 @@ unop op x = Just $ case op of
   SExt32 -> wrap (toSigned 32 x)
   SExt64 -> x
   Popcnt -> toInteger (popCount x)
+  Sat32  -> wrap (max (negate 0x80000000) (min 0x7FFFFFFF (toSigned 64 x)))
   Ctz64  -> if x == 0 then 64 else toInteger (length (takeWhile (not . testBit x) [0 .. 63 :: Int]))
   Clz64  -> if x == 0 then 64 else toInteger (length (takeWhile (not . testBit x) [63, 62 .. 0 :: Int]))
 
@@ -168,6 +172,8 @@ binop op x y = case op of
   UGt -> ok (bool (x >  y))
   ULe -> ok (bool (x <= y))
   UGe -> ok (bool (x >= y))
+  Fp n o -> fpArith o n x y
+  FpIs n o -> bool <$> fpRel o n x y
   LAnd -> ok (bool (x /= 0 && y /= 0))
   LOr  -> ok (bool (x /= 0 || y /= 0))
   where
@@ -192,10 +198,11 @@ execStmt cfg st s = case s of
     tv <- val t
     avs <- mapM (val . snd) args
     let out r = wrap (fromIntegral (hashStr (r ++ show (tv : avs))))
-        st' = foldl (\acc r -> setReg cfg r (out r) acc) st (cfgResults cfg)
+        st' = foldl (\acc (r, v) -> setReg cfg v (out r) acc) st results
         -- what the call destroys besides its results has no value after it
-        destroyed = [ r | r <- cfgClobber cfg tv, r `notElem` cfgResults cfg ]
-    _ <- pure res
+        destroyed = [ r | r <- cfgClobber cfg tv, r `notElem` map snd results ]
+        -- the statement says, once the decompiler has filled it in
+        results = if null res then cfgResults cfg else res
     pure (st' { stUndef = S.union (stUndef st') (S.fromList destroyed) }, [ECall tv avs])
   Comment _   -> pure (st, [])
   Intrinsic _ -> pure (st, [])

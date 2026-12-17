@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -42,7 +43,7 @@ static struct var G[4096];
 static unsigned NG;
 static struct { uint64_t vaddr, filesz, memsz, offset; } SEG[16];
 static unsigned NSEG;
-static uint64_t A_SEL, A_IN0, A_IN1, A_IN2, A_IN3, A_SINK;
+static uint64_t A_SEL, A_IN0, A_IN1, A_IN2, A_IN3, A_SINK, A_IRQ;
 static int N_TESTS, N_VECTORS;
 static char REF_PATH[4096];
 
@@ -73,6 +74,7 @@ static void read_table(void)
         else if (!strcmp(key, "IN1")) A_IN1 = num(f, 16);
         else if (!strcmp(key, "IN2")) A_IN2 = num(f, 16);
         else if (!strcmp(key, "IN3")) A_IN3 = num(f, 16);
+        else if (!strcmp(key, "IRQ")) A_IRQ = num(f, 16);
         else if (!strcmp(key, "SINK")) A_SINK = num(f, 16);
     }
     fclose(f);
@@ -195,6 +197,40 @@ static void patch_entries(void)
 #endif
 #endif
 
+/* The program's interrupt handler, if it has one, called from a timer
+ * every 50 microseconds (on ARM by the Linux system calls qemu-arm has, and
+ * every 500: it is slow to deliver a signal) */
+#ifdef __arm__
+static void interrupt(int sig) { (void)sig; ((void (*)(void))(uintptr_t)(A_IRQ | 1))(); }
+__attribute__((naked)) static void restorer(void) { __asm__("movs r7, #119\n svc 0"); }
+static int system_call(uint32_t n, uint32_t a, const void *b, void *c, uint32_t d)
+{
+    register uint32_t r0 __asm__("r0") = a;
+    register const void *r1 __asm__("r1") = b;
+    register void *r2 __asm__("r2") = c;
+    register uint32_t r3 __asm__("r3") = d;
+    __asm__ volatile("push {r7}\n mov r7, %4\n svc 0\n pop {r7}" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(n) : "memory");
+    return (int)r0;
+}
+static void start_interrupts(void)
+{
+    struct { void (*handler)(int); uint32_t flags; void (*restorer)(void); uint32_t mask[2]; }
+        action = { interrupt, 0x14000000, restorer, { 0, 0 } };     /* restart, restorer */
+    uint32_t every[4] = { 0, 500, 0, 500 };
+    if (system_call(174, 14, &action, 0, 8) || system_call(104, 0, every, 0, 0)) { printf("no timer\n"); exit(2); }
+}
+#else
+static void interrupt(int sig) { (void)sig; ((void (*)(void))(uintptr_t)A_IRQ)(); }
+static void start_interrupts(void)
+{
+    timer_t t;
+    struct sigevent e = { .sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1 };
+    struct itimerspec every = { { 0, 50000 }, { 0, 50000 } };
+    signal(SIGUSR1, interrupt);
+    if (timer_create(CLOCK_MONOTONIC, &e, &t) || timer_settime(t, 0, &every, 0)) { perror("timer"); exit(2); }
+}
+#endif
+
 static uint32_t xs;
 static uint32_t rnd(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; return xs; }
 
@@ -221,6 +257,7 @@ int main(void)
         G[i].snap = malloc(G[i].n);
         memcpy(G[i].snap, (void *)(uintptr_t)G[i].a, G[i].n);
     }
+    if (A_IRQ) start_interrupts();
     for (int t = 0; t < N_TESTS; t++) {
         xs = 0x9e3779b9u ^ (uint32_t)(t * 7919);
         for (int v = 0; v < N_VECTORS; v++) {

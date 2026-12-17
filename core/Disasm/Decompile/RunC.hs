@@ -145,7 +145,7 @@ runC cfg fuel0 cs st0 = go fuel0 0 st0 []
           FRetCall s@(Call _ _ _ res) -> case execStmt (asPrinted s) st s of
             Left err -> Undefined err
             Right (st', e) -> maybe (Undefined "return value") (Done st' (evs ++ e))
-                                    (mapM (evalE st' . RegE) (take 1 res))
+                                    (mapM (evalE st' . RegE . snd) res)
           FRetCall _ -> Undefined "return of a non-call"
           FBad why -> Undefined why
           FTable e ls -> case evalE st e of

@@ -19,17 +19,17 @@ import qualified Disasm.IR as LI
 import qualified Disasm.IR.Eval as L
 import           Disasm.IR.Lower (exact, low, lowerStmt)
 import           Disasm.IR.Typed
-  ( BinOp(Add, And, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
+  ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd, LOr)
   , Narrower(Narrower)
   , Reg(Reg, regName)
-  , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , ShOp(Sar, Shl, Shr)
   , SomeW(SomeW)
   , Stmt(Set, Store)
   , SW(SW1, SW16, SW32, SW64, SW8)
-  , UnOp(Clz, Ctz, Inv, Neg, Popcnt)
+  , UnOp(Clz, Ctz, FpTo, Inv, Neg, Popcnt, Sat32)
   , W(W64, W8)
   , bitsW
   , cnst
@@ -109,8 +109,10 @@ genTWith regs full w d
                 <*> (cnst <$> elements [2 ^ (bitsW w - 1), 2 ^ (bitsW w - 1) + 1, 2 ^ (bitsW w - 1) - 1, 2 ^ bitsW w - 1]))
       , (3, do SomeW c <- elements allW
                Shift <$> elements [Shl, Shr, Sar] <*> sub <*> count c)
-      , (2, Un <$> elements [Neg, Inv, Popcnt, Ctz, Clz] <*> sub)
+      , (2, Un <$> elements [Neg, Inv, Popcnt, Ctz, Clz, Sat32] <*> sub)
       , (2, Sel <$> genTWith regs full SW1 (d - 1) <*> sub <*> sub)
+      , (if bitsW w `elem` [32, 64] then 2 else 0, Bin . Fp <$> elements [minBound ..] <*> sub <*> sub)
+      , (if bitsW w == 64 then 2 else 0, Un . FpTo <$> elements [minBound ..] <*> sub)
       ]
       ++ [ (1, (\e -> MemE e) <$> genTWith regs full SW64 (d - 1)) | full ]
       ++ [ (1, (\e -> MemE e) <$> genTWith regs full SW32 (d - 1)) | full ]
@@ -120,6 +122,8 @@ genTWith regs full w d
       ++ case w of
            SW1 -> [ (4, do SomeW v <- elements allW
                            Rel <$> elements [Eq, Ne, Lt, Gt, Le, Ge, ULt, UGt, ULe, UGe] <*> genTWith regs full v (d - 1) <*> genTWith regs full v (d - 1))
+                  , (2, oneof [ Rel . FpIs <$> elements [minBound ..] <*> genTWith regs full SW32 (d - 1) <*> genTWith regs full SW32 (d - 1)
+                              , Rel . FpIs <$> elements [minBound ..] <*> genTWith regs full SW64 (d - 1) <*> genTWith regs full SW64 (d - 1) ])
                   , (2, Logic <$> elements [LAnd, LOr] <*> sub <*> sub)
                   , (1, Not <$> sub) ]
            _ -> []

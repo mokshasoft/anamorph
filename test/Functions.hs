@@ -20,27 +20,31 @@ import           Disasm.Core
   )
 import           Disasm.Decompile (Printed(prRefused, prText), decompileFunc, decompileNoted)
 import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
-import           Disasm.Decompile.Frame (Frame(frBlocks), framePass)
+import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
 import           Disasm.Decompile.Rename (Refused(refOld))
+import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR.Typed
   ( BinOp(Add, Sub)
   , Expr(Bin, MemE, RegE, Rel, ZExt)
-  , Reg
+  , Reg(regName)
   , RelOp(Eq)
-  , Stmt(Set, Store)
+  , Res(Res)
+  , Stmt(Call, Set, Store)
   , W(W32, W8)
   , cnst
   , reg
+  , std
   )
 import           Disasm.ISA.Thumb2 (isa)
 import           Disasm.Notes
   ( Field(Field)
-  , FuncNote(FuncNote)
+  , FuncNote(FuncNote, fnTypes)
   , GlobalNote(gnComment, gnName, gnType)
-  , Notes(Notes, nGlobals, nStructs)
+  , Notes(Notes, nFuncs, nGlobals, nStructs)
   , Scalar(I16, I8, U32)
   , Struct(Struct)
   , Type(Scalar, Structs)
+  , noFunc
   , noGlobal
   , noNotes
   )
@@ -78,7 +82,7 @@ flash = 0x08000000
 functionTests :: TestTree
 functionTests = testGroup "whole functions"
   [ testProperty "a slot read only by the branch that ends a block is read" $ once $
-      let fr = framePass regs 8 (const []) 0
+      let fr = framePass regs 8 (const (OnStack [] [])) [] 0
                  [ Block 0 [ Set sp (Bin Sub (RegE sp) (cnst 8)), Store (RegE sp) (RegE (r32 "r1"))
                            , Set (r32 "r0") (ZExt (MemE (Bin Add (RegE sp) (cnst 1)) :: Expr 'W8)) ]
                            (TTIf (Rel Eq (MemE (RegE sp) :: Expr 'W8) (cnst 0)) 16 16)
@@ -96,12 +100,13 @@ functionTests = testGroup "whole functions"
     check "a parameter only passed on, on the stack" 0 stackArg
       ["(uint32_t r0, uint32_t r1)", "(r0, r1 & 0xffff)"] ["r1 = 0"]
   , -- push {lr}; sub sp,#12; ldr r2,[sp,#16]; str r2,[sp]; bl (ldr r0,[sp]; bx lr); add sp,#12; pop {pc}
+    -- Nothing calls it, so the registers before the stack are parameters too.
     check "a stack argument passed on as a stack argument" 0
       [[0xB500, 0xB083, 0x9A04, 0x9200, 0xF000, 0xF81A, 0xB003, 0xBD00], [0x9800, 0x4770]]
-      ["(uint32_t stk_0)", "sub_8000040(stk_0)"] []
+      ["(uint32_t r0, uint32_t r1, uint32_t r2, uint32_t r3, uint32_t stk_0)", "sub_8000040(stk_0)"] []
   , -- ldr r0,[pc,#0]; bx lr; .word 0x20000100
     check "a variable only its address is taken of" 0 [[0x4800, 0x4770, 0x0100, 0x2000]]
-      ["extern uint8_t g_20000100;", "(uint32_t)&g_20000100"] []
+      ["extern volatile uint8_t g_20000100;", "(uint32_t)&g_20000100"] []
   , -- push {r4,lr}; lsrs r0,r1; blx r3; pop {r4,pc}
     check "a call through a pointer keeps the code bit" 0 [[0xB510, 0x40C8, 0x4798, 0xBD10]]
       ["(*(uint32_t (*)())r3)("] ["0xfffffffe"]
@@ -119,13 +124,99 @@ functionTests = testGroup "whole functions"
     check "tests before all the bodies need no goto" 0
       [[0x2801, 0xD002, 0x2802, 0xD004, 0xE007, 0x6008, 0x6048, 0x6088, 0x4770, 0x6008, 0x6048, 0x6088, 0x4770, 0x6048, 0x6008, 0x6088, 0x4770]]
       ["if ("] ["goto"]
+    -- ldr r1,[r0,#4]; ldrh r2,[r0,#8]; adds r0,r1,r2; bx lr
+  , check "accesses through a pointer are a struct's fields" 0 [[0x6841, 0x8902, 0x1888, 0x4770]]
+      ["struct s_8000000_r0 { uint8_t pad0[4]; uint32_t f4; uint16_t f8; uint8_t pada[2]; };", "volatile struct s_8000000_r0 *r0)", "r0->f4", "r0->f8"] ["(r0 +"]
+    -- ldrb r1,[r0]; ldrh r2,[r0,#0]; adds r0,r1,r2; bx lr
+  , check "an access no field has stays a number's" 0 [[0x7801, 0x8802, 0x1888, 0x4770]] ["volatile uint16_t *r0", "*(volatile uint8_t *)((uint32_t)r0)"] []
+    -- push {r4,lr}; mov r4,r0; bl 0x40; ldr r0,[r4,#4]; pop {r4,pc}. There: ldrh r0,[r0,#8]; bx lr
+  , testProperty "what a function accesses is a field for its callers too" $ once $
+      case decompileNoted isa (image [[0xB510, 0x4604, 0xF000, 0xF81C, 0x6860, 0xBD10], [0x8900, 0x4770]]) noNotes [flash, flash + 0x40] of
+        Right [p, q] -> says (prText p) ["uint32_t f4; uint16_t f8;", "->f4"] [] .&&. says (prText q) ["uint32_t f4; uint16_t f8;", "r0->f8"] []
+        _ -> property False
+    -- the same, r0 a struct channel by the notes
+  , testProperty "a pointer's struct from the notes" $ once $
+      let notes' t = noNotes { nFuncs = M.singleton flash noFunc { fnTypes = M.singleton "r0" t }
+                             , nStructs = M.singleton "channel" (Struct 12 [Field 4 U32 "sum", Field 8 I16 "gain"]) }
+          run t = decompileNoted isa (image [[0x6841, 0x8902, 0x1888, 0x4770]]) (notes' t) [flash]
+      in isLeft (run "other") .&&. case run "channel" of
+        Right [p] -> says (prText p) ["volatile struct channel *r0)", "r0->sum", "(uint16_t)r0->gain", "int16_t gain;"] ["s_8000000"]
+        _ -> property False
+    -- r3 = first(); r3->..; then r3 = the callee's *second* result, a pointer
+  , testProperty "a call's result keeps its register when the variable gets a name of its own" $ once $
+      let r3 = r32 "r3"
+          at k = MemE (Bin Add (RegE r3) (cnst k)) :: Expr 'W32
+          b = Block 0 [ Store (cnst ram :: Expr 'W32) (at 4), Call (cnst 0x40 :: Expr 'W32) std [] [Res r3 r3], Store (cnst ram :: Expr 'W32) (at 8) ] (TTRet [])
+      in case fst (splitPointers regs 8 (const True) (\_ _ -> False) 0 [b]) of
+        [Block _ [_, Call _ _ _ [Res m v], Store _ e] _] -> regName m === "r3" .&&. counterexample (show v) (regName v /= "r3") .&&. property (regName v `isInfixOf` show e)
+        _ -> property False
+    -- the same callee, its result unused: the read still needs the address
+  , check "the address of a read kept for its effect is a parameter" 0
+      [[0xB510, 0x4604, 0xF000, 0xF81C, 0x6860, 0xBD10], [0x8900, 0x4770]] ["sub_8000040((uint32_t)r0)"] ["sub_8000040()"]
+    -- ldr r1,[r0,r1,lsl #2]; ldr r2,[r0]; adds r0,r1,r2; bx lr
+  -- f: g(p), *p = g(p + 2); g leaves r2 unset if *p is 0
+  , testProperty "what an earlier call left in a register is no argument" $ once $
+      case decompileNoted isa (image [ [0xB510, 0x4604, 0xF000, 0xF81C, 0x1CA0, 0xF000, 0xF819, 0x6020, 0xBD10]
+                                     , [0x7801, 0xB101, 0x460A, 0x1850, 0x1880, 0x4770] ]) noNotes [flash, flash + 0x40] of
+        Right [p, q] -> says (prText p) ["sub_8000040("] ["r1", "r2"] .&&. says (prText q) ["(volatile uint32_t *r0)", "r2 = 0"] ["uint64_t"]
+        r -> counterexample (either id (concatMap prText) r) (property False)
+  , check "a control register is read and set by CMSIS's functions" 0 [[0xF3EF, 0x8210, 0xF380, 0x8810, 0x4610, 0x4770]]
+      ["= __get_PRIMASK();", "__set_PRIMASK(r0);"] ["extern"]
+  , check "an indexed pointer is an array" 0 [[0xB289, 0xF850, 0x1021, 0x6802, 0x1888, 0x4770]] ["volatile uint32_t *r0", "r0[", "*r0"] ["uint32_t)r0"]
+    -- loop: ldr r3,[r0]; ldrh r2,[r0,#4]; adds r0,#8; subs r1,#1; bne loop
+  , check "a pointer's step is its struct's size" 0 [[0x6803, 0x8882, 0x3008, 0x3901, 0xD1FA, 0x1898, 0x4770]]
+      ["uint32_t f0; uint16_t f4; uint8_t pad6[2]; };", "r0 = r0 + 1;"] []
+    -- push {r4,lr}; mov r4,r0; bl 0x40; ldr r1,[r4,#4]; ldrh r0,[r1,#2]; pop {r4,pc}. There: ldr r1,[r0,#4]; ldrh r0,[r1,#8]; bx lr
+  , testProperty "a pointer in a struct has one type in every function" $ once $
+      case decompileNoted isa (image [ [0xB510, 0x4604, 0xF000, 0xF81C, 0x6861, 0x8848, 0xBD10], [0x6841, 0x8908, 0x4770] ]) noNotes [flash, flash + 0x40] of
+        Right [p, q] -> let s = "{ uint8_t pad0[2]; uint16_t f2; uint8_t pad4[4]; uint16_t f8; };" in says (prText p) [s] [] .&&. says (prText q) [s] []
+        _ -> property False
+    -- ldr r2,[r1,r0,lsl #2]; movs r1,#8; loop: adds r2,r2,r0; subs r1,#1; bne loop; mov r0,r2; bx lr
+  , check "a count in a register that held a pointer is no pointer" 0 [[0xF851, 0x2020, 0x2108, 0x1812, 0x3901, 0xD1FC, 0x4610, 0x4770]]
+      ["volatile uint32_t *r1", "r1[r0]", "r1_2 = 8;"] ["*)8"]
+    -- before the function: a halfword that is an IT, if it were code. There: adds r0,#1; bx lr
+  , check "data before a function is no IT of its first instruction" 1 [replicate 31 0x4770 ++ [0xBF08], [0x3001, 0x4770]]
+      ["r0 = r0 + 1;"] ["if (", "?"]
+    -- push {r4,lr}; bl 0x40; adds r0,r2,r3; pop {r4,pc}. There: mov r2,r0; mov r3,r1; bx lr
+  , check "a helper's result in r2 and r3, as its caller reads it" 0 [[0xB510, 0xF000, 0xF81D, 0x18D0, 0xBD10], [0x4602, 0x460B, 0x4770]]
+      ["r2 = ret_.r[0]; r3 = ret_.r[1];"] []
+    -- the same, but the function uses both itself: mov r2,r0; mov r3,r1; adds r0,r2,r3; bx lr
+  , check "registers a function worked with are no result" 0 [[0xB510, 0xF000, 0xF81D, 0x18D0, 0xBD10], [0x4602, 0x460B, 0x18D0, 0x4770]]
+      [] ["r2 = ret_", "r3 = ret_"]
+    -- umull r0,r1,r0,r1; bx lr
+  , check "an integer left in two registers is returned whole" 0 [[0xFBA0, 0x0101, 0x4770]]
+      ["uint64_t sub_8000000(uint32_t r0, uint32_t r1)"] ["fw_ret"]
+    -- push {r4,lr}; blx r3; adds r0,r0,r1; pop {r4,pc}
+  , check "both registers read after a call through a pointer are its result" 0 [[0xB510, 0x4798, 0x1840, 0xBD10]]
+      ["(*(uint64_t (*)())r3)(", "ret_ >> 32"] ["fw_ret"]
+    -- push {r3,lr}; bl f1; bl f2; pop {r3,pc} | movs r1,#5; movs r0,#32; strb r1,[r0]; bx lr |
+    -- push {r3,lr}; movs r0,#2; str r0,[sp]; mov r0,sp; bl f3; pop {r3,pc} | ldr r1,[r0]; str r1,[r0,#4]; bx lr
+  , check "a push that makes room is no parameter" 2 roomy ["(void)"] ["r3"]
+  , check "nor do those before it make results" 0 roomy ["    sub_8000040();", "sub_8000080();"] ["ret_"]
+    -- push {r4,lr}; mov r3,r0; mov r0,r1; mov r1,r2; mov r2,r3; bl f1; pop {r4,pc} | str r0,[r2]; bx lr
+  , check "a parameter given to one that is not read" 0 [[0xB510, 0x4603, 0x4608, 0x4611, 0x461A, 0xF000, 0xF819, 0xBD10], [0x6010, 0x4770]]
+      ["(r0_2, r2, r3);"] ["r2 = 0"]
+    -- ldr r3,[pc,#8]; ldr r0,[r3]; ldr r1,[r3]; subs r0,r1,r0; bx lr; .word 0x20000100
+  , check "two reads of one location are two statements" 0 [[0x4B02, 0x6818, 0x6819, 0x1A08, 0x4770, 0x0000, 0x0100, 0x2000]]
+      ["r0 = g_20000100;", "g_20000100 - r0"] ["g_20000100 - g_20000100"]
+    -- ldr r3,[pc,#12]; ldr r0,[r3]; ldr r1,[r3,#4]; adds r0,r1,r0; str r0,[r3,#8]; bx lr; .word 0x20000100
+  , check "reads stay in their order" 0 [[0x4B03, 0x6818, 0x6859, 0x1808, 0x6098, 0x4770, 0xBF00, 0xBF00, 0x0100, 0x2000]]
+      ["g_20000100 + g_20000104"] ["g_20000104 + g_20000100"]
+    -- push {r3,lr}; ldr r0,[pc,#8]; bl f1; pop {r3,pc}; nop; .word 0x40010800 | str r1,[r0,#12]; bx lr
+  , together "a pointer only given devices is a pointer to the chip's struct" [[0xB508, 0x4802, 0xF000, 0xF81C, 0xBD08, 0xBF00, 0x0800, 0x4001], [0x60C1, 0x4770]]
+      ["volatile struct GPIO_regs *r0", "r0->ODR = r1;", "sub_8000040(GPIOA"] ["HAVE_"]
+    -- the same with 0x20000100 | ldrh r1,[r0]; strh r1,[r0,#2]; bx lr
+  , together "what a pointer is given has a name" [[0xB508, 0x4802, 0xF000, 0xF81C, 0xBD08, 0xBF00, 0x0100, 0x2000], [0x8801, 0x8041, 0x4770]]
+      ["&g_20000100"] ["0x20000100"]
+    -- ldrsh r1,[r0,#2]; asrs r1,r1,#1; ldr r0,[r0,#4]; adds r0,r0,r1; bx lr
+  , check "a field read with its sign is signed" 0 [[0xF9B0, 0x1002, 0x1049, 0x6840, 0x1840, 0x4770]] ["int16_t f2;", "uint32_t f4;"] ["(int16_t)"]
   , noted "names, comments and a struct's layout from the notes" (Structs "channel" 2) [("r0", "total")]
       [ "/* adds * / up */\n", "uint32_t sum_up(void)", "uint32_t total, r1;", "int16_t gain; ", "pad6[1]; int8_t hi; "
       , "channels[0].sum", "(uint16_t)channels[0].gain", "channels[1].hi = r1;" ]
       ["g_20000100", "sub_", "r0"] []
   , noted "a name already used in the function is refused" (Structs "channel" 2) [("r0", "r1")] ["uint32_t r0, r1;"] [] ["r0"]
   , noted "a type narrower than an access does not narrow the variable" (Scalar I16) []
-      ["extern int32_t channels; /* both */"] ["int16_t channels"] []
+      ["extern volatile int32_t channels; /* both */"] ["int16_t channels"] []
     -- from a file anybody can edit: a size of 0, a gap's name, an unaligned array
   , testProperty "notes C cannot have are refused, never printed" $ once $ conjoin
       [ counterexample (show (at, t, size, fields)) (isLeft (printed at t size fields))
@@ -152,9 +243,11 @@ functionTests = testGroup "whole functions"
         Right [p] -> says (prText p) wants unwanted .&&. map refOld (prRefused p) === refused
         _         -> property False
     notes ty vars = Notes
-      (M.singleton flash (FuncNote (Just "sum_up") (Just "adds */ up") (M.fromList vars)))
+      (M.singleton flash (FuncNote (Just "sum_up") (Just "adds */ up") (M.fromList vars) M.empty))
       (M.singleton ram noGlobal { gnName = Just "channels", gnComment = Just "both", gnType = Just ty })
       (M.singleton "channel" (Struct 8 [Field 0 U32 "sum", Field 4 I16 "gain", Field 7 I8 "hi"]))
+    roomy = [ [0xB508, 0xF000, 0xF81D, 0xF000, 0xF83B, 0xBD08], [0x2105, 0x2020, 0x7001, 0x4770]
+            , [0xB508, 0x2002, 0x9000, 0x4668, 0xF000, 0xF81A, 0xBD08], [0x6801, 0x6041, 0x4770] ]
     stackArg = [ [0xB500, 0xB083, 0xF8AD, 0x1000, 0xF000, 0xF81A, 0xB003, 0xBD00]
                , [0xB084, 0x4669, 0x6001, 0xF8BD, 0x0010, 0xB004, 0x4770] ]
     -- the C of function i has every text of the first list, none of the second
@@ -162,6 +255,11 @@ functionTests = testGroup "whole functions"
       case decompileFunc isa (image fs) (flash + 0x40 * i) of
         Left err -> counterexample err (property False)
         Right c  -> says c wants unwanted
+    -- the same, of all the functions printed together
+    together name fs wants unwanted = testProperty name $ once $
+      case decompileNoted isa (image fs) noNotes [ flash + 0x40 * i | i <- [0 .. fromIntegral (length fs) - 1] ] of
+        Left err -> counterexample err (property False)
+        Right ps -> says (concatMap prText ps) wants unwanted
     says c wants unwanted = counterexample c $ conjoin $
       [ counterexample ("missing: " ++ w) (w `isInfixOf` c) | w <- wants ] ++
       [ counterexample ("unwanted: " ++ w) (not (w `isInfixOf` c)) | w <- unwanted ]

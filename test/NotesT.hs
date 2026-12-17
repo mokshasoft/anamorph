@@ -24,7 +24,7 @@ import           Disasm.Notes
   , Notes(Notes)
   , Scalar
   , Struct(Struct)
-  , Type(Scalar, Structs)
+  , Type(Pointer, Scalar, Structs)
   , checkStruct
   , noNotes
   , readType
@@ -130,7 +130,8 @@ propScope = once $ case start of
 notesFile :: Gen NotesFile
 notesFile = NotesFile <$> (ImageRef <$> text <*> text <*> (fromInteger <$> number)) <*> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> mapOf text struct)
   where
-    func = FuncNote <$> opt text <*> opt text <*> mapOf text text
+    func = FuncNote <$> opt text <*> opt text <*> mapOf text text <*> mapOf text name
+    name = listOf1 (elements "abc_1")
     global = GlobalNote <$> opt text <*> opt text <*> opt type_
     struct = Struct <$> number <*> listOf (Field <$> number <*> scalar <*> text)
     number = choose (0, 0xFFFFFFFF)
@@ -140,7 +141,7 @@ notesFile = NotesFile <$> (ImageRef <$> text <*> text <*> (fromInteger <$> numbe
     text = listOf (oneof [elements "ab_-.\"\\\n\t#[]= ", arbitrary])
 
 type_ :: Gen Type
-type_ = oneof [Scalar <$> scalar, Structs <$> listOf1 (elements "abc_1") <*> choose (1, 99)]
+type_ = oneof [Scalar <$> scalar, Pointer <$> listOf1 (elements "abc_1"), Structs <$> listOf1 (elements "abc_1") <*> choose (1, 99)]
 
 scalar :: Gen Scalar
 scalar = arbitraryBoundedEnum

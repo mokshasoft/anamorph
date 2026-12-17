@@ -25,20 +25,28 @@ import           Disasm.Core
   ( Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , semLift
   )
-import           Disasm.IR (Expr(Bin, Const, MemE, RegE, Sel, Un), Stmt(Set, Store, Todo))
+import           Disasm.IR
+  ( BinOp(And, Or, Shl, Shr)
+  , Expr(Bin, Const, MemE, RegE, Sel, Un)
+  , RegModel(rmRegs, rmViews)
+  , Stmt(Set, Store, Todo)
+  , viewRows
+  )
 import           Disasm.IR.Eval (Cfg(Cfg, cfgBits, cfgClobber, cfgResults), evalE, execStmt, initSt)
 import qualified Disasm.IR.Typed as T
 import           Disasm.IR.Typed.Access (extraLoads)
 import           Disasm.ISA.X86_64.Decode
   ( D(dLen, dMn, dOps)
   , MemX(mBase, mIdx, mRip)
+  , Mn(Other)
   , Op(M, R)
   , decode
   , formatD
   , mnText
   , regName
   )
-import           Disasm.ISA.X86_64.Sem (liftInsn, semantics)
+import           Disasm.ISA.X86_64.Sem (liftInsn, regModel, semantics)
+import           GHC.Float (castDoubleToWord64, castFloatToWord32)
 import           Numeric (readHex, showHex)
 import           System.Directory (getTemporaryDirectory, removeFile)
 import           System.IO (hClose, openTempFile)
@@ -79,6 +87,9 @@ buildOracle = do
   callProcess "cc" ["-O1", "-o", exe, "test/cpu/oracle.c"]
   pure exe
 
+xmmHalves :: [String]
+xmmHalves = [ "xmm" ++ show n ++ h | n <- [0 .. 15 :: Int], h <- ["d", "h"] ]
+
 regs16 :: [String]
 regs16 = map (regName 64) [0 .. 15]
 
@@ -92,6 +103,7 @@ data Case = Case
   { cBytes :: [Word8]
   , cRegs  :: [Integer]
   , cFlags :: Integer
+  , cXmm   :: [Integer]           -- ^ the halves of the xmm registers, the low one first
   , cMem   :: [Word8]
   }
 
@@ -99,6 +111,7 @@ instance Show Case where
   show c = unwords [ hexBytes (cBytes c), maybe "?" formatD (decodeBytes (cBytes c)) ]
            ++ "\n  regs " ++ unwords [ r ++ "=" ++ showHex v "" | (r, v) <- zip regs16 (cRegs c) ]
            ++ "\n  flags " ++ showHex (cFlags c) ""
+           ++ "\n  xmm " ++ unwords [ r ++ "=" ++ showHex v "" | (r, v) <- zip xmmHalves (cXmm c) ]
 
 hexBytes :: [Word8] -> String
 hexBytes = concatMap (\b -> [intToDigit (fromIntegral b `div` 16), intToDigit (fromIntegral b `mod` 16)])
@@ -132,6 +145,17 @@ templates =
   ++ [ Tpl [0xF3, 0x0F, op] Nothing 0 False | op <- [0xB8, 0xBC, 0xBD] ]
   ++ [ Tpl [0x0F, op] Nothing (-2) False | op <- [0xC8 .. 0xCF] ]          -- bswap: no ModRM
   ++ [ Tpl [op] Nothing (-2) False | op <- [0xF8, 0xF9] ]                  -- clc, stc
+  ++ sseTemplates ++ sseTemplates
+
+-- | SSE: every opcode of the 0F page that the decoder knows with some
+-- prefix ('usable' drops the others).
+sseTemplates :: [Tpl]
+sseTemplates =
+  [ Tpl (pre ++ [0x0F, op]) Nothing 0 False
+  | pre <- [[], [0x66], [0xF3], [0xF2]]
+  , op <- [0x10 .. 0x17] ++ [0x28 .. 0x2F] ++ [0x50 .. 0x7F] ++ [0xD0 .. 0xFE], op `notElem` [0x70 .. 0x73] ]
+  ++ [ Tpl (pre ++ [0x0F, op]) Nothing 1 False | pre <- [[], [0x66], [0xF3], [0xF2]], op <- [0x70, 0xC2, 0xC6] ]
+  ++ [ Tpl [0x66, 0x0F, op] (Just r) 1 True | op <- [0x72, 0x73], r <- [0 .. 7] ]
 
 genCase :: Gen Case
 genCase = do
@@ -140,7 +164,7 @@ genCase = do
   rex <- frequency [(3, pure Nothing), (2, Just <$> elements [0x40 .. 0x4F])]
   let -- F3 must come before REX; REX right before the opcode
       (pre, op) = case opc of
-        (0xF3 : rest) -> ([0xF3], rest)
+        (x : rest) | x `elem` [0x66, 0xF2, 0xF3] -> ([x], rest)
         _             -> ([], opc)
       rexB = maybe [] (\r -> [r .&. 0xFD]) rex   -- no REX.X: no index register
       osz16 = p66 && maybe True (\r -> not (testBit r 3)) rex
@@ -155,14 +179,32 @@ genCase = do
   let bytes = [ 0x66 | p66 ] ++ pre ++ rexB ++ op ++ modrm ++ immB
   rs <- vectorOf 16 genReg
   fl <- elements [0, 1, 0x40, 0x41, 0x80, 0x800, 0x880, 0x8C1, 0x4, 0x845] >>= \f -> (f .|.) <$> elements [0, 1]
-  mem <- vectorOf 256 arbitrary
-  off <- choose (0, 64)
+  xs <- vectorOf 32 genHalf
+  -- (aligned as the packed instructions need it, most of the time)
+  mem <- concat <$> vectorOf 32 (bytesOf <$> genHalf)
+  off <- frequency [(3, (16 *) <$> choose (0, 4)), (1, choose (0, 64))]
   -- a memory operand's base register points into the data area
   let rs' = case decodeBytes bytes of
         Just d | (b : _) <- [ b | M m <- dOps d, Just b <- [mBase m] ] ->
           [ if i == b then dataBase + off else v | (i, v) <- zip [0 ..] rs ]
         _ -> rs
-  pure (Case bytes rs' fl mem)
+  pure (Case bytes rs' fl xs mem)
+  where bytesOf v = [ fromInteger (v `div` 256 ^ i) | i <- [0 .. 7 :: Int] ]
+
+-- | Half an xmm register: floats, what is special among them, and any bits.
+genHalf :: Gen Integer
+genHalf = frequency
+  [ (4, (\a b -> a + b * 2 ^ (32 :: Int)) <$> genSingle <*> genSingle)
+  , (3, toInteger . castDoubleToWord64 <$> ((/ 8) . fromIntegral <$> choose (-100000, 100000 :: Int)))
+  , (1, toInteger . castDoubleToWord64 <$> elements [0, -0.0, 1 / 0, -1 / 0, 0 / 0, 1e300, 5e-324, 2147483648, -2147483648.5, 9.3e18])
+  , (1, choose (0, 2 ^ (64 :: Int) - 1)) ]
+
+genSingle :: Gen Integer
+genSingle = frequency
+  [ (6, toInteger . castFloatToWord32 <$> ((/ 8) . fromIntegral <$> choose (-3000, 3000 :: Int)))
+  , (2, toInteger . castFloatToWord32 <$> elements [0, -0.0, 1 / 0, -1 / 0, 0 / 0, 1e38, 1e-45, 2147483648, 4e9])
+  , (2, choose (0, 300))
+  , (1, choose (0, 2 ^ (32 :: Int) - 1)) ]
 
 genReg :: Gen Integer
 genReg = frequency
@@ -172,10 +214,12 @@ genReg = frequency
                  , 2 ^ (63 :: Int), 2 ^ (64 :: Int) - 1, 31, 32, 63, 64])
   , (1, (\x -> 2 ^ (64 :: Int) - x) <$> choose (1, 300)) ]
 
--- | Usable: decodes to exactly these bytes and never names rsp.
+-- | Usable: decodes to exactly these bytes, to an instruction the decoder
+-- knows (another could do anything), and never names rsp.
 usable :: Case -> Bool
 usable c = case decodeBytes (cBytes c) of
-  Just d -> dLen d == length (cBytes c) && all okOp (dOps d)
+  Just d | Other _ <- dMn d -> False
+         | otherwise -> dLen d == length (cBytes c) && all okOp (dOps d)
   Nothing -> False
   where okOp o = case o of
           R 4 _ -> False
@@ -197,15 +241,16 @@ data Verdict = Same | Differ String | Skip String
 judge :: Case -> String -> Verdict
 judge c out = case words out of
   ("FAULT" : _) -> Skip "cpu trap"
-  ("OK" : rest) | length rest == 18 ->
+  ("OK" : rest) | length rest == 50 ->
     let vals = map hexI (take 16 rest)
         fl = hexI (rest !! 16)
-        memOut = rest !! 17
+        xvals = map hexI (take 32 (drop 17 rest))
+        memOut = rest !! 49
         insn = Instruction { insnAddr = 0x1000, insnUnits = length (cBytes c), insnMnemonic = ""
                            , insnOps = [], insnRaw = map fromIntegral (cBytes c), insnComment = Nothing }
         ss = liftInsn insn
         st0 = initSt (\r -> M.findWithDefault 0 r initRegs) memInit
-        initRegs = M.fromList (zip regs16 (cRegs c) ++ flagConds (cFlags c))
+        initRegs = M.fromList (zip regs16 (cRegs c) ++ flagConds (cFlags c) ++ concat [ (r, v) : slices r v | (r, v) <- zip xmmHalves (cXmm c) ])
         memInit a = let i = a - dataBase in if i >= 0 && i < 256 then fromIntegral (cMem c !! fromInteger i) else 0
     in case [ t | Todo t _ <- ss ] of
          (t : _) -> Skip ("todo " ++ takeWhile (/= ' ') t)
@@ -213,7 +258,7 @@ judge c out = case words out of
            Left why -> Skip ("lifter undefined: " ++ take 40 why)
            Right (st, unknown) ->
              let regDiffs = [ r ++ ": cpu " ++ showHex v "" ++ ", ir " ++ maybe "?" (`showHex` "") got
-                            | (r, v) <- zip regs16 vals, r /= "rsp", r `notElem` unknown
+                            | (r, v) <- zip regs16 vals ++ zip xmmHalves xvals, r /= "rsp", r `notElem` unknown
                             , let got = evalE st (RegE r), got /= Just v ]
                  flagDiffs = [ f ++ ": cpu " ++ show v ++ ", ir " ++ show got
                              | (f, v) <- flagConds fl, f `notElem` unknown
@@ -230,11 +275,22 @@ judge c out = case words out of
     -- poisoned: not compared, and anything computed from it is poisoned
     -- too. Any other statement with an undefined operand ends the case.
     step s (st, poison) = case s of
-      Set r e | any (`elem` poison) (exprRegs e) || evalE st e == Nothing -> Right (st, r : poison)
-              | otherwise -> (\(st', _) -> (st', filter (/= r) poison)) <$> execStmt cfg0 st s
+      Set r e | any (`elem` poison) (exprRegs e) || evalE st e == Nothing -> Right (st, r : overlapping r ++ poison)
+              | otherwise -> do
+                  (st1, _) <- execStmt cfg0 st s
+                  st2 <- foldl (\acc o -> acc >>= \x -> fst <$> execStmt cfg0 x o) (Right st1) (seenAs r)
+                  let left = filter (`notElem` (r : partsOf r)) poison
+                  pure (st2, [ p | p <- left, not (p `elem` overlapping r && all (`notElem` left) (partsOf p)) ])
       _ | any (`elem` poison) (stmtRegs s) -> Left ("reads an undefined register: " ++ show s)
         | otherwise -> (\(st', _) -> (st', poison)) <$> execStmt cfg0 st s
-    cfg0 = Cfg { cfgBits = const 64, cfgResults = [], cfgClobber = const [] }
+    -- an xmm register's halves and singles are the same bits
+    partsOf r = maybe [] id (lookup r (viewRows (rmViews regModel)))
+    wholesOf r = [ (w, ps) | (w, ps) <- viewRows (rmViews regModel), r `elem` ps ]
+    overlapping r = partsOf r ++ map fst (wholesOf r)
+    slices r v = [ (p, v `div` 2 ^ (32 * i) `mod` 2 ^ (32 :: Int)) | (i, p) <- zip [0 :: Int ..] (partsOf r) ]
+    seenAs r = [ Set p (Bin And (Bin Shr (RegE r) (Const (32 * i))) (Const 0xFFFFFFFF)) | (i, p) <- zip [0 ..] (partsOf r) ]
+               ++ [ Set w (foldr1 (Bin Or) [ Bin Shl (RegE p) (Const (32 * i)) | (i, p) <- zip [0 ..] ps ]) | (w, ps) <- wholesOf r ]
+    cfg0 = Cfg { cfgBits = \r -> maybe 64 T.someBits (M.lookup r (rmRegs regModel)), cfgResults = [], cfgClobber = const [] }
     stmtRegs s = case s of
       Store a _ e -> exprRegs a ++ exprRegs e
       _ -> []
@@ -249,7 +305,7 @@ judge c out = case words out of
 propCpu :: IO FilePath -> Property
 propCpu getExe = forAllShow (vectorOf 300 (genCase `suchThat` usable)) (const "a batch of 300") $ \cs -> ioProperty $ do
   exe <- getExe
-  let line c = unwords ([hexBytes (cBytes c)] ++ map (`showHex` "") (cRegs c) ++ [showHex (cFlags c) "", hexBytes (cMem c)])
+  let line c = unwords ([hexBytes (cBytes c)] ++ map (`showHex` "") (cRegs c) ++ [showHex (cFlags c) ""] ++ map (`showHex` "") (cXmm c) ++ [hexBytes (cMem c)])
   out <- readProcess exe [] (unlines (map line cs))
   let verdicts = zip cs (zipWith judge cs (lines out ++ repeat "missing"))
       bad = [ (c, why) | (c, Differ why) <- verdicts ]

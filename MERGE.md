@@ -28,7 +28,7 @@ the squashed commit on `main`.
 | When | Gate | Time |
 |---|---|---|
 | Every commit on the branch | `./build.sh scope` (the scope gate, `tools/scope-gate.py`: no open imports, no `hiding`, no re-exports, imports sorted; zero tolerance); `./build.sh` warning-free (and `-Werror=incomplete-patterns` still on); all properties (`./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100, notes 3000, switches from comparisons 600); surveys unchanged or every difference understood (a bug fixed, a deliberate change); round trip on a subset (`./build.sh roundtrip --jobs 4 roundtrip/corpus/0*.c roundtrip/corpus/1*.c`) and in full on ARM (`./build.sh roundtrip --arch arm --jobs 4`, about 2 min) and the C28x (`./build.sh roundtrip-c28x --jobs 4`, about 2 min) | ~12 min |
-| End of a plan step | The above, with the full round trip: 432/432 on x86 (`./build.sh roundtrip --jobs 4`) and on ARM, 216/216 on the C28x | ~15 min |
+| End of a plan step | The above, with the full round trip: 488/488 on x86 (`./build.sh roundtrip --jobs 4`), 464/464 on ARM, 244/244 on the C28x; and every function of the two images against its original (`roundtrip/functions.py`, `functions_c28x.py`) | ~15 min |
 | Before the merge | The above, plus `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) | ~30 min |
 
 Build only with `./build.sh` (it caps memory), and never run two builds or

@@ -12,20 +12,23 @@ module PrintC (printTests) where
 
 import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
-import qualified Data.Set as S
+import           Disasm.Decompile.Pointers (Kind(Floating, Signed, Unsigned))
 import           Disasm.Decompile.Print (printAccesses, printExpr, printExprN, stype)
 import           Disasm.IR
   ( BinOp
-        ( Add, And, Eq, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
-          Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod, UMulHi64, Xor )
+        ( Add, And, Eq, Fp, FpIs, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64,
+          SDiv, SDiv64, Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod,
+          UMulHi64, Xor )
   , Expr(Bin, Const, RegE, Sel, Un)
   , MemSym(MemVar)
   , RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
-          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
-  , UnOp(Clz64, Ctz64, Inv, Neg, Not, Popcnt, SExt16, SExt32, SExt64, SExt8)
+        ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
+          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmViews, rmVirtual )
+  , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   , simplifyE
+  , views
   )
 import           Disasm.IR.Eval (evalE, initSt)
 import qualified Disasm.IR.Lower as Lo
@@ -60,7 +63,6 @@ import           Test.Tasty.QuickCheck
   , forAll
   , frequency
   , ioProperty
-  , sublistOf
   , testProperty
   , vectorOf
   )
@@ -80,11 +82,11 @@ bitsOf v = maybe 64 id (lookup v vars)
 
 rm :: RegModel
 rm = RegModel
-  { rmViews = []
-  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmArgRegs = [], rmCallerSave = []
-  , rmRetRegs = [], rmArgsPositional = True
+  { rmViews = views []
+  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmRareRets = [], rmPair = Nothing, rmFloatReg = const False, rmArgRegs = [], rmCallerSave = []
+  , rmRetRegs = [], rmArgOrder = [map (: []) ["a", "b"]]
   , rmRegs = T.regFile [ T.SomeReg (T.Reg v w) | (v, n) <- vars, Just (T.SomeW w) <- [T.someW n] ]
-  , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmIO = const False
+  , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmControl = const Nothing, rmDeclares = const [], rmDevice = const Nothing, rmHandler = Nothing
   , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
   , rmAddrBits = 64 }
 
@@ -109,15 +111,17 @@ leaf = frequency
   [ (5, RegE . fst <$> elements vars)
   , (3, Const <$> elements [0, 1, 2, 3, 7, 31, 32, 63, 64, 0x7F, 0x80, 0xFF, 0x7FFF, 0x8000, 0xFFFF
                            , 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x100000000, 0x55555556, 0x80808081
+                           , 0x3F800000, 0xC0490FDB, 0x7F800000, 1, 0x3FF0000000000000, 0xC00921FB54442D18
                            , 2 ^ (63 :: Int), 2 ^ (64 :: Int) - 1])
   , (1, Const . negate <$> choose (1, 9)) ]
 
 binOps :: [BinOp]
 binOps = [ Add, Sub, Mul, And, Or, Xor, Shl, Shr, Sar16, Sar32, Sar64, SDiv, SMod, SDiv64, SMod64
          , UDiv, UMod, UMulHi64, SMulHi64, Eq, Ne, Lt, Gt, Le, Ge, ULt, UGt, ULe, UGe, LAnd, LOr ]
+         ++ [ Fp n o | n <- [32, 64], o <- [minBound ..] ] ++ [ FpIs n o | n <- [32, 64], o <- [minBound ..] ]
 
 unOps :: [UnOp]
-unOps = [Neg, Not, Inv, SExt8, SExt16, SExt32, SExt64, Popcnt, Ctz64, Clz64]
+unOps = [Neg, Not, Inv, SExt8, SExt16, SExt32, SExt64, Popcnt, Ctz64, Clz64, Sat32] ++ map FpTo [minBound ..]
 
 genVals :: Gen [Integer]
 genVals = mapM gen vars
@@ -146,17 +150,17 @@ fwdecH :: IO FilePath
 fwdecH = makeAbsolute "include/fwdec.h"
 
 propPrint :: Batch -> Property
-propPrint (Batch ens vss) = forAll signedVars $ \sg ->
+propPrint (Batch ens vss) = forAll kindsOf $ \sg ->
   let texts = [ if n == 64 then printExpr rm bitsOf sg e
                   else "(uint" ++ show n ++ "_t)(" ++ printExprN rm bitsOf sg n e ++ ")" | (e, n) <- ens ]
   in runTexts sg [] ens texts vss
 
--- | The variables declared signed: any of them, the meaning is the same.
-signedVars :: Gen (S.Set String)
-signedVars = S.fromList <$> sublistOf (map fst vars)
+-- | How the variables are declared: in any way, the meaning is the same.
+kindsOf :: Gen (M.Map String Kind)
+kindsOf = M.fromList <$> mapM (\(v, n) -> (,) v <$> elements ([Unsigned, Signed] ++ [ Floating | n >= 32 ])) vars
 
 -- | Compile and run texts, each of which must have its expression's value.
-runTexts :: S.Set String -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
+runTexts :: M.Map String Kind -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
 runTexts sg decls ens texts vss = ioProperty $ do
   tmp <- getTemporaryDirectory
   hdr <- fwdecH
@@ -168,7 +172,8 @@ runTexts sg decls ens texts vss = ioProperty $ do
       fn i t = "static uint64_t f" ++ show (i :: Int)
                ++ "(uint8_t a8, uint16_t a16, uint32_t a32, uint64_t a64) { " ++ params ++ "return "
                ++ t ++ "; }"
-      params = concat [ stype (v `S.member` sg) n ++ " " ++ v ++ " = a" ++ show n ++ "; (void)" ++ v ++ "; " | (v, n) <- vars ]
+      params = concat [ stype k n ++ " " ++ v ++ " = " ++ (if k == Floating then "as_f" ++ show n ++ "(a" ++ show n ++ ")" else 'a' : show n) ++ "; (void)" ++ v ++ "; "
+                      | (v, n) <- vars, let k = M.findWithDefault Unsigned v sg ]
       prog = unlines $
         [ "#include <stdint.h>", "#include <stdio.h>", "#include \"" ++ hdr ++ "\"" ]
         ++ decls ++ zipWith fn [0 ..] texts
@@ -180,7 +185,7 @@ runTexts sg decls ens texts vss = ioProperty $ do
            , "  return 0; }" ]
   writeFile src prog
   (cc, _, cerr) <- readProcessWithExitCode "clang"
-    ["-x", "c", "-std=gnu11", "-O1", "-w", "-fsanitize=undefined", "-fno-sanitize-recover=all", src, "-o", exe] ""
+    ["-x", "c", "-std=gnu11", "-O1", "-w", "-fsanitize=undefined", "-fno-sanitize-recover=all", src, "-o", exe, "-lm"] ""
   r <- case cc of
     ExitFailure _ -> pure (counterexample ("C does not compile:\n" ++ take 1500 cerr) False)
     ExitSuccess -> do
@@ -273,7 +278,7 @@ instance Arbitrary Accesses where
         Bin Add <$> summed (take j rotated) <*> summed (drop j rotated)
 
 propAccess :: Accesses -> Property
-propAccess (Accesses (as, vss)) = forAll signedVars $ \sg -> forAll arbitrary $ \noted ->
+propAccess (Accesses (as, vss)) = forAll kindsOf $ \sg -> forAll arbitrary $ \noted ->
  flip (either (`counterexample` False)) (checkNotes 8 (if noted then notes else noNotes)) $ \valid ->
   let (decls, lvals) = printAccesses valid ramRm bitsOf sg 8 (if noted then as' else random)
       as'' = if noted then as' else random

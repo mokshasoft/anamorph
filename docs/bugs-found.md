@@ -1,0 +1,138 @@
+# Bugs found so far, by place and by what found them
+
+Wrong output, crashes and endless loops recorded in the commits and plans
+0.1 to 0.8. One line is one root cause, not one failing build. Features that
+were missing (an instruction nobody had lifted) are lines of their own kind.
+Classified by hand from the records; some could be put one row over.
+
+Places: `lift` an architecture's decoder or lifter; `conv` what crosses a
+call (parameters, results, clobbers, stack arguments, registers that
+overlap); `pass` propagation, frames, control-flow graph, dead code;
+`struct` ifs, loops, gotos; `print` the C printer; `simp` rewrite rules and
+lowering; `test` the test programs or harness.
+
+Found by: `trip` a round trip, `random` a round trip of random C programs,
+`prop` a property test, `cpu` random
+instructions against a CPU, `survey` firmware output read or counted,
+`read` reading the code, `image` the functions of a real image run beside
+their C (`roundtrip/functions.py`, `functions_c28x.py`), `type` a stronger type or a generated table.
+
+| Place | Arch | Found by | Bug |
+|---|---|---|---|
+| lift | x86 | trip | missing: 8/16-bit mul and div, rol by cl, btc, rep |
+| lift | x86 | trip | overflow and parity flags had no value |
+| lift | x86 | cpu | rotate flags |
+| lift | x86 | cpu | xchg r32,r32 did not zero the upper half |
+| lift | x86 | cpu | 16-bit bswap |
+| lift | x86 | cpu | flags of add and sub read an operand already overwritten |
+| lift | x86 | read | flags read the memory operand again after the store |
+| lift | x86 | trip | after an unknown instruction, its other bytes were read as instructions |
+| lift | Thumb-2 | prop | decoder took bit-field encodings that are undefined |
+| lift | Thumb-2 | cpu | decoder took undefined MLA, STRH, SSAT, USAT |
+| lift | Thumb-2 | survey | length of a jump table reached by a jump |
+| lift | Thumb-2 | trip | condition of the last instructions of an IT block lost |
+| lift | Thumb-2 | cpu | ldrd and ldm overwrote their base before the last load |
+| lift | Thumb-2 | cpu | conditions without a value after ADDS and logic |
+| lift | C28x | type | SUBL loc32,ACC never matched its encoding |
+| lift | C28x | read | fixed bits of an encoding's second word not checked |
+| lift | C28x | trip | missing: about 50 instructions |
+| lift | C28x | trip | carry not tracked |
+| lift | C28x | trip | read-modify-write set no flags |
+| lift | C28x | trip | RPT repeated only two instructions |
+| lift | C28x | trip | MOVX TL left T as it was |
+| lift | C28x | trip | MPY ACC,loc16,#16bit left T as it was |
+| lift | C28x | trip | jump tables not followed |
+| lift | C28x | read | a result that needs the old carry got the new one |
+| lift | C28x | read | overflow mode ignored: ACC did not saturate |
+| lift | x86 | random | 64-bit remainder alone had no value, and its name was printed |
+| lift | Thumb-2 | random | data before a function read as the IT of its first instruction |
+| lift | Thumb-2 | random | ADDW from pc at an address that is no multiple of 4 |
+| lift | Thumb-2 | random | missing: LDR pc from a table of addresses |
+| lift | C28x | random | repeated SUBCUL with a remainder in ACC (64-bit division) was unknown |
+| conv | all | trip | an instruction not lifted read nothing: parameters lost |
+| conv | x86 | trip | partial register writes became parameters |
+| conv | x86 | trip | stack arguments pushed before a call taken for saves |
+| conv | all | trip | second result register dropped |
+| conv | all | trip | called through a pointer: result dropped, parameters lost |
+| conv | x86 | trip | stack arguments 16 bytes off |
+| conv | all | trip | every call said to change all caller-save registers |
+| conv | C28x | prop | result widened to ACC when the caller read AL |
+| conv | C28x | read | helper calls (FFC) had no results |
+| conv | C28x | survey | AL read after a write to ACC gave the old AL |
+| conv | all | survey | parameters and results justified each other |
+| conv | all | survey | a parameter that only reached a callee's stack was lost |
+| conv | all | prop | result passed on from a callee lost behind a pointer |
+| conv | Thumb-2 | trip | stack arguments of a callee with its frame in memory |
+| conv | Thumb-2 | trip | 64-bit value for a 32-bit argument through a pointer |
+| conv | C28x | trip | a callee writing half a register changed all of it |
+| conv | C28x | trip | data page a callee leaves unknown |
+| conv | C28x | trip | ACC:P results and the struct address in XAR6 unknown |
+| conv | C28x | trip | stack arguments of calls through pointers |
+| conv | C28x | survey | FFC said to push a return address |
+| conv | all | read | address of a read kept only for its effect was no parameter |
+| conv | x86, C28x | trip | float on the stack declared as one by the callee only |
+| conv | x86, C28x | trip | float lost in a call through a pointer |
+| conv | Thumb-2 | image | a push that only makes room was a use of the register, so r3 and all before it became parameters, and results of what was called before |
+| pass | all | trip | a read put back into the expression that uses it could change places with another read, or be skipped behind `&&` |
+| conv | all | trip | parameters and results were looked for again in every function each round, and after every call past the point where nothing of its result was left: 12 s for 1 KB |
+| print | all | image | a function that changes stacks was printed as C that does something else, an instruction not lifted as a comment |
+| conv | C28x | image | a function that changes stacks was given results, as if it returned to its caller |
+| print | all | read | variables were not volatile: a wait for an interrupt handler or another task never ended when compiled again |
+| conv | Thumb-2, C28x | image | what an earlier call left in a register was passed on as an argument, and returned |
+| pass | x86 | random | jump table read past its end: the next table, or functions, as cases |
+| conv | Thumb-2 | random | results in r2 and r3 (the remainder of a 64-bit division) lost |
+| conv | all | random | stack arguments of a call through a pointer lost when the frame is in memory |
+| conv | Thumb-2 | random | a stack argument in place of a register the function does not use |
+| conv | C28x | random | the low half of a 64-bit argument, in P, not passed through a pointer |
+| conv | all | random | all callers said to be known of a function whose address is in a table |
+| conv | Thumb-2, C28x | random | half of a 64-bit result lost when the function is called through a pointer |
+| conv | C28x | random | the low half of a 64-bit sum not passed through a pointer, as its carry is read |
+| conv | C28x | random | results a helper leaves in the slots its stack arguments came in |
+| pass | x86 | trip | loop header taken for a function |
+| pass | x86 | trip | label outside the function |
+| pass | x86 | trip | negative frame offset read as unsigned |
+| pass | x86 | trip | assignments in both branches deleted |
+| pass | all | prop | copies of flags broken by dead-store elimination |
+| pass | x86 | trip | expressions doubled at each step: no end |
+| pass | x86 | trip | frame sized without accesses through pointers |
+| pass | x86 | trip | frame pointer set after an early return lost |
+| pass | x86 | trip | register read before written was undefined in C |
+| pass | all | prop | core variable dropped across a helper call |
+| pass | Thumb-2 | survey | gotos to labels never defined |
+| pass | Thumb-2 | trip | frame register restored in the epilogue kept the frame in memory |
+| pass | C28x | survey | modes trusted after an instruction not lifted |
+| pass | C28x | trip | flag without a dot in its name lost |
+| pass | C28x | trip | device register read once per use of its flag |
+| pass | C28x | trip | slot used at two widths made the frame memory |
+| pass | Thumb-2 | prop | flags that read each other copied for ever |
+| pass | C28x | survey | control register's value carried to a later read |
+| pass | all | read | slot read only by a block's branch not counted |
+| pass | C28x | random | a value unknown in one case only was dropped whole, its register printed |
+| struct | x86 | prop | failing && fell out of the || after it |
+| struct | all | prop | break and goto out of a loop confused |
+| print | x86 | trip | C narrower than the IR: shifts and products cut |
+| print | all | prop | parentheses of a statement expression dropped |
+| print | all | prop | -- printed for the negative of a negative constant |
+| print | all | prop | shift guard compared the count as signed |
+| print | all | prop | -2^31 printed as a negated literal |
+| print | x86 | trip | constant shift past its C type |
+| print | all | prop | 64-bit shift said to fit 32 bits |
+| print | all | prop | wide unsigned literal said to fit 32 bits |
+| print | C28x | survey | struct defined twice in one file |
+| print | Thumb-2 | trip | global whose address alone is used not declared |
+| print | Thumb-2, C28x | random | an array index wider than an address kept its upper bits |
+| print | C28x, Thumb-2 | read | a device register printed the same whatever part of it was accessed |
+| print | C28x, Thumb-2 | read | an offset into a device was scaled by the size of its struct |
+| print | Thumb-2 | read | bit-band alias: the byte of the bit counted twice |
+| simp | all | read | rewrite rules dropped a sign extension |
+| simp | all | cpu | rewrite loop on 2^(w-1) |
+| simp | all | prop | sub-byte load lowered without a mask |
+| simp | all | prop | merged shift count did not fit its width |
+| test | x86 | trip | code pointers led to the original code |
+| test | C28x | trip | program read bytes it never set |
+| test | all | random | random programs read the padding of a struct they never set |
+| test | Thumb-2 | random | the image given to the decompiler had no constants |
+| test | C28x | random | random programs stored a call's result at an index the call changes |
+| test | C28x | random | random programs shifted an `unsigned int`, which has 16 bits there |
+| test | C28x | random | TI's compiler, without optimisation, compares a widened unsigned number as signed |
+| test | C28x | random | a stack argument read in halves by a function called through a pointer lost one |

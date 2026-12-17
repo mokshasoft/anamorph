@@ -5,12 +5,13 @@ width-typed intermediate representation, runs meaning-preserving passes over
 it (each checked by property tests against an interpreter), and prints C.
 
 - **x86-64**: decompiled C recompiles and behaves like the original for a
-  corpus of 54 programs × gcc/clang × -O0/-O1/-O2/-Os (432/432).
-- **ARM Thumb-2** (ARMv7-M, Cortex-M3): the same on an emulated Cortex-M3
-  (432/432), and used on real firmware.
+  corpus of 60 programs × gcc/clang × -O0/-O1/-O2/-Os (488/488), three of
+  them with floats and doubles (SSE).
+- **ARM Thumb-2** (ARMv7-M, Cortex-M3): the same on an emulated Cortex-M3,
+  which has no floats (464/464), and used on real firmware.
 - **TI C28x** (TMS320F28x DSPs): the same programs compiled by TI's compiler
-  at four levels, checked against the source (216/216), and used on real
-  firmware.
+  at four levels, and two more with floats for its FPU, checked against the
+  source (244/244), and used on real firmware.
 
 The design, and what "correct" means for each layer, is in
 `docs/structure.md`. Work is planned in `plans/`.
@@ -32,6 +33,7 @@ One cabal package, five libraries; each has its own source directory:
 core/        library core: CPU-agnostic
   Disasm.Core          types: Image, Instruction, Operand, Isa, Semantics
   Disasm.Image         load a raw .bin (byte- or word-addressed)
+  Disasm.Chip          a chip's devices and registers: their names in the C, and its declarations
   Disasm.Sweep         linear sweep with resync-on-unknown
   Disasm.IR.Typed      the width-typed IR (GADT Expr w, typed registers)
   Disasm.IR.Typed.Eval its reference semantics
@@ -167,6 +169,7 @@ anamorph name read_channel:AL index            # its parameter or local
 anamorph name g_9000 channels                  # a global
 anamorph struct channel 0x20 2:u16:gain 3:i16:offset   # size, offset:type:name ...
 anamorph type channels 'struct channel[8]'     # or u8 u16 u32 i8 i16 i32
+anamorph type read_channel:XAR4 'struct channel *'   # what a pointer points at
 anamorph comment read_channel "one channel's settings"
 anamorph show read_channel                     # its C, with the notes
 anamorph orphans                               # entries the image has nothing for
@@ -179,6 +182,10 @@ uint32_t read_channel(uint16_t index)
     return channels[index].gain;
 }
 ```
+
+A pointer's type holds for everything the pointer is handed to and comes
+from: the parameter of one function gives its callers and callees, and the
+variables in between, the same struct.
 
 The file (TOML) is sorted, so it works well under git. An entry is keyed by
 what does not change: an entry address, a global's address, the register or
@@ -220,7 +227,9 @@ or a type C cannot have, however it got into the file.
 
 ### Pipeline
 
-Everything is exact or marked: unmodelled instructions stay `/* TODO */`,
+Everything is exact or marked: a function with an instruction that is not
+modelled, or that changes stacks, is printed as assembly in C (its C beside
+it, in `#if 0`), and where that cannot be done it keeps a `/* TODO */`;
 unknown values stay visible, shapes not proven stay `goto`.
 
 1. **Whole image** (`Program`): a sweep at every aligned address collects
@@ -279,7 +288,15 @@ unknown values stay visible, shapes not proven stay `goto`.
      goes anyway (the end of an enclosing if, loop or switch arm) goes
      away, and so does a branch on a constant;
    - `return f(...)`.
-10. **Emit**:
+10. **Pointers** (`Webs`, `Pointers`): a register that holds one pointer
+    after another becomes a variable for each (`XAR4`, `XAR4_2`). What the
+    functions printed together do with a pointer, through assignments,
+    arguments, results and globals, gives what it points at: a value, an
+    array (one width, indexed or stepped through), or a struct (its size from the step).
+    An access that does not fit the layout stays one through a number. A struct is named for
+    where it was seen (`struct s_ADDR_XAR4`), so functions that go into one
+    C file must be printed by one command.
+11. **Emit**:
     - the signature comes from step 1;
     - globals are named (`g_ADDR` in RAM) and peripheral registers get the
       vendor names (`RCC->CR`, `GpioDataRegs.GPBSET`);
@@ -297,8 +314,15 @@ unknown values stay visible, shapes not proven stay `goto`.
       reach the width prints as `shl64`/`shr64`/`sar64`. The output
       includes `include/fwdec.h`, which defines these, `sext_if`, and
       `fw_ret`: what a function returning several registers returns
-      (x86-64 `rax:rdx`, C28x `ACC:P`); callers unpack the ones they read;
-      Checked by property P3 (random expressions compiled with UBSan).
+      (x86-64 `rax:rdx`; but a 64-bit integer in two registers, as the
+      C28x's `ACC:P`, is a `uint64_t`); callers unpack the ones they read.
+      Checked by property P3 (random expressions compiled with UBSan);
+    - with `--out DIR` the functions come with `DIR/image.h`: the devices
+      they use, the CPU's instructions C has no word for (as CMSIS and TI
+      name them), and all prototypes. Each `DIR/0xADDR.c` then compiles on
+      its own with the CPU's compiler (`-I include` for `fwdec.h`). A
+      register's name stands for its whole width; an access to part of it
+      says so.
 
 ### Tests
 
@@ -329,13 +353,25 @@ unknown values stay visible, shapes not proven stay `goto`.
   rewrites. `from comparisons`: a switch takes the exit the comparisons
   took, for every value. `jump tables`, `signatures`, `propagation`: the bound of a
   Thumb-2 table, parameters and results, modes a call leaves fixed.
-- `whole functions`, `whole C28x functions`: small functions in machine
+- `whole functions`, `whole C28x functions`, `whole x86 functions`: small functions in machine
   code, and what their C must and must not say.
 - `function graphs are closed`: every jump goes to a block of the function,
   for any lifted code (gaps, overlaps, targets that were not lifted).
-- Round trip (`roundtrip/`): 54 C programs x gcc/clang x O0/O1/O2/Os,
+- Round trip (`roundtrip/`): 60 C programs x gcc/clang x O0/O1/O2/Os,
   decompiled and recompiled; results and globals compared. On x86-64, and
-  with `--arch arm` on a Cortex-M3 under qemu.
+  with `--arch arm` on a Cortex-M3 under qemu. One program shares its
+  variables with an interrupt handler, called from a timer. Each CPU has a
+  program with a context switch, which must come out as assembly;
+  `--assembly` prints every function so.
+- Random programs (`roundtrip/random_c.py --out DIR --seed N --count N`):
+  C without undefined behaviour, for any size of `int`, to give to either
+  round trip (`./build.sh roundtrip --out DIR2 DIR/*.c`).
+- The functions of any ARM image (`roundtrip/functions.py IMAGE --base ADDR
+  --dec DIR`): each one runs in an emulator beside its C compiled again, from
+  the same random registers and memory; results, memory and the accesses to
+  devices are compared. Needs Python's `unicorn` (`nix develop` has it).
+  For the C28x, which no emulator runs, `roundtrip/functions_c28x.py` does it
+  with the lifted instructions (`anamorph lifted` prints them as C to run).
 - C28x round trip (`roundtrip/run_c28x.py`): the same programs compiled by
   TI's `cl2000` at its four lowest levels. There is no C28x to run them on,
   so the decompiled C runs on the host, on an array that is the C28x's

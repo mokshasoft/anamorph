@@ -19,6 +19,7 @@ main = do
   case args of
     ("disasm" : rest)    -> withArgs rest Disasm.main
     ("decompile" : rest) -> withArgs rest Decompile.main
+    ("lifted" : rest)    -> withArgs rest Decompile.lift   -- (for tests)
     (cmd : rest) | cmd `elem` Notes.commands -> Notes.main cmd rest
     _ -> do
       hPutStrLn stderr "usage: anamorph (disasm | decompile | init | show | name | comment | type | struct | orphans) ARGS...\n\
@@ -29,7 +30,8 @@ main = do
                        \  anamorph show FUNCTION...\n\
                        \  anamorph name (FUNCTION | GLOBAL | FUNCTION:VARIABLE) NAME\n\
                        \  anamorph comment (FUNCTION | GLOBAL) TEXT\n\
-                       \  anamorph type GLOBAL (u8 | u16 | u32 | i8 | i16 | i32 | 'struct NAME[COUNT]')\n\
+                       \  anamorph type GLOBAL (u8 | u16 | u32 | i8 | i16 | i32 | 'struct NAME[COUNT]' | 'struct NAME *')\n\
+                       \  anamorph type FUNCTION:VARIABLE 'struct NAME *'\n\
                        \  anamorph struct NAME SIZE OFFSET:TYPE:FIELD...\n\
                        \  anamorph orphans"
       exitFailure

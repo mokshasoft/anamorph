@@ -19,10 +19,11 @@ import           Data.Maybe (mapMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Notes
-  ( FuncNote(fnComment, fnName, fnVars)
+  ( FuncNote(fnComment, fnName, fnTypes, fnVars)
   , GlobalNote(gnComment, gnName, gnType)
   , Notes(nFuncs, nGlobals, nStructs)
   , Struct
+  , Type(Pointer)
   , checkNotes
   , noFunc
   , noGlobal
@@ -90,8 +91,9 @@ setComment thing text notes = case thing of
   Var _ _  -> Left "a comment goes on a function or a global"
   where c = if null text then Nothing else Just text
 
--- | Give a global a type (an empty one takes it away), on a machine with
--- address units of so many bits.
+-- | Give a global a type, or a function's variable the struct it points at
+-- (an empty one takes it away), on a machine with address units of so many
+-- bits.
 setType :: Int -> Thing -> String -> Notes -> Either String Notes
 setType unitBits thing text notes = case thing of
   Global a
@@ -99,7 +101,13 @@ setType unitBits thing text notes = case thing of
     | otherwise -> do
         t <- readType text
         validNotes <$> checkNotes unitBits (onGlobal a (\g -> g { gnType = Just t }) notes)
-  _ -> Left "a type goes on a global"
+  Var a v
+    | null text -> Right (typed a v Nothing)
+    | otherwise -> readType text >>= \t -> case t of
+        Pointer n -> validNotes <$> checkNotes unitBits (typed a v (Just n))
+        _ -> Left "a variable's type is a pointer: struct NAME *"
+  Func _ -> Left "a type goes on a global or a variable (FUNCTION:VARIABLE)"
+  where typed a v t = onFunc a (\f -> f { fnTypes = M.alter (const t) v (fnTypes f) }) notes
 
 setStruct :: Int -> String -> Struct -> Notes -> Either String Notes
 setStruct unitBits name s notes =

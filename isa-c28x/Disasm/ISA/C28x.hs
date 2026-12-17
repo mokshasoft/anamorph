@@ -18,17 +18,23 @@ module Disasm.ISA.C28x
   ) where
 
 import           Data.Bits ((.&.))
-import           Data.List (find)
+import           Data.List (find, intercalate)
 import           Data.Maybe (listToMaybe)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(WordAddressed)
+  , AsmStyle(PerLine)
+  , Assembler
+        ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
+          asUnits )
   , DecodeError
   , Endian(BigEndian)
   , Image
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(Isa, isaAlign, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
   , Operand(Addr, Field, Imm, Raw, Reg, Rel)
+  , Piece(Name, Text)
+  , Target(Here, There)
   , imgUnit
   , imgUnitsFrom
   )
@@ -56,7 +62,35 @@ isa = Isa
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 1
+  , isaAsm    = Just assembler
   }
+
+-- | For TI's assembler. Long jumps and calls have whole addresses, so they
+-- go by name also within the function; the others are relative.
+assembler :: Assembler
+assembler = Assembler
+  { asStyle = PerLine
+  , asPrologue = const [[Text "\t.sect \".text\""]]
+  , asEntry = \f -> [[Text "\t.global ", Name f], [Name f, Text ":"]]
+  , asOutside = \f -> [[Text "\t.global ", Name f]]
+  , asEnd = []
+  , asInsn = insn
+  , asUnits = wordsOf
+  , asConstants = const Nothing
+    -- (by type: pointers in XAR4 and XAR5, one integer of 32 bits in ACC, or
+    -- those of 16 in AL and AH; SPRU514, "How a Function Makes a Call")
+  , asPassed = \ps stack -> not stack && [ r | (r, True) <- ps ] `elem` [[], ["XAR4"], ["XAR4", "XAR5"]]
+                            && [ r | (r, False) <- ps ] `elem` [[], ["AL"], ["AL", "AH"], ["ACC"]]
+  }
+  where
+    wordsOf ws = "\t.word " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
+    insn goals _ i
+      | [] /= [ () | Field "case" _ <- insnOps i ] = Left "a jump table of whole addresses"
+      | [w, _] <- insnRaw i, (_, t) : _ <- goals, Just mn <- long w = Right [Text ("\t" ++ mn), name t]
+      | (_, There _) : _ <- goals = Left "a short jump out of the function"
+      | otherwise = Right [Text (wordsOf (insnRaw i))]
+    name t = case t of { Here n -> Text n; There n -> Name n }
+    long w = lookup (w .&. 0xFFC0) [(0x00C0, "FFC XAR7,#"), (0x0040, "LB #"), (0x0080, "LC #"), (0x7640, "LCR #")]
 
 decode :: Image -> Word64 -> Either DecodeError Instruction
 decode img addr = do
@@ -70,6 +104,7 @@ decode img addr = do
             , insnUnits    = patLen pat
             , insnMnemonic = patMnem pat
             , insnOps      = extractOperands pat raws ++ jumpTable img addr w0
+                             ++ [ Field "until" (toInteger (addr + 2) + toInteger (w0 .&. 0x7F)) | patMnem pat == "RPTB" ]
             , insnRaw      = raws
             , insnComment  = Just (patSyntax pat)
             }
@@ -90,6 +125,11 @@ decode img addr = do
 -- > MOVL XAR7,#table; MOVL ACC,XAR7; (add twice the index); MOVL XAR7,ACC
 -- > MOVL XAR7,*+XAR7[0]; LB *XAR7
 --
+-- or with the index added to XAR7 itself (@MOVL XAR7,#table@; ...;
+-- @ADDL XAR7,ACC@), and for an index of 32 bits the comparison
+--
+-- > MOVB ACC,#last; CMPL ACC,XARn; SB default,LO
+--
 -- The load gets the table's address (@table@), from which the semantics
 -- have the index whatever way it was added; the jump gets the targets
 -- (@case@). Without the comparison nothing says how long the table is, and
@@ -103,13 +143,20 @@ jumpTable img addr w0 = case w0 of
     at a = either (const Nothing) Just (imgUnit img a)
     before a n = [ (a', w) | k <- [1 .. n], k <= a, let a' = a - k, Just w <- [at a'] ]
     table load = listToMaybe
-      [ (tbl, cs) | at (load - 1) == Just 0x1EA7                       -- MOVL XAR7,ACC
+      [ (tbl, cs) | let viaAcc = at (load - 1) == Just 0x1EA7          -- MOVL XAR7,ACC
+                        added = at (load - 2) == Just 0x5601 && at (load - 1) == Just 0x00A7   -- ADDL XAR7,ACC
+                  , viaAcc || added
                   , (a, hi) : _ <- [[ x | x@(_, w) <- before load 14, w .&. 0xFFC0 == 0x76C0 ]]
-                  , 0x06A7 `elem` map snd (before load (load - a))     -- MOVL ACC,XAR7
+                  , added || 0x06A7 `elem` map snd (before load (load - a))     -- MOVL ACC,XAR7
                   , Just lo <- [at (a + 1)]
                   , let tbl = fromIntegral (hi .&. 0x3F) * 0x10000 + fromIntegral lo
-                  , (_, cmp) : _ <- [[ x | x@(g, w) <- before a 10, w .&. 0xFE00 == 0x5200, Just b <- [at (g + 1)], higher b ]]
+                  , (_, cmp) : _ <- [[ x | x@(g, w) <- before a 10, compared g w ]]
                   , Just cs <- [mapM (entry tbl) [0 .. fromIntegral (cmp .&. 0xFF)]] ]
+    compared g w
+      | w .&. 0xFE00 == 0x5200 = any higher (at (g + 1))               -- CMPB AX,#last
+      | w .&. 0xFF00 == 0x0200 = fmap (.&. 0xFFF8) (at (g + 1)) == Just 0x0FA0 && any lower (at (g + 2))
+      | otherwise              = False
+    lower b = b .&. 0xFF00 == 0x6800 || b == 0xFFE8                    -- SB, B ..,LO
     higher b = b .&. 0xFF00 == 0x6600 || b == 0xFFE6                   -- SB, B ..,HI
     entry tbl i = do
       lo <- at (tbl + 2 * i)
@@ -139,7 +186,7 @@ format insn =
       sw  = if cases > 0 then " ; switch, " ++ show cases ++ " cases" else ""
   in insnMnemonic insn ++ ops ++ tgt ++ cmt ++ sw
   where
-    ofTable o = case o of { Field n _ -> n `elem` ["case", "table"]; _ -> False }
+    ofTable o = case o of { Field n _ -> n `elem` ["case", "table", "until", "again"]; _ -> False }
 
 -- | Resolve a PC-relative branch target to an absolute word address.
 -- Verified against this image: every 16-bit @B@ target computed as

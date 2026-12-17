@@ -1,6 +1,6 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
-{-# LANGUAGE DataKinds, GADTs, ScopedTypeVariables #-}
+{-# LANGUAGE DataKinds, GADTs, RankNTypes, ScopedTypeVariables #-}
 -- | Simplification of typed expressions: constant
 -- folding, algebra, and the compiler idioms that read better as C.
 --
@@ -16,18 +16,21 @@ module Disasm.IR.Typed.Simplify
   , stable
   , bitsBound
   , notE
+  , logicE
   ) where
 
 import           Data.Bits ((.&.), (.|.))
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import qualified Disasm.IR.Eval as L
+import           Disasm.IR.Float (FpRel(FEq))
 import           Disasm.IR.Typed
   ( BinOp(Add, And, Mul, Or, SDiv, SMod, Sub, UDiv, UMod, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd, LOr)
-  , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , ShOp(Shl, Shr)
   , SW()
+  , UnOp(Inv)
   , W(W1, W8)
   , bitsW
   , cnst
@@ -48,9 +51,11 @@ simplifyT e = fold $ case e of
   Bin op a b -> bin op (simplifyT a) (simplifyT b)
   Shift op a c -> shift op (simplifyT a) (simplifyT c)
   Rel op a b -> rel op (simplifyT a) (simplifyT b)
-  Logic op a b -> logic op (simplifyT a) (simplifyT b)
+  Logic op a b -> logicE op (simplifyT a) (simplifyT b)
   Not a -> notE (simplifyT a)
-  Un op a -> Un op (simplifyT a)
+  Un op a -> case (op, simplifyT a) of
+    (Inv, Sel c (Const p) (Const q)) -> withKnown w (Sel c (cnst (-1 - p)) (cnst (-1 - q)))
+    (_, a') -> Un op a'
   -- (the width rules are here: rebuilding a ZExt/SExt/Trunc needs the
   -- constraint the original node's match brings into scope)
   ZExt a -> case simplifyT a of
@@ -198,6 +203,11 @@ bin op a b = case (op, a, b) of
   (Or, x, Bin Or y (Const p)) -> bin Or (bin Or x y) (kOf x p)
   (And, Bin And x (Const p), y) -> bin And (bin And x y) (kOf x p)
   (And, x, Bin And y (Const p)) -> bin And (bin And x y) (kOf x p)
+  -- a comparison made a mask, to choose with
+  (And, Sel c p q, x) | isMask p, isMask q, stable x -> sel c (bin And x p) (bin And x q)
+  (And, x, Sel c p q) | isMask p, isMask q, stable x -> sel c (bin And x p) (bin And x q)
+  (Or, Sel c x (Const 0), Sel c' (Const 0) y) | c == c', stable c -> sel c x y
+  (Or, Sel c (Const 0) y, Sel c' x (Const 0)) | c == c', stable c -> sel c x y
   -- constant chains: the constant goes last, so that chains of them meet
   (Add, Const p, y) | not (closed y) -> bin Add y (kOf y p)
   (Add, Bin Add x (Const p), Const q) -> bin Add x (kOf x (p + q))
@@ -220,6 +230,10 @@ bin op a b = case (op, a, b) of
   (Mul, Bin Mul x (Const c), Const k) -> Bin Mul x (kOf x (c * k))
   (Mul, Const k, Bin Mul x (Const c)) -> Bin Mul x (kOf x (c * k))
   _ -> Bin op a b
+  where
+    isMask x = case x of
+      Const k -> k == 0 || k == ones x
+      _ -> False
 
 shift :: ShOp -> Expr w -> Expr c -> Expr w
 shift op a c = case (op, a, c) of
@@ -251,18 +265,46 @@ rel op a b = case op of
   ULt | Const 0 <- b, stable a -> cnst 0
   _ -> Rel op a b
 
-logic :: LogOp -> Expr 'W1 -> Expr 'W1 -> Expr 'W1
-logic op a b = case (op, a, b) of
+-- | Two conditions joined, both simplified already.
+logicE :: LogOp -> Expr 'W1 -> Expr 'W1 -> Expr 'W1
+logicE op a b = case (op, a, b) of
   (LAnd, Const 0, _) -> cnst 0
   (LAnd, Const _, y) -> y
   (LAnd, x, Const 1) -> x
   (LOr, Const 0, y) -> y
   (LOr, Const _, _) -> cnst 1
   (LOr, x, Const 0) -> x
+  -- p || !p && q  is  p || q; p && (!p || q)  is  p && q
+  (LOr, p, Logic LAnd q r) | stable p, r == notE p -> logicE LOr p q
+                           | stable p, q == notE p -> logicE LOr p r
+  (LOr, Logic LAnd q r, p) | stable p, r == notE p -> logicE LOr q p
+                           | stable p, q == notE p -> logicE LOr r p
+  (LAnd, p, Logic LOr q r) | stable p, r == notE p -> logicE LAnd p q
+                           | stable p, q == notE p -> logicE LAnd p r
+  (LAnd, Logic LOr q r, p) | stable p, r == notE p -> logicE LAnd q p
+                           | stable p, q == notE p -> logicE LAnd r p
+  -- what is said of two floats says that neither is a NaN
+  (LAnd, p, q) | numbers p q -> q
+               | numbers q p -> p
+  (LOr, p, Not q) | numbers (notE p) q -> Not q
+  (LOr, Not p, q) | numbers (notE q) p -> Not p
   -- x < y || x == y  is  x <= y; x >= y && x != y  is  x > y
   (LOr, Rel ULt x y, Rel Eq x' y') | eqE x x', eqE y y' -> sameW x x' (\x2 -> sameW y y' (\y2 -> Rel ULe x2 y2) (Logic op a b)) (Logic op a b)
   (LAnd, Rel UGe x y, Rel Ne x' y') | eqE x x', eqE y y' -> sameW x x' (\x2 -> sameW y y' (\y2 -> Rel UGt x2 y2) (Logic op a b)) (Logic op a b)
   _ -> Logic op a b
+
+-- | Whether the first says only that operands of the second, a comparison
+-- of floats, are no NaNs (x == x).
+numbers :: Expr 'W1 -> Expr 'W1 -> Bool
+numbers p q = case q of
+  Rel (FpIs _) u v | stable u, stable v -> only (\x -> eqE x u || eqE x v) p
+  _ -> False
+  where
+    only :: (forall w. Expr w -> Bool) -> Expr 'W1 -> Bool
+    only operand e = case e of
+      Rel (FpIs FEq) x x' -> eqE x x' && operand x
+      Logic LAnd a b -> only operand a && only operand b
+      _ -> False
 
 -- | Two operands of possibly different static widths, known equal: proceed
 -- at one width.
@@ -275,12 +317,22 @@ notE :: Expr 'W1 -> Expr 'W1
 notE a = case a of
   Rel o x y | Just o' <- lookup o opposite -> Rel o' x y
   Not x -> x
-  Logic LAnd x y | isRel x, isRel y -> logic LOr (notE x) (notE y)
-  Logic LOr x y | isRel x, isRel y -> logic LAnd (notE x) (notE y)
+  Logic LAnd x y | isRel x, isRel y -> logicE LOr (notE x) (notE y)
+  Logic LOr x y | isRel x, isRel y -> logicE LAnd (notE x) (notE y)
   _ -> Not a
   where
-    isRel (Rel {}) = True
-    isRel _ = False
+    isRel :: Expr 'W1 -> Bool
+    isRel e = case e of
+      Rel {} -> True
+      Not (Rel {}) -> True
+      Logic _ x y -> any float [x, y] && isRel x && isRel y
+      _ -> False
+    float :: Expr 'W1 -> Bool
+    float e = case e of
+      Rel (FpIs _) _ _ -> True
+      Not x -> float x
+      Logic _ x y -> float x && float y
+      _ -> False
 
 opposite :: [(RelOp, RelOp)]
 opposite =

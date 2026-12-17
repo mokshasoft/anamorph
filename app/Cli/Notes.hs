@@ -7,7 +7,8 @@
 --   anamorph show THING...                  a function's C, with the notes
 --   anamorph name THING NAME                "" takes a name away
 --   anamorph comment THING TEXT
---   anamorph type GLOBAL TYPE               u16, i32, struct NAME[COUNT]
+--   anamorph type GLOBAL TYPE               u16, i32, struct NAME[COUNT], struct NAME *
+--   anamorph type FUNCTION:VARIABLE TYPE    struct NAME *
 --   anamorph struct NAME SIZE OFFSET:TYPE:FIELD...
 --   anamorph orphans                        entries nothing in the image matches
 --
@@ -41,7 +42,7 @@ import           Disasm.IR (RegModel(rmRegs))
 import           Disasm.Image (loadImage)
 import           Disasm.Notes
   ( Field(Field)
-  , FuncNote(fnVars)
+  , FuncNote(fnTypes, fnVars)
   , Notes(nFuncs, nGlobals)
   , Struct(Struct)
   , noNotes
@@ -116,8 +117,15 @@ main cmd args0 = do
       keep n
     ("comment", [what, text]) -> orDie (resolve notes what >>= \t -> setComment t text notes) >>= keep
     ("type", [what, text]) -> do
-      (isa, _) <- image
-      orDie (resolve notes what >>= \t -> setType (unitOf isa) t text notes) >>= keep
+      (isa, img) <- image
+      thing <- orDie (resolve notes what)
+      n <- orDie (setType (unitOf isa) thing text notes)
+      case thing of
+        Var a v | not (null text) -> do
+          ps <- orDie (decompileNoted isa img n [a])
+          forM_ ps $ \p -> unless (v `S.member` prNames p) $ die ("no variable " ++ v ++ " in that function")
+        _ -> pure ()
+      keep n
     ("struct", name : size : fields) -> do
       (isa, _) <- image
       orDie (Struct <$> number size <*> mapM field fields >>= \s -> setStruct (unitOf isa) name s notes) >>= keep
@@ -145,7 +153,7 @@ orphans isa img notes = do
       usedAt = S.fromList [ a | i <- S.toList used, (_, '_' : h) <- [break (== '_') i], [(a, more)] <- [readHex h], null more || "_" `isPrefixOf` more ]
   forM_ noted $ \a -> putStrLn ("no such function: 0x" ++ showHex a "")
   forM_ (M.toList (nFuncs notes)) $ \(a, f) -> forM_ (M.lookup a byEntry) $ \p ->
-    forM_ [ v | v <- M.keys (fnVars f), v `S.notMember` prNames p ] $ \v ->
+    forM_ [ v | v <- S.toList (S.union (M.keysSet (fnVars f)) (M.keysSet (fnTypes f))), v `S.notMember` prNames p ] $ \v ->
       putStrLn ("no such variable: " ++ v ++ " in sub_" ++ showHex a "")
   forM_ [ a | a <- M.keys (nGlobals notes), a `S.notMember` usedAt ] $ \a ->
     putStrLn ("no function uses the global at 0x" ++ showHex a "")

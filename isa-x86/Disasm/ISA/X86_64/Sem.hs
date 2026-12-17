@@ -39,9 +39,11 @@ import           Disasm.Core
 import           Disasm.IR
   ( MemSym(MemVar)
   , RegModel
-        ( RegModel, rmAddrBits, rmArgRegs, rmArgsPositional, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmIO, rmLinkReg, rmMemSym, rmModes, rmModesAtCalls, rmPtrSym, rmRareArgs,
-          rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+        ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
+          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmViews, rmVirtual )
+  , views
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Lower (lowerStmt)
@@ -51,12 +53,11 @@ import           Disasm.IR.Typed
   , KnownW
   , LogOp(LOr)
   , Reads(ReadsAny, ReadsRegs)
-  , Reg(Reg, regName)
+  , Reg(regName)
   , RelOp(Eq, Le, Lt, Ne, UGt, ULe, ULt)
   , ShOp(Sar, Shl, Shr)
   , SomeReg(SomeReg)
   , SomeReg(SomeReg)
-  , SomeW(SomeW)
   , Stmt(Call, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
   , SW(SW16, SW32, SW64, SW8)
   , UnOp(Clz, Ctz, Inv, Neg, Popcnt)
@@ -64,19 +65,16 @@ import           Disasm.IR.Typed
   , bit0
   , bitsW
   , cnst
-  , reg
   , regFile
-  , resize
-  , someW
+  , someName
   , sresize
   , std
   , widen64
   , widthOf
-  , withKnown
   )
 import           Disasm.ISA.X86_64.Decode
   ( D(dLen, dMn, dOps, dPfx)
-  , MemX(mBase, mDisp, mIdx, mRip, mSize)
+  , MemX(mBase, mIdx)
   , Op(I, M, One, R, RH, S, T)
   , condName
   , decode
@@ -87,67 +85,93 @@ import qualified Disasm.ISA.X86_64.Decode as X
         ( Adc, Add, And, Bsf, Bsr, Bswap, Bt, Btc, Btr, Bts, Call, Cbw, Cdq, Cdqe, Clc, Cld,
           Cmovcc, Cmp, Cpuid, Cqo, Cwd, Cwde, Dec, Div, Endbr32, Endbr64, Hlt, Idiv, Imul, Inc,
           Int3, Jcc, Jmp, Lea, Leave, Lzcnt, Mov, Movabs, Movs, Movsx, Movsxd, Movzx, Mul, Neg,
-          Nop, Not, Or, Pause, Pop, Popcnt, Push, Rcl, Rcr, Ret, Rol, Ror, Sal, Sar, Sbb, Setcc,
-          Shl, Shld, Shr, Shrd, Stc, Std, Stos, Sub, Syscall, Test, Tzcnt, Ud2, Xchg, Xor )
-  , regName
+          Nop, Not, Or, Other, Pause, Pop, Popcnt, Push, Rcl, Rcr, Ret, Rol, Ror, Sal, Sar, Sbb,
+          Setcc, Shl, Shld, Shr, Shrd, Sse, Stc, Std, Stos, Sub, Syscall, Test, Tzcnt, Ud2, Xchg,
+          Xor )
   )
+import           Disasm.ISA.X86_64.Operands
+  ( addrOf
+  , asW
+  , ccB
+  , ccBE
+  , ccE
+  , ccL
+  , ccLE
+  , ccO
+  , ccP
+  , ccS
+  , double
+  , flagRegs
+  , isZero
+  , k_
+  , lo
+  , lo8
+  , n8
+  , opRegs
+  , r64
+  , rax
+  , rbp
+  , rcx
+  , rd
+  , rdi
+  , rdx
+  , res
+  , rsi
+  , rsp
+  , single
+  , sized
+  , sizeOf
+  , sseTemps
+  , swIdx
+  , tmp
+  , tmp2
+  , unkF
+  , wr
+  , wrv
+  , xmmHigh
+  , xmmLow
+  , xmmSingles
+  )
+import           Disasm.ISA.X86_64.Sse (liftSse)
 import           Numeric (showHex)
 
 semantics :: Semantics
 semantics = mkSemantics liftT regModel
 
 -- ---------------------------------------------------------------------------
--- registers
-
-r64 :: Int -> Reg 'W64
-r64 n = Reg (X.regName 64 n) SW64
-
-rax, rcx, rdx, rsp, rbp, rsi, rdi, tmp, tmp2, res, swIdx :: Reg 'W64
-rax = r64 0
-rcx = r64 1
-rdx = r64 2
-rsp = r64 4
-rbp = r64 5
-rsi = r64 6
-rdi = r64 7
-tmp = reg "tmp"
-tmp2 = reg "tmp2"
--- | the value a read-modify-write instruction stores to memory (see 'wrv')
-res = reg "res"
-swIdx = reg "sw.idx"
-
-ccE, ccB, ccBE, ccS, ccL, ccLE, ccO, ccP :: Reg 'W1
-ccE = reg "cc.e"
-ccB = reg "cc.b"
-ccBE = reg "cc.be"
-ccS = reg "cc.s"
-ccL = reg "cc.l"
-ccLE = reg "cc.le"
-ccO = reg "cc.o"
-ccP = reg "cc.p"
-
-flagRegs :: [Reg 'W1]
-flagRegs = [ccE, ccB, ccBE, ccS, ccL, ccLE, ccO, ccP]
+-- the calling convention
 
 -- | System V: arguments rdi, rsi, rdx, rcx, r8, r9; result rax(:rdx);
--- rbx, rbp, r12-r15 and rsp are callee-saved.
+-- rbx, rbp, r12-r15 and rsp are callee-saved. Floats are passed in xmm0 to
+-- xmm7 and returned in xmm0: a single in the register's lowest part, a
+-- double in its low half.
 regModel :: RegModel
 regModel = RegModel
-  { rmViews      = []
+  { rmViews      = views $ concat [ [ (regName (xmmLow n), map regName (take 2 (xmmSingles n)))
+                            , (regName (xmmHigh n), map regName (drop 2 (xmmSingles n))) ] | n <- [0 .. 15] ]
+                   ++ [ (regName (double i), map (regName . single) [2 * i, 2 * i + 1]) | i <- [0 .. 3] ]
   , rmVirtual    = \r -> "cc." `isPrefixOf` r || "sw." `isPrefixOf` r
   , rmModes      = []
   , rmModesAtCalls = []
-  , rmArgRegs    = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
-  , rmRareArgs   = []
+  , rmArgRegs    = integers ++ concat floats
+  , rmRareArgs   = concat floats
+  , rmPair       = Nothing                 -- (rdx:rax is wider than any type in the C)
+  , rmFloatReg   = (`elem` concat floats)
   , rmCallerSave = ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "tmp", "tmp2", "res"] ++ map regName flagRegs
-  , rmRetRegs    = ["rax", "rdx"]
-  , rmArgsPositional = True
+                   ++ map someName sseTemps ++ concat [ map regName [xmmLow n, xmmHigh n] ++ map regName (xmmSingles n) | n <- [0 .. 15] ]
+  , rmRetRegs    = ["rax", "rdx", regName (xmmLow 0)]
+  , rmRareRets   = []
+  , rmArgOrder   = [map (: []) integers, floats]
   , rmRegs       = regFile ([ SomeReg (r64 n) | n <- [0 .. 15] ] ++ map SomeReg [tmp, tmp2, res, swIdx]
-                            ++ map SomeReg flagRegs)
+                            ++ map SomeReg flagRegs ++ sseTemps
+                            ++ concat [ map SomeReg [xmmLow n, xmmHigh n] ++ map SomeReg (xmmSingles n) | n <- [0 .. 15] ])
   , rmSP         = Just "rsp"
   , rmStackDown  = True
   , rmLinkReg    = Nothing
-  , rmIO         = const False
+  , rmControl    = const Nothing
+  , rmDeclares   = const []
+  , rmDevice     = const Nothing
+  , rmHandler    = Nothing
   , rmCodeBits   = 0
   , rmCodePtr    = const Nothing
   , rmCallPush   = 8
@@ -155,6 +179,9 @@ regModel = RegModel
   , rmPtrSym     = const Nothing
   , rmAddrBits   = 64
   }
+  where
+    integers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+    floats = [ [regName (xmmLow n)] ++ map regName (take 1 (xmmSingles n)) | n <- [0 .. 7] ]
 
 -- | Lifted and lowered to the 64-bit-pattern IR the passes still use.
 liftInsn :: Instruction -> [L.Stmt]
@@ -172,108 +199,7 @@ liftT insn = case decode (insnAddr insn) (\i -> fromIntegral <$> nth i (insnRaw 
     swidx = case [ v | Field "swidx" v <- insnOps insn ] of { (v : _) -> Just v; [] -> Nothing }
 
 -- ---------------------------------------------------------------------------
--- widths and values
-
--- | Run a lifting at the width of an operand size.
-sized :: Int -> (forall w. KnownW w => SW w -> [Stmt]) -> [Stmt]
-sized n k = case someW n of
-  Just (SomeW w) | n >= 8 -> withKnown w (k w)
-  _ -> [Todo ("operand size " ++ show n) ReadsAny]
-
--- | A constant of the width given by the context.
-k_ :: KnownW w => Integer -> Expr w
-k_ = cnst
-
--- | A shift count.
-n8 :: Integer -> Expr 'W8
-n8 = cnst
-
-lo :: SW v -> Expr w -> Expr v
-lo = resize
-
-lo8 :: Expr w -> Expr 'W8
-lo8 = resize SW8
-
--- | Fix an expression's width to that of a singleton (for loads and
--- extensions, whose width only the context says).
-asW :: Expr w -> SW w -> Expr w
-asW e _ = e
-
-ones :: Int -> Integer
-ones s = 2 ^ s - 1
-
-full :: Integer
-full = ones 64
-
-sizeOf :: Op -> Int
-sizeOf o = case o of
-  R _ s -> s
-  RH _  -> 8
-  M m   -> mSize m
-  I _ s -> s
-  _     -> 64
-
-addrOf :: MemX -> Expr 'W64
-addrOf m = case mRip m of
-  Just a -> cnst (toInteger a)
-  Nothing -> case parts of
-    [] -> cnst (maybe 0 id (mDisp m))
-    (p : ps) ->
-      let base = foldl (Bin Add) p ps
-      in case mDisp m of
-           Just k | k > 0 -> Bin Add base (cnst k)
-                  | k < 0 -> Bin Sub base (cnst (negate k))
-           _ -> base
-  where
-    parts = [ RegE (r64 b) | Just b <- [mBase m] ]
-            ++ [ if sc == 1 then RegE (r64 i) else Bin Mul (RegE (r64 i)) (cnst (toInteger sc)) | Just (i, sc) <- [mIdx m] ]
-
--- | Read an operand at width w.
-rd :: SW w -> Op -> Expr w
-rd w o = withKnown w $ case o of
-  R n _ -> lo w (RegE (r64 n))
-  RH n  -> lo w (lo8 (Shift Shr (RegE (r64 n)) (n8 8)))
-  M m   -> MemE (addrOf m)
-  I v s -> cnst (v `mod` 2 ^ s)
-  One   -> cnst 1
-  _     -> Unk "operand?"
-
--- | Write an operand: a 32-bit register write zero-extends, 8/16-bit ones
--- merge into the register.
-wr :: Op -> Expr w -> [Stmt]
-wr o e = case o of
-  R n 64 -> [Set (r64 n) (lo SW64 e)]
-  R n 32 -> [Set (r64 n) (widen64 (lo SW32 e))]
-  R n 16 -> merge (r64 n) 0 (widen64 (lo SW16 e)) 16
-  R n _  -> merge (r64 n) 0 (widen64 (lo8 e)) 8
-  RH n   -> merge (r64 n) 8 (widen64 (lo8 e)) 8
-  M m    -> [Store (addrOf m) e]
-  _      -> [Todo "write?" ReadsAny]
-  where
-    merge r sh v s = [Set r (Bin Or (Bin And (RegE r) (cnst (full - ones s * 2 ^ sh)))
-                                    (if sh == 0 then v else Shift Shl v (n8 sh)))]
-
--- | Write an operand, and give back the value written, for what the
--- instruction computes from its result (the flags). The CPU computes the
--- flags from the value it stores: it never reads the destination again.
--- So a memory destination gets its value through @res@, and reading the
--- destination after the write (which for memory is a second read: for a
--- device register, another access, and one dead-code removal must keep)
--- is never needed. ("Disasm.Core" would repair such a read for any ISA;
--- here it is not written in the first place.)
-wrv :: SW w -> Op -> Expr w -> ([Stmt], Expr w)
-wrv w o e = case o of
-  M m -> ([Set res (widen64 e), Store (addrOf m) (lo w (RegE res))], lo w (RegE res))
-  _   -> (wr o e, rd w o)
-
--- ---------------------------------------------------------------------------
 -- flags
-
-unkF :: [Reg 'W1] -> [Stmt]
-unkF fs = [ Set f (Unk "flags?") | f <- fs ]
-
-isZero :: KnownW w => Expr w -> Expr 'W1
-isZero r = Rel Eq r (k_ 0)
 
 -- | The sign bit.
 msb :: Expr w -> Expr 'W1
@@ -488,9 +414,7 @@ lift d cases index swidx = case dMn d of
       ++ wr (R 0 32) (lo SW32 (Bin UDiv (RegE tmp2) (RegE tmp)))
       ++ wr (R 2 32) (lo SW32 (Bin UMod (RegE tmp2) (RegE tmp))) ++ unkF flagRegs
         | sizeOf b == 64 ->
-      [ Set tmp (rd SW64 b), Set tmp2 (RegE rax)
-      , Set rax (Sel (isZero (RegE rdx)) (Bin UDiv (RegE tmp2) (RegE tmp)) (Unk "div128"))
-      , Set rdx (Sel (isZero (RegE rdx)) (Bin UMod (RegE tmp2) (RegE tmp)) (Unk "div128")) ] ++ unkF flagRegs
+      divided (isZero (RegE rdx)) UDiv UMod b ++ unkF flagRegs
         -- AL, AH = AX / src8, AX % src8;  AX, DX = DX:AX / src16, DX:AX % src16
         -- (a quotient too wide traps on the CPU: truncated here)
         | sizeOf b == 8 ->
@@ -511,10 +435,7 @@ lift d cases index swidx = case dMn d of
       ++ wr (R 0 32) (lo SW32 (Bin SDiv (RegE tmp2) dv))
       ++ wr (R 2 32) (lo SW32 (Bin SMod (RegE tmp2) dv)) ++ unkF flagRegs
         | sizeOf b == 64 ->
-      let ok = Rel Eq (RegE rdx) (Shift Sar (RegE rax) (n8 63)) in
-      [ Set tmp (rd SW64 b), Set tmp2 (RegE rax)
-      , Set rax (Sel ok (Bin SDiv (RegE tmp2) (RegE tmp)) (Unk "idiv128"))
-      , Set rdx (Sel (Rel Eq (RegE rdx) (Shift Sar (RegE tmp2) (n8 63))) (Bin SMod (RegE tmp2) (RegE tmp)) (Unk "idiv128")) ]
+      divided (Rel Eq (RegE rdx) (Shift Sar (RegE rax) (n8 63))) SDiv SMod b
       ++ unkF flagRegs
         | sizeOf b == 8 ->
       let n = lo SW16 (RegE tmp2); dv = lo SW16 (RegE tmp) in
@@ -619,6 +540,8 @@ lift d cases index swidx = case dMn d of
   X.Hlt -> trap
   X.Syscall -> [Todo (formatD d) ReadsAny]
   X.Cpuid -> [Todo (formatD d) ReadsAny]
+  X.Sse o -> maybe shape id (liftSse o ops)
+  X.Other _ -> [Todo (formatD d) ReadsAny]
   where
     ops = dOps d
     one f = case ops of { [a] -> f a; _ -> shape }
@@ -627,6 +550,12 @@ lift d cases index swidx = case dMn d of
     -- not lifted: reads its register operands and the given implicit ones
     todo implicit = [Todo (formatD d) (ReadsRegs (nubList (concatMap opRegs ops ++ implicit)))]
     shape = todo []
+    -- rdx:rax by 64 bits, when @fits@: rdx only extends rax. (Both results
+    -- are computed before either register is written: after that the
+    -- condition could not be seen to hold.)
+    divided fits quotient remainder b =
+      let result op = Sel fits (Bin op (RegE rax) (RegE tmp)) (Unk "128-bit division") in
+      [ Set tmp (rd SW64 b), Set tmp2 (result remainder), Set rax (result quotient), Set rdx (RegE tmp2) ]
     logic op a b = sized (sizeOf a) (\w -> let (ws, v) = wrv w a (Bin op (rd w a) (rd w b)) in ws ++ logicF v)
     isReg o = case o of { R _ _ -> True; RH _ -> True; _ -> False }
     isImm o = case o of { I _ _ -> True; _ -> False }
@@ -805,14 +734,6 @@ lift d cases index swidx = case dMn d of
                   else Bin Or (Shift Shl v (n8 (if left then k' else s - k')))
                               (Shift Shr v (n8 (if left then s - k' else k')))
         Nothing -> Unk "rotate?"
-
--- | Registers an operand reads (a memory operand: its address registers).
-opRegs :: Op -> [SomeReg]
-opRegs o = case o of
-  R n _ -> [SomeReg (r64 n)]
-  RH n  -> [SomeReg (r64 n)]
-  M m   -> [ SomeReg (r64 b) | Just b <- [mBase m] ] ++ [ SomeReg (r64 i) | Just (i, _) <- [mIdx m] ]
-  _     -> []
 
 nubList :: Eq a => [a] -> [a]
 nubList = foldr (\x acc -> x : filter (/= x) acc) []

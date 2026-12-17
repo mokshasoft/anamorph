@@ -33,6 +33,7 @@ static inline void rt_pop(uint16_t **p) { rt_frames = *p; }
 #define ASP
 #define NASP
 #define C28ADDR
+#define IRET
 #define SETC(bits)
 #define CLRC(bits)
 #endif

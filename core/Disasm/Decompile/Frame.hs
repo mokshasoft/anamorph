@@ -6,13 +6,15 @@
 -- and stack slots turned into variables.
 module Disasm.Decompile.Frame
   ( Frame(..)
+  , OnStack(..)
   , framePass
   , isStackArg
   , slotName
-  , slotOff
+  , stackArg
+  , stackResults
   ) where
 
-import           Data.List (nub)
+import           Data.List (nub, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
@@ -26,21 +28,24 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.Decompile.Flow (someRegOf)
+import           Disasm.Decompile.Flow (slotOff, someRegOf)
 import           Disasm.IR
   ( RegModel
-        ( rmCallerSave, rmCallPush, rmIO, rmLinkReg, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
+        ( rmCallerSave, rmCallPush, rmLinkReg, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown,
+          rmVirtual )
   , callClobbers
   , callPushes
+  , rmIO
   , rmOverlaps
   , rmParts
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
-  , BinOp(Add, And, Or, Sub)
+  , BinOp(Add, And, Or)
   , Conv(Std)
-  , Expr(Bin, Const, MemE, RegE, Shift, ZExt)
+  , Expr(Bin, Const, MemE, RegE, Shift)
   , Reg(Reg, regName, regW)
+  , Res(Res)
   , ShOp(Shl, Shr)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
@@ -76,6 +81,8 @@ data Frame = Frame
   , frSlots   :: M.Map String Integer -- ^ their offsets from the entry stack pointer
   , frIncoming :: [(Integer, Int)]    -- ^ the stack arguments read from slots kept as
                                       --   memory, offset and size in bits
+  , frAtEntry :: [TBlock]             -- ^ the code with every stack address as
+                                      --   @sp0 + k@, before slots become variables
   , frNote    :: Maybe String         -- ^ why the frame was not (fully) analysed
   , frSpRange :: (Integer, Integer)   -- ^ lowest and highest stack-pointer offset from
                                       --   its entry value (the frame's extent, even where
@@ -99,6 +106,15 @@ stackArg = map (\ch -> if ch == '_' then '.' else ch)
 isStackArg :: String -> Bool
 isStackArg = (== "stk.") . take 4
 
+-- | What a function does with its caller's stack: offsets from its own entry
+-- stack pointer, and sizes in bits.
+data OnStack = OnStack
+  { osTakes  :: [(Integer, Int)]      -- ^ the stack arguments it reads
+  , osLeaves :: [(Integer, Int)]      -- ^ the results it returns in them: hand
+                                      --   written helpers do that (the C28x's
+                                      --   64-bit division)
+  }
+
 -- | Express the stack pointer as @sp0 + k@ (sp0 = its value on entry) at
 -- every point, then:
 --
@@ -117,18 +133,19 @@ isStackArg = (== "stk.") . take 4
 -- If the stack pointer is ever set to something that is not a constant
 -- offset, or two paths disagree, the function is left as it was.
 --
--- @calleeSlots@ gives, for a call target, the stack arguments it reads:
--- offsets from the callee's own entry stack pointer, and sizes; the caller's
--- slots there become explicit arguments of the call.
-framePass :: RegModel -> Int -> (SomeExpr -> [(Integer, Int)]) -> Word64 -> [TBlock] -> Frame
-framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame bs0 [] M.empty M.empty [] Nothing (0, 0)
+-- @onStack@ gives, for a call target, what it does with the stack: the
+-- caller's slots it reads become explicit arguments of the call, and those
+-- it leaves results in are written with those after it. @leaves@ are the
+-- results the function itself returns there.
+framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
+  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0)
   Just (SomeReg sp) -> withSp sp
   where
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
-      Left why   -> Frame bs0 [] M.empty M.empty [] (Just why) (0, 0)
+      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0)
       Right offs -> finish (spRange offs bs0) (deadAddrs (map (rewriteSP offs) bs0))
     where
     sp0 = Reg "sp0" (regW sp)
@@ -251,7 +268,7 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
         fromSlot e = case e of { MemE a -> isJust (slotOff a); _ -> False }
         everything = M.keysSet (rmRegs rm)
         -- the caller may read the results, and what it expects to be kept
-        atReturn = S.fromList (rmRetRegs rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
+        atReturn = S.fromList (rmRetRegs rm ++ rmRareRets rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
         liveOut m b = case bTerm b of
           TTRet _ -> atReturn
           t | null (succsOf t) -> everything
@@ -260,8 +277,11 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
         settle m = if m' == m then m else settle m'
           where m' = M.fromList [ (bStart b, snd (back m b)) | b <- bs ]
 
-    finish range bs1 =
-      let accesses = concat [ accs (bStart b) i s | b <- bs1, (i, s) <- zip [0 :: Int ..] (bStmts b) ]
+    calleeSlots = osTakes . onStack
+
+    finish range atEntry =
+      let bs1 = [ if bStart b == entry then b { bStmts = onlyRoom False (bStmts b) } else b | b <- map withResults atEntry ]
+          accesses = concat [ accs (bStart b) i s | b <- bs1, (i, s) <- zip [0 :: Int ..] (bStmts b) ]
                      ++ [ (c, bitsW (widthOf m), (bStart b, length (bStmts b), Load Nothing))
                         | b <- bs1, SomeExpr e <- ttermExprs (bTerm b), SomeExpr m@(MemE x) <- subExprs e, Just c <- [slotOff x] ]
           escaped  = any escapes (concatMap bStmts bs1)
@@ -284,9 +304,12 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
             _ -> Nothing
           isRestore x (blk, i, Load (Just y)) =
             y == x && isJust (retBlock blk)
-            && maybe False (\b -> not (any ((x `elem`) . map someName . stmtReads) (drop (i + 1) (bStmts b)))
+            && maybe False (\b -> not (any ((x `elem`) . map someName . stmtReads) (needed (drop (i + 1) (bStmts b))))
                                   && x `notElem` termRegs (bTerm b)) (retBlock blk)
           isRestore _ _ = False
+          -- without the flags of the value restored, which nothing tests
+          needed ss = [ s | s : later <- tails ss
+                          , case s of { Set r _ -> not (rmVirtual rm (regName r)) || regName r `elem` concatMap (map someName . stmtReads) later; _ -> True } ]
           goodSave (c, n, x, i) =
             not (clashes (c, n))
             && and [ case k of
@@ -343,17 +366,16 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
                          else Bin Or (Bin And (RegE v) (withKnown lw (cnst kept))) (at' (resize lw e))))
           bitNo :: Int -> Expr 'W8
           bitNo = cnst . toInteger
-          passed    = [ (o + pushed conv + c, n) | b <- bs1, Call t conv args _ <- bStmts b
-                                          , Arg r k@(Const k') <- args, regName r == "@sp", let o = signedAt k k'
+          passed    = [ (stackBase rm conv o + c, n) | b <- bs1, Call t conv args _ <- bStmts b
+                                          , Arg r k@(Const k') <- args, regName r == regName atSp, let o = signedAt k k'
                                           , (c, n) <- calleeSlots (SomeExpr t) ]
-          incoming c = if rmStackDown rm then c >= rmCallPush rm else c < negate (rmCallPush rm)
-          stackRead = M.toList (M.fromListWith max [ (c, n) | (c, n, (_, _, Load _)) <- accesses, incoming c, not (c `S.member` hiddenAt)
+          stackRead = M.toList (M.fromListWith max [ (c, n) | (c, n, (_, _, Load _)) <- accesses, isIncoming rm c, not (c `S.member` hiddenAt)
                                                            , isNothing (inLocal (c, n)) ])
           localBits = M.fromList [ (nm, n) | ((_, n), nm) <- M.toList locals ]
           stackArgs conv t o =
             [ Arg (Reg (stackArg (slotName rm c)) ww) (fromMaybe (withKnown ww (MemE (atSp0 k))) (readLocal ww k))
             | (c, w) <- case t of { SomeExpr (Const _) -> calleeSlots t; _ -> outgoing o }
-            , Just (SomeW ww) <- [someW w], let k = o + pushed conv + c ]
+            , Just (SomeW ww) <- [someW w], let k = stackBase rm conv o + c ]
           -- The stack arguments of a call through a pointer, where no callee
           -- says what it reads: the slots next to the stack pointer, up to
           -- the first that nothing is written to, or that this function
@@ -361,15 +383,15 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
           outgoing o = next' firstArg
             where
               firstArg = if rmStackDown rm then rmCallPush rm else negate (rmCallPush rm)
-              next' edge = case [ (c, w) | ((k, w), nm) <- M.toList locals
-                                         , nm `S.member` written', nm `S.notMember` readHere
-                                         , let c = k - o - pushed std, if rmStackDown rm then c == edge else snd (span' (c, w)) == edge ] of
+              next' edge = case [ (c, w) | (k, w) <- onlyWritten
+                                         , let c = k - stackBase rm std o, if rmStackDown rm then c == edge else snd (span' (c, w)) == edge ] of
                 (c, w) : _ -> (c, w) : next' (if rmStackDown rm then snd (span' (c, w)) else c)
                 []         -> []
+          onlyWritten
+            | escaped   = [ x | x <- writtenAt, not (any (overlap x) (nub [ (c, n) | (c, n, (_, _, Load _)) <- accesses ])) ]
+            | otherwise = [ x | (x, nm) <- M.toList locals, nm `S.member` written', nm `S.notMember` readHere ]
           written'  = S.fromList [ nm | w <- writtenAt, (x, nm) <- M.toList locals, overlap x w ]
           readHere  = S.fromList [ nm | (c, n, (_, _, Load _)) <- accesses, Just (nm, _, _) <- [inLocal (c, n)] ]
-          -- the callee's entry sp: the call pushed its return address
-          pushed conv = if rmStackDown rm then negate (callPushes rm conv) else callPushes rm conv
           rewrite s = case s of
             Call t ks args res ->
               let extra = concat [ stackArgs ks (SomeExpr t) (signedAt k k')
@@ -383,13 +405,74 @@ framePass rm unitBits calleeSlots entry bs0 = case someRegOf rm <$> rmSP rm of
           toLocal = mapExpr (\e -> case e of
             MemE a | Just c <- slotOff a, Just v <- readLocal (widthOf e) c -> v
             _ -> e)
-          bs2 = [ b { bStmts = concatMap rewrite (bStmts b)
+          -- (a result on the stack that is all of a variable is given to it)
+          given (Call t c args res : Set v (RegE x) : ss)
+            | Just res' <- intoVar v x res = given (Call t c args res' : ss)
+          given (s : ss) = s : given ss
+          given [] = []
+          bs2 = [ b { bStmts = given (concatMap rewrite (bStmts b))
                     , bTerm  = mapTTerm toLocal (bTerm b) } | b <- bs1 ]
       in Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])
                stackRead
+               atEntry
                (if escaped then Just "frame address escapes: stack slots kept as memory" else Nothing)
                range
+
+    -- The code without the stores of registers that only make room in the
+    -- frame (@push {r3, lr}@): all of the slot is written again before
+    -- anything can read it. Where slots are variables that is seen anyway;
+    -- in a frame kept as memory the store would be a use of the register,
+    -- which makes it a parameter. @out@: the frame's address may be known
+    -- elsewhere.
+    onlyRoom out (s : ss) = case s of
+      Store a e@(RegE _) | Just c <- slotOff a, not (isIncoming rm c), overwritten out (unitsOf (c, bitsW (widthOf e))) ss -> onlyRoom out ss
+      _ -> s : onlyRoom (out || escapes s) ss
+    onlyRoom _ [] = []
+    overwritten _ left _ | S.null left = True
+    overwritten _ _ [] = False
+    overwritten out left (s : ss)
+      | readsIt   = False
+      | otherwise = overwritten out' (left S.\\ written) ss
+      where
+        out' = out || escapes s
+        touches = any (\x -> not (S.disjoint left (unitsOf x)))
+        readsIt = case s of
+          Todo{} -> True
+          Call (Const _) conv args _ -> out' || or
+            [ touches [ (stackBase rm conv (signedAt k k') + c, n) | (c, n) <- calleeSlots (callee s) ] | Arg r k@(Const k') <- args, regName r == regName atSp ]
+            || touches loads
+          Call{} -> True
+          _ -> touches loads || out' && elsewhere
+        loads = [ (c, bitsW (widthOf m)) | SomeExpr e <- stmtExprs s, SomeExpr m@(MemE a) <- subExprs e, Just c <- [slotOff a] ]
+        elsewhere = or [ True | SomeExpr e <- stmtExprs s, SomeExpr (MemE a) <- subExprs e, isNothing (slotOff a) ]
+        written = case s of
+          Store a e | Just c <- slotOff a -> unitsOf (c, bitsW (widthOf e))
+          _ -> S.empty
+    callee s = case s of { Call t _ _ _ -> SomeExpr t; _ -> SomeExpr (Const 0 :: Expr 'W64) }
+    unitsOf (c, n) = S.fromList [c .. c + toInteger (max 1 (n `div` unitBits)) - 1]
+
+    -- Results on the stack, said as accesses to it: a call gives them to
+    -- variables that are stored there, and a return loads them.
+    withResults b = b { bStmts = concatMap results (bStmts b), bTerm = returning (bTerm b) }
+      where
+        gotName a = "got" ++ drop 3 (slotName rm a)
+        results s = case s of
+          Call t c args res | o : _ <- [ signedAt k k' | Arg r k@(Const k') <- args, regName r == "@sp" ] ->
+            let got = osLeaves (onStack (SomeExpr t))
+            in Call t c args (res ++ [ Res (Reg (stackArg (slotName rm a)) w) (Reg (gotName a) w) | (a, n) <- got, Just (SomeW w) <- [someW n] ])
+               : [ withKnown w (Store (atSp0 (stackBase rm c o + a)) (RegE (Reg (gotName a) w))) | (a, n) <- got, Just (SomeW w) <- [someW n] ]
+          _ -> [s]
+        returning t = case t of
+          TTRet as -> TTRet (as ++ [ Arg (Reg (stackArg (slotName rm c)) w) (withKnown w (MemE (atSp0 c))) | (c, n) <- leaves, Just (SomeW w) <- [someW n] ])
+          _ -> t
+
+    -- a result's temporary replaced by the variable it is copied to
+    intoVar :: Reg v -> Reg u -> [Res] -> Maybe [Res]
+    intoVar v x res
+      | regName x `elem` [ regName y | Res _ y <- res ], take 3 (regName x) == "got" =
+          mapM (\r@(Res m y) -> if regName y /= regName x then Just r else (\Refl -> Res m v) <$> testEquality (regW v) (regW y)) res
+      | otherwise = Nothing
 
     writtenBefore i ss = [ regName r | Set r _ <- take i ss ]
 
@@ -430,18 +513,50 @@ coerceW v e = case testEquality v (widthOf e) of
   Just Refl -> Just e
   Nothing -> Nothing
 
+-- | The callee's entry stack pointer, for a call made at @sp0 + o@: the call
+-- pushed its return address.
+stackBase :: RegModel -> Conv -> Integer -> Integer
+stackBase rm conv o = if rmStackDown rm then o - callPushes rm conv else o + callPushes rm conv
+
+-- | Is this offset from the entry stack pointer among the stack arguments?
+isIncoming :: RegModel -> Integer -> Bool
+isIncoming rm c = if rmStackDown rm then c >= rmCallPush rm else c < negate (rmCallPush rm)
+
+-- | The results functions return in the slots their stack arguments came in,
+-- of the code of each ('frAtEntry'): a slot the function writes and a caller
+-- reads after the call, before writing it. (By the calling conventions such
+-- a slot is the callee's, so compiled code never does.)
+stackResults :: RegModel -> Int -> M.Map Word64 [TBlock] -> M.Map Word64 [(Integer, Int)]
+stackResults rm unitBits code
+  | M.null written = M.empty
+  | otherwise      = M.mapMaybeWithKey wanted written
+  where
+    written = M.filter (not . null) (M.map (\bs -> outermost (nub [ x | b <- bs, Store a e <- bStmts b, Just c <- [slotOff a], isIncoming rm c
+                                                                      , let x = (c, bitsW (widthOf e)) ])) code)
+    outermost xs = [ x | x <- xs, not (any (\y -> y /= x && S.isSubsetOf (units x) (units y)) xs) ]
+    units (c, n) = S.fromList [c .. c + toInteger (max 1 (n `div` unitBits)) - 1]
+    wanted g xs = case [ x | x <- xs, not (S.null (S.intersection (units x) (M.findWithDefault S.empty g readBack))) ] of { [] -> Nothing; ys -> Just ys }
+    -- of each function, the units some caller reads
+    readBack = M.fromListWith S.union
+      [ (g, S.map (subtract base) (after byS (S.map (+ base) (S.unions (map units xs))) b rest))
+      | bs <- M.elems code, let byS = M.fromList [ (bStart b, b) | b <- bs ], b <- bs
+      , Call (Const g') c args _ : rest <- tails (bStmts b), let g = fromInteger g', Just xs <- [M.lookup g written]
+      , o : _ <- [[ signedAt k k' | Arg r k@(Const k') <- args, regName r == regName atSp ]], let base = stackBase rm c o ]
+    after byS held0 b0 rest0 = go S.empty [(held0, rest0, bTerm b0)]
+      where
+        go _ [] = S.empty
+        go seen ((held, ss, t) : work) =
+          let (found, left) = foldl through (S.empty, held) ss
+              next = [ (s, left) | not (S.null left), s <- succsOf t, (s, left) `S.notMember` seen ]
+              atEnd = S.intersection left (loads (ttermExprs t))
+          in S.unions [found, atEnd, go (foldr S.insert seen next) ([ (h, bStmts b, bTerm b) | (s, h) <- next, Just b <- [M.lookup s byS] ] ++ work)]
+        through (found, held) s = (S.union found (S.intersection held (loads (stmtExprs s))), held S.\\ case s of
+          Store a e | Just c <- slotOff a -> units (c, bitsW (widthOf e))
+          _ -> S.empty)
+    loads es = S.unions [ units (c, bitsW (widthOf m)) | SomeExpr e <- es, SomeExpr m@(MemE a) <- subExprs e, Just c <- [slotOff a] ]
+
 data Access = Stored Int | Load (Maybe String)
   deriving (Eq)
-
--- | An address @sp0 + k@ (at any width: a 16-bit stack pointer is widened
--- to form a 32-bit address) as k.
-slotOff :: Expr w -> Maybe Integer
-slotOff e = case e of
-  RegE r | regName r == "sp0" -> Just 0
-  Bin Add a k@(Const v) -> (+ signedAt k v) <$> slotOff a
-  Bin Sub a k@(Const v) -> subtract (signedAt k v) <$> slotOff a
-  ZExt a -> slotOff a
-  _ -> Nothing
 
 termRegs :: TTerm -> [String]
 termRegs t = concat [ map someName (regsOf e) | SomeExpr e <- ttermExprs t ]

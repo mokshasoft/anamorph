@@ -36,7 +36,7 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.IR (RegModel(rmRegs, rmViews), callClobbers)
+import           Disasm.IR (RegModel(rmRegs, rmViews), callClobbers, viewRows)
 import           Disasm.IR.Typed
   ( BinOp(And, Or)
   , Expr(Bin, RegE, Shift)
@@ -51,6 +51,7 @@ import           Disasm.IR.Typed
   , mapStmtExprs
   , regsOf
   , resize
+  , resVar
   , someBits
   , someName
   , stmtExprs
@@ -77,7 +78,7 @@ data View = View
 viewsOf :: RegModel -> [View]
 viewsOf rm =
   [ View w (zip ps (scanl (+) 0 (map someBits ps)))
-  | (n, ns) <- rmViews rm, Just w <- [M.lookup n (rmRegs rm)], Just ps <- [mapM (`M.lookup` rmRegs rm) ns] ]
+  | (n, ns) <- viewRows (rmViews rm), Just w <- [M.lookup n (rmRegs rm)], Just ps <- [mapM (`M.lookup` rmRegs rm) ns] ]
 
 heldAt :: Held -> String -> Holder
 heldAt h p = M.findWithDefault InBoth p h
@@ -148,7 +149,7 @@ separate rm params live entry bs
             Set r _         -> wrote h1 (regName r)
             -- a result is in the variable the call assigns; the rest of
             -- what it changes has no value, in either variable
-            Call _ c _ rs   -> foldl wrote (foldr M.delete h1 (callClobbers rm c)) (map someName rs)
+            Call _ c _ rs   -> foldl wrote (foldr M.delete h1 (callClobbers rm c)) (map (someName . resVar) rs)
             _               -> h1
       in (syncs ++ [mapStmtExprs (readsIn h1) s], h2)
 

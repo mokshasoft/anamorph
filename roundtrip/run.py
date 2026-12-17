@@ -23,7 +23,10 @@ On ARM both programs are built for the Cortex-M3 and run under qemu-arm, so
 the decompiled C has 32-bit pointers as the original did. Needs
 arm-none-eabi-gcc (with newlib for v7-M) and qemu-arm; `nix develop` has them.
 
-    run.py [--arch x86|arm] [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [files...]
+    run.py [--arch x86|arm] [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [--assembly] [files...]
+
+With --assembly the functions are printed as assembly in C: those that can
+be.
 
 Prints one line per build and a summary table. Exit status 0 when every
 build round-trips.
@@ -56,7 +59,7 @@ class X86:
     link_ref = ['-no-pie']
     helpers = []
     link_dec = ['-no-pie', '-Wl,-Ttext-segment=0x20000000']
-    run = []
+    run = run_irq = []
     code = staticmethod(lambda v: v)
 
 
@@ -76,6 +79,8 @@ class Arm:
                 '-Wl,-Ttext=0x30001000', '-Wl,-Tdata=0x38000000']
     helpers = ['-lgcc']            # those the program calls, right after it
     run = ['qemu-arm', '-cpu', 'cortex-m3']
+    # (else a signal comes only between two of qemu's blocks)
+    run_irq = [*run, '-one-insn-per-tb']
     code = staticmethod(lambda v: v & ~1)      # (a function symbol has the Thumb bit)
 
 
@@ -94,6 +99,15 @@ def protos(src):
         ps = [] if params.strip() in ('', 'void') else [p.strip() for p in params.split(',')]
         out.append((ret, name, [p.rsplit(None, 1)[0] if ' ' in p else p for p in ps], params))
     return out
+
+
+def needs_floats(src):
+    """For CPUs that compute with floats themselves."""
+    return 'Needs: hardware floats' in src
+
+
+def needs_doubles(src):
+    return 'hardware doubles */' in src
 
 
 def driver(tests):
@@ -123,7 +137,7 @@ def syms(path):
     return res
 
 
-def one(arch, src, cc, opt, out, decompiler, nvec):
+def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     name = os.path.splitext(os.path.basename(src))[0]
     d = os.path.join(out, f'{name}.{cc}.{opt}')
     shutil.rmtree(d, ignore_errors=True)
@@ -137,6 +151,8 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
 
     text = open(src).read()
     tests = protos(text)
+    # (these wait for an interrupt)
+    nvec = min(nvec, 40) if 'on_irq(void)' in text else nvec
     if not tests:
         return fail('no-tests')
     shutil.copy(src, os.path.join(d, 'prog.c'))
@@ -145,10 +161,11 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
     open(os.path.join(d, 'driver.c'), 'w').write(driver(tests))
 
     # 1. reference
+    cflags = [f for f in arch.cflags if f != '-mgeneral-regs-only'] + ['-fno-math-errno'] if needs_floats(text) else arch.cflags
     # rt.c must not have its loops turned back into calls to itself
     rt_extra = ['-fno-builtin'] + (['-fno-tree-loop-distribute-patterns'] if cc == 'gcc' else [])
-    for f, extra in (('prog', []), ('driver', []), ('rt', rt_extra)):
-        rc, _o, e = sh([*arch.compilers[cc], f'-{opt}', *arch.cflags, *extra, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
+    for f, extra in (('prog', cflags), ('driver', cflags), ('rt', [*arch.cflags, *rt_extra])):
+        rc, _o, e = sh([*arch.compilers[cc], f'-{opt}', *extra, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
         if rc:
             return fail('ref-compile', e)
     names = {}
@@ -157,7 +174,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
             if typ in (1, 2):
                 names.setdefault(f, set()).add((nm, typ, bind))
     linker = arch.cc if arch is Arm else arch.compilers[cc]
-    link = [*linker, '-O1', *arch.link_ref, 'prog.o', 'driver.o', 'rt.o', *arch.helpers, 'harness.c', '-o', 'ref']
+    link = [*linker, '-O1', *(['-fno-reorder-functions'] if 'gcc' in linker[0] else []), *arch.link_ref, 'prog.o', 'driver.o', 'rt.o', *arch.helpers, 'harness.c', '-o', 'ref']
     rc, _o, e = sh(link, cwd=d)
     if rc:
         return fail('ref-link', e)
@@ -191,6 +208,8 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
     for k, nm in (('SEL', 'rt_sel'), ('IN0', 'rt_in0'), ('IN1', 'rt_in1'),
                   ('IN2', 'rt_in2'), ('IN3', 'rt_in3'), ('SINK', 'rt_sink')):
         t.append(f'{k} {addr[nm]:x}')
+    # (a program with an interrupt handler)
+    t += [f'IRQ {v:x}' for v, nm in funcs if nm == 'on_irq']
     t += [f'SEG {v:x} {fs} {ms} {off}' for v, fs, ms, off in segs]
     open(os.path.join(d, 'table.txt'), 'w').write('\n'.join(t) + '\n')
     # ENTRIES: every decompiled function's original entry and its new code,
@@ -200,17 +219,18 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
     open(os.path.join(d, 'drive.h'), 'w').write(
         f'#define DRIVE_PROTO void sub_{drive:x}(void)\n#define DRIVE_CALL sub_{drive:x}()\n'
         f'#define ENTRIES {ents}\n')
-    rc, ref_out, e = sh([*arch.run, os.path.join(d, 'ref')], cwd=d)
+    run = arch.run_irq if any(nm == 'on_irq' for _v, nm in funcs) else arch.run
+    rc, ref_out, e = sh([*run, os.path.join(d, 'ref')], cwd=d)
     if rc:
         return fail('ref-run', e or ref_out[-200:])
 
     # 2. decompile
-    # On ARM the libraries are in the image too, linked after the harness:
-    # the decompiler would analyse all of them. It gets what comes before.
-    image_end = [hex(min(v for v, _s, typ, _b, f, _n in syms(os.path.join(d, 'ref')) if f == 'harness.c' and typ == 2) & ~1)
-                 ] if arch is Arm else []
+    # The harness (and on ARM the libraries) is in the image too, after the
+    # program: the decompiler would analyse all of it. It gets the code
+    # before. (-fno-reorder-functions: else gcc puts main first.)
+    code_end = [hex(arch.code(min(v for v, _s, typ, _b, f, _n in syms(os.path.join(d, 'ref')) if f == 'harness.c' and typ == 2)))]
     rc, base, e = sh([sys.executable, '-I', ELFIMG, 'image', os.path.join(d, 'ref'), os.path.join(d, 'ref.bin'),
-                       *image_end])
+                       *code_end])
     base = base.strip()
     os.makedirs(os.path.join(d, 'dec'))
     # the compiler's own helpers (64-bit division on ARM) are called by
@@ -220,42 +240,49 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
         args = [decompiler, 'decompile', arch.isa, os.path.join(d, 'ref.bin'), '--base', base, '--out', os.path.join(d, 'dec')]
         for v, _nm in sorted(funcs):
             args += ['--func', hex(v)]
-        rc, _o, e = sh(args, timeout=300)
+        rc, _o, e = sh(args + ['--assembly'] * assembly, timeout=300)
         if rc:
             return fail('decompile', e)
         have = {v for v, _nm in funcs}
         called = {int(x, 16) for v in have
-                  for x in re.findall(r'\bsub_([0-9a-f]+)\(', open(os.path.join(d, 'dec', f'0x{v:x}.c')).read())}
+                  for x in re.findall(r'\bsub_([0-9a-f]+)\b', open(os.path.join(d, 'dec', f'0x{v:x}.c')).read())}
         if called <= have:
             break
         funcs += [(v, libs.get(v, '?')) for v in sorted(called - have)]
     bodies, sigs = [], []
     for v, nm in sorted(funcs):
-        t = open(os.path.join(d, 'dec', f'0x{v:x}.c')).read()
+        t = function(os.path.join(d, 'dec'), v)
         bodies.append(f'/* {nm} */\n' + t)
-        sigs += [l + ';' for l in t.splitlines() if re.match(r'^(void|uint\d+_t|fw_ret) sub_[0-9a-f]+\(.*\)$', l)]
-    dec_c = f'#include <stdint.h>\n#include "{FWDEC}"\n\n' + '\n'.join(sigs) + '\n\n' + '\n'.join(bodies)
+        sigs += [l.rstrip(';') + ';' for l in t.splitlines() if re.match(r'^(void|uint\d+_t|float|double|fw_ret) sub_[0-9a-f]+\(.*\);?$', l)]
+    structs = struct_defs(bodies)
+    dec_c = '#include "dec/image.h"\n\n' + '\n'.join(bodies)
     open(os.path.join(d, 'dec.c'), 'w').write(dec_c)
     res['gotos'] = len(re.findall(r'\bgoto\b', dec_c))
     res['todo'] = dec_c.count('TODO')
     res['lines'] = dec_c.count('\n')
 
+    # what must be assembly is, and nothing else
+    if not assembly:
+        got = {nm for (v, nm), b in zip(sorted(funcs), bodies) if '/* Assembly' in b}
+        if got != must_be_assembly(text):
+            return fail('form', f'printed as assembly: {", ".join(sorted(got)) or "nothing"}')
+
     # 3. compile the decompiled program
     gl = sorted(set(re.findall(r'\b((?:g|rom)_([0-9a-f]+))\b', dec_c)))
     defs = [f'-Wl,--defsym,{nm}=0x{g}' for nm, g in gl]
-    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', f'-I{os.path.dirname(FWDEC)}', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
     rc, _o, e = sh([*arch.cc, '-O1', '-w', '-DDEC', *arch.link_dec, 'dec.o', 'harness.c',
-                    '-o', 'dec.exe', *defs], cwd=d)
+                    '-o', 'dec.exe', *defs, '-lm'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'undefined' in l or 'error' in l]
         return fail('dec-link', err[0] if err else e)
 
     # 4. compare
     try:
-        rc, dec_out, e = sh([*arch.run, os.path.join(d, 'dec.exe')], cwd=d, timeout=60)
+        rc, dec_out, e = sh([*run, os.path.join(d, 'dec.exe')], cwd=d, timeout=60)
     except subprocess.TimeoutExpired:
         return fail('dec-timeout')
     open(os.path.join(d, 'ref.out'), 'w').write(ref_out)
@@ -264,7 +291,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
         res['status'] = 'ok'
         res['msg'] = ''
         return res
-    res['culprits'] = localise(arch, d, funcs, sigs, defs, ref_out)
+    res['culprits'] = localise(arch, run, d, funcs, structs, sigs, defs, ref_out)
     rl, dl = ref_out.splitlines(), dec_out.splitlines()
     for i, (a, b) in enumerate(zip(rl, dl)):
         if a != b:
@@ -275,43 +302,72 @@ def one(arch, src, cc, opt, out, decompiler, nvec):
     return fail('mismatch', f'output length {len(rl)} vs {len(dl)}' + (f': {dl[len(rl)]}' if len(dl) > len(rl) else (f': {dl[-1]}' if dl else '')))
 
 
-def localise(arch, d, funcs, sigs, defs, ref_out):
+def function(directory, v):
+    """The C of a decompiled function, without the header it includes."""
+    return open(os.path.join(directory, f'0x{v:x}.c')).read().replace('#include "image.h"\n', '', 1)
+
+
+def struct_defs(texts):
+    """The structs decompiled functions define, once each: a prototype that
+    names one must come after it. Two functions printed together must agree
+    on what each is."""
+    found = {}
+    for t in texts:
+        for block, tag in re.findall(r'^(#ifndef HAVE_(s_\w+)\n#define .*\nstruct .*\n#endif\n)', t, re.M):
+            if found.setdefault(tag, block) != block:
+                raise ValueError(f'two layouts for struct {tag}')
+    return ''.join(found[k] for k in sorted(found))
+
+
+def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
     """Which decompiled functions are wrong on their own: build the program
     with one decompiled function and every other function a trampoline into
     the original machine code (mapped executable at its address)."""
     sig_of = {}
     for l in sigs:
-        m = re.match(r'^(void|uint\d+_t|fw_ret) sub_([0-9a-f]+)\((.*)\);$', l)
+        m = re.match(r'^(void|uint\d+_t|float|double|fw_ret) sub_([0-9a-f]+)\((.*)\);$', l)
         if m:
             sig_of[int(m.group(2), 16)] = (m.group(1), m.group(3))
     bad = []
     for v, nm in sorted(funcs):
-        parts = ['#include <stdint.h>', f'#include "{FWDEC}"', *sigs]
+        parts = ['#include <stdint.h>', f'#include "{FWDEC}"', structs, *sigs]
         for w, _n in sorted(funcs):
             if w == v or w not in sig_of:
                 continue
             ret, params = sig_of[w]
             ps = [] if params.strip() == 'void' else [p.strip() for p in params.split(',')]
-            names = ', '.join(p.split()[-1] for p in ps)
-            types = ', '.join(p.rsplit(None, 1)[0] for p in ps) or 'void'
+            split = [re.match(r'(.*?)(\w+)$', p).groups() for p in ps]
+            names = ', '.join(n for _t, n in split)
+            types = ', '.join(t for t, _n in split) or 'void'
             call = f'(({ret} (*)({types}))0x{w + (arch is Arm):x})({names})'
             parts.append(f'{ret} sub_{w:x}({params}) {{ {"return " if ret != "void" else ""}{call}; }}')
-        parts.append(open(os.path.join(d, 'dec', f'0x{v:x}.c')).read())
+        parts.append(function(os.path.join(d, 'dec'), v))
         src = os.path.join(d, f'one_{v:x}.c')
         open(src, 'w').write('\n'.join(parts) + '\n')
         exe = os.path.join(d, f'one_{v:x}.exe')
-        rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-DDEC', '-DHYBRID',
-                        *arch.link_dec, src, 'harness.c', '-o', exe, *defs], cwd=d)
+        rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-DDEC', '-DHYBRID',
+                        *arch.link_dec, src, 'harness.c', '-o', exe, *defs, '-lm'], cwd=d)
         if rc:
             bad.append(nm + '(compile)')
             continue
         try:
-            rc, out, _e = sh([*arch.run, exe], cwd=d, timeout=60)
+            rc, out, _e = sh([*run, exe], cwd=d, timeout=60)
         except subprocess.TimeoutExpired:
             out = 'TIMEOUT'
         if out != ref_out:
             bad.append(nm)
     return bad
+
+
+def must_be_assembly(text):
+    """The functions a program says C has no words for."""
+    return set(re.findall(r'\w+', ''.join(re.findall(r'^ \* Assembly: (.*?) \*/', text, re.M))))
+
+
+def corpus(arch):
+    """The programs for every CPU (''), or only for one."""
+    d = os.path.join(HERE, 'corpus', arch)
+    return sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith('.c'))
 
 
 def find_decompiler():
@@ -333,15 +389,19 @@ def main():
     ap.add_argument('--opt', default='O0,O1,O2,Os')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--vectors', type=int, default=400)
+    ap.add_argument('--assembly', action='store_true', help='functions printed as assembly, not C')
     ap.add_argument('files', nargs='*')
     a = ap.parse_args()
-    files = a.files or sorted(os.path.join(HERE, 'corpus', f) for f in os.listdir(os.path.join(HERE, 'corpus')) if f.endswith('.c'))
+    files = a.files or corpus('') + corpus(a.arch)
+    # (the Cortex-M3 has no FPU)
+    if a.arch == 'arm':
+        files = [f for f in files if not needs_floats(open(f).read())]
     decompiler = find_decompiler()
     os.makedirs(a.out, exist_ok=True)
     jobs = [(f, cc, o) for f in files for cc in a.cc.split(',') for o in a.opt.split(',')]
     results = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        futs = {ex.submit(one, ARCHS[a.arch], f, cc, o, a.out, decompiler, a.vectors): (f, cc, o) for f, cc, o in jobs}
+        futs = {ex.submit(one, ARCHS[a.arch], f, cc, o, a.out, decompiler, a.vectors, a.assembly): (f, cc, o) for f, cc, o in jobs}
         for fu in cf.as_completed(futs):
             f, cc, o = futs[fu]
             try:

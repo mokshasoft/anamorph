@@ -14,22 +14,35 @@ module Disasm.IR
   , Stmt(..)
   , Reads(..)
   , RegModel(..)
+  , Views
+  , views
+  , viewRows
+  , callChanges
   , callClobbers
   , callPushes
+  , Control(..)
+  , rmIO
+  , isPair
+  , pairSecond
   , usualArgs
   , rmOverlaps
   , rmParts
   , rmSplit
   , flatModel
   , MemSym(..)
+  , Handler(..)
+  , Device(..)
   , simplifyE
+  , bitsOf
   , sext
   ) where
 
 import           Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (isJust)
 import           Data.Word (Word64)
-import           Disasm.IR.Typed (Conv(Own, Std), SomeReg, someBits, someName)
+import           Disasm.IR.Float (FpFun, FpOp, FpRel)
+import           Disasm.IR.Typed (Conv(Own, Std), Res, SomeReg, resVar, someBits, someName)
 
 data BinOp
   = Add | Sub | And | Or | Xor | Shl | Shr | Mul
@@ -42,6 +55,7 @@ data BinOp
   | Eq | Ne                           -- equality
   | Lt | Gt | Le | Ge                 -- signed comparison
   | ULt | UGt | ULe | UGe             -- unsigned comparison
+  | Fp !Int !FpOp | FpIs !Int !FpRel  -- on floats of 32 or 64 bits
   deriving (Eq, Show)
 
 data UnOp
@@ -54,6 +68,8 @@ data UnOp
   | Popcnt                            -- number of set bits (of all 64)
   | Ctz64 | Clz64                     -- trailing / leading zero bits of the
                                       -- 64-bit value; 64 for zero
+  | Sat32                             -- the nearest signed 32-bit number
+  | FpTo !FpFun                       -- float conversions
   deriving (Eq, Show)
 
 data Expr
@@ -70,11 +86,12 @@ data Stmt
   = Set    !String !Expr          -- ^ register := expr
   | Store  !Expr !Int !Expr       -- ^ mem[addr]:bits := expr
   | Ret
-  | Call   !Expr ![String] ![(String, Expr)] ![String]
+  | Call   !Expr ![String] ![(String, Expr)] ![(String, String)]
                                   -- ^ call target; caller-save regs this call
                                   --   is known to preserve; args and the
-                                  --   result regs that are used (both filled
-                                  --   in by the decompiler; plugins give [])
+                                  --   results that are used: callee's
+                                  --   register, caller's variable (both
+                                  --   filled in by the decompiler)
   | Goto   !Word64
   | IfGoto !Expr !Word64          -- ^ conditional branch
   | Switch !Expr ![Word64]        -- ^ jump table: index expr, target per index
@@ -94,7 +111,7 @@ data Reads = ReadsRegs ![String] | ReadsAny
 -- | What the CPU-agnostic passes need to know about a register file.
 -- Supplied by each ISA's semantics plugin.
 data RegModel = RegModel
-  { rmViews      :: [(String, [String])]
+  { rmViews      :: !Views
                                         -- ^ registers with named parts: the whole and
                                         --   its parts from the low bits up (C28x ACC
                                         --   is AL, AH; XAR4 is AR4 and upper bits with
@@ -115,8 +132,21 @@ data RegModel = RegModel
                                         --   nobody knows
   , rmCallerSave :: [String]            -- ^ regs a call may clobber
   , rmRetRegs    :: [String]            -- ^ possible return-value regs, in order
-  , rmArgsPositional :: Bool            -- ^ args fill rmArgRegs in order (AAPCS),
-                                        --   so using arg k implies args 0..k-1
+  , rmRareRets   :: [String]            -- ^ more of them, of a few functions with a
+                                        --   convention of their own: a result only
+                                        --   where a caller is seen to read it
+  , rmPair       :: Maybe (String, String)
+                                        -- ^ the result registers that together hold an
+                                        --   integer twice as wide as a register: the low
+                                        --   half and the high one
+  , rmFloatReg   :: String -> Bool      -- ^ a register in which the calling convention
+                                        --   passes and returns floats, and nothing else
+  , rmArgOrder   :: [[[String]]]        -- ^ registers that arguments of a kind fill in
+                                        --   order (AAPCS: r0 to r3; System V: integers
+                                        --   in some, floats in others), so that using
+                                        --   the k-th implies those before it; each by
+                                        --   the names it is used by, the widest first.
+                                        --   Not here: those whose order says nothing
   , rmRegs       :: M.Map String SomeReg
                                         -- ^ the machine registers by name, each at
                                         --   its width ('Disasm.IR.Typed.regFile'):
@@ -124,7 +154,8 @@ data RegModel = RegModel
   , rmSP         :: Maybe String        -- ^ stack pointer, for the frame pass
   , rmStackDown  :: Bool                -- ^ stack grows to lower addresses
   , rmLinkReg    :: Maybe String        -- ^ return-address reg saved by prologues
-  , rmIO         :: String -> Bool      -- ^ writing this register is an observable
+  , rmControl    :: String -> Maybe Control
+                                        -- ^ a control register: writing it is an observable
                                         --   effect (interrupt masks): never dead
   , rmCodePtr    :: Integer -> Maybe Word64
                                         -- ^ a constant that is a code pointer, as the
@@ -143,11 +174,45 @@ data RegModel = RegModel
                                         --   MemVar: the variable it is the address of)
   , rmAddrBits   :: Int                 -- ^ width of a data address (bits that
                                         --   matter in an address expression)
+  , rmDeclares   :: (String -> Bool) -> [String]
+                                        -- ^ the C declarations of what the names
+                                        --   here mean (devices, CPU instructions),
+                                        --   given which names are used
+  , rmDevice     :: Integer -> Maybe Device
+                                        -- ^ the device that starts at an address
+  , rmHandler    :: Maybe Handler
+  }
+
+-- | How C gets at a control register of the CPU, which is no variable of
+-- the function's ('rmControl').
+data Control
+  = Declared String          -- ^ as a variable the compiler has, declared so
+  | Accessors String String  -- ^ by these functions: one returns it, one sets it
+  deriving (Eq, Show)
+
+rmIO :: RegModel -> String -> Bool
+rmIO rm = isJust . rmControl rm
+
+-- | The struct that a device is in C, as the chip's declarations have it.
+data Device = Device
+  { dvStruct :: String
+  , dvSize   :: Integer                   -- ^ in address units
+  , dvFields :: [(Integer, Int, String)]  -- ^ offset, bits, member
+  }
+
+-- | How an ISA's interrupt handlers are known, where a C function has to be
+-- declared as one: no parameters, no result, and the compiler saves and
+-- restores what is needed.
+data Handler = Handler
+  { hdReturn   :: String      -- ^ the intrinsic its returns begin with
+  , hdCompiler :: [String]    -- ^ intrinsics the compiler puts into each handler
+  , hdKeyword  :: String
   }
 
 -- | What a fixed address is, for the emitter.
 data MemSym
-  = MemIO String       -- ^ device register: volatile, printed by name
+  = MemIO String       -- ^ in a device: an expression for exactly the bits
+                       --   accessed, or the pointer ("Disasm.Chip")
   | MemVar String      -- ^ ordinary global variable (RAM/ROM): plain name
   deriving (Eq, Show)
 
@@ -252,6 +317,7 @@ simplifyE (Un op a) =
     (SExt32, Bin And x (Const 0xFFFFFFFF)) -> simplifyE (Un SExt32 x)
     (SExt32, Un SExt16 x) -> Un SExt16 x       -- already a sign-extended narrower value
     (SExt32, Un SExt8 x)  -> Un SExt8 x
+    (SExt32, Un Sat32 x)  -> Un Sat32 x
     (SExt16, Un SExt8 x)  -> Un SExt8 x
     (SExt16, Bin And x (Const 0xFFFF)) -> simplifyE (Un SExt16 x)   -- only the low bits matter
     (SExt8,  Bin And x (Const k)) | k == 0xFF || k == 0xFFFF -> simplifyE (Un SExt8 x)
@@ -325,29 +391,52 @@ w64 x = x `mod` (2 ^ (64 :: Int))
 sext :: Int -> Integer -> Integer
 sext n x = let m = 2 ^ n; v = x `mod` m in if v >= m `div` 2 then v - m else v
 
+-- | Registers with named parts, looked up by any of the names.
+data Views = Views
+  { viewRows :: ![(String, [String])]   -- ^ the whole, and its parts from the low bits up
+  , viewsOf  :: M.Map String ([String], [String])
+                                        -- ^ what overlaps a register, and its parts
+  }
+
+views :: [(String, [String])] -> Views
+views rows = Views rows (M.fromList (concat [ (w, (w : ps, ps)) : [ (p, ([p, w], [])) | p <- ps ] | (w, ps) <- rows ]))
+
+viewParts :: RegModel -> String -> [String]
+viewParts rm r = maybe [] snd (M.lookup r (viewsOf (rmViews rm)))
+
 -- | The registers sharing any bits with r (r included).
 rmOverlaps :: RegModel -> String -> [String]
-rmOverlaps rm r = case [ (w, ps) | (w, ps) <- rmViews rm, r == w || r `elem` ps ] of
-  (w, ps) : _ | r == w    -> w : ps
-              | otherwise -> [r, w]
-  []                      -> [r]
+rmOverlaps rm r = maybe [r] fst (M.lookup r (viewsOf (rmViews rm)))
 
 -- | The registers wholly overwritten by writing r (r included).
 rmParts :: RegModel -> String -> [String]
-rmParts rm r = r : maybe [] id (lookup r (rmViews rm))
+rmParts rm r = r : viewParts rm r
 
 -- | The parts that exactly make up r (ACC: AL, AH), from the low bits up;
 -- [] when r has none, or has bits no part names.
 rmSplit :: RegModel -> String -> [String]
-rmSplit rm r = case lookup r (rmViews rm) of
-  Just ps | sum (map bits ps) == bits r -> ps
-  _                                     -> []
+rmSplit rm r = case viewParts rm r of
+  ps@(_ : _) | sum (map bits ps) == bits r -> ps
+  _                                        -> []
   where bits n = maybe 0 someBits (M.lookup n (rmRegs rm))
 
 -- | The same machine with every register name a variable of its own: what
 -- holds after "Disasm.Decompile.Storage", and in C.
 flatModel :: RegModel -> RegModel
-flatModel rm = rm { rmViews = [] }
+flatModel rm = rm { rmViews = views [] }
+
+-- | Are these result registers together one integer ('rmPair')?
+isPair :: RegModel -> [String] -> Bool
+isPair rm rs = case rmPair rm of
+  Just (lo, hi) -> rs `elem` [[lo, hi], [hi, lo]]
+  Nothing       -> False
+
+-- | Of the two registers of such an integer, the one that holds no narrower
+-- result: code that looks at it after a call was given the wide one.
+pairSecond :: RegModel -> Maybe String
+pairSecond rm = case rmPair rm of
+  Just (lo, hi) -> Just (if take 1 (rmRetRegs rm) == [lo] then hi else lo)
+  Nothing       -> Nothing
 
 -- | The argument registers code nobody knows may read: all but the rare
 -- ones ('rmRareArgs').
@@ -369,3 +458,8 @@ callClobbers :: RegModel -> Conv -> [String]
 callClobbers rm c = case c of
   Std ks -> filter (`notElem` map someName ks) (rmCallerSave rm)
   Own ks -> filter (`notElem` map someName ks) (M.keys (rmRegs rm))
+
+-- | All a call may change: those registers, and the variables its results
+-- are given to. What is known before a call does not hold of them after it.
+callChanges :: RegModel -> Conv -> [Res] -> [String]
+callChanges rm c res = callClobbers rm c ++ map (someName . resVar) res

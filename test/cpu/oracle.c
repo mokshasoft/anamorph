@@ -2,10 +2,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Runs single x86-64 instructions on the real CPU, for the lifter test.
  *
- * Each input line:   <insn hex> <rax> <rcx> ... <r15> <rflags> <mem hex>
- * (16 register values in hex, rsp's ignored; mem = 256 bytes of the data
- * area at DATA). Each output line:
- *   OK <rax> ... <r15> <rflags> <mem hex>      or      FAULT
+ * Each input line:   <insn hex> <rax> <rcx> ... <r15> <rflags> <xmm0> ... <mem hex>
+ * (16 register values in hex, rsp's ignored; 32 halves of xmm registers, the
+ * low one first; mem = 256 bytes of the data area at DATA). Each output line:
+ *   OK <rax> ... <r15> <rflags> <xmm0> ... <mem hex>      or      FAULT
  *
  * The instruction runs from an executable page, followed by a jump back.
  * It must not use rsp or change control flow; memory operands must point
@@ -23,7 +23,7 @@
 #define DATA ((uint8_t *)0x10000000)
 #define DATALEN 256
 
-struct state { uint64_t r[16]; uint64_t flags; };
+struct state { uint64_t r[16]; uint64_t flags; uint64_t x[32]; };
 
 struct state st;
 uint64_t saved_rsp;
@@ -40,6 +40,22 @@ __asm__(
     "  push %rbx; push %rbp; push %r12; push %r13; push %r14; push %r15\n"
     "  mov %rsp, saved_rsp(%rip)\n"
     "  lea st(%rip), %rdi\n"
+    "  movups 136(%rdi), %xmm0\n"
+    "  movups 152(%rdi), %xmm1\n"
+    "  movups 168(%rdi), %xmm2\n"
+    "  movups 184(%rdi), %xmm3\n"
+    "  movups 200(%rdi), %xmm4\n"
+    "  movups 216(%rdi), %xmm5\n"
+    "  movups 232(%rdi), %xmm6\n"
+    "  movups 248(%rdi), %xmm7\n"
+    "  movups 264(%rdi), %xmm8\n"
+    "  movups 280(%rdi), %xmm9\n"
+    "  movups 296(%rdi), %xmm10\n"
+    "  movups 312(%rdi), %xmm11\n"
+    "  movups 328(%rdi), %xmm12\n"
+    "  movups 344(%rdi), %xmm13\n"
+    "  movups 360(%rdi), %xmm14\n"
+    "  movups 376(%rdi), %xmm15\n"
     "  pushq 128(%rdi); popfq\n"
     "  mov 0(%rdi), %rax; mov 8(%rdi), %rcx; mov 16(%rdi), %rdx; mov 24(%rdi), %rbx\n"
     "  mov 40(%rdi), %rbp; mov 48(%rdi), %rsi\n"
@@ -58,6 +74,22 @@ __asm__(
     "  mov %r12, 96(%rdi); mov %r13, 104(%rdi); mov %r14, 112(%rdi); mov %r15, 120(%rdi)\n"
     "  pop %rax; mov %rax, 56(%rdi)\n"
     "  pop %rax; mov %rax, 128(%rdi)\n"
+    "  movups %xmm0, 136(%rdi)\n"
+    "  movups %xmm1, 152(%rdi)\n"
+    "  movups %xmm2, 168(%rdi)\n"
+    "  movups %xmm3, 184(%rdi)\n"
+    "  movups %xmm4, 200(%rdi)\n"
+    "  movups %xmm5, 216(%rdi)\n"
+    "  movups %xmm6, 232(%rdi)\n"
+    "  movups %xmm7, 248(%rdi)\n"
+    "  movups %xmm8, 264(%rdi)\n"
+    "  movups %xmm9, 280(%rdi)\n"
+    "  movups %xmm10, 296(%rdi)\n"
+    "  movups %xmm11, 312(%rdi)\n"
+    "  movups %xmm12, 328(%rdi)\n"
+    "  movups %xmm13, 344(%rdi)\n"
+    "  movups %xmm14, 360(%rdi)\n"
+    "  movups %xmm15, 376(%rdi)\n"
     "  mov saved_rsp(%rip), %rsp\n"
     "  pop %r15; pop %r14; pop %r13; pop %r12; pop %rbp; pop %rbx\n"
     "  ret\n");
@@ -99,13 +131,14 @@ int main(void) {
 
     static char line[8192], insn[64], mem[1024];
     while (fgets(line, sizeof line, stdin)) {
-        uint64_t r[16], fl;
+        uint64_t r[16], x[32], fl;
         char *p = line;
         int off;
         if (sscanf(p, "%63s%n", insn, &off) != 1) continue;
         p += off;
         for (int i = 0; i < 16; i++) { sscanf(p, "%lx%n", &r[i], &off); p += off; }
         sscanf(p, "%lx%n", &fl, &off); p += off;
+        for (int i = 0; i < 32; i++) { sscanf(p, "%lx%n", &x[i], &off); p += off; }
         sscanf(p, "%1023s", mem);
 
         uint8_t bytes[32];
@@ -120,6 +153,7 @@ int main(void) {
         memset(DATA, 0, DATALEN);
         unhex(mem, DATA, DATALEN);
         memcpy(st.r, r, sizeof r);
+        memcpy(st.x, x, sizeof x);
         /* only the arithmetic flags; keep the reserved bit and IF */
         st.flags = (fl & 0x8D5) | 0x202;
 
@@ -127,7 +161,9 @@ int main(void) {
             run_insn();
             printf("OK");
             for (int i = 0; i < 16; i++) printf(" %lx", st.r[i]);
-            printf(" %lx ", st.flags & 0x8D5);
+            printf(" %lx", st.flags & 0x8D5);
+            for (int i = 0; i < 32; i++) printf(" %lx", st.x[i]);
+            printf(" ");
             for (int i = 0; i < DATALEN; i++) printf("%02x", DATA[i]);
             printf("\n");
         } else {

@@ -18,6 +18,7 @@
 --  * ZExt keeps the value; SExt reads it as signed; Trunc keeps the low bits.
 --  * A load of w bits reads w/8 bytes little-endian (a 1-bit load reads one
 --    byte's low bit).
+--  * Fp, FpIs, FpTo: "Disasm.IR.Float".
 --  * 'Unk' has no value.
 --
 -- The machine state is the one of "Disasm.IR.Eval", so the typed and the
@@ -31,14 +32,15 @@ module Disasm.IR.Typed.Eval
 import           Data.Bits ((.&.), (.|.), complement, popCount, shiftL, shiftR, testBit, xor)
 import qualified Data.Map.Strict as M
 import           Disasm.IR.Eval (St(stMem, stMemInit, stRegInit, stRegs))
+import           Disasm.IR.Float (fpArith, fpFun, fpRel)
 import           Disasm.IR.Typed
-  ( BinOp(Add, And, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
+  ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd, LOr)
   , Reg(regName)
-  , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , ShOp(Sar, Shl, Shr)
-  , UnOp(Clz, Ctz, Inv, Neg, Popcnt)
+  , UnOp(Clz, Ctz, FpTo, Inv, Neg, Popcnt, Sat32)
   , bitsW
   , widthOf
   )
@@ -67,10 +69,13 @@ evalT st ex = case ex of
   Trunc a -> mod2 w <$> evalT st a
   Un op a -> do
     x <- evalT st a
-    pure $ case op of
+    case op of
+     FpTo o -> if w == 64 then fpFun o x else Nothing
+     _ -> pure $ case op of
       Neg -> mod2 w (negate x)
       Inv -> mod2 w (complement x)
       Popcnt -> toInteger (popCount x)
+      Sat32 -> mod2 w (max (negate 0x80000000) (min 0x7FFFFFFF (signed w x)))
       Ctz -> toInteger (length (takeWhile (not . testBit x) [0 .. w - 1]))
       Clz -> toInteger (length (takeWhile (not . testBit x) [w - 1, w - 2 .. 0]))
   Shift op a c -> do
@@ -85,7 +90,9 @@ evalT st ex = case ex of
     y <- evalT st b
     let n = bitsW (widthOf a)
         s = signed n
-    pure $ bool $ case op of
+    case op of
+     FpIs o -> bool <$> fpRel o n x y
+     _ -> pure $ bool $ case op of
       Eq -> x == y
       Ne -> x /= y
       Lt -> s x < s y
@@ -116,6 +123,7 @@ evalT st ex = case ex of
       SMod -> sdiv rem
       UMulHi -> ok ((x * y) `shiftR` w)
       SMulHi -> ok ((s x * s y) `shiftR` w)
+      Fp o -> fpArith o w x y
   where
     w = bitsW (widthOf ex)
     ok = Just . mod2 w

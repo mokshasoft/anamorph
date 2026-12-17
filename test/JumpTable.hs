@@ -47,6 +47,9 @@ jumpTableTests = testGroup "jump tables"
       casesAt 4 ([cmpR0, bhs] ++ table) === [0x48, 0x4A, 0x4C]
   , testProperty "the bounds check before a jump to the table" $ once $
       casesAt 10 ([cmpR0, bhs, 0xE001, nop, nop] ++ table) === [0x4E, 0x50, 0x52]
+  , testProperty "a table of whole addresses, where ADR says" $ once $
+      -- adr r1; ldr pc, [r1, r0, lsl #2]; nop; three entries, and a pointer
+      casesAt 6 [cmpR0, bhs, 0xA101, 0xF851, 0xF020, nop, 0x49, 0, 0x4B, 0, 0x4D, 0, 0x51, 0] === [0x48, 0x4A, 0x4C]
   , testProperty "the last instruction of the longest IT block is predicated" $ once $
       -- ittt eq; three 4-byte instructions; bx lr (itttt)
       fmap insnMnemonic (either (const Nothing) Just (isaDecode isa

@@ -22,18 +22,25 @@ module Disasm.ISA.Thumb2
   ) where
 
 import           Data.Bits ((.&.), (.|.), complement, shiftL, testBit)
-import           Data.List (intercalate)
+import           Data.List (intercalate, isPrefixOf)
+import           Data.Maybe (listToMaybe)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
+  , AsmStyle(OneStatement)
+  , Assembler
+        ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
+          asUnits )
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
-  , Image(imgBase, imgRead)
+  , Image(imgBase, imgRead, imgSize)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(Isa, isaAlign, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
   , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Rel, Shifted)
+  , Piece(Name, Text)
+  , Target(There)
   )
 import           Disasm.ISA.Thumb2.Decode
   ( D(dCond, dFlags, dLen, dMn, dNote, dOps, dWide)
@@ -55,7 +62,51 @@ isa = Isa
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 2
+  , isaAsm    = Just assembler
   }
+
+-- | For GNU as. A branch within the function keeps its bits.
+assembler :: Assembler
+assembler = Assembler
+  { asStyle = OneStatement
+  , asPrologue = \start -> map (: []) $ map Text
+      [".pushsection .text,\"ax\"", ".syntax unified", ".thumb", ".p2align 2"] ++ [ Text ".inst.n 0xbf00" | odd (start `div` 2) ]
+  , asEntry = \f -> [[Text ".thumb_func"], [Text ".globl ", Name f], [Text ".type ", Name f, Text ", %function"], [Name f, Text ":"]]
+  , asOutside = const []
+  , asEnd = [[Text ".popsection"]]
+  , asInsn = insn
+  , asUnits = \ws -> ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
+  , asConstants = \i -> listToMaybe [ (fromInteger at, fromInteger at + 8) | Field "near" at <- insnOps i ]
+  , asPassed = \ps stack -> let rs = map fst ps in rs == take (length rs) ["r0", "r1", "r2", "r3"] && (not stack || length rs == 4)
+  }
+  where
+    insn goals _ i
+      | is "adr" || Reg "pc" `elem` drop 1 (insnOps i) = Left "it takes the address of what is near it"
+      -- (the table of a TBB is among the code, and relative)
+      | is "tb" = same
+      | [] /= [ () | Field "case" _ <- insnOps i ] = Left "a jump table of whole addresses"
+      | otherwise = case ([ n | (_, There n) <- goals ], insnRaw i) of
+          ([], _) -> same
+          (n : _, [h1, h2])
+            | is "bl" -> Right [Text "bl ", Name n]
+            -- (the condition is in the instruction, or an IT's)
+            | is "b" -> Right [Text ((if testBit h2 12 then "b" else "b" ++ condName (fromIntegral ((h1 `div` 64) .&. 0xF))) ++ ".w "), Name n]
+          _ -> Left "a short jump out of the function"
+      where
+        is m = m `isPrefixOf` insnMnemonic i
+        same = Right [Text (bits (insnRaw i))]
+    bits ws = case ws of
+      [a, b] -> ".inst.w 0x" ++ hex4 a ++ hex4 b
+      _      -> ".inst.n 0x" ++ concatMap hex4 (take 1 ws)
+    hex4 w = let h = showHex w "" in replicate (4 - length h) '0' ++ h
+
+-- | The address of a PC-relative access.
+fromPc :: MemOff -> Word64 -> Word64
+fromPc off a = case off of
+  ImmOff True k -> base - fromIntegral k
+  ImmOff _ k    -> base + fromIntegral k
+  _             -> base
+  where base = (a + 4) .&. complement 3
 
 -- | Little-endian halfword at a byte address.
 fetch :: Image -> Word64 -> Maybe Word16
@@ -75,17 +126,20 @@ decodeAt img a = case fetch img a of
            let cond = case dCond d of
                         Just c  -> Just c
                         Nothing | isIt d    -> Nothing
-                                | otherwise -> itCondAt img a
+                                | otherwise -> fst <$> itCondAt img a
                inIt = itCondAt img a /= Nothing
            in Instruction
                 { insnAddr     = a
                 , insnUnits    = dLen d
                 , insnMnemonic = mnemonic d inIt cond
-                , insnOps      = dOps d ++ literal img a d ++ switchTable img a d
+                , insnOps      = dOps d ++ [ Field "near" (toInteger (fromPc off a)) | not (isTable d), Mem "pc" off _ <- dOps d ]
+                                 ++ literal img a d ++ switchTable img a d
+                                 ++ [ Field "after" (toInteger p) | not (isIt d), Just (_, p) <- [itCondAt img a] ]
                 , insnRaw      = hw1 : [w | Just w <- [mhw2], dLen d == 4]
                 , insnComment  = dNote d
                 }
   where isIt d = case dMn d of { Mn.It _ -> True; _ -> False }
+        isTable d = dMn d `elem` [Mn.Tbb, Mn.Tbh]
 
 -- | A PC-relative load from flash: attach the value it loads, as
 -- @Field "literal" v@ (shown as a "; =0x..." comment, used by the
@@ -93,11 +147,7 @@ decodeAt img a = case fetch img a of
 literal :: Image -> Word64 -> D -> [Operand]
 literal img a d = case (dMn d, dOps d) of
   (mn, [_, Mem "pc" off Offset]) | Just n <- size mn ->
-    let base = (a + 4) .&. complement 3
-        ea   = case off of
-                 ImmOff True k -> base - fromIntegral k
-                 ImmOff _ k    -> base + fromIntegral k
-                 _             -> base
+    let ea = fromPc off a
         rd k = fromIntegral <$> imgRead img (ea + k) :: Maybe Integer
     in case mapM rd [0 .. n - 1] of
          Just bs -> [Field "literal" (sum [b * 256 ^ i | (i, b) <- zip [0 :: Int ..] bs])]
@@ -113,13 +163,32 @@ literal img a d = case (dMn d, dOps d) of
 -- When the bounds check right before it is the usual @cmp rm, #n@ followed
 -- by @bhs@/@bhi@ to the default, that gives the exact length instead. The
 -- check can also end in a jump to the table (@cmp; bhs default; b table@).
+--
+-- @LDR pc, [rb, rm, lsl #2]@ is a jump through a table of whole addresses,
+-- when an ADR shortly before says where that is; it ends in the same way.
 switchTable :: Image -> Word64 -> D -> [Operand]
 switchTable img a d = case (dMn d, dOps d) of
   (Mn.Tbb, [Mem "pc" (RegOff rm _) _]) -> go 1 0 maxBound (cap rm) []
   (Mn.Tbh, [Mem "pc" (RegOff rm _) _]) -> go 2 0 maxBound (cap rm) []
+  (Mn.Ldr, [Reg "pc", Mem rb (RegOff rm 2) Offset]) | (p, t) : _ <- adr rb ->
+    [ Field "case" (toInteger c) | c <- addresses (t + 4 * maybe 256 id (check rm p)) t maxBound ]
   _ -> []
   where
     tbl = a + 4
+    adr rb = [ (p, ((p + 4) .&. complement 3) + fromInteger n)
+             | k <- [1 .. 12], let p = a - 2 * k, p < a, Just d' <- [at p], Just (r, n) <- [pcPlus d'], r == rb ]
+    pcPlus d' = case (dMn d', dOps d') of
+      (Mn.Adr, [Reg r, Imm n])             -> Just (r, n)
+      (Mn.Addw, [Reg r, Reg "pc", Imm n])  -> Just (r, n)
+      (Mn.Subw, [Reg r, Reg "pc", Imm n])  -> Just (r, negate n)
+      _                                    -> Nothing
+    addresses end p lim
+      | p >= end || p >= lim = []
+      | otherwise = case word p of
+          Just w | odd w, t <- w - 1, t >= imgBase img, t < imgBase img + imgSize img, t + 0x10000 > a, t < a + 0x10000 ->
+            t : addresses end (p + 4) (if t > p then min lim t else lim)
+          _ -> []
+    word p = do { lo <- fetch img p; hi <- fetch img (p + 2); pure (fromIntegral lo + 0x10000 * fromIntegral hi) }
     cap rm = case (check rm a, [ check rm s | s <- jumpsHere ]) of
       (Just n, _)                                 -> n
       (_, ns@(_ : _)) | Just ks <- sequence ns -> maximum ks
@@ -153,9 +222,12 @@ placeholder a hw = Instruction
   , insnRaw = [hw], insnComment = Nothing }
   where hexB b = "0x" ++ (if b < 16 then "0" else "") ++ showHex b ""
 
--- | Condition imposed by an enclosing IT block, if any.
+-- | Condition imposed by an enclosing IT block, if any, and the address of
+-- the IT. That there is one is a guess, as data or the second half of an
+-- instruction can look like it: who follows the code from a function's
+-- entry knows (@Field "after"@, 'Disasm.Decompile.CFG.liftInsns').
 -- The IT is up to 14 bytes back: itself, and three 4-byte instructions.
-itCondAt :: Image -> Word64 -> Maybe Int
+itCondAt :: Image -> Word64 -> Maybe (Int, Word64)
 itCondAt img a = firstJust [ fromIt p | k <- [1 .. 7 :: Int], let p = a - fromIntegral (2 * k)
                                        , p >= imgBase img, p < a ]
   where
@@ -168,7 +240,7 @@ itCondAt img a = firstJust [ fromIt p | k <- [1 .. 7 :: Int], let p = a - fromIn
         idx <- walk (p + 2) 0
         if idx >= len then Nothing else
           let b = if idx == 0 then testBit fc 0 else testBit mask (4 - idx)
-          in Just ((fc .&. 0xE) .|. (if b then 1 else 0))
+          in Just ((fc .&. 0xE) .|. (if b then 1 else 0), p)
     -- count whole instructions from q until a; must land exactly on a
     walk q n
       | q == a    = Just n
@@ -194,6 +266,8 @@ format insn = insnMnemonic insn ++ " " ++ intercalate ", " (map (fmtOp dual) ops
           ++ (case [() | Field "case" _ <- insnOps insn] of { [] -> ""; cs -> " ; switch, " ++ show (length cs) ++ " cases" })
     isLit (Field "literal" _) = True
     isLit (Field "case" _)    = True
+    isLit (Field "after" _)   = True
+    isLit (Field "near" _)    = True
     isLit _                   = False
     dual = take 3 (insnMnemonic insn) `elem` ["ldr", "str"] && take 1 (drop 3 (insnMnemonic insn)) == "d"
 

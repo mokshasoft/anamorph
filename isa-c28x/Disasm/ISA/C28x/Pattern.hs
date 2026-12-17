@@ -85,6 +85,7 @@ wordFields patStr w = go 0 patStr
     go i s@(c:_)
       | take 4 s == "SHFT" = ("SHFT", slice i 4) : go (i + 4) (drop 4 s)
       | take 4 s == "COND" = ("COND", slice i 4) : go (i + 4) (drop 4 s)
+      | take 4 s == "CNDF" = ("CNDF", slice i 4) : go (i + 4) (drop 4 s)
       | take 3 s == "SHF"  = ("SHF",  slice i 3) : go (i + 3) (drop 3 s)
       | c == '0' || c == '1' || c == 'x' || c == 'X'
                            = go (i + 1) (drop 1 s)

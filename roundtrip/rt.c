@@ -37,3 +37,16 @@ int memcmp(const void *a, const void *b, size_t n)
         if (*p != *q) return *p - *q;
     return 0;
 }
+
+#ifdef __arm__
+/* The same by the names of ARM's run-time ABI, which clang calls (the size
+ * comes before the value in memset). */
+#define SAME(sfx) \
+    void __aeabi_memcpy##sfx(void *d, const void *s, size_t n) { memcpy(d, s, n); } \
+    void __aeabi_memmove##sfx(void *d, const void *s, size_t n) { memmove(d, s, n); } \
+    void __aeabi_memset##sfx(void *d, size_t n, int c) { memset(d, c, n); } \
+    void __aeabi_memclr##sfx(void *d, size_t n) { memset(d, 0, n); }
+SAME()
+SAME(4)
+SAME(8)
+#endif

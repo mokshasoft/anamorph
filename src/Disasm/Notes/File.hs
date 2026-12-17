@@ -22,10 +22,11 @@ import qualified Data.Text as Text
 import           Data.Word (Word64)
 import           Disasm.Notes
   ( Field(Field, fdName, fdOffset, fdType)
-  , FuncNote(FuncNote, fnComment, fnName, fnVars)
+  , FuncNote(FuncNote, fnComment, fnName, fnTypes, fnVars)
   , GlobalNote(GlobalNote, gnComment, gnName, gnType)
   , Notes(Notes, nFuncs, nGlobals, nStructs)
   , Struct(Struct, stFields, stSize)
+  , Type(Pointer)
   , readScalar
   , readType
   , showScalar
@@ -61,9 +62,11 @@ parseNotes src = do
       ImageRef <$> (string =<< need "[image]" "file" i) <*> (string =<< need "[image]" "isa" i)
                <*> (fmap fromInteger . natural =<< need "[image]" "base" i)
   funcs <- byAddress t "function" $ \v -> do
-    f <- keysOf "a function" ["name", "comment", "var"] v
-    vars <- maybe (pure M.empty) (\x -> entries x >>= traverse string) (M.lookup "var" f)
-    FuncNote <$> opt f "name" string <*> opt f "comment" string <*> pure vars
+    f <- keysOf "a function" ["name", "comment", "var", "type"] v
+    let each k g = maybe (pure M.empty) (\x -> entries x >>= traverse g) (M.lookup k f)
+    vars <- each "var" string
+    types <- each "type" (\x -> string x >>= at x . pointerTo)
+    FuncNote <$> opt f "name" string <*> opt f "comment" string <*> pure vars <*> pure types
   globals <- byAddress t "global" $ \v -> do
     g <- keysOf "a global" ["name", "comment", "type"] v
     GlobalNote <$> opt g "name" string <*> opt g "comment" string <*> opt g "type" (\x -> string x >>= at x . readType)
@@ -72,6 +75,7 @@ parseNotes src = do
     Struct <$> (natural =<< need "a struct" "size" s) <*> maybe (pure []) (\x -> list x >>= mapM field) (M.lookup "fields" s))
   pure (NotesFile image (Notes (M.mapKeys fromInteger funcs) globals structs))
   where
+    pointerTo s = readType s >>= \t -> case t of { Pointer n -> Right n; _ -> Left "a variable's type is a pointer: struct NAME *" }
     field v = do
       f <- keysOf "a field" ["offset", "type", "name"] v
       ty <- need "a field" "type" f
@@ -140,6 +144,7 @@ renderNotes (NotesFile image notes) = intercalate "\n" (map unlines (header : co
               | (a, g) <- M.toList (nGlobals notes) ]
     funcs = [ ("[function." ++ hex a ++ "]") : catMaybes [line "name" (fnName f), line "comment" (fnComment f)]
               ++ [ "var." ++ bare v ++ " = " ++ str n | (v, n) <- M.toList (fnVars f) ]
+              ++ [ "type." ++ bare v ++ " = " ++ str (showType (Pointer n)) | (v, n) <- M.toList (fnTypes f) ]
             | (a, f) <- M.toList (nFuncs notes) ]
     line k = fmap (\v -> k ++ " = " ++ str v)
     hex :: Integral a => a -> String

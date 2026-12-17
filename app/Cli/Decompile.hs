@@ -2,28 +2,56 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | CLI: decompile one function of a firmware image to C.
 --
---   anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...] [--out DIR] [--notes FILE]
+--   anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...] [--out DIR] [--notes FILE] [--assembly]
+--   anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...]
 --
 -- Addresses are program addresses (same space as --base). Several
 -- functions share one whole-image analysis (call sites, parameters,
 -- return values), so decompiling many at once is much faster. With
--- --out, each goes to DIR/0xADDR.c; otherwise all go to stdout.
-module Cli.Decompile (main) where
+-- --out, each goes to DIR/0xADDR.c, and what they need declared to
+-- DIR/image.h (it includes fwdec.h); otherwise all go to stdout.
+-- With --assembly all are printed as assembly in C, not only those that C
+-- cannot say.
+--
+-- "lifted" prints the functions as an emulator of them, for tests
+-- ("Disasm.Decompile.Lifted").
+module Cli.Decompile (main, lift) where
 
 import           Cli.Notes (loadNotes, refusal)
-import           Control.Monad (forM_)
+import           Control.Exception (evaluate)
+import           Control.Monad (forM_, when)
 import           Data.Char (toLower)
+import           Data.List (nub, partition)
 import           Data.Word (Word64)
-import           Disasm.Core (Isa(isaEndian, isaUnit))
-import           Disasm.Decompile (Printed(prEntry, prRefused, prText), decompileNoted)
+import           Disasm.Core (Image(imgBase, imgSize), Isa(isaEndian, isaSem, isaUnit))
+import           Disasm.Decompile
+  ( Form(AsAssembly, AsC)
+  , Printed(prEntry, prRefused, prText)
+  , Work(wkDone, wkFunction, wkSize)
+  , decompileInSteps
+  , header
+  )
+import           Disasm.Decompile.Lifted (lifted)
 import           Disasm.Image (loadImage)
 import           Disasm.Notes (Notes, noNotes)
 import           Disasm.Notes.File (NotesFile(nfNotes))
 import           Disasm.Registry (lookupIsa)
 import           Numeric (readHex, showHex)
+import           System.CPUTime (getCPUTime)
 import           System.Environment (getArgs)
 import           System.Exit (exitFailure)
 import           System.IO (hPutStrLn, stderr)
+
+-- | The lifted instructions, as C to be run.
+lift :: IO ()
+lift = do
+  args <- getArgs
+  case args of
+    isaName : path : rest | Just isa <- lookupIsa isaName, Just sem <- isaSem isa -> do
+      fl <- parseFlags rest (Flags 0 [] Nothing noNotes AsC)
+      img <- loadImage (isaUnit isa) (isaEndian isa) (flBase fl) path
+      putStr (lifted isa sem img (nub [ f | f <- flFuncs fl, f >= imgBase img, f < imgBase img + imgSize img ]))
+    _ -> die "usage: anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...]"
 
 main :: IO ()
 main = do
@@ -33,17 +61,35 @@ main = do
       case lookupIsa isaName of
         Nothing  -> die ("unknown isa: " ++ isaName)
         Just isa -> do
-          Flags base funcs out notes <- parseFlags rest (Flags 0 [] Nothing noNotes)
+          Flags base funcs out notes form <- parseFlags rest (Flags 0 [] Nothing noNotes AsC)
           if null funcs then die "missing --func 0xADDR" else do
             img <- loadImage (isaUnit isa) (isaEndian isa) base path
-            case decompileNoted isa img notes (reverse funcs) of
+            -- (a list of call targets can have some that are data read as code)
+            let (inside, outside) = partition (\f -> f >= imgBase img && f < imgBase img + imgSize img) (reverse funcs)
+            forM_ outside $ \f -> hPutStrLn stderr ("0x" ++ showHex f " is not in the image: left out")
+            if null inside then exitFailure else case decompileInSteps form isa img notes inside of
               Left err -> die err
-              Right rs -> forM_ rs $ \p -> do
-                maybe putStr (\dir -> writeFile (dir ++ "/0x" ++ showHex (prEntry p) "" ++ ".c")) out (prText p)
-                mapM_ (hPutStrLn stderr . refusal) (prRefused p)
-    _ -> die "usage: anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR] [--notes FILE]"
+              Right (steps, rs) -> mapM_ timed steps >> forM_ out (\dir -> writeFile (dir ++ "/image.h") (header isa rs)) >> forM_ rs (\p -> do
+                maybe (putStr (prText p)) (\dir -> writeFile (dir ++ "/0x" ++ showHex (prEntry p) "" ++ ".c") ("#include \"image.h\"\n" ++ prText p)) out
+                mapM_ (hPutStrLn stderr . refusal) (prRefused p))
+    _ -> die "usage: anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR] [--notes FILE] [--assembly]"
 
-data Flags = Flags { flBase :: !Word64, flFuncs :: ![Word64], flOut :: !(Maybe FilePath), flNotes :: !Notes }
+-- | Do a part of the work, and say so if it takes far longer than its size
+-- explains: that is a bug in here, not a property of the code. (Not in the
+-- C, which must not depend on the clock.)
+timed :: Work -> IO ()
+timed w = do
+  before <- getCPUTime
+  _ <- evaluate (wkDone w)
+  after <- getCPUTime
+  let ms = (after - before) `div` 10 ^ (9 :: Int)
+  -- (0.1 to 0.4 ms an instruction is usual, 2 in a small image)
+  when (ms > 3000 && ms > 3 * toInteger (wkSize w)) $ hPutStrLn stderr $
+    what ++ " took " ++ show (ms `div` 1000) ++ " s, for " ++ show (wkSize w) ++ " instructions: far longer than that explains, please report it"
+  where
+    what = maybe "the analysis of the whole image" (\f -> "sub_" ++ showHex f "") (wkFunction w)
+
+data Flags = Flags { flBase :: !Word64, flFuncs :: ![Word64], flOut :: !(Maybe FilePath), flNotes :: !Notes, flForm :: !Form }
 
 parseFlags :: [String] -> Flags -> IO Flags
 parseFlags [] acc = pure acc
@@ -51,6 +97,7 @@ parseFlags ("--base":v:xs) f = hexArg v >>= \b -> parseFlags xs f { flBase = b }
 parseFlags ("--func":v:xs) f = hexArg v >>= \x -> parseFlags xs f { flFuncs = x : flFuncs f }
 parseFlags ("--out":d:xs)  f = parseFlags xs f { flOut = Just d }
 parseFlags ("--notes":p:xs) f = loadNotes p >>= \n -> parseFlags xs f { flNotes = nfNotes n }
+parseFlags ("--assembly":xs) f = parseFlags xs f { flForm = AsAssembly }
 parseFlags (x:_) _ = die ("unexpected argument: " ++ x)
 
 hexArg :: String -> IO Word64
