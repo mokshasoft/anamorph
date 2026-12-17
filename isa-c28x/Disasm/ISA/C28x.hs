@@ -150,6 +150,9 @@ byHighByte = M.fromList [ (h, filter (fits (h `shiftL` 8)) patterns) | h <- [0 .
 --
 -- > MOVB ACC,#last; CMPL ACC,XARn; SB default,LO
 --
+-- The comparison goes on into that code, or (among other comparisons, in a
+-- switch that is only dense in part) jumps to it on the opposite condition.
+--
 -- The load gets the table's address (@table@), from which the semantics
 -- have the index whatever way it was added; the jump gets the targets
 -- (@case@). Without the comparison nothing says how long the table is, and
@@ -170,14 +173,24 @@ jumpTable img addr w0 = case w0 of
                   , added || 0x06A7 `elem` map snd (before load (load - a))     -- MOVL ACC,XAR7
                   , Just lo <- [at (a + 1)]
                   , let tbl = fromIntegral (hi .&. 0x3F) * 0x10000 + fromIntegral lo
-                  , (_, cmp) : _ <- [[ x | x@(g, w) <- before a 10, compared g w ]]
+                  , cmp : _ <- [[ w | (g, w) <- before a 10, compared g w (\c _ -> c) ] ++ jumpsTo a]
                   , Just cs <- [mapM (entry tbl) [0 .. fromIntegral (cmp .&. 0xFF)]] ]
-    compared g w
-      | w .&. 0xFE00 == 0x5200 = any higher (at (g + 1))               -- CMPB AX,#last
-      | w .&. 0xFF00 == 0x0200 = fmap (.&. 0xFFF8) (at (g + 1)) == Just 0x0FA0 && any lower (at (g + 2))
+    -- the comparisons with the last case that jump to the code before a
+    jumpsTo a = [ w | d <- [0 .. 10], d <= a, (g, w) <- before (a + 300) 600
+                    , compared g w (\c t -> not c && t == a - d) ]
+    -- is this one, with a branch after it? (what is asked of the branch:
+    -- is it taken past the last case, or up to it; and to where)
+    compared g w ok
+      | w .&. 0xFE00 == 0x5200 = branch (g + 1) 6 ok                   -- CMPB AX,#last; HI
+      | w .&. 0xFF00 == 0x0200 = fmap (.&. 0xFFF8) (at (g + 1)) == Just 0x0FA0 && branch (g + 2) 8 ok   -- LO
       | otherwise              = False
-    lower b = b .&. 0xFF00 == 0x6800 || b == 0xFFE8                    -- SB, B ..,LO
-    higher b = b .&. 0xFF00 == 0x6600 || b == 0xFFE6                   -- SB, B ..,HI
+    branch b past ok = case at b of
+      Just w | w .&. 0xF000 == 0x6000 -> cond ((w `shiftR` 8) .&. 15) (b + fromIntegral (s8 (w .&. 0xFF)))   -- SB
+             | w .&. 0xFFF0 == 0xFFE0, Just off <- at (b + 1) -> cond (w .&. 15) (b + fromIntegral (s16 off))   -- B
+      _ -> False
+      where cond c t | c == past      = ok True t
+                     | c == 15 - past = ok False t
+                     | otherwise      = False
     entry tbl i = do
       lo <- at (tbl + 2 * i)
       hi <- at (tbl + 2 * i + 1)

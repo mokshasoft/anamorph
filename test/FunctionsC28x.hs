@@ -97,6 +97,9 @@ c28xFunctionTests = testGroup "whole C28x functions"
   , checkAt "a jump table is a switch, as long as the comparison says" switch
       ["case 0:", "case 1:"] ["TODO", "case 3", "(*)"]
     -- movl xar7,acc; movb acc,#3; cmpl acc,xar7; sb default,lo; ...; addl xar7,acc; ...
+  , checkAt "a jump table that the comparison jumps to" switchTo
+      ["case 0:", "case 1:"] ["TODO", "case 3", "(*)"]
+    -- movl xar7,acc; movb acc,#3; cmpl acc,xar7; sb default,lo; ...; addl xar7,acc; ...
   , checkAt "a jump table with an index of 32 bits, added to XAR7" switch32
       ["case 0:", "case 1:"] ["TODO", "case 4", "(*)"]
     -- The FPU (SPRUHS1). movz ar6,al; rptb end,ar6; mov32 r0h,*xar4; mpyf32
@@ -262,6 +265,10 @@ c28xFunctionTests = testGroup "whole C28x functions"
     switch = [ (0, [ 0x5202, 0x660B, 0x88A9, 0x76FD, 0x8040, 0x2901, 0x06A7, 0x5604, 0x01A6, 0x1EA7, 0xC5C7, 0x7620
                    , 0x9A09, 0x0006, 0x9A04, 0x0006, 0x9A06, 0x0006 ])
              , (0x40, [0x800E, 0x3D, 0x8010, 0x3D, 0x800C, 0x3D, 0x800E, 0x3D]) ]
+    -- the same with: cmpb al,#2; sb table,los; movb al,#9; lretr; table: ...
+    switchTo = [ (0, [ 0x5202, 0x6903, 0x9A09, 0x0006, 0x88A9, 0x76FD, 0x8040, 0x2901, 0x06A7, 0x5604, 0x01A6, 0x1EA7, 0xC5C7, 0x7620
+                     , 0x9A04, 0x0006, 0x9A06, 0x0006 ])
+               , (0x40, [0x800E, 0x3D, 0x8010, 0x3D, 0x8002, 0x3D, 0x800E, 0x3D]) ]
     switch32 = [ (0, [ 0x1EA7, 0x0203, 0x0FA7, 0x6809, 0x06A7, 0x76FD, 0x8040, 0xFF30, 0x5601, 0x00A7, 0xC5C7, 0x7620
                      , 0x9A09, 0x0006, 0x9A04, 0x0006, 0x9A06, 0x0006 ])
                , (0x40, [0x800E, 0x3D, 0x8010, 0x3D, 0x800C, 0x3D, 0x800E, 0x3D]) ]
