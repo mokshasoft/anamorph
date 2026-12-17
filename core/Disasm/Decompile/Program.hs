@@ -245,19 +245,30 @@ buildProgram isa sem img extra = Program funcs sigs
     bodyOf f = liftFunction isa lift S.empty img f
     callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
     (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ isaEntries isa img ++ extra))
-    -- The functions, given those that are there for sure; and again with the
-    -- interrupt handlers that they install.
+    -- The functions, given those that are there for sure; and again with
+    -- those whose address they use: the interrupt handlers they install, the
+    -- tasks they start.
     withHandlers seen roots
       | null new  = now
       | otherwise = withHandlers fs (S.union roots (S.fromList new))
       where
         now@(_, fs) = functionsFrom roots
-        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f, h `S.notMember` fs ]
+        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f ++ filter (readsAsCode fs) (addressesIn fs f), h `S.notMember` fs ]
     installs fs f = case rmHandler rm of
-      Just h | or [ True | (_, ss) <- bodyOf f, Set _ (Const v) <- ss, inImg v, fromInteger v `S.notMember` fs ] ->
+      Just h | not (null (addressesIn fs f)) ->
         [ fromInteger v | b <- propagateAll rm f M.empty (functionCode isa sem fs img f)
                         , Store (Const a) (Const v) <- bStmts b, hdVector h a, inImg v ]
       _ -> []
+    -- the constants in a function that could be addresses of others
+    addressesIn fs f = [ a | (_, ss) <- bodyOf f, Set _ (Const v) <- ss, inImg v, let a = fromInteger v, a `S.notMember` fs ]
+    -- Where nothing tells the address of code from a number ('rmCodePtr'),
+    -- what is there does: instructions all through, with a call of a known
+    -- function among them. No table of data reads like that.
+    readsAsCode fs a = all known body && or [ fromInteger g `S.member` fs | (_, ss) <- body, Call (Const g) _ _ _ <- ss ]
+      where
+        body = bodyOf a
+        known (at, ss) = either (const False) (not . isUnknown) (isaDecode isa img at) && null [ () | Todo{} <- ss ]
+                         && and [ inImg g | Call (Const g) _ _ _ <- ss ]
     close acc frontier
       | S.null frontier = acc
       | otherwise = let new = S.unions (map callsIn (S.toList frontier)) `S.difference` acc

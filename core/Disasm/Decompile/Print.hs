@@ -84,11 +84,10 @@ import           Disasm.IR
   , Control(Accessors)
   , Device(dvStruct)
   , Expr(Bin, Const, MemE, RegE, Sel, Un, Unk)
-  , Handler(hdVector)
   , MemSym(MemIO, MemVar)
   , RegModel
-        ( rmAddrBits, rmArgOrder, rmCodeBits, rmCodePtr, rmControl, rmDevice, rmFloatReg,
-          rmHandler, rmMemSym, rmPair, rmPtrSym, rmSP, rmVirtual )
+        ( rmAddrBits, rmArgOrder, rmCodeBits, rmCodePtr, rmControl, rmDevice, rmFloatReg, rmMemSym,
+          rmPair, rmPtrSym, rmSP, rmVirtual )
   , Stmt(Call, Comment, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
   , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   , isPair
@@ -592,6 +591,14 @@ toPointer l t
   | all (\c -> isAlphaNum c || c == '_') t = "(" ++ pointerType l ++ ")" ++ t
   | otherwise        = "(" ++ pointerType l ++ ")(" ++ t ++ ")"
 
+-- | A constant that is the address of a function, where nothing else tells
+-- the two apart: as all of a value that is as wide as an address. (In the
+-- middle of a sum it can be any number.)
+codeConst :: Ctx -> Int -> Expr -> Maybe Word64
+codeConst ctx n e = case e of
+  Const c | n >= rmAddrBits (cxRm ctx), rmCodeBits (cxRm ctx) == 0, c > 0, cxCode ctx (fromInteger c) -> Just (fromInteger c)
+  _ -> Nothing
+
 -- | The address of a function, as a number.
 codeAddress :: Ctx -> Word64 -> String
 codeAddress ctx f = "(" ++ ctype (rmAddrBits (cxRm ctx)) ++ ")sub_" ++ showHex f ""
@@ -701,9 +708,6 @@ emitStmt ctx s = case s of
   Set _ (Unk t) | take 1 (reverse t) == "?" -> []   -- "unknown after the TODO above"
   Set r e | Just (Accessors _ set) <- rmControl (cxRm ctx) r -> [set ++ "(" ++ cValN ctx (cxBits ctx r) e ++ ");"]
   Set r e       -> [r ++ " = " ++ maybe (kindly ctx (kindOfVar ctx r) (cxBits ctx r) e) (\l -> asPointer ctx l e) (M.lookup r (cxPointers ctx)) ++ ";"]
-  -- (elsewhere such a number can be anything)
-  Store (Const a) n (Const k) | Just h <- rmHandler (cxRm ctx), hdVector h a, k >= 0, cxCode ctx (fromInteger k) ->
-    [cLval ctx (Const a) n ++ " = " ++ codeAddress ctx (fromInteger k) ++ ";"]
   Store a n e   -> [cLval ctx a n ++ " = " ++ kindly ctx (kindAt ctx a n) n e ++ ";"]
   Ret           -> ["return;"]
   Call _ _ _ [(r, v)] | Just m <- multiRet ctx s, Just x <- resultFrom ctx m (callText ctx s) r -> [v ++ " = " ++ given ctx v x ++ ";"]
@@ -738,6 +742,7 @@ callValue ctx s = case s of
 -- | A value for a variable, a place in memory or a result of this kind.
 kindly :: Ctx -> Kind -> Int -> Expr -> String
 kindly ctx k n e = case k of
+  Unsigned | Just f <- codeConst ctx n e -> codeAddress ctx f
   Floating -> strip (asFloat n (cP ctx n e))
   _ -> cValN ctx n e
 
@@ -806,6 +811,7 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg 
       | otherwise                   = "/*" ++ paramName r ++ "*/ " ++ passing r e
     passing r e
       | resultKind ctx r == Floating = kindly ctx Floating (argBits r) e
+      | Nothing <- typed r, Just f <- codeConst ctx (argBits r) e = codeAddress ctx f
       | otherwise = maybe (value (argBits r) e) (\l -> asPointer ctx l e) (typed r)
     -- A function pointer has no parameter types to convert to: a 64-bit
     -- expression for a 32-bit register would be passed as 64 bits, on a

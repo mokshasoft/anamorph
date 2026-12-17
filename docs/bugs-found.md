@@ -108,6 +108,9 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | pass | C28x | survey | control register's value carried to a later read |
 | pass | all | read | slot read only by a block's branch not counted |
 | conv | C28x | use | interrupt handlers not found, though the program writes their addresses to the vector table |
+| conv | C28x | use | tasks not found, whose addresses a function is given, and so all that only they call without a caller |
+| conv | C28x | use | the second half of a branch taken for a call, in code that nothing was known to reach |
+| print | C28x, Thumb-2 | use | a function's address printed as a number, so that its name did not show |
 | conv | C28x | use | erased flash taken for functions: data read as a call led there |
 | pass | all | use | missing: code that is copied before it runs, at the address where it runs |
 | pass | C28x | use | a crash: whether a device is at an address was asked of an access smaller than an address unit |
