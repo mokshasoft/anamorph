@@ -59,6 +59,7 @@ import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , annotateCalls
   , dse
+  , expandLive
   , liveIn
   , liveness
   , predMap
@@ -596,8 +597,37 @@ paramsOf cfg notGiven full entry bs =
         where isLive a = a `S.member` live || (not (null (rmSplit rm a)) && all (`S.member` live) (rmSplit rm a))
               pick acc [] = reverse acc
               pick acc (a : as)
-                | isLive a, not (any (\p -> a `elem` rmOverlaps rm p) acc) = pick (a : acc) as
+                | isLive a, not (any (\p -> a `elem` rmOverlaps rm p) acc), not (inHalves a) = pick (a : acc) as
                 | otherwise = pick acc as
+      -- Two narrow arguments, and not one in both registers: nothing reads
+      -- them as one. (Unless they are the half of an argument twice as wide.)
+      inHalves a = case rmSplit rm a of
+        hs@(_ : _) -> all (`elem` usualArgs rm) hs && not (readWhole a hs) && not (maybe False paired (rmPair rm))
+        [] -> False
+        where paired (lo, hi) = (a == hi && any (`S.member` live) (rmOverlaps rm lo)) || (a == lo && any (`S.member` live) (rmOverlaps rm hi))
+      -- is it read as it came, on some way from the entry?
+      readWhole a hs = go S.empty [entry]
+        where
+          byS = M.fromList [ (bStart b, b) | b <- bs ]
+          go _ [] = False
+          go seen (s : work)
+            | s `S.member` seen = go seen work
+            | otherwise = case M.lookup s byS of
+                Nothing -> go (S.insert s seen) work
+                Just b  -> case scan (bStmts b) of
+                  Just found -> found || go (S.insert s seen) work
+                  Nothing    -> a `elem` termRegs (bTerm b) || returned (bTerm b) || go (S.insert s seen) (succsOf (bTerm b) ++ work)
+          -- what came in is also the result, in both
+          returned t = case t of
+            TTRet as -> all (`S.member` expandLive rm (lcAtRet cfg as)) hs
+            _        -> False
+          -- Nothing: not read, and still there at the end
+          scan [] = Nothing
+          scan (s : ss)
+            | a `elem` stmtNames s = Just True
+            | any (`elem` (a : hs)) (concatMap (rmParts rm) (writes s)) = Just False
+            | otherwise = scan ss
+          writes s = case s of { Set r _ -> [regName r]; Call{} -> rmCallerSave rm; _ -> [] }
       -- of the registers before the last one used, each is an argument
       upTo row = case [ i | (i, as) <- zip [0 :: Int ..] row, full && not (all (all (rmFloatReg rm)) row) || any (`elem` picked) as ] of
         [] -> []

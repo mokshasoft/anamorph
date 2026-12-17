@@ -69,6 +69,9 @@ notesTests = testGroup "notes"
   , testProperty "renaming leaves comments, strings, members and numbers" $ once $
       fst (rename (M.fromList [("x", "y"), ("f", "g"), ("u", "v")]) "x /* x */ = a.x + p->x + \"x\" + 1u + 0xf; // x\nx")
         === "y /* x */ = a.x + p->x + \"x\" + 1u + 0xf; // x\ny"
+  , testProperty "a struct's members are its own names, where it declares them too" $ once $
+      rename (M.fromList [("a", "n")]) "struct s { uint16_t n; uint16_t p[2]; union { int a; } a; }; a = x.n;"
+        === ("struct s { uint16_t n; uint16_t p[2]; union { int a; } a; }; n = x.n;", [])
   , testProperty "two things never get one name" $ once $
       let (t, refused) = rename (M.fromList [("a", "n"), ("b", "n"), ("c", "d")]) "a b c d"
       in (t, map refOld refused) === ("a b c d", ["a", "b", "c"])

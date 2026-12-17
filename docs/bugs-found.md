@@ -111,6 +111,8 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | conv | C28x | use | tasks not found, whose addresses a function is given, and so all that only they call without a caller |
 | conv | C28x | use | the second half of a branch taken for a call, in code that nothing was known to reach |
 | print | C28x, Thumb-2 | use | a function's address printed as a number, so that its name did not show |
+| conv | C28x | use | two arguments of 16 bits printed as one of 32 |
+| print | all | use | a name refused because a struct has a member of that name |
 | conv | C28x | use | erased flash taken for functions: data read as a call led there |
 | pass | all | use | missing: code that is copied before it runs, at the address where it runs |
 | pass | C28x | use | a crash: whether a device is at an address was asked of an access smaller than an address unit |

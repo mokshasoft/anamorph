@@ -35,13 +35,14 @@ import           Disasm.Notes
 import           Numeric (readHex)
 
 -- | C text as identifiers and everything else. A member name (after @.@
--- or @->@) is not an identifier: it has its struct's scope.
+-- or @->@, or where its struct declares it) is not an identifier: it has
+-- its struct's scope.
 data Token = Ident !String | Other !String
   deriving (Eq, Show)
 
 -- | Nothing is lost: the tokens' texts in a row are the input.
 tokens :: String -> [Token]
-tokens = go False
+tokens = members [] False . go False
   where
     -- the flag: the last thing was a member access
     go _ [] = []
@@ -64,6 +65,25 @@ tokens = go False
       c : cs | c == q    -> ([c], cs)
              | otherwise -> let (a, b) = quoted q cs in (c : a, b)
       [] -> ("", "")
+
+-- | The names of members where they are declared: the last identifier
+-- before the end of a declarator, inside the braces of a struct or union.
+-- (The braces around, whether each is one of those; and whether the next
+-- opening one is.)
+members :: [Bool] -> Bool -> [Token] -> [Token]
+members _ _ [] = []
+members braces next (t : ts) = case t of
+  Ident i | i `elem` ["struct", "union"] -> t : members braces True ts
+          | take 1 braces == [True], ends ts -> Other i : members braces False ts
+          | otherwise -> t : members braces next ts
+  Other "{" -> t : members (next : braces) False ts
+  Other "}" -> t : members (drop 1 braces) False ts
+  Other o | o `elem` [";", "(", ")", "*"] -> t : members braces False ts
+  _ -> t : members braces next ts
+  where
+    ends (Other o : more) | o `elem` [" ", "\n", "\t"] = ends more
+                          | otherwise = o `elem` [";", ",", "["]
+    ends _ = False
 
 identifiers :: String -> S.Set String
 identifiers s = S.fromList [ i | Ident i <- tokens s ]

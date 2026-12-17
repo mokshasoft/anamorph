@@ -54,7 +54,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- mpy acc,al,#100; mov al,t
   , check "MPY ACC,loc16,#16bit leaves the operand in T" [0x34A9, 100, 0x92AC] ["0xffff0000) | AL;"] ["TODO", "T"]
     -- add al,ah; movb ah,#0; movb al,#0; movb al,#1,his
-  , check "an addition sets the carry that HIS reads" [0x94A8, 0x9B00, 0x9A00, 0x56B7, 0x01A9] [">> 0x10"] ["TODO"]
+  , check "an addition sets the carry that HIS reads" [0x94A8, 0x9B00, 0x9A00, 0x56B7, 0x01A9] ["cmp_c = ((AL + AH) & 0xffff) < AL;"] ["TODO"]
     -- setc c (clrc c); movb acc,#k; and the instruction
   , check "ROL takes the carry from before it" [0x3B08, 0x0203, 0xFF53] ["return 7;"] ["TODO"]
   , check "ROR takes the carry from before it" [0x3B08, 0x0202, 0xFF52] ["return 0x80000001;"] ["TODO"]
@@ -231,6 +231,8 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- (the two reads stay in order; whether a device is there was asked of
     -- a byte, which is no access here)
   , check "a device's register plus memory" [0x8F00, 0x7057, 0x92C4, 0x94C5] ["SciaRegs.SCIRXBUF;", "+ *XAR5"] ["TODO"]
+  , check "two narrow arguments are two" [0x8F00, 0x9000, 0x96C4, 0x97CC, 0x0200] ["(uint16_t AL, uint16_t AH)"] ["TODO"]
+  , check "and one wide is one" [0x8F00, 0x9000, 0x1EC4, 0x0200] ["(uint32_t ACC)"] ["TODO"]
   , finds "an interrupt handler, by the vector table it is written to" id
       [(0, [0x8F3D, 0x8020, 0x8F40, 0x0D1A, 0xA8C5]), (0x20, [0x7602])] [0] [0, 0x20] []
   , finds "no interrupt handler in what is written to other memory" id

@@ -22,6 +22,7 @@ module Disasm.Decompile.Flow
   , liveIn
   , liveIns
   , dse
+  , expandLive
   , foldTemps
   , foldConds
   , constBranches
