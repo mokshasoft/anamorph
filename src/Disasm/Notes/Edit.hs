@@ -11,6 +11,9 @@ module Disasm.Notes.Edit
   , setComment
   , setType
   , setStruct
+  , items
+  , setFile
+  , setSkip
   ) where
 
 import           Control.Monad (unless, when)
@@ -19,14 +22,16 @@ import           Data.Maybe (mapMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Notes
-  ( FuncNote(fnComment, fnName, fnTypes, fnVars)
+  ( FuncNote(fnComment, fnName, fnSkips, fnTypes, fnVars)
   , GlobalNote(gnComment, gnName, gnType)
-  , Notes(nFuncs, nGlobals, nStructs)
+  , Item(OfFunc, OfGlobal, OfStruct)
+  , Notes(nFiles, nFuncs, nGlobals, nSkips, nStructs)
   , Struct
   , Type(Pointer)
   , checkNotes
   , noFunc
   , noGlobal
+  , readModule
   , readType
   , validName
   , validNotes
@@ -112,6 +117,31 @@ setType unitBits thing text notes = case thing of
 setStruct :: Int -> String -> Struct -> Notes -> Either String Notes
 setStruct unitBits name s notes =
   validNotes <$> checkNotes unitBits notes { nStructs = M.insert name s (nStructs notes) }
+
+-- | What can be put in a module by this name: a function, a global or a
+-- struct; a global and its struct if they have the same.
+items :: Notes -> String -> Either String [Item]
+items notes s = case (resolve notes s, [ OfStruct s | M.member s (nStructs notes) ]) of
+  (Right (Func a), st)   -> Right (OfFunc a : st)
+  (Right (Global a), st) -> Right (OfGlobal a : st)
+  (Right (Var _ _), _)   -> Left (s ++ " is a function's variable")
+  (Left e, [])           -> Left e
+  (Left _, st)           -> Right st
+
+-- | Put things in a module (an empty name takes them out).
+setFile :: FilePath -> [Item] -> Notes -> Either String Notes
+setFile f is notes
+  | null f    = Right notes { nFiles = foldr M.delete (nFiles notes) is }
+  | otherwise = readModule f >>= \m -> Right notes { nFiles = foldr (`M.insert` m) (nFiles notes) is }
+
+-- | Leave a thing as the decompiler has it, or not after all.
+setSkip :: Bool -> String -> Notes -> Either String Notes
+setSkip on s notes = case resolve notes s of
+  Right (Var a v) -> Right (onFunc a (\f -> f { fnSkips = change v (fnSkips f) }) notes)
+  _               -> (\is -> notes { nSkips = foldr change (nSkips notes) is }) <$> items notes s
+  where
+    change :: Ord a => a -> S.Set a -> S.Set a
+    change = if on then S.insert else S.delete
 
 -- An entry that says nothing any more is no entry.
 onFunc :: Word64 -> (FuncNote -> FuncNote) -> Notes -> Notes

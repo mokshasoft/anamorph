@@ -28,8 +28,9 @@ module Cli.Notes
 import           Cli.Analysis (Analysed(anImage, anIsa, anProgram), analysed)
 import           Control.Monad (foldM, forM_, unless, when)
 import           Data.Char (isDigit, toLower)
-import           Data.List (isPrefixOf, isSuffixOf)
+import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -39,27 +40,41 @@ import           Disasm.Core
   )
 import           Disasm.Decompile
   ( Form(AsC)
-  , Printed(prEntry, prNames, prRefused, prText)
+  , Printed(prEntry, prNames, prRefused)
   , decompileFrom
   , functionsOf
-  , header
+  , prText
   )
+import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refNew, refOld, refWhy))
+import           Disasm.Decompile.Todo
+  ( Kind(Variable)
+  , Open(opAt, opKind, opLines, opName, opUses)
+  , Want
+  , todo
+  )
 import           Disasm.IR (RegModel(rmRegs))
 import           Disasm.Image (Copy(Copy), loadImage, withCopies)
 import           Disasm.Notes
   ( Field(Field)
   , FuncNote(fnTypes, fnVars)
-  , Notes(nFuncs, nGlobals)
+  , Item(OfFunc)
+  , Notes(nFiles, nFuncs, nGlobals)
   , Struct(Struct)
+  , checkNotes
   , noNotes
+  , readModule
   , readScalar
+  , validNotes
   )
 import           Disasm.Notes.Edit
   ( Thing(Func, Var)
+  , items
   , resolve
   , setComment
+  , setFile
   , setName
+  , setSkip
   , setStruct
   , setType
   )
@@ -91,7 +106,7 @@ import           System.IO
   )
 
 commands :: [String]
-commands = ["init", "copy", "show", "name", "comment", "type", "struct", "orphans"]
+commands = ["init", "copy", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "orphans"]
 
 main :: String -> [String] -> IO ()
 main "init" [path, isa, image, "--base", b] = do
@@ -117,7 +132,11 @@ main cmd args0 = do
           forM_ [ r | r <- prRefused p, refOld r == v ] (die . refusal)
         keep n
   case (cmd, args) of
-    ("show", "--out" : dir : what) -> shown f path what >>= \(isa, ps) -> writeOut dir isa ps
+    ("show", "--out" : dir : what) -> shown f path what >>= \(isa, ps) -> writeOut dir isa notes ps
+    ("show", [m]) | Just fs <- inFile notes m, Left _ <- resolve notes m -> do
+      (isa, ps) <- printed notes fs
+      forM_ [ t | (name, t) <- files isa notes ps, name `elem` [ m' ++ end | Right m' <- [readModule m], end <- [".h", ".c"] ] ] putStr
+      forM_ ps $ \p -> mapM_ (hPutStrLn stderr . refusal) (prRefused p)
     ("show", what) -> shown f path what >>= \(_, ps) ->
       forM_ ps $ \p -> putStr (prText p) >> mapM_ (hPutStrLn stderr . refusal) (prRefused p)
     ("name", _ : _) -> do
@@ -141,6 +160,26 @@ main cmd args0 = do
     ("struct", name : size : fields) -> do
       isa <- isaOf
       orDie (Struct <$> number size <*> mapM field fields >>= \s -> setStruct (unitOf isa) name s notes) >>= keep
+    ("file", m : what@(_ : _)) -> do
+      isa <- isaOf
+      is <- concat <$> mapM (orDie . items notes) what
+      -- (checked whole: two modules must not differ by a letter's case)
+      orDie (setFile m is notes >>= checkNotes (unitOf isa)) >>= keep . validNotes
+    ("skip", "--undo" : what@(_ : _)) -> orDie (foldM (flip (setSkip False)) notes what) >>= keep
+    ("skip", what@(_ : _)) -> orDie (foldM (flip (setSkip True)) notes what) >>= keep
+    ("todo", what) | Just (want, counted) <- asked what -> do
+      ps <- snd <$> shown f path []
+      case want of
+        Nothing -> forM_ [minBound .. maxBound] $ \w -> case todo notes ps w Nothing of
+          [] -> pure ()
+          os -> putStrLn ("without a " ++ word w ++ ": " ++ intercalate ", "
+                  [ show n ++ " " ++ word k ++ (if n == 1 then "" else "s") | k <- [minBound .. maxBound], let n = length (filter ((== k) . opKind) os), n > 0 ])
+        Just (w, kinds, m) -> do
+          only <- orDie (traverse readModule m)
+          let os = [ o | o <- todo notes ps w only, null kinds || opKind o `elem` kinds ]
+          if counted then print (length os)
+            else forM_ os $ \o -> putStrLn (unwords ([word (opKind o), opName o] ++ [ "0x" ++ showHex a "" | Just a <- [opAt o] ]
+                   ++ [ show n ++ " lines" | Just n <- [opLines o] ] ++ [ "used by " ++ show (opUses o) | opKind o /= Variable ]))
     ("copy", [from, to, size]) -> do
       c <- orDie (Copy <$> (fromInteger <$> number from) <*> (fromInteger <$> number to) <*> (fromInteger <$> number size))
       let ref = nfImage f
@@ -151,6 +190,26 @@ main cmd args0 = do
       save path f { nfImage = ref { irCopies = copies } }
     ("orphans", []) -> orphans path f
     _ -> die ("usage: anamorph " ++ cmd ++ " ... (see anamorph without arguments)")
+
+-- | The functions of a module, if there is one.
+inFile :: Notes -> String -> Maybe [Word64]
+inFile notes s = case readModule s of
+  Right m | fs@(_ : _) <- [ a | (OfFunc a, m') <- M.toList (nFiles notes), m' == m ] -> Just fs
+  _ -> Nothing
+
+-- | What @todo@ is asked: what lacks what, of which module; whether only how many.
+asked :: [String] -> Maybe (Maybe (Want, [Kind], Maybe FilePath), Bool)
+asked args = case filter (/= "--count") args of
+  [] | not counted -> Just (Nothing, False)
+  k : more | w : _ <- [ w | w <- [minBound .. maxBound], word w == k ]
+           , (kinds, m) <- span (`elem` map word everyKind) more, length m < 2
+    -> Just (Just (w, filter ((`elem` kinds) . word) everyKind, listToMaybe m), counted)
+  _ -> Nothing
+  where counted = "--count" `elem` args
+        everyKind = [minBound .. maxBound] :: [Kind]
+
+word :: Show a => a -> String
+word = map toLower . show
 
 inPairs :: [String] -> Either String [(String, String)]
 inPairs (a : b : more) = ((a, b) :) <$> inPairs more
@@ -176,14 +235,17 @@ analysedFor path f fs = do
   (isa, file) <- located path f
   orDie =<< analysed isa (irBase (nfImage f)) (irCopies (nfImage f)) file (fs ++ M.keys (nFuncs (nfNotes f)))
 
--- | Each function to a file, and what they need declared to another.
-writeOut :: FilePath -> Isa -> [Printed] -> IO ()
-writeOut dir isa ps = do
-  createDirectoryIfMissing True dir
-  writeFile (dir </> "image.h") (header isa ps)
-  forM_ ps $ \p -> do
-    writeFile (dir </> ("0x" ++ showHex (prEntry p) ".c")) ("#include \"image.h\"\n" ++ prText p)
-    mapM_ (hPutStrLn stderr . refusal) (prRefused p)
+-- | The functions as files ("Disasm.Decompile.Modules").
+writeOut :: FilePath -> Isa -> Notes -> [Printed] -> IO ()
+writeOut dir isa notes ps = do
+  let new = files isa notes ps
+  forM_ new $ \(name, text) -> do
+    createDirectoryIfMissing True (takeDirectory (dir </> name))
+    writeFile (dir </> name) text
+  -- (it may be anybody's, so it is not removed)
+  old <- filter (\n -> "0x" `isPrefixOf` n && ".c" `isSuffixOf` n && n `S.notMember` S.fromList (map fst new)) <$> listDirectory dir
+  unless (null old) $ hPutStrLn stderr ("from before, and not written now: " ++ unwords (map (dir </>) old))
+  forM_ ps $ \p -> mapM_ (hPutStrLn stderr . refusal) (prRefused p)
 
 function :: Notes -> String -> IO Word64
 function notes s = orDie (resolve notes s) >>= \t -> case t of

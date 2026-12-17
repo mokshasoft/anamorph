@@ -26,9 +26,10 @@ import           Data.Word (Word64)
 import           Disasm.Core (Isa(isaEndian, isaSem, isaUnit), inImage)
 import           Disasm.Decompile
   ( Form(AsAssembly, AsC)
-  , Printed(prRefused, prText)
+  , Printed(prRefused)
   , Work(wkDone, wkFunction, wkSize)
   , decompileInSteps
+  , prText
   )
 import           Disasm.Decompile.Lifted (lifted)
 import           Disasm.Image (Copy(Copy), loadImage, withCopies)
@@ -69,7 +70,7 @@ main = do
             if null inside then exitFailure else case decompileInSteps form isa img notes inside of
               Left err -> die err
               Right (steps, rs) -> mapM_ timed steps >> case out of
-                Just dir -> writeOut dir isa rs
+                Just dir -> writeOut dir isa notes rs
                 Nothing  -> forM_ rs $ \p -> putStr (prText p) >> mapM_ (hPutStrLn stderr . refusal) (prRefused p)
     _ -> die "usage: anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR] [--notes FILE] [--assembly]"
 

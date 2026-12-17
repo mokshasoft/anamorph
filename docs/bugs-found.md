@@ -112,6 +112,8 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | conv | C28x | use | the second half of a branch taken for a call, in code that nothing was known to reach |
 | print | C28x, Thumb-2 | use | a function's address printed as a number, so that its name did not show |
 | conv | C28x | use | two arguments of 16 bits printed as one of 32 |
+| print | all | read | an array's name is a macro in the C, and a struct's field with that name did not compile |
+| print | all | read | a function with a name that is called but not printed was declared by its old name |
 | print | all | use | a name refused because a struct has a member of that name |
 | conv | C28x | use | a jump table printed as a call through a pointer, where the comparison jumps to it |
 | print | all | use | an array of numbers could not be said to be one: a message buffer printed as a variable for each byte |

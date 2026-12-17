@@ -59,6 +59,8 @@ library core
       Disasm.Decompile.Pointers
       Disasm.Decompile.Print
       Disasm.Decompile.Program
+      Disasm.Decompile.Modules
+      Disasm.Decompile.Todo
       Disasm.Decompile.Rename
       Disasm.Decompile.RunC
       Disasm.Decompile.Storage

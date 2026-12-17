@@ -15,7 +15,9 @@ module Disasm.Decompile.Rename
   , identifiers
   , Refused(..)
   , rename
+  , renameParts
   , namesFrom
+  , globalIn
   ) where
 
 import           Data.Char (isDigit)
@@ -94,19 +96,27 @@ data Refused = Refused { refOld :: !String, refNew :: !String, refWhy :: !String
 
 -- | Rename the identifiers of a text. What is refused keeps its old name.
 rename :: M.Map String String -> String -> (String, [Refused])
-rename wanted text = (concatMap put toks, refused)
+rename wanted text = let (ts, refused) = renameParts wanted [text] in (concat ts, refused)
+
+-- | The same of a text in parts, each a whole piece of C: one renaming.
+renameParts :: M.Map String String -> [String] -> ([String], [Refused])
+renameParts wanted texts = (map (concatMap put) parts, refused)
   where
-    toks = tokens text
+    parts = map tokens texts
+    toks = concat parts
     used = S.fromList [ i | Ident i <- toks ]
+    memberNames = S.fromList [ o | Other o@(c : _) <- toks, isStart c ]
+    macro o = any (`isPrefixOf` o) ["arr_", "rec_"]
     relevant = M.filterWithKey (\o n -> o `S.member` used && o /= n) wanted
     count = M.fromListWith (+) [ (n, 1 :: Int) | n <- M.elems relevant ]
-    why n = case validName n of
+    why o n = case validName n of
       Left e -> Just e
       Right () | n `S.member` used -> Just "already a name here"
                | M.findWithDefault 0 n count > 1 -> Just "given to two things"
+               | macro o, n `S.member` memberNames -> Just "a member has that name, and an array is a macro"
                | otherwise -> Nothing
-    refused = [ Refused o n w | (o, n) <- M.toList relevant, Just w <- [why n] ]
-    good = M.filter (\n -> why n == Nothing) relevant
+    refused = [ Refused o n w | (o, n) <- M.toList relevant, Just w <- [why o n] ]
+    good = M.filterWithKey (\o n -> why o n == Nothing) relevant
     put t = case t of
       Ident i -> M.findWithDefault i i good
       Other o -> o
@@ -121,10 +131,8 @@ namesFrom notes entry used = M.union vars (M.fromList [ (i, n) | i <- S.toList u
     vars = maybe M.empty fnVars (M.lookup entry (nFuncs notes))
     new i = case break (== '_') i of
       ("sub", '_' : h) | Just (a, "") <- hexAt h -> fnName =<< M.lookup (fromInteger a) (nFuncs notes)
-      (p, '_' : h) | p `elem` ["g", "c", "rom", "arr", "rec"], Just (a, more) <- hexAt h, Just g <- M.lookup a (nGlobals notes) ->
-        (++ suffix p (gnType g) ++ more) <$> gnName g
+      _ | Just (p, a, more) <- globalIn i, Just g <- M.lookup a (nGlobals notes) -> (++ suffix p (gnType g) ++ more) <$> gnName g
       _ -> Nothing
-    hexAt h = case readHex h of { [(a, more)] | all (/= ' ') more, take 1 more `elem` ["", "_"] -> Just (a, more); _ -> Nothing }
     suffix p t = case (p, t) of
       ("arr", Just (Array _ _))   -> ""
       ("arr", _)                  -> "_arr"
@@ -133,3 +141,13 @@ namesFrom notes entry used = M.union vars (M.fromList [ (i, n) | i <- S.toList u
       (_, Just (Array _ _))       -> "_raw"
       (_, Just (Structs _ _))     -> "_raw"
       _                           -> ""
+
+-- | The global that a name in printed C is for: how it is accessed, the
+-- address, and what follows it in the name.
+globalIn :: String -> Maybe (String, Integer, String)
+globalIn i = case break (== '_') i of
+  (p, '_' : h) | p `elem` ["g", "c", "rom", "arr", "rec"], Just (a, more) <- hexAt h -> Just (p, a, more)
+  _ -> Nothing
+
+hexAt :: String -> Maybe (Integer, String)
+hexAt h = case readHex h of { [(a, more)] | all (/= ' ') more, take 1 more `elem` ["", "_"] -> Just (a, more); _ -> Nothing }

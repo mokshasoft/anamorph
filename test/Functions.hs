@@ -12,12 +12,15 @@ module Functions
 import           Data.Either (isLeft)
 import           Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
-import           Disasm.Decompile (Printed(prRefused, prText), decompileFunc, decompileNoted)
+import           Disasm.Decompile (Printed(prRefused), decompileFunc, decompileNoted, prText)
 import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
+import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refOld))
+import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name), todo)
 import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR.Typed
   ( BinOp(Add, Sub)
@@ -34,16 +37,18 @@ import           Disasm.IR.Typed
 import           Disasm.ISA.Thumb2 (isa)
 import           Disasm.Notes
   ( Field(Field)
-  , FuncNote(FuncNote, fnTypes)
+  , FuncNote(FuncNote, fnName, fnTypes)
   , GlobalNote(gnComment, gnName, gnType)
-  , Notes(Notes, nFuncs, nGlobals, nStructs)
-  , Scalar(I16, I8, U16, U32)
+  , Item(OfFunc)
+  , Notes(nFiles, nFuncs, nGlobals, nStructs)
+  , Scalar(I16, I8, U16, U32, U8)
   , Struct(Struct)
   , Type(Array, Scalar, Structs)
   , noFunc
   , noGlobal
   , noNotes
   )
+import           Disasm.Notes.Edit (setSkip)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
   ( (.&&.)
@@ -223,9 +228,46 @@ functionTests = testGroup "whole functions"
           , (ram, Structs "channel" 2, 8, [Field 0 U32 "sum", Field 2 U32 "x"]), (ram, Structs "channel" 2, 8, [Field 0 U32 "a-b"])
           , (ram, Structs "channel" 2, 8, [Field 0 U32 "sum", Field 4 I16 "pad6"]), (ram + 2, Structs "channel" 2, 8, [Field 0 U32 "sum"])
           , (ram, Structs "channel" 0, 8, [Field 0 U32 "sum"]), (ram, Structs "other" 2, 8, [Field 0 U32 "sum"]), (ram + 1, Scalar I16, 8, []) ] ]
+    -- the first calls the second; both use the array, the second and third the variable
+  , testProperty "modules: what others need is in a header, once" $ once $
+      case decompileNoted isa modular (moduleNotes [(0, "pid"), (1, "io/adc")]) (map at3 [0, 1, 2]) of
+        Left e -> counterexample e False
+        Right ps -> let fs = M.fromList (files isa (moduleNotes [(0, "pid"), (1, "io/adc")]) ps); file n = M.findWithDefault "" n fs in conjoin
+          [ M.keys fs === ["0x8000080.c", "image.h", "io/adc.c", "io/adc.h", "pid.c", "pid.h"]
+          , says (file "pid.c") ["#include \"image.h\"\n#include \"pid.h\"\n#include \"io/adc.h\"\n", "step("] ["#define", "extern"]
+          , says (file "io/adc.c") ["#include \"../image.h\"\n#include \"../io/adc.h\"\n"] ["#define", "extern"]
+          , says (file "io/adc.h") ["sample(", "extern volatile uint32_t g_20000200;"] ["step"]
+          , says (file "image.h") ["#define samples "] ["sample(", "step(", "g_20000200"]
+          , says (file "0x8000080.c") ["#include \"io/adc.h\""] [] ]
+  , testProperty "what is called and not printed is declared by its name" $ once $
+      case decompileNoted isa modular (moduleNotes []) [at3 0] of
+        Left e   -> counterexample e False
+        Right ps -> says (M.findWithDefault "" "image.h" (M.fromList (files isa (moduleNotes []) ps))) [" sample("] ["sub_8000040"]
+  , testProperty "todo: what is said is off the list, and back when taken away" $ once $
+      let names n want only = either (const []) (\ps -> map opName (todo n ps want only)) (decompileNoted isa modular n (map at3 [0, 1, 2]))
+          n0 = moduleNotes [(0, "pid"), (1, "io/adc")]
+          skipped s = either error id (setSkip True s n0)
+      in conjoin
+        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "step:r0", "sub_8000080"]
+        , names n0 File Nothing === ["samples", "sub_8000080"], names n0 File (Just "pid") === []
+        , names (moduleNotes []) File Nothing === ["sample", "step", "sub_8000080"]
+        , names (skipped "sub_8000080") Comment Nothing === names n0 Comment Nothing `without` "sub_8000080"
+        , names (either error id (setSkip False "sub_8000080" (skipped "sub_8000080"))) Comment Nothing === names n0 Comment Nothing ]
   , testProperty "any struct is refused or printed" $ forAll struct $ \(size, fields) ->
       either (\e -> property (not (null e))) (\ps -> property (sum (map (length . prText) ps) > 0)) (printed ram (Structs "channel" 2) size fields) ]
   where
+    without xs x = filter (/= x) xs
+    at3 i = flash + 0x40 * i
+    -- push {r3,lr}; ldr r3,[pc,#8]; ldrb r0,[r3,r0]; bl 1; pop {r3,pc}; .word 0x20000100
+    -- ldr r3,[pc,#8]; ldrb r0,[r3,r0]; ldr r3,[pc,#8]; str r0,[r3]; bx lr; nop; .word 0x20000100, 0x20000200
+    -- ldr r3,[pc,#4]; ldr r0,[r3]; bx lr; nop; .word 0x20000200
+    modular = image [ [0xB508, 0x4B02, 0x5C18, 0xF000, 0xF81B, 0xBD08, 0x0100, 0x2000]
+                    , [0x4B02, 0x5C18, 0x4B02, 0x6018, 0x4770, 0xBF00, 0x0100, 0x2000, 0x0200, 0x2000]
+                    , [0x4B01, 0x6818, 0x4770, 0xBF00, 0x0200, 0x2000] ]
+    moduleNotes fs = noNotes
+      { nFuncs = M.fromList [ (at3 0, noFunc { fnName = Just "step" }), (at3 1, noFunc { fnName = Just "sample" }) ]
+      , nGlobals = M.singleton ram noGlobal { gnName = Just "samples", gnType = Just (Array U8 16) }
+      , nFiles = M.fromList [ (OfFunc (at3 i), f) | (i, f) <- fs ] }
     regs = maybe (error "no semantics") semRegs (isaSem isa)
     r32 :: String -> Reg 'W32
     r32 = reg
@@ -240,10 +282,10 @@ functionTests = testGroup "whole functions"
       case decompileNoted isa theImage (notes ty vars) [flash] of
         Right [p] -> says (prText p) wants unwanted .&&. map refOld (prRefused p) === refused
         _         -> property False
-    notes ty vars = Notes
-      (M.singleton flash (FuncNote (Just "sum_up") (Just "adds */ up") (M.fromList vars) M.empty))
-      (M.singleton ram noGlobal { gnName = Just "channels", gnComment = Just "both", gnType = Just ty })
-      (M.singleton "channel" (Struct 8 [Field 0 U32 "sum", Field 4 I16 "gain", Field 7 I8 "hi"]))
+    notes ty vars = noNotes
+      { nFuncs = M.singleton flash (FuncNote (Just "sum_up") (Just "adds */ up") (M.fromList vars) M.empty S.empty)
+      , nGlobals = M.singleton ram noGlobal { gnName = Just "channels", gnComment = Just "both", gnType = Just ty }
+      , nStructs = M.singleton "channel" (Struct 8 [Field 0 U32 "sum", Field 4 I16 "gain", Field 7 I8 "hi"]) }
     roomy = [ [0xB508, 0xF000, 0xF81D, 0xF000, 0xF83B, 0xBD08], [0x2105, 0x2020, 0x7001, 0x4770]
             , [0xB508, 0x2002, 0x9000, 0x4668, 0xF000, 0xF81A, 0xBD08], [0x6801, 0x6041, 0x4770] ]
     stackArg = [ [0xB500, 0xB083, 0xF8AD, 0x1000, 0xF000, 0xF81A, 0xB003, 0xBD00]

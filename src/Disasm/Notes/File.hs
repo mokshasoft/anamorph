@@ -18,16 +18,20 @@ import           Data.Char (isAsciiLower, isAsciiUpper, isControl, isDigit, toLo
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (catMaybes)
+import qualified Data.Set as S
 import qualified Data.Text as Text
 import           Data.Word (Word64)
 import           Disasm.Image (Copy(Copy, cpFrom, cpSize, cpTo))
 import           Disasm.Notes
   ( Field(Field, fdName, fdOffset, fdType)
-  , FuncNote(FuncNote, fnComment, fnName, fnTypes, fnVars)
+  , FuncNote(FuncNote, fnComment, fnName, fnSkips, fnTypes, fnVars)
   , GlobalNote(GlobalNote, gnComment, gnName, gnType)
-  , Notes(Notes, nFuncs, nGlobals, nStructs)
+  , Item(OfFunc, OfGlobal, OfStruct)
+  , Notes(Notes, nFiles, nFuncs, nGlobals, nSkips, nStructs)
   , Struct(Struct, stFields, stSize)
   , Type(Pointer)
+  , noFunc
+  , noGlobal
   , readScalar
   , readType
   , showScalar
@@ -37,7 +41,7 @@ import           Numeric (readHex, showHex)
 import           Toml
   ( Position(posLine)
   , Table'(MkTable)
-  , Value'(Integer', List', Table', Text')
+  , Value'(Bool', Integer', List', Table', Text')
   , parse
   )
 
@@ -65,19 +69,27 @@ parseNotes src = do
                <*> (fmap fromInteger . natural =<< need "[image]" "base" i)
                <*> maybe (pure []) (\x -> list x >>= mapM copy) (M.lookup "copies" i)
   funcs <- byAddress t "function" $ \v -> do
-    f <- keysOf "a function" ["name", "comment", "var", "type"] v
+    f <- keysOf "a function" ["name", "comment", "var", "type", "file", "skip", "skips"] v
     let each k g = maybe (pure M.empty) (\x -> entries x >>= traverse g) (M.lookup k f)
     vars <- each "var" string
     types <- each "type" (\x -> string x >>= at x . pointerTo)
-    FuncNote <$> opt f "name" string <*> opt f "comment" string <*> pure vars <*> pure types
+    (,) <$> placed f <*> (FuncNote <$> opt f "name" string <*> opt f "comment" string <*> pure vars <*> pure types
+                                  <*> maybe (pure S.empty) (\x -> S.fromList <$> (list x >>= mapM string)) (M.lookup "skips" f))
   globals <- byAddress t "global" $ \v -> do
-    g <- keysOf "a global" ["name", "comment", "type"] v
-    GlobalNote <$> opt g "name" string <*> opt g "comment" string <*> opt g "type" (\x -> string x >>= at x . readType)
+    g <- keysOf "a global" ["name", "comment", "type", "file", "skip"] v
+    (,) <$> placed g <*> (GlobalNote <$> opt g "name" string <*> opt g "comment" string <*> opt g "type" (\x -> string x >>= at x . readType))
   structs <- maybe (pure M.empty) entries (M.lookup "struct" t) >>= traverse (\v -> do
-    s <- keysOf "a struct" ["size", "fields"] v
-    Struct <$> (natural =<< need "a struct" "size" s) <*> maybe (pure []) (\x -> list x >>= mapM field) (M.lookup "fields" s))
-  pure (NotesFile image (Notes (M.mapKeys fromInteger funcs) globals structs))
+    s <- keysOf "a struct" ["size", "fields", "file", "skip"] v
+    (,) <$> placed s <*> (Struct <$> (natural =<< need "a struct" "size" s) <*> maybe (pure []) (\x -> list x >>= mapM field) (M.lookup "fields" s)))
+  let items = [ (OfFunc (fromInteger a), p) | (a, (p, _)) <- M.toList funcs ] ++ [ (OfGlobal a, p) | (a, (p, _)) <- M.toList globals ]
+              ++ [ (OfStruct n, p) | (n, (p, _)) <- M.toList structs ]
+      -- (an entry that says only where the thing belongs says nothing about it)
+      about none = fmap snd . M.filter (\((f, s), n) -> n /= none || (f == Nothing && not s))
+  pure (NotesFile image (Notes (M.mapKeys fromInteger (about noFunc funcs)) (about noGlobal globals) (fmap snd structs)
+                               (M.fromList [ (i, f) | (i, (Just f, _)) <- items ]) (S.fromList [ i | (i, (_, True)) <- items ])))
   where
+    placed m = (,) <$> opt m "file" string <*> (maybe False id <$> opt m "skip" yes)
+    yes v = case v of { (_, Bool' _ b) -> Right b; _ -> at v (Left "must be true or false") }
     pointerTo s = readType s >>= \t -> case t of { Pointer n -> Right n; _ -> Left "a variable's type is a pointer: struct NAME *" }
     copy v = do
       c <- keysOf "a copy" ["from", "to", "size"] v
@@ -146,14 +158,18 @@ renderNotes (NotesFile image notes) = intercalate "\n" (map unlines (header : co
              ++ (if null (irCopies image) then [] else ["copies = ["] ++ [ "  { from = " ++ hex (cpFrom c) ++ ", to = " ++ hex (cpTo c) ++ ", size = " ++ hex (cpSize c) ++ " }," | c <- irCopies image ] ++ ["]"])
     structs = [ ["[struct." ++ bare n ++ "]", "size = " ++ hex (stSize s), "fields = ["]
                 ++ [ "  { offset = " ++ hex (fdOffset f) ++ ", type = " ++ str (showScalar (fdType f)) ++ ", name = " ++ str (fdName f) ++ " }," | f <- stFields s ]
-                ++ ["]"] | (n, s) <- M.toList (nStructs notes) ]
+                ++ ["]"] ++ placed (OfStruct n) | (n, s) <- M.toList (nStructs notes) ]
     globals = [ ("[global." ++ hex a ++ "]")
-                : catMaybes [line "name" (gnName g), line "comment" (gnComment g), line "type" (showType <$> gnType g)]
-              | (a, g) <- M.toList (nGlobals notes) ]
+                : catMaybes [line "name" (gnName g), line "comment" (gnComment g), line "type" (showType <$> gnType g)] ++ placed (OfGlobal a)
+              | (a, g) <- M.toList (M.union (nGlobals notes) (M.fromList [ (a, noGlobal) | OfGlobal a <- only ])) ]
     funcs = [ ("[function." ++ hex a ++ "]") : catMaybes [line "name" (fnName f), line "comment" (fnComment f)]
               ++ [ "var." ++ bare v ++ " = " ++ str n | (v, n) <- M.toList (fnVars f) ]
               ++ [ "type." ++ bare v ++ " = " ++ str (showType (Pointer n)) | (v, n) <- M.toList (fnTypes f) ]
-            | (a, f) <- M.toList (nFuncs notes) ]
+              ++ [ "skips = [" ++ intercalate ", " (map str (S.toList (fnSkips f))) ++ "]" | not (S.null (fnSkips f)) ]
+              ++ placed (OfFunc a)
+            | (a, f) <- M.toList (M.union (nFuncs notes) (M.fromList [ (a, noFunc) | OfFunc a <- only ])) ]
+    only = M.keys (nFiles notes) ++ S.toList (nSkips notes)
+    placed i = catMaybes [line "file" (M.lookup i (nFiles notes)), if S.member i (nSkips notes) then Just "skip = true" else Nothing]
     line k = fmap (\v -> k ++ " = " ++ str v)
     hex :: Integral a => a -> String
     hex n = "0x" ++ showHex (toInteger n) ""

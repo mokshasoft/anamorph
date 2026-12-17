@@ -27,13 +27,16 @@ module Disasm.Notes
   , validNotes
   , checkNotes
   , validName
+  , Item(..)
+  , readModule
+  , guardOf
   , isStart
   , isPart
   ) where
 
 import           Control.Monad (unless)
-import           Data.Char (isAlphaNum, isAsciiLower, isAsciiUpper, isDigit, isSpace)
-import           Data.List (isPrefixOf, sortOn)
+import           Data.Char (isAlphaNum, isAsciiLower, isAsciiUpper, isDigit, isSpace, toUpper)
+import           Data.List (isPrefixOf, isSuffixOf, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
@@ -44,7 +47,16 @@ data Notes = Notes
   { nFuncs   :: !(M.Map Word64 FuncNote)
   , nGlobals :: !(M.Map Integer GlobalNote)
   , nStructs :: !(M.Map String Struct)
+  , nFiles   :: !(M.Map Item FilePath)
+    -- ^ the module each belongs to, as a file name without its ending:
+    --   functions go to its @.c@, the rest to its @.h@ ('readModule')
+  , nSkips   :: !(S.Set Item)
+    -- ^ what is to stay as the decompiler has it: not asked for again
   } deriving (Eq, Show)
+
+-- | What can belong to a module.
+data Item = OfFunc !Word64 | OfGlobal !Integer | OfStruct !String
+  deriving (Eq, Ord, Show)
 
 data FuncNote = FuncNote
   { fnName    :: !(Maybe String)
@@ -54,6 +66,8 @@ data FuncNote = FuncNote
     --   (@XAR4@) or a stack slot (@local_8@, @stk_0@)
   , fnTypes   :: !(M.Map String String)
     -- ^ the structs its pointers point at, by the same
+  , fnSkips   :: !(S.Set String)
+    -- ^ variables that are to keep the decompiler's names, by the same
   } deriving (Eq, Show)
 
 data GlobalNote = GlobalNote
@@ -80,10 +94,10 @@ data Type
   deriving (Eq, Show)
 
 noNotes :: Notes
-noNotes = Notes M.empty M.empty M.empty
+noNotes = Notes M.empty M.empty M.empty M.empty S.empty
 
 noFunc :: FuncNote
-noFunc = FuncNote Nothing Nothing M.empty M.empty
+noFunc = FuncNote Nothing Nothing M.empty M.empty S.empty
 
 noGlobal :: GlobalNote
 noGlobal = GlobalNote Nothing Nothing Nothing
@@ -192,8 +206,53 @@ checkNotes unitBits notes = do
   structs <- M.traverseWithKey (\n s -> about ("struct " ++ n) (validName n >> checkStruct unitBits s)) (nStructs notes)
   _ <- M.traverseWithKey (\a g -> about ("the global at 0x" ++ showHex a "") (mapM_ (checkType unitBits structs a) (gnType g))) (nGlobals notes)
   _ <- M.traverseWithKey (\a f -> about ("the function at 0x" ++ showHex a "") (mapM_ (structNamed structs) (fnTypes f))) (nFuncs notes)
+  _ <- M.traverseWithKey (\i f -> about (itemText i) (readModule f >>= \m -> unless (m == f) (Left ("not a module's name: " ++ f)))) (nFiles notes)
+  mapM_ (\i -> case i of { OfStruct n -> about (itemText i) (structNamed structs n); _ -> Right (Struct 1 []) }) (M.keys (nFiles notes) ++ S.toList (nSkips notes))
+  modulesApart (M.elems (nFiles notes))
+  macrosApart notes
   pure (Valid notes { nStructs = structs })
   where about what = either (\e -> Left (what ++ ": " ++ e)) Right
+
+itemText :: Item -> String
+itemText i = case i of
+  OfFunc a   -> "the function at 0x" ++ showHex a ""
+  OfGlobal a -> "the global at 0x" ++ showHex a ""
+  OfStruct n -> "struct " ++ n
+
+-- | A module's name from a file's, with or without @.c@ or @.h@. It may have
+-- folders, but stays below where the modules are written, whoever wrote the
+-- notes; and it is none of the files that are there anyway.
+readModule :: FilePath -> Either String FilePath
+readModule f
+  | null m || not (all part parts) = Left ("not a module's name: " ++ f ++ " (letters, digits, _ and -, folders with /)")
+  | m `elem` ["image", "fwdec"] || "0x" `isPrefixOf` last parts = Left ("a file with the name " ++ m ++ " is written anyway")
+  | otherwise = Right m
+  where
+    m = if any (`isSuffixOf` f) [".c", ".h"] then take (length f - 2) f else f
+    parts = pieces m
+    part p = not (null p) && take 1 p /= "-" && all (\c -> isPart c || c == '-') p
+    pieces s = case break (== '/') s of { (a, _ : r) -> a : pieces r; (a, []) -> [a] }
+
+-- | Two modules are two files on any file system, with two include guards.
+modulesApart :: [FilePath] -> Either String ()
+modulesApart fs = case [ (a, b) | (a, bs) <- M.elems alike, b <- S.toList bs, a /= b ] of
+  (a, b) : _ -> Left ("the modules " ++ a ++ " and " ++ b ++ " differ too little")
+  []         -> Right ()
+  where alike = M.fromListWith (\(a, x) (_, y) -> (a, S.union x y)) [ (guardOf f, (f, S.singleton f)) | f <- fs ]
+
+-- | A header's include guard.
+guardOf :: FilePath -> String
+guardOf f = map (\c -> if isPart c then toUpper c else '_') f ++ "_H"
+
+-- | An array at a fixed address is a macro in the C, and a macro knows no
+-- scope: no field can have its name.
+macrosApart :: Notes -> Either String ()
+macrosApart notes = case [ (f, n) | (n, s) <- M.toList (nStructs notes), f <- map fdName (stFields s), f `S.member` macros ] of
+  (f, n) : _ -> Left ("the field " ++ f ++ " of struct " ++ n ++ " has the name of an array")
+  []         -> Right ()
+  where
+    macros = S.fromList [ m | g <- M.elems (nGlobals notes), Just n <- [gnName g], m <- [ n | isArray (gnType g) ] ++ [n ++ "_arr", n ++ "_rec"] ]
+    isArray t = case t of { Just (Array _ _) -> True; Just (Structs _ _) -> True; _ -> False }
 
 isStart, isPart :: Char -> Bool
 isStart c = isAsciiLower c || isAsciiUpper c || c == '_'

@@ -174,6 +174,11 @@ anamorph type read_channel:XAR4 'struct channel *'   # what a pointer points at
 anamorph comment read_channel "one channel's settings"
 anamorph show read_channel                     # its C, with the notes
 anamorph show --out c                          # every function, to c/0xADDR.c and c/image.h
+anamorph file motor/pid read_channel count     # the module a function, global or struct belongs to
+anamorph show motor/pid                        # that module
+anamorph todo                                  # how much has no name, file, type or comment yet
+anamorph todo name function motor/pid          # which of it, the most used first
+anamorph skip sub_3e1300                       # ... but not this: it is to stay as it is
 anamorph orphans                               # entries the image has nothing for
 ```
 
@@ -188,6 +193,12 @@ uint32_t read_channel(uint16_t index)
 A pointer's type holds for everything the pointer is handed to and comes
 from: the parameter of one function gives its callers and callees, and the
 variables in between, the same struct.
+
+`show --out` writes a `.c` and a `.h` for each module, with the functions in
+the order of their addresses, and one file for each function that is in none.
+A global or a struct that nobody placed goes to the only module that uses it,
+or else to `image.h`. The tool never guesses a module: compilers and linkers
+put functions where they like, so their order in the image says nothing.
 
 The file (TOML) is sorted, so it works well under git. An entry is keyed by
 what does not change: an entry address, a global's address, the register or

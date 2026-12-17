@@ -21,13 +21,17 @@ import           Disasm.Image (Copy(Copy))
 import           Disasm.Notes
   ( Field(Field)
   , FuncNote(FuncNote)
-  , GlobalNote(GlobalNote)
-  , Notes(Notes)
-  , Scalar
+  , GlobalNote(GlobalNote, gnName, gnType)
+  , Item(OfFunc, OfGlobal, OfStruct)
+  , Notes(Notes, nFiles, nGlobals, nStructs)
+  , Scalar(U8)
   , Struct(Struct)
   , Type(Array, Pointer, Scalar, Structs)
+  , checkNotes
   , checkStruct
+  , noGlobal
   , noNotes
+  , readModule
   , readType
   , showType
   , validName
@@ -91,9 +95,20 @@ notesTests = testGroup "notes"
                      , ([(8, "u8")], True), ([(0, "u8"), (0, "u8")], True) ] ]
       .&&. conjoin [ counterexample n (isLeft (checkStruct 8 (Struct 8 [Field 0 (scalarOf "u8") n])) === bad)
                    | (n, bad) <- [("gain", False), ("pad", False), ("a-b", True), ("while", True), ("pad6", True)] ]
+  , testProperty "a module's file stays where the modules are written" $ once $ conjoin
+      [ counterexample m (isLeft (readModule m)) | m <- ["", "..", "../x", "a/../../x", "/etc/x", "a//x", "a/", "-o", "a b", "a.h.c", "image.h", "fwdec", "0x10", "a/0x10"] ]
+      .&&. conjoin [ counterexample m (readModule m === Right n) | (m, n) <- [("pid", "pid"), ("pid.c", "pid"), ("motor/pid-fast.h", "motor/pid-fast")] ]
+  , testProperty "notes are refused whose C would clash" $ once $ conjoin
+      [ counterexample (show n) (isLeft (() <$ checkNotes 8 n))
+      | n <- [ placed [(0x10, "Pid"), (0x20, "pid")], placed [(0x10, "a/b"), (0x20, "a_b")], placed [(0x10, "../x")]
+             , arrayAnd (Array U8 4) "speed", arrayAnd (Structs "s" 1) "speed", arrayAnd (Scalar U8) "speed_arr" ] ]
+      .&&. conjoin [ counterexample (show n) (not (isLeft (() <$ checkNotes 8 n)))
+                   | n <- [placed [(0x10, "pid"), (0x20, "pid")], arrayAnd (Scalar U8) "speed", arrayAnd (Array U8 4) "other"] ]
   , testProperty "types read back" $ forAll type_ $ \t -> readType (showType t) === Right t
   , testProperty "a name is taken once in a scope" propScope ]
   where
+    placed fs = noNotes { nFiles = M.fromList [ (OfFunc a, f) | (a, f) <- fs ] }
+    arrayAnd t f = noNotes { nGlobals = M.singleton 0x20 noGlobal { gnName = Just "speed", gnType = Just t }, nStructs = M.singleton "s" (Struct 4 [Field 0 U8 f]) }
     image = "[image]\nfile = \"fw.bin\"\nisa = \"C28x\"\nbase = 0\n"
     field (o, t) = Field o (scalarOf t) ("f" ++ show o)
     scalarOf t = case readType t of { Right (Scalar s) -> s; _ -> error t }
@@ -132,9 +147,14 @@ propScope = once $ case start of
     free n t new = counterexample (show t ++ " " ++ new) (not (isLeft (setName regs t new n)))
 
 notesFile :: Gen NotesFile
-notesFile = NotesFile <$> (ImageRef <$> text <*> text <*> (fromInteger <$> number) <*> listOf (Copy <$> word <*> word <*> word)) <*> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> mapOf text struct)
+notesFile = do
+  image <- ImageRef <$> text <*> text <*> (fromInteger <$> number) <*> listOf (Copy <$> word <*> word <*> word)
+  structs <- mapOf name struct
+  let item = oneof ([OfFunc <$> word, OfGlobal <$> number] ++ [ elements (map OfStruct (M.keys structs)) | not (M.null structs) ])
+  NotesFile image <$> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> pure structs
+                             <*> mapOf item text <*> (S.fromList <$> listOf item))
   where
-    func = FuncNote <$> opt text <*> opt text <*> mapOf text text <*> mapOf text name
+    func = FuncNote <$> opt text <*> opt text <*> mapOf text text <*> mapOf text name <*> (S.fromList <$> listOf text)
     name = listOf1 (elements "abc_1")
     global = GlobalNote <$> opt text <*> opt text <*> opt type_
     struct = Struct <$> number <*> listOf (Field <$> number <*> scalar <*> text)
