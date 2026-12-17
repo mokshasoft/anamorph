@@ -86,6 +86,7 @@ import           Disasm.Decompile.Print
   ( Ctx(Ctx)
   , FloatVotes(fvNamed)
   , Globals(gFloatAt, gFloats, gPointers, gSizes, gVotes)
+  , Known(knRecords)
   , arrayDecls
   , arraysOf
   , called
@@ -96,6 +97,7 @@ import           Disasm.Decompile.Print
   , globalsOf
   , hexA
   , intoStructs
+  , knownFrom
   , layoutDecl
   , loadedPointers
   , lowerC
@@ -110,7 +112,6 @@ import           Disasm.Decompile.Print
   , recordsOf
   , render
   , signVotes
-  , structRecords
   , stype
   , usedRegs
   )
@@ -411,9 +412,9 @@ decompileWith isa sem img valid prog entry =
       csT      = sugar (structured bs3)
       used     = gotoCounts csT
       -- the printer reads the lowered IR
-      cs       = map (intoStructs unitBits structs . lowerC) csT
-      structs  = structRecords valid
-      recs     = recordsOf unitBits structs
+      cs       = map (intoStructs rm unitBits known . lowerC) csT
+      known    = knownFrom valid
+      recs     = recordsOf unitBits (knRecords known)
       stkSlots = [ (slotName rm c, s) | s@(c, _) <- maybe [] sigStack (sigAt entry)
                                       , s `elem` frIncoming frame || c `elem` M.elems (frSlots frame) ]
       stkParams = map fst stkSlots
@@ -430,7 +431,7 @@ decompileWith isa sem img valid prog entry =
       typed = M.fromList [ (v, scalarKind t) | (v, _, t) <- scalars ]
       scalars = [ (v, scalarBits t, t) | (a, g) <- M.toList (nGlobals notes), Just (Scalar t) <- [gnType g]
                                        , Just (MemVar v) <- [rmMemSym rm a (scalarBits t)] ]
-      globals  = let gl = globalsOf rm varBits unitBits floats cs
+      globals  = let gl = globalsOf rm varBits unitBits known floats cs
                  in gl { gPointers = pointerFacts rm unitBits varBits entry params said (S.union ptrs said) floats cs
                        , gSizes = M.unionWith max (gSizes gl) (M.fromList [ (v, n) | (v, n, _) <- scalars, M.member v (gSizes gl) ]) }
       -- every name the printed code uses has a width: a frame local, a
@@ -477,8 +478,8 @@ decompileWith isa sem img valid prog entry =
         where
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed
-          pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
-          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog)
+          pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits known (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
+          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known
           loaded e = placeOf rm entry (`M.member` pointers) e >>= (`M.lookup` solved)
           pointers = M.fromList [ (v, l) | (Var f v, l) <- M.toList solved, f == entry ]
           -- declared signed: the variables mostly read that way
@@ -492,7 +493,7 @@ decompileWith isa sem img valid prog entry =
           floatAt = M.keysSet (M.filter (> 0) (gFloatAt gl))
           kinds = M.unions [typed, M.fromSet (const Floating) floating, M.fromSet (const Signed) signed]
           typeOf v = stypeHere (M.findWithDefault Unsigned v kinds) :: Int -> String
-          arrays = arraysOf rm unitBits (recs gl) (concatMap cExprs cs)
+          arrays = arraysOf rm unitBits known (recs gl) (concatMap cExprs cs)
           sig   = maybe "" ((++ " ") . hdKeyword) handler ++ retType ++ " sub_" ++ hexA entry ++ "("
                      ++ (if null params then "void" else intercalate ", " [ declared r | r <- params ])
                      ++ ")"
@@ -513,7 +514,7 @@ decompileWith isa sem img valid prog entry =
                  -- a CPU control register is the machine's, not the function's
                  ++ [ d | r <- S.toList used', Just (Declared d) <- [rmControl rm r] ]
                  ++ recordDecls unitBits floatAt (recordsIn rm unitBits (recs gl) (concatMap cExprs cs))
-                 ++ arrayDecls floatAt arrays
+                 ++ arrayDecls known floatAt arrays
                  ++ concatMap (layoutDecl unitBits) (nub (M.elems pointers ++ mapMaybe loaded (loadedPointers rm cs) ++ [ l | c <- cs, (g, v) <- passed c, Just l <- [M.lookup (Var g v) (solved)] ]))
                  ++ remarks ++ [sig, "{"]
                  ++ map ("    " ++) (regDecls ++ decls ++ frameDecl ++ fillFrame

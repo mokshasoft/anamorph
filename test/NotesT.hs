@@ -25,7 +25,7 @@ import           Disasm.Notes
   , Notes(Notes)
   , Scalar
   , Struct(Struct)
-  , Type(Pointer, Scalar, Structs)
+  , Type(Array, Pointer, Scalar, Structs)
   , checkStruct
   , noNotes
   , readType
@@ -146,7 +146,7 @@ notesFile = NotesFile <$> (ImageRef <$> text <*> text <*> (fromInteger <$> numbe
     text = listOf (oneof [elements "ab_-.\"\\\n\t#[]= ", arbitrary])
 
 type_ :: Gen Type
-type_ = oneof [Scalar <$> scalar, Pointer <$> listOf1 (elements "abc_1"), Structs <$> listOf1 (elements "abc_1") <*> choose (1, 99)]
+type_ = oneof [Scalar <$> scalar, Array <$> scalar <*> choose (1, 99), Pointer <$> listOf1 (elements "abc_1"), Structs <$> listOf1 (elements "abc_1") <*> choose (1, 99)]
 
 scalar :: Gen Scalar
 scalar = arbitraryBoundedEnum

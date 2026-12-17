@@ -6,6 +6,7 @@
 module Disasm.Decompile.Access
   ( addrSum
   , arrayAccess
+  , elementIndex
   , indexedAccess
   , stridedAccess
   , pointerBase
@@ -52,17 +53,18 @@ arrayAccess :: RegModel -> Int -> Expr -> Int -> Maybe (Integer, Expr)
 arrayAccess rm unitBits a n
   | k >= 0x1000, not (null ts), "sp0" `notElem` regsOf a, n >= unitBits, r == 0, k `mod` size == 0
   , Just (MemVar _) <- rmMemSym rm k n
-  , Just is <- mapM element ts = Just (k, foldl1 (Bin Add) is)
+  , Just is <- mapM element ts = Just (k, total [ i | i <- is, i /= Const 0 ])
   | otherwise = Nothing
   where
     (ts, k) = addrSum rm a
     (size, r) = toInteger n `divMod` toInteger unitBits
     element = elementIndex size
+    total is = if null is then Const 0 else foldl1 (Bin Add) is
 
 -- | A term of an address, in elements of that size.
 elementIndex :: Integer -> Expr -> Maybe Expr
 elementIndex size t
-  | size == 1 = Just t
+  | size == 1 = Just (case t of { Bin Mul x (Const 1) -> x; _ -> t })
   | otherwise = case t of
       Bin Shl x (Const c) | c >= 0, c < 32, Just j <- over (2 ^ c) -> Just (times x j)
       Bin Mul x (Const c) | Just j <- over c -> Just (times x j)

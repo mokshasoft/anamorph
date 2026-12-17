@@ -27,7 +27,7 @@ import           Disasm.Notes
   ( FuncNote(fnName, fnVars)
   , GlobalNote(gnName, gnType)
   , Notes(nFuncs, nGlobals)
-  , Type(Structs)
+  , Type(Array, Structs)
   , isPart
   , isStart
   , validName
@@ -114,7 +114,7 @@ rename wanted text = (concatMap put toks, refused)
 -- | The renaming the notes ask for, of the names a function's text uses.
 -- A global's name is for the variable; other ways the code gets at the
 -- same memory are made from it: @x_arr@ for an array that starts there,
--- @x_raw@ for the variable where @x@ is an array of structs.
+-- @x_raw@ for the variable where @x@ is an array of structs, or of numbers.
 namesFrom :: Notes -> Word64 -> S.Set String -> M.Map String String
 namesFrom notes entry used = M.union vars (M.fromList [ (i, n) | i <- S.toList used, Just n <- [new i] ])
   where
@@ -122,11 +122,14 @@ namesFrom notes entry used = M.union vars (M.fromList [ (i, n) | i <- S.toList u
     new i = case break (== '_') i of
       ("sub", '_' : h) | Just (a, "") <- hexAt h -> fnName =<< M.lookup (fromInteger a) (nFuncs notes)
       (p, '_' : h) | p `elem` ["g", "c", "rom", "arr", "rec"], Just (a, more) <- hexAt h, Just g <- M.lookup a (nGlobals notes) ->
-        (++ suffix p (isStructs g) ++ more) <$> gnName g
+        (++ suffix p (gnType g) ++ more) <$> gnName g
       _ -> Nothing
     hexAt h = case readHex h of { [(a, more)] | all (/= ' ') more, take 1 more `elem` ["", "_"] -> Just (a, more); _ -> Nothing }
-    isStructs g = case gnType g of { Just (Structs _ _) -> True; _ -> False }
-    suffix p structs = case p of
-      "arr" -> "_arr"
-      "rec" -> if structs then "" else "_rec"
-      _     -> if structs then "_raw" else ""
+    suffix p t = case (p, t) of
+      ("arr", Just (Array _ _))   -> ""
+      ("arr", _)                  -> "_arr"
+      ("rec", Just (Structs _ _)) -> ""
+      ("rec", _)                  -> "_rec"
+      (_, Just (Array _ _))       -> "_raw"
+      (_, Just (Structs _ _))     -> "_raw"
+      _                           -> ""

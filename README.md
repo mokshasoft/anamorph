@@ -169,7 +169,7 @@ anamorph name sub_3e1234 read_channel          # a function, as it prints
 anamorph name read_channel:AL index            # its parameter or local
 anamorph name g_9000 channels g_9100 count     # globals; any number of pairs at once
 anamorph struct channel 0x20 2:u16:gain 3:i16:offset   # size, offset:type:name ...
-anamorph type channels 'struct channel[8]'     # or u8 u16 u32 i8 i16 i32
+anamorph type channels 'struct channel[8]'     # or u8 u16 u32 i8 i16 i32, u8[256] ...
 anamorph type read_channel:XAR4 'struct channel *'   # what a pointer points at
 anamorph comment read_channel "one channel's settings"
 anamorph show read_channel                     # its C, with the notes

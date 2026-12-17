@@ -8,7 +8,7 @@
 --   anamorph show [--out DIR] [FUNCTION...] its C, with the notes; or of all functions
 --   anamorph name THING NAME ...            "" takes a name away
 --   anamorph comment THING TEXT ...
---   anamorph type GLOBAL TYPE ...           u16, i32, struct NAME[COUNT], struct NAME *
+--   anamorph type GLOBAL TYPE ...           u16, i32, u8[COUNT], struct NAME[COUNT], struct NAME *
 --   anamorph type FUNCTION:VARIABLE TYPE    struct NAME *
 --   anamorph struct NAME SIZE OFFSET:TYPE:FIELD...
 --   anamorph orphans                        entries nothing in the image matches

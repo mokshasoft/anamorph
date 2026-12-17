@@ -31,7 +31,7 @@ main = do
                        \  anamorph show [--out DIR] [FUNCTION...]   (or all)\n\
                        \  anamorph name (FUNCTION | GLOBAL | FUNCTION:VARIABLE) NAME ...   (any number of pairs)\n\
                        \  anamorph comment (FUNCTION | GLOBAL) TEXT ...\n\
-                       \  anamorph type GLOBAL (u8 | u16 | u32 | i8 | i16 | i32 | 'struct NAME[COUNT]' | 'struct NAME *')\n\
+                       \  anamorph type GLOBAL (u8 | u16 | u32 | i8 | i16 | i32 | 'u8[COUNT]' | 'struct NAME[COUNT]' | 'struct NAME *')\n\
                        \  anamorph type FUNCTION:VARIABLE 'struct NAME *'\n\
                        \  anamorph struct NAME SIZE OFFSET:TYPE:FIELD...\n\
                        \  anamorph orphans"

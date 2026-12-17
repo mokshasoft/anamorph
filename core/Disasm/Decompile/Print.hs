@@ -21,7 +21,8 @@ module Disasm.Decompile.Print
   , pointedVars
   , globalsOf
   , recordsOf
-  , structRecords
+  , Known(knRecords)
+  , knownFrom
   , intoStructs
   , recordsIn
   , recordDecls
@@ -46,12 +47,13 @@ module Disasm.Decompile.Print
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, isPrefixOf, stripPrefix)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (fromMaybe, isJust, isNothing)
+import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Access
   ( addrSum
   , arrayAccess
+  , elementIndex
   , indexedAccess
   , loadedBase
   , pointerBase
@@ -111,7 +113,7 @@ import           Disasm.Notes
   , GlobalNote(gnType)
   , Notes(nGlobals, nStructs)
   , Struct(stFields, stSize)
-  , Type(Structs)
+  , Type(Array, Structs)
   , Valid
   , scalarBits
   , validNotes
@@ -167,11 +169,11 @@ instance Semigroup Globals where
 instance Monoid Globals where
   mempty = Globals M.empty S.empty M.empty M.empty M.empty mempty
 
-globalsOf :: RegModel -> (String -> Int) -> Int -> FloatVotes -> [PC] -> Globals
-globalsOf rm bits unitBits floats cs =
+globalsOf :: RegModel -> (String -> Int) -> Int -> Known -> FloatVotes -> [PC] -> Globals
+globalsOf rm bits unitBits known floats cs =
   Globals sizes (stridedIn rm unitBits (concatMap cExprs cs)) (M.intersectionWith const (fvNamed floats) sizes) (fvInArrays floats)
           (M.intersectionWith const (fst (signVotes rm bits cs)) sizes) mempty
-  where sizes = globalSizes rm cs
+  where sizes = globalSizes rm unitBits known cs
 
 stridedIn :: RegModel -> Int -> [Expr] -> S.Set (Integer, Integer, Int)
 stridedIn rm unitBits es = S.fromList
@@ -184,7 +186,22 @@ data Record = Record
   , recKnown :: !(M.Map Integer (String, Kind))  -- ^ from the notes: a field's name and kind
   }
 
--- | The arrays of structs the notes give, with how many structs each has.
+-- | What the notes say is at fixed addresses: the arrays of structs, with
+-- how many structs each has, and the arrays of numbers.
+data Known = Known { knRecords :: ![(Record, Integer)], knArrays :: ![KnownArray] }
+
+data KnownArray = KnownArray { kaBase :: !Integer, kaCount :: !Integer, kaBits :: !Int, kaKind :: !Kind }
+
+knownFrom :: Valid -> Known
+knownFrom valid = Known (structRecords valid)
+  [ KnownArray a count (scalarBits t) (scalarKind t) | (a, g) <- M.toList (nGlobals (validNotes valid)), Just (Array t count) <- [gnType g] ]
+
+-- | The array of numbers that an address is in: its start, and the index of
+-- the element that starts there.
+inKnown :: Int -> Known -> Integer -> Maybe (KnownArray, Integer)
+inKnown unitBits known k = listToMaybe
+  [ (a, i) | a <- knArrays known, (i, 0) <- [(k - kaBase a) `divMod` unitsIn unitBits (kaBits a)], i >= 0, i < kaCount a ]
+
 structRecords :: Valid -> [(Record, Integer)]
 structRecords valid =
   [ ( Record (showHex a "") a (stSize s) [ (fdOffset f, scalarBits (fdType f)) | f <- stFields s ]
@@ -194,28 +211,45 @@ structRecords valid =
   where notes = validNotes valid
 
 -- | The address of an n-bit access, as 'intoStructs' has it.
-structAddr :: Int -> [(Record, Integer)] -> Int -> Expr -> Expr
-structAddr unitBits known n e = case e of
-  Const a | (r, i, o) : _ <- [ (r, i, o) | (r, count) <- known, a >= recBase r
+--
+-- In an array of numbers the part of the address that does not vary is an
+-- index too, also where it is 0: then no other struct can be seen in it.
+structAddr :: RegModel -> Int -> Known -> Int -> Expr -> Expr
+structAddr rm unitBits known n e = case e of
+  Const a | (r, i, o) : _ <- [ (r, i, o) | (r, count) <- knRecords known, a >= recBase r
                                          , let (i, o) = (a - recBase r) `divMod` recStride r
                                          , i < count, (o, n) `elem` recFields r, recStride r > unitsIn unitBits n ]
     -> Bin Add (Bin Mul (Const i) (Const (recStride r))) (Const (recBase r + o))
+  _ | (ts, k) <- addrSum rm e, Just (a, i) <- inKnown unitBits known k, kaBits a == n, "sp0" `notElem` regsOf e
+    , let size = unitsIn unitBits n
+    , all (isJust . elementIndex size) ts
+    -> Bin Add (foldl1 (Bin Add) (ts ++ [Bin Mul (Const i) (Const size)])) (Const (kaBase a))
   _ -> e
 
 -- | An access to a field of a known struct at a fixed address, as the
 -- access to an array of structs it is: @base + i * size + offset@. From
 -- here on it is an access like any other to that array (declared, and its
 -- sign counted, as one), not to a variable of its own.
-intoStructs :: Int -> [(Record, Integer)] -> PC -> PC
-intoStructs unitBits known = mapExprs go
+intoStructs :: RegModel -> Int -> Known -> PC -> PC
+intoStructs rm unitBits known = mapExprs go
   where
     go e = case e of
+      MemE a n | Just (w, o) <- partOf n a -> Bin And (if o == 0 then go w else Bin Shr (go w) (Const o)) (Const (2 ^ n - 1))
       MemE a n  -> MemE (place n (go a)) n
       Bin o a b -> Bin o (go a) (go b)
       Un o a    -> Un o (go a)
       Sel c a b -> Sel (go c) (go a) (go b)
       _         -> e
-    place = structAddr unitBits known
+    place = structAddr rm unitBits known
+    -- a read of a part of an element of an array of numbers: the element,
+    -- and where in it
+    partOf n a = listToMaybe
+      [ (MemE (foldr (Bin Add) (Const (k - o)) ts) (kaBits arr), o * toInteger unitBits)
+      | let (ts, k) = addrSum rm a, "sp0" `notElem` regsOf a, n >= unitBits
+      , arr <- knArrays known, kaBits arr > n
+      , let size = unitsIn unitBits (kaBits arr)
+            (i, o) = (k - kaBase arr) `divMod` size
+      , i >= 0, i < kaCount arr, all (isJust . elementIndex size) ts, o * toInteger unitBits + toInteger n <= toInteger (kaBits arr) ]
     mapExprs f c = case c of
       PStmt s       -> PStmt (stmt f s)
       PIf e a b     -> PIf (cond f e) (map (mapExprs f) a) (map (mapExprs f) b)
@@ -313,18 +347,24 @@ fieldKind floats r o n = case M.lookup o (recKnown r) of
 
 -- | The arrays the code accesses (but not as a record's field): address,
 -- and the element widths used.
-arraysOf :: RegModel -> Int -> [Record] -> [Expr] -> M.Map Integer [Int]
-arraysOf rm unitBits rs es = M.map (S.toList . S.fromList) (M.fromListWith (++)
+--
+-- (And those from the notes whose address it uses.)
+arraysOf :: RegModel -> Int -> Known -> [Record] -> [Expr] -> M.Map Integer [Int]
+arraysOf rm unitBits known rs es = M.map (S.toList . S.fromList) (M.fromListWith (++) (
   [ (k, [n]) | e <- es, MemE a n <- universeE e, isNothing (fieldAccess rm unitBits rs a n)
-             , Just (k, _) <- [arrayAccess rm unitBits a n] ])
+             , Just (k, _) <- [arrayAccess rm unitBits a n] ]
+  ++ [ (kaBase a, [kaBits a]) | Const k <- es, Just (MemVar _) <- [pointedSym rm unitBits k], Just (a, _) <- [inKnown unitBits known k] ]))
 
 -- | The macros 'arrayAccess' relies on, one per array and element width.
-arrayDecls :: S.Set (Integer, Integer, Int) -> M.Map Integer [Int] -> [String]
-arrayDecls floats arrs =
-  [ "#define " ++ arrayName arrs k n ++ " ((volatile " ++ stype (elementKind floats k n) n ++ " *)0x" ++ showHex k ")" | (k, ns) <- M.toList arrs, n <- ns ]
+arrayDecls :: Known -> S.Set (Integer, Integer, Int) -> M.Map Integer [Int] -> [String]
+arrayDecls known floats arrs =
+  [ "#define " ++ arrayName arrs k n ++ " ((volatile " ++ stype (elementKind known floats k n) n ++ " *)0x" ++ showHex k ")" | (k, ns) <- M.toList arrs, n <- ns ]
 
-elementKind :: S.Set (Integer, Integer, Int) -> Integer -> Int -> Kind
-elementKind floats k n = if (0, k, n) `S.member` floats then Floating else Unsigned
+elementKind :: Known -> S.Set (Integer, Integer, Int) -> Integer -> Int -> Kind
+elementKind known floats k n
+  | a : _ <- [ a | a <- knArrays known, kaBase a == k, kaBits a == n ] = kaKind a
+  | (0, k, n) `S.member` floats = Floating
+  | otherwise = Unsigned
 
 arrayName :: M.Map Integer [Int] -> Integer -> Int -> String
 arrayName arrs k n = "arr_" ++ showHex k (case M.lookup k arrs of
@@ -350,6 +390,7 @@ data Ctx = Ctx
   , cxLoaded  :: Expr -> Maybe Layout   -- ^ what a pointer read from memory points at
   , cxParam   :: Word64 -> String -> Maybe Layout -- ^ and other functions' parameters
   , cxCode    :: Word64 -> Bool        -- ^ is there a function at this address?
+  , cxKnown   :: Known                 -- ^ what the notes say is at fixed addresses
   }
 
 -- | The structured C in the lowered IR (64-bit patterns), which the
@@ -403,11 +444,11 @@ lowerC c = case c of
 
 -- | Global variables used, each declared with its widest access (one whose
 -- address is all that is used, as a byte).
-globalSizes :: RegModel -> [PC] -> M.Map String Int
-globalSizes rm cs = M.fromListWith max
+globalSizes :: RegModel -> Int -> Known -> [PC] -> M.Map String Int
+globalSizes rm unitBits known cs = M.fromListWith max
   [ (g, n) | e <- concatMap cExprs cs, MemE (Const k) n <- universeE e
            , Just (MemVar g) <- [rmMemSym rm k n] ]
-  `M.union` M.fromList [ (g, 8) | Const k <- concatMap cExprs cs, Just (MemVar g) <- [rmPtrSym rm k] ]
+  `M.union` M.fromList [ (g, 8) | Const k <- concatMap cExprs cs, isNothing (inKnown unitBits known k), Just (MemVar g) <- [rmPtrSym rm k] ]
 
 -- | Registers mentioned anywhere (to declare only locals still used).
 usedRegs :: [PC] -> S.Set String
@@ -559,8 +600,8 @@ pointedSym rm unitBits k = case rmPtrSym rm k of
 
 -- | The variables whose addresses are given to pointers (which variables are
 -- pointers, and which parameters of other functions).
-pointedVars :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> [PC] -> [String]
-pointedVars rm unitBits isPtr isParam cs = [ v | Const k <- given', Just (MemVar v) <- [pointedSym rm unitBits k] ]
+pointedVars :: RegModel -> Int -> Known -> (String -> Bool) -> (Word64 -> String -> Bool) -> [PC] -> [String]
+pointedVars rm unitBits known isPtr isParam cs = [ v | Const k <- given', isNothing (inKnown unitBits known k), Just (MemVar v) <- [pointedSym rm unitBits k] ]
   where
     given' = concat [ case s of
       Set r e | isPtr r -> [e]
@@ -573,6 +614,8 @@ asPointer ctx l e = case e of
   Const k | Just s <- pointedSym (cxRm ctx) (cxUnit ctx) k -> case s of
     MemIO p | Just d <- rmDevice (cxRm ctx) k, loChip l, dvStruct d == loName l -> p
             | otherwise -> "(" ++ pointerType l ++ ")" ++ p
+    MemVar _ | Just (t, a) <- knownElement ctx k ->
+                 if loOnly l == Just (kaBits a, kaKind a) then t else "(" ++ pointerType l ++ ")" ++ t
     MemVar v | Just (n, kd) <- loOnly l, M.lookup v (cxGlobals ctx) == Just n, kindOfVar ctx v == kd -> '&' : v
              | otherwise -> "(" ++ pointerType l ++ ")&" ++ v
   RegE r | Just l == M.lookup r (cxPointers ctx) -> r
@@ -824,12 +867,24 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg 
     argBits r = if isStackArg r then 64 else cxBits ctx r
 callText _ _ = ""
 
+-- | The address of an element of an array from the notes, as a pointer.
+knownElement :: Ctx -> Integer -> Maybe (String, KnownArray)
+knownElement ctx k = case inKnown (cxUnit ctx) (cxKnown ctx) k of
+  Just (a, i) -> Just (let name = arrayName (cxArrays ctx) (kaBase a) (kaBits a) in if i == 0 then name else "&" ++ name ++ "[" ++ show i ++ "]", a)
+  Nothing     -> Nothing
+
+-- | What is at an address, as a pointer to it.
+addressText :: Ctx -> Integer -> MemSym -> String
+addressText ctx k s = case s of
+  MemIO p  -> p
+  MemVar v -> maybe ('&' : v) fst (knownElement ctx k)
+
 -- | A value of which only the low nd bits are kept (an assignment to an
 -- nd-bit variable, an nd-bit store, an nd-bit argument).
 cValN :: Ctx -> Int -> Expr -> String
 -- (An address is a number here, so a pointer is converted.)
 cValN ctx _ (Const k) | Just s <- rmPtrSym (cxRm ctx) k =
-  "(uint" ++ show (cWidth (rmAddrBits (cxRm ctx))) ++ "_t)" ++ (case s of { MemIO p -> p; MemVar v -> '&' : v })
+  "(uint" ++ show (cWidth (rmAddrBits (cxRm ctx))) ++ "_t)" ++ addressText ctx k s
 cValN ctx nd e = strip (pTxt (cP ctx nd e))
 
 cLval :: Ctx -> Expr -> Int -> String
@@ -854,7 +909,7 @@ kindAt ctx (Const a) n | a >= 0 = case rmMemSym (cxRm ctx) a n of
   _ -> Unsigned
 kindAt ctx e n
   | Just (r, _, o) <- fieldAccess (cxRm ctx) (cxUnit ctx) (cxRecords ctx) e n = fieldKind (cxFloatAt ctx) r o n
-  | Just (k, _) <- arrayAccess (cxRm ctx) (cxUnit ctx) e n = elementKind (cxFloatAt ctx) k n
+  | Just (k, _) <- arrayAccess (cxRm ctx) (cxUnit ctx) e n = elementKind (cxKnown ctx) (cxFloatAt ctx) k n
   | Just (_, k) <- throughPointer ctx e n = k
   | otherwise = Unsigned
 
@@ -1480,24 +1535,24 @@ log2 n = length (takeWhile (< n) (iterate (* 2) 1))
 -- | Print one expression as C (for tests): variable widths from the
 -- function given.
 printExpr :: RegModel -> (String -> Int) -> M.Map String Kind -> Expr -> String
-printExpr rm bits kinds = cCond (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False))
+printExpr rm bits kinds = cCond (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []))
 
 -- | Print one expression whose value is kept only to its low nd bits.
 printExprN :: RegModel -> (String -> Int) -> M.Map String Kind -> Int -> Expr -> String
-printExprN rm bits kinds nd = cValN (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False)) nd
+printExprN rm bits kinds nd = cValN (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] [])) nd
 
 -- | An expression in a position that supplies its own parentheses.
 -- | Memory accesses (address, width) as lvalues, with the declarations they
 -- need (for the test suite).
 printAccesses :: Valid -> RegModel -> (String -> Int) -> M.Map String Kind -> Int -> [(Expr, Int)] -> ([String], [String])
-printAccesses notes rm bits kinds unitBits as0 = (recordDecls unitBits S.empty (recordsIn rm unitBits recs es) ++ arrayDecls S.empty arrs, [ cLval ctx a n | (a, n) <- as ])
+printAccesses notes rm bits kinds unitBits as0 = (recordDecls unitBits S.empty (recordsIn rm unitBits recs es) ++ arrayDecls known S.empty arrs, [ cLval ctx a n | (a, n) <- as ])
   where
-    as   = [ (structAddr unitBits known n a, n) | (a, n) <- as0 ]
-    known = structRecords notes
+    as   = [ (structAddr rm unitBits known n a, n) | (a, n) <- as0 ]
+    known = knownFrom notes
     es   = [ MemE a n | (a, n) <- as ]
-    recs = recordsOf unitBits known mempty { gStrided = stridedIn rm unitBits es }
-    arrs = arraysOf rm unitBits recs es
-    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False)
+    recs = recordsOf unitBits (knRecords known) mempty { gStrided = stridedIn rm unitBits es }
+    arrs = arraysOf rm unitBits known recs es
+    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) known
 
 cCond :: Ctx -> Expr -> String
 cCond ctx e = strip (cExpr ctx e)
