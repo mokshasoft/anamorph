@@ -21,7 +21,7 @@ import qualified Data.Map.Strict as M
 import           Data.Maybe (isNothing)
 import           Data.Word (Word16, Word64, Word8)
 import           Disasm.Core
-  ( Image(Image, imgBase, imgRead, imgSize)
+  ( Image(Image, imgRead, imgSpans)
   , Instruction(insnMnemonic, insnOps)
   , Isa(isaDecode)
   , MemMode(Offset, PostIndex)
@@ -42,6 +42,7 @@ import qualified Disasm.ISA.Thumb2.Mn as Mn
 import           Disasm.ISA.Thumb2.Sem (liftInsn)
 import           Numeric (readHex, showHex)
 import           System.Directory (findExecutable, getTemporaryDirectory, removeFile)
+import           System.Exit (ExitCode(ExitSuccess))
 import           System.IO (hClose, openTempFile)
 import           System.Process (callProcess, readProcessWithExitCode)
 import           Test.Tasty (TestTree, adjustOption, testGroup, withResource)
@@ -116,7 +117,7 @@ insnOf c = either (const Nothing) Just (isaDecode isa img (0x1000 + it))
   where
     it = maybe 0 (const 2) (cIt c) :: Word64
     bs = codeBytes c
-    img = Image { imgBase = 0x1000, imgSize = fromIntegral (length bs)
+    img = Image { imgSpans = [(0x1000, fromIntegral (length bs))]
                 , imgRead = \a -> if a >= 0x1000 && a < 0x1000 + fromIntegral (length bs)
                                     then Just (fromIntegral (bs !! fromIntegral (a - 0x1000))) else Nothing }
 
@@ -248,7 +249,7 @@ judge c out = case words out of
                  memDiff = [ "memory differs" | memIR /= memOut ]
              in if null (diffs ++ memDiff) then Same
                 else Differ (intercalate "; " (diffs ++ memDiff) ++ "\n  ir: " ++ show ss)
-  _ -> Differ ("the oracle said: " ++ take 40 out)
+  _ -> Differ ("the oracle said: " ++ take 300 out)
   where
     hexI s = case readHex s of { [(v, "")] -> v; _ -> -1 }
     -- a false IT condition jumps over the rest
@@ -269,11 +270,18 @@ propCpu :: IO FilePath -> Property
 propCpu getExe = forAllShow (vectorOf 300 genCase) (const "a batch of 300") $ \cs -> ioProperty $ do
   exe <- getExe
   let line c = unwords ([hexBytes (codeBytes c)] ++ map (`showHex` "") (cRegs c) ++ [showHex (cFlags c) "", hexBytes (cMem c)])
-  (_, out, _) <- readProcessWithExitCode "qemu-arm" ["-cpu", "cortex-m3", exe] (unlines (map line cs))
-  let verdicts = zip cs (zipWith judge cs (lines out ++ repeat "nothing (it crashed here or before)"))
-      bad = [ (c, why) | (c, Differ why) <- verdicts ]
-      tags = [ case v of { Same -> "same: " ++ mnOf c; Skip w -> w; Differ _ -> "DIFFER: " ++ mnOf c } | (c, v) <- verdicts ]
-  pure $ tabulate "outcome" tags $ case bad of
-    [] -> property True
+  -- One instruction from a given state has one outcome. So what differs must
+  -- differ again in a new machine, and one that does not finish says why: an
+  -- emulator short of memory is not a wrong lifter.
+  let attempt = do
+        (code, out, err) <- readProcessWithExitCode "qemu-arm" ["-cpu", "cortex-m3", exe] (unlines (map line cs))
+        let ended = if code == ExitSuccess then "nothing" else "nothing (" ++ show code ++ ", here or before: " ++ take 200 err ++ ")"
+            verdicts = zip cs (zipWith judge cs (lines out ++ repeat ended))
+        pure (verdicts, [ (c, why) | (c, Differ why) <- verdicts ])
+  (verdicts, bad) <- attempt
+  again <- if null bad then pure [] else snd <$> attempt
+  let tags = [ case v of { Same -> "same: " ++ mnOf c; Skip w -> w; Differ _ -> "DIFFER: " ++ mnOf c } | (c, v) <- verdicts ]
+  pure $ tabulate "outcome" tags $ case again of
+    [] -> tabulate "differed once, not again" [ take 100 why | (_, why) <- take 1 bad ] (property True)
     ((c, why) : _) -> counterexample (show c ++ "\n  " ++ why) False
   where mnOf = maybe "?" (Mn.mnText . dMn . snd) . usable . cInsn

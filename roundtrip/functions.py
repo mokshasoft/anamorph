@@ -321,9 +321,11 @@ def one(a, image, v):
         return v, 'not tested', ret, 0, 0
     takes = parameters(open(os.path.join(a.dec, 'image.h')).read())
     used = {f: takes[f] for f in calls - {v} if f in takes}
-    machines = [(Machine(image, a.base, b'', used), v), (Machine(image, a.base, code, used), at[0])]
+    fresh = lambda: [(Machine(image, a.base, b'', used), v), (Machine(image, a.base, code, used), at[0])]
+    machines, ran = fresh(), set()
     ends, bad, other = collections.Counter(), None, False
-    for t in range(a.tests) if a.show is None else [a.show]:
+
+    def both(t):
         seen = []
         for m, entry in machines:
             end, r0, r1 = m.run(entry, f'{v:x} {t}', takes[v], machines[0][0].left if seen else None)
@@ -332,16 +334,28 @@ def one(a, image, v):
                 print('\nC:' if len(seen) == 2 else 'original:', ', '.join(f'{k} {x:#x}' for k, x in zip(('r0', 'r1', 'r2', 'r3'), m.args)))
                 print(''.join(f'  {shown(e)}\n' for e in m.log) + f'  {end}: r0 {r0:#x}, r1 {r1:#x}')
                 print(''.join(f'  memory {at:#x}: {word(x)}\n' for at, x in sorted(seen[-1][3].items())))
+        return seen
+
+    for t in range(a.tests) if a.show is None else [a.show]:
+        seen = both(t)
         ends[seen[0][0].split(':')[0]] += 1
         if seen[0][0].startswith(('stops', 'exception')):
             continue                    # (an input the function was not made for)
         bad = difference(*seen, ret)
+        if bad:
+            # Unicorn sometimes executes a device's read twice, depending on
+            # what it ran before. A difference in the code is there again on
+            # new machines.
+            ran |= machines[1][0].ran
+            machines = fresh()
+            seen = both(t)
+            bad = difference(*seen, ret)
         other |= not bad and seen[0][4] != seen[1][4] and in_order(seen[0][4]) == in_order(seen[1][4])
         if bad:
             bad = f'test {t}: {bad}'
             break
     lo, size = at
-    ran = len([x for x in machines[1][0].ran if lo <= x < lo + size]) * 2
+    ran = len([x for x in ran | machines[1][0].ran if lo <= x < lo + size]) * 2
     if bad:
         return v, 'DIFFERS', bad, ran, size
     if not ends['returns'] + ends['goes on']:

@@ -13,11 +13,7 @@ import           Data.Either (isLeft)
 import           Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import           Data.Word (Word16, Word64)
-import           Disasm.Core
-  ( Image(Image, imgBase, imgRead, imgSize)
-  , Isa(isaSem)
-  , Semantics(semRegs)
-  )
+import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
 import           Disasm.Decompile (Printed(prRefused, prText), decompileFunc, decompileNoted)
 import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
@@ -41,9 +37,9 @@ import           Disasm.Notes
   , FuncNote(FuncNote, fnTypes)
   , GlobalNote(gnComment, gnName, gnType)
   , Notes(Notes, nFuncs, nGlobals, nStructs)
-  , Scalar(I16, I8, U32)
+  , Scalar(I16, I8, U16, U32)
   , Struct(Struct)
-  , Type(Scalar, Structs)
+  , Type(Array, Scalar, Structs)
   , noFunc
   , noGlobal
   , noNotes
@@ -68,7 +64,7 @@ import           Test.Tasty.QuickCheck
 -- | Flash from 0x08000000: each function's halfwords 0x40 bytes apart, and
 -- @bx lr@ everywhere else.
 image :: [[Word16]] -> Image
-image fs = Image { imgBase = flash, imgSize = 0x200, imgRead = byte }
+image fs = Image { imgSpans = [(flash, 0x200)], imgRead = byte }
   where
     byte a | a >= flash, a < flash + 0x200 =
                let w = halfword (fromIntegral (a - flash) `div` 2)
@@ -214,6 +210,8 @@ functionTests = testGroup "whole functions"
       [ "/* adds * / up */\n", "uint32_t sum_up(void)", "uint32_t total, r1;", "int16_t gain; ", "pad6[1]; int8_t hi; "
       , "channels[0].sum", "(uint16_t)channels[0].gain", "channels[1].hi = r1;" ]
       ["g_20000100", "sub_", "r0"] []
+  , noted "an array of numbers from the notes" (Array U16 8) []
+      ["#define channels ((volatile uint16_t *)0x20000100)", "channels[2]"] ["rec_", "arr_"] []
   , noted "a name already used in the function is refused" (Structs "channel" 2) [("r0", "r1")] ["uint32_t r0, r1;"] [] ["r0"]
   , noted "a type narrower than an access does not narrow the variable" (Scalar I16) []
       ["extern volatile int32_t channels; /* both */"] ["int16_t channels"] []

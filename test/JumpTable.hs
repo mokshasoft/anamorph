@@ -9,7 +9,7 @@ module JumpTable
 
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
-  ( Image(Image, imgBase, imgRead, imgSize)
+  ( Image(Image, imgRead, imgSpans)
   , Instruction(insnMnemonic, insnOps)
   , Isa(isaDecode)
   , Operand(Field)
@@ -20,7 +20,7 @@ import           Test.Tasty.QuickCheck (Property, (===), once, testProperty)
 
 -- | Halfwords from address 0, followed by code that reads as small offsets.
 image :: [Word16] -> Image
-image ws = Image { imgBase = 0, imgSize = 0x200, imgRead = byte }
+image ws = Image { imgSpans = [(0, 0x200)], imgRead = byte }
   where
     byte a | a < 0x200 = let w = case drop (fromIntegral (a `div` 2)) ws of { (x : _) -> x; [] -> 0x2915 }
                          in Just (if even a then w `mod` 256 else w `div` 256)

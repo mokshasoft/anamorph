@@ -39,7 +39,7 @@ import           Disasm.Notes
   , Notes(nGlobals, nStructs)
   , Scalar(I16, I8, U32, U8)
   , Struct(Struct)
-  , Type(Structs)
+  , Type(Array, Structs)
   , checkNotes
   , noGlobal
   , noNotes
@@ -253,7 +253,7 @@ instance Show Accesses where
 instance Arbitrary Accesses where
   arbitrary = do
     as <- vectorOf 150 $ do
-      k <- (+) <$> elements [0x8000, 0x20000000] <*> choose (0, 40)
+      k <- (+) <$> elements [0x8000, 0x9000, 0x20000000] <*> choose (0, 40)
       ts <- vectorOf 1 term >>= \t1 -> frequency [(3, pure t1), (1, (: t1) <$> term)]
       off <- elements [0, 1, 4, 8, -1, -4]
       a <- summed (Const k : [ Const off | off /= 0 ] ++ ts)
@@ -286,13 +286,16 @@ propAccess (Accesses (as, vss)) = forAll kindsOf $ \sg -> forAll arbitrary $ \no
      conjoin [ runTexts sg (decls ++ decls) [ (a, 64) | (a, _) <- as'' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
              , counterexample "no record is accessed" (any ("rec_" `isPrefixOf`) lvals)
              , counterexample "no field of a known struct is accessed" (not noted || or [ ("." ++ f) `isSuffixOf` l | f <- ["total", "gain", "lo", "hi", "last"], l <- lvals ])
+             , counterexample "an array of the notes is accessed as another" (not noted || or [ "arr_9000" `isPrefixOf` l | l <- lvals ] && null [ () | ((Bin Add t (Const k), 16), l) <- zip as'' lvals, isWhole t, k `elem` [0x9000, 0x9002 .. 0x9026], not ("arr_9000" `isPrefixOf` l) ])
              , counterexample "no array is accessed" (any ("arr_" `isPrefixOf`) lvals) ]
   where
     as' = [ (simplifyE a, n) | (a, n) <- as ]
     -- (a fixed address is otherwise a variable, which has no declaration here)
     random = [ (a, n) | (a, n) <- as', not (isConst a) ]
+    -- an index of whole elements of two bytes
+    isWhole t = case t of { Bin Shl _ (Const c) -> c `elem` [1, 2]; Bin Mul _ (Const c) -> even c; _ -> False }
     isConst a = case a of { Const _ -> True; _ -> False }
     notes = noNotes
-      { nGlobals = M.singleton 0x8000 noGlobal { gnType = Just (Structs "channel" 4) }
+      { nGlobals = M.fromList [ (0x8000, noGlobal { gnType = Just (Structs "channel" 4) }), (0x9000, noGlobal { gnType = Just (Array I16 20) }) ]
       , nStructs = M.singleton "channel" (Struct 12 [Field 0 U32 "total", Field 4 I16 "gain", Field 6 U8 "lo", Field 7 I8 "hi", Field 8 U32 "last"]) }
     ramRm = rm { rmMemSym = \k _ -> if k >= 0x1000 then Just (MemVar ("g_" ++ showHex k "")) else Nothing }

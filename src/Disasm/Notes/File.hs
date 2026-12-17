@@ -20,6 +20,7 @@ import qualified Data.Map.Strict as M
 import           Data.Maybe (catMaybes)
 import qualified Data.Text as Text
 import           Data.Word (Word64)
+import           Disasm.Image (Copy(Copy, cpFrom, cpSize, cpTo))
 import           Disasm.Notes
   ( Field(Field, fdName, fdOffset, fdType)
   , FuncNote(FuncNote, fnComment, fnName, fnTypes, fnVars)
@@ -42,7 +43,8 @@ import           Toml
 
 -- | Which image the notes are about: its file (relative to the notes'
 -- own), ISA and base address.
-data ImageRef = ImageRef { irFile :: !FilePath, irIsa :: !String, irBase :: !Word64 }
+-- And which parts of it the program copies before it runs them.
+data ImageRef = ImageRef { irFile :: !FilePath, irIsa :: !String, irBase :: !Word64, irCopies :: ![Copy] }
   deriving (Eq, Show)
 
 data NotesFile = NotesFile { nfImage :: !ImageRef, nfNotes :: !Notes }
@@ -58,9 +60,10 @@ parseNotes src = do
   image <- case M.lookup "image" t of
     Nothing -> Left "no [image] table"
     Just v  -> do
-      i <- keysOf "[image]" ["file", "isa", "base"] v
+      i <- keysOf "[image]" ["file", "isa", "base", "copies"] v
       ImageRef <$> (string =<< need "[image]" "file" i) <*> (string =<< need "[image]" "isa" i)
                <*> (fmap fromInteger . natural =<< need "[image]" "base" i)
+               <*> maybe (pure []) (\x -> list x >>= mapM copy) (M.lookup "copies" i)
   funcs <- byAddress t "function" $ \v -> do
     f <- keysOf "a function" ["name", "comment", "var", "type"] v
     let each k g = maybe (pure M.empty) (\x -> entries x >>= traverse g) (M.lookup k f)
@@ -76,6 +79,10 @@ parseNotes src = do
   pure (NotesFile image (Notes (M.mapKeys fromInteger funcs) globals structs))
   where
     pointerTo s = readType s >>= \t -> case t of { Pointer n -> Right n; _ -> Left "a variable's type is a pointer: struct NAME *" }
+    copy v = do
+      c <- keysOf "a copy" ["from", "to", "size"] v
+      let n k = fromInteger <$> (natural =<< need "a copy" k c)
+      Copy <$> n "from" <*> n "to" <*> n "size"
     field v = do
       f <- keysOf "a field" ["offset", "type", "name"] v
       ty <- need "a field" "type" f
@@ -136,6 +143,7 @@ renderNotes :: NotesFile -> String
 renderNotes (NotesFile image notes) = intercalate "\n" (map unlines (header : concat [structs, globals, funcs]))
   where
     header = ["[image]", "file = " ++ str (irFile image), "isa = " ++ str (irIsa image), "base = " ++ hex (irBase image)]
+             ++ (if null (irCopies image) then [] else ["copies = ["] ++ [ "  { from = " ++ hex (cpFrom c) ++ ", to = " ++ hex (cpTo c) ++ ", size = " ++ hex (cpSize c) ++ " }," | c <- irCopies image ] ++ ["]"])
     structs = [ ["[struct." ++ bare n ++ "]", "size = " ++ hex (stSize s), "fields = ["]
                 ++ [ "  { offset = " ++ hex (fdOffset f) ++ ", type = " ++ str (showScalar (fdType f)) ++ ", name = " ++ str (fdName f) ++ " }," | f <- stFields s ]
                 ++ ["]"] | (n, s) <- M.toList (nStructs notes) ]

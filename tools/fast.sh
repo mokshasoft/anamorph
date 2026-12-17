@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Jonas Claeson
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# fast.sh: the check before each commit on a branch, a few minutes (MERGE.md,
+# "Gates"); ./build.sh fast runs it. What needs a compiler or emulator that is
+# not here is not run, and said so.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+bad=0; t0=$SECONDS
+say() { echo "[$((SECONDS - t0)) s] $*"; }
+fail() { say "$1 FAILED"; tail -n "${3:-30}" "$2" | cut -c1-200; bad=1; }
+
+./build.sh > "$out/log" 2>&1 || { fail build "$out/log"; exit 1; }
+./build.sh scope > "$out/log" 2>&1 || fail scope "$out/log"
+for p in 'functions 20' 'signatures 20' 'device 20' 'notes 20' 'passes 2000'; do
+  # shellcheck disable=SC2086
+  PROPS_TIMEOUT=200 ./build.sh props $p > "$out/log" 2>&1 || { grep -A25 FAIL "$out/log" > "$out/why"; fail "properties ($p)" "$out/why"; }
+done
+say "build, scope, properties"
+
+# A fifth of the corpus, what a change to one CPU or to calls through pointers
+# breaks first, and the newest programs; optimised, as that is harder.
+sample=(roundtrip/corpus/*[05]_*.c roundtrip/corpus/*fnptr*.c roundtrip/corpus/5[1-9]_*.c)
+mapfile -t sample < <(printf '%s\n' "${sample[@]}" | sort -u)
+trip() {  # NAME ARGS...
+  local name=$1; shift
+  if ./build.sh "$@" --jobs 3 --out "$out/rt" > "$out/log" 2>&1 && grep -qE '^summary: ok ([0-9]+)  \(of \1\)' "$out/log"; then
+    say "$name: $(grep '^summary' "$out/log" | head -1)"
+  else grep -E '^summary|mismatch|dec-|ref-|harness-error|rror' "$out/log" > "$out/why"; fail "$name" "$out/why"; fi
+  rm -rf "$out/rt"
+}
+if command -v arm-none-eabi-gcc qemu-arm > /dev/null; then
+  trip 'ARM' roundtrip --arch arm --opt O1,Os "${sample[@]}" roundtrip/corpus/arm/*.c
+  trip 'ARM as assembly' roundtrip --arch arm --assembly --opt O2 --cc gcc "${sample[@]}"
+else say "ARM: NOT RUN (no arm-none-eabi-gcc or qemu-arm)"; fi
+trip 'x86' roundtrip --opt O1,Os "${sample[@]}" roundtrip/corpus/x86/*.c
+if [ -n "${C2000_CGT:-}" ]; then
+  trip 'C28x' roundtrip-c28x roundtrip/corpus/*fnptr*.c roundtrip/corpus/5[1-9]_*.c roundtrip/corpus/60_*.c roundtrip/corpus/c28x/*.c
+else say "C28x: NOT RUN (no \$C2000_CGT)"; fi
+
+[ $bad = 0 ] && say "fast check passed" || { say "fast check FAILED"; exit 1; }

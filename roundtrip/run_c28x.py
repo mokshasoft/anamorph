@@ -117,6 +117,9 @@ def peripherals(text):
 def on_host(text):
     """The decompiled C with its memory in MEM."""
     text = peripherals(text)
+    # a function's address as a number is the original's: calls through a
+    # pointer go by it
+    text = re.sub(r'\(uint32_t\)sub_([0-9a-f]+)\b(?!\()', r'0x\1', text)
     text = re.sub(r'uint16_t frame\[(0x[0-9a-f]+)\];', r'uint16_t *frame FRAME = rt_push(\1);', text)
     text = re.sub(r'\(uintptr_t\)&frame\[(0x[0-9a-f]+)\]', r'ADDR(&frame[\1])', text)
     # an address, in parentheses or a number, right after a pointer cast

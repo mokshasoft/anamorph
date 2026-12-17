@@ -23,7 +23,7 @@ module Disasm.Chip
 import           Data.Char (isDigit)
 import           Data.Function (on)
 import           Data.List (dropWhileEnd, find, groupBy, sortOn)
-import           Disasm.IR (Device(Device), MemSym(MemIO))
+import           Disasm.IR (Device(Device), MemSym(MemIO), unitsIn)
 import           Numeric (showHex)
 
 data Chip = Chip
@@ -57,20 +57,21 @@ data Reg = Reg
 regs :: Int -> [(Integer, String)] -> [Reg]
 regs n rs = [ Reg o r n | (o, r) <- rs ]
 
--- | An lvalue for the n bits at an address, if a device is there.
+-- | An lvalue for the n bits at an address, if a device is there. (Nothing
+-- for part of an address unit: no C has an lvalue for that.)
 access :: Chip -> Integer -> Int -> Maybe MemSym
+access c _ n | n `mod` chUnit c /= 0 = Nothing
 access c a n = do
   b <- find (\b -> a >= bkBase b && a < bkBase b + bkSize b) (chBlocks c)
   let o = a - bkBase b
-      within r = o >= rgOffset r && o < rgOffset r + units (rgBits r)
-      size = units n
+      within r = o >= rgOffset r && o < rgOffset r + unitsIn (chUnit c) (rgBits r)
+      size = unitsIn (chUnit c) n
   MemIO <$> case find within (bkRegs b) of
     Just r | o == rgOffset r, rgBits r == n -> Just (member b r ++ (if halves c r then ".all" else ""))
            | halves c r, 2 * n == rgBits r -> Just (member b r ++ (if o == rgOffset r then ".half.LSW" else ".half.MSW"))
            | Just t <- part (o - rgOffset r) size ('&' : member b r) -> Just t
     _ -> part o size (pointer c b)
   where
-    units k = toInteger (k `div` chUnit c)
     member b r = bkName b ++ (case chStyle c of { Pointers -> "->"; Objects -> "." }) ++ rgName r
     part o size p = case o `divMod` size of
       (0, 0) -> Just ("*(" ++ volatile ++ ")" ++ p)
@@ -97,7 +98,7 @@ device c a = case [ b | b <- chBlocks c, bkBase b == a, not (null (bkRegs b)) ] 
   [] -> Nothing
   where
     rs b = [ (rgOffset r, r) | r <- bkRegs b ]
-    units r = toInteger (rgBits r `div` chUnit c)
+    units r = unitsIn (chUnit c) (rgBits r)
 
 -- | The struct of a block. Those with the same registers have one, called
 -- by what their names have in common: GPIO_regs.
@@ -127,7 +128,7 @@ declarations c wanted = concat [ struct b | (b, _) <- firsts [ (b, tag b) | b <-
     bare b = "#define " ++ bkName b ++ " " ++ object b (ctype (chUnit c))
     object b t = (case chStyle c of { Pointers -> "("; Objects -> "(*" }) ++ "(volatile " ++ t ++ " *)0x" ++ showHex (bkBase b) ")"
     ctype n = "uint" ++ show n ++ "_t"
-    units r = toInteger (rgBits r `div` chUnit c)
+    units r = unitsIn (chUnit c) (rgBits r)
     -- the members from this offset on, arrays and inner structs together
     members _ [] = []
     members o rs@(r : _)

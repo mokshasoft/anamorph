@@ -22,6 +22,7 @@ module Disasm.Decompile.Flow
   , liveIn
   , liveIns
   , dse
+  , expandLive
   , foldTemps
   , foldConds
   , constBranches
@@ -54,8 +55,9 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.IR
-  ( MemSym(MemIO)
-  , RegModel(rmArgOrder, rmFloatReg, rmMemSym, rmRareArgs, rmRegs, rmVirtual)
+  ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmViews, rmVirtual)
+  , Views(viewRows)
+  , atDevice
   , callClobbers
   , rmCallerSave
   , rmIO
@@ -269,18 +271,27 @@ data LiveCfg = LiveCfg
 
 -- | Live registers at the end of each block's statements.
 liveness :: LiveCfg -> [TBlock] -> M.Map Word64 (S.Set String)
-liveness cfg bs = go (M.fromList [ (bStart b, S.empty) | b <- bs ])
+liveness cfg bs = go (M.fromList [ (bStart b, S.empty) | b <- bs ]) M.empty (S.fromList (map bStart bs))
   where
     byA = M.fromList [ (bStart b, b) | b <- bs ]
-    go m = let m' = M.fromList [ (bStart b, outOf m b) | b <- bs ]
-           in if m' == m then m else go m'
-    outOf m b = expandLive (lcRm cfg) $ case bTerm b of
+    before = predMap bs
+    -- What is live at each block's end and at its start, and the blocks to
+    -- look at (again): those before one whose start has changed. The last
+    -- one first, as most of what comes after a block is behind it.
+    go ends starts todo = case S.maxView todo of
+      Nothing -> ends
+      Just (a, rest) | Just b <- M.lookup a byA ->
+        let end   = outOf starts b
+            start = snd (backBlock cfg end (bStmts b))
+            known = M.lookup a starts
+        in if known /= Nothing && M.lookup a ends == Just end then go ends starts rest
+           else go (M.insert a end ends) (M.insert a start starts)
+                   (if known == Just start then rest else S.union rest (S.fromList (M.findWithDefault [] a before)))
+                     | otherwise -> go ends starts rest
+    outOf starts b = expandLive (lcRm cfg) $ case bTerm b of
       TTRet rs -> lcAtRet cfg rs
       TTEnd    -> lcAll cfg
-      t        -> S.unions (S.fromList (termRegs t) : [ inOf m s | s <- succsOf t ])
-    inOf m a = case M.lookup a byA of
-      Nothing -> lcAll cfg
-      Just b  -> snd (backBlock cfg (M.findWithDefault S.empty a m) (bStmts b))
+      t        -> S.unions (S.fromList (termRegs t) : [ if M.member s byA then M.findWithDefault S.empty s starts else lcAll cfg | s <- succsOf t ])
 
 -- | Registers live on entry to the function.
 liveIn :: LiveCfg -> Word64 -> [TBlock] -> S.Set String
@@ -363,10 +374,10 @@ backBlock cfg liveEnd ss = foldr step ([], expandLive (lcRm cfg) liveEnd) ss
 -- | A register that is exactly a pair of halves is live as its halves, so
 -- writing both halves kills it (C28x: MOV AL; MOV AH; then reading ACC).
 expandLive :: RegModel -> S.Set String -> S.Set String
-expandLive rm = S.fromList . concatMap go . S.toList
-  where go r = case rmSplit rm r of
-                 [] -> [r]
-                 hs -> concatMap go hs
+expandLive rm live = foldl whole live [ r | (r, _) <- viewRows (rmViews rm) ]
+  where whole l r = case rmSplit rm r of
+          hs@(_ : _) | r `S.member` l -> S.union (S.delete r l) (expandLive rm (S.fromList hs))
+          _ -> l
 
 -- | Live registers on entry to each block.
 liveIns :: LiveCfg -> [TBlock] -> M.Map Word64 (S.Set String)
@@ -513,9 +524,7 @@ inOrder rm e groups
       Sel c a b   -> surely (SomeExpr c) ++ if isJust (oneRead a b) then surely (SomeExpr a) else []
       MemE a      -> SomeExpr a : surely (SomeExpr a)
       _           -> concatMap surely (children x)
-    device (SomeExpr a) = case a of
-      Const v | Just (MemIO _) <- rmMemSym rm v 8 -> True
-      _ -> False
+    device (SomeExpr a) = case a of { Const v -> atDevice rm v; _ -> False }
 
 -- ---------------------------------------------------------------------------
 -- Short-circuit conditions

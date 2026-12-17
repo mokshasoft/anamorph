@@ -22,14 +22,39 @@ useful, and never rely on them being kept.
 
 ## Gates
 
-Three levels, so the slow checks run where they matter. What has to work is
-the squashed commit on `main`.
+Two levels. Nearly every commit is made in **fast dev mode**; the full gate
+runs once, for the squash merge. What has to work is the squashed commit on
+`main`.
 
-| When | Gate | Time |
-|---|---|---|
-| Every commit on the branch | `./build.sh scope` (the scope gate, `tools/scope-gate.py`: no open imports, no `hiding`, no re-exports, imports sorted; zero tolerance); `./build.sh` warning-free (and `-Werror=incomplete-patterns` still on); all properties (`./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100, notes 3000, switches from comparisons 600); surveys unchanged or every difference understood (a bug fixed, a deliberate change); round trip on a subset (`./build.sh roundtrip --jobs 4 roundtrip/corpus/0*.c roundtrip/corpus/1*.c`) and in full on ARM (`./build.sh roundtrip --arch arm --jobs 4`, about 2 min) and the C28x (`./build.sh roundtrip-c28x --jobs 4`, about 2 min) | ~12 min |
-| End of a plan step | The above, with the full round trip: 488/488 on x86 (`./build.sh roundtrip --jobs 4`), 464/464 on ARM, 244/244 on the C28x; and every function of the two images against its original (`roundtrip/functions.py`, `functions_c28x.py`) | ~15 min |
-| Before the merge | The above, plus `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) | ~30 min |
+### Fast dev mode: every commit on the branch
+
+`./build.sh fast`, three minutes or less:
+
+- the build, warning-free, and the scope gate (`tools/scope-gate.py`: no open
+  imports, no `hiding`, no re-exports, imports sorted; zero tolerance);
+- the properties about whole functions, signatures, devices and notes, and
+  the passes 2000 times;
+- a sample of the round trip on each CPU.
+
+Besides it, only what the change is about: the test written for it, and where
+the output of real images can change, their survey, with each difference
+understood. A commit that touches only documents needs no check. Do not wait
+for anything longer between two commits; what the sample misses, the full
+gate finds before `main` sees it.
+
+### Full gate: once, at the squash merge
+
+| What | How |
+|---|---|
+| Scope, build | `./build.sh scope`; `./build.sh` (`-Werror=incomplete-patterns` still on) |
+| Properties | `./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100, notes 3000, switches from comparisons 600 |
+| Round trips in full | `./build.sh roundtrip --jobs 4`, the same with `--arch arm`, and `./build.sh roundtrip-c28x --jobs 4`; and printed as assembly (`--assembly`) |
+| Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |
+| The flake | `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) |
+
+It takes about an hour. If it finds something: fix it in fast dev mode, then
+run again what failed and what the fix can reach; the whole gate again only
+if the fix is in the generic passes.
 
 Build only with `./build.sh` (it caps memory), and never run two builds or
 gates at once.

@@ -11,7 +11,7 @@ module Cli.Disasm (main) where
 
 import           Data.Char (toLower)
 import           Data.Word (Word64)
-import           Disasm.Core (Image(imgBase), Isa(isaEndian, isaUnit))
+import           Disasm.Core (Image(imgSpans), Isa(isaEndian, isaUnit))
 import           Disasm.Image (loadImage)
 import           Disasm.Registry (isaNames, lookupIsa)
 import           Disasm.Sweep (renderLine, sweep)
@@ -44,7 +44,7 @@ run o = case lookupIsa (optIsa o) of
   Nothing  -> hPutStrLn stderr ("unknown isa: " ++ optIsa o) >> usage >> exitFailure
   Just isa -> do
     img <- loadImage (isaUnit isa) (isaEndian isa) (optBase o) (optPath o)
-    let start = maybe (imgBase img) id (optStart o)
+    let start = maybe (fst (head (imgSpans img))) id (optStart o)
     mapM_ (putStrLn . renderLine isa) (sweep isa img start)
 
 parse :: [String] -> Either String Opts

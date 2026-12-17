@@ -37,6 +37,7 @@ import           Data.List (isPrefixOf, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.IR (unitsIn)
 import           Numeric (showHex)
 
 data Notes = Notes
@@ -73,6 +74,7 @@ data Scalar = U8 | U16 | U32 | I8 | I16 | I32
 
 data Type
   = Scalar !Scalar
+  | Array !Scalar !Integer        -- ^ of that many
   | Structs !String !Integer      -- ^ an array of that many structs
   | Pointer !String               -- ^ to a struct
   deriving (Eq, Show)
@@ -101,11 +103,12 @@ readScalar t = case [ s | s <- [minBound .. maxBound], t `elem` [showScalar s, c
   []      -> Left ("not a type: " ++ t ++ " (u8, u16, u32, i8, i16 or i32)")
   where cName s = (if s `elem` [U8, U16, U32] then "uint" else "int") ++ show (scalarBits s) ++ "_t"
 
--- | As the file has it: @u16@, @struct channel@, @struct channel[8]@,
+-- | As the file has it: @u16@, @u8[256]@, @struct channel@, @struct channel[8]@,
 -- @struct channel *@.
 showType :: Type -> String
 showType t = case t of
   Scalar s    -> showScalar s
+  Array s k   -> showScalar s ++ "[" ++ show k ++ "]"
   Structs n 1 -> "struct " ++ n
   Structs n k -> "struct " ++ n ++ "[" ++ show k ++ "]"
   Pointer n   -> "struct " ++ n ++ " *"
@@ -115,10 +118,17 @@ readType s = case words s of
   ("struct" : rest) -> case break (`elem` "[*") (filter (not . isSpace) (concat rest)) of
     (n@(_ : _), "") -> Right (Structs n 1)
     (n@(_ : _), "*") -> Right (Pointer n)
-    (n@(_ : _), '[' : r) | (ds@(_ : _), "]") <- span isDigit r, read ds > (0 :: Integer) -> Right (Structs n (read ds))
+    (n@(_ : _), r) | Just k <- count r -> Right (Structs n k)
     _ -> Left ("not a struct type: " ++ s)
-  [w] -> Scalar <$> readScalar w
-  _   -> Left ("not a type: " ++ s)
+  ws@(_ : _) -> case break (== '[') (concat ws) of
+    (w, "") | [_] <- ws -> Scalar <$> readScalar w
+    (w, r) | Just k <- count r -> (`Array` k) <$> readScalar w
+    _ -> Left ("not a type: " ++ s)
+  [] -> Left "not a type: nothing"
+  where
+    count r = case r of
+      '[' : r' | (ds@(_ : _), "]") <- span isDigit r', read ds > (0 :: Integer) -> Just (read ds)
+      _ -> Nothing
 
 -- | A layout C can have: each field inside the struct, aligned to its
 -- size, apart from the others, and the struct's size a multiple of the
@@ -130,12 +140,12 @@ checkStruct unitBits (Struct size fs0)
   | otherwise = go 0 fs >> Right (Struct size fs)
   where
     fs = sortOn fdOffset fs0
-    units f = toInteger (scalarBits (fdType f)) `div` toInteger unitBits
+    units = unitsIn unitBits . scalarBits . fdType
     go _ [] = Right ()
     go at (f : more)
       | Left why <- validName (fdName f) = bad f ("has a bad name: " ++ why)
       | padding (fdName f) = bad f "has a name the decompiler gives to gaps"
-      | units f < 1 = bad f "is smaller than an address unit"
+      | scalarBits (fdType f) < unitBits = bad f "is smaller than an address unit"
       | fdOffset f < at = bad f "overlaps the field before it"
       | fdOffset f `mod` units f /= 0 = bad f "is not aligned to its size"
       | fdOffset f + units f > size = bad f "does not fit in the struct"
@@ -152,12 +162,15 @@ checkType unitBits structs a t = case t of
   Scalar s
     | scalarBits s < unitBits -> Left "smaller than an address unit of this machine"
     | otherwise -> aligned [s]
+  Array s count
+    | count < 1 -> Left "an array needs an element"
+    | otherwise -> checkType unitBits structs a (Scalar s)
   Pointer n -> layout n >> aligned [U32]
   Structs n count -> layout n >>= \s -> case () of
     _ | count < 1 -> Left "an array needs an element"
       | otherwise -> aligned (map fdType (stFields s))
   where layout n = structNamed structs n
-        aligned ss = unless (all (\s -> a `mod` toInteger (max 1 (scalarBits s `div` unitBits)) == 0) ss) $
+        aligned ss = unless (all (\s -> a `mod` unitsIn unitBits (scalarBits s) == 0) ss) $
                        Left "the address is not aligned for that type"
 
 -- | The layout a type in the notes is about.

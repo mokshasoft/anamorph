@@ -22,6 +22,7 @@ What this cannot show: code no random input reaches (the last number says how
 many of the blocks ran), interrupts, time.
 
     functions_c28x.py IMAGE.bin --base 0xHEX --dec DIR [--func 0xHEX ...]
+                      [--copy FROM:TO:SIZE ...]
                       [--tests N] [--jobs N] [--all] [--show TEST] [--out DIR]
 
 DIR is what `anamorph decompile C28x IMAGE.bin --base 0xHEX --out DIR ...`
@@ -177,13 +178,15 @@ def sh(cmd, cwd=None, timeout=600):
 def build(a, d, funcs):
     """The test program in d. Returns the functions left out, and why."""
     texts = {f: open(os.path.join(a.dec, f'0x{f}.c')).read() for f in funcs}
+    # (a function's address as a number is the image's, not that of its C here)
+    texts = {f: re.sub(r'\(uint32_t\)sub_([0-9a-f]+)\b(?!\()', r'0x\1', t) for f, t in texts.items()}
     every = [open(os.path.join(a.dec, n)).read() for n in os.listdir(a.dec) if re.fullmatch(r'0x[0-9a-f]+\.c', n)]
     head = header(a.dec)
     open(os.path.join(d, 'host.h'), 'w').write(head)
     protos = {m[1]: (m[0], m[2]) for m in PROTOTYPE.findall(head)}
     protos.update({m[1]: (m[0], m[2]) for t in every for m in PROTOTYPE.findall(t)})
     exe = common.sh(['cabal', 'list-bin', 'anamorph', '--offline'], cwd=common.DISASM)[1].strip() if not os.environ.get('ANAMORPH') else os.environ['ANAMORPH']
-    rc, code, e = sh([exe, 'lifted', 'C28x', a.image, '--base', hex(a.base), *[x for f in protos for x in ('--func', '0x' + f)]])
+    rc, code, e = sh([exe, 'lifted', 'C28x', a.image, '--base', hex(a.base), *[x for c in a.copy for x in ('--copy', c)], *[x for f in protos for x in ('--func', '0x' + f)]])
     if rc:
         sys.exit(e)
     open(os.path.join(d, 'lifted.c'), 'w').write(code)
@@ -239,6 +242,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('image')
     ap.add_argument('--base', type=lambda s: int(s, 16), required=True)
+    ap.add_argument('--copy', metavar='FROM:TO:SIZE', action='append', default=[], help='as for anamorph decompile')
     ap.add_argument('--dec', required=True)
     ap.add_argument('--func', type=lambda s: f'{int(s, 16):x}', action='append')
     ap.add_argument('--tests', type=int, default=100)

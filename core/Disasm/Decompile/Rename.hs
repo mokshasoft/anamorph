@@ -27,7 +27,7 @@ import           Disasm.Notes
   ( FuncNote(fnName, fnVars)
   , GlobalNote(gnName, gnType)
   , Notes(nFuncs, nGlobals)
-  , Type(Structs)
+  , Type(Array, Structs)
   , isPart
   , isStart
   , validName
@@ -35,13 +35,14 @@ import           Disasm.Notes
 import           Numeric (readHex)
 
 -- | C text as identifiers and everything else. A member name (after @.@
--- or @->@) is not an identifier: it has its struct's scope.
+-- or @->@, or where its struct declares it) is not an identifier: it has
+-- its struct's scope.
 data Token = Ident !String | Other !String
   deriving (Eq, Show)
 
 -- | Nothing is lost: the tokens' texts in a row are the input.
 tokens :: String -> [Token]
-tokens = go False
+tokens = members [] False . go False
   where
     -- the flag: the last thing was a member access
     go _ [] = []
@@ -64,6 +65,25 @@ tokens = go False
       c : cs | c == q    -> ([c], cs)
              | otherwise -> let (a, b) = quoted q cs in (c : a, b)
       [] -> ("", "")
+
+-- | The names of members where they are declared: the last identifier
+-- before the end of a declarator, inside the braces of a struct or union.
+-- (The braces around, whether each is one of those; and whether the next
+-- opening one is.)
+members :: [Bool] -> Bool -> [Token] -> [Token]
+members _ _ [] = []
+members braces next (t : ts) = case t of
+  Ident i | i `elem` ["struct", "union"] -> t : members braces True ts
+          | take 1 braces == [True], ends ts -> Other i : members braces False ts
+          | otherwise -> t : members braces next ts
+  Other "{" -> t : members (next : braces) False ts
+  Other "}" -> t : members (drop 1 braces) False ts
+  Other o | o `elem` [";", "(", ")", "*"] -> t : members braces False ts
+  _ -> t : members braces next ts
+  where
+    ends (Other o : more) | o `elem` [" ", "\n", "\t"] = ends more
+                          | otherwise = o `elem` [";", ",", "["]
+    ends _ = False
 
 identifiers :: String -> S.Set String
 identifiers s = S.fromList [ i | Ident i <- tokens s ]
@@ -94,7 +114,7 @@ rename wanted text = (concatMap put toks, refused)
 -- | The renaming the notes ask for, of the names a function's text uses.
 -- A global's name is for the variable; other ways the code gets at the
 -- same memory are made from it: @x_arr@ for an array that starts there,
--- @x_raw@ for the variable where @x@ is an array of structs.
+-- @x_raw@ for the variable where @x@ is an array of structs, or of numbers.
 namesFrom :: Notes -> Word64 -> S.Set String -> M.Map String String
 namesFrom notes entry used = M.union vars (M.fromList [ (i, n) | i <- S.toList used, Just n <- [new i] ])
   where
@@ -102,11 +122,14 @@ namesFrom notes entry used = M.union vars (M.fromList [ (i, n) | i <- S.toList u
     new i = case break (== '_') i of
       ("sub", '_' : h) | Just (a, "") <- hexAt h -> fnName =<< M.lookup (fromInteger a) (nFuncs notes)
       (p, '_' : h) | p `elem` ["g", "c", "rom", "arr", "rec"], Just (a, more) <- hexAt h, Just g <- M.lookup a (nGlobals notes) ->
-        (++ suffix p (isStructs g) ++ more) <$> gnName g
+        (++ suffix p (gnType g) ++ more) <$> gnName g
       _ -> Nothing
     hexAt h = case readHex h of { [(a, more)] | all (/= ' ') more, take 1 more `elem` ["", "_"] -> Just (a, more); _ -> Nothing }
-    isStructs g = case gnType g of { Just (Structs _ _) -> True; _ -> False }
-    suffix p structs = case p of
-      "arr" -> "_arr"
-      "rec" -> if structs then "" else "_rec"
-      _     -> if structs then "_raw" else ""
+    suffix p t = case (p, t) of
+      ("arr", Just (Array _ _))   -> ""
+      ("arr", _)                  -> "_arr"
+      ("rec", Just (Structs _ _)) -> ""
+      ("rec", _)                  -> "_rec"
+      (_, Just (Array _ _))       -> "_raw"
+      (_, Just (Structs _ _))     -> "_raw"
+      _                           -> ""

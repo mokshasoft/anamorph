@@ -164,14 +164,16 @@ C. The output is made again from both, so a better decompiler loses nothing:
 
 ```sh
 anamorph init fw.anamorph.toml C28x fw.bin --base 0x3d8000
+anamorph copy 0x3f2000 0x8000 0x400            # code the program copies to RAM and runs there
 anamorph name sub_3e1234 read_channel          # a function, as it prints
 anamorph name read_channel:AL index            # its parameter or local
-anamorph name g_9000 channels                  # a global
+anamorph name g_9000 channels g_9100 count     # globals; any number of pairs at once
 anamorph struct channel 0x20 2:u16:gain 3:i16:offset   # size, offset:type:name ...
-anamorph type channels 'struct channel[8]'     # or u8 u16 u32 i8 i16 i32
+anamorph type channels 'struct channel[8]'     # or u8 u16 u32 i8 i16 i32, u8[256] ...
 anamorph type read_channel:XAR4 'struct channel *'   # what a pointer points at
 anamorph comment read_channel "one channel's settings"
 anamorph show read_channel                     # its C, with the notes
+anamorph show --out c                          # every function, to c/0xADDR.c and c/image.h
 anamorph orphans                               # entries the image has nothing for
 ```
 
@@ -193,6 +195,10 @@ stack slot of a variable. A name that is already used in the same scope, a
 C keyword or a register is refused; if a later version of the decompiler
 makes one clash, the old name is printed and the clash reported.
 `anamorph decompile ... --notes FILE` uses the notes too.
+
+These commands keep the analysis of the whole image, which takes some
+seconds, in the user's cache directory (`~/.cache/anamorph`), for this image
+and this build of the tool. It can be deleted at any time.
 
 The tool rewrites the file after a change, and TOML comments in it are
 lost: use `comment`. A key it does not know is an error, and so is a struct

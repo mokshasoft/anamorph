@@ -18,20 +18,20 @@ module Disasm.Sweep
 import           Data.Word (Word64)
 import           Disasm.Core
   ( DecodeError(deAddr, deMsg)
-  , Image(imgBase, imgSize)
+  , Image
   , Instruction(insnAddr, insnRaw, insnUnits)
   , Isa(isaDecode, isaFormat)
+  , inImage
   )
 import           Numeric (showHex)
 import           Text.Printf (printf)
 
--- | Decode from @start@ until the image is exhausted.
+-- | Decode from @start@ until that part of the image is exhausted.
 sweep :: Isa -> Image -> Word64 -> [Either DecodeError Instruction]
 sweep isa img = go
   where
-    end = imgBase img + imgSize img
     go a
-      | a >= end  = []
+      | not (inImage img a) = []
       | otherwise = case isaDecode isa img a of
           Left err ->
             -- Hard failure (e.g. fetch past end): record and stop.

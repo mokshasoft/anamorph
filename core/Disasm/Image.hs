@@ -7,17 +7,22 @@
 -- offline. 'Data.ByteString.index' is O(1), which is all the random
 -- access the decoder needs.
 module Disasm.Image
-  ( loadImage
+  ( Copy(..)
+  , loadImage
+  , withCopies
   ) where
 
+import           Control.Monad (foldM)
 import           Data.Bits ((.|.), shiftL)
 import qualified Data.ByteString as BS
+import           Data.List (sort)
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Endian(BigEndian, LittleEndian)
-  , Image(Image, imgBase, imgRead, imgSize)
+  , Image(Image, imgRead, imgSpans)
   )
+import           Numeric (showHex)
 
 -- | Load @path@ as an 'Image' of 16-bit units at the given base address.
 --
@@ -46,4 +51,26 @@ loadImage unit endian base path = do
         | idx < nunits      = Just (readUnit idx)
         | otherwise         = Nothing
         where idx = fromIntegral (a - base)
-  pure Image { imgBase = base, imgSize = fromIntegral nunits, imgRead = readAt }
+  pure Image { imgSpans = [(base, fromIntegral nunits)], imgRead = readAt }
+
+-- | A part of the image that the program copies before it runs it (code in
+-- RAM): from where, to where, how many address units.
+data Copy = Copy { cpFrom :: !Word64, cpTo :: !Word64, cpSize :: !Word64 }
+  deriving (Eq, Show)
+
+-- | The image as it is when the copies are made.
+withCopies :: [Copy] -> Image -> Either String Image
+withCopies cs img0 = foldM one img0 cs
+  where
+    one img c@(Copy from to n)
+      | n == 0 = Left (name c ++ " is empty")
+      | not (any (holds from n) (imgSpans img)) = Left (name c ++ " is not a part of the image (or of one that is copied already)")
+      | any (meets to n) (imgSpans img0) || any (meets to n) (imgSpans img) = Left (name c ++ " would go over the image")
+      | otherwise = Right Image
+          { imgSpans = sort ((to, n) : concatMap (without from n) (imgSpans img))
+          , imgRead = \a -> if a >= to && a - to < n then imgRead img (a - to + from) else imgRead img a }
+    holds a n (s, m) = a >= s && a + n <= s + m
+    meets a n (s, m) = a < s + m && s < a + n
+    without a n (s, m) | holds a n (s, m) = [ p | p@(_, k) <- [(s, a - s), (a + n, s + m - (a + n))], k > 0 ]
+                       | otherwise = [(s, m)]
+    name c = "the copy of 0x" ++ showHex (cpFrom c) ""

@@ -11,6 +11,7 @@
 #   ./build.sh roundtrip ARGS  build, then run roundtrip/run.py ARGS
 #   ./build.sh roundtrip-c28x ARGS  the same on the C28x (roundtrip/run_c28x.py;
 #                              needs TI's compiler, $C2000_CGT: nix build .#c2000-cgt)
+#   ./build.sh fast            the check before each commit (tools/fast.sh)
 #   ./build.sh scope           the scope gate (tools/scope-gate.py): imports
 #                              and exports readable from the module header
 #
@@ -51,6 +52,8 @@ case "${1:-build}" in
     [ -n "${3:-}" ] && args+=(--quickcheck-tests "$3")
     exec $SAFE timeout "${PROPS_TIMEOUT:-600}" "$P" "${args[@]}" \
       +RTS -M"${PROPS_HEAP:-1500m}" -RTS ;;
+  fast)
+    exec tools/fast.sh ;;
   scope)
     exec python3 -I tools/scope-gate.py ;;
   roundtrip)
@@ -60,5 +63,5 @@ case "${1:-build}" in
     shift; build
     exec $SAFE python3 roundtrip/run_c28x.py "$@" ;;
   *)
-    echo "usage: $0 [build | props [PAT] [N] | roundtrip ARGS | roundtrip-c28x ARGS | scope]" >&2; exit 2 ;;
+    echo "usage: $0 [build | props [PAT] [N] | roundtrip ARGS | roundtrip-c28x ARGS | scope | fast]" >&2; exit 2 ;;
 esac

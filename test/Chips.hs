@@ -36,12 +36,14 @@ chipTests = testGroup "a device's name is the bits accessed"
     named decls sym chip more = ioProperty $ do
       let cases = more ++ [ (bkBase b, bkBase b + o, n) | b <- chBlocks chip, o <- [0 .. maximum (0 : map rgOffset (bkRegs b)) + 5]
                                                         , n <- [8, 16, 32], n >= chUnit chip, let k = toInteger (n `div` chUnit chip), o `mod` k == 0, o + k <= bkSize b ]
+          -- part of an address unit is nothing C can name
+          parts = [ c | c@(_, a, n) <- [ (b, b, n) | b <- map bkBase (chBlocks chip), n <- [8, 16], n < chUnit chip ], Just _ <- [sym a n] ]
           unnamed = [ c | c@(_, a, n) <- cases, Nothing <- [sym a n] ]
           -- the host counts bytes, so offsets are from the block's start
           line (b, a, n) = [ "  if ((uintptr_t)&(" ++ e ++ ") - " ++ show b ++ "u != " ++ show ((a - b) * toInteger (chUnit chip `div` 8)) ++ "u || sizeof(" ++ e ++ ") != "
                              ++ show (n `div` 8) ++ ") puts(" ++ show e ++ ");" | Just (MemIO e) <- [sym a n] ]
       out <- runC (unlines ([ "#include <stdint.h>", "#include <stdio.h>" ] ++ decls ++ [ "int main(void) {" ] ++ concatMap line cases ++ [ "  puts(\"end\"); return 0; }" ]))
-      pure (counterexample ("no name: " ++ show (take 5 unnamed)) (property (null unnamed)) .&&. out === "end\n")
+      pure (counterexample ("no name: " ++ show (take 5 unnamed)) (property (null unnamed)) .&&. parts === [] .&&. out === "end\n")
 
 runC :: String -> IO String
 runC text = do

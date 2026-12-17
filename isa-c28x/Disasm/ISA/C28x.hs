@@ -17,8 +17,9 @@ module Disasm.ISA.C28x
   ( isa
   ) where
 
-import           Data.Bits ((.&.))
+import           Data.Bits ((.&.), shiftL, shiftR)
 import           Data.List (find, intercalate)
+import qualified Data.Map.Lazy as M
 import           Data.Maybe (listToMaybe)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
@@ -29,14 +30,17 @@ import           Disasm.Core
           asUnits )
   , DecodeError
   , Endian(BigEndian)
-  , Image
+  , Image(imgSpans)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa
+        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
+          isaUnit )
   , Operand(Addr, Field, Imm, Raw, Reg, Rel)
   , Piece(Name, Text)
   , Target(Here, There)
   , imgUnit
   , imgUnitsFrom
+  , inImage
   )
 import qualified Disasm.ISA.C28x.Op as Op
 import           Disasm.ISA.C28x.Pattern
@@ -62,8 +66,15 @@ isa = Isa
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 1
+  , isaEntries = start
   , isaAsm    = Just assembler
   }
+
+-- | An image starts with a jump (LB) to its first function: the boot ROM
+-- does not know where that is.
+start :: Image -> [Word64]
+start img = [ t | (b, _) <- take 1 (imgSpans img), Right [w, low] <- [imgUnitsFrom img b 2], w .&. 0xFFC0 == 0x0040
+                , let t = fromIntegral (w .&. 0x3F) * 0x10000 + fromIntegral low, inImage img t ]
 
 -- | For TI's assembler. Long jumps and calls have whole addresses, so they
 -- go by name also within the function; the others are relative.
@@ -95,7 +106,7 @@ assembler = Assembler
 decode :: Image -> Word64 -> Either DecodeError Instruction
 decode img addr = do
   w0 <- imgUnit img addr
-  case find (matchesAt addr w0) patterns of
+  case find (matchesAt addr w0) (candidates w0) of
     Nothing  -> pure (placeholder addr w0)
     Just pat -> do
       raws <- imgUnitsFrom img addr (patLen pat)
@@ -113,11 +124,20 @@ decode img addr = do
     -- the instruction at an address, if RPT repeats it
     repeats a = do
       w <- either (const Nothing) Just (imgUnit img a)
-      pat <- find (matchesAt a w) patterns
+      pat <- find (matchesAt a w) (candidates w)
       if patRepeat pat == Repeats then either (const Nothing) Just (decode img a) else Nothing
     matchesAt a w0 p = and (zipWith fits (Just w0 : map (later a) [1 ..]) (patFixed p))
     later a i = either (const Nothing) Just (imgUnit img (a + i))
     fits w (mask, match) = mask == 0 || fmap (.&. mask) w == Just match
+
+-- | The patterns whose first word can have this word's high byte, in the
+-- table's order.
+candidates :: Word16 -> [Pattern]
+candidates w = M.findWithDefault [] (w `shiftR` 8) byHighByte
+
+byHighByte :: M.Map Word16 [Pattern]
+byHighByte = M.fromList [ (h, filter (fits (h `shiftL` 8)) patterns) | h <- [0 .. 255] ]
+  where fits w p = and [ w .&. mask .&. 0xFF00 == match .&. 0xFF00 | (mask, match) <- take 1 (patFixed p) ]
 
 -- | The jump table of a dense switch, as TI's compiler writes it:
 --
@@ -129,6 +149,9 @@ decode img addr = do
 -- @ADDL XAR7,ACC@), and for an index of 32 bits the comparison
 --
 -- > MOVB ACC,#last; CMPL ACC,XARn; SB default,LO
+--
+-- The comparison goes on into that code, or (among other comparisons, in a
+-- switch that is only dense in part) jumps to it on the opposite condition.
 --
 -- The load gets the table's address (@table@), from which the semantics
 -- have the index whatever way it was added; the jump gets the targets
@@ -150,14 +173,24 @@ jumpTable img addr w0 = case w0 of
                   , added || 0x06A7 `elem` map snd (before load (load - a))     -- MOVL ACC,XAR7
                   , Just lo <- [at (a + 1)]
                   , let tbl = fromIntegral (hi .&. 0x3F) * 0x10000 + fromIntegral lo
-                  , (_, cmp) : _ <- [[ x | x@(g, w) <- before a 10, compared g w ]]
+                  , cmp : _ <- [[ w | (g, w) <- before a 10, compared g w (\c _ -> c) ] ++ jumpsTo a]
                   , Just cs <- [mapM (entry tbl) [0 .. fromIntegral (cmp .&. 0xFF)]] ]
-    compared g w
-      | w .&. 0xFE00 == 0x5200 = any higher (at (g + 1))               -- CMPB AX,#last
-      | w .&. 0xFF00 == 0x0200 = fmap (.&. 0xFFF8) (at (g + 1)) == Just 0x0FA0 && any lower (at (g + 2))
+    -- the comparisons with the last case that jump to the code before a
+    jumpsTo a = [ w | d <- [0 .. 10], d <= a, (g, w) <- before (a + 300) 600
+                    , compared g w (\c t -> not c && t == a - d) ]
+    -- is this one, with a branch after it? (what is asked of the branch:
+    -- is it taken past the last case, or up to it; and to where)
+    compared g w ok
+      | w .&. 0xFE00 == 0x5200 = branch (g + 1) 6 ok                   -- CMPB AX,#last; HI
+      | w .&. 0xFF00 == 0x0200 = fmap (.&. 0xFFF8) (at (g + 1)) == Just 0x0FA0 && branch (g + 2) 8 ok   -- LO
       | otherwise              = False
-    lower b = b .&. 0xFF00 == 0x6800 || b == 0xFFE8                    -- SB, B ..,LO
-    higher b = b .&. 0xFF00 == 0x6600 || b == 0xFFE6                   -- SB, B ..,HI
+    branch b past ok = case at b of
+      Just w | w .&. 0xF000 == 0x6000 -> cond ((w `shiftR` 8) .&. 15) (b + fromIntegral (s8 (w .&. 0xFF)))   -- SB
+             | w .&. 0xFFF0 == 0xFFE0, Just off <- at (b + 1) -> cond (w .&. 15) (b + fromIntegral (s16 off))   -- B
+      _ -> False
+      where cond c t | c == past      = ok True t
+                     | c == 15 - past = ok False t
+                     | otherwise      = False
     entry tbl i = do
       lo <- at (tbl + 2 * i)
       hi <- at (tbl + 2 * i + 1)

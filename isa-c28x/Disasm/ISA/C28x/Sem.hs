@@ -38,7 +38,7 @@ import           Disasm.Core
   )
 import           Disasm.IR
   ( Control(Declared)
-  , Handler(Handler, hdCompiler, hdKeyword, hdReturn)
+  , Handler(Handler, hdCompiler, hdKeyword, hdReturn, hdVector)
   , RegModel
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
           rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
@@ -1149,7 +1149,8 @@ regModel = RegModel
                                           , ("ST1", "volatile uint16_t"), ("DBGIER", "volatile uint16_t"), ("RPC", "volatile uint32_t") ] ])
   , rmDeclares   = \used -> instructions ++ Chip.declares used
   , rmDevice     = Chip.device
-  , rmHandler    = Just Handler { hdReturn = "IRET", hdCompiler = ["ASP", "NASP", "CLRC(PAGE0)", "C28ADDR"], hdKeyword = "__interrupt" }
+  , rmHandler    = Just Handler { hdReturn = "IRET", hdCompiler = ["ASP", "NASP", "CLRC(PAGE0)", "C28ADDR"], hdKeyword = "__interrupt"
+                              , hdVector = Chip.isVector }
   , rmCodeBits   = 0
   , rmCodePtr    = const Nothing          -- code and data pointers look alike
   , rmMemSym     = Chip.memSym

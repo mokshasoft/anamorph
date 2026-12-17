@@ -38,6 +38,7 @@ import           Disasm.IR
   , rmIO
   , rmOverlaps
   , rmParts
+  , unitsIn
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
@@ -286,7 +287,7 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
                         | b <- bs1, SomeExpr e <- ttermExprs (bTerm b), SomeExpr m@(MemE x) <- subExprs e, Just c <- [slotOff x] ]
           escaped  = any escapes (concatMap bStmts bs1)
                      || any (\b -> or [ exprEscapes e | SomeExpr e <- ttermExprs (bTerm b) ]) bs1
-          span' (c, n) = (c, c + toInteger (max 1 (n `div` unitBits)))
+          span' (c, n) = (c, c + unitsIn unitBits n)
           overlap x y = let (a1, b1) = span' x; (a2, b2) = span' y in a1 < b2 && a2 < b1
           slots    = nub [ (c, n) | (c, n, _) <- accesses ]
           clashes x = any (\y -> y /= x && overlap x y) slots
@@ -450,7 +451,7 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
           Store a e | Just c <- slotOff a -> unitsOf (c, bitsW (widthOf e))
           _ -> S.empty
     callee s = case s of { Call t _ _ _ -> SomeExpr t; _ -> SomeExpr (Const 0 :: Expr 'W64) }
-    unitsOf (c, n) = S.fromList [c .. c + toInteger (max 1 (n `div` unitBits)) - 1]
+    unitsOf (c, n) = S.fromList [c .. c + unitsIn unitBits n - 1]
 
     -- Results on the stack, said as accesses to it: a call gives them to
     -- variables that are stored there, and a return loads them.
@@ -534,7 +535,7 @@ stackResults rm unitBits code
     written = M.filter (not . null) (M.map (\bs -> outermost (nub [ x | b <- bs, Store a e <- bStmts b, Just c <- [slotOff a], isIncoming rm c
                                                                       , let x = (c, bitsW (widthOf e)) ])) code)
     outermost xs = [ x | x <- xs, not (any (\y -> y /= x && S.isSubsetOf (units x) (units y)) xs) ]
-    units (c, n) = S.fromList [c .. c + toInteger (max 1 (n `div` unitBits)) - 1]
+    units (c, n) = S.fromList [c .. c + unitsIn unitBits n - 1]
     wanted g xs = case [ x | x <- xs, not (S.null (S.intersection (units x) (M.findWithDefault S.empty g readBack))) ] of { [] -> Nothing; ys -> Just ys }
     -- of each function, the units some caller reads
     readBack = M.fromListWith S.union

@@ -15,6 +15,9 @@ module Disasm.Core
   , Instruction(..)
   , DecodeError(..)
   , Image(..)
+  , inImage
+  , everyUnits
+  , isUnknown
   , Isa(..)
   , Assembler(..)
   , AsmStyle(..)
@@ -96,10 +99,24 @@ data DecodeError = DecodeError
 -- 'imgRead' already resolves endianness, so an ISA decoder sees clean
 -- 16-bit units regardless of how the bytes were packed on disk.
 data Image = Image
-  { imgBase :: !Word64                 -- ^ address of the first unit
-  , imgSize :: !Word64                 -- ^ number of addressable units
+  { imgSpans :: ![(Word64, Word64)]    -- ^ where its code is when it runs: first address,
+                                       --   number of units; apart, and in order. (What
+                                       --   is copied before it runs can be read where it
+                                       --   was, but is no code there.)
   , imgRead :: Word64 -> Maybe Word16  -- ^ read one unit, 'Nothing' if out of range
   }
+
+-- | Is there code of the image at this address?
+inImage :: Image -> Word64 -> Bool
+inImage img a = or [ a >= s && a - s < n | (s, n) <- imgSpans img ]
+
+-- | Every so many units of it.
+everyUnits :: Image -> Word64 -> [Word64]
+everyUnits img step = concat [ takeWhile (< s + n) (iterate (+ step) s) | (s, n) <- imgSpans img ]
+
+-- | What a decoder gives for bits that are no instruction: a directive.
+isUnknown :: Instruction -> Bool
+isUnknown i = take 1 (insnMnemonic i) == "."
 
 -- | An ISA plugin. A new CPU = one of these.
 data Isa = Isa
@@ -121,6 +138,9 @@ data Isa = Isa
     -- | Instruction alignment in address units (Thumb: 2 bytes, C28x: 1
     -- word): the step for a whole-image sweep for call sites.
   , isaAlign  :: Int
+    -- | The functions an image says itself that it starts with: what its
+    -- first branch leads to, its vector table.
+  , isaEntries :: Image -> [Word64]
     -- | How its code is written for the C compiler's assembler.
   , isaAsm    :: Maybe Assembler
   }
