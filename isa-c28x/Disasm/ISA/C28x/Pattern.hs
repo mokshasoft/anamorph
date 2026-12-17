@@ -11,7 +11,7 @@ module Disasm.ISA.C28x.Pattern
   , extractOperands
   ) where
 
-import           Data.Bits (setBit, testBit)
+import           Data.Bits ((.&.), setBit, shiftR)
 import           Data.List (nub)
 import qualified Data.List as L
 import           Data.Word (Word16)
@@ -19,17 +19,20 @@ import           Disasm.Core (Operand(Field))
 import           Disasm.ISA.C28x.Op (Op)
 
 -- | One decoded encoding. @patFixed@ is derived from the words'
--- fixed bits; @patWords@ keeps every word's raw pattern string so
+-- fixed bits, @patFields@ from the others, so that
 -- operands can be pulled out generically at decode time.
 data Pattern = Pattern
   { patOp     :: !Op          -- ^ the encoding, as the lifter matches it
   , patSyntax :: !String      -- ^ SPRU430 syntax, shown as a comment
   , patMnem   :: !String      -- ^ mnemonic (first token of the syntax)
-  , patWords  :: ![String]    -- ^ per-word 16-char bit patterns (spaces stripped)
+  , patFields :: [(String, [Bits])] -- ^ the operands, each with where its bits are, the high ones first
   , patFixed  :: ![(Word16, Word16)] -- ^ per word: which bits are fixed, and their values
-  , patLen    :: !Int         -- ^ length in words (= length patWords)
+  , patLen    :: !Int         -- ^ length in words
   , patRepeat :: !Repeat
   }
+
+-- | Some bits of one of the words: which word, the lowest bit, how many.
+data Bits = Bits !Int !Int !Int
 
 -- | What RPT does to an instruction that follows it (SPRU430, "Repeat").
 data Repeat
@@ -45,7 +48,7 @@ mkPattern op syn mnem rep rawWords =
   Pattern { patOp     = op
           , patSyntax = syn
           , patMnem   = mnem
-          , patWords  = ws
+          , patFields = merged (concat (zipWith wordFields [0 ..] ws))
           , patFixed  = map (\w -> L.foldl' step (0, 0) (zip [15,14..0] w)) ws
           , patLen    = length ws
           , patRepeat = rep
@@ -56,43 +59,30 @@ mkPattern op syn mnem rep rawWords =
       | c == '0'  = (setBit m i, v)
       | c == '1'  = (setBit m i, setBit v i)
       | otherwise = (m, v)
+    merged fs = [ (n, [ b | (n', b) <- fs, n' == n ]) | n <- nub (map fst fs) ]
 
--- | Pull operands out of the fetched words. Each pattern word is
--- tokenised into fields: the multi-letter names @SHFT@ and @COND@ are
--- atomic 4-bit fields (@SHF@ a 3-bit one), every other field is a maximal run of one letter
--- (@L@ loc, @C@ const, @A@ AX-select, @n@ reg number, @B@ bit, @M@/@I@/@R@
--- misc). Fixed bits (@0@/@1@) and don't-cares (@x@) are ignored. Fields
--- that share a name across words are concatenated (word1 high). Each
--- field renders as @name=0xHEX@ in first-appearance order.
+-- | Pull operands out of the fetched words.
 extractOperands :: Pattern -> [Word16] -> [Operand]
-extractOperands pat fetched =
-  [ Field name val | (name, val) <- merged ]
+extractOperands pat fetched = [ Field name (L.foldl' with 0 bs) | (name, bs) <- patFields pat ]
   where
-    -- (fieldName, [bit]) for every field token, word1 first
-    perWord = concat (zipWith wordFields (patWords pat) fetched)
-    -- merge same-named fields across words, preserving first appearance
-    order   = nub (map fst perWord)
-    merged  = [ (nm, bitsToInt (concat [bs | (n, bs) <- perWord, n == nm]))
-              | nm <- order ]
+    with v (Bits w low n) = case drop w fetched of
+      x : _ -> v * 2 ^ n + toInteger ((x `shiftR` low) .&. (2 ^ n - 1))
+      []    -> v
 
--- | Tokenise one 16-char pattern against its fetched word into
--- (fieldName, bits) pairs (MSB-first within each field).
-wordFields :: String -> Word16 -> [(String, [Bool])]
-wordFields patStr w = go 0 patStr
+-- | The fields of one 16-char pattern, the word of this number. The
+-- multi-letter names @SHFT@, @COND@ and @CNDF@ are 4-bit fields (@SHF@ a
+-- 3-bit one), every other field is a maximal run of one letter (@L@ loc,
+-- @C@ const, @A@ AX-select, @n@ reg number, @B@ bit, @M@/@I@/@R@ misc).
+-- Fixed bits (@0@/@1@) and don't-cares (@x@) are ignored. Fields that share
+-- a name, also across words, are one (word 1 high).
+wordFields :: Int -> String -> [(String, Bits)]
+wordFields word = go 16
   where
-    bitAt i = testBit w (15 - i)           -- i counts from MSB
+    -- (so many bits are left)
     go _ [] = []
-    go i s@(c:_)
-      | take 4 s == "SHFT" = ("SHFT", slice i 4) : go (i + 4) (drop 4 s)
-      | take 4 s == "COND" = ("COND", slice i 4) : go (i + 4) (drop 4 s)
-      | take 4 s == "CNDF" = ("CNDF", slice i 4) : go (i + 4) (drop 4 s)
-      | take 3 s == "SHF"  = ("SHF",  slice i 3) : go (i + 3) (drop 3 s)
-      | c == '0' || c == '1' || c == 'x' || c == 'X'
-                           = go (i + 1) (drop 1 s)
-      | otherwise =
-          let run = length (takeWhile (== c) s)
-          in ([c], slice i run) : go (i + run) (drop run s)
-    slice start len = [bitAt j | j <- [start .. start + len - 1]]
-
-bitsToInt :: [Bool] -> Integer
-bitsToInt = L.foldl' (\acc b -> acc * 2 + (if b then 1 else 0)) 0
+    go left s@(c : _)
+      | take 4 s `elem` ["SHFT", "COND", "CNDF"] = field (take 4 s) 4
+      | take 3 s == "SHF" = field "SHF" 3
+      | c `elem` "01xX"   = go (left - 1) (drop 1 s)
+      | otherwise         = field [c] (length (takeWhile (== c) s))
+      where field name n = (name, Bits word (left - n) n) : go (left - n) (drop n s)

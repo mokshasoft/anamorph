@@ -17,8 +17,9 @@ module Disasm.ISA.C28x
   ( isa
   ) where
 
-import           Data.Bits ((.&.))
+import           Data.Bits ((.&.), shiftL, shiftR)
 import           Data.List (find, intercalate)
+import qualified Data.Map.Lazy as M
 import           Data.Maybe (listToMaybe)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
@@ -95,7 +96,7 @@ assembler = Assembler
 decode :: Image -> Word64 -> Either DecodeError Instruction
 decode img addr = do
   w0 <- imgUnit img addr
-  case find (matchesAt addr w0) patterns of
+  case find (matchesAt addr w0) (candidates w0) of
     Nothing  -> pure (placeholder addr w0)
     Just pat -> do
       raws <- imgUnitsFrom img addr (patLen pat)
@@ -113,11 +114,20 @@ decode img addr = do
     -- the instruction at an address, if RPT repeats it
     repeats a = do
       w <- either (const Nothing) Just (imgUnit img a)
-      pat <- find (matchesAt a w) patterns
+      pat <- find (matchesAt a w) (candidates w)
       if patRepeat pat == Repeats then either (const Nothing) Just (decode img a) else Nothing
     matchesAt a w0 p = and (zipWith fits (Just w0 : map (later a) [1 ..]) (patFixed p))
     later a i = either (const Nothing) Just (imgUnit img (a + i))
     fits w (mask, match) = mask == 0 || fmap (.&. mask) w == Just match
+
+-- | The patterns whose first word can have this word's high byte, in the
+-- table's order.
+candidates :: Word16 -> [Pattern]
+candidates w = M.findWithDefault [] (w `shiftR` 8) byHighByte
+
+byHighByte :: M.Map Word16 [Pattern]
+byHighByte = M.fromList [ (h, filter (fits (h `shiftL` 8)) patterns) | h <- [0 .. 255] ]
+  where fits w p = and [ w .&. mask .&. 0xFF00 == match .&. 0xFF00 | (mask, match) <- take 1 (patFixed p) ]
 
 -- | The jump table of a dense switch, as TI's compiler writes it:
 --

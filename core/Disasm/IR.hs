@@ -456,6 +456,7 @@ callPushes rm c = case c of { Std _ -> rmCallPush rm; Own _ -> 0 }
 -- what is certainly no longer needed is their parts.)
 callClobbers :: RegModel -> Conv -> [String]
 callClobbers rm c = case c of
+  Std [] -> rmCallerSave rm
   Std ks -> filter (`notElem` map someName ks) (rmCallerSave rm)
   Own ks -> filter (`notElem` map someName ks) (M.keys (rmRegs rm))
 
