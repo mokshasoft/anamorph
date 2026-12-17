@@ -22,6 +22,7 @@ What this cannot show: code no random input reaches (the last number says how
 many of the blocks ran), interrupts, time.
 
     functions_c28x.py IMAGE.bin --base 0xHEX --dec DIR [--func 0xHEX ...]
+                      [--copy FROM:TO:SIZE ...]
                       [--tests N] [--jobs N] [--all] [--show TEST] [--out DIR]
 
 DIR is what `anamorph decompile C28x IMAGE.bin --base 0xHEX --out DIR ...`
@@ -183,7 +184,7 @@ def build(a, d, funcs):
     protos = {m[1]: (m[0], m[2]) for m in PROTOTYPE.findall(head)}
     protos.update({m[1]: (m[0], m[2]) for t in every for m in PROTOTYPE.findall(t)})
     exe = common.sh(['cabal', 'list-bin', 'anamorph', '--offline'], cwd=common.DISASM)[1].strip() if not os.environ.get('ANAMORPH') else os.environ['ANAMORPH']
-    rc, code, e = sh([exe, 'lifted', 'C28x', a.image, '--base', hex(a.base), *[x for f in protos for x in ('--func', '0x' + f)]])
+    rc, code, e = sh([exe, 'lifted', 'C28x', a.image, '--base', hex(a.base), *[x for c in a.copy for x in ('--copy', c)], *[x for f in protos for x in ('--func', '0x' + f)]])
     if rc:
         sys.exit(e)
     open(os.path.join(d, 'lifted.c'), 'w').write(code)
@@ -239,6 +240,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('image')
     ap.add_argument('--base', type=lambda s: int(s, 16), required=True)
+    ap.add_argument('--copy', metavar='FROM:TO:SIZE', action='append', default=[], help='as for anamorph decompile')
     ap.add_argument('--dec', required=True)
     ap.add_argument('--func', type=lambda s: f'{int(s, 16):x}', action='append')
     ap.add_argument('--tests', type=int, default=100)
