@@ -37,6 +37,7 @@ import           Data.List (isPrefixOf, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.IR (unitsIn)
 import           Numeric (showHex)
 
 data Notes = Notes
@@ -130,12 +131,12 @@ checkStruct unitBits (Struct size fs0)
   | otherwise = go 0 fs >> Right (Struct size fs)
   where
     fs = sortOn fdOffset fs0
-    units f = toInteger (scalarBits (fdType f)) `div` toInteger unitBits
+    units = unitsIn unitBits . scalarBits . fdType
     go _ [] = Right ()
     go at (f : more)
       | Left why <- validName (fdName f) = bad f ("has a bad name: " ++ why)
       | padding (fdName f) = bad f "has a name the decompiler gives to gaps"
-      | units f < 1 = bad f "is smaller than an address unit"
+      | scalarBits (fdType f) < unitBits = bad f "is smaller than an address unit"
       | fdOffset f < at = bad f "overlaps the field before it"
       | fdOffset f `mod` units f /= 0 = bad f "is not aligned to its size"
       | fdOffset f + units f > size = bad f "does not fit in the struct"
@@ -157,7 +158,7 @@ checkType unitBits structs a t = case t of
     _ | count < 1 -> Left "an array needs an element"
       | otherwise -> aligned (map fdType (stFields s))
   where layout n = structNamed structs n
-        aligned ss = unless (all (\s -> a `mod` toInteger (max 1 (scalarBits s `div` unitBits)) == 0) ss) $
+        aligned ss = unless (all (\s -> a `mod` unitsIn unitBits (scalarBits s) == 0) ss) $
                        Left "the address is not aligned for that type"
 
 -- | The layout a type in the notes is about.

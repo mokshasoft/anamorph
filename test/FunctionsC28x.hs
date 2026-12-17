@@ -12,19 +12,20 @@ module FunctionsC28x
 
 import           Data.List (isInfixOf, isPrefixOf, tails)
 import           Data.Word (Word16, Word64)
-import           Disasm.Core (Image(Image, imgBase, imgRead, imgSize))
-import           Disasm.Decompile (decompileFunc)
+import           Disasm.Core (Image(Image, imgRead, imgSpans))
+import           Disasm.Decompile (analyse, decompileFunc, functionsOf)
 import           Disasm.ISA.C28x (isa)
+import           Disasm.Image (Copy(Copy), withCopies)
 import           Numeric (showHex)
 import           Test.Tasty (TestTree, testGroup)
-import           Test.Tasty.QuickCheck ((.&&.), conjoin, counterexample, once, testProperty)
+import           Test.Tasty.QuickCheck ((.&&.), (===), conjoin, counterexample, once, testProperty)
 
 flash :: Word64
 flash = 0x3d8000
 
 -- | The words given, then LRETR everywhere.
 image :: [Word16] -> Image
-image ws = Image { imgBase = flash, imgSize = 0x100, imgRead = word }
+image ws = Image { imgSpans = [(flash, 0x100)], imgRead = word }
   where
     word a | a >= flash, a < flash + 0x100 = Just (case drop (fromIntegral (a - flash)) ws of { (w : _) -> w; [] -> 0x0006 })
            | otherwise = Nothing
@@ -227,6 +228,23 @@ c28xFunctionTests = testGroup "whole C28x functions"
   , gives "MOVB AX.LSB,loc16" [0x0205, 0x1EA4, 0x0200, 0xC6A4] 5
   , gives "MOVB loc16,AX.MSB" [0x0200, 0x1EA4, 0x020F, 0xFF55, 0xC8A4, 0x06A4] 0xff
   , gives "BAR jumps if two registers are equal" [0xD405, 0xD505, 0x8FA5, 0x0003, 0x0201, 0x0202] 2
+    -- (the two reads stay in order; whether a device is there was asked of
+    -- a byte, which is no access here)
+  , check "a device's register plus memory" [0x8F00, 0x7057, 0x92C4, 0x94C5] ["SciaRegs.SCIRXBUF;", "+ *XAR5"] ["TODO"]
+  , finds "an interrupt handler, by the vector table it is written to" id
+      [(0, [0x8F3D, 0x8020, 0x8F40, 0x0D1A, 0xA8C5]), (0x20, [0x7602])] [0] [0, 0x20] []
+  , finds "no interrupt handler in what is written to other memory" id
+      [(0, [0x8F3D, 0x8020, 0x8F40, 0x9000, 0xA8C5]), (0x20, [0x7602])] [0] [0] [0x20]
+  , finds "no function where there is no instruction" id
+      [(0, [0x767D, 0x8020, 0x767D, 0x8030]), (0x20, [0xFFFF])] [] [0x30] [0x20]
+    -- (0x12000 is RAM)
+  , finds "a function where it runs, not where it is copied from" (either error id . withCopies [Copy (flash + 0x20) 0x12000 0x10])
+      [(0, [0x7641, 0x2000, 0x767D, 0x8020]), (0x20, [0x9A07])] [] [0x12000 - flash] [0x20]
+  , testProperty "a copy is of the image, and not over it" $ once $
+      let copied c = either (const False) (const True) (withCopies c (image []))
+      in map copied [ [Copy flash 0x12000 0x100], [Copy flash 0x12000 0x101], [Copy (flash + 0x10) (flash + 0x80) 0x10]
+                    , [Copy flash 0x12000 0x10, Copy flash 0x13000 0x10], [Copy flash 0x12000 0x20, Copy 0x12010 0x13000 0x10], [Copy flash 0x12000 0] ]
+         === [True, False, False, False, True, False]
   , check "DMOV copies a word one up" [0xA5C4] ["XAR4->f1 = XAR4->f0;"] ["TODO"]
   ]
   where
@@ -246,6 +264,9 @@ c28xFunctionTests = testGroup "whole C28x functions"
       let text = textOf [(0, ws)]
       in counterexample text (any (`elem` map (dropWhile (== ' ')) (lines text)) [ what ++ hexOf k ++ ";" | what <- ["return ", "ACC = ", "AL = ", "XAR4 = "] ])
     hexOf k = if k < (10 :: Integer) then show k else "0x" ++ showHex k ""
+    finds what how parts roots there notThere = testProperty what $ once $
+      let fs = functionsOf (analyse isa (how (image (laid parts))) (map (flash +) roots))
+      in counterexample (unwords (map (`showHex` "") fs)) (all ((`elem` fs) . (flash +)) there && not (any ((`elem` fs) . (flash +)) notThere))
     check what ws = checkAt what [(0, ws)]
     textOf parts = either id id (decompileFunc isa (image (laid parts)) flash)
     -- code at offsets from the start, LRETR between

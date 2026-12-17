@@ -93,6 +93,7 @@ import           Disasm.IR
   , isPair
   , pairSecond
   , simplifyE
+  , unitsIn
   , usualArgs
   )
 import           Disasm.IR.Float
@@ -132,7 +133,7 @@ frameStorage unitBits down (spLo, spHi) es
     elemT = if unitBits == 8 then "uint8_t" else "uint" ++ show unitBits ++ "_t"
     offs  = [ (k, n) | e <- es, x <- universeE e, Just (k, n) <- [access x] ]
     access x = case x of
-      MemE a n | Just k <- off a -> Just (k, toInteger (max 1 (n `div` unitBits)))
+      MemE a n | Just k <- off a -> Just (k, unitsIn unitBits n)
       _ | Just k <- off x -> Just (k, 1)
       _ -> Nothing
     -- offsets are 64-bit patterns (constant folding wraps): read as signed
@@ -197,7 +198,7 @@ structAddr :: Int -> [(Record, Integer)] -> Int -> Expr -> Expr
 structAddr unitBits known n e = case e of
   Const a | (r, i, o) : _ <- [ (r, i, o) | (r, count) <- known, a >= recBase r
                                          , let (i, o) = (a - recBase r) `divMod` recStride r
-                                         , i < count, (o, n) `elem` recFields r, recStride r > toInteger (n `div` unitBits) ]
+                                         , i < count, (o, n) `elem` recFields r, recStride r > unitsIn unitBits n ]
     -> Bin Add (Bin Mul (Const i) (Const (recStride r))) (Const (recBase r + o))
   _ -> e
 
@@ -259,10 +260,10 @@ layouts unitBits g =
   [ Record "" b s fs M.empty
   | (s, kns) <- M.toList (M.fromListWith (++) [ (s, [(k, n)]) | (s, k, n) <- S.toList (gStrided g) ])
   , (b, grp) <- groups s (S.toList (S.fromList kns))
-  , let fs = clean [ (k - b, n) | (k, n) <- grp, units n > 0, (k - b) `mod` units n == 0, s `mod` units n == 0, k - b + units n <= s ]
+  , let fs = clean [ (k - b, n) | (k, n) <- grp, n >= unitBits, (k - b) `mod` units n == 0, s `mod` units n == 0, k - b + units n <= s ]
   , length fs > 1 ]
   where
-    units n = toInteger (n `div` unitBits)
+    units = unitsIn unitBits
     groups _ [] = []
     -- (the start is aligned for every field, so that the struct is)
     groups s kns@((k, _) : _) =
@@ -293,7 +294,7 @@ recordDecls unitBits floats rs = concat
   [ [ "#define " ++ recordName r ++ " ((volatile struct { " ++ unwords (fields 0 (S.toList (S.fromList (recFields r)))) ++ " } *)0x" ++ showHex (recBase r) ")" ]
   | r <- rs, let
       fields at [] = pad at (recStride r)
-      fields at ((o, n) : more) = pad at o ++ [stype (fieldKind floats r o n) n ++ " " ++ fieldName r o ++ ";"] ++ fields (o + toInteger (n `div` unitBits)) more ]
+      fields at ((o, n) : more) = pad at o ++ [stype (fieldKind floats r o n) n ++ " " ++ fieldName r o ++ ";"] ++ fields (o + unitsIn unitBits n) more ]
   where
     pad at o | o > at    = ["uint" ++ show unitBits ++ "_t pad" ++ showHex at "" ++ "[" ++ show (o - at) ++ "];"]
              | otherwise = []
@@ -465,7 +466,7 @@ pointerFacts rm unitBits bits entry params noted may floats cs = Facts access (v
       | (MemE a n, v) <- votes
       , Just (p, o) <- [ case (pointerBase a, indexedAccess rm unitBits a n, loadedBase (rmAddrBits rm) a) of
                            (Just (r, o), _, _) | ok r -> Just (Var entry r, o)
-                           (_, Just (r, _, k), _) | ok r -> Just (Var entry r, k * toInteger (n `div` unitBits))
+                           (_, Just (r, _, k), _) | ok r -> Just (Var entry r, k * unitsIn unitBits n)
                            (_, _, Just (b, o)) -> (\p -> (p, o)) <$> place b
                            _ -> Nothing ] ]
     place = placeOf rm entry isPtr
@@ -479,7 +480,7 @@ pointerFacts rm unitBits bits entry params noted may floats cs = Facts access (v
       | otherwise = copied (S.union ps (S.fromList new))
       where new = [ x | Set r (RegE x) <- stmts, r `S.member` ps, x `S.notMember` ps, x `elem` params, constant x ]
     handedOn r = or [ True | Call (Const _) _ as _ <- stmts, (_, RegE x) <- as, x == r ]
-    access = M.fromListWith S.union ([ (p, S.singleton a) | (p, a) <- throughLoaded ] ++ [ (Var entry r, S.singleton a) | (r, a) <- accesses ++ [ (r, (k * toInteger (n `div` unitBits), n)) | (r, k, n) <- indexed ] ])
+    access = M.fromListWith S.union ([ (p, S.singleton a) | (p, a) <- throughLoaded ] ++ [ (Var entry r, S.singleton a) | (r, a) <- accesses ++ [ (r, (k * unitsIn unitBits n, n)) | (r, k, n) <- indexed ] ])
     indexed = [ (r, k, n) | e <- exprs, MemE a n <- universeE e, isNothing (arrayAccess rm unitBits a n), Just (r, _, k) <- [indexedAccess rm unitBits a n], ok r ]
     moves = M.fromListWith S.union ([ (Var entry r, S.singleton Nothing) | (r, _, _) <- indexed ]
                                  ++ [ (Var entry r, S.singleton (Just o)) | Set r e <- stmts, Just (x, o) <- [pointerBase e], x == r, o /= 0 ])
@@ -529,7 +530,7 @@ layoutDecl unitBits l
                 , "struct " ++ loName l ++ " { " ++ unwords (go 0 (M.toList (loFields l))) ++ " };", "#endif" ]
   where
     go at [] = pad at (loSize l)
-    go at ((o, (n, f, sg)) : more) = pad at o ++ [stype sg n ++ " " ++ f ++ ";"] ++ go (o + toInteger (n `div` unitBits)) more
+    go at ((o, (n, f, sg)) : more) = pad at o ++ [stype sg n ++ " " ++ f ++ ";"] ++ go (o + unitsIn unitBits n) more
     pad at o | o > at    = [ctype unitBits ++ " pad" ++ showHex at "" ++ "[" ++ show (o - at) ++ "];"]
              | otherwise = []
 
@@ -547,7 +548,7 @@ throughPointer ctx a n = case pointerBase a of
     , Just (n', f, sg) <- M.lookup o (loFields l), n' == n ->
         Just ("(" ++ toPointer l (cValN ctx (rmAddrBits (cxRm ctx)) b) ++ ")->" ++ f, sg)
   _ -> Nothing
-  where size = toInteger (n `div` cxUnit ctx)
+  where size = unitsIn (cxUnit ctx) n
 
 -- | What is at a constant that is known to be a pointer. (0 is no address.)
 pointedSym :: RegModel -> Int -> Integer -> Maybe MemSym
@@ -580,7 +581,7 @@ asPointer ctx l e = case e of
   _ -> toPointer l (cValN ctx (rmAddrBits (cxRm ctx)) e)
   where
     elementSize = case loOnly l of
-      Just (n, _) -> Just (toInteger (n `div` cxUnit ctx))
+      Just (n, _) -> Just (unitsIn (cxUnit ctx) n)
       Nothing | loStep l -> Just (loSize l)
       _ -> Nothing
 

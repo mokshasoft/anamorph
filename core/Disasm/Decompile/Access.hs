@@ -22,6 +22,7 @@ import           Disasm.IR
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , MemSym(MemVar)
   , RegModel(rmAddrBits, rmMemSym)
+  , unitsIn
   )
 
 -- | An address as a sum: its terms and its constant part, modulo the
@@ -79,7 +80,7 @@ indexedAccess rm unitBits a n = case [ (r, is) | (RegE r, others) <- picks ts, n
   _ -> Nothing
   where
     (ts, k) = addrSum rm a
-    size = toInteger (n `div` unitBits)
+    size = unitsIn unitBits n
     picks xs = [ (x, take i xs ++ drop (i + 1) xs) | (i, x) <- zip [0 ..] xs ]
 
 -- | An array access that steps over more than its own element, @x * stride@
@@ -92,7 +93,7 @@ stridedAccess rm unitBits a n = case (arrayAccess rm unitBits a n, addrSum rm a)
     Bin Shl x (Const c) | c < 32, wide (2 ^ c) -> Just (k, 2 ^ c, x)
     _ -> Nothing
   _ -> Nothing
-  where wide c = c > toInteger (n `div` unitBits) && c < 0x10000
+  where wide c = c > unitsIn unitBits n && c < 0x10000
 
 -- | An address that is a variable, or one at a constant distance from it. (A
 -- large constant is the address, and the variable an index: an array.)

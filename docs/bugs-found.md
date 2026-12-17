@@ -1,7 +1,7 @@
 # Bugs found so far, by place and by what found them
 
 Wrong output, crashes and endless loops recorded in the commits and plans
-0.1 to 0.8. One line is one root cause, not one failing build. Features that
+0.1 to 0.8, and since. One line is one root cause, not one failing build. Features that
 were missing (an instruction nobody had lifted) are lines of their own kind.
 Classified by hand from the records; some could be put one row over.
 
@@ -15,7 +15,7 @@ Found by: `trip` a round trip, `random` a round trip of random C programs,
 `prop` a property test, `cpu` random
 instructions against a CPU, `survey` firmware output read or counted,
 `read` reading the code, `image` the functions of a real image run beside
-their C (`roundtrip/functions.py`, `functions_c28x.py`), `type` a stronger type or a generated table.
+their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in a real image, `type` a stronger type or a generated table.
 
 | Place | Arch | Found by | Bug |
 |---|---|---|---|
@@ -107,6 +107,10 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `type` a stronger type 
 | pass | Thumb-2 | prop | flags that read each other copied for ever |
 | pass | C28x | survey | control register's value carried to a later read |
 | pass | all | read | slot read only by a block's branch not counted |
+| conv | C28x | use | interrupt handlers not found, though the program writes their addresses to the vector table |
+| conv | C28x | use | erased flash taken for functions: data read as a call led there |
+| pass | all | use | missing: code that is copied before it runs, at the address where it runs |
+| pass | C28x | use | a crash: whether a device is at an address was asked of an access smaller than an address unit |
 | pass | C28x | random | a value unknown in one case only was dropped whole, its register printed |
 | struct | x86 | prop | failing && fell out of the || after it |
 | struct | all | prop | break and goto out of a loop confused |

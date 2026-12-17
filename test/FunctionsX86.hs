@@ -10,7 +10,7 @@ module FunctionsX86
 
 import           Data.List (isInfixOf)
 import           Data.Word (Word64, Word8)
-import           Disasm.Core (Image(Image, imgBase, imgRead, imgSize))
+import           Disasm.Core (Image(Image, imgRead, imgSpans))
 import           Disasm.Decompile (decompileFunc)
 import           Disasm.ISA.X86_64 (isa)
 import           Test.Tasty (TestTree, testGroup)
@@ -21,7 +21,7 @@ base = 0x400000
 
 -- | The bytes given, then RET everywhere.
 image :: [Word8] -> Image
-image bs = Image { imgBase = base, imgSize = 0x100, imgRead = byte }
+image bs = Image { imgSpans = [(base, 0x100)], imgRead = byte }
   where
     byte a | a >= base, a < base + 0x100 = Just (case drop (fromIntegral (a - base)) bs of { (b : _) -> fromIntegral b; [] -> 0xC3 })
            | otherwise = Nothing

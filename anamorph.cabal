@@ -143,7 +143,7 @@ executable anamorph
   import:           warnings
   hs-source-dirs:   app
   main-is:          Main.hs
-  other-modules:    Cli.Disasm, Cli.Decompile, Cli.Notes
+  other-modules:    Cli.Analysis, Cli.Disasm, Cli.Decompile, Cli.Notes
   default-language: Haskell2010
   -- a heap cap by default: a runaway analysis (expression blow-up) fails
   -- with "heap overflow" instead of taking the machine; override with

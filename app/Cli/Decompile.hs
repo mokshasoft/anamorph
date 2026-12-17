@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | CLI: decompile one function of a firmware image to C.
 --
---   anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...] [--out DIR] [--notes FILE] [--assembly]
+--   anamorph decompile <isa> <image.bin> --base 0xHEX [--copy FROM:TO:SIZE] --func 0xHEX [--func 0xHEX ...] [--out DIR] [--notes FILE] [--assembly]
 --   anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...]
 --
 -- Addresses are program addresses (same space as --base). Several
@@ -17,22 +17,21 @@
 -- ("Disasm.Decompile.Lifted").
 module Cli.Decompile (main, lift) where
 
-import           Cli.Notes (loadNotes, refusal)
+import           Cli.Notes (loadNotes, refusal, writeOut)
 import           Control.Exception (evaluate)
 import           Control.Monad (forM_, when)
 import           Data.Char (toLower)
 import           Data.List (nub, partition)
 import           Data.Word (Word64)
-import           Disasm.Core (Image(imgBase, imgSize), Isa(isaEndian, isaSem, isaUnit))
+import           Disasm.Core (Isa(isaEndian, isaSem, isaUnit), inImage)
 import           Disasm.Decompile
   ( Form(AsAssembly, AsC)
-  , Printed(prEntry, prRefused, prText)
+  , Printed(prRefused, prText)
   , Work(wkDone, wkFunction, wkSize)
   , decompileInSteps
-  , header
   )
 import           Disasm.Decompile.Lifted (lifted)
-import           Disasm.Image (loadImage)
+import           Disasm.Image (Copy(Copy), loadImage, withCopies)
 import           Disasm.Notes (Notes, noNotes)
 import           Disasm.Notes.File (NotesFile(nfNotes))
 import           Disasm.Registry (lookupIsa)
@@ -48,9 +47,9 @@ lift = do
   args <- getArgs
   case args of
     isaName : path : rest | Just isa <- lookupIsa isaName, Just sem <- isaSem isa -> do
-      fl <- parseFlags rest (Flags 0 [] Nothing noNotes AsC)
-      img <- loadImage (isaUnit isa) (isaEndian isa) (flBase fl) path
-      putStr (lifted isa sem img (nub [ f | f <- flFuncs fl, f >= imgBase img, f < imgBase img + imgSize img ]))
+      fl <- parseFlags rest (Flags 0 [] [] Nothing noNotes AsC)
+      img <- loadImage (isaUnit isa) (isaEndian isa) (flBase fl) path >>= either die pure . withCopies (flCopies fl)
+      putStr (lifted isa sem img (nub [ f | f <- flFuncs fl, inImage img f ]))
     _ -> die "usage: anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...]"
 
 main :: IO ()
@@ -61,17 +60,17 @@ main = do
       case lookupIsa isaName of
         Nothing  -> die ("unknown isa: " ++ isaName)
         Just isa -> do
-          Flags base funcs out notes form <- parseFlags rest (Flags 0 [] Nothing noNotes AsC)
+          Flags base copies funcs out notes form <- parseFlags rest (Flags 0 [] [] Nothing noNotes AsC)
           if null funcs then die "missing --func 0xADDR" else do
-            img <- loadImage (isaUnit isa) (isaEndian isa) base path
+            img <- loadImage (isaUnit isa) (isaEndian isa) base path >>= either die pure . withCopies copies
             -- (a list of call targets can have some that are data read as code)
-            let (inside, outside) = partition (\f -> f >= imgBase img && f < imgBase img + imgSize img) (reverse funcs)
+            let (inside, outside) = partition (inImage img) (reverse funcs)
             forM_ outside $ \f -> hPutStrLn stderr ("0x" ++ showHex f " is not in the image: left out")
             if null inside then exitFailure else case decompileInSteps form isa img notes inside of
               Left err -> die err
-              Right (steps, rs) -> mapM_ timed steps >> forM_ out (\dir -> writeFile (dir ++ "/image.h") (header isa rs)) >> forM_ rs (\p -> do
-                maybe (putStr (prText p)) (\dir -> writeFile (dir ++ "/0x" ++ showHex (prEntry p) "" ++ ".c") ("#include \"image.h\"\n" ++ prText p)) out
-                mapM_ (hPutStrLn stderr . refusal) (prRefused p))
+              Right (steps, rs) -> mapM_ timed steps >> case out of
+                Just dir -> writeOut dir isa rs
+                Nothing  -> forM_ rs $ \p -> putStr (prText p) >> mapM_ (hPutStrLn stderr . refusal) (prRefused p)
     _ -> die "usage: anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR] [--notes FILE] [--assembly]"
 
 -- | Do a part of the work, and say so if it takes far longer than its size
@@ -89,11 +88,14 @@ timed w = do
   where
     what = maybe "the analysis of the whole image" (\f -> "sub_" ++ showHex f "") (wkFunction w)
 
-data Flags = Flags { flBase :: !Word64, flFuncs :: ![Word64], flOut :: !(Maybe FilePath), flNotes :: !Notes, flForm :: !Form }
+data Flags = Flags { flBase :: !Word64, flCopies :: ![Copy], flFuncs :: ![Word64], flOut :: !(Maybe FilePath), flNotes :: !Notes, flForm :: !Form }
 
 parseFlags :: [String] -> Flags -> IO Flags
 parseFlags [] acc = pure acc
 parseFlags ("--base":v:xs) f = hexArg v >>= \b -> parseFlags xs f { flBase = b }
+parseFlags ("--copy":v:xs) f = case words (map (\c -> if c == ':' then ' ' else c) v) of
+  [from, to, size] -> Copy <$> hexArg from <*> hexArg to <*> hexArg size >>= \c -> parseFlags xs f { flCopies = flCopies f ++ [c] }
+  _ -> die "--copy needs FROM:TO:SIZE"
 parseFlags ("--func":v:xs) f = hexArg v >>= \x -> parseFlags xs f { flFuncs = x : flFuncs f }
 parseFlags ("--out":d:xs)  f = parseFlags xs f { flOut = Just d }
 parseFlags ("--notes":p:xs) f = loadNotes p >>= \n -> parseFlags xs f { flNotes = nfNotes n }

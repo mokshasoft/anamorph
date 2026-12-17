@@ -27,7 +27,7 @@ import qualified Data.List as List
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
-import           Disasm.IR (Device(dvFields, dvSize, dvStruct))
+import           Disasm.IR (Device(dvFields, dvSize, dvStruct), unitsIn)
 import           Disasm.Notes
   ( Field(fdName, fdOffset, fdType)
   , Scalar
@@ -136,16 +136,16 @@ solve unitBits device noted (Facts acc floating signed same moves consts typed) 
         size = case walked of
           Just s | s >= end, s `mod` align == 0 -> s
           _ -> (end + align - 1) `div` align * align
-    units n = toInteger (n `div` unitBits)
+    units = unitsIn unitBits
 
 -- | The fields a C struct can have of these accesses: aligned, none over
 -- another (the wider one stays).
 fit :: Int -> [(Integer, Int)] -> M.Map Integer Int
 fit unitBits as = List.foldl' add M.empty (sortOn (\(o, n) -> (negate n, o)) as)
   where
-    units n = toInteger (n `div` unitBits)
+    units = unitsIn unitBits
     add m (o, n)
-      | o < 0 || units n < 1 || o `mod` units n /= 0 = m
+      | o < 0 || n < unitBits || o `mod` units n /= 0 = m
       | or [ o < o' + units n' && o' < o + units n | (o', n') <- M.toList m ] = m
       | otherwise = M.insert o n m
 

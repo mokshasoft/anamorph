@@ -18,7 +18,7 @@ import           Data.Maybe (catMaybes)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
-  , Image(Image, imgBase, imgRead, imgSize)
+  , Image(Image, imgRead, imgSpans)
   , Isa(isaDecode, isaName, isaSem, isaUnit)
   , Semantics
   , semLift
@@ -75,6 +75,6 @@ propWidths isa sem = forAll (vectorOf 8 (choose (0, unitMax))) $ \us ->
     unitMax :: Word16
     unitMax = case isaUnit isa of { ByteAddressed -> 0xff; WordAddressed n -> 2 ^ n - 1 }
     image :: [Word16] -> Image
-    image us = Image { imgBase = base, imgSize = fromIntegral (length us)
+    image us = Image { imgSpans = [(base, fromIntegral (length us))]
                      , imgRead = \a -> if a >= base && a < base + fromIntegral (length us)
                                          then Just (us !! fromIntegral (a - base)) else Nothing }

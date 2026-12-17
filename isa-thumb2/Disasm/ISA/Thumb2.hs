@@ -33,7 +33,7 @@ import           Disasm.Core
           asUnits )
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
-  , Image(imgBase, imgRead, imgSize)
+  , Image(imgRead)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
   , MemMode(Offset, PostIndex, PreIndex)
@@ -41,6 +41,7 @@ import           Disasm.Core
   , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Rel, Shifted)
   , Piece(Name, Text)
   , Target(There)
+  , inImage
   )
 import           Disasm.ISA.Thumb2.Decode
   ( D(dCond, dFlags, dLen, dMn, dNote, dOps, dWide)
@@ -185,7 +186,7 @@ switchTable img a d = case (dMn d, dOps d) of
     addresses end p lim
       | p >= end || p >= lim = []
       | otherwise = case word p of
-          Just w | odd w, t <- w - 1, t >= imgBase img, t < imgBase img + imgSize img, t + 0x10000 > a, t < a + 0x10000 ->
+          Just w | odd w, t <- w - 1, inImage img t, t + 0x10000 > a, t < a + 0x10000 ->
             t : addresses end (p + 4) (if t > p then min lim t else lim)
           _ -> []
     word p = do { lo <- fetch img p; hi <- fetch img (p + 2); pure (fromIntegral lo + 0x10000 * fromIntegral hi) }
@@ -229,7 +230,7 @@ placeholder a hw = Instruction
 -- The IT is up to 14 bytes back: itself, and three 4-byte instructions.
 itCondAt :: Image -> Word64 -> Maybe (Int, Word64)
 itCondAt img a = firstJust [ fromIt p | k <- [1 .. 7 :: Int], let p = a - fromIntegral (2 * k)
-                                       , p >= imgBase img, p < a ]
+                                       , p < a, inImage img p ]
   where
     fromIt p = do
       hw <- fetch img p

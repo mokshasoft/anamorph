@@ -38,10 +38,13 @@ import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
-  , Image(imgBase, imgRead, imgSize)
+  , Image(imgRead)
   , Instruction(insnUnits)
   , Isa(isaAlign, isaDecode, isaUnit)
   , Semantics
+  , everyUnits
+  , inImage
+  , isUnknown
   , semLift
   , semRegs
   )
@@ -68,10 +71,11 @@ import           Disasm.Decompile.Frame
   , framePass
   , stackResults
   )
+import           Disasm.Decompile.Propagate (propagateAll)
 import           Disasm.Decompile.Tables (functionCode)
 import           Disasm.Decompile.Webs (pointerParams)
 import           Disasm.IR
-  ( Handler(hdReturn)
+  ( Handler(hdReturn, hdVector)
   , RegModel
         ( rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCodeBits, rmCodePtr, rmFloatReg,
           rmHandler, rmModes, rmPair, rmRareRets, rmRegs, rmRetRegs, rmSP, rmVirtual )
@@ -81,6 +85,7 @@ import           Disasm.IR
   , rmOverlaps
   , rmParts
   , rmSplit
+  , unitsIn
   , usualArgs
   )
 import           Disasm.IR.Typed
@@ -102,7 +107,7 @@ import           Disasm.IR.Typed
 data Program = Program
   { pFuncs :: S.Set Word64
   , pSigs  :: M.Map Word64 Sig
-  }
+  } deriving (Eq, Read, Show)
 
 data Sig = Sig
   { sigParams   :: [String]        -- ^ argument registers, in order
@@ -119,7 +124,7 @@ data Sig = Sig
                                    --   sees both functions does not set them again
   , sigPointers :: [String]        -- ^ the parameters memory is accessed at
   , sigHandler  :: Bool            -- ^ an interrupt handler ('rmHandler')
-  }
+  } deriving (Eq, Read, Show)
 
 -- | Which reads count when looking for parameters and results: those an
 -- instruction makes, or also those that code which is not lifted, and
@@ -224,37 +229,53 @@ buildProgram isa sem img extra = Program funcs sigs
       _      -> e
     lift  = semLift sem
     step  = fromIntegral (max 1 (isaAlign isa))
-    end   = imgBase img + imgSize img
     sites0 = [ (a, a + fromIntegral (insnUnits insn), fromInteger t)
-            | a <- [imgBase img, imgBase img + step .. end - 1]
+            | a <- everyUnits img step
             , Right insn <- [isaDecode isa img a]
             , Call (Const t) _ _ _ <- lift insn
-            , t >= toInteger (imgBase img), t < toInteger end ]
+            , inImg t ]
     -- functions only reached through pointers (callbacks, Reset_Handler's
     -- targets): constants the plugin recognises as code pointers
-    ptrs  = [ p | a <- [imgBase img, imgBase img + step .. end - 1]
+    ptrs  = [ p | a <- everyUnits img step
                 , Right insn <- [isaDecode isa img a]
                 , Set _ (Const v) <- lift insn
-                , Just p <- [rmCodePtr rm v], p >= imgBase img, p < end ]
-    inImg t = t >= toInteger (imgBase img) && t < toInteger end
+                , Just p <- [rmCodePtr rm v], inImage img p ]
+    inImg t = t >= 0 && inImage img (fromInteger t)
     -- recursive descent with no function boundaries but the entry itself
     bodyOf f = liftFunction isa lift S.empty img f
     callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
-    trusted = close (S.fromList (ptrs ++ extra)) (S.fromList (ptrs ++ extra))
+    (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ extra))
+    -- The functions, given those that are there for sure; and again with the
+    -- interrupt handlers that they install.
+    withHandlers seen roots
+      | null new  = now
+      | otherwise = withHandlers fs (S.union roots (S.fromList new))
+      where
+        now@(_, fs) = functionsFrom roots
+        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f, h `S.notMember` fs ]
+    installs fs f = case rmHandler rm of
+      Just h | or [ True | (_, ss) <- bodyOf f, Set _ (Const v) <- ss, inImg v, fromInteger v `S.notMember` fs ] ->
+        [ fromInteger v | b <- propagateAll rm f M.empty (functionCode isa sem fs img f)
+                        , Store (Const a) (Const v) <- bStmts b, hdVector h a, inImg v ]
+      _ -> []
     close acc frontier
       | S.null frontier = acc
       | otherwise = let new = S.unions (map callsIn (S.toList frontier)) `S.difference` acc
                     in close (S.union acc new) new
-    -- the code the trusted functions are made of: instruction starts, and
-    -- every unit their instructions cover
-    known  = S.fromList [ a | f <- S.toList trusted, (a, _) <- bodyOf f ]
-    covers = S.fromList [ u | a <- S.toList known, Right insn <- [isaDecode isa img a]
-                            , u <- [a .. a + fromIntegral (max 1 (insnUnits insn)) - 1] ]
-    -- a swept call decoded in the middle of known code is a misaligned
-    -- decode, not a call (sites in code nothing known reaches still count:
-    -- interrupt handlers, code only reached through pointers)
-    sites = [ (r, t) | (a, r, t) <- sites0, a `S.member` known || a `S.notMember` covers ]
-    funcs = S.union trusted (S.fromList (map snd sites))
+    functionsFrom roots = (sure, S.union sure (S.fromList [ t | (_, t) <- sitesAround sure, Right insn <- [isaDecode isa img t], not (isUnknown insn) ]))
+      where sure = close roots roots
+    -- (what data read as a call leads to may be no code either)
+    sites = sitesAround trusted
+    -- The swept calls, but for a call decoded in the middle of known code,
+    -- which is a misaligned decode (sites in code nothing known reaches still
+    -- count: interrupt handlers, code only reached through pointers).
+    sitesAround sure = [ (r, t) | (a, r, t) <- sites0, a `S.member` known || a `S.notMember` covers ]
+      where
+        -- the code the trusted functions are made of: instruction starts, and
+        -- every unit their instructions cover
+        known  = S.fromList [ a | f <- S.toList sure, (a, _) <- bodyOf f ]
+        covers = S.fromList [ u | a <- S.toList known, Right insn <- [isaDecode isa img a]
+                                , u <- [a .. a + fromIntegral (max 1 (insnUnits insn)) - 1] ]
 
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
     blocksOf = M.fromList [ (f, functionCode isa sem funcs img f) | f <- S.toList funcs ]
@@ -439,8 +460,8 @@ buildProgram isa sem img extra = Program funcs sigs
     byPointer = M.fromList [ (toInteger f .|. rmCodeBits rm, f) | f <- S.toList funcs ]
     constants = [ v | bs <- M.elems blocksOf, b <- bs, Set _ (Const v) <- bStmts b ]
     stored    = [ sum [ toInteger u * 2 ^ (unitBits * i) | (i, u) <- zip [0 ..] us' ]
-                | a <- [imgBase img, imgBase img + pointer .. end - 1], Just us' <- [mapM (imgRead img) [a .. a + pointer - 1]] ]
-    pointer   = fromIntegral (rmAddrBits rm `div` unitBits) :: Word64
+                | a <- everyUnits img pointer, Just us' <- [mapM (imgRead img) [a .. a + pointer - 1]] ]
+    pointer   = fromInteger (unitsIn unitBits (rmAddrBits rm)) :: Word64
     called = S.fromList ([ fromInteger t | bs <- M.elems blocksOf, b <- bs, Call (Const t) _ _ _ <- bStmts b ] ++ map snd sites)
     callersKnown f = f `S.member` called && f `S.notMember` pointedTo
 

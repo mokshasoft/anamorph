@@ -16,7 +16,7 @@ import           Disasm.Core
   ( AddressUnit(WordAddressed)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
-  , Image(Image, imgBase, imgRead, imgSize)
+  , Image(Image, imgRead, imgSpans)
   , Instruction(Instruction, insnAddr)
   , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
   , mkSemantics
@@ -76,7 +76,7 @@ signatures fs =
   where
     code = M.fromList (concat [ zip [f ..] (map pure ss) | (f, ss) <- fs ])
     prog = buildProgram isa sem img (map fst (take 1 fs))
-    img = Image { imgBase = 0x1000, imgSize = 0x1000, imgRead = const (Just 0) }
+    img = Image { imgSpans = [(0x1000, 0x1000)], imgRead = const (Just 0) }
     sem = mkSemantics (\i -> M.findWithDefault [] (insnAddr i) code) rm
     isa = Isa { isaName = "test", isaUnit = WordAddressed 16, isaEndian = LittleEndian
               , isaDecode = \_ at -> if M.member at code then Right (Instruction at 1 "" [] [] Nothing)

@@ -15,6 +15,7 @@ module Disasm.ISA.C28x.F2806x
   , chip
   , declares
   , trapVector
+  , isVector
   ) where
 
 import           Disasm.Chip (Block(Block), Chip(Chip), Style(Objects), regs)
@@ -39,6 +40,10 @@ ptrSym = Chip.base chip
 -- whose handlers are not in the image.)
 trapVector :: Integer -> Integer
 trapVector n = 0x0D00 + 2 * n
+
+-- | Is this address in that table?
+isVector :: Integer -> Bool
+isVector a = a >= 0x0D00 && a < 0x0E00
 
 -- M0/M1 SARAM and L0-L8 SARAM; CLA message RAMs.
 ram :: Integer -> Bool

@@ -21,6 +21,8 @@ module Disasm.Decompile
   , Work(..)
   , Form(..)
   , header
+  , analyse
+  , decompileFrom
   , functionsOf
   ) where
 
@@ -33,10 +35,11 @@ import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
-  , Image(imgBase, imgSize)
+  , Image
   , Isa(isaAsm, isaName, isaSem, isaUnit)
   , Piece(Name, Text)
   , Semantics
+  , inImage
   , semLift
   , semRegs
   )
@@ -112,7 +115,7 @@ import           Disasm.Decompile.Print
   , usedRegs
   )
 import           Disasm.Decompile.Program
-  ( Program(pFuncs)
+  ( Program(Program, pFuncs)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
@@ -203,13 +206,22 @@ decompileAs form isa img notes entries = snd <$> decompileInSteps form isa img n
 
 -- | 'decompileAs', and the work for it in the order it is needed.
 decompileInSteps :: Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
-decompileInSteps form isa img notes entries = case isaSem isa of
+decompileInSteps form isa img notes entries = decompileFrom (analyse isa img entries) form isa img notes entries
+
+-- | The analysis of a whole image: the functions in it, these among them,
+-- and what each takes and returns.
+analyse :: Isa -> Image -> [Word64] -> Program
+analyse isa img entries = maybe (Program S.empty M.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
+
+-- | 'decompileInSteps' of functions of an image that is analysed already.
+decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
+decompileFrom prog form isa img notes entries = case isaSem isa of
   Nothing  -> Left ("no decompiler semantics for ISA " ++ isaName isa)
-  Just _ | e : _ <- filter (\e -> e < imgBase img || e >= imgBase img + imgSize img) entries -> Left ("0x" ++ showHex e " is not in the image")
+  Just _ | e : _ <- filter (not . inImage img) entries -> Left ("0x" ++ showHex e " is not in the image")
+  Just _ | e : _ <- filter (`S.notMember` pFuncs prog) entries -> Left ("the analysis was not made for a function at 0x" ++ showHex e "")
   Just sem -> do
     valid <- checkNotes (unitOf isa) notes
-    let prog = buildProgram isa sem img entries
-        fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
+    let fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
         gl   = mconcat [ g | (_, (_, g, _)) <- fs ]
         solved = solvedPointers (unitOf isa) (semRegs sem) (validNotes valid) gl
@@ -288,9 +300,9 @@ header isa ps = unlines $
 unitOf :: Isa -> Int
 unitOf isa = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
 
--- | The functions found in an image (besides the ones asked for).
-functionsOf :: Isa -> Image -> [Word64] -> [Word64]
-functionsOf isa img entries = maybe [] (\sem -> S.toList (pFuncs (buildProgram isa sem img entries))) (isaSem isa)
+-- | The functions found in an image.
+functionsOf :: Program -> [Word64]
+functionsOf = S.toList . pFuncs
 
 -- | Which variables point to which structs: what all the functions printed
 -- say, and a person.

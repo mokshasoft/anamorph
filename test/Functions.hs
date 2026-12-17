@@ -13,11 +13,7 @@ import           Data.Either (isLeft)
 import           Data.List (isInfixOf)
 import qualified Data.Map.Strict as M
 import           Data.Word (Word16, Word64)
-import           Disasm.Core
-  ( Image(Image, imgBase, imgRead, imgSize)
-  , Isa(isaSem)
-  , Semantics(semRegs)
-  )
+import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
 import           Disasm.Decompile (Printed(prRefused, prText), decompileFunc, decompileNoted)
 import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
@@ -68,7 +64,7 @@ import           Test.Tasty.QuickCheck
 -- | Flash from 0x08000000: each function's halfwords 0x40 bytes apart, and
 -- @bx lr@ everywhere else.
 image :: [[Word16]] -> Image
-image fs = Image { imgBase = flash, imgSize = 0x200, imgRead = byte }
+image fs = Image { imgSpans = [(flash, 0x200)], imgRead = byte }
   where
     byte a | a >= flash, a < flash + 0x200 =
                let w = halfword (fromIntegral (a - flash) `div` 2)

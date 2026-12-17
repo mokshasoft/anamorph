@@ -17,6 +17,7 @@ import           Disasm.Decompile.Rename
   , rename
   , tokens
   )
+import           Disasm.Image (Copy(Copy))
 import           Disasm.Notes
   ( Field(Field)
   , FuncNote(FuncNote)
@@ -80,7 +81,7 @@ notesTests = testGroup "notes"
       [ counterexample t (isLeft (parseNotes (image ++ t)))
       | t <- [ "[function.0x10]\nnmae = \"x\"\n", "[function.main]\nname = \"x\"\n", "[funtion.0x10]\nname = \"x\"\n"
              , "[global.0x10]\nname = \"x\"\n[global.0x0010]\nname = \"y\"\n", "[global.0x10]\ntype = \"u17\"\n" ] ]
-      .&&. counterexample "the image alone" (parseNotes image === Right (NotesFile (ImageRef "fw.bin" "C28x" 0) noNotes))
+      .&&. counterexample "the image alone" (parseNotes image === Right (NotesFile (ImageRef "fw.bin" "C28x" 0 []) noNotes))
   , testProperty "a struct has a layout C can have" $ once $ conjoin
       [ counterexample (show fs) (isLeft (checkStruct 8 (Struct 8 (map field fs))) === bad)
       | (fs, bad) <- [ ([(4, "u32"), (0, "u16")], False), ([(2, "u32")], True), ([(0, "u32"), (2, "u16")], True)
@@ -128,12 +129,13 @@ propScope = once $ case start of
     free n t new = counterexample (show t ++ " " ++ new) (not (isLeft (setName regs t new n)))
 
 notesFile :: Gen NotesFile
-notesFile = NotesFile <$> (ImageRef <$> text <*> text <*> (fromInteger <$> number)) <*> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> mapOf text struct)
+notesFile = NotesFile <$> (ImageRef <$> text <*> text <*> (fromInteger <$> number) <*> listOf (Copy <$> word <*> word <*> word)) <*> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> mapOf text struct)
   where
     func = FuncNote <$> opt text <*> opt text <*> mapOf text text <*> mapOf text name
     name = listOf1 (elements "abc_1")
     global = GlobalNote <$> opt text <*> opt text <*> opt type_
     struct = Struct <$> number <*> listOf (Field <$> number <*> scalar <*> text)
+    word = fromInteger <$> number
     number = choose (0, 0xFFFFFFFF)
     opt g = oneof [pure Nothing, Just <$> g]
     mapOf k v = M.fromList <$> listOf ((,) <$> k <*> v)

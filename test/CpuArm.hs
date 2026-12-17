@@ -21,7 +21,7 @@ import qualified Data.Map.Strict as M
 import           Data.Maybe (isNothing)
 import           Data.Word (Word16, Word64, Word8)
 import           Disasm.Core
-  ( Image(Image, imgBase, imgRead, imgSize)
+  ( Image(Image, imgRead, imgSpans)
   , Instruction(insnMnemonic, insnOps)
   , Isa(isaDecode)
   , MemMode(Offset, PostIndex)
@@ -116,7 +116,7 @@ insnOf c = either (const Nothing) Just (isaDecode isa img (0x1000 + it))
   where
     it = maybe 0 (const 2) (cIt c) :: Word64
     bs = codeBytes c
-    img = Image { imgBase = 0x1000, imgSize = fromIntegral (length bs)
+    img = Image { imgSpans = [(0x1000, fromIntegral (length bs))]
                 , imgRead = \a -> if a >= 0x1000 && a < 0x1000 + fromIntegral (length bs)
                                     then Just (fromIntegral (bs !! fromIntegral (a - 0x1000))) else Nothing }
 

@@ -23,12 +23,13 @@ import           Disasm.Core
           asUnits )
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
-  , Image(imgBase, imgRead, imgSize)
+  , Image(imgRead)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
   , Operand(Field, Imm)
   , Piece(Name, Text)
   , Target(There)
+  , inImage
   )
 import           Disasm.ISA.X86_64.Decode
   ( D(dLen, dMn, dOps)
@@ -154,7 +155,7 @@ jumpTable img a d = case (dMn d, dOps d) of
         go i
           | i >= 512 = []
           | otherwise = case q (t + fromIntegral (8 * i)) of
-              Just e | e >= imgBase img, e < imgBase img + imgSize img
+              Just e | inImage img e
                      , e + 0x10000 > a, e < a + 0x10000 -> e : go (i + 1)
               _ -> []
     -- little-endian 64-bit entry

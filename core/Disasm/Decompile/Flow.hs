@@ -54,9 +54,9 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.IR
-  ( MemSym(MemIO)
-  , RegModel(rmArgOrder, rmFloatReg, rmMemSym, rmRareArgs, rmRegs, rmViews, rmVirtual)
+  ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmViews, rmVirtual)
   , Views(viewRows)
+  , atDevice
   , callClobbers
   , rmCallerSave
   , rmIO
@@ -523,9 +523,7 @@ inOrder rm e groups
       Sel c a b   -> surely (SomeExpr c) ++ if isJust (oneRead a b) then surely (SomeExpr a) else []
       MemE a      -> SomeExpr a : surely (SomeExpr a)
       _           -> concatMap surely (children x)
-    device (SomeExpr a) = case a of
-      Const v | Just (MemIO _) <- rmMemSym rm v 8 -> True
-      _ -> False
+    device (SomeExpr a) = case a of { Const v -> atDevice rm v; _ -> False }
 
 -- ---------------------------------------------------------------------------
 -- Short-circuit conditions

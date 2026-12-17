@@ -17,6 +17,8 @@ module Disasm.IR
   , Views
   , views
   , viewRows
+  , unitsIn
+  , atDevice
   , callChanges
   , callClobbers
   , callPushes
@@ -167,7 +169,8 @@ data RegModel = RegModel
                                         --   IR calls the address, C calls the pointer
   , rmMemSym     :: Integer -> Int -> Maybe MemSym
                                         -- ^ name for an access to a fixed address
-                                        --   of the given size in bits
+                                        --   of the given size in bits. Of any size:
+                                        --   Nothing where there is no such access
   , rmPtrSym     :: Integer -> Maybe MemSym
                                         -- ^ name for a constant used as a pointer
                                         --   (MemIO: a pointer, as a peripheral base;
@@ -207,6 +210,7 @@ data Handler = Handler
   { hdReturn   :: String      -- ^ the intrinsic its returns begin with
   , hdCompiler :: [String]    -- ^ intrinsics the compiler puts into each handler
   , hdKeyword  :: String
+  , hdVector   :: Integer -> Bool  -- ^ is the address of a handler kept at this address?
   }
 
 -- | What a fixed address is, for the emitter.
@@ -390,6 +394,17 @@ w64 x = x `mod` (2 ^ (64 :: Int))
 -- | Interpret the low n bits of x as a signed n-bit value.
 sext :: Int -> Integer -> Integer
 sext n x = let m = 2 ^ n; v = x `mod` m in if v >= m `div` 2 then v - m else v
+
+-- | How many address units, of so many bits, an access of n bits touches.
+-- Never none: a byte on a machine that addresses words of 16 bits is in one.
+-- (Where an access must be of whole units, that is another question:
+-- @n >= unitBits@.)
+unitsIn :: Int -> Int -> Integer
+unitsIn unitBits n = max 1 (toInteger ((n + unitBits - 1) `div` unitBits))
+
+-- | Is a device at this address, whatever part of it is accessed?
+atDevice :: RegModel -> Integer -> Bool
+atDevice rm a = or [ True | n <- [8, 16, 32], Just (MemIO _) <- [rmMemSym rm a n] ]
 
 -- | Registers with named parts, looked up by any of the names.
 data Views = Views
