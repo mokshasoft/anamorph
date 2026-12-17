@@ -70,7 +70,8 @@ chip = Chip 16 Objects $ map (\(n, b, s, rs) -> Block n b s rs) $
   , ("PieCtrlRegs", 0x0CE0, 0x20, regs 16 $ [(0, "PIECTRL"), (1, "PIEACK")]
        ++ concat [ [(2 * g, "PIEIER" ++ show g), (2 * g + 1, "PIEIFR" ++ show g)] | g <- [1 .. 12] ])
   , ("PieVectTable", 0x0D00, 0x100, regs 32 $ zip [2 * 13, 2 * 14 ..]
-       (["TINT1", "TINT2", "DATALOG", "RTOSINT", "EMUINT", "NMI", "ILLEGAL"] ++ [ "USER" ++ show k | k <- [1 .. 12 :: Int] ]))
+       (["TINT1", "TINT2", "DATALOG", "RTOSINT", "EMUINT", "NMI", "ILLEGAL"] ++ [ "USER" ++ show k | k <- [1 .. 12 :: Int] ])
+       ++ [ (0x40 + 16 * g + 2 * i, r) | (g, rs) <- zip [0 ..] pie, (i, r) <- zip [0 ..] rs, not (null r) ])
   , ("DmaRegs", 0x1000, 0x200, [])
   , ("Cla1Regs", 0x1400, 0x80, [])
   , ("ECanaRegs", 0x6000, 0x40, regs 32 [ (2 * i, r) | (i, r) <- zip [0 ..] ecan ])
@@ -81,7 +82,7 @@ chip = Chip 16 Objects $ map (\(n, b, s, rs) -> Block n b s rs) $
   ]
   ++ [ ("EPwm" ++ show k ++ "Regs", 0x6800 + 0x40 * (k - 1), 0x40, epwm) | k <- [1 .. 8] ]
   ++
-  [ ("ECap1Regs", 0x6A00, 0x20, []), ("ECap2Regs", 0x6A20, 0x20, []), ("ECap3Regs", 0x6A40, 0x20, [])
+  [ ("ECap1Regs", 0x6A00, 0x20, ecap), ("ECap2Regs", 0x6A20, 0x20, ecap), ("ECap3Regs", 0x6A40, 0x20, ecap)
   , ("HRCap1Regs", 0x6AC0, 0x20, []), ("HRCap2Regs", 0x6AE0, 0x20, [])
   , ("EQep1Regs", 0x6B00, 0x40, []), ("EQep2Regs", 0x6B40, 0x40, [])
   , ("LinaRegs", 0x6C00, 0x80, [])
@@ -99,7 +100,12 @@ chip = Chip 16 Objects $ map (\(n, b, s, rs) -> Block n b s rs) $
   , ("SciaRegs", 0x7050, 0x10, sci)
   , ("NmiIntruptRegs", 0x7060, 0x10, [])
   , ("XIntruptRegs", 0x7070, 0x10, regs 16 [(0, "XINT1CR"), (1, "XINT2CR"), (2, "XINT3CR"), (8, "XINT1CTR"), (9, "XINT2CTR"), (0xA, "XINT3CTR")])
-  , ("AdcRegs", 0x7100, 0x80, [])
+  , ("AdcRegs", 0x7100, 0x80,
+       regs 16 $ [(0, "ADCCTL1"), (1, "ADCCTL2"), (4, "ADCINTFLG"), (5, "ADCINTFLGCLR"), (6, "ADCINTOVF"), (7, "ADCINTOVFCLR"),
+        (8, "INTSEL1N2"), (9, "INTSEL3N4"), (0xA, "INTSEL5N6"), (0xB, "INTSEL7N8"), (0xC, "INTSEL9N10"), (0x10, "SOCPRICTL"),
+        (0x12, "ADCSAMPLEMODE"), (0x14, "ADCINTSOCSEL1"), (0x15, "ADCINTSOCSEL2"), (0x18, "ADCSOCFLG1"), (0x1A, "ADCSOCFRC1"),
+        (0x1C, "ADCSOCOVF1"), (0x1E, "ADCSOCOVFCLR1")] ++ [ (0x20 + k, "ADCSOC" ++ show k ++ "CTL") | k <- [0 .. 15] ]
+        ++ [(0x40, "ADCREFTRIM"), (0x41, "ADCOFFTRIM"), (0x4C, "COMPHYSTCTL"), (0x4F, "ADCREV")])
   , ("SpibRegs", 0x7740, 0x10, spi)
   , ("ScibRegs", 0x7750, 0x10, sci)
   , ("I2caRegs", 0x7900, 0x40,
@@ -108,6 +114,19 @@ chip = Chip 16 Objects $ map (\(n, b, s, rs) -> Block n b s rs) $
   , ("McbspaRegs", 0x5000, 0x40, [])
   ]
   where
+    -- the interrupts of the PIE's groups 1 to 12 (in TI's header two of them,
+    -- in groups 1 and 10, have one name and only the first is there)
+    pie = [ ["ADCINT1", "ADCINT2", "", "XINT1", "XINT2", "ADCINT9", "TINT0", "WAKEINT"]
+          , [ "EPWM" ++ show k ++ "_TZINT" | k <- [1 .. 8 :: Int] ], [ "EPWM" ++ show k ++ "_INT" | k <- [1 .. 8 :: Int] ]
+          , ["ECAP1_INT", "ECAP2_INT", "ECAP3_INT", "", "", "", "HRCAP1_INT", "HRCAP2_INT"]
+          , ["EQEP1_INT", "EQEP2_INT", "", "HRCAP3_INT", "HRCAP4_INT", "", "", "USB0_INT"]
+          , ["SPIRXINTA", "SPITXINTA", "SPIRXINTB", "SPITXINTB", "MRINTA", "MXINTA"]
+          , [ "DINTCH" ++ show k | k <- [1 .. 6 :: Int] ], ["I2CINT1A", "I2CINT2A"]
+          , ["SCIRXINTA", "SCITXINTA", "SCIRXINTB", "SCITXINTB", "ECAN0INTA", "ECAN1INTA"]
+          , ["", "", "ADCINT3", "ADCINT4", "ADCINT5", "ADCINT6", "ADCINT7", "ADCINT8"]
+          , [ "CLA1_INT" ++ show k | k <- [1 .. 8 :: Int] ], ["XINT3", "", "", "", "", "", "LVF", "LUF"] ]
+    ecap  = regs 32 [(0, "TSCTR"), (2, "CTRPHS"), (4, "CAP1"), (6, "CAP2"), (8, "CAP3"), (0xA, "CAP4")]
+            ++ regs 16 [(0x14, "ECCTL1"), (0x15, "ECCTL2"), (0x16, "ECEINT"), (0x17, "ECFLG"), (0x18, "ECCLR"), (0x19, "ECFRC")]
     timer = regs 32 [(0, "TIM"), (2, "PRD")] ++ regs 16 [(4, "TCR"), (6, "TPR"), (7, "TPRH")]
     sci   = regs 16 [(0, "SCICCR"), (1, "SCICTL1"), (2, "SCIHBAUD"), (3, "SCILBAUD"), (4, "SCICTL2"), (5, "SCIRXST"), (6, "SCIRXEMU"),
              (7, "SCIRXBUF"), (9, "SCITXBUF"), (0xA, "SCIFFTX"), (0xB, "SCIFFRX"), (0xC, "SCIFFCT"), (0xF, "SCIPRI")]

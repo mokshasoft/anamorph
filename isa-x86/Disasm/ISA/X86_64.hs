@@ -25,7 +25,9 @@ import           Disasm.Core
   , Endian(LittleEndian)
   , Image(imgRead)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa
+        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
+          isaUnit )
   , Operand(Field, Imm)
   , Piece(Name, Text)
   , Target(There)
@@ -52,6 +54,7 @@ isa = Isa
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 1
+  , isaEntries = const []
   , isaAsm    = Just assembler
   }
 

@@ -478,7 +478,7 @@ decompileWith isa sem img valid prog entry =
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed
           pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
-          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved)
+          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog)
           loaded e = placeOf rm entry (`M.member` pointers) e >>= (`M.lookup` solved)
           pointers = M.fromList [ (v, l) | (Var f v, l) <- M.toList solved, f == entry ]
           -- declared signed: the variables mostly read that way

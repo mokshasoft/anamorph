@@ -18,7 +18,9 @@ import           Disasm.Core
   , Endian(LittleEndian)
   , Image(Image, imgRead, imgSpans)
   , Instruction(Instruction, insnAddr)
-  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa
+        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
+          isaUnit )
   , mkSemantics
   )
 import           Disasm.Decompile.Program (Sig(sigParams, sigRets), buildProgram, sigOf)
@@ -81,7 +83,7 @@ signatures fs =
     isa = Isa { isaName = "test", isaUnit = WordAddressed 16, isaEndian = LittleEndian
               , isaDecode = \_ at -> if M.member at code then Right (Instruction at 1 "" [] [] Nothing)
                                                          else Left (DecodeError at "no code")
-              , isaFormat = const "", isaSem = Just sem, isaAlign = 1, isaAsm = Nothing }
+              , isaFormat = const "", isaSem = Just sem, isaAlign = 1, isaEntries = const [], isaAsm = Nothing }
 
 call :: Word64 -> Stmt
 call f = Call (cnst (toInteger f) :: Expr 'W32) std [] []

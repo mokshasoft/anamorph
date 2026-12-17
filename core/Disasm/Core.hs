@@ -138,6 +138,9 @@ data Isa = Isa
     -- | Instruction alignment in address units (Thumb: 2 bytes, C28x: 1
     -- word): the step for a whole-image sweep for call sites.
   , isaAlign  :: Int
+    -- | The functions an image says itself that it starts with: what its
+    -- first branch leads to, its vector table.
+  , isaEntries :: Image -> [Word64]
     -- | How its code is written for the C compiler's assembler.
   , isaAsm    :: Maybe Assembler
   }

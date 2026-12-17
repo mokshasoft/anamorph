@@ -178,6 +178,8 @@ def sh(cmd, cwd=None, timeout=600):
 def build(a, d, funcs):
     """The test program in d. Returns the functions left out, and why."""
     texts = {f: open(os.path.join(a.dec, f'0x{f}.c')).read() for f in funcs}
+    # (a function's address as a number is the image's, not that of its C here)
+    texts = {f: re.sub(r'\(uint32_t\)sub_([0-9a-f]+)\b', r'0x\1', t) for f, t in texts.items()}
     every = [open(os.path.join(a.dec, n)).read() for n in os.listdir(a.dec) if re.fullmatch(r'0x[0-9a-f]+\.c', n)]
     head = header(a.dec)
     open(os.path.join(d, 'host.h'), 'w').write(head)

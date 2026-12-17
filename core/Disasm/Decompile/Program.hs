@@ -40,7 +40,7 @@ import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Image(imgRead)
   , Instruction(insnUnits)
-  , Isa(isaAlign, isaDecode, isaUnit)
+  , Isa(isaAlign, isaDecode, isaEntries, isaUnit)
   , Semantics
   , everyUnits
   , inImage
@@ -244,7 +244,7 @@ buildProgram isa sem img extra = Program funcs sigs
     -- recursive descent with no function boundaries but the entry itself
     bodyOf f = liftFunction isa lift S.empty img f
     callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
-    (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ extra))
+    (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ isaEntries isa img ++ extra))
     -- The functions, given those that are there for sure; and again with the
     -- interrupt handlers that they install.
     withHandlers seen roots

@@ -24,6 +24,7 @@ module Disasm.ISA.Thumb2
 import           Data.Bits ((.&.), (.|.), complement, shiftL, testBit)
 import           Data.List (intercalate, isPrefixOf)
 import           Data.Maybe (listToMaybe)
+import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
@@ -33,9 +34,11 @@ import           Disasm.Core
           asUnits )
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
-  , Image(imgRead)
+  , Image(imgRead, imgSpans)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa
+        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
+          isaUnit )
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
   , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Rel, Shifted)
@@ -63,6 +66,7 @@ isa = Isa
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 2
+  , isaEntries = vectors
   , isaAsm    = Just assembler
   }
 
@@ -214,6 +218,17 @@ switchTable img a d = case (dMn d, dOps d) of
           Just e  -> let t = tbl + 2 * e in go sz (i + 1) (min lim t) lenLim (t : acc)
     entry 1 p = fromIntegral <$> imgRead img p
     entry _ p = do { lo <- imgRead img p; hi <- imgRead img (p + 1); pure (fromIntegral lo + 256 * fromIntegral hi) }
+
+-- | The handlers in the vector table an image starts with: the initial
+-- stack pointer, then addresses of code, or 0.
+vectors :: Image -> [Word64]
+vectors img = case imgSpans img of
+  (b, _) : _ | Just sp <- word b, sp >= 0x20000000, sp < 0x20100000, sp .&. 3 == 0 ->
+    S.toList (S.fromList [ v - 1 | Just v <- takeWhile (maybe False table) [ word (b + 4 * i) | i <- [1 .. 255] ], v /= 0 ])
+  _ -> []
+  where
+    table v = v == 0 || odd v && inImage img (v - 1)
+    word p = do { lo <- fetch img p; hi <- fetch img (p + 2); pure (fromIntegral lo + 0x10000 * fromIntegral hi :: Word64) }
 
 -- | Unknown or UNDEFINED encodings: one halfword, as capstone's skipdata.
 placeholder :: Word64 -> Word16 -> Instruction

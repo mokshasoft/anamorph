@@ -84,10 +84,11 @@ import           Disasm.IR
   , Control(Accessors)
   , Device(dvStruct)
   , Expr(Bin, Const, MemE, RegE, Sel, Un, Unk)
+  , Handler(hdVector)
   , MemSym(MemIO, MemVar)
   , RegModel
-        ( rmAddrBits, rmArgOrder, rmCodeBits, rmControl, rmDevice, rmFloatReg, rmMemSym, rmPair,
-          rmPtrSym, rmSP, rmVirtual )
+        ( rmAddrBits, rmArgOrder, rmCodeBits, rmCodePtr, rmControl, rmDevice, rmFloatReg,
+          rmHandler, rmMemSym, rmPair, rmPtrSym, rmSP, rmVirtual )
   , Stmt(Call, Comment, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
   , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   , isPair
@@ -349,6 +350,7 @@ data Ctx = Ctx
   , cxPointers :: M.Map String Layout  -- ^ variables declared as pointers
   , cxLoaded  :: Expr -> Maybe Layout   -- ^ what a pointer read from memory points at
   , cxParam   :: Word64 -> String -> Maybe Layout -- ^ and other functions' parameters
+  , cxCode    :: Word64 -> Bool        -- ^ is there a function at this address?
   }
 
 -- | The structured C in the lowered IR (64-bit patterns), which the
@@ -590,6 +592,10 @@ toPointer l t
   | all (\c -> isAlphaNum c || c == '_') t = "(" ++ pointerType l ++ ")" ++ t
   | otherwise        = "(" ++ pointerType l ++ ")(" ++ t ++ ")"
 
+-- | The address of a function, as a number.
+codeAddress :: Ctx -> Word64 -> String
+codeAddress ctx f = "(" ++ ctype (rmAddrBits (cxRm ctx)) ++ ")sub_" ++ showHex f ""
+
 cExprs :: PC -> [Expr]
 cExprs c = case c of
   PStmt s      -> stmtE s
@@ -695,6 +701,9 @@ emitStmt ctx s = case s of
   Set _ (Unk t) | take 1 (reverse t) == "?" -> []   -- "unknown after the TODO above"
   Set r e | Just (Accessors _ set) <- rmControl (cxRm ctx) r -> [set ++ "(" ++ cValN ctx (cxBits ctx r) e ++ ");"]
   Set r e       -> [r ++ " = " ++ maybe (kindly ctx (kindOfVar ctx r) (cxBits ctx r) e) (\l -> asPointer ctx l e) (M.lookup r (cxPointers ctx)) ++ ";"]
+  -- (elsewhere such a number can be anything)
+  Store (Const a) n (Const k) | Just h <- rmHandler (cxRm ctx), hdVector h a, k >= 0, cxCode ctx (fromInteger k) ->
+    [cLval ctx (Const a) n ++ " = " ++ codeAddress ctx (fromInteger k) ++ ";"]
   Store a n e   -> [cLval ctx a n ++ " = " ++ kindly ctx (kindAt ctx a n) n e ++ ";"]
   Ret           -> ["return;"]
   Call _ _ _ [(r, v)] | Just m <- multiRet ctx s, Just x <- resultFrom ctx m (callText ctx s) r -> [v ++ " = " ++ given ctx v x ++ ";"]
@@ -1201,6 +1210,7 @@ cExpr ctx e = pTxt (cP ctx 64 e)
 cP :: Ctx -> Int -> Expr -> P
 cP ctx nd ex = case ex of
   Const k
+    | nd >= rmAddrBits (cxRm ctx), Just f <- rmCodePtr (cxRm ctx) k, cxCode ctx f -> varP (codeAddress ctx f) (rmAddrBits (cxRm ctx))
     -- (not -2^31: the literal 0x80000000 is unsigned in C, and so is its negation)
     | k < 0, k > negate (2 ^ (31 :: Int)) -> P ("-0x" ++ showHex (negate k) "") (CT True 32) True (bitLen (negate k) + 1)
     | k < 0          -> P ("0x" ++ showHex (k `mod` 2 ^ (64 :: Int)) "" ++ "ULL") u64T False 64
@@ -1464,11 +1474,11 @@ log2 n = length (takeWhile (< n) (iterate (* 2) 1))
 -- | Print one expression as C (for tests): variable widths from the
 -- function given.
 printExpr :: RegModel -> (String -> Int) -> M.Map String Kind -> Expr -> String
-printExpr rm bits kinds = cCond (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing))
+printExpr rm bits kinds = cCond (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False))
 
 -- | Print one expression whose value is kept only to its low nd bits.
 printExprN :: RegModel -> (String -> Int) -> M.Map String Kind -> Int -> Expr -> String
-printExprN rm bits kinds nd = cValN (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing)) nd
+printExprN rm bits kinds nd = cValN (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False)) nd
 
 -- | An expression in a position that supplies its own parentheses.
 -- | Memory accesses (address, width) as lvalues, with the declarations they
@@ -1481,7 +1491,7 @@ printAccesses notes rm bits kinds unitBits as0 = (recordDecls unitBits S.empty (
     es   = [ MemE a n | (a, n) <- as ]
     recs = recordsOf unitBits known mempty { gStrided = stridedIn rm unitBits es }
     arrs = arraysOf rm unitBits recs es
-    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing)
+    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False)
 
 cCond :: Ctx -> Expr -> String
 cCond ctx e = strip (cExpr ctx e)

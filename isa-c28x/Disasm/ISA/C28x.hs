@@ -30,14 +30,17 @@ import           Disasm.Core
           asUnits )
   , DecodeError
   , Endian(BigEndian)
-  , Image
+  , Image(imgSpans)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaFormat, isaName, isaSem, isaUnit)
+  , Isa
+        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
+          isaUnit )
   , Operand(Addr, Field, Imm, Raw, Reg, Rel)
   , Piece(Name, Text)
   , Target(Here, There)
   , imgUnit
   , imgUnitsFrom
+  , inImage
   )
 import qualified Disasm.ISA.C28x.Op as Op
 import           Disasm.ISA.C28x.Pattern
@@ -63,8 +66,15 @@ isa = Isa
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 1
+  , isaEntries = start
   , isaAsm    = Just assembler
   }
+
+-- | An image starts with a jump (LB) to its first function: the boot ROM
+-- does not know where that is.
+start :: Image -> [Word64]
+start img = [ t | (b, _) <- take 1 (imgSpans img), Right [w, low] <- [imgUnitsFrom img b 2], w .&. 0xFFC0 == 0x0040
+                , let t = fromIntegral (w .&. 0x3F) * 0x10000 + fromIntegral low, inImage img t ]
 
 -- | For TI's assembler. Long jumps and calls have whole addresses, so they
 -- go by name also within the function; the others are relative.
