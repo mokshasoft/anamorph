@@ -28,7 +28,7 @@ Builds and tests run under a cgroup memory cap (`tools/safe.sh`; caps in
 
 ## Layout
 
-One cabal package, five libraries; each has its own source directory:
+One cabal package, six libraries; each has its own source directory:
 
 ```
 core/        library core: CPU-agnostic
@@ -44,6 +44,7 @@ core/        library core: CPU-agnostic
 isa/x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
 isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
+isa-hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets; no lifter yet)
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
@@ -56,7 +57,7 @@ built by `mkSemantics` from the instruction lifter and the `RegModel`
 (register overlap, mode registers, calling convention, stack, chip address
 map). `mkSemantics` also applies the rules the core relies on to every
 lifted instruction (each memory operand read once). Three plugins exist:
-x86-64, C28x and ARM Thumb-2.
+x86-64, C28x and ARM Thumb-2 (Hexagon only decodes, so far).
 
 ### Imports
 
@@ -304,6 +305,20 @@ not needed to rebuild). It also carries hand fixes for extractor mistakes
 (see `CHANGELOG.md`, plan 0.1) — re-extracting from the PDF would reintroduce
 them, so diff against the checked-in JSON if you ever do.
 `isa/c28x/tools/branch_check.py` and `isa/c28x/tools/endian_test.py` validate a listing.
+
+## Reproducing the Hexagon table
+
+Also generated, from LLVM's description of the instruction set (its
+encodings are those of Qualcomm's manual): `llvm-tblgen` turns LLVM
+21.1.8's `Hexagon.td` into JSON, `tools/gen_hexagon_tables.py` that into
+`isa-hexagon/Disasm/ISA/Hexagon/Op.hs` and `Tables.hs` (the script says how,
+and what it keeps). The decoder is checked against `llvm-objdump` by
+`tools/hexagon_check.py`: the corpus compiled by clang `--target=hexagon` at
+-O0..-O3 (objects; nothing is linked), and random packets (`./build.sh fast`
+runs a sample of both, and the property `Hexagon decoder`). LLVM's own
+disassembler drops the extender of a compare with -1 and jump (it adds the
+-1 after it decodes the target, so it looks one operand too far); this one
+applies it, and the script counts those apart.
 
 ## Known gaps
 

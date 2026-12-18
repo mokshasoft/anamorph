@@ -13,7 +13,7 @@ fail() { say "$1 FAILED"; tail -n "${3:-30}" "$2" | cut -c1-200; bad=1; }
 
 ./build.sh > "$out/log" 2>&1 || { fail build "$out/log"; exit 1; }
 ./build.sh scope > "$out/log" 2>&1 || fail scope "$out/log"
-for p in 'functions 20' 'signatures 20' 'device 20' 'notes 20' 'passes 2000'; do
+for p in 'functions 20' 'signatures 20' 'device 20' 'notes 20' 'passes 2000' 'Hexagon 300'; do
   # shellcheck disable=SC2086
   PROPS_TIMEOUT=200 ./build.sh props $p > "$out/log" 2>&1 || { grep -A25 FAIL "$out/log" > "$out/why"; fail "properties ($p)" "$out/why"; }
 done
@@ -34,6 +34,15 @@ if command -v arm-none-eabi-gcc qemu-arm > /dev/null; then
   trip 'ARM' roundtrip --arch arm --opt O1,Os "${sample[@]}" roundtrip/corpus/arm/*.c
   trip 'ARM as assembly' roundtrip --arch arm --assembly --opt O2 --cc gcc "${sample[@]}"
 else say "ARM: NOT RUN (no arm-none-eabi-gcc or qemu-arm)"; fi
+# The Hexagon decoder against llvm-objdump: random packets, and the sample
+# compiled by clang.
+if command -v llvm-objdump llvm-mc > /dev/null && [ -n "${ARM_CLANG:-}" ]; then
+  if python3 -I tools/hexagon_check.py random --out "$out/hx" --count 2000 > "$out/log" 2>&1 \
+     && python3 -I tools/hexagon_check.py corpus --out "$out/hx" --opt O2 "${sample[@]}" >> "$out/log" 2>&1; then
+    say "Hexagon decoder: $(grep -E '^(random|corpus):' "$out/log" | tr '\n' ' ')"
+  else fail 'Hexagon decoder' "$out/log"; fi
+  rm -rf "$out/hx"
+else say "Hexagon decoder: NOT RUN (no llvm-objdump, llvm-mc or \$ARM_CLANG)"; fi
 trip 'x86' roundtrip --opt O1,Os "${sample[@]}" roundtrip/corpus/x86/*.c
 if [ -n "${C2000_CGT:-}" ]; then
   trip 'C28x' roundtrip-c28x roundtrip/corpus/*fnptr*.c roundtrip/corpus/5[1-9]_*.c roundtrip/corpus/60_*.c roundtrip/corpus/c28x/*.c

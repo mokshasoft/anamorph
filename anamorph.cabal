@@ -125,6 +125,21 @@ library isa-c28x
     , containers
     , core
 
+library isa-hexagon
+  import:           warnings
+  hs-source-dirs:   isa-hexagon
+  default-language: Haskell2010
+  exposed-modules:
+      Disasm.ISA.Hexagon
+      Disasm.ISA.Hexagon.Decode
+      Disasm.ISA.Hexagon.Op
+      Disasm.ISA.Hexagon.Tables
+  build-depends:
+      base      >=4.14 && <5
+    , array
+    , containers
+    , core
+
 library
   import:           warnings
   hs-source-dirs:   src
@@ -144,6 +159,7 @@ library
     , isa-x86
     , isa-thumb2
     , isa-c28x
+    , isa-hexagon
 
 executable anamorph
   import:           warnings
@@ -170,7 +186,7 @@ test-suite props
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Props.hs
-  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuArm, Functions, FunctionsC28x, FunctionsX86, JumpTable, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
+  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuArm, Functions, FunctionsC28x, FunctionsX86, HexagonT, JumpTable, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:
@@ -181,6 +197,7 @@ test-suite props
     , core
     , directory
     , isa-c28x
+    , isa-hexagon
     , isa-thumb2
     , isa-x86
     , mtl

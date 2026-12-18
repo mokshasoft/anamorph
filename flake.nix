@@ -25,7 +25,7 @@
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./anamorph.cabal ./LICENSE ./README.md
-            ./app ./core ./src ./isa
+            ./app ./core ./src ./isa ./isa-hexagon
             ./test ./include ./roundtrip ./tools
           ];
         };
@@ -34,8 +34,10 @@
         # cc for the x86 CPU oracle (P4), gcc and clang for the round trip;
         # for ARM the same with a Cortex-M3 target (gcc-arm-embedded has
         # newlib for every core, nixpkgs' own cross gcc only for one) and
-        # qemu to run it.
-        testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user ];
+        # qemu to run it. LLVM's tools (llvm-objdump, llvm-mc, llvm-objcopy) of
+        # the same release as clang: the listing the Hexagon decoder is
+        # compared with (tools/hexagon_check.py).
+        testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user pkgs.llvmPackages.llvm ];
 
         # clang without nixpkgs' wrapper, which adds flags for the host.
         armClang = pkgs.writeShellScriptBin "arm-clang" ''
