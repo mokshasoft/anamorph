@@ -26,7 +26,6 @@ import           Disasm.Decompile.CFG
   , Term(TFall, TGoto, TIf, TSwitch)
   , TTerm(TTSwitch)
   , functionBlocks
-  , linkReturns
   , lowerBlock
   )
 import           Disasm.Decompile.Flow (predMap, pruneUnreachable)
@@ -46,7 +45,7 @@ import           Disasm.IR.Eval (evalE, initSt)
 -- | The blocks of the function at an address, as every pass takes them.
 functionCode :: Isa -> Semantics -> S.Set Word64 -> Image -> Word64 -> [TBlock]
 functionCode isa sem funcs img entry =
-  selectRegisters rm entry (linkReturns rm (cut (functionBlocks isa (semLift sem) funcs img entry)))
+  selectRegisters rm entry (cut (functionBlocks isa rm (semLift sem) funcs img entry))
   where
     rm = semRegs sem
     -- (what is cut off may have jumped to a switch that is left)

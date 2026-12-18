@@ -33,11 +33,13 @@ build round-trips.
 """
 import argparse
 import concurrent.futures as cf
+import errno
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DISASM = os.path.dirname(HERE)
@@ -89,8 +91,16 @@ PROTO = re.compile(r'^(u?int(?:8|16|32)_t|void)\s+(t_\w+)\s*\(([^)]*)\)', re.M)
 
 
 def sh(cmd, cwd=None, timeout=120):
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
-    return p.returncode, p.stdout, p.stderr
+    # A program just written can be busy for a moment: another thread forked
+    # while it was open for writing, and the child holds it until its exec.
+    for wait in (0.05, 0.2, 1, 3, None):
+        try:
+            p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+            return p.returncode, p.stdout, p.stderr
+        except OSError as e:
+            if e.errno != errno.ETXTBSY or wait is None:
+                raise
+            time.sleep(wait)
 
 
 def protos(src):
@@ -231,7 +241,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     code_end = [hex(arch.code(min(v for v, _s, typ, _b, f, _n in syms(os.path.join(d, 'ref')) if f == 'harness.c' and typ == 2)))]
     rc, base, e = sh([sys.executable, '-I', ELFIMG, 'image', os.path.join(d, 'ref'), os.path.join(d, 'ref.bin'),
                        *code_end])
-    base = base.strip()
+    base = res['base'] = base.strip()
     os.makedirs(os.path.join(d, 'dec'))
     # the compiler's own helpers (64-bit division on ARM) are called by
     # address; decompile those too, and whatever they call
@@ -270,7 +280,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # 3. compile the decompiled program
     gl = sorted(set(re.findall(r'\b((?:g|rom)_([0-9a-f]+))\b', dec_c)))
     defs = [f'-Wl,--defsym,{nm}=0x{g}' for nm, g in gl]
-    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', f'-I{os.path.dirname(FWDEC)}', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', f'-I{os.path.dirname(FWDEC)}', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
@@ -345,7 +355,7 @@ def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
         src = os.path.join(d, f'one_{v:x}.c')
         open(src, 'w').write('\n'.join(parts) + '\n')
         exe = os.path.join(d, f'one_{v:x}.exe')
-        rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-DDEC', '-DHYBRID',
+        rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', '-DDEC', '-DHYBRID',
                         *arch.link_dec, src, 'harness.c', '-o', exe, *defs, '-lm'], cwd=d)
         if rc:
             bad.append(nm + '(compile)')

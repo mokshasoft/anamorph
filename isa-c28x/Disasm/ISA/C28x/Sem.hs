@@ -41,9 +41,9 @@ import           Disasm.IR
   , Handler(Handler, hdCompiler, hdKeyword, hdReturn, hdVector)
   , RegModel
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
-          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
-          rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
+          rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , views
   )
 import qualified Disasm.IR as L
@@ -1156,6 +1156,8 @@ regModel = RegModel
   , rmMemSym     = Chip.memSym
   , rmPtrSym     = Chip.ptrSym
   , rmAddrBits   = 32
+  , rmIntBits    = 16
+  , rmPointerArgs = ["XAR4", "XAR5"]
   }
   where
     floatArgs = ["R0H", "R1H", "R2H", "R3H"]

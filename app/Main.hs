@@ -22,12 +22,13 @@ main = do
     ("lifted" : rest)    -> withArgs rest Decompile.lift   -- (for tests)
     (cmd : rest) | cmd `elem` Notes.commands -> Notes.main cmd rest
     _ -> do
-      hPutStrLn stderr "usage: anamorph (disasm | decompile | init | copy | show | name | comment | type | struct | file | todo | skip | orphans) ARGS...\n\
+      hPutStrLn stderr "usage: anamorph (disasm | decompile | init | copy | checksum | show | name | comment | type | struct | file | todo | skip | orphans | replace) ARGS...\n\
                        \  anamorph disasm    <isa> <image.bin> [--base 0xHEX] [--start 0xHEX]\n\
                        \  anamorph decompile <isa> <image.bin> --base 0xHEX [--copy FROM:TO:SIZE] --func 0xHEX [--func ...] [--out DIR]\n\
                        \  anamorph init FILE.anamorph.toml <isa> <image.bin> --base 0xHEX\n\
                        \and, about the image of the *.anamorph.toml here (or --notes FILE):\n\
                        \  anamorph copy FROM TO SIZE   (a part that the program copies, and runs there)\n\
+                       \  anamorph checksum (sum16 | sum32 | crc32) FROM SIZE AT   (one the image keeps of itself, made right by replace)\n\
                        \  anamorph show [--out DIR] [FUNCTION... | FILE]   (or all)\n\
                        \  anamorph name (FUNCTION | GLOBAL | FUNCTION:VARIABLE) NAME ...   (any number of pairs)\n\
                        \  anamorph comment (FUNCTION | GLOBAL) TEXT ...\n\
@@ -37,5 +38,6 @@ main = do
                        \  anamorph file FILE (FUNCTION | GLOBAL | STRUCT)...   (the module they belong to; '' for none)\n\
                        \  anamorph todo [(name | file | type | comment) [function | variable | global | struct] [FILE] [--count]]   (what lacks it)\n\
                        \  anamorph skip [--undo] (FUNCTION | GLOBAL | STRUCT | FUNCTION:VARIABLE)...   (not to be on that list)\n\
-                       \  anamorph orphans"
+                       \  anamorph orphans\n\
+                       \  anamorph replace FUNCTION FILE.c --out IMAGE [--free ADDRESS:SIZE] [-- COMPILER FLAGS...]"
       exitFailure

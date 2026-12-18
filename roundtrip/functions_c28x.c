@@ -195,6 +195,35 @@ static const struct lifted_function *function(u64 at)
     return 0;
 }
 
+/* Functions moved elsewhere in the image (anamorph replace): a call to
+ * where one is now is a call to it. RT_MOVED is {now, was}, ... */
+#ifndef RT_MOVED
+#define RT_MOVED
+#endif
+static const uint32_t moved[][2] = { RT_MOVED { 0, 0 } };
+
+static u64 was(u64 at)
+{
+    for (int i = 0; moved[i][0]; i++)
+        if ((at & 0x3fffff) == moved[i][0]) return moved[i][1];
+    return at;
+}
+
+/* What the compiler added with a function put back (its helpers: division,
+ * ...): a part of that function, which the C does itself. RT_INNER is
+ * addresses, ... */
+#ifndef RT_INNER
+#define RT_INNER
+#endif
+static const uint32_t inner[] = { RT_INNER 0 };
+
+static int added(u64 at)
+{
+    for (int i = 0; inner[i]; i++)
+        if ((at & 0x3fffff) == inner[i]) return 1;
+    return 0;
+}
+
 static void go(u64 at)
 {
     const struct lifted_function *f = function(at);
@@ -215,7 +244,8 @@ static void go(u64 at)
 
 void rt_lifted_call(u64 at)
 {
-    if (!depth) {
+    at = was(at);
+    if (!depth && !added(at)) {
         stored();
         note((struct event){ GOES, 0, at & 0x3fffff, 0, 0 });
         if (calls == CALLS) stop("goes on");

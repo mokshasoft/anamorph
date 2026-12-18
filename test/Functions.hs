@@ -110,7 +110,7 @@ functionTests = testGroup "whole functions"
       ["extern volatile uint8_t g_20000100;", "(uint32_t)&g_20000100"] []
   , -- push {r4,lr}; lsrs r0,r1; blx r3; pop {r4,pc}
     check "a call through a pointer keeps the code bit" 0 [[0xB510, 0x40C8, 0x4798, 0xBD10]]
-      ["(*(uint32_t (*)())r3)("] ["0xfffffffe"]
+      ["(*(uint32_t (*)(uint32_t, uint32_t, uint32_t, uint32_t))r3)("] ["0xfffffffe"]
   , -- push {r4,r5,r6,lr}; lsr.w r1,r5,r4; blx r3; pop {r4,r5,r6,pc}
     check "an argument of a call through a pointer has its register's width" 0
       [[0xB570, 0xFA25, 0xF104, 0x4798, 0xBD70]]
@@ -189,7 +189,7 @@ functionTests = testGroup "whole functions"
       ["uint64_t sub_8000000(uint32_t r0, uint32_t r1)"] ["fw_ret"]
     -- push {r4,lr}; blx r3; adds r0,r0,r1; pop {r4,pc}
   , check "both registers read after a call through a pointer are its result" 0 [[0xB510, 0x4798, 0x1840, 0xBD10]]
-      ["(*(uint64_t (*)())r3)(", "ret_ >> 32"] ["fw_ret"]
+      ["(*(uint64_t (*)(uint32_t, uint32_t, uint32_t, uint32_t))r3)(", "ret_ >> 32"] ["fw_ret"]
     -- push {r3,lr}; bl f1; bl f2; pop {r3,pc} | movs r1,#5; movs r0,#32; strb r1,[r0]; bx lr |
     -- push {r3,lr}; movs r0,#2; str r0,[sp]; mov r0,sp; bl f3; pop {r3,pc} | ldr r1,[r0]; str r1,[r0,#4]; bx lr
   , check "a push that makes room is no parameter" 2 roomy ["(void)"] ["r3"]

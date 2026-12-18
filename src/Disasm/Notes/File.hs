@@ -21,6 +21,11 @@ import           Data.Maybe (catMaybes)
 import qualified Data.Set as S
 import qualified Data.Text as Text
 import           Data.Word (Word64)
+import           Disasm.Checksum
+  ( Checksum(Checksum, ckAt, ckFrom, ckKind, ckSize)
+  , kindName
+  , readKind
+  )
 import           Disasm.Image (Copy(Copy, cpFrom, cpSize, cpTo))
 import           Disasm.Notes
   ( Field(Field, fdName, fdOffset, fdType)
@@ -47,8 +52,9 @@ import           Toml
 
 -- | Which image the notes are about: its file (relative to the notes'
 -- own), ISA and base address.
--- And which parts of it the program copies before it runs them.
-data ImageRef = ImageRef { irFile :: !FilePath, irIsa :: !String, irBase :: !Word64, irCopies :: ![Copy] }
+-- And which parts of it the program copies before it runs them, and the
+-- checksums it keeps of itself.
+data ImageRef = ImageRef { irFile :: !FilePath, irIsa :: !String, irBase :: !Word64, irCopies :: ![Copy], irChecksums :: ![Checksum] }
   deriving (Eq, Show)
 
 data NotesFile = NotesFile { nfImage :: !ImageRef, nfNotes :: !Notes }
@@ -64,10 +70,11 @@ parseNotes src = do
   image <- case M.lookup "image" t of
     Nothing -> Left "no [image] table"
     Just v  -> do
-      i <- keysOf "[image]" ["file", "isa", "base", "copies"] v
+      i <- keysOf "[image]" ["file", "isa", "base", "copies", "checksums"] v
       ImageRef <$> (string =<< need "[image]" "file" i) <*> (string =<< need "[image]" "isa" i)
                <*> (fmap fromInteger . natural =<< need "[image]" "base" i)
                <*> maybe (pure []) (\x -> list x >>= mapM copy) (M.lookup "copies" i)
+               <*> maybe (pure []) (\x -> list x >>= mapM checksum) (M.lookup "checksums" i)
   funcs <- byAddress t "function" $ \v -> do
     f <- keysOf "a function" ["name", "comment", "var", "type", "file", "skip", "skips"] v
     let each k g = maybe (pure M.empty) (\x -> entries x >>= traverse g) (M.lookup k f)
@@ -95,6 +102,11 @@ parseNotes src = do
       c <- keysOf "a copy" ["from", "to", "size"] v
       let n k = fromInteger <$> (natural =<< need "a copy" k c)
       Copy <$> n "from" <*> n "to" <*> n "size"
+    checksum v = do
+      c <- keysOf "a checksum" ["kind", "from", "size", "at"] v
+      let n k = fromInteger <$> (natural =<< need "a checksum" k c)
+      k <- need "a checksum" "kind" c
+      Checksum <$> (string k >>= at k . readKind) <*> n "from" <*> n "size" <*> n "at"
     field v = do
       f <- keysOf "a field" ["offset", "type", "name"] v
       ty <- need "a field" "type" f
@@ -156,6 +168,7 @@ renderNotes (NotesFile image notes) = intercalate "\n" (map unlines (header : co
   where
     header = ["[image]", "file = " ++ str (irFile image), "isa = " ++ str (irIsa image), "base = " ++ hex (irBase image)]
              ++ (if null (irCopies image) then [] else ["copies = ["] ++ [ "  { from = " ++ hex (cpFrom c) ++ ", to = " ++ hex (cpTo c) ++ ", size = " ++ hex (cpSize c) ++ " }," | c <- irCopies image ] ++ ["]"])
+             ++ (if null (irChecksums image) then [] else ["checksums = ["] ++ [ "  { kind = " ++ str (kindName (ckKind c)) ++ ", from = " ++ hex (ckFrom c) ++ ", size = " ++ hex (ckSize c) ++ ", at = " ++ hex (ckAt c) ++ " }," | c <- irChecksums image ] ++ ["]"])
     structs = [ ["[struct." ++ bare n ++ "]", "size = " ++ hex (stSize s), "fields = ["]
                 ++ [ "  { offset = " ++ hex (fdOffset f) ++ ", type = " ++ str (showScalar (fdType f)) ++ ", name = " ++ str (fdName f) ++ " }," | f <- stFields s ]
                 ++ ["]"] ++ placed (OfStruct n) | (n, s) <- M.toList (nStructs notes) ]

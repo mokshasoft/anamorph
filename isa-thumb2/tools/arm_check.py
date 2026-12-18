@@ -4,7 +4,7 @@
 """Compare our Thumb2 listing with a capstone listing, instruction by
 instruction (aligned by address).
 
-    python3 -I tools/arm_check.py capstone.asm ours.asm [examples-per-group]
+    python3 -I isa-thumb2/tools/arm_check.py capstone.asm ours.asm [examples-per-group]
 
 Reports exact text matches over addresses both listings decode, mismatches
 grouped by (capstone mnemonic -> our mnemonic) with examples, and addresses

@@ -50,3 +50,9 @@ SAME()
 SAME(4)
 SAME(8)
 #endif
+
+#ifdef RT_SPACE
+/* Free space among the code, for functions that are put into the image
+ * (replace.py). */
+__asm__(".text\n.balign 16\n.globl rt_space\n.type rt_space,%object\nrt_space:\n.skip 0x8000, 0\n.size rt_space, 0x8000\n.previous\n");
+#endif

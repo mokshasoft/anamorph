@@ -18,9 +18,9 @@ module Disasm.ISA.C28x
   ) where
 
 import           Data.Bits ((.&.), shiftL, shiftR)
-import           Data.List (find, intercalate)
+import           Data.List (find, intercalate, mapAccumL)
 import qualified Data.Map.Lazy as M
-import           Data.Maybe (listToMaybe)
+import           Data.Maybe (listToMaybe, maybeToList)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(WordAddressed)
@@ -28,14 +28,17 @@ import           Disasm.Core
   , Assembler
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
+  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
+  , Builder(Builder, bdJump, bdSteps)
   , DecodeError
   , Endian(BigEndian)
   , Image(imgSpans)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa
-        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
-          isaUnit )
+        ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
+          isaSem, isaUnit )
   , Operand(Addr, Field, Imm, Raw, Reg, Rel)
+  , Passed(paBits, paFloat, paName, paPointer, paStack)
   , Piece(Name, Text)
   , Target(Here, There)
   , imgUnit
@@ -68,7 +71,23 @@ isa = Isa
   , isaAlign  = 1
   , isaEntries = start
   , isaAsm    = Just assembler
+  , isaBuild  = Just builder
   }
+
+-- | TI's compiler (cl2000 and lnk2000 on the PATH, C2000_C_DIR its include
+-- and lib).
+builder :: Builder
+builder = Builder
+  { bdSteps = \b ->
+      ( [ ("at.cmd", concat [ n ++ " = " ++ hex a ++ ";\n" | (n, a, _) <- blSymbols b ]
+                     ++ "MEMORY { PAGE 0: ALL : origin = " ++ hex (blAt b) ++ ", length = " ++ hex (min 0x10000 (0x3fffff - blAt b)) ++ " }\n"
+                     ++ "SECTIONS { GROUP : { .text:" ++ blEntry b ++ " {} .text {} .const {} .switch {} .data {} .bss {} } > ALL PAGE 0 }\n") ]
+      , [ ["cl2000", "-v28", "-ml", "-mt", "--abi=eabi", "-O2", "--opt_for_space=3", "--c11", "--gen_func_subsections=on"] ++ blFlags b ++ ["-c", blSource b, "--output_file=new.obj"]
+        , ["lnk2000", "--abi=eabi", "--entry_point=" ++ blEntry b, "new.obj", "at.cmd", "-l", "libc.a", "-o", "out"] ] )
+    -- LB
+  , bdJump = \_ to -> if to > 0x3fffff then Nothing else Just [fromIntegral (0x0040 + to `div` 0x10000), fromIntegral (to `mod` 0x10000)]
+  }
+  where hex n = "0x" ++ showHex n ""
 
 -- | An image starts with a jump (LB) to its first function: the boot ROM
 -- does not know where that is.
@@ -88,12 +107,37 @@ assembler = Assembler
   , asInsn = insn
   , asUnits = wordsOf
   , asConstants = const Nothing
-    -- (by type: pointers in XAR4 and XAR5, one integer of 32 bits in ACC, or
-    -- those of 16 in AL and AH; SPRU514, "How a Function Makes a Call")
-  , asPassed = \ps stack -> not stack && [ r | (r, True) <- ps ] `elem` [[], ["XAR4"], ["XAR4", "XAR5"]]
-                            && [ r | (r, False) <- ps ] `elem` [[], ["AL"], ["AL", "AH"], ["ACC"]]
+    -- (as TI's compiler, EABI, does it: those of 32 and 64 bits, pointers and
+    -- floats first, in order; then those of 16 in what is left of AL, AH, AR4,
+    -- AR5; the others on the stack in order, each below the one before, those
+    -- of 32 and 64 bits at an even address. Seen from what it compiles: there
+    -- is no word of it in SPRU514.)
+  , asPassed = passed
   }
   where
+    passed ps = and (zipWith (\p w -> maybe (Left (paName p) == w) (\at -> Right at == w) (paStack p)) ps (placed ps))
+    -- where each parameter is passed: a register or a place on the stack
+    placed ps = snd (mapAccumL onStack (-3) (foldl second (foldl first [] ps) (zip [0 :: Int ..] ps)))
+      where
+        first acc p = acc ++ [(wide p (regs acc), p)]
+        wide p taken
+          | paPointer p = free ["XAR4", "XAR5"] taken
+          | paFloat p = free ["R0H", "R1H", "R2H", "R3H"] taken
+          | paBits p == 32 = free ["ACC"] taken
+          | paBits p == 16 = Nothing
+          | otherwise = Just Nothing
+        second acc (i, p) = case acc !! i of
+          (Nothing, _) | paBits p == 16, not (paPointer p || paFloat p) ->
+            take i acc ++ [(free [ r | r <- ["AL", "AH", "AR4", "AR5"], all (`notElem` covering r) (regs acc) ] [], p)] ++ drop (i + 1) acc
+          _ -> acc
+        free rs taken = Just (listToMaybe [ r | r <- rs, r `notElem` taken ])
+        regs acc = concatMap (maybe [] maybeToList . fst) acc
+        covering r = r : [ "X" ++ r | take 2 r == "AR" ] ++ [ "ACC" | r `elem` ["AL", "AH"] ]
+        onStack at (w, p) = case w of
+          Just (Just r) -> (at, Left r)
+          _ -> let n = (paBits p + 15) `div` 16
+                   s = if n == 1 then at else ((at - toInteger n + 1) `div` 2) * 2
+               in (s - 1, Right s)
     wordsOf ws = "\t.word " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
     insn goals _ i
       | [] /= [ () | Field "case" _ <- insnOps i ] = Left "a jump table of whole addresses"
@@ -152,6 +196,8 @@ byHighByte = M.fromList [ (h, filter (fits (h `shiftL` 8)) patterns) | h <- [0 .
 --
 -- The comparison goes on into that code, or (among other comparisons, in a
 -- switch that is only dense in part) jumps to it on the opposite condition.
+-- Between it and its branch there may be moves that leave the flags alone
+-- (@MOVZ AR6,AL@: the index, kept).
 --
 -- The load gets the table's address (@table@), from which the semantics
 -- have the index whatever way it was added; the jump gets the targets
@@ -181,9 +227,13 @@ jumpTable img addr w0 = case w0 of
     -- is this one, with a branch after it? (what is asked of the branch:
     -- is it taken past the last case, or up to it; and to where)
     compared g w ok
-      | w .&. 0xFE00 == 0x5200 = branch (g + 1) 6 ok                   -- CMPB AX,#last; HI
-      | w .&. 0xFF00 == 0x0200 = fmap (.&. 0xFFF8) (at (g + 1)) == Just 0x0FA0 && branch (g + 2) 8 ok   -- LO
+      | w .&. 0xFE00 == 0x5200 = branch (moves (g + 1)) 6 ok           -- CMPB AX,#last; HI
+      | w .&. 0xFF00 == 0x0200 = fmap (.&. 0xFFF8) (at (g + 1)) == Just 0x0FA0 && branch (moves (g + 2)) 8 ok   -- LO
       | otherwise              = False
+    -- past MOVZ ARn,loc16 (which sets no flag)
+    moves a = case at a of
+      Just w | w .&. 0xF800 == 0x5800 && w .&. 0x0700 <= 0x0500 || w .&. 0xF700 == 0x8000 -> moves (a + 1)
+      _ -> a
     branch b past ok = case at b of
       Just w | w .&. 0xF000 == 0x6000 -> cond ((w `shiftR` 8) .&. 15) (b + fromIntegral (s8 (w .&. 0xFF)))   -- SB
              | w .&. 0xFFF0 == 0xFFE0, Just off <- at (b + 1) -> cond (w .&. 15) (b + fromIntegral (s16 off))   -- B

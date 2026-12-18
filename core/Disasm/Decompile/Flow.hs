@@ -21,6 +21,7 @@ module Disasm.Decompile.Flow
   , liveness
   , liveIn
   , liveIns
+  , liveAfterCalls
   , dse
   , expandLive
   , foldTemps
@@ -35,7 +36,7 @@ module Disasm.Decompile.Flow
   , predMap
   ) where
 
-import           Data.List (nub)
+import           Data.List (nub, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
@@ -378,6 +379,13 @@ expandLive rm live = foldl whole live [ r | (r, _) <- viewRows (rmViews rm) ]
   where whole l r = case rmSplit rm r of
           hs@(_ : _) | r `S.member` l -> S.union (S.delete r l) (expandLive rm (S.fromList hs))
           _ -> l
+
+-- | Each call, with the registers live right after it.
+liveAfterCalls :: LiveCfg -> [TBlock] -> [(Stmt, S.Set String)]
+liveAfterCalls cfg bs =
+  [ (s, snd (backBlock cfg (M.findWithDefault S.empty (bStart b) lv) rest))
+  | b <- bs, (s@Call{}, rest) <- zip (bStmts b) (drop 1 (tails (bStmts b))) ]
+  where lv = liveness cfg bs
 
 -- | Live registers on entry to each block.
 liveIns :: LiveCfg -> [TBlock] -> M.Map Word64 (S.Set String)

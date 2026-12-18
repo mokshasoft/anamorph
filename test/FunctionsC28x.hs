@@ -11,11 +11,21 @@ module FunctionsC28x
   ) where
 
 import           Data.List (isInfixOf, isPrefixOf, tails)
+import           Data.Maybe (fromJust)
 import           Data.Word (Word16, Word64)
-import           Disasm.Core (Image(Image, imgRead, imgSpans))
-import           Disasm.Decompile (analyse, decompileFunc, functionsOf)
+import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem))
+import           Disasm.Decompile
+  ( Form(AsC)
+  , analyse
+  , declaredPointers
+  , decompileFrom
+  , decompileFunc
+  , functionsOf
+  )
+import           Disasm.Decompile.Place (replaceable)
 import           Disasm.ISA.C28x (isa)
 import           Disasm.Image (Copy(Copy), withCopies)
+import           Disasm.Notes (noNotes)
 import           Numeric (showHex)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck ((.&&.), (===), conjoin, counterexample, once, testProperty)
@@ -32,7 +42,15 @@ image ws = Image { imgSpans = [(flash, 0x100)], imgRead = word }
 
 c28xFunctionTests :: TestTree
 c28xFunctionTests = testGroup "whole C28x functions"
-  [ check "POP RPC takes the return address from the stack, two words down" [0x0007]
+    -- mov ph,@al; lcr 0x3d8020; xor al,@ph. There: movb al,#5
+  [ replacing "a function whose caller keeps a register across the call is not replaced by C"
+      [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0x20 (Just "keeps PH")
+  , replacing "nor is a function that calls one so" [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0 (Just "keeps PH")
+  , replacing "one whose caller does not is" [(0, [0x767D, 0x8020]), (0x20, [0x9A05])] 0x20 Nothing
+    -- mov al,*+xar6[0]: nobody calls it, and C passes no pointer in XAR6
+  , replacing "a function that takes a value where C would not put it is not replaced" [(0, [0x92C6])] 0 (Just "where C would not put them")
+  , replacing "one that takes it where C puts it is" [(0, [0x92C4])] 0 Nothing
+  , check "POP RPC takes the return address from the stack, two words down" [0x0007]
       ["RPC = "] ["TODO", "SP?"]
   , check "POP DP:ST1: ST1 is the low word, DP the high" [0x7601]
       ["ST1 = "] ["TODO", "SP?"]
@@ -92,12 +110,17 @@ c28xFunctionTests = testGroup "whole C28x functions"
   , check "a 64-bit sum is passed whole through a pointer" [0xC54A, 0x5657, 0x0044, 0x5640, 0x0046, 0x3E67]
       ["/*P*/ P"] ["TODO"]
     -- movl p,acc; lcr 0x3d8020; mov al,ph. There: mov pl,#7; mov al,pl
+    -- movl xar4,#0x8040; lcr *xar7: C passes a pointer in XAR4, and only one
+  , check "an argument in XAR4 of a call through a pointer is a pointer" [0x8F00, 0x8040, 0x3E67]
+      ["void *))XAR7)(", "/*XAR4*/ (void *)"] ["TODO", "(*)())"]
   , checkAt "a callee that changes PL leaves PH" [(0, [0xFF5A, 0x767D, 0x8020, 0x92AA]), (0x20, [0x28AB, 7, 0x92AB])]
       ["PH = AH;", "| PH;"] ["TODO"]
   , checkAt "a jump table is a switch, as long as the comparison says" switch
       ["case 0:", "case 1:"] ["TODO", "case 3", "(*)"]
     -- movl xar7,acc; movb acc,#3; cmpl acc,xar7; sb default,lo; ...; addl xar7,acc; ...
   , checkAt "a jump table that the comparison jumps to" switchTo
+      ["case 0:", "case 1:"] ["TODO", "case 3", "(*)"]
+  , checkAt "a jump table whose comparison is two instructions before its branch" switchMoved
       ["case 0:", "case 1:"] ["TODO", "case 3", "(*)"]
     -- movl xar7,acc; movb acc,#3; cmpl acc,xar7; sb default,lo; ...; addl xar7,acc; ...
   , checkAt "a jump table with an index of 32 bits, added to XAR7" switch32
@@ -269,6 +292,10 @@ c28xFunctionTests = testGroup "whole C28x functions"
     switchTo = [ (0, [ 0x5202, 0x6903, 0x9A09, 0x0006, 0x88A9, 0x76FD, 0x8040, 0x2901, 0x06A7, 0x5604, 0x01A6, 0x1EA7, 0xC5C7, 0x7620
                      , 0x9A04, 0x0006, 0x9A06, 0x0006 ])
                , (0x40, [0x800E, 0x3D, 0x8010, 0x3D, 0x8002, 0x3D, 0x800E, 0x3D]) ]
+    -- the same with: cmpb al,#2; movz ar6,al; sb d,hi; movl xar7,#0x3d8040; ...
+    switchMoved = [ (0, [ 0x5202, 0x88A9, 0x660A, 0x76FD, 0x8040, 0x2901, 0x06A7, 0x5604, 0x01A6, 0x1EA7, 0xC5C7, 0x7620
+                        , 0x9A09, 0x0006, 0x9A04, 0x0006, 0x9A06, 0x0006 ])
+                  , (0x40, [0x800E, 0x3D, 0x8010, 0x3D, 0x800C, 0x3D, 0x800E, 0x3D]) ]
     switch32 = [ (0, [ 0x1EA7, 0x0203, 0x0FA7, 0x6809, 0x06A7, 0x76FD, 0x8040, 0xFF30, 0x5601, 0x00A7, 0xC5C7, 0x7620
                      , 0x9A09, 0x0006, 0x9A04, 0x0006, 0x9A06, 0x0006 ])
                , (0x40, [0x800E, 0x3D, 0x8010, 0x3D, 0x800C, 0x3D, 0x800E, 0x3D]) ]
@@ -283,6 +310,18 @@ c28xFunctionTests = testGroup "whole C28x functions"
       let fs = functionsOf (analyse isa (how (image (laid parts))) (map (flash +) roots))
       in counterexample (unwords (map (`showHex` "") fs)) (all ((`elem` fs) . (flash +)) there && not (any ((`elem` fs) . (flash +)) notThere))
     check what ws = checkAt what [(0, ws)]
+    -- whether replace refuses to put C in the place of the function at
+    -- this offset (and why), with all the code's functions known
+    replacing what parts at refused = testProperty what $ once $
+      let img = image (laid parts)
+          prog = analyse isa img [ flash + fromIntegral o | (o, _) <- parts ]
+          got = do
+            (_, ps) <- decompileFrom prog AsC isa img noNotes (functionsOf prog)
+            replaceable isa (fromJust (isaSem isa)) prog (declaredPointers ps) [] img (flash + at)
+      in counterexample (show got) $ case (refused, got) of
+           (Nothing, Right ()) -> True
+           (Just why, Left e)  -> why `isInfixOf` e
+           _                   -> False
     textOf parts = either id id (decompileFunc isa (image (laid parts)) flash)
     -- code at offsets from the start, LRETR between
     laid parts = foldl (\ws (o, x) -> take o (ws ++ repeat 0x0006) ++ x) [] parts

@@ -10,7 +10,7 @@
 -- @.byte@ and steps a single byte, as the other plugins do.
 --
 -- Text follows GNU objdump's Intel syntax (@objdump -d -M intel@), so a
--- listing can be diffed against it (tools/x86_check.py).
+-- listing can be diffed against it (isa-x86/tools/x86_check.py).
 module Disasm.ISA.X86_64.Decode
   ( D(..)
   , Mn(..)

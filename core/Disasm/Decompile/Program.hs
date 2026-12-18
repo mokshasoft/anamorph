@@ -26,6 +26,7 @@ module Disasm.Decompile.Program
   ( Program(..)
   , Sig(..)
   , sigOf
+  , callersOf
   , buildProgram
   , paramsOf
   ) where
@@ -79,7 +80,7 @@ import           Disasm.IR
   ( Handler(hdReturn, hdVector)
   , RegModel
         ( rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCodeBits, rmCodePtr, rmFloatReg,
-          rmHandler, rmModes, rmPair, rmRareRets, rmRegs, rmRetRegs, rmSP, rmVirtual )
+          rmHandler, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs, rmSP, rmVirtual )
   , callClobbers
   , pairSecond
   , rmIO
@@ -96,7 +97,7 @@ import           Disasm.IR.Typed
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
   , SomeExpr(SomeExpr)
-  , Stmt(Call, Comment, Intrinsic, Set, Store, Todo)
+  , Stmt(Call, Comment, Goto, Intrinsic, Set, Store, Todo)
   , regsOf
   , someBits
   , someName
@@ -108,6 +109,10 @@ import           Disasm.IR.Typed
 data Program = Program
   { pFuncs :: S.Set Word64
   , pSigs  :: M.Map Word64 Sig
+  , pCalls :: M.Map Word64 [Word64]   -- ^ the functions each calls by their address
+  , pKept  :: M.Map Word64 [String]   -- ^ caller-save registers that a caller in code
+                                      --   no known function contains reads after
+                                      --   calling it, as they were: it leaves them alone
   } deriving (Eq, Read, Show)
 
 data Sig = Sig
@@ -136,9 +141,22 @@ data Evidence = Seen | Possible
 sigOf :: Program -> Word64 -> Maybe Sig
 sigOf p f = M.lookup f (pSigs p)
 
+-- | The functions that call this one by its address.
+callersOf :: Program -> Word64 -> [Word64]
+callersOf p f = [ c | (c, gs) <- M.toList (pCalls p), f `elem` gs, c /= f ]
+
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgram isa sem img extra = Program funcs sigs
+buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs
   where
+    -- what a caller reads after a call that the callee does not change, at
+    -- the calls in code no known function contains (code only reached
+    -- through a pointer, say): such a caller is not printed, so the check of
+    -- the known callers ('joined', by their whole liveness) never sees it,
+    -- and its code stays as it is. Only reads seen, not guesses.
+    keptRegs = M.filter (not . null) (M.mapWithKey (\f us -> [ r | r <- S.toList us, r `elem` rmCallerSave rm, r `notElem` modes, leftAlone f r ])
+                 (M.fromListWith S.union [ (t, usedAfter Seen (readOnes (fst tk)) after) | (after, t) <- sites ]))
+    leftAlone f r = maybe False (\cs -> not (any (`elem` cs) (rmOverlaps rm r))) (M.lookup f clobbers)
+    modes = rmModes rm ++ map fst (rmModesAtCalls rm)
     sigs = M.fromList [ (f, Sig (M.findWithDefault [] f params) (M.findWithDefault [] f stackSlots)
                                 (results f) (M.findWithDefault [] f onStack) (f `M.member` rets) (M.findWithDefault [] f clobbers) (leavesOf f)
                                 (S.toList (M.findWithDefault S.empty f pointersIn)) (handler f))
@@ -556,7 +574,8 @@ buildProgram isa sem img extra = Program funcs sigs
     passedOn ev = case ev of { Seen -> []; Possible -> filter (`elem` rmArgRegs rm) (take 1 (rmRetRegs rm)) }
 
     -- registers read after a call site, before being overwritten:
-    -- straight-line, up to 16 instructions, stopping at control flow
+    -- straight-line, up to 16 instructions, through a jump (to where the
+    -- cases of a switch meet), stopping at other control flow
     usedAfter ev ps a0 = go a0 (0 :: Int) M.empty S.empty
       where
         go a n killed acc
@@ -565,19 +584,21 @@ buildProgram isa sem img extra = Program funcs sigs
               Left _ -> acc
               Right insn -> walk (lift insn) killed acc
                               (\k' acc' -> go (a + fromIntegral (max 1 (insnUnits insn))) (n + 1) k' acc')
-        walk [] k acc cont = cont k acc
-        walk (s : rest) k acc cont =
+                              (\t k' acc' -> go t (n + 1) k' acc')
+        walk [] k acc cont _ = cont k acc
+        walk (s : rest) k acc cont jump =
           let rd = newReads k
           in case s of
-               Set r e | Just k' <- copied k r e -> walk rest k' acc cont
-                       | otherwise -> walk rest (wrote k (rmParts rm (regName r))) (S.union acc (rd (names e))) cont
-               Store{}   -> walk rest k (S.union acc (rd (stmtNames s))) cont
+               Set r e | Just k' <- copied k r e -> walk rest k' acc cont jump
+                       | otherwise -> walk rest (wrote k (rmParts rm (regName r))) (S.union acc (rd (names e))) cont jump
+               Store{}   -> walk rest k (S.union acc (rd (stmtNames s))) cont jump
+               Goto t    -> jump t k acc
                Call (Const g) _ _ _ -> S.union acc (rd (M.findWithDefault [] (fromInteger g) ps))
                Call t _ _ _ -> S.union acc (rd (names t ++ passedOn ev))
                Todo _ (ReadsRegs rs) -> S.union acc (rd (map someName rs))
                Todo _ ReadsAny       -> S.union acc (rd (unseen ev))
-               Intrinsic _ -> walk rest k acc cont
-               Comment _ -> walk rest k acc cont
+               Intrinsic _ -> walk rest k acc cont jump
+               Comment _ -> walk rest k acc cont jump
                _         -> S.union acc (rd (stmtNames s))   -- branches, return: stop
 
 -- | Parameters, and whether the function reads each: argument registers live

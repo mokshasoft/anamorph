@@ -31,6 +31,7 @@ library core
   default-language: Haskell2010
   exposed-modules:
       Disasm.Core
+      Disasm.Checksum
       Disasm.Image
       Disasm.Notes
       Disasm.Sweep
@@ -46,6 +47,7 @@ library core
       Disasm.Decompile
       Disasm.Decompile.Access
       Disasm.Decompile.Assembly
+      Disasm.Decompile.Place
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
       Disasm.Decompile.Cases
@@ -130,9 +132,11 @@ library
   exposed-modules:
       Disasm.Notes.Edit
       Disasm.Notes.File
+      Disasm.Elf
       Disasm.Registry
   build-depends:
       base      >=4.14 && <5
+    , bytestring
     , containers
     , core
     , text
@@ -145,7 +149,7 @@ executable anamorph
   import:           warnings
   hs-source-dirs:   app
   main-is:          Main.hs
-  other-modules:    Cli.Analysis, Cli.Disasm, Cli.Decompile, Cli.Notes
+  other-modules:    Cli.Analysis, Cli.Disasm, Cli.Decompile, Cli.Notes, Cli.Replace
   default-language: Haskell2010
   -- a heap cap by default: a runaway analysis (expression blow-up) fails
   -- with "heap overflow" instead of taking the machine; override with
@@ -153,22 +157,25 @@ executable anamorph
   ghc-options:      -rtsopts "-with-rtsopts=-M1500m"
   build-depends:
       base
+    , bytestring
     , anamorph
     , containers
     , core
     , directory
     , filepath
+    , process
 
 test-suite props
   import:           warnings
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Props.hs
-  other-modules:    CasesT, Chips, Cpu, CpuArm, Functions, FunctionsC28x, FunctionsX86, JumpTable, NotesT, PrintC, Regs, Signatures, Trees, Typed
+  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuArm, Functions, FunctionsC28x, FunctionsX86, JumpTable, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:
       base
+    , bytestring
     , anamorph
     , containers
     , core

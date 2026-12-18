@@ -51,9 +51,12 @@ gate finds before `main` sees it.
 | Round trips in full | `./build.sh roundtrip --jobs 4`, the same with `--arch arm`, and `./build.sh roundtrip-c28x --jobs 4`; and printed as assembly (`--assembly`) |
 | The functions of an image in modules: the same machine code | `roundtrip/modules.py` |
 | Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |
+| Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left No `DIFFERS`, no `TIMEOUT` (random programs from `roundtrip/random_c.py`: plan 0.13, section 4) |
 | The flake | `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) |
 
-It takes about an hour. If it finds something: fix it in fast dev mode, then
+`tools/gate.sh OUTDIR NOTES.anamorph.toml...` runs every row but the flake's,
+in the flake's shell, the image rows on the images the notes name; then
+`nix flake check`. It takes about an hour and a half. If it finds something: fix it in fast dev mode, then
 run again what failed and what the fix can reach; the whole gate again only
 if the fix is in the generic passes.
 

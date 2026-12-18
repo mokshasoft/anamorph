@@ -1,0 +1,74 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+
+-- | Where the C compiler passes parameters ('asPassed'). For the C28x the
+-- cases are what TI's compiler (C2000-CGT 22.6, EABI, -O2, fpu32) did with
+-- functions of these parameter types: which registers each read, and where
+-- on the stack, from the stack pointer on entry.
+module Passing
+  ( passingTests
+  ) where
+
+import           Data.Maybe (fromJust)
+import           Disasm.Core (Assembler(asPassed), Isa(isaAsm), Passed(Passed))
+import qualified Disasm.ISA.C28x as C28x
+import           Test.Tasty (TestTree, testGroup)
+import           Test.Tasty.QuickCheck (conjoin, counterexample, once, testProperty)
+
+passingTests :: TestTree
+passingTests = testGroup "calling convention"
+  [ testProperty "C28x parameters are where TI's compiler puts them" (once (conjoin (map check c28xCases)))
+  , testProperty "C28x parameters elsewhere are not" (once (conjoin (map refused c28xWrong))) ]
+  where
+    passed = asPassed (fromJust (isaAsm C28x.isa))
+    check (what, ps) = counterexample (what ++ ": " ++ show ps) (passed ps)
+    refused (what, ps) = counterexample (what ++ ": " ++ show ps) (not (passed ps))
+
+-- | A 16-bit, a 32-bit integer, a pointer, a float; in a register or at a
+-- place on the stack.
+s, l, p, f :: String -> Passed
+s r = Passed r 16 False False Nothing
+l r = Passed r 32 False False Nothing
+p r = Passed r 32 True False Nothing
+f r = Passed r 32 False True Nothing
+
+at, atP, atF :: Int -> Integer -> Passed
+at n c = Passed "stk" n False False (Just c)
+atP n c = Passed "stk" n True False (Just c)
+atF n c = Passed "stk" n False True (Just c)
+
+c28xCases :: [(String, [Passed])]
+c28xCases =
+  [ ("sssss", [s "AL", s "AH", s "AR4", s "AR5", at 16 (-3)])
+  , ("sssssss", [s "AL", s "AH", s "AR4", s "AR5", at 16 (-3), at 16 (-4), at 16 (-5)])
+  , ("ll", [l "ACC", at 32 (-4)])
+  , ("lll", [l "ACC", at 32 (-4), at 32 (-6)])
+  -- the 32-bit one first: the others in what is left
+  , ("sl", [s "AR4", l "ACC"])
+  , ("sls", [s "AR4", l "ACC", s "AR5"])
+  , ("sssl", [s "AR4", s "AR5", at 16 (-3), l "ACC"])
+  , ("lsl", [l "ACC", s "AR4", at 32 (-4)])
+  , ("llsss", [l "ACC", at 32 (-4), s "AR4", s "AR5", at 16 (-5)])
+  , ("sssssls", [s "AR4", s "AR5", at 16 (-3), at 16 (-4), at 16 (-5), l "ACC", at 16 (-6)])
+  , ("pp", [p "XAR4", p "XAR5"])
+  , ("pppp", [p "XAR4", p "XAR5", atP 32 (-4), atP 32 (-6)])
+  , ("sp", [s "AL", p "XAR4"])
+  , ("plp", [p "XAR4", l "ACC", p "XAR5"])
+  , ("slp", [s "AR5", l "ACC", p "XAR4"])
+  , ("ppplss", [p "XAR4", p "XAR5", atP 32 (-4), l "ACC", at 16 (-5), at 16 (-6)])
+  , ("ff", [f "R0H", f "R1H"])
+  , ("ffffff", [f "R0H", f "R1H", f "R2H", f "R3H", atF 32 (-4), atF 32 (-6)])
+  , ("fl", [f "R0H", l "ACC"]) ]
+
+-- | What the decompiler may see that TI's compiler would pass otherwise.
+c28xWrong :: [(String, [Passed])]
+c28xWrong =
+  [ ("a 32-bit integer is not passed in XAR4", [l "ACC", l "XAR4"])
+  , ("a 16-bit one not in AL where ACC is taken", [s "AL", l "ACC"])
+  , ("nor in AR4 before AL is", [s "AR4"])
+  , ("a pointer not in XAR6", [p "XAR4", p "XAR5", p "XAR6"])
+  , ("a stack argument is where those before it end", [l "ACC", at 32 (-6)])
+  , ("of 32 bits at an even place", [s "AL", s "AH", s "AR4", s "AR5", at 16 (-3), at 32 (-5)])
+  , ("not in P", [l "ACC", l "P"])
+  -- (the decompiler declares what is on the stack an integer)
+  , ("an integer where pointers are passed takes ACC", [p "XAR4", p "XAR5", at 32 (-4)]) ]

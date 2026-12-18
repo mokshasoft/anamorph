@@ -19,8 +19,11 @@ module Disasm.Core
   , everyUnits
   , isUnknown
   , Isa(..)
+  , Builder(..)
+  , Build(..)
   , Assembler(..)
   , AsmStyle(..)
+  , Passed(..)
   , Piece(..)
   , Target(..)
   , Semantics
@@ -143,6 +146,28 @@ data Isa = Isa
   , isaEntries :: Image -> [Word64]
     -- | How its code is written for the C compiler's assembler.
   , isaAsm    :: Maybe Assembler
+    -- | How C is built for it.
+  , isaBuild  :: Maybe Builder
+  }
+
+-- | The C compiler of an ISA, for one function that takes the place of an
+-- original one ("Disasm.Decompile.Place").
+data Builder = Builder
+  { bdSteps :: Build -> ([(FilePath, String)], [[String]])
+                                        -- ^ the files it needs and the commands to run
+                                        --   among them; they leave an ELF file @out@
+  , bdJump  :: Word64 -> Word64 -> Maybe [Word16]
+                                        -- ^ a jump from an address to another, in units
+  }
+
+data Build = Build
+  { blSource  :: !FilePath
+  , blFlags   :: ![String]              -- ^ more for the compiler
+  , blEntry   :: !String                -- ^ the function
+  , blAt      :: !Word64                -- ^ its address, and that of what comes with it after
+  , blSymbols :: ![(String, Word64, Bool)]
+                                        -- ^ what is in the image; with each, whether it is
+                                        --   a function
   }
 
 -- | How to write an ISA's code as assembly within C
@@ -162,12 +187,20 @@ data Assembler = Assembler
   , asConstants :: Instruction -> Maybe (Word64, Word64)
                                         -- ^ constants it reads from near the code, which
                                         --   must move with it: from, to
-  , asPassed    :: [(String, Bool)] -> Bool -> Bool
+  , asPassed    :: [Passed] -> Bool
                                         -- ^ whether the C compiler passes a function's
-                                        --   parameters, printed in this order, in these
-                                        --   registers; with each, whether it is declared a
-                                        --   pointer (and whether others are on the stack)
+                                        --   parameters, printed in this order, where
+                                        --   their names say
   }
+
+-- | A parameter as the C of a function declares it.
+data Passed = Passed
+  { paName    :: String          -- ^ the register it is named after
+  , paBits    :: Int             -- ^ its width
+  , paPointer :: Bool            -- ^ declared a pointer
+  , paFloat   :: Bool            -- ^ a float
+  , paStack   :: Maybe Integer   -- ^ on the stack: where, from the stack pointer on entry
+  } deriving (Eq, Show)
 
 -- | GNU C takes any number of lines in a statement, TI's one, and keeps
 -- the statements' order.

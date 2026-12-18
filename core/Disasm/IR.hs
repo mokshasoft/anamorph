@@ -177,6 +177,9 @@ data RegModel = RegModel
                                         --   MemVar: the variable it is the address of)
   , rmAddrBits   :: Int                 -- ^ width of a data address (bits that
                                         --   matter in an address expression)
+  , rmIntBits    :: Int                 -- ^ width of C's int there, 16 or 32
+  , rmPointerArgs :: [String]           -- ^ registers the C compiler passes only
+                                        --   pointers in (C28x XAR4, XAR5)
   , rmDeclares   :: (String -> Bool) -> [String]
                                         -- ^ the C declarations of what the names
                                         --   here mean (devices, CPU instructions),

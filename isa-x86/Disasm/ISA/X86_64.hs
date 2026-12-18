@@ -13,7 +13,7 @@ module Disasm.ISA.X86_64
 
 import           Data.Bits ((.&.), shiftL, shiftR)
 import           Data.List (intercalate, isPrefixOf, partition)
-import           Data.Maybe (listToMaybe)
+import           Data.Maybe (isNothing, listToMaybe)
 import           Data.Word (Word64, Word8)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
@@ -21,14 +21,17 @@ import           Disasm.Core
   , Assembler
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
+  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
+  , Builder(Builder, bdJump, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa
-        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
-          isaUnit )
+        ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
+          isaSem, isaUnit )
   , Operand(Field, Imm)
+  , Passed(paName, paStack)
   , Piece(Name, Text)
   , Target(There)
   , inImage
@@ -56,7 +59,26 @@ isa = Isa
   , isaAlign  = 1
   , isaEntries = const []
   , isaAsm    = Just assembler
+  , isaBuild  = Just builder
   }
+
+-- | GNU's compiler, for code at addresses below 2 GB.
+builder :: Builder
+builder = Builder
+  { bdSteps = \b ->
+      -- (.text at its address, not after it: placed by the location counter
+      -- it would start where its constants' alignment allows, after the entry)
+      ( [ ("at.ld", "SECTIONS { .text " ++ hex (blAt b) ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
+                    ++ "/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) } }\n" ++ concat [ "PROVIDE(" ++ n ++ " = " ++ hex a ++ ");\n" | (n, a, _) <- blSymbols b ]) ]
+      , [ ["gcc", "-Os", "-std=gnu11", "-ffreestanding", "-fno-pie", "-ffunction-sections", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"
+          , "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"] ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
+        , ["ld", "-n", "-T", "at.ld", "-e", blEntry b, "new.o", "-o", "out"] ] )
+    -- jmp rel32
+  , bdJump = \from to ->
+      let d = toInteger to - toInteger from - 5
+      in if abs d >= 2 ^ (31 :: Int) then Nothing else Just (0xE9 : [ fromInteger (d `div` 256 ^ k `mod` 256) | k <- [0 .. 3 :: Int] ])
+  }
+  where hex n = "0x" ++ showHex n ""
 
 byteAt :: Image -> Word64 -> Int -> Maybe Word8
 byteAt img a i = fromIntegral <$> imgRead img (a + fromIntegral i)
@@ -91,8 +113,8 @@ assembler = Assembler
   , asInsn = insn
   , asUnits = bytes
   , asConstants = const Nothing
-  , asPassed = \ps stack -> let { (fs, is) = partition ("xmm" `isPrefixOf`) (map fst ps); ints = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] }
-                            in is == take (length is) ints && (not stack || length is == 6) && length fs <= 8
+  , asPassed = \ps -> let { (fs, is) = partition ("xmm" `isPrefixOf`) [ paName p | p <- ps, isNothing (paStack p) ]; ints = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] }
+                       in is == take (length is) ints && (length is + length fs == length ps || length is == 6) && length fs <= 8
   }
   where
     bytes ws = ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]

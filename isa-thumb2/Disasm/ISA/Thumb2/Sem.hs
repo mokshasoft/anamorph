@@ -45,9 +45,9 @@ import           Disasm.IR
   ( Control(Accessors)
   , RegModel
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
-          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
-          rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
+          rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , views
   )
 import qualified Disasm.IR as L
@@ -137,6 +137,8 @@ regModel = RegModel
   , rmMemSym     = Chip.memSym
   , rmPtrSym     = Chip.ptrSym
   , rmAddrBits   = 32
+  , rmIntBits    = 32
+  , rmPointerArgs = []
   }
 
 -- | The legacy (64-bit-pattern) lifter the decompiler uses today.

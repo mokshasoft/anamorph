@@ -153,7 +153,7 @@ def through_pointers(text):
     """Calls through pointers, (*(T (*)())F)(/*ACC*/ x, /*stk_m4*/ y), as
     rt_call(F, (struct rt_args){ .ACC = x, .stk_m4 = y }): an argument on the
     C28x is in the register it is named for, not in a position. A float is
-    there as its bits (the types are given if there is one). What it returns
+    there as its bits, a pointer as its number. What it returns
     is ACC:P, so a result of 32 bits or less is in the high half. The stack is
     memory: its arguments are passed by the 16-bit unit, as the function may
     read one in two halves."""
@@ -165,8 +165,9 @@ def through_pointers(text):
         f, rest = closing(text[m.end():])
         args, rest = closing(rest[1:])
         pairs = re.findall(r'/\*(\w+)\*/ (.*?)(?=, /\*\w+\*/ |$)', args, re.S)
-        types = m.group(2).split(', ') if m.group(2) else [''] * len(pairs)
-        pairs = units([(n, f'as_u32({e})' if t == 'float' else e) for (n, e), t in zip(pairs, types, strict=True)])
+        types = m.group(2).split(', ') if m.group(2) not in ('', 'void') else [''] * len(pairs)
+        pairs = units([(n, f'as_u32({e})' if t == 'float' else f'(uint32_t)(uintptr_t)({e})' if t.endswith('*') else e)
+                       for (n, e), t in zip(pairs, types, strict=True)])
         names |= {n for n, _e in pairs}
         result = 'as_f32(' if m.group(1) == 'float' else f'(({m.group(1)})'
         wide = m.group(1) == 'uint64_t'
@@ -382,7 +383,7 @@ def one(src, opt, out, decompiler, cgt, nvec):
     defs = [f'-Wl,--defsym,{nm}=0x{MEM + 2 * int(a, 16):x}'
             for nm, a in sorted(set(re.findall(r'\b((?:g|c)_([0-9a-f]+))\b', whole)))]
     if runs:
-        rc, o, e = sh(['gcc', '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-no-pie', *inc, '-c', 'dec.c', '-o', 'dec.o'])
+        rc, o, e = sh(['gcc', '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', '-no-pie', *inc, '-c', 'dec.c', '-o', 'dec.o'])
         if rc:
             return fail('dec-compile', errors(o, e))
         rc, o, e = sh(['gcc', '-O1', '-w', '-no-pie', '-DDEC', f'-DDRIVE=sub_{drive:x}', *([f'-DIRQ=sub_{irq:x}'] if irq else []), *inc, 'dec.o',
@@ -393,7 +394,8 @@ def one(src, opt, out, decompiler, cgt, nvec):
     # 4. is it C that cl2000 takes, with the header it comes with?
     open(os.path.join(d, 'again.c'), 'w').write(
         '#include "dec/image.h"\n\n' + whole)
-    rc, o, e = sh([*cl, '-O0', f'-I{cgt}/include', f'-I{os.path.dirname(common.FWDEC)}', 'again.c'])
+    # (without the -D of int8_t for the program: the C28x has no type of 8 bits)
+    rc, o, e = sh([x for x in cl if not x.startswith(('-Duint8_t', '-Dint8_t'))] + ['-O0', f'-I{cgt}/include', f'-I{os.path.dirname(common.FWDEC)}', 'again.c'])
     if rc:
         return fail('ti-compile', errors(o, e))
 

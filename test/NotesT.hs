@@ -10,6 +10,7 @@ module NotesT
 import           Data.Either (isLeft)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import           Disasm.Checksum (Checksum(Checksum))
 import           Disasm.Decompile.Rename
   ( Refused(refOld)
   , Token(Ident, Other)
@@ -88,7 +89,7 @@ notesTests = testGroup "notes"
       [ counterexample t (isLeft (parseNotes (image ++ t)))
       | t <- [ "[function.0x10]\nnmae = \"x\"\n", "[function.main]\nname = \"x\"\n", "[funtion.0x10]\nname = \"x\"\n"
              , "[global.0x10]\nname = \"x\"\n[global.0x0010]\nname = \"y\"\n", "[global.0x10]\ntype = \"u17\"\n" ] ]
-      .&&. counterexample "the image alone" (parseNotes image === Right (NotesFile (ImageRef "fw.bin" "C28x" 0 []) noNotes))
+      .&&. counterexample "the image alone" (parseNotes image === Right (NotesFile (ImageRef "fw.bin" "C28x" 0 [] []) noNotes))
   , testProperty "a struct has a layout C can have" $ once $ conjoin
       [ counterexample (show fs) (isLeft (checkStruct 8 (Struct 8 (map field fs))) === bad)
       | (fs, bad) <- [ ([(4, "u32"), (0, "u16")], False), ([(2, "u32")], True), ([(0, "u32"), (2, "u16")], True)
@@ -149,6 +150,7 @@ propScope = once $ case start of
 notesFile :: Gen NotesFile
 notesFile = do
   image <- ImageRef <$> text <*> text <*> (fromInteger <$> number) <*> listOf (Copy <$> word <*> word <*> word)
+                    <*> listOf (Checksum <$> elements [minBound .. maxBound] <*> word <*> word <*> word)
   structs <- mapOf name struct
   let item = oneof ([OfFunc <$> word, OfGlobal <$> number] ++ [ elements (map OfStruct (M.keys structs)) | not (M.null structs) ])
   NotesFile image <$> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> pure structs

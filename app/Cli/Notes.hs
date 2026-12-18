@@ -26,13 +26,16 @@ module Cli.Notes
   ) where
 
 import           Cli.Analysis (Analysed(anImage, anIsa, anProgram), analysed)
+import           Cli.Replace (Order(Order, orFlags, orFree), replace)
 import           Control.Monad (foldM, forM_, unless, when)
+import qualified Data.ByteString as BS
 import           Data.Char (isDigit, toLower)
 import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.Checksum (Checksum(Checksum), checksumOf, readKind, stored)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Isa(isaEndian, isaSem, isaUnit)
@@ -79,7 +82,7 @@ import           Disasm.Notes.Edit
   , setType
   )
 import           Disasm.Notes.File
-  ( ImageRef(ImageRef, irBase, irCopies, irFile, irIsa)
+  ( ImageRef(ImageRef, irBase, irChecksums, irCopies, irFile, irIsa)
   , NotesFile(NotesFile, nfImage, nfNotes)
   , parseNotes
   , renderNotes
@@ -106,7 +109,7 @@ import           System.IO
   )
 
 commands :: [String]
-commands = ["init", "copy", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "orphans"]
+commands = ["init", "copy", "checksum", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "orphans", "replace"]
 
 main :: String -> [String] -> IO ()
 main "init" [path, isa, image, "--base", b] = do
@@ -114,7 +117,7 @@ main "init" [path, isa, image, "--base", b] = do
   when exists $ die (path ++ " exists")
   unless (".anamorph.toml" `isSuffixOf` path) $ die "the file's name must end in .anamorph.toml"
   base <- orDie (number b)
-  let f = NotesFile (ImageRef image isa (fromInteger base) []) noNotes
+  let f = NotesFile (ImageRef image isa (fromInteger base) [] []) noNotes
   _ <- located path f
   save path f
 main cmd args0 = do
@@ -188,6 +191,22 @@ main cmd args0 = do
       img <- loadImage (isaUnit isa) (isaEndian isa) (irBase ref) file
       _ <- orDie (withCopies copies img)
       save path f { nfImage = ref { irCopies = copies } }
+    ("replace", what : source : "--out" : out : more) -> do
+      a <- function notes what
+      order <- orDie (options more (Order a source out Nothing []))
+      (_, file) <- located path f
+      an <- analysedFor path f [a]
+      done <- replace an file (irBase (nfImage f)) (irCopies (nfImage f)) (irChecksums (nfImage f)) notes order
+      orDie done >>= mapM_ putStrLn
+    ("checksum", [kind, from, size, at]) -> do
+      c <- orDie (Checksum <$> readKind kind <*> (fromInteger <$> number from) <*> (fromInteger <$> number size) <*> (fromInteger <$> number at))
+      let ref = nfImage f
+      (isa, file) <- located path f
+      bytes <- BS.readFile file
+      let layout = (irBase ref, isaUnit isa, isaEndian isa)
+      (was, is) <- orDie ((,) <$> stored layout c bytes <*> checksumOf layout c bytes)
+      when (was /= is) $ die (at ++ " keeps 0x" ++ showHex was "" ++ ", and the " ++ kind ++ " is 0x" ++ showHex is "" ++ ": not that checksum")
+      save path f { nfImage = ref { irChecksums = irChecksums ref ++ [c] } }
     ("orphans", []) -> orphans path f
     _ -> die ("usage: anamorph " ++ cmd ++ " ... (see anamorph without arguments)")
 
@@ -210,6 +229,16 @@ asked args = case filter (/= "--count") args of
 
 word :: Show a => a -> String
 word = map toLower . show
+
+-- | [--free ADDRESS:SIZE] [-- FLAGS...]
+options :: [String] -> Order -> Either String Order
+options args o = case args of
+  [] -> Right o
+  "--" : flags -> Right o { orFlags = flags }
+  "--free" : v : more | (a, ':' : n) <- break (== ':') v -> do
+    free <- (,) <$> (fromInteger <$> number a) <*> (fromInteger <$> number n)
+    options more o { orFree = Just free }
+  x : _ -> Left ("unexpected argument: " ++ x)
 
 inPairs :: [String] -> Either String [(String, String)]
 inPairs (a : b : more) = ((a, b) :) <$> inPairs more

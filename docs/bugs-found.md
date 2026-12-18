@@ -9,13 +9,14 @@ Places: `lift` an architecture's decoder or lifter; `conv` what crosses a
 call (parameters, results, clobbers, stack arguments, registers that
 overlap); `pass` propagation, frames, control-flow graph, dead code;
 `struct` ifs, loops, gotos; `print` the C printer; `simp` rewrite rules and
-lowering; `test` the test programs or harness.
+lowering; `build` putting C back into an image; `test` the test programs or harness.
 
 Found by: `trip` a round trip, `random` a round trip of random C programs,
 `prop` a property test, `cpu` random
 instructions against a CPU, `survey` firmware output read or counted,
 `read` reading the code, `image` the functions of a real image run beside
-their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in a real image, `type` a stronger type or a generated table.
+their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in a real image, `type` a stronger type or a generated table,
+`replace` a function of an image put back as its own C, compiled (`roundtrip/replace.py`).
 
 | Place | Arch | Found by | Bug |
 |---|---|---|---|
@@ -49,6 +50,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | random | ADDW from pc at an address that is no multiple of 4 |
 | lift | Thumb-2 | random | missing: LDR pc from a table of addresses |
 | lift | C28x | random | repeated SUBCUL with a remainder in ACC (64-bit division) was unknown |
+| lift | C28x | replace | a jump table with a move between its comparison and its branch was a jump through a pointer |
 | conv | all | trip | an instruction not lifted read nothing: parameters lost |
 | conv | x86 | trip | partial register writes became parameters |
 | conv | x86 | trip | stack arguments pushed before a call taken for saves |
@@ -118,9 +120,13 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | conv | C28x | use | a jump table printed as a call through a pointer, where the comparison jumps to it |
 | print | all | use | an array of numbers could not be said to be one: a message buffer printed as a variable for each byte |
 | conv | C28x | use | erased flash taken for functions: data read as a call led there |
+| conv | all | replace | a caller that keeps a caller-save register across a call (its compiler saw the callee) was not seen to need the callee as it is |
+| conv | C28x | replace | TI's calling convention: values of 32 bits and pointers first, those of 16 in what is left, then the stack; it was taken as AL, AH or ACC and no stack |
+| conv | all | replace | the parameters of a function nobody calls were not checked against the calling convention |
 | pass | all | use | missing: code that is copied before it runs, at the address where it runs |
 | pass | C28x | use | a crash: whether a device is at an address was asked of an access smaller than an address unit |
 | pass | C28x | random | a value unknown in one case only was dropped whole, its register printed |
+| pass | C28x | read | a call through XAR7 just before a return was taken for an FFC helper's return (`LB *XAR7`), and left out |
 | struct | x86 | prop | failing && fell out of the || after it |
 | struct | all | prop | break and goto out of a loop confused |
 | print | x86 | trip | C narrower than the IR: shifts and products cut |
@@ -137,10 +143,17 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | print | C28x, Thumb-2 | read | a device register printed the same whatever part of it was accessed |
 | print | C28x, Thumb-2 | read | an offset into a device was scaled by the size of its struct |
 | print | Thumb-2 | read | bit-band alias: the byte of the bit counted twice |
+| print | C28x | replace | int has 16 bits on the C28x: arithmetic printed for one of 32 overflowed or wrapped where TI's compiler compiles it |
+| print | C28x | replace | a call through a pointer had no prototype: its arguments went where C's default promotions put them, not in the registers they are in |
+| print | C28x | replace | a signed value of 8 bits was a cast to int8_t, which TI's compiler does not have (the round trip defined it away) |
+| print | all | prop | a compiler may make one operation of a multiplication and an addition of floats, which the machine rounds apart |
 | simp | all | read | rewrite rules dropped a sign extension |
 | simp | all | cpu | rewrite loop on 2^(w-1) |
 | simp | all | prop | sub-byte load lowered without a mask |
 | simp | all | prop | merged shift count did not fit its width |
+| build | C28x | replace | no runtime library was linked, so a function that divides could not be put back |
+| build | Thumb-2 | replace | a function was put back that a caller relies on to leave a register alone, as the caller was code no known function contains (reached through a pointer): only callers known as functions were asked |
+| test | C28x | replace | the comparison took the library's division, linked in with a function put back, for a call the C does not make |
 | test | x86 | trip | code pointers led to the original code |
 | test | C28x | trip | program read bytes it never set |
 | test | all | random | random programs read the padding of a struct they never set |
@@ -149,3 +162,8 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | C28x | random | random programs shifted an `unsigned int`, which has 16 bits there |
 | test | C28x | random | TI's compiler, without optimisation, compares a widened unsigned number as signed |
 | test | C28x | random | a stack argument read in halves by a function called through a pointer lost one |
+| test | C28x | replace | the replace test analysed other functions than the round trip, and so disagreed on what a function returns |
+| test | all | replace | a program just written could not be run: another thread had forked while it was open for writing (ETXTBSY) |
+| test | all | replace | one slow `anamorph replace` ended the whole run instead of counting as a result |
+| build | x86-64 | replace | the linker put `.text` where its constants' alignment allowed, after the address asked for: the jump went to padding |
+| build | all | replace | C whose prototype was not the image's (another return, other parameters) was built and put in, passing them otherwise |

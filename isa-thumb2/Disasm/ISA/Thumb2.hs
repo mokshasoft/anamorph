@@ -14,7 +14,7 @@
 -- nearest such IT wins. This reproduces what a linear sweep tracks.
 --
 -- Text follows LLVM/capstone unified syntax, so a listing can be diffed
--- against capstone (tools/arm_check.py).
+-- against capstone (isa-thumb2/tools/arm_check.py).
 module Disasm.ISA.Thumb2
   ( isa
   , itCondAt
@@ -23,7 +23,7 @@ module Disasm.ISA.Thumb2
 
 import           Data.Bits ((.&.), (.|.), complement, shiftL, testBit)
 import           Data.List (intercalate, isPrefixOf)
-import           Data.Maybe (listToMaybe)
+import           Data.Maybe (isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
@@ -32,16 +32,19 @@ import           Disasm.Core
   , Assembler
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
+  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
+  , Builder(Builder, bdJump, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead, imgSpans)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa
-        ( Isa, isaAlign, isaAsm, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaSem,
-          isaUnit )
+        ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
+          isaSem, isaUnit )
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
   , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Rel, Shifted)
+  , Passed(paName, paStack)
   , Piece(Name, Text)
   , Target(There)
   , inImage
@@ -68,7 +71,37 @@ isa = Isa
   , isaAlign  = 2
   , isaEntries = vectors
   , isaAsm    = Just assembler
+  , isaBuild  = Just builder
   }
+
+-- | GNU's compiler. The linker must know that an address is a Thumb
+-- function's, or it calls it through ARM code: a file with such symbols.
+builder :: Builder
+builder = Builder
+  { bdSteps = \b ->
+      ( [ ("there.s", unlines ([".syntax unified", ".thumb"] ++ concat [ known s | s <- blSymbols b ]))
+        -- (.text at its address, not after it: placed by the location counter
+        -- it would start where its constants' alignment allows, after the entry)
+        , ("at.ld", "SECTIONS { .text " ++ hex (blAt b) ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
+                    ++ "/DISCARD/ : { *(.ARM*) *(.comment) *(.note*) } }\n") ]
+      , [ gcc ++ ["-Os", "-std=gnu11", "-ffreestanding", "-ffunction-sections", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"]
+              ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
+        , gcc ++ ["-c", "there.s", "-o", "there.o"]
+        , gcc ++ ["-nostdlib", "-Wl,-n", "-Wl,-T,at.ld", "-Wl,-e," ++ blEntry b, "new.o", "there.o", "-lgcc", "-o", "out"] ] )
+    -- b.w
+  , bdJump = \from to ->
+      let d = toInteger to - toInteger from - 4
+          bit n = d `div` (2 ^ (n :: Int)) `mod` 2
+          s = if d < 0 then 1 else 0
+          j n = 1 - (bit n + s) `mod` 2
+      in if abs d >= 2 ^ (24 :: Int) - 4 || odd d then Nothing
+         else Just (concatMap (\h -> [fromInteger (h `mod` 256), fromInteger (h `div` 256)])
+                [ 0xF000 + s * 0x400 + d `div` 0x1000 `mod` 0x400, 0x9000 + j 23 * 0x2000 + j 22 * 0x800 + d `div` 2 `mod` 0x800 ])
+  }
+  where
+    gcc = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb"]
+    hex n = "0x" ++ showHex n ""
+    known (n, a, function) = [".weak " ++ n] ++ (if function then [".type " ++ n ++ ",%function", ".thumb_set " ++ n ++ ", " ++ hex (a + 1)] else [n ++ " = " ++ hex a])
 
 -- | For GNU as. A branch within the function keeps its bits.
 assembler :: Assembler
@@ -82,7 +115,7 @@ assembler = Assembler
   , asInsn = insn
   , asUnits = \ws -> ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
   , asConstants = \i -> listToMaybe [ (fromInteger at, fromInteger at + 8) | Field "near" at <- insnOps i ]
-  , asPassed = \ps stack -> let rs = map fst ps in rs == take (length rs) ["r0", "r1", "r2", "r3"] && (not stack || length rs == 4)
+  , asPassed = \ps -> let rs = [ paName p | p <- ps, isNothing (paStack p) ] in rs == take (length rs) ["r0", "r1", "r2", "r3"] && (length rs == length ps || length rs == 4)
   }
   where
     insn goals _ i

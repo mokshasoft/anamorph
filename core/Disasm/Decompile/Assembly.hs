@@ -10,7 +10,10 @@
 -- refused ('Left'), never printed wrong.
 module Disasm.Decompile.Assembly
   ( assembly
+  , conventional
+  , Joined(..)
   , joined
+  , instructionsOf
   ) where
 
 import           Control.Monad (when)
@@ -26,6 +29,7 @@ import           Disasm.Core
   , Image(imgRead)
   , Instruction(insnAddr, insnUnits)
   , Isa(isaDecode, isaFormat)
+  , Passed(Passed)
   , Piece(Name, Text)
   , Semantics
   , Target(Here, There)
@@ -33,16 +37,18 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.CFG
-  ( BlockOf(bStart, bStmts)
+  ( BlockOf(bStart)
   , CfgStmt(targetOf)
+  , TBlock
   , functionBlocks
   , liftInsns
   )
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , annotateCalls
-  , dse
+  , liveAfterCalls
   )
+import           Disasm.Decompile.Frame (slotName)
 import           Disasm.Decompile.Program
   ( Program(pFuncs)
   , Sig(sigClobbers, sigLeaves, sigLeft, sigParams, sigRets, sigStack)
@@ -50,10 +56,11 @@ import           Disasm.Decompile.Program
   )
 import           Disasm.Decompile.Tables (functionCode)
 import           Disasm.IR
-  ( RegModel(rmCallerSave, rmFloatReg, rmRareRets, rmRegs, rmRetRegs)
+  ( RegModel(rmCallerSave, rmFloatReg, rmModes, rmModesAtCalls, rmRareRets, rmRegs, rmRetRegs)
   , isPair
   , rmOverlaps
   )
+import           Disasm.IR.Typed (someBits)
 import qualified Disasm.IR.Typed as T
 import           Numeric (showHex)
 
@@ -65,20 +72,7 @@ assembly isa sem asm funcs dataName img entry = do
   body <- go start
   Right (statement (map (\l -> (l, "")) (asPrologue asm start ++ concatMap (asOutside asm) others) ++ body ++ map (\l -> (l, "")) (asEnd asm)))
   where
-    -- every instruction that can run (the first of two that overlap: the
-    -- parts of one that is lifted in steps have addresses inside it)
-    insns = whole 0 [ i | a <- M.keys lifted, live a, Right i <- [isaDecode isa img a] ]
-    whole _ [] = []
-    whole from (i : is) | insnAddr i < from = whole from is
-                        | otherwise = i : whole (after i) is
-    after i = insnAddr i + fromIntegral (max 1 (insnUnits i))
-    lifted = M.fromList [ (a, ss) | (a, _, ss) <- liftInsns isa (semLift sem) funcs img entry ]
-    -- (not the cases of a jump table that its index cannot have)
-    allBlocks = starts (functionBlocks isa (semLift sem) funcs img entry)
-    kept = starts (functionCode isa sem funcs img entry)
-    starts bs = S.fromList (map bStart bs)
-    live a = maybe False (`S.member` kept) (S.lookupLE a allBlocks)
-
+    (insns, lifted) = instructionsOf isa sem funcs img entry
     byAddr = M.fromList [ (insnAddr i, i) | i <- insns ]
     constants = mapMaybe (asConstants asm) insns
     end = maximum (entry : map after insns ++ map snd constants)
@@ -113,34 +107,91 @@ assembly isa sem asm funcs dataName img entry = do
       PerLine      -> [ "__asm(" ++ literal ps "" ++ ");" ++ note c | (ps, c) <- ls ]
     note c = if null c then "" else "  /* " ++ c ++ " */"
 
+-- | Every instruction of a function that can run, in order, and what each
+-- address was lifted to. (Of two that overlap the first: the parts of one
+-- that is lifted in steps have addresses inside it.)
+instructionsOf :: Isa -> Semantics -> S.Set Word64 -> Image -> Word64 -> ([Instruction], M.Map Word64 [T.Stmt])
+instructionsOf isa sem funcs img entry = (whole 0 [ i | a <- M.keys lifted, live a, Right i <- [isaDecode isa img a] ], lifted)
+  where
+    whole _ [] = []
+    whole from (i : is) | insnAddr i < from = whole from is
+                        | otherwise = i : whole (after i) is
+    lifted = M.fromList [ (a, ss) | (a, _, ss) <- liftInsns isa (semLift sem) funcs img entry ]
+    -- (not the cases of a jump table that its index cannot have)
+    allBlocks = starts (functionBlocks isa (semRegs sem) (semLift sem) funcs img entry)
+    kept = starts (functionCode isa sem funcs img entry)
+    starts bs = S.fromList (map bStart bs)
+    live a = maybe False (`S.member` kept) (S.lookupLE a allBlocks)
+
+after :: Instruction -> Word64
+after i = insnAddr i + fromIntegral (max 1 (insnUnits i))
+
 -- | Whom a function calls in a way that C has no words for: an argument in
 -- a register of its own choice, several results, or a register the caller
 -- knows to be left alone (a compiler that sees both functions does all of
--- this). Given which parameters of a function are declared pointers. Between two functions in C that is settled by what is printed for
--- both; but if one is assembly, the other must be too.
-joined :: Isa -> Semantics -> Assembler -> Program -> (Word64 -> String -> Bool) -> Image -> Word64 -> S.Set Word64
-joined isa sem asm prog isPointer img entry = S.fromList
-  [ fromInteger g | b <- dse cfg code, T.Call (T.Const g) conv _ res <- bStmts b, own (fromInteger g) conv res ]
+-- this). Given which parameters of a function are declared pointers. Between
+-- two functions in C that is settled by what is printed for both; but if one
+-- is assembly, the other must be too. With each, why.
+joined :: Isa -> Semantics -> Assembler -> Program -> (Word64 -> String -> Bool) -> Image -> Word64 -> M.Map Word64 Joined
+joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
+  [ (fromInteger g, why) | (T.Call (T.Const g) conv _ res, live) <- liveAfterCalls cfg code
+                         , Just why <- [(Both <$> own (fromInteger g) conv [ n | T.Res r _ <- res, let n = T.regName r, M.member n (rmRegs rm) ]) `orElse` (Kept <$> kept g live)] ]
   where
+    orElse a b = maybe b Just a
     rm = semRegs sem
-    code = annotateCalls rm (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt)
-             (functionCode isa sem (pFuncs prog) img entry)
+    code = annotated isa sem prog img entry
     sigAt = sigOf prog
     own g conv res = case (conv, sigAt g) of
-      (T.Own _, _) -> True
-      (_, Nothing) -> False
-      (_, Just s)  -> not (asPassed asm [ (r, isPointer g r) | r <- sigParams s ] (not (null (sigStack s)))) || not (null (sigLeft s)) || not (returned (sigRets s))
-                      || not (returned [ n | T.Res r _ <- res, let n = T.regName r, M.member n (rmRegs rm), given s n ])
+      (T.Own _, _) -> Just "its arguments are in registers of its own"
+      (_, Nothing) -> Nothing
+      (_, Just s) | not (conventional asm rm (isPointer g) s) -> Just "it takes or gives values where C would not put them"
+                  | not (returned rm (filter (given s) res)) -> Just "the caller reads results C would not give"
+                  | otherwise -> Nothing
+    -- a register the convention lets the callee change, which the caller
+    -- reads after the call as it was before (a compiler that saw the callee
+    -- knew it is left alone)
+    -- (as it was: the callee may not write it, or write only a part of it)
+    kept g live = case sigAt (fromInteger g) of
+      Just s | n : _ <- [ n | n <- S.toList live, n `elem` rmCallerSave rm, n `notElem` modes, all (`notElem` concatMap (rmOverlaps rm) (sigRets s)) (rmOverlaps rm n) ] ->
+        Just ("the caller keeps " ++ n ++ " across the call")
+      _ -> Nothing
+    modes = rmModes rm ++ map fst (rmModesAtCalls rm)
     -- what is read after the call comes from it, or from before it
     given s n = let in' rs = any (`elem` concatMap (rmOverlaps rm) rs) (rmOverlaps rm n) in in' (sigRets s) || not (in' (sigClobbers s))
-    -- the first result register, an integer in two, or a float
-    returned rs = all (`elem` concatMap (rmOverlaps rm) (take 1 (rmRetRegs rm))) rs || isPair rm rs || (length rs == 1 && all (rmFloatReg rm) rs)
     cfg = LiveCfg
       { lcRm = rm, lcAll = S.empty, lcUnit = 8
+      -- (what its C returns: of a function nobody calls, a guess)
       , lcAtRet = const (S.fromList (maybe [] sigRets (sigAt entry)))
       , lcCallRd = const S.empty
       , lcResults = \_ live -> [ r | n <- nub (rmRetRegs rm ++ rmRareRets rm ++ rmCallerSave rm), n `S.member` live, Just r <- [M.lookup n (rmRegs rm)] ]
       }
+
+-- | A function's code with what each call passes and gives.
+annotated :: Isa -> Semantics -> Program -> Image -> Word64 -> [TBlock]
+annotated isa sem prog img entry =
+  annotateCalls (semRegs sem) (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) (functionCode isa sem (pFuncs prog) img entry)
+  where sigAt = sigOf prog
+
+-- | Why two functions are printed in one form.
+data Joined
+  = Both String   -- ^ either way: what one does, the other's C cannot say
+  | Kept String   -- ^ the caller keeps a register across the call: if it is
+                  --   assembly, so is the callee (a caller in C keeps its
+                  --   own variables, whatever the callee does)
+  deriving (Eq, Show)
+
+-- | Does a function take its arguments and give its results where a C
+-- compiler puts them, by the calling convention? Given which parameters
+-- are declared pointers.
+conventional :: Assembler -> RegModel -> (String -> Bool) -> Sig -> Bool
+conventional asm rm isPointer s =
+  asPassed asm ([ Passed r (bits r) (isPointer r) (rmFloatReg rm r) Nothing | r <- sigParams s ] ++ [ Passed (slotName rm c) n False False (Just c) | (c, n) <- sigStack s ])
+  && null (sigLeft s) && returned rm (sigRets s)
+  where bits r = maybe 0 someBits (M.lookup r (rmRegs rm))
+
+-- | The first result register, an integer in two, or a float.
+returned :: RegModel -> [String] -> Bool
+returned rm rs = all (`elem` concatMap (rmOverlaps rm) (take 1 (rmRetRegs rm))) rs || isPair rm rs || (length rs == 1 && all (rmFloatReg rm) rs)
 
 -- | A line as a C string. A name is an identifier of the C text too, so
 -- that renaming it there renames it here.

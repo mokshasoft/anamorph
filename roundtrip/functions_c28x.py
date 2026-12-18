@@ -43,7 +43,7 @@ sys.path.insert(0, HERE)
 import run as common  # noqa: E402
 import run_c28x as c28  # noqa: E402
 
-CC = ['gcc', '-std=gnu11', '-w', '-no-pie', '-fno-pie', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks',
+CC = ['gcc', '-std=gnu11', '-w', '-no-pie', '-fno-pie', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off',
       f'-I{HERE}', f'-I{os.path.dirname(common.FWDEC)}']
 HOOKED = ['-O1', '-fsanitize=thread', '--param', 'tsan-distinguish-volatile=1', '-fsanitize-coverage=trace-pc']
 WHOLE = {'AL': ('ACC', 0), 'AH': ('ACC', 16), 'PL': ('P', 0), 'PH': ('P', 16), 'TL': ('XT', 0), 'T': ('XT', 16),
@@ -175,6 +175,13 @@ def sh(cmd, cwd=None, timeout=600):
     return p.returncode, p.stdout, p.stderr
 
 
+def moved(a):
+    """The functions now elsewhere, and what a compiler added, for functions_c28x.c."""
+    pairs = [m.split(':') for m in a.moved]
+    return ([f'-DRT_MOVED=' + ''.join(f'{{{int(n, 16):#x}, {int(w, 16):#x}}}, ' for n, w in pairs)] if pairs else []) \
+        + ([f'-DRT_INNER=' + ''.join(f'{int(x, 16):#x}, ' for x in a.inner)] if a.inner else [])
+
+
 def build(a, d, funcs):
     """The test program in d. Returns the functions left out, and why."""
     texts = {f: open(os.path.join(a.dec, f'0x{f}.c')).read() for f in funcs}
@@ -186,7 +193,7 @@ def build(a, d, funcs):
     protos = {m[1]: (m[0], m[2]) for m in PROTOTYPE.findall(head)}
     protos.update({m[1]: (m[0], m[2]) for t in every for m in PROTOTYPE.findall(t)})
     exe = common.sh(['cabal', 'list-bin', 'anamorph', '--offline'], cwd=common.DISASM)[1].strip() if not os.environ.get('ANAMORPH') else os.environ['ANAMORPH']
-    rc, code, e = sh([exe, 'lifted', 'C28x', a.image, '--base', hex(a.base), *[x for c in a.copy for x in ('--copy', c)], *[x for f in protos for x in ('--func', '0x' + f)]])
+    rc, code, e = sh([exe, 'lifted', 'C28x', a.image, '--base', hex(a.base), *[x for c in a.copy for x in ('--copy', c)], *[x for f in [*protos, *(x.removeprefix('0x') for x in a.inner)] for x in ('--func', '0x' + f)]])
     if rc:
         sys.exit(e)
     open(os.path.join(d, 'lifted.c'), 'w').write(code)
@@ -214,7 +221,7 @@ def build(a, d, funcs):
         rc, _o, e = sh([*CC, *HOOKED, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
         return f, rc and 'does not compile: ' + next((l for l in e.splitlines() if 'error' in l), e[:200])
     jobs = [('lifted', [*CC, '-O0', '-c', 'lifted.c']), ('callees', [*CC, '-O1', '-c', 'callees.c']),
-            ('test', [*CC, '-O1', '-c', os.path.join(HERE, 'functions_c28x.c'), '-o', 'test.o'])]
+            ('test', [*CC, '-O1', *moved(a), '-c', os.path.join(HERE, 'functions_c28x.c'), '-o', 'test.o'])]
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         base = [ex.submit(sh, cmd, d) for _n, cmd in jobs]
         for f, bad in ex.map(compiled, funcs):
@@ -246,6 +253,8 @@ def main():
     ap.add_argument('--dec', required=True)
     ap.add_argument('--func', type=lambda s: f'{int(s, 16):x}', action='append')
     ap.add_argument('--tests', type=int, default=100)
+    ap.add_argument('--moved', metavar='NOW:WAS', action='append', default=[], help='a function now elsewhere: calls to it there are to it')
+    ap.add_argument('--inner', metavar='ADDR', action='append', default=[], help="a compiler's helper put in with a function: a part of it")
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--all', action='store_true', help='a line for every function, not only for those that differ')
     ap.add_argument('--show', type=int, metavar='TEST', help='print all that one test of one function does')

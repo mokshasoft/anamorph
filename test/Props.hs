@@ -11,6 +11,7 @@
 module Main (main) where
 
 import           CasesT (casesTests)
+import           ChecksumT (checksumTests)
 import           Chips (chipTests)
 import           Control.Monad (foldM)
 import           Cpu (cpuTests)
@@ -61,9 +62,9 @@ import           Disasm.IR
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , RegModel
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
-          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
-          rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
+          rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
   , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   , flatModel
@@ -87,6 +88,7 @@ import           FunctionsC28x (c28xFunctionTests)
 import           FunctionsX86 (x86FunctionTests)
 import           JumpTable (jumpTableTests)
 import           NotesT (notesTests)
+import           Passing (passingTests)
 import           PrintC (printTests)
 import           Regs (regTests)
 import           Signatures (signatureTests)
@@ -135,8 +137,10 @@ main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   , functionTests
   , chipTests
   , c28xFunctionTests
+  , passingTests
   , x86FunctionTests
   , notesTests
+  , checksumTests
   , casesTests
   , treeTests
   ]
@@ -336,7 +340,7 @@ testRm = RegModel
   , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews)
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmControl = const Nothing, rmDeclares = const [], rmDevice = const Nothing, rmHandler = Nothing
   , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
-  , rmAddrBits = 64 }
+  , rmAddrBits = 64, rmIntBits = 32, rmPointerArgs = [] }
 
 
 testCfg :: Cfg
@@ -446,20 +450,22 @@ propClosed = forAll genLifted $ \insns ->
 -- | A jump through the link register is a return exactly when nothing else
 -- in the function may change that register. The jump is lifted as a call,
 -- and r1 is caller-save, so the jump itself must not count as a change.
+-- A call through it and then a return, two instructions, stay.
 propLinkReturn :: Property
 propLinkReturn = conjoin
-  [ counterexample name (map (length . bStmts) (linkReturns rm bs) === want)
-  | (name, bs, want) <-
-      [ ("unchanged", [fn [other] r1], [1])
-      , ("written", [fn [T.Set r1 (T.cnst 5)] r1], [2])
-      , ("written in another block", [Block 1 [T.Set r1 (T.cnst 5)] (TTGoto 2), fn [other] r1], [1, 2])
-      , ("changed by a call", [fn [T.Call (T.cnst 9 :: T.Expr 'T.W64) T.std [] []] r1], [2])
-      , ("another register", [fn [other] r2], [2]) ] ]
+  [ counterexample name (map (\(_, _, ss) -> length ss) (linkReturns rm insns) === want)
+  | (name, insns, want) <-
+      [ ("unchanged", [one other, jump r1], [1, 1])
+      , ("written", [one (T.Set r1 (T.cnst 5)), jump r1], [1, 2])
+      , ("changed by a call", [one (T.Call (T.cnst 9 :: T.Expr 'T.W64) T.std [] []), jump r1], [1, 2])
+      , ("another register", [one other, jump r2], [1, 2])
+      , ("a call and then a return", [one other, one (T.Call (T.RegE r1) T.std [] []), one T.Ret], [1, 1, 1]) ] ]
   where
     rm = testRm { rmLinkReg = Just "r1" }
     (r0, r1, r2) = case tRegs of { a : b : c : _ -> (a, b, c); _ -> error "tRegs" }
     other = T.Set r0 (T.cnst 1)
-    fn ss r = Block 2 (ss ++ [T.Call (T.RegE r) T.std [] []]) (TTRet [])
+    one s = (0, 1, [s])
+    jump r = (1, 2, [T.Call (T.RegE r) T.std [] [], T.Ret])
 
 -- | A mode register has its conventional value at entry and after a call,
 -- whatever the function set it to.

@@ -303,9 +303,10 @@ notLifted :: Word64 -> String
 notLifted t = "code at 0x" ++ showHex t "" ++ " not lifted"
 
 -- | A function's blocks: closed (every successor names a block, see
--- 'checkFunction'), the entry first.
-functionBlocks :: CfgStmt s => Isa -> (Instruction -> [s]) -> S.Set Word64 -> Image -> Word64 -> [BlockOf s]
-functionBlocks isa lift funcs img entry = toBlocks entry (liftInsns isa lift funcs img entry)
+-- 'checkFunction'), the entry first, a jump to its own return address a
+-- return ('linkReturns').
+functionBlocks :: Isa -> RegModel -> (Instruction -> [T.Stmt]) -> S.Set Word64 -> Image -> Word64 -> [TBlock]
+functionBlocks isa rm lift funcs img entry = toBlocks entry (linkReturns rm (liftInsns isa lift funcs img entry))
 
 -- | A jump (a tail call through a register) to the link register's entry
 -- value is a return: C28x helpers called with @FFC XAR7,addr@ return with
@@ -315,19 +316,24 @@ functionBlocks isa lift funcs img entry = toBlocks entry (liftInsns isa lift fun
 -- itself, which is lifted as a call and may change the register only after
 -- it was read). Jumping to one's own return address is nothing else, so
 -- the rule needs no more than that.
-linkReturns :: RegModel -> [TBlock] -> [TBlock]
-linkReturns rm bs = case rmLinkReg rm of
-  Just l | bs' <- map (ret l) bs
-         , not (any (writes (rmOverlaps rm l)) (concatMap bStmts bs')) -> bs'
-  _ -> bs
+--
+-- A jump is one instruction, lifted as a call and a return; a call through
+-- the register and then a return (@LCR *XAR7; LRETR@) are two, and the
+-- call is a call. So the rule takes each instruction's statements, which
+-- blocks no longer tell apart.
+linkReturns :: RegModel -> [(Word64, Word64, [T.Stmt])] -> [(Word64, Word64, [T.Stmt])]
+linkReturns rm insns = case rmLinkReg rm of
+  Just l | insns' <- [ (a, n, ret l ss) | (a, n, ss) <- insns ]
+         , not (any (writes (rmOverlaps rm l)) (concat [ ss | (_, _, ss) <- insns' ])) -> insns'
+  _ -> insns
   where
     writes ovl s = case s of
       T.Set r _ -> T.regName r `elem` ovl
       T.Call _ c _ rs -> any (`elem` ovl) (callChanges rm c rs)
       _ -> False
-    ret l b = case (bTerm b, reverse (bStmts b)) of
-      (TTRet _, T.Call (T.RegE r) _ _ _ : before) | T.regName r == l -> b { bStmts = reverse before }
-      _ -> b
+    ret l ss = case reverse ss of
+      T.Ret : T.Call (T.RegE r) _ _ _ : before | T.regName r == l -> reverse (T.Ret : before)
+      _ -> ss
 
 -- | A function graph is closed: block starts are distinct and every
 -- successor of a terminator is a block start. Built so by 'toBlocks';

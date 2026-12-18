@@ -33,10 +33,15 @@
  * is meant with
  *
  *   -fno-strict-aliasing -fno-delete-null-pointer-checks
+ *
+ * The machine rounds after each operation on floats: a compiler must not
+ * make one of a multiplication and an addition (the pragma below; GCC
+ * ignores it and needs -ffp-contract=off).
  */
 #ifndef FWDEC_H
 #define FWDEC_H
 #include <stdint.h>
+#pragma STDC FP_CONTRACT OFF
 
 #ifndef __TMS320C28XX__
 #define __interrupt                     /* only TI's compiler has it */

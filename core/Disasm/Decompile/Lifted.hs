@@ -27,7 +27,6 @@ import           Disasm.Decompile.CFG
   , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet, TTSwitch)
   , functionBlocks
   , labelled
-  , linkReturns
   )
 import           Disasm.IR (RegModel(rmRegs, rmSP, rmViews), Views(viewRows), callPushes)
 import           Disasm.IR.Typed
@@ -58,7 +57,7 @@ lifted isa sem img entries = unlines $
   ++ [ "  { 0, 0 }", "};" ]
   where
     rm = semRegs sem
-    code = [ (f, linkReturns rm (functionBlocks isa (semLift sem) (S.fromList entries) img f)) | f <- entries ]
+    code = [ (f, functionBlocks isa rm (semLift sem) (S.fromList entries) img f) | f <- entries ]
     registers = S.fromList (map (fst . place rm) (M.elems (rmRegs rm) ++ concat [ stmtRegs s | (_, bs) <- code, b <- bs, s <- bStmts b ]))
 
 -- | Where a register is: a whole one, and from which bit.

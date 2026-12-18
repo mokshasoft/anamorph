@@ -25,6 +25,7 @@ module Disasm.Decompile
   , analyse
   , decompileFrom
   , functionsOf
+  , declaredPointers
   ) where
 
 import           Data.Char (isAlphaNum)
@@ -44,7 +45,7 @@ import           Disasm.Core
   , semLift
   , semRegs
   )
-import           Disasm.Decompile.Assembly (assembly, joined)
+import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
   , TTerm(TTIf, TTRet, TTSwitch)
@@ -115,6 +116,7 @@ import           Disasm.Decompile.Print
   , signVotes
   , stype
   , usedRegs
+  , viaPointers
   )
 import           Disasm.Decompile.Program
   ( Program(Program, pFuncs)
@@ -184,6 +186,7 @@ data Printed = Printed
   { prEntry   :: !Word64
   , prName    :: String         -- ^ the name it is defined with
   , prDecls   :: [Decl]         -- ^ what its text declares first
+  , prPointers :: S.Set String  -- ^ its variables that are declared as pointers
   , prBody    :: String         -- ^ and the rest of it
   , prProto   :: [String]       -- ^ its prototype, after the structs it names
   , prVars    :: [String]       -- ^ its parameters and variables, before renaming
@@ -192,6 +195,8 @@ data Printed = Printed
                                 --   from its registers alone
   , prNames   :: S.Set String   -- ^ the identifiers it uses, before renaming
   , prRefused :: [Refused]      -- ^ names from the notes that could not be given
+  , prVia     :: [[String]]     -- ^ what each call through a pointer passes: the
+                                --   arguments' names
   }
 
 -- | A declaration of a global or a struct (or of a CPU register: nothing
@@ -231,7 +236,7 @@ decompileInSteps form isa img notes entries = decompileFrom (analyse isa img ent
 -- | The analysis of a whole image: the functions in it, these among them,
 -- and what each takes and returns.
 analyse :: Isa -> Image -> [Word64] -> Program
-analyse isa img entries = maybe (Program S.empty M.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
+analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -269,8 +274,8 @@ decompileFrom prog form isa img notes entries = case isaSem isa of
           | S.null new = have
           | otherwise  = let next = S.difference (S.unions [ M.findWithDefault S.empty e links | e <- S.toList new ]) have
                          in grow (S.union have next) next
-        links = M.fromListWith S.union (concat [ [ (e, S.singleton g), (g, S.singleton e) ]
-                                               | Just a <- [isaAsm isa], e <- entries, g <- S.toList (joined isa sem a prog (\f r -> maybe False (S.member r) (M.lookup f declared)) img e), g `elem` entries ])
+        links = M.fromListWith S.union (concat [ (e, S.singleton g) : [ (g, S.singleton e) | Both _ <- [j] ]
+                                               | Just a <- [isaAsm isa], e <- entries, (g, j) <- M.toList (joined isa sem a prog (\f r -> maybe False (S.member r) (M.lookup f declared)) img e), g `elem` entries ])
         dataName a = case rmPtrSym (semRegs sem) (toInteger a) of
           Just (MemVar v) -> Name v
           _               -> Text ("0x" ++ showHex a "")
@@ -280,8 +285,8 @@ decompileFrom prog form isa img notes entries = case isaSem isa of
               (new, refused) = renameParts (namesFrom notes e names) ([self, body] ++ map dcName decls ++ map dcText decls)
               (heads, (dnames, dtexts)) = splitAt (length decls) <$> splitAt 2 new
               named = fst . rename (namesFrom notes e (S.fromList (concatMap (S.toList . identifiers) (rdProto r))))
-          in Printed e (concat (take 1 heads)) (zipWith3 Decl (map dcItem decls) dnames dtexts) (concat (drop 1 heads)) (map named (rdProto r)) (rdVars r)
-                     (M.fromList [ (c, fst (rename (namesFrom notes e (S.singleton c)) p)) | c <- S.toList names, Just p <- [plain c] ]) names refused
+          in Printed e (concat (take 1 heads)) (zipWith3 Decl (map dcItem decls) dnames dtexts) (rdPointers r) (concat (drop 1 heads)) (map named (rdProto r)) (rdVars r)
+                     (M.fromList [ (c, fst (rename (namesFrom notes e (S.singleton c)) p)) | c <- S.toList names, Just p <- [plain c] ]) names refused (rdVia r)
         plain c = case stripPrefix "sub_" c of
           Just h | [(g, "")] <- readHex h -> Just (maybe (unseen c) (plainProto (semRegs sem) c) (sigOf prog g))
           _ -> Nothing
@@ -312,6 +317,11 @@ plainProto rm name s = (if sigHandler s then maybe "" ((++ " ") . hdKeyword) (rm
 unitOf :: Isa -> Int
 unitOf isa = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
 
+-- | Which parameters of these functions are declared pointers.
+declaredPointers :: [Printed] -> Word64 -> String -> Bool
+declaredPointers ps = \f r -> maybe False (S.member r) (M.lookup f known)
+  where known = M.fromList [ (prEntry p, prPointers p) | p <- ps ]
+
 -- | The functions found in an image.
 functionsOf :: Program -> [Word64]
 functionsOf = S.toList . pFuncs
@@ -331,6 +341,7 @@ data Rendered = Rendered
   , rdProto    :: [String]
   , rdDecls    :: [Decl]
   , rdBody     :: String
+  , rdVia      :: [[String]]
   }
 
 -- | One function: what it says about the globals it uses; and its
@@ -494,6 +505,7 @@ decompileWith isa sem img valid prog entry =
                               ++ [ t | b <- bs3, T.Todo t _ <- bStmts b ])
       -- given what all the functions printed say of the globals
       rendered gl solved = Rendered (M.keysSet pointers) variables proto declared1 body
+                             (viaPointers cs)
         where
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed

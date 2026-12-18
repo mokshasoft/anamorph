@@ -46,7 +46,7 @@ from unicorn import arm_const as A
 HERE = os.path.dirname(os.path.abspath(__file__))
 INCLUDE = os.environ.get('FWDEC_DIR') or os.path.join(HERE, '..', 'include')
 CC = ['arm-none-eabi-gcc', '-mcpu=cortex-m3', '-mthumb', '-mlong-calls', '-std=gnu11', '-O1', '-w', '-ffreestanding',
-      '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', f'-I{INCLUDE}']
+      '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', f'-I{INCLUDE}']
 NEW = 0x10000000                # the compiled C
 BACK = 0x18000000               # where a function returns to
 STACK, STACK_SIZE = 0x30000000, 0x40000

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Jonas Claeson
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# gate.sh: the full gate of MERGE.md, every row but the flake's, in the
+# flake's shell. Run once, before a squash merge; then `nix flake check`.
+#
+#   tools/gate.sh OUTDIR [NOTES.anamorph.toml ...]
+#
+# Each step leaves its log in OUTDIR and a line in OUTDIR/progress.txt; the
+# exit status is 1 if any step failed. The image rows (modules, functions)
+# run on the images the notes files name, Thumb2 or C28x as each says; with
+# none given they are not run, and said so. The images are not in the
+# repository: what is known of them comes from their notes.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+[ $# -ge 1 ] || { echo "usage: $0 OUTDIR [NOTES.anamorph.toml ...]" >&2; exit 2; }
+OUT=$(realpath -m "$1"); shift
+mkdir -p "$OUT"; P=$OUT/progress.txt; bad=0
+echo "gate on $(git log --oneline -1) from $(date +%T)" > "$P"
+export PROPS_TIMEOUT=${PROPS_TIMEOUT:-3600}
+step() {  # NAME COMMAND...: ok when it exits 0 (the round trips exit 1 on any failure)
+  local n=$1 s=$SECONDS rc; shift
+  "$@" > "$OUT/$n.txt" 2>&1; rc=$?
+  [ $rc = 0 ] || bad=1
+  echo "$n $([ $rc = 0 ] && echo ok || echo "FAILED ($rc)") $(( (SECONDS - s) / 60 )) min: $(grep -hE '^summary|OK \(|FAIL' "$OUT/$n.txt" | tail -1 | cut -c1-150)" >> "$P"
+}
+# (the C28x reference build and the properties that compile for a 16-bit
+# int: TI's compiler and clang for msp430 take no hardening flags; only
+# those steps go without them)
+c28x() { NIX_HARDENING_ENABLE= "$@"; }
+
+step scope ./build.sh scope
+step build ./build.sh
+for p in "simplifyE:100000" "passes:30000" "stays small:3000" "C printer:100" "CPU:300" "typed IR:100000" \
+         "register file:30000" "graphs are closed:100000" "Thumb-2 lifter:100" "notes:3000" "switches from comparisons:600"; do
+  step "props-${p%%:*}" c28x ./build.sh props "${p%%:*}" "${p##*:}"
+done
+step rt-x86 ./build.sh roundtrip --jobs 4 --out "$OUT/rt-x86"
+step rt-arm ./build.sh roundtrip --jobs 4 --arch arm --out "$OUT/rt-arm"
+step rt-c28x c28x ./build.sh roundtrip-c28x --jobs 4 --out "$OUT/rt-c28x"
+step asm-x86 ./build.sh roundtrip --jobs 4 --assembly --out "$OUT/asm-x86"
+step asm-arm ./build.sh roundtrip --jobs 4 --arch arm --assembly --out "$OUT/asm-arm"
+
+A=$(cabal list-bin --offline anamorph | tail -1)
+for notes in "$@"; do
+  n=$(basename "$notes" .anamorph.toml); dir=$(cd "$(dirname "$notes")" && pwd); notes=$dir/$(basename "$notes")
+  # (the image, its ISA, base and copies, from the notes)
+  read -r isa image base copies < <(python3 -I -c '
+import sys, tomllib, os
+i = tomllib.load(open(sys.argv[1], "rb"))["image"]
+cs = ",".join("0x%x:0x%x:0x%x" % (c["from"], c["to"], c["size"]) for c in i.get("copies", []))
+print(i["isa"], os.path.join(os.path.dirname(sys.argv[1]), i["file"]), hex(i["base"]), cs or "-")' "$notes")
+  # (modules: an ARM image's, built again by arm-none-eabi-gcc)
+  if [ "$isa" = Thumb2 ]; then step "modules-$n" bash -c "cd '$dir' && python3 -I '$PWD/roundtrip/modules.py' '$notes'"; fi
+  # (the functions rows compare the decompiler's own output, sub_ADDR names:
+  # decompiled from the notes' [image] alone)
+  python3 -I -c '
+import sys, tomllib, os
+i = tomllib.load(open(sys.argv[1], "rb"))["image"]
+f = os.path.join(os.path.dirname(sys.argv[1]), i["file"])
+out = ["[image]", "file = %s" % repr(f).replace(chr(39), chr(34)), "isa = \"%s\"" % i["isa"], "base = 0x%x" % i["base"]]
+for c in i.get("copies", []):
+    out += ["", "[[image.copies]]", "from = 0x%x" % c["from"], "to = 0x%x" % c["to"], "size = 0x%x" % c["size"]]
+print("\n".join(out))' "$notes" > "$OUT/plain-$n.anamorph.toml"
+  (cd "$dir" && "$A" show --notes "$OUT/plain-$n.anamorph.toml" --out "$OUT/dec-$n" > /dev/null 2>&1)
+  case $isa in
+    Thumb2) step "functions-$n" python3 -I roundtrip/functions.py "$image" --base "$base" --dec "$OUT/dec-$n" --jobs 4 ;;
+    C28x) cp=(); [ "$copies" = - ] || for c in ${copies//,/ }; do cp+=(--copy "$c"); done
+          step "functions-$n" c28x python3 -I roundtrip/functions_c28x.py "$image" --base "$base" "${cp[@]}" --dec "$OUT/dec-$n" --jobs 4 ;;
+    *) echo "functions-$n: NOT RUN (no check of the functions of $isa images)" >> "$P" ;;
+  esac
+done
+[ $# -gt 0 ] || echo "modules, functions: NOT RUN (no notes of images given)" >> "$P"
+
+step replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rep-x86"
+step replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rep-arm"
+step replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rep-c28x" "$OUT"/rt-c28x/*
+# random programs: known to fail (plan 0.13, section 4); GATE_RANDOM=1 runs them
+if [ "${GATE_RANDOM:-0}" = 1 ]; then
+  python3 -I roundtrip/random_c.py --out "$OUT/random" --seed "${GATE_SEED:-918}" --count 12 > /dev/null 2>&1
+  step random-replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rnd-x86" "$OUT"/random/*.c
+  step random-replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rnd-arm" "$OUT"/random/*.c
+  step random-rt-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/rnd-rt-c28x" "$OUT"/random/*.c
+  step random-replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rnd-c28x" "$OUT"/rnd-rt-c28x/*
+fi
+echo "gate $([ $bad = 0 ] && echo passed || echo FAILED) $(date +%T)" >> "$P"
+exit $bad

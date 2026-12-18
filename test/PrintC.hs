@@ -10,6 +10,7 @@
 -- where the IR has no value (division by zero, Unk), the C is not run.
 module PrintC (printTests) where
 
+import           Data.Char (isDigit)
 import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
 import           Disasm.Decompile.Pointers (Kind(Floating, Signed, Unsigned))
@@ -23,9 +24,9 @@ import           Disasm.IR
   , MemSym(MemVar)
   , RegModel
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmLinkReg, rmMemSym,
-          rmModes, rmModesAtCalls, rmPair, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs,
-          rmSP, rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
+          rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   , simplifyE
   , views
@@ -46,9 +47,15 @@ import           Disasm.Notes
   )
 import           Numeric (readHex, showHex)
 import           System.Directory (getTemporaryDirectory, makeAbsolute, removeFile)
+import           System.Environment (getEnvironment)
 import           System.Exit (ExitCode(ExitFailure, ExitSuccess))
 import           System.IO (hClose, openTempFile)
-import           System.Process (readProcessWithExitCode)
+import           System.Process
+  ( CreateProcess(env)
+  , proc
+  , readCreateProcessWithExitCode
+  , readProcessWithExitCode
+  )
 import           Test.Tasty (TestTree, adjustOption, testGroup)
 import           Test.Tasty.QuickCheck
   ( Arbitrary(arbitrary)
@@ -72,6 +79,8 @@ printTests :: TestTree
 printTests = adjustOption (max (QuickCheckTests 30)) $ testGroup "C printer"
   [ testProperty "C printer matches the IR (UBSan)" propPrint
   , testProperty "C printer matches the IR (UBSan, typed expressions lowered)" propPrintT
+  , testProperty "C printer for an int of 16 bits matches the IR there (UBSan)" (propInt16 True)
+  , testProperty "C printer for an int of 16 bits matches the IR where it has 32 (UBSan)" (propInt16 False)
   , testProperty "C printer: arrays and records are at the address the IR computes" propAccess ]
 
 vars :: [(String, Int)]
@@ -88,7 +97,7 @@ rm = RegModel
   , rmRegs = T.regFile [ T.SomeReg (T.Reg v w) | (v, n) <- vars, Just (T.SomeW w) <- [T.someW n] ]
   , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmControl = const Nothing, rmDeclares = const [], rmDevice = const Nothing, rmHandler = Nothing
   , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
-  , rmAddrBits = 64 }
+  , rmAddrBits = 64, rmIntBits = 32, rmPointerArgs = [] }
 
 -- ---------------------------------------------------------------------------
 -- Generators: the shapes lifters produce (masks, sign extensions, shifts by
@@ -150,18 +159,35 @@ fwdecH :: IO FilePath
 fwdecH = makeAbsolute "include/fwdec.h"
 
 propPrint :: Batch -> Property
-propPrint (Batch ens vss) = forAll kindsOf $ \sg ->
-  let texts = [ if n == 64 then printExpr rm bitsOf sg e
-                  else "(uint" ++ show n ++ "_t)(" ++ printExprN rm bitsOf sg n e ++ ")" | (e, n) <- ens ]
-  in runTexts sg [] ens texts vss
+propPrint (Batch ens vss) = forAll kindsOf $ \sg -> runTexts False sg [] ens (textsOf rm sg ens) vss
+
+textsOf :: RegModel -> M.Map String Kind -> [(Expr, Int)] -> [String]
+textsOf m sg ens =
+  [ if n == 64 then printExpr m bitsOf sg e
+      else "(uint" ++ show n ++ "_t)(" ++ printExprN m bitsOf sg n e ++ ")" | (e, n) <- ens ]
+
+-- | What is printed for a machine whose int has 16 bits, compiled for one and
+-- for the host. (There is no 128-bit integer on the former.)
+propInt16 :: Bool -> Batch -> Property
+propInt16 there (Batch ens vss) = forAll kindsOf $ \sg -> runTexts there sg [] small (textsOf rm { rmIntBits = 16 } sg small) vss
+  where
+    small = [ x | x@(e, _) <- ens, not (wide e) ]
+    wide e = case e of
+      Bin op a b -> op `elem` [UMulHi64, SMulHi64] || wide a || wide b
+      Un _ a -> wide a
+      Sel c a b -> any wide [c, a, b]
+      _ -> False
 
 -- | How the variables are declared: in any way, the meaning is the same.
 kindsOf :: Gen (M.Map String Kind)
 kindsOf = M.fromList <$> mapM (\(v, n) -> (,) v <$> elements ([Unsigned, Signed] ++ [ Floating | n >= 32 ])) vars
 
--- | Compile and run texts, each of which must have its expression's value.
-runTexts :: M.Map String Kind -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
-runTexts sg decls ens texts vss = ioProperty $ do
+-- | Compile and run texts, each of which must have its expression's value:
+-- for the host, or with the C of a machine whose int has 16 bits. For that
+-- the functions are compiled to LLVM's language for such a machine (MSP430),
+-- in which the width of every operation is written out, and that for the host.
+runTexts :: Bool -> M.Map String Kind -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
+runTexts int16 sg decls ens texts vss = ioProperty $ do
   tmp <- getTemporaryDirectory
   hdr <- fwdecH
   (src, h) <- openTempFile tmp "p3.c"
@@ -169,23 +195,38 @@ runTexts sg decls ens texts vss = ioProperty $ do
   (exe, h2) <- openTempFile tmp "p3"
   hClose h2
   let es = map fst ens
-      fn i t = "static uint64_t f" ++ show (i :: Int)
+      fn i t = (if int16 then "" else "static ") ++ "uint64_t f" ++ show (i :: Int)
                ++ "(uint8_t a8, uint16_t a16, uint32_t a32, uint64_t a64) { " ++ params ++ "return "
                ++ t ++ "; }"
       params = concat [ stype k n ++ " " ++ v ++ " = " ++ (if k == Floating then "as_f" ++ show n ++ "(a" ++ show n ++ ")" else 'a' : show n) ++ "; (void)" ++ v ++ "; "
                       | (v, n) <- vars, let k = M.findWithDefault Unsigned v sg ]
-      prog = unlines $
-        [ "#include <stdint.h>", "#include <stdio.h>", "#include \"" ++ hdr ++ "\"" ]
-        ++ decls ++ zipWith fn [0 ..] texts
-        ++ [ "typedef uint64_t (*F)(uint8_t, uint16_t, uint32_t, uint64_t);"
+      header = [ "#include <stdint.h>", if int16 then "" else "#include <stdio.h>", "#include \"" ++ hdr ++ "\"" ]
+      functions = header ++ decls ++ zipWith fn [0 ..] texts
+      caller =
+           [ "typedef uint64_t (*F)(uint8_t, uint16_t, uint32_t, uint64_t);"
            , "static F fs[] = {" ++ intercalate ", " [ "f" ++ show i | i <- [0 .. length es - 1] ] ++ "};"
            , "int main(void) { int i; unsigned long long a, b, c, d;"
            , "  while (scanf(\"%d %llx %llx %llx %llx\", &i, &a, &b, &c, &d) == 5)"
            , "    printf(\"%llx\\n\", (unsigned long long)fs[i](a, b, c, d));"
            , "  return 0; }" ]
-  writeFile src prog
-  (cc, _, cerr) <- readProcessWithExitCode "clang"
-    ["-x", "c", "-std=gnu11", "-O1", "-w", "-fsanitize=undefined", "-fno-sanitize-recover=all", src, "-o", exe, "-lm"] ""
+  (cc, _, cerr) <- if not int16
+    then do
+      writeFile src (unlines (functions ++ caller))
+      clang (["-x", "c", "-O1", "-fno-sanitize-recover=all", src, "-o", exe, "-lm"] ++ checked)
+    else do
+      writeFile src (unlines functions)
+      let ll = exe ++ ".ll"
+          callerC = exe ++ ".c"
+      r1@(c1, _, _) <- clang16 (["-x", "c", "-target", "msp430", "-ffreestanding", "-O0", "-fsanitize-trap=undefined", "-S", "-emit-llvm", src, "-o", ll] ++ checked)
+      case c1 of
+        ExitFailure _ -> pure r1
+        ExitSuccess -> do
+          text <- readFile ll
+          length text `seq` writeFile ll (unlines (map plainLine (filter (not . ofTarget) (lines text))))
+          writeFile callerC (unlines (["#include <stdint.h>", "#include <stdio.h>"] ++ [ "uint64_t f" ++ show i ++ "(uint8_t, uint16_t, uint32_t, uint64_t);" | i <- [0 .. length es - 1] ] ++ caller))
+          r2 <- clang ["-O1", callerC, ll, "-o", exe, "-lm"]
+          mapM_ removeFile [ll, callerC]
+          pure r2
   r <- case cc of
     ExitFailure _ -> pure (counterexample ("C does not compile:\n" ++ take 1500 cerr) False)
     ExitSuccess -> do
@@ -204,7 +245,7 @@ runTexts sg decls ens texts vss = ioProperty $ do
           let i = case lineOf of { [(l, "")] -> l - 4 - length decls; _ -> -1 } :: Int
           in counterexample (e1 ++ "\n  expr: " ++ (if i >= 0 && i < length es then show (ens !! i) ++ "\n  C:    " ++ texts !! i else "?")) False
         ([], (i, vs, v, g) : _) ->
-          counterexample ("IR " ++ showHex v "" ++ ", C " ++ maybe "nothing" (`showHex` "") g
+          counterexample ("IR " ++ showHex v "" ++ ", C " ++ maybe (if int16 then "nothing (stopped: undefined behaviour where int has 16 bits, here or in an expression after)" else "nothing") (`showHex` "") g
                           ++ "\n  values " ++ show (zip (map fst vars) vs)
                           ++ "\n  expr: " ++ show (ens !! i) ++ "\n  C:    " ++ texts !! i) False
         _ -> property True
@@ -212,6 +253,19 @@ runTexts sg decls ens texts vss = ioProperty $ do
   removeFile exe
   pure r
   where
+    clang as = readProcessWithExitCode "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as) ""
+    -- nix's cc-wrapper adds hardening flags that clang refuses for msp430: none here
+    clang16 as = do
+      e <- getEnvironment
+      readCreateProcessWithExitCode (proc "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as))
+        { env = Just (("NIX_HARDENING_ENABLE", "") : filter ((/= "NIX_HARDENING_ENABLE") . fst) e) } ""
+    checked = ["-fsanitize=undefined"]
+    -- the lines, and the references to them, that are about the machine
+    ofTarget l = any (`isPrefixOf` l) ["target ", "attributes "]
+    plainLine l = case l of
+      ' ' : '#' : c : cs | isDigit c -> plainLine (dropWhile isDigit cs)
+      c : cs -> c : plainLine cs
+      [] -> []
     st vs = initSt (\r -> M.findWithDefault 0 r (M.fromList (zip (map fst vars) vs))) (const 0)
 
 -- ---------------------------------------------------------------------------
@@ -283,7 +337,7 @@ propAccess (Accesses (as, vss)) = forAll kindsOf $ \sg -> forAll arbitrary $ \no
   let (decls, lvals) = printAccesses valid ramRm bitsOf sg 8 (if noted then as' else random)
       as'' = if noted then as' else random
   in -- (the declarations twice: every function printed to a file has its own)
-     conjoin [ runTexts sg (decls ++ decls) [ (a, 64) | (a, _) <- as'' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
+     conjoin [ runTexts False sg (decls ++ decls) [ (a, 64) | (a, _) <- as'' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
              , counterexample "no record is accessed" (any ("rec_" `isPrefixOf`) lvals)
              , counterexample "no field of a known struct is accessed" (not noted || or [ ("." ++ f) `isSuffixOf` l | f <- ["total", "gain", "lo", "hi", "last"], l <- lvals ])
              , counterexample "an array of the notes is accessed as another" (not noted || or [ "arr_9000" `isPrefixOf` l | l <- lvals ] && null [ () | ((Bin Add t (Const k), 16), l) <- zip as'' lvals, isWhole t, k `elem` [0x9000, 0x9002 .. 0x9026], not ("arr_9000" `isPrefixOf` l) ])
