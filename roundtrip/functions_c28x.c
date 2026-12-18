@@ -531,8 +531,11 @@ int main(int argc, char **argv)
         if (!stops) running(&sides[1], d->run), controls(&sides[1]);
         if (only >= 0) { show("lifted:", &sides[0]); if (!stops) show("C:", &sides[1]); }
         if (stops || (strcmp(sides[1].end, "returns") && strcmp(sides[1].end, "goes on") && strcmp(sides[1].end, "unknown value"))) { not++; why = stops ? sides[0].end : sides[1].end; continue; }
+        /* (a test that does not count says nothing of where the result is) */
+        unsigned was_where[8];
+        memcpy(was_where, where, sizeof where);
         const char *bad = difference(where, &reordered);
-        if (bad && unknowns) { not++; why = "depends on a value that is not known"; continue; }
+        if (bad && unknowns) { memcpy(where, was_where, sizeof where); not++; why = "depends on a value that is not known"; continue; }
         if (bad) { printf("DIFFERS: test %d: %s\n", t, bad); return 0; }
         if (!strcmp(sides[0].end, "returns")) returns++; else on++;
     }

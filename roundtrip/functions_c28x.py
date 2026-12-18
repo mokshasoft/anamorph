@@ -78,14 +78,22 @@ def header(dec):
 
 
 def results(texts):
-    """Where the callers find the result of each function."""
+    """Where the callers find the result of each function: a register, or
+    for one with several (fw_ret) the register of each that they read."""
     votes = collections.defaultdict(collections.Counter)
+    fields = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
     for t in texts:
-        for r, f in re.findall(r'\b(ACC|AL|AH|P|PL|PH|XAR4|AR4|R0H)(?:_\d+)? = sub_([0-9a-f]+)\(', t):
-            votes[f][r] += 1
+        for r, f, rest in re.findall(r'\b(ACC|AL|AH|P|PL|PH|XAR4|AR4|R0H)(?:_\d+)? = sub_([0-9a-f]+)\(([^;\n]*)', t):
+            if i := re.search(r'\)\.r\[(\d)\]$', rest):
+                fields[f][int(i[1])][r] += 1
+            else:
+                votes[f][r] += 1
         for f, rest in re.findall(r'fw_ret ret_ = sub_([0-9a-f]+)\(.*?\);(.*)\}', t):
-            votes[f][tuple((int(i), r) for r, i in re.findall(r'\b([A-Z]+\d?[A-Z]?)(?:_\d+)? = (?:\(\w+\)|as_f32\()?ret_\.r\[(\d)\]', rest))] += 1
-    return {f: v.most_common(1)[0][0] for f, v in votes.items()}
+            for r, i in re.findall(r'\b([A-Z]+\d?[A-Z]?)(?:_\d+)? = (?:\(\w+\)|as_f32\()?ret_\.r\[(\d)\]', rest):
+                fields[f][int(i)][r] += 1
+    out = {f: v.most_common(1)[0][0] for f, v in votes.items()}
+    out.update({f: tuple(sorted((i, c.most_common(1)[0][0]) for i, c in v.items())) for f, v in fields.items()})
+    return out
 
 
 PLACES = {'ACC': 0, 'AL': 0, 'P': 1, 'PL': 1, 'XAR4': 2, 'AR4': 2, 'R0H': 3, 'AH': 4, 'PH': 5}
@@ -108,8 +116,12 @@ def places(ret, f, where):
 
 def on_stack(texts):
     """Functions with results on the stack (the compiler's 64-bit division):
-    after those in registers, and in which slots the C does not say."""
-    return {f for t in texts for f in re.findall(r'\bsub_([0-9a-f]+)\([^;\n]*\)\.r\[[2-7]\]', t) + re.findall(r'ret_ = sub_([0-9a-f]+)\(.*ret_\.r\[[2-7]\]', t)}
+    after those in registers, and in which slots the C does not say. (Or
+    all of them there: the caller keeps them in its frame, not registers.)"""
+    return {f for t in texts for f in re.findall(r'\bsub_([0-9a-f]+)\([^;\n]*\)\.r\[[2-7]\]', t) + re.findall(r'ret_ = sub_([0-9a-f]+)\(.*ret_\.r\[[2-7]\]', t)
+            + [g for x, g in re.findall(r'\b(\w+?)(?:_\d+)? = sub_([0-9a-f]+)\([^;\n]*\)\.r\[\d\];', t) if x.rstrip('_') not in PLACES]
+            + [g for g, rest in re.findall(r'fw_ret ret_ = sub_([0-9a-f]+)\(.*?\);(.*)\}', t)
+               if any(x.rstrip('_') not in PLACES for x, _ in re.findall(r'\b(\w+?)(?:_\d+)? = (?:\(\w+\)|as_f32\()?ret_\.r\[(\d)\]', rest))]}
 
 
 def callee(ret, f, params, where):
@@ -148,7 +160,7 @@ def arguments(names):
             '    return rt_get("P", 0, 32) | rt_get("ACC", 0, 32) << 32;\n}\n')
 
 
-def unit(text, ret, f, params):
+def unit(text, ret, f, params, where=None):
     """One decompiled function to be tested, and what starts it."""
     body, names = c28.through_pointers(c28.on_host(text.replace('#include "image.h"\n', '', 1)))
     body = re.sub(r'([{,] )\.(\w+) = ', r'\1.has_\2 = 1, .\2 = ', body)
@@ -163,7 +175,9 @@ def unit(text, ret, f, params):
         drive = f'{call};'
     elif ret == 'fw_ret':
         n = max((len(m.split(', ')) for m in re.findall(r'return \(fw_ret\)\{\{(.*)\}\};', text)), default=1)
-        drive = f'fw_ret v = {call}; rt_return({n}, 0, v.r);'
+        # (a result its callers take from a register of 16 bits has 16)
+        narrow = ''.join(f' v.r[{i}] &= 0xffff;' for i, r in (where if isinstance(where, tuple) else ()) if r in WHOLE)
+        drive = f'fw_ret v = {call};{narrow} rt_return({n}, 0, v.r);'
     else:
         drive = f'uint64_t v = {f"as_u32({call})" if ret == "float" else call}; rt_return(1, {BITS.get(ret, 32)}, &v);'
     return ('#include "host.h"\n' + (arguments(names) if names else '') + body
@@ -217,7 +231,7 @@ def build(a, d, funcs):
             return f, 'printed as assembly'
         if f in stack or any(re.search(rf'\bsub_{g}\(', texts[f]) for g in stack):
             return f, 'results on the stack'
-        open(os.path.join(d, f'{f}.c'), 'w').write(unit(texts[f], protos[f][0], f, protos[f][1]))
+        open(os.path.join(d, f'{f}.c'), 'w').write(unit(texts[f], protos[f][0], f, protos[f][1], where.get(f)))
         rc, _o, e = sh([*CC, *HOOKED, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
         return f, rc and 'does not compile: ' + next((l for l in e.splitlines() if 'error' in l), e[:200])
     jobs = [('lifted', [*CC, '-O0', '-c', 'lifted.c']), ('callees', [*CC, '-O1', '-c', 'callees.c']),
@@ -236,7 +250,9 @@ def build(a, d, funcs):
     open(os.path.join(d, 'drives.c'), 'w').write(
         '#include "functions_c28x.h"\n' + ''.join(f'void drive_{f}(void);\n' for f in good) + 'const struct drive drives[] = {\n'
         + ''.join(f'  {{ 0x{f}, drive_{f}, {{ {lines[f][0]}, {lines[f][1]} }}, {{ {", ".join(map(str, places(protos[f][0], f, where)))} }} }},\n' for f in good) + '  { 0, 0, { 0, 0 }, { 0 } }\n};\n')
-    declared = set(re.findall(r'^extern [^()\n]*?\b(\w+?_([0-9a-f]{4,}))\b(?:\[\w*\])*;', '\n'.join([*texts.values(), head]), re.M))
+    # (a global low in memory has a short name: g_6)
+    declared = set(re.findall(r'^extern [^()\n]*?\b((?:g|c)_([0-9a-f]+)|\w+?_([0-9a-f]{4,}))\b(?:\[\w*\])*;', '\n'.join([*texts.values(), head]), re.M))
+    declared = {(n, a or b) for n, a, b in declared}
     defs = [f'--defsym={n}=0x{c28.MEM + 2 * int(x, 16):x}' for n, x in sorted(declared)]
     open(os.path.join(d, 'link.rsp'), 'w').write('\n'.join(defs))
     rc, _o, e = sh([*CC, 'drives.c', 'lifted.o', 'callees.o', 'test.o', *[f'{f}.o' for f in good], '-Wl,@link.rsp', '-lm', '-o', 'test'], cwd=d)

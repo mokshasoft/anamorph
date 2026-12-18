@@ -171,6 +171,11 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | C28x | random | a function printed as assembly calls a helper that its C writes as an operator (64-bit `%`): the test gave the linker no address for it |
 | test | C28x | random | a stack argument read in halves by a function called through a pointer lost one |
 | test | C28x | replace | the replace test analysed other functions than the round trip, and so disagreed on what a function returns |
+| test | C28x | replace | a function whose results the 64-bit division helper leaves only in the caller's frame, and the helper, were tested as if the results were in registers |
+| test | C28x | replace | a test that did not count (it read a value not known) still narrowed down where the result may be, and a later test that agreed was reported as differing |
+| test | C28x | replace | the field a caller read of a direct call's results (`sub_x(...).r[1]`) was taken for the place of the whole result |
+| test | C28x | replace | a result of 16 bits among several was compared with all its bits, sign-extended on the host |
+| test | C28x | replace | a global low in memory, with a short name (`g_6`), had no address in the test's link |
 | test | all | replace | a program just written could not be run: another thread had forked while it was open for writing (ETXTBSY) |
 | test | all | replace | one slow `anamorph replace` ended the whole run instead of counting as a result |
 | build | x86-64 | replace | the linker put `.text` where its constants' alignment allowed, after the address asked for: the jump went to padding |
