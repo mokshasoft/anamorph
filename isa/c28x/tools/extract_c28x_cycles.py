@@ -7,7 +7,7 @@
     pdftotext -layout spru430f.pdf spru430f.txt
     pdftotext -layout sprueo2c.pdf sprueo2c.txt
     extract_c28x_cycles.py spru430f.txt sprueo2c.txt tools/c28x_encodings.json \
-        > isa-c28x/tools/c28x_cycles.json
+        > isa/c28x/tools/c28x_cycles.json
 
 The manual gives each form a CYC: a number; N+k or aN+b where N is the
 repeat count of RPT (or, for LOOPZ/LOOPNZ, the loops); t/n for what branches

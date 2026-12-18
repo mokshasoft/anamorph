@@ -266,12 +266,12 @@ unknown values stay visible, shapes not proven stay `goto`.
   instructions each address runs (`roundtrip/count.c`); each function's
   count in the decompiled program over the original's, the worst first. A
   count of instructions, not cycles.
-- Time on the C28x (`isa-c28x/tools/time_c28x.py --new NEW DIR/*`, on what
+- Time on the C28x (`isa/c28x/tools/time_c28x.py --new NEW DIR/*`, on what
   `run_c28x.py --out DIR` and `replace.py --arch c28x --out NEW DIR/*`
   left): the lifted code of the original image and of the image with its
   functions put back, run by `functions_c28x.py` from the same inputs, each
   instruction counted with the cycles SPRU430 gives it
-  (`isa-c28x/tools/c28x_cycles.json`); each function's own cycles in the new
+  (`isa/c28x/tools/c28x_cycles.json`); each function's own cycles in the new
   image over the original's, as `time.py` prints them. And the accesses to
   devices: the same in number and order, and the instructions and cycles
   between two that come one after the other, in both.

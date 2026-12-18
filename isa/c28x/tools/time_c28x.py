@@ -5,7 +5,7 @@
 original, as roundtrip/time.py says it for x86-64 and ARM. There is no
 emulator of the C28x: the lifted instructions of each image are run as
 functions_c28x.py runs them, each instruction counted with the cycles
-SPRU430 gives it (isa-c28x/tools/c28x_cycles.json), and a function's own
+SPRU430 gives it (isa/c28x/tools/c28x_cycles.json), and a function's own
 cycles in the new image are divided by the original's, from the same inputs.
 The worst come first.
 
@@ -34,7 +34,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOP = os.path.dirname(os.path.dirname(HERE))
+TOP = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(TOP, 'roundtrip'))
 import functions_c28x as fc  # noqa: E402
 import run as common  # noqa: E402
