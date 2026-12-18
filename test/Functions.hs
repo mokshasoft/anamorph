@@ -175,6 +175,10 @@ functionTests = testGroup "whole functions"
     -- ldr r2,[r1,r0,lsl #2]; movs r1,#8; loop: adds r2,r2,r0; subs r1,#1; bne loop; mov r0,r2; bx lr
   , check "a count in a register that held a pointer is no pointer" 0 [[0xF851, 0x2020, 0x2108, 0x1812, 0x3901, 0xD1FC, 0x4610, 0x4770]]
       ["volatile uint32_t *r1", "r1[r0]", "r1_2 = 8;"] ["*)8"]
+    -- push {r4,lr}; sub sp,#4; cmp r0,#0; itt eq; addeq sp,#4; popeq {r4,pc}; movs r0,#1; add sp,#4; pop {r4,pc}
+    -- (one return gives back the frame under an IT: the frame is one on each path)
+  , check "a return under an IT that gives back the frame" 0 [[0xB510, 0xB081, 0x2800, 0xBF04, 0xB001, 0xBD10, 0x2001, 0xB001, 0xBD10]]
+      ["if (", "return"] ["Assembly", "TODO"]
     -- before the function: a halfword that is an IT, if it were code. There: adds r0,#1; bx lr
   , check "data before a function is no IT of its first instruction" 1 [replicate 31 0x4770 ++ [0xBF08], [0x3001, 0x4770]]
       ["r0 = r0 + 1;"] ["if (", "?"]

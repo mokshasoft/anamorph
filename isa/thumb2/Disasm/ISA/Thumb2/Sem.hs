@@ -154,7 +154,11 @@ liftT insn = case insnRaw insn of
           ss   = lift (insnAddr insn) lit cases d (cond == Nothing)
       in case cond of
            Nothing -> ss
-           Just c  -> predicate c (insnAddr insn + fromIntegral (insnUnits insn)) ss
+           -- (a run with one condition: one branch past it,
+           -- 'Disasm.ISA.Thumb2.runOf')
+           Just c | [e] <- [ e | C.Field "run" e <- insnOps insn ] -> IfGoto (notB (condition c)) (fromInteger e) : ss
+                  | not (null [ () | C.Field "inrun" _ <- insnOps insn ]) -> ss
+                  | otherwise -> predicate c (insnAddr insn + fromIntegral (insnUnits insn)) ss
   [] -> [Todo (text insn) ReadsAny]
   where
     lit = case [v | C.Field "literal" v <- insnOps insn] of { (v:_) -> Just v; [] -> Nothing }

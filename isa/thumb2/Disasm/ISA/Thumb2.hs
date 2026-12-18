@@ -48,7 +48,9 @@ import           Disasm.Core
   , Piece(Name, Text)
   , Target(There)
   , inImage
+  , inSlots
   )
+import qualified Disasm.IR.Typed as T
 import           Disasm.ISA.Thumb2.Decode
   ( D(dCond, dFlags, dLen, dMn, dNote, dOps, dWide)
   , Flags(S, S16)
@@ -116,6 +118,7 @@ assembler = Assembler
   , asUnits = \ws -> ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
   , asConstants = \i -> listToMaybe [ (fromInteger at, fromInteger at + 8) | Field "near" at <- insnOps i ]
   , asPassed = \ps -> let rs = [ paName p | p <- ps, isNothing (paStack p) ] in rs == take (length rs) ["r0", "r1", "r2", "r3"] && (length rs == length ps || length rs == 4)
+                                                                         && inSlots 0 4 ps
   }
   where
     insn goals _ i
@@ -154,7 +157,42 @@ fetch img a = do
   pure (lo .|. (hi `shiftL` 8))
 
 decodeAt :: Image -> Word64 -> Either DecodeError Instruction
-decodeAt img a = case fetch img a of
+decodeAt img a = (\i -> i { insnOps = insnOps i ++ runOf img a }) <$> decodeOne img a
+
+-- | Where an instruction of an IT block is one of a run with one condition
+-- that writes the stack pointer: @itt cc; addcc sp, #4; popcc {.., pc}@,
+-- a return on one path. Guarded one by one, the stack pointer would be two
+-- offsets after the first (the frame needs one on every path), and the
+-- second's guard, never taken after the first ran, a path with it. So one
+-- branch on the condition goes past the run (@Field "run"@, where it ends,
+-- on the first), and the others are not guarded (@Field "inrun"@). Only
+-- the last in a run may change the flags: the condition is read once.
+runOf :: Image -> Word64 -> [Operand]
+runOf img a = case itCondAt img a of
+  Just (_, p) | Just hw <- fetch img p ->
+    case [ r | r <- runs (inBlock (p + 2) (len hw)), a `elem` map insnAddr r ] of
+      r@(f : _ : _) : _ | any (writes isSp) r ->
+        if insnAddr f == a then [Field "run" (toInteger (insnAddr (last r) + fromIntegral (insnUnits (last r))))] else [Field "inrun" 0]
+      _ -> []
+  _ -> []
+  where
+    len hw = 4 - length (takeWhile (not . testBit (hw .&. 0xF)) [0 .. 3 :: Int])
+    inBlock q n
+      | n <= (0 :: Int) = []
+      | Right i <- decodeOne img q = i : inBlock (q + fromIntegral (insnUnits i)) (n - 1)
+      | otherwise = []
+    runs [] = []
+    runs (i : more) = let r = i : grow i more in r : runs (drop (length r - 1) more)
+    grow prev (j : more)
+      | condOf j == condOf prev, not (writes isFlag prev) = j : grow j more
+    grow _ _ = []
+    condOf i = fst <$> itCondAt img (insnAddr i)
+    writes what i = not (null [ () | T.Set r _ <- Sem.liftT i, what (T.regName r) ])
+    isSp n = n == "sp"
+    isFlag n = "cc." `isPrefixOf` n
+
+decodeOne :: Image -> Word64 -> Either DecodeError Instruction
+decodeOne img a = case fetch img a of
   Nothing  -> Left (DecodeError a "fetch past end of image")
   Just hw1 ->
     let mhw2 = if is32 hw1 then fetch img (a + 2) else Nothing
@@ -317,6 +355,8 @@ format insn = insnMnemonic insn ++ " " ++ intercalate ", " (map (fmtOp dual) ops
     isLit (Field "case" _)    = True
     isLit (Field "after" _)   = True
     isLit (Field "near" _)    = True
+    isLit (Field "run" _)     = True
+    isLit (Field "inrun" _)   = True
     isLit _                   = False
     dual = take 3 (insnMnemonic insn) `elem` ["ldr", "str"] && take 1 (drop 3 (insnMnemonic insn)) == "d"
 

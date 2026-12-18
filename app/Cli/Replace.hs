@@ -13,12 +13,11 @@ module Cli.Replace
   ) where
 
 import           Cli.Analysis (Analysed(anImage, anIsa, anProgram))
-import           Control.Monad (forM_, when)
+import           Control.Monad (filterM, forM_, when)
 import qualified Data.ByteString as BS
-import           Data.Char (isAlphaNum, isSpace)
-import           Data.List (intercalate, isPrefixOf, tails)
+import           Data.Char (isSpace)
+import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Checksum
@@ -35,6 +34,7 @@ import           Disasm.Core
   , Endian(BigEndian, LittleEndian)
   , Image(imgRead)
   , Isa(isaBuild, isaEndian, isaSem, isaUnit)
+  , semRegs
   )
 import           Disasm.Decompile
   ( Form(AsC)
@@ -42,9 +42,10 @@ import           Disasm.Decompile
   , declaredPointers
   , decompileFrom
   , functionsOf
+  , plainProto
   )
-import           Disasm.Decompile.Place (replaceable, room)
-import           Disasm.Decompile.Program (Program(pCalls), callersOf)
+import           Disasm.Decompile.Place (declaredAs, defined, replaceable, room)
+import           Disasm.Decompile.Program (Program(pCalls), callersOf, sigOf)
 import           Disasm.Decompile.Rename (identifiers)
 import           Disasm.Elf (Loaded(ldAt, ldUnits, ldWritable), functionSymbols, loaded)
 import           Disasm.Image (Copy(cpFrom, cpSize, cpTo))
@@ -58,7 +59,7 @@ import           System.Directory
   , removeFile
   )
 import           System.Exit (ExitCode(ExitFailure, ExitSuccess))
-import           System.FilePath ((<.>), (</>))
+import           System.FilePath ((<.>), (</>), takeDirectory)
 import           System.Process (CreateProcess(cwd), proc, readCreateProcessWithExitCode)
 
 data Order = Order
@@ -76,6 +77,7 @@ replace an file base copies sums notes o = do
   source <- readFile (orSource o)
   flags <- mapM absolute (orFlags o)
   path <- makeAbsolute (orSource o)
+  seen <- withIncludes [ d | '-' : 'I' : d@(_ : _) <- flags ] path
   let work = orOut o <.> "build"
       isa = anIsa an
       img = anImage an
@@ -116,6 +118,7 @@ replace an file base copies sums notes o = do
         -- (the registers it takes and gives back are the image's: C with
         -- another prototype is compiled to pass them otherwise)
         sameProto entry [ p | p <- ps, prEntry p == orEntry o ]
+        sameCallees sem ps
         pure (b, entry)
       sameProto entry ours = case (defined entry source, [ q | p <- ours, l <- prProto p, Just q <- [defined (prName p) l] ]) of
         (Just theirs, mine : _)
@@ -123,6 +126,12 @@ replace an file base copies sums notes o = do
         (Nothing, _ : _) -> Left (orSource o ++ ": its " ++ entry ++ " is not defined as \"type name(type, ...)\" on one line, so its prototype is not known")
         _ -> Right ()
       shown n (r, as) = r ++ " " ++ n ++ "(" ++ intercalate ", " as ++ ")"
+      -- (the functions it calls are declared to the compiler as the image
+      -- has them, where it matters to how a call is made: 'declaredAs')
+      sameCallees sem ps = either (Left . ((orSource o ++ " ") ++)) Right $ declaredAs (semRegs sem) seen
+        [ (n, mine) | (n, a, _) <- functions
+                    , mine : _ <- [ [ unlines (prProto p) | p <- ps, prEntry p == a, prName p == n ]
+                                    ++ [ plainProto (semRegs sem) n s | Just s <- [sigOf prog a] ] ] ]
   case checked of
     Left e -> pure (Left e)
     Right (b, entry) -> do
@@ -186,30 +195,25 @@ replace an file base copies sums notes o = do
       _ -> pure f
     hex n = showHex n ""
 
--- | The prototype of the function with that name, as its return type and
--- the types of its parameters, from where a line starts with it:
--- "fw_ret sub_1(uint64_t rdi, struct s *p)" gives ("fw_ret", ["uint64_t",
--- "struct s *"]). Spaces do not count, nor the names of the parameters,
--- nor static or inline.
-defined :: String -> String -> Maybe (String, [String])
-defined name text = listToMaybe
-  [ (unwords (filter (`notElem` ["static", "inline", "extern"]) (words (norm ret))), if map norm args == ["void"] then [] else map (norm . unnamed) args)
-  | l <- lines text, not (null l), not (isSpace (head l))
-  , (ret, rest) <- [ (take i l, drop (i + length name + 1) l) | (i, t) <- zip [0 ..] (tails l), (name ++ "(") `isPrefixOf` t
-                   , i > 0, isSpace (l !! (i - 1)) || l !! (i - 1) == '*' ]
-  , all (\c -> isAlphaNum c || c == '_' || c == '*' || isSpace c) ret, words ret `notElem` [["return"], ["else"]]
-  , (inside, ')' : _) <- [break (== ')') rest], '(' `notElem` inside
-  , let args = if all isSpace inside then [] else splitOn inside ]
+-- | The text of a C file and of the files it includes with quotes, each
+-- found beside the file that includes it or in one of these directories.
+withIncludes :: [FilePath] -> FilePath -> IO String
+withIncludes dirs = go (8 :: Int) S.empty
   where
-    splitOn s = case break (== ',') s of
-      (a, _ : more) -> a : splitOn more
-      (a, [])       -> [a]
-    -- (the parameter's name dropped, a '*' before it kept)
-    unnamed a = case reverse (dropWhile isSpace (reverse a)) of
-      t | ws@(_ : _ : _) <- words t, let w = last ws, any (\c -> isAlphaNum c || c == '_') w
-          -> unwords (init ws) ++ filter (== '*') w
-      t -> t
-    norm = unwords . words . concatMap (\c -> if c == '*' then " * " else [c])
+    go depth done f
+      | depth == 0 || f `S.member` done = pure ""
+      | otherwise = do
+          t <- readFile f
+          more <- mapM (\i -> do
+                          there <- filterM doesFileExist [ d </> i | d <- takeDirectory f : dirs ]
+                          case there of
+                            g : _ -> go (depth - 1) (S.insert f done) g
+                            []    -> pure "")
+                       [ i | l <- lines t, Just i <- [included l] ]
+          pure (unlines (t : more))
+    included l = case words (map (\c -> if c == '#' then ' ' else c) (dropWhile isSpace l)) of
+      "include" : ('"' : i) : _ | not (null i), last i == '"' -> Just (init i)
+      _ -> Nothing
 
 -- | The units from that address on, if that is all there is. Variables of
 -- its own would have no place in the image's RAM.

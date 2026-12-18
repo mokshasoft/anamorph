@@ -26,6 +26,7 @@ module Disasm.Decompile
   , decompileFrom
   , functionsOf
   , declaredPointers
+  , plainProto
   ) where
 
 import           Data.Char (isAlphaNum)

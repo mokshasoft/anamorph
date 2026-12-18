@@ -34,6 +34,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | trip | condition of the last instructions of an IT block lost |
 | lift | Thumb-2 | cpu | ldrd and ldm overwrote their base before the last load |
 | lift | Thumb-2 | cpu | conditions without a value after ADDS and logic |
+| lift | Thumb-2 | random | a return under an IT that gives back the frame (`itt cc; addcc sp, #4; popcc {.., pc}`) left the stack pointer two offsets on one path: the function came out as assembly |
 | lift | C28x | type | SUBL loc32,ACC never matched its encoding |
 | lift | C28x | read | fixed bits of an encoding's second word not checked |
 | lift | C28x | trip | missing: about 50 instructions |
@@ -167,3 +168,5 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | all | replace | one slow `anamorph replace` ended the whole run instead of counting as a result |
 | build | x86-64 | replace | the linker put `.text` where its constants' alignment allowed, after the address asked for: the jump went to padding |
 | build | all | replace | C whose prototype was not the image's (another return, other parameters) was built and put in, passing them otherwise |
+| build | all | random | C that declared a function it calls otherwise than the image has it was built: printed with an analysis that knew one caller more, it said `fw_ret` (returned in memory) for a function that returns one register, and called it with its arguments in the wrong registers |
+| conv | x86-64, Thumb-2 | random | stack parameters counted as where C puts them at any offset: a function that reads only its second stack argument, declared with one, gets it where C puts the first |
