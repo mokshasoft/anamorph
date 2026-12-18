@@ -7,7 +7,7 @@
 -- Decoding is in "Disasm.ISA.ARMv7A.Decode"; this module adds what needs
 -- the image: the value a load from near the pc loads, and the vector
 -- table. A listing can be diffed against llvm-objdump
--- (isa-armv7a/tools/a32_check.py).
+-- (isa/armv7a/tools/a32_check.py).
 --
 -- 'insnRaw' holds the word's two halves, the high one first, so that the
 -- listing shows the word as the manual writes it.

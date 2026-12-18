@@ -21,7 +21,7 @@ say "build, scope, properties"
 
 # The A32 decoder against llvm-objdump: the corpus optimised, random words.
 if command -v llvm-objdump arm-none-eabi-gcc > /dev/null; then
-  if python3 -I isa-armv7a/tools/a32_check.py --opt O2 --random 10000 --jobs 2 > "$out/log" 2>&1; then
+  if python3 -I isa/armv7a/tools/a32_check.py --opt O2 --random 10000 --jobs 2 > "$out/log" 2>&1; then
     say "A32 decoder: $(grep -E '^(compiled|random)' "$out/log" | sed 's/ not (.*/ not/' | tr '\n' ';')"
   else fail 'A32 decoder against llvm-objdump' "$out/log"; fi
 else say "A32 decoder: NOT RUN (no llvm-objdump or arm-none-eabi-gcc)"; fi
