@@ -167,6 +167,8 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | C28x | random | random programs shifted an `unsigned int`, which has 16 bits there |
 | test | C28x | random | TI's compiler, without optimisation, compares a widened unsigned number as signed |
 | test | C28x | random | TI's compiler adds a number of 16 bits to one of 32 cut to 16 as if it had not been cut (`ADDU ACC,AR4` with all of it in ACC) |
+| test | C28x | random | TI's compiler, with optimisation, takes the low half of a signed product of a wider type for a product of that width that does not overflow (`(int16_t)(5 * (int32_t)p) > 2` as `p > 0`) |
+| test | C28x | random | a function printed as assembly calls a helper that its C writes as an operator (64-bit `%`): the test gave the linker no address for it |
 | test | C28x | random | a stack argument read in halves by a function called through a pointer lost one |
 | test | C28x | replace | the replace test analysed other functions than the round trip, and so disagreed on what a function returns |
 | test | all | replace | a program just written could not be run: another thread had forked while it was open for writing (ETXTBSY) |

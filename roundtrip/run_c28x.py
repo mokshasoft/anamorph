@@ -440,8 +440,11 @@ def same_bits(d, sh, cmd, dec, image, cl, cgt):
         obj = Elf(os.path.join(d, 'asm', f'{v:x}.obj'))
         at = v - next(x for n, x, *_ in obj.syms if n == f'sub_{v:x}')
         # (one at a time: functions can share code)
+        # (and those it calls that the C does not: a helper printed there
+        # as an operator, 64-bit %; a name is its address)
+        calls = {int(x, 16) for x in re.findall(r'ASM_NAME\(sub_([0-9a-f]+)\)', texts[v])}
         open(os.path.join(d, 'asm', 'at.cmd'), 'w').write(
-            ''.join(f'sub_{w:x} = 0x{w:x};\n' for w in sorted(dec) if w != v) +
+            ''.join(f'sub_{w:x} = 0x{w:x};\n' for w in sorted(set(dec) | calls) if w != v) +
             f'MEMORY {{ PAGE 0: ALL : origin = 0x{at:x}, length = 0x10000 }}\nSECTIONS {{ .text : > ALL PAGE 0 }}\n')
         rc, o, e = sh([f'{cgt}/bin/lnk2000', '--abi=eabi', f'--entry_point=sub_{v:x}', f'asm/{v:x}.obj', 'asm/at.cmd', '-o', 'asm/at.out'])
         if rc:

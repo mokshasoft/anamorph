@@ -137,11 +137,13 @@ class Program:
             return f'({t})({self.cond(d)})'
         if kind < 0.79:
             return f'({t})({u})~({self.expr(u, d)})' if n > 16 else f'({t})({u})(({self.expr(u, d)}) ^ {2 ** n - 1}u)'
-        if kind < 0.86 and t == 'int32_t':
-            # a wider product or sum of signed ones: no overflow
-            return f'((int32_t)({self.expr("int16_t", d)}) {r.choice("*+-")} ({self.expr("int16_t", d)}))'
-        if kind < 0.86 and t == 'int64_t':
-            return f'((int64_t)({self.expr("int32_t", d)}) {r.choice("*+-")} ({self.expr("int32_t", d)}))'
+        if kind < 0.86 and t in ('int32_t', 'int64_t'):
+            # a wider product or sum of signed ones: no overflow. (Computed
+            # unsigned: cl2000 22.6.1 with optimisation takes the low half
+            # of a signed one as a product of that width that does not
+            # overflow, and (int16_t)(5 * (int32_t)p) > 2 as p > 0.)
+            n, u = ('int16_t', 'uint32_t') if t == 'int32_t' else ('int32_t', 'uint64_t')
+            return f'({t})(({u})({t})({self.expr(n, d)}) {r.choice("*+-")} ({u})({t})({self.expr(n, d)}))'
         # from another type
         return f'({t})({self.expr(self.type(), d)})'
 
