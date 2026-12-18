@@ -108,6 +108,11 @@ class Program:
             a, b = self.expr(u, d), self.expr(u, d)
             one = '1u * ' if op == '*' and n <= 16 else ''
             e = f'({one}({a}) {op} ({b}))'
+            if op == '+' and n >= 32 and any(f'({w})' in x for w in ('uint8_t', 'uint16_t') for x in (a, b)):
+                # cl2000 22.6.1 adds a 16-bit number to one cut to 16 bits
+                # from 32 as if it had not been cut (ADDU ACC, AR4 with the
+                # whole value in ACC): a + b as a - ~b - 1
+                e = f'(({a}) - ~({b}) - 1u)'
             return f'({t}){e}' if u == t else f'({t})({u}){e}'
         if kind < 0.52:
             # (8 bits: the count of the narrower machine)

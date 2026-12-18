@@ -191,6 +191,9 @@ leftForCall rm bs
       _       -> unread s k
     unread s = case s of
       Set f _ | rmVirtual rm (regName f) -> id
+      -- (a copy of all of it keeps it for later: it is still what was set
+      -- for the call, as a 64-bit argument's low half in P)
+      Set _ (RegE r) | regName r `elem` rare -> id
       _ -> S.filter (\x -> not (any ((`elem` rmOverlaps rm x) . someName) (stmtReads s)))
 
 -- | The block's statements, each with the float argument registers set when

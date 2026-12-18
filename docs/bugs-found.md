@@ -124,10 +124,13 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | conv | C28x | use | erased flash taken for functions: data read as a call led there |
 | conv | all | replace | a caller that keeps a caller-save register across a call (its compiler saw the callee) was not seen to need the callee as it is |
 | conv | C28x | replace | TI's calling convention: values of 32 bits and pointers first, those of 16 in what is left, then the stack; it was taken as AL, AH or ACC and no stack |
+| conv | C28x | random | a function called through a pointer, whose 64-bit result came from a call in a block of its own before a return that other ways reach too, was taken to return 32 bits |
+| conv | C28x | random | the low half of a 64-bit argument, in P, copied to another register before a call through a pointer, was taken as used up and not passed |
 | conv | all | replace | the parameters of a function nobody calls were not checked against the calling convention |
 | pass | all | use | missing: code that is copied before it runs, at the address where it runs |
 | pass | C28x | use | a crash: whether a device is at an address was asked of an access smaller than an address unit |
 | pass | C28x | random | a value unknown in one case only was dropped whole, its register printed |
+| pass | C28x | random | a register stored in the frame and never loaded back was taken for the save of a callee-saved one and left out, though the frame's address was known and a pointer read the slot (a local array) |
 | pass | C28x | read | a call through XAR7 just before a return was taken for an FFC helper's return (`LB *XAR7`), and left out |
 | struct | x86 | prop | failing && fell out of the || after it |
 | struct | all | prop | break and goto out of a loop confused |
@@ -163,6 +166,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | C28x | random | random programs stored a call's result at an index the call changes |
 | test | C28x | random | random programs shifted an `unsigned int`, which has 16 bits there |
 | test | C28x | random | TI's compiler, without optimisation, compares a widened unsigned number as signed |
+| test | C28x | random | TI's compiler adds a number of 16 bits to one of 32 cut to 16 as if it had not been cut (`ADDU ACC,AR4` with all of it in ACC) |
 | test | C28x | random | a stack argument read in halves by a function called through a pointer lost one |
 | test | C28x | replace | the replace test analysed other functions than the round trip, and so disagreed on what a function returns |
 | test | all | replace | a program just written could not be run: another thread had forked while it was open for writing (ETXTBSY) |

@@ -311,8 +311,11 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
           -- without the flags of the value restored, which nothing tests
           needed ss = [ s | s : later <- tails ss
                           , case s of { Set r _ -> not (rmVirtual rm (regName r)) || regName r `elem` concatMap (map someName . stmtReads) later; _ -> True } ]
+          -- (a register stored and never loaded again is no save: with the
+          -- frame's address known, what reads it may be a pointer)
           goodSave (c, n, x, i) =
             not (clashes (c, n))
+            && (not escaped || or [ True | (c', n', (_, _, Load _)) <- accesses, c' == c, n' == n ])
             && and [ case k of
                        Stored j -> blk == entry && j == i
                        Load _   -> isRestore x (blk, j', k)

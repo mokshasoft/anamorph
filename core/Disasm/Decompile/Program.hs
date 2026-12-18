@@ -727,20 +727,35 @@ leftUnused rm unitBits bs r = not saved && or [ True | b <- bs, left (bStart b) 
 leavesPair :: RegModel -> Int -> (Word64 -> Bool) -> [TBlock] -> Bool
 leavesPair rm unitBits ofCallee bs = case rmPair rm of
   Nothing -> False
-  Just (lo, hi) -> any (\r -> leftUnused rm unitBits (if r == lo then withoutFlags else tested) r) (pairSecond rm)
-                   || or [ True | b <- bs, TTRet _ <- [bTerm b], ends lo hi (reverse (bStmts b)) ]
+  Just (lo, _) -> any (\r -> leftUnused rm unitBits (if r == lo then withoutFlags else tested) r) (pairSecond rm)
+                   || or [ True | b <- bs, TTRet _ <- [bTerm b], endsIn (4 :: Int) b ]
   where
+    -- (the code before the return may be in blocks of its own, the return
+    -- shared by several ways there: one of them that leaves a pair is
+    -- enough, as returning more is never wrong)
+    endsIn n b = case ends (reverse (bStmts b)) of
+      Just e -> e
+      Nothing -> n > 0 && any (endsIn (n - 1)) (into b)
+    into b = [ p | p <- bs, bStart b `elem` succsOf (bTerm p) ]
     withoutFlags = [ b { bStmts = [ s | s <- bStmts b, not (setsFlag s) ] } | b <- bs ]
     setsFlag s = case s of { Set f _ -> rmVirtual rm (regName f); _ -> False }
     -- without the flags nobody tests
     tested = dse LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (S.filter (not . rmVirtual rm) (M.keysSet (rmRegs rm)))
                          , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits } bs
-    -- nothing but the restoring of registers after the call
-    ends lo hi (s : ss) = case s of
-      Call (Const g) _ _ _ -> ofCallee (fromInteger g)
-      Set v _ | regName v `notElem` (rmOverlaps rm lo ++ rmOverlaps rm hi) -> ends lo hi ss
-      _ -> False
-    ends _ _ [] = False
+    -- after the call, nothing but the restoring of registers; or the second
+    -- register written and not read again (flags aside, as above)
+    ends (s : ss) = case s of
+      Call (Const g) _ _ _ -> Just (ofCallee (fromInteger g))
+      Call{} -> Just False
+      Todo{} -> Just False
+      Set v _ | rmVirtual rm (regName v) -> ends ss
+              | any (`elem` second) (stmtNames s) && regName v `notElem` second -> Just False
+              | regName v `elem` second -> Just True
+              | otherwise -> ends ss
+      _ | any (`elem` second) (stmtNames s) -> Just False
+        | otherwise -> ends ss
+    ends [] = Nothing
+    second = maybe [] (rmOverlaps rm) (pairSecond rm)
 
 -- | The register a function seems to return a float in, when its callers do
 -- not say: the one for floats and the first result register are often both
