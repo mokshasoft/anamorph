@@ -190,6 +190,12 @@ named getExe = do
         , mk "the end of both loops, the outer again" [0x7f008000, 0x7f008000, 0x31003111] base 0 [toInteger exitB, 1, toInteger exitA, 5]
         , mk "the end of both loops, both done" [0x7f008000, 0x7f008000, 0x31003111] base 0 [toInteger exitB, 0, toInteger exitA, 1]
         , mk "a loop set up" [0x6900cc21] base 0 [0, 0, 0, 0]
+        , mk "a conditional store beside a jump (true)" [0x58004040, 0x4081c200] (at 1 inData) 0xff [0, 0, 0, 0]
+        , mk "a conditional store beside a jump (false)" [0x58004040, 0x4081c200] (at 1 inData) 0 [0, 0, 0, 0]
+        , mk "a store and a jump on both arms of a new predicate (store)" [0x10404040, 0x4281c208] (at 0 0 `zipAt` (1, inData)) 0 [0, 0, 0, 0]
+        , mk "a store and a jump on both arms of a new predicate (jump)" [0x10404040, 0x4281c208] (at 1 inData) 0 [0, 0, 0, 0]
+        , mk "a field inserted" [0x8f04c563] (at 3 0xffffffff `zipAt` (4, 0x12345675)) 0 [0, 0, 0, 0]
+        , mk "a bit set in memory" [0x3f01c063] (at 1 inData) 0 [0, 0, 0, 0]
         ]
   outs <- runOracle exe cases
   pure $ conjoin (property True : [ counterexample (show c ++ "\n  " ++ why) False

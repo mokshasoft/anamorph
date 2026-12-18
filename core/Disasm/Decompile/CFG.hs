@@ -406,18 +406,24 @@ liftInsns isa liftInsn funcs img entry =
     --
     -- Or it may say where a loop starts (@Field "starts:K"@ with that address:
     -- Hexagon @loop0@, K names the loop), and not where it ends: its end is
-    -- the first instruction from that start on that says it ends loop K
-    -- (@Field "ends:K"@), which is lifted again knowing the start
+    -- an instruction that says it ends loop K (@Field "ends:K"@; which one:
+    -- see @agains@), which is lifted again knowing the start
     -- (@Field "again:K"@ with it). One instruction may end two loops.
     repeatBlocks (seen, done) =
       M.foldrWithKey relift
         (foldr close done [ (insn, fromInteger end) | insn <- M.elems seen, Field "until" end <- insnOps insn ])
         agains
       where
+        -- a loop's end: the first after its start (before another loop of
+        -- the same counter starts), else the last before it (a loop laid
+        -- out rotated, entered in the middle)
         agains = M.fromListWith (++)
           [ (insnAddr x, [Field ("again:" ++ k) s])
-          | insn <- M.elems seen, Field n s <- insnOps insn, Just k <- [stripPrefix "starts:" n]
-          , x : _ <- [[ x | x <- M.elems seen, insnAddr x >= fromInteger s, ("ends:" ++ k) `elem` [ m | Field m _ <- insnOps x ] ]] ]
+          | (k, s) <- starts, let ends = [ x | x <- M.elems seen, ("ends:" ++ k) `elem` [ m | Field m _ <- insnOps x ] ]
+          , x : _ <- [ [ x | x <- ends, insnAddr x >= fromInteger s
+                           , null [ () | (k', s') <- starts, k' == k, s' > s, fromInteger s' <= insnAddr x ] ]
+                       ++ reverse [ x | x <- ends, insnAddr x < fromInteger s ] ] ]
+        starts = nub [ (k, s) | insn <- M.elems seen, Field n s <- insnOps insn, Just k <- [stripPrefix "starts:" n] ]
         relift a fs done' = case M.lookup a seen of
           Just x -> let x' = x { insnOps = insnOps x ++ nub fs } in insert x' (lifted x') done'
           Nothing -> done'

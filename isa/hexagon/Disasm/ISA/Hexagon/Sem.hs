@@ -841,7 +841,8 @@ assign lhs op rhs = case lhs of
   XCall m [a] [] | Just (bits, _) <- lookup m loads -> do
     addr <- address a
     v <- case (op, rhs) of
-      ("=", XCall f [XLit k] []) | f `elem` ["setbit", "clrbit"] -> do
+      ("=", XCall f [x] []) | f `elem` ["setbit", "clrbit"] -> do
+        k <- value Nothing x >>= \v -> case v of { VK k -> pure k; _ -> failM f }
         old <- load bits False addr
         pure (bitOp f old k)
       ("=", _) -> value (Just bits) rhs
@@ -864,7 +865,19 @@ assign lhs op rhs = case lhs of
       XId n -> pure n
       _ -> failM "destination"
     w <- maybe (failM ("register " ++ r)) pure (widthOfName r)
-    v <- value (Just w) rhs
+    v <- case rhs of
+      -- a field of the register itself replaced
+      XCall "insert" [src, wx, ox] [] | w == 32 -> do
+        sv <- to32 <$> value Nothing src
+        ks <- mapM (value Nothing) [wx, ox]
+        old <- to32 <$> readReg r
+        case ks of
+          [VK wd, VK o] | wd >= 0, wd <= 32, o >= 0, o < 32 ->
+            let m = 2 ^ wd - 1
+            in pure (V32 (T.Bin Or (T.Bin And old (k32 (0xFFFFFFFF - m * 2 ^ o)))
+                                   (Shift Shl (T.Bin And sv (k32 m)) (k32 o))))
+          _ -> failM "insert"
+      _ -> value (Just w) rhs
     v' <- if op == "=" then pure v else do
       o <- binOp op
       old <- readReg r
@@ -971,9 +984,21 @@ emit next effs ends =
   let -- a register written twice: the last value has the first in it
       regs = lastOf [ (r, v) | Eff Nothing (KReg r v) <- effs ]
       lastOf xs = [ x | (k, x@(r, _)) <- zip [0 :: Int ..] xs, r `notElem` [ r' | (r', _) <- drop (k + 1) xs ] ]
-      stores = [ (n, a, v) | Eff Nothing (KStore n a v) <- effs ]
-      guarded = [ e | e@(Eff (Just _) k) <- effs, not (isJump k) ]
       branches = [ e | e@(Eff c k) <- effs, isBranch k, isJump k || isNothing' c ]
+      guarded0 = [ e | e@(Eff (Just _) k) <- effs, not (isJump k) ]
+      -- conditional stores beside a branch: each stores what is there
+      -- unless its condition holds (no jump around them inside a packet)
+      asStores = not (null branches) && not (null guarded0) && and [ True | Eff _ (KStore {}) <- guarded0 ]
+                 && length [ () | Eff _ (KStore {}) <- guarded0 ] == length guarded0
+      stores = [ (n, a, v) | Eff Nothing (KStore n a v) <- effs ]
+               ++ [ (n, a, select g (wordOf n v) (loadV n a)) | asStores, Eff (Just g) (KStore n a v) <- guarded0 ]
+      guarded = if asStores then [] else guarded0
+      wordOf n v = if n == 64 then sized 64 v else sized 32 v
+      loadV n a = case n of
+        8 -> V32 (ZExt (MemE a :: Expr 'W8))
+        16 -> V32 (ZExt (MemE a :: Expr 'W16))
+        64 -> V64 (MemE a)
+        _ -> V32 (MemE a)
       overl = concatMap (rmOverlaps regModel)
       wU = overl (map fst regs)
       wAll = wU ++ overl [ r | Eff _ (KReg r _) <- guarded ]
