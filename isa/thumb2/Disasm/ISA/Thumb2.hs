@@ -40,7 +40,7 @@ import           Disasm.Core
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa
         ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
-          isaSem, isaUnit )
+          isaPacket, isaSem, isaUnit )
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
   , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Rel, Shifted)
@@ -66,6 +66,7 @@ isa = Isa
   , isaUnit   = ByteAddressed
   , isaEndian = LittleEndian
   , isaDecode = decodeAt
+  , isaPacket = Nothing
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 2

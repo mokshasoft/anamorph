@@ -6,17 +6,23 @@
 module HexagonT (hexagonTests) where
 
 import           Data.Bits ((.&.), shiftR)
+import qualified Data.Set as S
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
   ( Image(Image, imgRead, imgSpans)
   , Instruction(insnUnits)
-  , Isa(isaDecode, isaFormat)
+  , Isa(isaDecode, isaFormat, isaSem)
+  , semLift
+  , semRegs
+  , unitAt
   )
+import           Disasm.Decompile.CFG (BlockOf(bStart, bTerm), CfgStmt(succsOf), functionBlocks)
 import           Disasm.ISA.Hexagon (Pos(posLast, posPacket, posSlot), slot)
 import qualified Disasm.ISA.Hexagon as Hexagon
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
-  ( (===)
+  ( (.&&.)
+  , (===)
   , choose
   , conjoin
   , counterexample
@@ -45,8 +51,25 @@ hexagonTests = testGroup "Hexagon decoder"
                        | b <- [posPacket p, posPacket p + 4 .. a] ]
             ok (_, Nothing) = False
         in counterexample (unwords (map showHex' ws)) (all ok ds)
+  , testProperty "a packet is what the decompiler decodes" $ once $
+      let img = image [0x10004008, 0x5800c00a, 0x7f00c000]
+      in fmap insnUnits (unitAt Hexagon.isa img 0) === Right 8 .&&. fmap insnUnits (unitAt Hexagon.isa img 8) === Right 4
+  , testProperty "two jumps in one packet: one branch, the first taken wins" $ once $
+      -- { p0 = cmp.eq(r0,#0); if (p0.new) jump:nt 0x10; jump 0x14 }, nops,
+      -- { jumpr r31 }, { r0 = #1; jumpr r31 }
+      let bs = blocksOf [0x10004008, 0x5800c00a, 0x7f00c000, 0x7f00c000, 0x529fc000, 0x48103fc0]
+      in counterexample (unlines (map show bs)) $
+           [ (bStart b, succsOf (bTerm b)) | b <- bs ] === [(0, [0x10, 1]), (1, [0x14]), (0x10, []), (0x14, [])]
+  , testProperty "a hardware loop: its end jumps back to where loop0 says" $ once $
+      -- { loop0(0x4,#5) }, { r0 = add(r0,#1); nop }:endloop0, { jumpr r31 }
+      let bs = blocksOf [0x6900c029, 0xb0008020, 0x7f00c000, 0x529fc000]
+      in counterexample (unlines (map show bs)) $
+           [ (bStart b, succsOf (bTerm b)) | b <- bs ] === [(0, [4]), (4, [0xc, 5]), (5, [4]), (0xc, [])]
   ]
   where
+    blocksOf ws = case isaSem Hexagon.isa of
+      Just sem -> functionBlocks Hexagon.isa (semRegs sem) (semLift sem) S.empty (image ws) 0
+      Nothing -> []
     ends w = (w `shiftR` 14) .&. 3 `elem` [0, 3]
 
 -- | The words, and what llvm-objdump prints for each (its whitespace made

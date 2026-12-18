@@ -44,20 +44,22 @@ core/        library core: CPU-agnostic
 isa/x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
 isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
-isa-hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets; no lifter yet)
+isa-hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets, lifter)
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
 
 Adding a CPU = implement one `Isa` value (name, address unit, endianness,
 `decode`, `format`, and optionally `isaSem` for decompiler support) and add
-it to `Disasm.Registry.registry`. Nothing else enumerates architectures:
+it to `Disasm.Registry.registry`. A CPU whose instructions run in packets
+(Hexagon) also gives `isaPacket`: the decompiler then decodes and lifts a
+packet as one instruction (`unitAt`), the listing still a word at a time. Nothing else enumerates architectures:
 the decompiler takes everything CPU-specific from `isaSem`: a `Semantics`
 built by `mkSemantics` from the instruction lifter and the `RegModel`
 (register overlap, mode registers, calling convention, stack, chip address
 map). `mkSemantics` also applies the rules the core relies on to every
-lifted instruction (each memory operand read once). Three plugins exist:
-x86-64, C28x and ARM Thumb-2 (Hexagon only decodes, so far).
+lifted instruction (each memory operand read once). Four plugins exist:
+x86-64, C28x, ARM Thumb-2 and Hexagon.
 
 ### Imports
 
@@ -224,6 +226,12 @@ unknown values stay visible, shapes not proven stay `goto`.
 - P4 `x86 lifter matches the CPU`: random instructions run natively
   (`test/cpu/oracle.c`) and lifted. `Thumb-2 lifter matches the CPU`: the
   same on qemu's Cortex-M3 (`test/cpu/oracle_arm.c`), with and without an IT.
+  `Hexagon lifter matches the CPU`: random packets (new values, extenders,
+  duplexes, two jumps) under qemu-hexagon (`test/cpu/oracle_hexagon.c`),
+  after the cases the plan names (both arms of a predicate, the ends of
+  hardware loops, ...). The oracle is built by the dev shell's
+  `hexagon-clang`: nixpkgs' clang and lld with Qualcomm's musl sysroot for
+  Hexagon (`nix/hexagon-sysroot.nix`).
 - `lowering keeps the value`: random well-typed expressions, typed
   interpreter against the lowered expression in the 64-bit-pattern one.
 - P6 `propagation stays small`: no exponential growth when values are

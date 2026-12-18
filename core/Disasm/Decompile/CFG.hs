@@ -37,15 +37,16 @@ module Disasm.Decompile.CFG
   ) where
 
 import           Data.Kind (Type)
-import           Data.List (nub)
+import           Data.List (nub, stripPrefix)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
   ( Image(imgRead)
   , Instruction(insnAddr, insnOps, insnUnits)
-  , Isa(isaDecode)
+  , Isa
   , Operand(Field)
+  , unitAt
   )
 import           Disasm.IR
   ( Expr(Const)
@@ -390,7 +391,7 @@ liftInsns isa liftInsn funcs img entry =
     -- Thumb-2 IT) says where it found that. It counts if it was run before
     -- this instruction; else it is something else that looks like it, and
     -- the instruction is decoded without it.
-    decodeAfter seen im a = case isaDecode isa im a of
+    decodeAfter seen im a = case unitAt isa im a of
       Right insn | p : _ <- [ fromInteger q | Field "after" q <- insnOps insn ], p `M.notMember` seen ->
         decodeAfter seen im { imgRead = \x -> if x == p then Nothing else imgRead im x } a
       r -> r
@@ -402,15 +403,31 @@ liftInsns isa liftInsn funcs img entry =
     -- so: the instruction that ends there is lifted again, knowing where
     -- the loop starts (@Field "again"@). Only here is it known which
     -- instructions there are: the same bits elsewhere may be an operand.
-    repeatBlocks (seen, done) = foldr close done
-      [ (insn, fromInteger end) | insn <- M.elems seen, Field "until" end <- insnOps insn ]
+    --
+    -- Or it may say where a loop starts (@Field "starts:K"@ with that address:
+    -- Hexagon @loop0@, K names the loop), and not where it ends: its end is
+    -- the first instruction from that start on that says it ends loop K
+    -- (@Field "ends:K"@), which is lifted again knowing the start
+    -- (@Field "again:K"@ with it). One instruction may end two loops.
+    repeatBlocks (seen, done) =
+      M.foldrWithKey relift
+        (foldr close done [ (insn, fromInteger end) | insn <- M.elems seen, Field "until" end <- insnOps insn ])
+        agains
       where
+        agains = M.fromListWith (++)
+          [ (insnAddr x, [Field ("again:" ++ k) s])
+          | insn <- M.elems seen, Field n s <- insnOps insn, Just k <- [stripPrefix "starts:" n]
+          , x : _ <- [[ x | x <- M.elems seen, insnAddr x >= fromInteger s, ("ends:" ++ k) `elem` [ m | Field m _ <- insnOps x ] ]] ]
+        relift a fs done' = case M.lookup a seen of
+          Just x -> let x' = x { insnOps = insnOps x ++ nub fs } in insert x' (lifted x') done'
+          Nothing -> done'
         close (insn, end) done' =
           case [ x | x <- M.elems seen, insnAddr x > insnAddr insn, after x == end ] of
             x : _ -> let x' = x { insnOps = insnOps x ++ [Field "again" (toInteger (after insn))] } in insert x' (lifted x') done'
             []    -> insert insn (lifted insn ++ holeAt end) done'
     -- an instruction may branch in the middle of its statements (x86 rep
-    -- movs: test rcx, one step, back to the start; a conditional return);
+    -- movs: test rcx, one step, back to the start; a conditional return;
+    -- a Hexagon packet with two jumps, of which the first taken wins);
     -- what comes after each branch becomes a block of its own, at the next
     -- of the addresses given: inside the instruction, where no other
     -- starts, or past all code if it has no more units

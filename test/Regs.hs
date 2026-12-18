@@ -19,10 +19,11 @@ import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Image(Image, imgRead, imgSpans)
-  , Isa(isaDecode, isaName, isaSem, isaUnit)
+  , Isa(isaName, isaSem, isaUnit)
   , Semantics
   , semLift
   , semRegs
+  , unitAt
   )
 import           Disasm.IR
   ( RegModel(rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP)
@@ -62,7 +63,7 @@ propClosed rm =
 -- the statements name that the file has is at the file's width.
 propWidths :: Isa -> Semantics -> Property
 propWidths isa sem = forAll (vectorOf 8 (choose (0, unitMax))) $ \us ->
-  case isaDecode isa (image us) base of
+  case unitAt isa (image us) base of
     Left _ -> counterexample "no instruction" True
     Right insn ->
       let ss = semLift sem insn

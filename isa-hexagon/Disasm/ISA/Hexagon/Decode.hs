@@ -31,6 +31,7 @@ module Disasm.ISA.Hexagon.Decode
   , Slot(..)
   , Packet(..)
   , Row(..)
+  , Space(..)
   , Spec(..)
   , Kind(..)
   , ExtSpec(..)
