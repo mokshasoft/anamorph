@@ -105,6 +105,18 @@ library isa-thumb2
     , containers
     , core
 
+library isa-armv7a
+  import:           warnings
+  hs-source-dirs:   isa-armv7a
+  default-language: Haskell2010
+  exposed-modules:
+      Disasm.ISA.ARMv7A
+      Disasm.ISA.ARMv7A.Decode
+      Disasm.ISA.ARMv7A.Mn
+  build-depends:
+      base      >=4.14 && <5
+    , core
+
 library isa-c28x
   import:           warnings
   hs-source-dirs:   isa/c28x
@@ -144,6 +156,7 @@ library
     , isa-x86
     , isa-thumb2
     , isa-c28x
+    , isa-armv7a
 
 executable anamorph
   import:           warnings
@@ -170,7 +183,7 @@ test-suite props
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test
   main-is:          Props.hs
-  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuArm, Functions, FunctionsC28x, FunctionsX86, JumpTable, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
+  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuArm, Functions, FunctionsC28x, FunctionsX86, ImageT, JumpTable, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:

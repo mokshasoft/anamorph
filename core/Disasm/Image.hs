@@ -46,11 +46,11 @@ loadImage unit endian base path = do
                        LittleEndian -> fromIntegral lo .|. (fromIntegral hi `shiftL` 8)
                        BigEndian    -> fromIntegral hi .|. (fromIntegral lo `shiftL` 8) )
         WordAddressed n -> error ("loadImage: unsupported word size " ++ show n)
+      -- (bounds in Word64: an address far above the image, as one
+      -- computed below 0 wraps to, would be a negative Int)
       readAt a
-        | a < base          = Nothing
-        | idx < nunits      = Just (readUnit idx)
-        | otherwise         = Nothing
-        where idx = fromIntegral (a - base)
+        | a < base || a - base >= fromIntegral nunits = Nothing
+        | otherwise = Just (readUnit (fromIntegral (a - base)))
   pure Image { imgSpans = [(base, fromIntegral nunits)], imgRead = readAt }
 
 -- | A part of the image that the program copies before it runs it (code in
