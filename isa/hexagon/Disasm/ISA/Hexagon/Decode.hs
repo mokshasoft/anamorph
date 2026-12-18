@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | Hexagon packets, decoded from the table LLVM's Hexagon.td gives
--- ("Disasm.ISA.Hexagon.Tables", isa-hexagon/tools/gen_hexagon_tables.py).
+-- ("Disasm.ISA.Hexagon.Tables", isa/hexagon/tools/gen_hexagon_tables.py).
 --
 -- A __packet__ is one to four 32-bit words that run together; it is the unit
 -- of decoding and of jumps. Bits 15:14 of each word (the parse bits) say

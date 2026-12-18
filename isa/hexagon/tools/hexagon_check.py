@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Hexagon decoder against LLVM's (llvm-objdump), text against text.
 
-    python3 -I isa-hexagon/tools/hexagon_check.py corpus --out DIR [--opt O0,O1,O2,O3] [C files]
-    python3 -I isa-hexagon/tools/hexagon_check.py random --out DIR [--seed N] [--count N]
-    python3 -I isa-hexagon/tools/hexagon_check.py compare OBJDUMP.txt OURS.txt
+    python3 -I isa/hexagon/tools/hexagon_check.py corpus --out DIR [--opt O0,O1,O2,O3] [C files]
+    python3 -I isa/hexagon/tools/hexagon_check.py random --out DIR [--seed N] [--count N]
+    python3 -I isa/hexagon/tools/hexagon_check.py compare OBJDUMP.txt OURS.txt
 
 corpus: the round-trip programs (roundtrip/corpus/*.c), compiled by clang
 --target=hexagon at each level to objects (-c; nothing is linked), their
@@ -14,7 +14,7 @@ corpus: the round-trip programs (roundtrip/corpus/*.c), compiled by clang
 random: packets of random words, each packet after a label of its own (so
 llvm-objdump starts a packet there, whatever came before), compared packet
 by packet. Most words are a random instruction of the table
-(isa-hexagon/Disasm/ISA/Hexagon/Tables.hs) with random fields, the rest
+(isa/hexagon/Disasm/ISA/Hexagon/Tables.hs) with random fields, the rest
 random bits; some packets have extenders, duplexes, ends of loops, and the
 cases the plan names first: two jumps in one packet, and a conditional jump
 before another. A packet counts as agreed when both decode it to the same
@@ -39,7 +39,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 MCPU = ['--mcpu=hexagonv79', '--mattr=+audio,+cabac']
 NOP = 0x7f00c000
 
@@ -146,7 +146,7 @@ def table():
     """The rows of Tables.hs: (name, space, value, mask, extendable)."""
     rows = []
     rx = re.compile(r'\(Op\.(\w+), "(\w+) ([0-9a-f]+) ([0-9a-f]+) (\S+) ')
-    for ln in open(os.path.join(ROOT, 'isa-hexagon', 'Disasm', 'ISA', 'Hexagon', 'Tables.hs')):
+    for ln in open(os.path.join(ROOT, 'isa', 'hexagon', 'Disasm', 'ISA', 'Hexagon', 'Tables.hs')):
         m = rx.search(ln)
         if m:
             rows.append((m.group(1), m.group(2), int(m.group(3), 16), int(m.group(4), 16),

@@ -20,7 +20,7 @@
 -- other word of that packet: nothing in it is known to run.
 --
 -- The text is LLVM's (llvm-objdump), packet braces included, so that a
--- listing can be compared with one (isa-hexagon/tools/hexagon_check.py).
+-- listing can be compared with one (isa/hexagon/tools/hexagon_check.py).
 --
 -- What the decompiler decodes and lifts is the whole packet ('isaPacket',
 -- 'packetAt'): one 'Instruction' from its first word, all its words' operands

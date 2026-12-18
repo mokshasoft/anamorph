@@ -37,8 +37,8 @@ else say "ARM: NOT RUN (no arm-none-eabi-gcc or qemu-arm)"; fi
 # The Hexagon decoder against llvm-objdump: random packets, and the sample
 # compiled by clang.
 if command -v llvm-objdump llvm-mc > /dev/null && [ -n "${ARM_CLANG:-}" ]; then
-  if python3 -I isa-hexagon/tools/hexagon_check.py random --out "$out/hx" --count 2000 > "$out/log" 2>&1 \
-     && python3 -I isa-hexagon/tools/hexagon_check.py corpus --out "$out/hx" --opt O2 "${sample[@]}" >> "$out/log" 2>&1; then
+  if python3 -I isa/hexagon/tools/hexagon_check.py random --out "$out/hx" --count 2000 > "$out/log" 2>&1 \
+     && python3 -I isa/hexagon/tools/hexagon_check.py corpus --out "$out/hx" --opt O2 "${sample[@]}" >> "$out/log" 2>&1; then
     say "Hexagon decoder: $(grep -E '^(random|corpus):' "$out/log" | tr '\n' ' ')"
   else fail 'Hexagon decoder' "$out/log"; fi
   rm -rf "$out/hx"

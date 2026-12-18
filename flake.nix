@@ -22,14 +22,14 @@
 
         # musl and compiler-rt for Hexagon Linux, so that clang and lld make
         # programs qemu-hexagon runs (the Hexagon lifter against qemu).
-        hexagon-sysroot = pkgs.callPackage ./nix/hexagon-sysroot.nix { };
+        hexagon-sysroot = pkgs.callPackage ./isa/hexagon/nix/hexagon-sysroot.nix { };
 
         # Only what the package is built from: no plans, docs or build output.
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./anamorph.cabal ./LICENSE ./README.md
-            ./app ./core ./src ./isa ./isa-hexagon
+            ./app ./core ./src ./isa
             ./test ./include ./roundtrip ./tools
           ];
         };
@@ -40,7 +40,7 @@
         # newlib for every core, nixpkgs' own cross gcc only for one) and
         # qemu to run it. LLVM's tools (llvm-objdump, llvm-mc, llvm-objcopy) of
         # the same release as clang: the listing the Hexagon decoder is
-        # compared with (isa-hexagon/tools/hexagon_check.py).
+        # compared with (isa/hexagon/tools/hexagon_check.py).
         # hexagon-clang builds static Linux programs for Hexagon with lld.
         testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user pkgs.llvmPackages.llvm
                       pkgs.llvmPackages.lld hexagonClang ];

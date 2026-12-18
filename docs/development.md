@@ -44,7 +44,7 @@ core/        library core: CPU-agnostic
 isa/x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
 isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
-isa-hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets, lifter)
+isa/hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets, lifter)
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
@@ -231,7 +231,7 @@ unknown values stay visible, shapes not proven stay `goto`.
   after the cases the plan names (both arms of a predicate, the ends of
   hardware loops, ...). The oracle is built by the dev shell's
   `hexagon-clang`: nixpkgs' clang and lld with Qualcomm's musl sysroot for
-  Hexagon (`nix/hexagon-sysroot.nix`).
+  Hexagon (`isa/hexagon/nix/hexagon-sysroot.nix`).
 - `lowering keeps the value`: random well-typed expressions, typed
   interpreter against the lowered expression in the 64-bit-pattern one.
 - P6 `propagation stays small`: no exponential growth when values are
@@ -318,10 +318,10 @@ them, so diff against the checked-in JSON if you ever do.
 
 Also generated, from LLVM's description of the instruction set (its
 encodings are those of Qualcomm's manual): `llvm-tblgen` turns LLVM
-21.1.8's `Hexagon.td` into JSON, `isa-hexagon/tools/gen_hexagon_tables.py` that into
-`isa-hexagon/Disasm/ISA/Hexagon/Op.hs` and `Tables.hs` (the script says how,
+21.1.8's `Hexagon.td` into JSON, `isa/hexagon/tools/gen_hexagon_tables.py` that into
+`isa/hexagon/Disasm/ISA/Hexagon/Op.hs` and `Tables.hs` (the script says how,
 and what it keeps). The decoder is checked against `llvm-objdump` by
-`isa-hexagon/tools/hexagon_check.py`: the corpus compiled by clang `--target=hexagon` at
+`isa/hexagon/tools/hexagon_check.py`: the corpus compiled by clang `--target=hexagon` at
 -O0..-O3 (objects; nothing is linked), and random packets (`./build.sh fast`
 runs a sample of both, and the property `Hexagon decoder`). LLVM's own
 disassembler drops the extender of a compare with -1 and jump (it adds the
