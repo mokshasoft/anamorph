@@ -39,9 +39,10 @@ import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
+  , Endian(BigEndian, LittleEndian)
   , Image(imgRead)
   , Instruction(insnUnits)
-  , Isa(isaAlign, isaDecode, isaEntries, isaUnit)
+  , Isa(isaAlign, isaDecode, isaEndian, isaEntries, isaUnit)
   , Semantics
   , everyUnits
   , inImage
@@ -97,7 +98,7 @@ import           Disasm.IR.Typed
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
   , SomeExpr(SomeExpr)
-  , Stmt(Call, Comment, Goto, Intrinsic, Set, Store, Todo)
+  , Stmt(Call, Comment, Goto, Intrinsic, Ret, Set, Store, Todo)
   , regsOf
   , someBits
   , someName
@@ -260,10 +261,25 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                 , Set _ (Const v) <- lift insn
                 , Just p <- [rmCodePtr rm v], inImage img p ]
     inImg t = t >= 0 && inImage img (fromInteger t)
+    -- functions only reached through an address in the data (a table of
+    -- handlers, a pointer's initial value): a word, at a place one is kept,
+    -- that the plugin recognises as a code pointer, to what reads as a
+    -- function: instructions all through, that return or call
+    inData = [ p | a <- everyUnits img (fromIntegral perWord), Just v <- [wordAt a], Just p <- [rmCodePtr rm v], inImage img p, readsAsFunction p ]
+    perWord = max 1 (rmAddrBits rm `div` unitBits)
+    wordAt a = do
+      us <- mapM (imgRead img) [a .. a + fromIntegral perWord - 1]
+      pure (foldr (\u acc -> acc * 2 ^ unitBits + toInteger u) 0 (case isaEndian isa of { LittleEndian -> us; BigEndian -> reverse us }))
+    readsAsFunction a = not (null body) && all known body && or [ ends ss | (_, ss) <- body ]
+      where
+        body = bodyOf a
+        known (at, ss) = either (const False) (not . isUnknown) (isaDecode isa img at) && null [ () | Todo{} <- ss ]
+                         && and [ inImg g | Call (Const g) _ _ _ <- ss ]
+        ends ss = not (null ([ () | Ret <- ss ] ++ [ () | Call (Const g) _ _ _ <- ss, inImg g ]))
     -- recursive descent with no function boundaries but the entry itself
     bodyOf f = liftFunction isa lift S.empty img f
     callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
-    (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ isaEntries isa img ++ extra))
+    (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ inData ++ isaEntries isa img ++ extra))
     -- The functions, given those that are there for sure; and again with
     -- those whose address they use: the interrupt handlers they install, the
     -- tasks they start.

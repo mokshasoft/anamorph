@@ -15,7 +15,14 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
-import           Disasm.Decompile (Printed(prRefused), decompileFunc, decompileNoted, prText)
+import           Disasm.Decompile
+  ( Printed(prRefused)
+  , analyse
+  , decompileFunc
+  , decompileNoted
+  , functionsOf
+  , prText
+  )
 import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
 import           Disasm.Decompile.Modules (files)
@@ -175,6 +182,10 @@ functionTests = testGroup "whole functions"
     -- ldr r2,[r1,r0,lsl #2]; movs r1,#8; loop: adds r2,r2,r0; subs r1,#1; bne loop; mov r0,r2; bx lr
   , check "a count in a register that held a pointer is no pointer" 0 [[0xF851, 0x2020, 0x2108, 0x1812, 0x3901, 0xD1FC, 0x4610, 0x4770]]
       ["volatile uint32_t *r1", "r1[r0]", "r1_2 = 8;"] ["*)8"]
+    -- bx lr | .word 0x08000081 | movs r0,#1; bx lr: the third only reached through the word
+  , testProperty "a function only reached through its address in data is one" $ once $
+      let fs = functionsOf (analyse isa (image [[0x4770], [0x0081, 0x0800], [0x2001, 0x4770]]) [])
+      in counterexample (show fs) (flash + 0x80 `elem` fs)
     -- push {r4,lr}; sub sp,#4; cmp r0,#0; itt eq; addeq sp,#4; popeq {r4,pc}; movs r0,#1; add sp,#4; pop {r4,pc}
     -- (one return gives back the frame under an IT: the frame is one on each path)
   , check "a return under an IT that gives back the frame" 0 [[0xB510, 0xB081, 0x2800, 0xBF04, 0xB001, 0xBD10, 0x2001, 0xB001, 0xBD10]]
