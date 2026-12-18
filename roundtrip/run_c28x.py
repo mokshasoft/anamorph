@@ -105,7 +105,7 @@ def spelled_out(text):
 
 
 PERIPHERALS = {n: int(a, 16) for n, a in re.findall(
-    r'\("(\w+)", (0x[0-9A-F]+), ', open(os.path.join(common.DISASM, 'isa-c28x', 'Disasm', 'ISA', 'C28x', 'F2806x.hs')).read())}
+    r'\("(\w+)", (0x[0-9A-F]+), ', open(os.path.join(common.DISASM, 'isa', 'c28x', 'Disasm', 'ISA', 'C28x', 'F2806x.hs')).read())}
 
 
 def peripherals(text):

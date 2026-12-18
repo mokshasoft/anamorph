@@ -41,9 +41,9 @@ core/        library core: CPU-agnostic
   Disasm.IR.Lower      lowering to the 64-bit-pattern IR the C printer reads
   Disasm.IR, IR.Eval   that IR and its interpreter
   Disasm.Decompile.*   whole-image analysis, CFG, data flow, structuring, C printer
-isa-x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
-isa-thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
-isa-c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
+isa/x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
+isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
+isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
@@ -289,21 +289,21 @@ The ARM tests need `arm-none-eabi-gcc` (with newlib) and `qemu-arm`, which
 
 ## Reproducing the C28x table
 
-The opcode table is generated, not hand-written (`isa-c28x/tools/`):
+The opcode table is generated, not hand-written (`isa/c28x/tools/`):
 
 ```sh
 # from TI SPRU430F plain text (pdftotext -layout spru430f.pdf spru430f.txt):
-python3 -I isa-c28x/tools/extract_c28x.py  spru430f.txt > simple.json   # single-syntax
-python3 -I isa-c28x/tools/extract_tables.py spru430f.txt > tables.json  # multi-syntax
+python3 -I isa/c28x/tools/extract_c28x.py  spru430f.txt > simple.json   # single-syntax
+python3 -I isa/c28x/tools/extract_tables.py spru430f.txt > tables.json  # multi-syntax
 # combine, then:
-python3 -I isa-c28x/tools/gen_tables.py isa-c28x/tools/c28x_encodings.json > isa-c28x/Disasm/ISA/C28x/Tables.hs
+python3 -I isa/c28x/tools/gen_tables.py isa/c28x/tools/c28x_encodings.json > isa/c28x/Disasm/ISA/C28x/Tables.hs
 ```
 
-`isa-c28x/tools/c28x_encodings.json` is the combined, checked-in result (so the PDF is
+`isa/c28x/tools/c28x_encodings.json` is the combined, checked-in result (so the PDF is
 not needed to rebuild). It also carries hand fixes for extractor mistakes
 (see `CHANGELOG.md`, plan 0.1) — re-extracting from the PDF would reintroduce
 them, so diff against the checked-in JSON if you ever do.
-`isa-c28x/tools/branch_check.py` and `isa-c28x/tools/endian_test.py` validate a listing.
+`isa/c28x/tools/branch_check.py` and `isa/c28x/tools/endian_test.py` validate a listing.
 
 ## Known gaps
 

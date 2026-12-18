@@ -86,7 +86,7 @@ one register model per architecture; closed function graphs.
   LE). A real F28067 image decodes: 94.8% coverage over non-blank words, and
   602/602 16-bit branch targets land on instruction boundaries.
 - ARM Thumb-2 (ARMv7-M, Cortex-M3), hand-written from the ARMv7-M decode
-  tables; checked against capstone's listings (`isa-thumb2/tools/arm_check.py`):
+  tables; checked against capstone's listings (`isa/thumb2/tools/arm_check.py`):
   99.984% and 99.98% exact text match over ~80k instructions each, every
   remaining difference explained.
 - The decompiler in increments (C28x): leaf functions; all AMODE=0

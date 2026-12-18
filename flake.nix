@@ -18,14 +18,14 @@
         c2000-cgt = (import nixpkgs {
           inherit system;
           config.allowUnfreePredicate = p: pkgs.lib.getName p == "ti-cgt-c2000";
-        }).callPackage ./nix/c2000-cgt.nix { };
+        }).callPackage ./isa/c28x/nix/c2000-cgt.nix { };
 
         # Only what the package is built from: no plans, docs or build output.
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [
             ./anamorph.cabal ./LICENSE ./README.md
-            ./app ./core ./src ./isa-x86 ./isa-thumb2 ./isa-c28x
+            ./app ./core ./src ./isa
             ./test ./include ./roundtrip ./tools
           ];
         };

@@ -75,7 +75,7 @@ library core
 
 library isa-x86
   import:           warnings
-  hs-source-dirs:   isa-x86
+  hs-source-dirs:   isa/x86
   default-language: Haskell2010
   exposed-modules:
       Disasm.ISA.X86_64
@@ -91,7 +91,7 @@ library isa-x86
 
 library isa-thumb2
   import:           warnings
-  hs-source-dirs:   isa-thumb2
+  hs-source-dirs:   isa/thumb2
   default-language: Haskell2010
   exposed-modules:
       Disasm.ISA.Thumb2
@@ -107,7 +107,7 @@ library isa-thumb2
 
 library isa-c28x
   import:           warnings
-  hs-source-dirs:   isa-c28x
+  hs-source-dirs:   isa/c28x
   default-language: Haskell2010
   exposed-modules:
       Disasm.ISA.C28x

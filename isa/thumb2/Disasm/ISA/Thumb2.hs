@@ -14,7 +14,7 @@
 -- nearest such IT wins. This reproduces what a linear sweep tracks.
 --
 -- Text follows LLVM/capstone unified syntax, so a listing can be diffed
--- against capstone (isa-thumb2/tools/arm_check.py).
+-- against capstone (isa/thumb2/tools/arm_check.py).
 module Disasm.ISA.Thumb2
   ( isa
   , itCondAt

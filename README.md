@@ -87,6 +87,6 @@ Software Foundation, either version 3 of the License, or (at your option) any
 later version. See `LICENSE`. Every source file carries the SPDX identifier
 `AGPL-3.0-or-later`.
 
-The C28x encoding table (`isa-c28x/tools/c28x_encodings.json`, and the code generated
+The C28x encoding table (`isa/c28x/tools/c28x_encodings.json`, and the code generated
 from it) and the peripheral register names are facts transcribed from TI's
 and ST's public manuals (SPRU430, the F2806x and STM32F1 reference manuals).

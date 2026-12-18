@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | C28x opcode table: GENERATED from TI SPRU430F by
--- isa-c28x/tools/gen_tables.py. Do not edit by hand; regenerate.
+-- isa/c28x/tools/gen_tables.py. Do not edit by hand; regenerate.
 --
 -- Each row is one confirmed SPRU430 encoding. Sorted
 -- most-specific-first (most fixed bits) so specific
