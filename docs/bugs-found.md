@@ -27,6 +27,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | x86 | cpu | 16-bit bswap |
 | lift | x86 | cpu | flags of add and sub read an operand already overwritten |
 | lift | x86 | read | flags read the memory operand again after the store |
+| lift | x86 | random | missing: the flags of adc and sbb (a branch on them read an unknown value) |
 | lift | x86 | trip | after an unknown instruction, its other bytes were read as instructions |
 | lift | Thumb-2 | prop | decoder took bit-field encodings that are undefined |
 | lift | Thumb-2 | cpu | decoder took undefined MLA, STRH, SSAT, USAT |
