@@ -20,6 +20,10 @@
           config.allowUnfreePredicate = p: pkgs.lib.getName p == "ti-cgt-c2000";
         }).callPackage ./isa/c28x/nix/c2000-cgt.nix { };
 
+        # musl and compiler-rt for Hexagon Linux, so that clang and lld make
+        # programs qemu-hexagon runs (the Hexagon lifter against qemu).
+        hexagon-sysroot = pkgs.callPackage ./nix/hexagon-sysroot.nix { };
+
         # Only what the package is built from: no plans, docs or build output.
         src = pkgs.lib.fileset.toSource {
           root = ./.;
@@ -37,11 +41,20 @@
         # qemu to run it. LLVM's tools (llvm-objdump, llvm-mc, llvm-objcopy) of
         # the same release as clang: the listing the Hexagon decoder is
         # compared with (isa-hexagon/tools/hexagon_check.py).
-        testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user pkgs.llvmPackages.llvm ];
+        # hexagon-clang builds static Linux programs for Hexagon with lld.
+        testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user pkgs.llvmPackages.llvm
+                      pkgs.llvmPackages.lld hexagonClang ];
 
         # clang without nixpkgs' wrapper, which adds flags for the host.
         armClang = pkgs.writeShellScriptBin "arm-clang" ''
           exec ${pkgs.clang.cc}/bin/clang -resource-dir ${pkgs.clang}/resource-root "$@"
+        '';
+
+        hexagonClang = pkgs.writeShellScriptBin "hexagon-clang" ''
+          exec ${pkgs.clang.cc}/bin/clang --target=hexagon-unknown-linux-musl \
+            -resource-dir ${pkgs.clang}/resource-root \
+            --sysroot=${hexagon-sysroot}/usr/hexagon-unknown-linux-musl \
+            -fuse-ld=lld --ld-path=${pkgs.llvmPackages.lld}/bin/ld.lld -rtlib=compiler-rt "$@"
         '';
 
         base = haskellPackages.callCabal2nix "anamorph" src { };
@@ -98,7 +111,7 @@
       {
         packages = {
           default = anamorph;
-          inherit anamorph c2000-cgt;
+          inherit anamorph c2000-cgt hexagon-sysroot;
         };
 
         apps.default = {
