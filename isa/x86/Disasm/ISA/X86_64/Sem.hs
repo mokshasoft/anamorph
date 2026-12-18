@@ -353,10 +353,8 @@ lift d cases index swidx = case dMn d of
                  , Set ccL (Rel Lt old b'), Set ccLE (Rel Le old b')
                  , Set ccO (msb (Bin And (Bin Xor old b') (Bin Xor old new)))
                  , Set ccP (parity new) ]))
-  X.Adc  -> two (\a b -> sized (sizeOf a) (\w ->
-      wr a (Bin Add (Bin Add (rd w a) (rd w b)) (lo w (RegE ccB))) ++ unkF flagRegs))
-  X.Sbb  -> two (\a b -> sized (sizeOf a) (\w ->
-      wr a (Bin Sub (Bin Sub (rd w a) (rd w b)) (lo w (RegE ccB))) ++ unkF flagRegs))
+  X.Adc  -> two (\a b -> sized (sizeOf a) (\w -> carried w Add a b))
+  X.Sbb  -> two (\a b -> sized (sizeOf a) (\w -> carried w Sub a b))
   -- OF: inc reached the most negative value, dec the most positive, neg of
   -- the most negative value is itself
   X.Inc  -> one (\a -> sized (sizeOf a) (\w -> let s = bitsW w in
@@ -573,6 +571,27 @@ lift d cases index swidx = case dMn d of
     snap :: SW w -> Op -> Op -> ([Stmt], Expr w)
     snap w a b | a /= b && usesReg b a = ([Set tmp2 (widen64 (rd w b))], lo w (RegE tmp2))
                | otherwise             = ([], rd w b)
+    -- ADC and SBB: a + b + CF, a - b - CF, and every flag of it. The
+    -- operands before the write are kept (in tmp, and b in tmp2 if it is
+    -- read through a's register), as the flags need them; CF is written
+    -- last, as the others read the one before. Carry out of a + b + c: the
+    -- result at most a (c = 1) or below it (c = 0); borrow of a - b - c: a
+    -- at most b, or below it.
+    carried :: KnownW w => SW w -> BinOp -> Op -> Op -> [Stmt]
+    carried w op a b =
+      let (pre, b0) = snap w a b
+          old = lo w (RegE tmp)
+          b' = if a == b then old else b0
+          c = RegE ccB
+          (ws, r) = wrv w a (Bin op (Bin op old b') (lo w c))
+          (carry, ovf) = case op of
+            Add -> (Sel c (Rel ULe r old) (Rel ULt r old), msb (Bin And (Bin Xor old r) (Bin Xor b' r)))
+            _   -> (Sel c (Rel ULe old b') (Rel ULt old b'), msb (Bin And (Bin Xor old b') (Bin Xor old r)))
+          l = Rel Ne (Rel Lt r (k_ 0)) ovf
+      in pre ++ [Set tmp (widen64 (rd w a))] ++ ws
+         ++ [ Set ccE (isZero r), Set ccS (Rel Lt r (k_ 0)), Set ccP (parity r)
+            , Set ccO ovf, Set ccL l, Set ccLE (Logic LOr (isZero r) l)
+            , Set ccBE (Logic LOr (isZero r) carry), Set ccB carry ]
     -- the masked count of a shift: known, or by cl
     countOf :: Int -> Op -> (Maybe Integer, Expr 'W8)
     countOf s n =
