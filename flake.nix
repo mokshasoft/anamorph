@@ -34,8 +34,9 @@
         # cc for the x86 CPU oracle (P4), gcc and clang for the round trip;
         # for ARM the same with a Cortex-M3 target (gcc-arm-embedded has
         # newlib for every core, nixpkgs' own cross gcc only for one) and
-        # qemu to run it.
-        testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user ];
+        # qemu to run it. LLVM's tools for llvm-objdump, which the ARMv7-A
+        # decoder is checked against (isa/armv7a/tools/a32_check.py).
+        testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user pkgs.llvm ];
 
         # clang without nixpkgs' wrapper, which adds flags for the host.
         armClang = pkgs.writeShellScriptBin "arm-clang" ''

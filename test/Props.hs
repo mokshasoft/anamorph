@@ -86,6 +86,7 @@ import qualified Disasm.IR.Typed as T
 import           Functions (functionTests)
 import           FunctionsC28x (c28xFunctionTests)
 import           FunctionsX86 (x86FunctionTests)
+import           ImageT (imageTests)
 import           JumpTable (jumpTableTests)
 import           NotesT (notesTests)
 import           Passing (passingTests)
@@ -141,6 +142,7 @@ main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   , x86FunctionTests
   , notesTests
   , checksumTests
+  , imageTests
   , casesTests
   , treeTests
   ]
