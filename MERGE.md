@@ -52,7 +52,7 @@ gate finds before `main` sees it.
 | The functions of an image in modules: the same machine code | `roundtrip/modules.py` |
 | Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |
 | Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left. No `DIFFERS`, no `TIMEOUT` (random programs from `roundtrip/random_c.py`: plan 0.13, section 4) |
-| The A32 decoder against llvm-objdump | `isa-armv7a/tools/a32_check.py --lib --random 200000`: no text differs, nothing only one side decodes |
+| The A32 decoder against llvm-objdump | `isa/armv7a/tools/a32_check.py --lib --random 200000`: no text differs, nothing only one side decodes |
 | The flake | `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) |
 
 `tools/gate.sh OUTDIR NOTES.anamorph.toml...` runs every row but the flake's,

@@ -107,7 +107,7 @@ library isa-thumb2
 
 library isa-armv7a
   import:           warnings
-  hs-source-dirs:   isa-armv7a
+  hs-source-dirs:   isa/armv7a
   default-language: Haskell2010
   exposed-modules:
       Disasm.ISA.ARMv7A

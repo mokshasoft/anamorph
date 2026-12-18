@@ -236,7 +236,7 @@ unknown values stay visible, shapes not proven stay `goto`.
   Thumb-2 table, parameters and results, modes a call leaves fixed.
 - `whole functions`, `whole C28x functions`, `whole x86 functions`: small functions in machine
   code, and what their C must and must not say.
-- A32 decoder (`isa-armv7a/tools/a32_check.py`): the listing of `anamorph disasm
+- A32 decoder (`isa/armv7a/tools/a32_check.py`): the listing of `anamorph disasm
   ARMv7A` against llvm-objdump's, as text, at every address: the corpus
   compiled for A32 by gcc and clang at four levels, the ARM-state objects
   of the C library and libgcc (`--lib`), and random words (`--random N`).

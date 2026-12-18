@@ -17,7 +17,7 @@ instructions against a CPU, `survey` firmware output read or counted,
 `read` reading the code, `image` the functions of a real image run beside
 their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in a real image, `type` a stronger type or a generated table,
 `replace` a function of an image put back as its own C, compiled (`roundtrip/replace.py`),
-`objdump` a decoder's listing against llvm-objdump's (`isa-armv7a/tools/a32_check.py`).
+`objdump` a decoder's listing against llvm-objdump's (`isa/armv7a/tools/a32_check.py`).
 
 | Place | Arch | Found by | Bug |
 |---|---|---|---|

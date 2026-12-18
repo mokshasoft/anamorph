@@ -15,7 +15,7 @@
 -- shifted other than left: A32 has all three.
 --
 -- Spelling follows LLVM (llvm-objdump), so a listing can be checked line
--- by line against it (isa-armv7a/tools/a32_check.py). That includes which immediates
+-- by line against it (isa/armv7a/tools/a32_check.py). That includes which immediates
 -- it prints in hex and which in decimal: it depends on the operand's kind,
 -- and each 'Op' says which.
 --

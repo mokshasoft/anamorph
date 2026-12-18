@@ -4,7 +4,7 @@
 """Check the A32 decoder (ARMv7A) against llvm-objdump, instruction by
 instruction, as text.
 
-    python3 -I isa-armv7a/tools/a32_check.py [--cc gcc,clang] [--opt O0,O1,O2,Os]
+    python3 -I isa/armv7a/tools/a32_check.py [--cc gcc,clang] [--opt O0,O1,O2,Os]
         [--random N] [--seed S] [--lib] [--jobs N] [--out DIR] [-v] [files.c ...]
 
 What is decoded:
@@ -44,7 +44,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 GCC = ['arm-none-eabi-gcc', '-marm', '-march=armv7-a', '-mfloat-abi=soft']
 CLANG = [os.environ.get('ARM_CLANG', 'clang'), '--target=armv7a-none-eabi', '-marm', '-mfloat-abi=soft']
 CFLAGS = ['-std=gnu11', '-ffreestanding', '-fno-asynchronous-unwind-tables', '-w']
