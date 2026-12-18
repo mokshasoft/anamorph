@@ -2,18 +2,18 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | The Hexagon decoder: packets llvm-objdump (LLVM 21.1.8) prints so, and
 -- what any words give. The decoder against llvm-objdump on many more, from
--- clang and at random, is tools/hexagon_check.py.
+-- clang and at random, is isa-hexagon/tools/hexagon_check.py.
 module HexagonT (hexagonTests) where
 
-import           Data.Bits (shiftR, (.&.))
+import           Data.Bits ((.&.), shiftR)
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
   ( Image(Image, imgRead, imgSpans)
   , Instruction(insnUnits)
   , Isa(isaDecode, isaFormat)
   )
-import qualified Disasm.ISA.Hexagon as Hexagon
 import           Disasm.ISA.Hexagon (Pos(posLast, posPacket, posSlot), slot)
+import qualified Disasm.ISA.Hexagon as Hexagon
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
   ( (===)

@@ -20,7 +20,7 @@
 -- other word of that packet: nothing in it is known to run.
 --
 -- The text is LLVM's (llvm-objdump), packet braces included, so that a
--- listing can be compared with one (tools/hexagon_check.py).
+-- listing can be compared with one (isa-hexagon/tools/hexagon_check.py).
 module Disasm.ISA.Hexagon
   ( isa
   , Pos(..)
@@ -28,7 +28,7 @@ module Disasm.ISA.Hexagon
   , fetch32
   ) where
 
-import           Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import           Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import           Data.List (intercalate)
 import           Data.Word (Word16, Word32, Word64)
 import           Disasm.Core

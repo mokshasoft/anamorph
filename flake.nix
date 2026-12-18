@@ -36,7 +36,7 @@
         # newlib for every core, nixpkgs' own cross gcc only for one) and
         # qemu to run it. LLVM's tools (llvm-objdump, llvm-mc, llvm-objcopy) of
         # the same release as clang: the listing the Hexagon decoder is
-        # compared with (tools/hexagon_check.py).
+        # compared with (isa-hexagon/tools/hexagon_check.py).
         testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user pkgs.llvmPackages.llvm ];
 
         # clang without nixpkgs' wrapper, which adds flags for the host.

@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | Hexagon packets, decoded from the table LLVM's Hexagon.td gives
--- ("Disasm.ISA.Hexagon.Tables", tools/gen_hexagon_tables.py).
+-- ("Disasm.ISA.Hexagon.Tables", isa-hexagon/tools/gen_hexagon_tables.py).
 --
 -- A __packet__ is one to four 32-bit words that run together; it is the unit
 -- of decoding and of jumps. Bits 15:14 of each word (the parse bits) say
@@ -41,12 +41,12 @@ module Disasm.ISA.Hexagon.Decode
   , slotInsns
   ) where
 
-import           Data.Array (Array, accumArray, bounds, listArray, (!))
-import           Data.Bits (popCount, shiftL, shiftR, testBit, (.&.), (.|.))
+import           Data.Array (Array, (!), accumArray, bounds, listArray)
+import           Data.Bits ((.&.), (.|.), popCount, shiftL, shiftR, testBit)
 import           Data.Char (isAlphaNum)
 import           Data.List (sortOn)
-import           Data.Maybe (fromMaybe, isJust)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (fromMaybe, isJust)
 import           Data.Word (Word32, Word64)
 import           Disasm.ISA.Hexagon.Op
   ( Op

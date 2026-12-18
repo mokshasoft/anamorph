@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Hexagon decoder against LLVM's (llvm-objdump), text against text.
 
-    python3 -I tools/hexagon_check.py corpus --out DIR [--opt O0,O1,O2,O3] [C files]
-    python3 -I tools/hexagon_check.py random --out DIR [--seed N] [--count N]
-    python3 -I tools/hexagon_check.py compare OBJDUMP.txt OURS.txt
+    python3 -I isa-hexagon/tools/hexagon_check.py corpus --out DIR [--opt O0,O1,O2,O3] [C files]
+    python3 -I isa-hexagon/tools/hexagon_check.py random --out DIR [--seed N] [--count N]
+    python3 -I isa-hexagon/tools/hexagon_check.py compare OBJDUMP.txt OURS.txt
 
 corpus: the round-trip programs (roundtrip/corpus/*.c), compiled by clang
 --target=hexagon at each level to objects (-c; nothing is linked), their
@@ -39,7 +39,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+ROOT = os.path.dirname(os.path.dirname(HERE))
 MCPU = ['--mcpu=hexagonv79', '--mattr=+audio,+cabac']
 NOP = 0x7f00c000
 

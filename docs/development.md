@@ -310,10 +310,10 @@ them, so diff against the checked-in JSON if you ever do.
 
 Also generated, from LLVM's description of the instruction set (its
 encodings are those of Qualcomm's manual): `llvm-tblgen` turns LLVM
-21.1.8's `Hexagon.td` into JSON, `tools/gen_hexagon_tables.py` that into
+21.1.8's `Hexagon.td` into JSON, `isa-hexagon/tools/gen_hexagon_tables.py` that into
 `isa-hexagon/Disasm/ISA/Hexagon/Op.hs` and `Tables.hs` (the script says how,
 and what it keeps). The decoder is checked against `llvm-objdump` by
-`tools/hexagon_check.py`: the corpus compiled by clang `--target=hexagon` at
+`isa-hexagon/tools/hexagon_check.py`: the corpus compiled by clang `--target=hexagon` at
 -O0..-O3 (objects; nothing is linked), and random packets (`./build.sh fast`
 runs a sample of both, and the property `Hexagon decoder`). LLVM's own
 disassembler drops the extender of a compare with -1 and jump (it adds the
