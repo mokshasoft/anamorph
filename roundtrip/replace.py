@@ -146,6 +146,8 @@ def one_c28x(d, out, tool):
             moved.append(re.search(r', at 0x([0-9a-f]+), with a jump', p.stdout)[1] + f':{v:x}')
             space += int(re.search(r': (\d+) units', p.stdout)[1])
         res.append((f'{name} {v:x}', 'in place' if 'over the original' in p.stdout else 'with a jump', ''))
+    # (for isa-c28x/tools/time_c28x.py, which runs the test again)
+    open(os.path.join(w, 'functions.args'), 'w').write(' '.join([*[x for m in moved for x in ('--moved', m)], *[x for i in inner for x in ('--inner', i)]]))
     p = subprocess.run([sys.executable, '-I', os.path.join(rt.HERE, 'functions_c28x.py'), os.path.join(w, 'now.bin'), '--base', '0x3d8000',
                         '--dec', os.path.join(d, 'dec'), '--jobs', '1', '--tests', '60', *[x for m in moved for x in ('--moved', m)], *[x for i in inner for x in ('--inner', i)]], capture_output=True, text=True, env=dict(os.environ, ANAMORPH=tool))
     differs = [l for l in p.stdout.splitlines() if 'DIFFERS' in l]

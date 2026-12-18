@@ -19,7 +19,8 @@ What it calls is run as lifted code by both, so a function is tested alone,
 and a wrong one is the one named.
 
 What this cannot show: code no random input reaches (the last number says how
-many of the blocks ran), interrupts, time.
+many of the blocks ran), interrupts, time (isa-c28x/tools/time_c28x.py counts
+the cycles of the lifted code in this test).
 
     functions_c28x.py IMAGE.bin --base 0xHEX --dec DIR [--func 0xHEX ...]
                       [--copy FROM:TO:SIZE ...]
