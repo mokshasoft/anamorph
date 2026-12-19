@@ -81,6 +81,10 @@ Read `git diff main..plan-0.N` as a whole, and check:
   merging.
 - **Every bug fixed on the branch went through `BUGS.md`**: its root cause,
   the structural question, and a test that reaches its class.
+- **Every bug the branch found is in `bugs/`**, in anamorph or in another
+  tool, before the plan's final state. The plan's last section, **Bugs
+  found**, lists them (or says there were none), so that the final-state
+  commit records them.
 - **Nothing derived from proprietary firmware is in the tree.** No listings,
   no decompiled firmware C, no binaries, no quoted excerpts. Docs use the
   x86 test corpus or placeholders.

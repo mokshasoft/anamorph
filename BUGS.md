@@ -1,6 +1,6 @@
 # BUGS: what to do when a bug is found
 
-Every bug goes through the same four steps, in order. A bug is evidence
+Every bug goes through the same five steps, in order. A bug is evidence
 that the design let something wrong be written, and fixing only the
 instance throws that evidence away. Use it to remove the whole class.
 
@@ -54,3 +54,17 @@ the bug as its motivation, and still do the next step.
   `MERGE.md`.
 
 A fix that only patches the symptom, or that skips step 2, is not done.
+
+## 5. Write it into `bugs/`
+
+- A bug of anamorph: a line in `bugs/anamorph.md`, its place, what found
+  it, its kind and the plan; then the counts at the top made again.
+- A bug of another tool (a compiler, a disassembler, an emulator): a folder
+  `bugs/<tool>/<name>/` with what is wrong, the versions, a reproduction,
+  how anamorph goes around it and a status. Steps 1 and 4 apply to the way
+  around it; filing is done by hand.
+- Either way the plan's last section, **Bugs found**, names it.
+
+`bugs/README.md` says what each column means, and what is not a tool's
+bug (what is documented, or allowed by the standard).
+
