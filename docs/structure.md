@@ -159,7 +159,7 @@ unfolds it back, hence the name: **Anamorph**.
 
 | Square | Test |
 |---|---|
-| L0 → L2 (x86, Thumb-2) | P4, the lifter against the CPU (Thumb-2: qemu's) |
+| L0 → L2 (x86, Thumb-2, Hexagon) | P4, the lifter against the CPU (Thumb-2, Hexagon: qemu's) |
 | L2 → L3 | "lowering keeps the value" |
 | L3 → L3 (simplifier) | P1 |
 | L4 → L6 (passes, structuring) | P2 (includes random graphs, P5); "structured code" (the goto rewrites); "function graphs are closed" |

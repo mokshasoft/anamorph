@@ -17,6 +17,7 @@ import           Control.Monad (foldM)
 import           Cpu (cpuTests)
 import           CpuA32 (cpuA32Tests)
 import           CpuArm (cpuArmTests)
+import           CpuHexagon (cpuHexagonTests)
 import           Data.Bits (shiftL)
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
@@ -87,6 +88,7 @@ import qualified Disasm.IR.Typed as T
 import           Functions (functionTests)
 import           FunctionsC28x (c28xFunctionTests)
 import           FunctionsX86 (x86FunctionTests)
+import           HexagonT (hexagonTests)
 import           ImageT (imageTests)
 import           JumpTable (jumpTableTests)
 import           NotesT (notesTests)
@@ -120,7 +122,7 @@ import           Trees (treeTests)
 import           Typed (typedTests)
 
 main :: IO ()
-main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> defaultMain $ testGroup "properties"
+main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests >>= \hexagonCpu -> defaultMain $ testGroup "properties"
   [ adjustOption (max (QuickCheckTests 20000)) (testProperty "simplifyE keeps the value" propSimplify)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
@@ -132,6 +134,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> defaultMain $ t
   , cpuTests
   , armTests
   , a32Tests
+  , hexagonCpu
   , printTests
   , typedTests
   , regTests
@@ -147,6 +150,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> defaultMain $ t
   , imageTests
   , casesTests
   , treeTests
+  , hexagonTests
   ]
 
 -- ---------------------------------------------------------------------------

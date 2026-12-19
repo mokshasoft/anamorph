@@ -45,19 +45,22 @@ isa/x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
 isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
 isa/armv7a/  library isa-armv7a: Disasm.ISA.ARMv7A.*  (A32 decoder; its lifter is Thumb-2's)
+isa/hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets, lifter)
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
 
 Adding a CPU = implement one `Isa` value (name, address unit, endianness,
 `decode`, `format`, and optionally `isaSem` for decompiler support) and add
-it to `Disasm.Registry.registry`. Nothing else enumerates architectures:
+it to `Disasm.Registry.registry`. A CPU whose instructions run in packets
+(Hexagon) also gives `isaPacket`: the decompiler then decodes and lifts a
+packet as one instruction (`unitAt`), the listing still a word at a time. Nothing else enumerates architectures:
 the decompiler takes everything CPU-specific from `isaSem`: a `Semantics`
 built by `mkSemantics` from the instruction lifter and the `RegModel`
 (register overlap, mode registers, calling convention, stack, chip address
 map). `mkSemantics` also applies the rules the core relies on to every
-lifted instruction (each memory operand read once). Three plugins exist:
-x86-64, C28x and ARM Thumb-2.
+lifted instruction (each memory operand read once). Four plugins exist:
+x86-64, C28x, ARM Thumb-2 and Hexagon.
 
 ### Imports
 
@@ -227,6 +230,12 @@ unknown values stay visible, shapes not proven stay `goto`.
   `A32 lifter matches the CPU`: the same in the ARM instruction set, on
   qemu's Cortex-A15 (`isa/armv7a/test/`), after named cases of what only
   A32 has; what jumps (interworking among it) by the statements it lifts to.
+  `Hexagon lifter matches the CPU`: random packets (new values, extenders,
+  duplexes, two jumps) under qemu-hexagon (`test/cpu/oracle_hexagon.c`),
+  after the cases the plan names (both arms of a predicate, the ends of
+  hardware loops, ...). The oracle is built by the dev shell's
+  `hexagon-clang`: nixpkgs' clang and lld with Qualcomm's musl sysroot for
+  Hexagon (`isa/hexagon/nix/hexagon-sysroot.nix`).
 - `lowering keeps the value`: random well-typed expressions, typed
   interpreter against the lowered expression in the 64-bit-pattern one.
 - P6 `propagation stays small`: no exponential growth when values are
@@ -334,6 +343,20 @@ not needed to rebuild). It also carries hand fixes for extractor mistakes
 (see `CHANGELOG.md`, plan 0.1) — re-extracting from the PDF would reintroduce
 them, so diff against the checked-in JSON if you ever do.
 `isa/c28x/tools/branch_check.py` and `isa/c28x/tools/endian_test.py` validate a listing.
+
+## Reproducing the Hexagon table
+
+Also generated, from LLVM's description of the instruction set (its
+encodings are those of Qualcomm's manual): `llvm-tblgen` turns LLVM
+21.1.8's `Hexagon.td` into JSON, `isa/hexagon/tools/gen_hexagon_tables.py` that into
+`isa/hexagon/Disasm/ISA/Hexagon/Op.hs` and `Tables.hs` (the script says how,
+and what it keeps). The decoder is checked against `llvm-objdump` by
+`isa/hexagon/tools/hexagon_check.py`: the corpus compiled by clang `--target=hexagon` at
+-O0..-O3 (objects; nothing is linked), and random packets (`./build.sh fast`
+runs a sample of both, and the property `Hexagon decoder`). LLVM's own
+disassembler drops the extender of a compare with -1 and jump (it adds the
+-1 after it decodes the target, so it looks one operand too far); this one
+applies it, and the script counts those apart.
 
 ## Known gaps
 
