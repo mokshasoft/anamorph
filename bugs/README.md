@@ -90,15 +90,23 @@ same branch and not yet committed is not a line.
 ## Other tools
 
 `<tool>` is `llvm`, `gcc`, `clang`, `ti-cl2000`, `qemu`, `unicorn`,
-`nixpkgs`, ... as they come. A folder has a `README.md` with:
+`nixpkgs`, ... as they come. A folder has:
 
-- what is wrong, in one sentence;
-- the tool, and the versions it was seen in;
-- a minimal reproduction (a few lines of assembly or C, a command), or what
-  is known of where it showed and that none was kept;
-- how anamorph goes around it, with the files;
-- the plan that found it;
-- a status: not filed, filed (link), fixed in (version).
+- `repro.c`, or `repro.s` where the bug is in a disassembler or an
+  assembler: as small as it goes, with a `main` (or a script) that checks
+  the result and prints `BUG` or `OK`;
+- a `README.md` with what is wrong, in one sentence; the tool, and the
+  versions it was seen in; the exact commands that build and run the
+  reproduction, and the output seen, with its date; how anamorph goes
+  around it, with the files; the plan that found it; and a status: not
+  filed, filed (link), fixed in (version).
+
+The reproduction has been run, and shows the bug. Where the tool's output
+cannot be run here (TI's compiler: no C28x and no simulator), the
+reproduction is compiled, and the README shows the wrong instructions in
+the listing, beside the same C run on the host, which says what it must
+do. A bug without a reproduction that shows it is not one yet: it goes
+under "Looked at, and not here" until it has one.
 
 Filing is done by hand, by the author, never from here. Nothing derived from
 proprietary firmware goes in any of it (`MERGE.md`).
@@ -107,14 +115,13 @@ Not a bug of the tool: behaviour that is documented, or that the standard
 allows (an unspecified order, an UNPREDICTABLE encoding decoded either way).
 Those are said as such in anamorph's comments, where it meets them.
 
-| Folder | Plan | Status | Reproduction |
+| Folder | Plan | Status | Reproduction (run 2026-12-19) |
 |---|---|---|---|
-| `llvm/hexagon-cmp-n1-immext` | 0.10 | not filed | `repro.s` and a flake |
-| `llvm/hexagon-hwloops-several-exits` | 0.10 | not filed; not confirmed | none kept: to do |
-| `ti-cl2000/cut-sum-added-uncut` | 0.13 | not filed | `repro.c`, written from the record, not run |
-| `ti-cl2000/signed-product-narrowed` | 0.13 | not filed; to check first | `repro.c`, written from the record, not run |
-| `ti-cl2000/widened-unsigned-compared-signed` | 0.8 | not filed | `repro.c`, written from the record, not run |
-| `unicorn/device-read-twice` | 0.11 | not filed; not confirmed | none kept: to do |
+| `llvm/hexagon-cmp-n1-immext` | 0.10 | not filed | `repro.s` and a flake: `BUG` |
+| `llvm/hexagon-hwloops-several-exits` | 0.10 | not filed | `repro.c` under qemu-hexagon: `BUG` at -O1 and -Os |
+| `ti-cl2000/cut-sum-added-uncut` | 0.13 | not filed | `repro.c`: the listing at -O0 to -O2 |
+| `ti-cl2000/signed-product-narrowed` | 0.13 | not filed | `repro.c`: the listing at -O0 to -O2 |
+| `ti-cl2000/widened-unsigned-compared-signed` | 0.8 | not filed | `repro.c`: the listing at -Ooff |
 
 The three of TI's compiler were `test` lines of `anamorph.md` before
 (found by its round trip): they are the compiler's, and only here now.
@@ -143,5 +150,15 @@ From the same history; none has a folder:
   across a call to a function it can see, a multiplication and an addition
   of floats made one operation. These are anamorph's lines (`undefined`,
   `assume`), not the compilers' bugs.
+- Unicorn sometimes reading a device twice for one instruction (plan 0.11:
+  `roundtrip/functions.py` counts a difference only if two new machines
+  show it again). No reproduction: against Unicorn 2.1.4's C API, a
+  Cortex-M3 loading from a device mapped with `uc_mmio_map`, beside loads
+  and stores to pages a hook maps on first use, with block and code hooks,
+  with an instruction count, run four times with and without a flush of
+  the translated code, and an LDM and an LDRD whose second word falls on an
+  unmapped page: the device was read once each time. What made it read
+  twice in `functions.py` is not known; it may be the harness's. A
+  reproduction would bring it back as a folder.
 - No crash of gcc, clang, qemu or nix is written down in the commits, the
   plans or the code.

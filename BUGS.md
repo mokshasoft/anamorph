@@ -60,9 +60,12 @@ A fix that only patches the symptom, or that skips step 2, is not done.
 - A bug of anamorph: a line in `bugs/anamorph.md`, its place, what found
   it, its kind and the plan; then the counts at the top made again.
 - A bug of another tool (a compiler, a disassembler, an emulator): a folder
-  `bugs/<tool>/<name>/` with what is wrong, the versions, a reproduction,
-  how anamorph goes around it and a status. Steps 1 and 4 apply to the way
-  around it; filing is done by hand.
+  `bugs/<tool>/<name>/` with a `repro.c` (or `repro.s`, for a disassembler)
+  whose `main` checks the result and prints `BUG` or `OK`, and a README
+  with what is wrong, the versions, the exact commands to build and run it,
+  the output seen, how anamorph goes around it and a status. A bug with no
+  reproduction that shows it is not one yet: it is listed as looked at.
+  Steps 1 and 4 apply to the way around it; filing is done by hand.
 - Either way the plan's last section, **Bugs found**, names it.
 
 `bugs/README.md` says what each column means, and what is not a tool's

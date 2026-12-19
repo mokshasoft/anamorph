@@ -1,38 +1,75 @@
 # cl2000 adds a 16-bit number to a 32-bit one cut to 16 bits as if it had not been cut
 
-Status: not filed.
+Status: not filed. Reproduced in the compiler's listing (2026-12-19); not
+run, as there is no C28x here to run it on.
 
 ## What is wrong
 
-In a 32-bit sum of a 32-bit value cut to 16 bits and a 16-bit value,
-cl2000 adds the 16-bit value to the whole 32 bits (`ADDU ACC,AR4` with all
-of the 32-bit value still in ACC), so the bits above the cut are kept.
+`(uint32_t)(uint16_t)a + b`, with `a` of 32 bits and `b` of 16, is
+compiled at -O0, -O1 and -O2 to `ADDU ACC,AR4` with all of `a` still in
+ACC: the high half of `a` is not cleared, so `f(0x12345, 1)` gives
+`0x12346`, not `0x2346`. Without optimisation (-Ooff) it is right.
 
 ## Tool and versions
 
 TI's C2000 code generation tools, cl2000 22.6.1.LTS (the flake's
-`c2000-cgt`, `isa/c28x/nix/c2000-cgt.nix`), as `roundtrip/run_c28x.py`
-calls it (`-v28 -ml -mt --abi=eabi -O<n> --c11`). At which levels was not
-written down.
+`c2000-cgt`, `isa/c28x/nix/c2000-cgt.nix`), with the options of
+`roundtrip/run_c28x.py`.
 
 ## Reproduction
 
-Not run. `repro.c` is written from the record: the shape the random
-programs avoid. Whether so small a function shows it is not known. With
-the flake's compiler (`nix build .#c2000-cgt`):
+`repro.c`: `f` and a `main` that prints `OK` or `BUG`.
+
+On the host, which says what the C means (and that it has no undefined
+behaviour):
 
 ```sh
-cl2000 -v28 -ml -mt --abi=eabi -O2 --c11 --keep_asm -c repro.c
+clang -std=c11 -O1 -fsanitize=undefined -fno-sanitize-recover repro.c -o host && ./host
 ```
 
-and read `repro.asm`: `f(0x12345, 1)` must return `0x2346`, and the sum
-must not be made of all of `a`.
+```
+f(0x12345, 1) = 0x2346, expected 0x2346: OK
+```
 
-What showed it: the random programs of `roundtrip/random_c.py --seed 918
---count 12` as the script was before the change (`git show
-ef5f0a8^:roundtrip/random_c.py`), in the C28x round trip
-(`roundtrip/run_c28x.py`). Which program and function was not written
-down.
+For the C28x, with `CGT` the compiler (`nix build .#c2000-cgt`; here
+`/nix/store/p9227x34d4yng2nznzgh7zcs889c89ha-ti-cgt-c2000-22.6.1.LTS`):
+
+```sh
+for o in off 0 1 2; do
+  $CGT/bin/cl2000 -v28 -ml -mt --abi=eabi -O$o --c11 -I$CGT/include -n repro.c
+  mv repro.asm repro.O$o.asm
+  echo "== -O$o"; sed -n '/^||f||:/,/LRETR/p' repro.O$o.asm | grep -E '^\s+[A-Z]' | sed 's/;.*//'
+done
+```
+
+```
+== -Ooff
+        ADDB      SP,#4
+        MOV       *-SP[3],AR4
+        MOVL      *-SP[2],ACC
+        MOVU      ACC,*-SP[2]
+        ADDU      ACC,*-SP[3]
+        SUBB      SP,#4
+        LRETR
+== -O0
+        ADDU      ACC,AR4
+        LRETR
+== -O1
+        ADDU      ACC,AR4
+        LRETR
+== -O2
+        ADDU      ACC,AR4
+        LRETR
+```
+
+`a` comes in ACC and `b` in AR4 (TI's convention: 32 bits first). At -Ooff
+`MOVU ACC,*-SP[2]` loads the low half of `a` alone, zero-extended; at -O0
+to -O2 nothing clears AH before `ADDU`.
+
+The program links for the C28x (`cl2000 ... -O2 -c repro.c`, then
+`lnk2000 --abi=eabi --ram_model -i$CGT/lib repro.obj ../../../roundtrip/c28x.cmd -l
+rts2800_ml_eabi.lib -o repro.out`), but there is no C28x or simulator here
+to run it: on one it should print `BUG` at -O0 to -O2.
 
 ## How anamorph goes around it
 
@@ -41,5 +78,5 @@ is the same number.
 
 ## Found
 
-Plan 0.13, section 4, by the C28x round trip of the random programs. It was a `test` line of
-`anamorph.md` before this folder.
+Plan 0.13, section 4, by the C28x round trip of the random programs. It was
+a `test` line of `anamorph.md` before this folder.

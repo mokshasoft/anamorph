@@ -10,8 +10,10 @@ objdump" on 2026-12-18).
   compare-with-#-1-and-jump, and prints a wrong target.
 - Tool: LLVM 21.1.8 (`llvm-mc`, `llvm-objdump`), as below.
 - Reproduction: `repro.s`, run by this folder's flake (`nix run .` in this
-  folder, "Reproduce with Nix" below). It came from `../llvm-bugs/`, outside
-  the repository; not run again since it moved.
+  folder, "Reproduce with Nix" below). Run again here on 2026-12-19: LLVM
+  21.1.8, the listing under "Actual" below, and the last line
+  `BUG: the extender of the compare with -1 is dropped (expected jump:nt
+  0x12345678 at 0x4)`, exit 1.
 - How anamorph goes around it: its Hexagon decoder applies the extender as
   `Hexagon.td` says; `isa/hexagon/tools/hexagon_check.py` counts the
   packets that differ only so apart, and they are no failure (on the
