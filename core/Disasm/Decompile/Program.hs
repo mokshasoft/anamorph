@@ -279,8 +279,12 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
         [ fromInteger v | b <- propagateAll rm f M.empty (functionCode isa sem fs img f)
                         , Store (Const a) (Const v) <- bStmts b, hdVector h a, inImg v ]
       _ -> []
-    -- the constants in a function that could be addresses of others
-    addressesIn fs f = [ a | (_, ss) <- bodyOf f, Set _ (Const v) <- ss, inImg v, let a = fromInteger v, a `S.notMember` fs ]
+    -- the constants in a function that could be addresses of others (not
+    -- of its own code: a loop's start, Hexagon's @loop0@ puts in sa0, or a
+    -- table's base, is no other function)
+    addressesIn fs f = [ a | let body = bodyOf f, let own = S.fromList (map fst body)
+                           , (_, ss) <- body, Set _ (Const v) <- ss, inImg v, let a = fromInteger v
+                           , a `S.notMember` fs, a `S.notMember` own ]
     -- Where nothing tells the address of code from a number ('rmCodePtr'),
     -- what is there does: instructions all through, with a call of a known
     -- function among them. No table of data reads like that.

@@ -28,17 +28,18 @@ import           Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import           Data.List (intercalate, isInfixOf, nub)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isNothing)
+import qualified Data.Set as S
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
   ( Image(Image, imgRead, imgSpans)
-  , Instruction(insnOps)
+  , Instruction(insnOps, insnUnits)
   , Operand(Field)
   , semLift
   )
 import qualified Disasm.IR as L
 import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
-  , St(stMem, stRegs)
+  , St(stMem, stRegs, stUndef)
   , evalE
   , execStmt
   , initSt
@@ -151,10 +152,19 @@ packetOf ws = either (const Nothing) Just (decodePacket at codeBase)
 -- | The packet as the decompiler lifts it; its loop ends go to sa0 and sa1
 -- (where the CFG would say the loops start).
 lifted :: Case -> [L.Stmt]
-lifted c = case packetAt (image (cWords c)) codeBase of
-  Right i -> map lowerStmt (semLift semantics i { insnOps = insnOps i ++ again })
-  Left e -> [L.Todo (show e) L.ReadsAny]
-  where again = [ Field ("again:" ++ n) v | (n, v) <- zip ["lc0", "lc1"] [head (cLoops c), cLoops c !! 2] ]
+lifted c = concatMap snd (packets c)
+
+-- | The packets of the words, one after the other: where each starts, and
+-- its statements.
+packets :: Case -> [(Word64, [L.Stmt])]
+packets c = go codeBase
+  where
+    end = codeBase + 4 * fromIntegral (length (cWords c))
+    go a | a >= end = []
+         | otherwise = case packetAt (image (cWords c)) a of
+             Right i -> (a, map lowerStmt (semLift semantics i { insnOps = insnOps i ++ again })) : go (a + fromIntegral (insnUnits i))
+             Left e -> [(a, [L.Todo (show e) L.ReadsAny])]
+    again = [ Field ("again:" ++ n) v | (n, v) <- zip ["lc0", "lc1"] [head (cLoops c), cLoops c !! 2] ]
 
 -- ---------------------------------------------------------------------------
 -- The named cases
@@ -196,13 +206,112 @@ named getExe = do
         , mk "a store and a jump on both arms of a new predicate (jump)" [0x10404040, 0x4281c208] (at 1 inData) 0 [0, 0, 0, 0]
         , mk "a field inserted" [0x8f04c563] (at 3 0xffffffff `zipAt` (4, 0x12345675)) 0 [0, 0, 0, 0]
         , mk "a bit set in memory" [0x3f01c063] (at 1 inData) 0 [0, 0, 0, 0]
-        ]
+          -- { memb(r1+#0) = #-128; r0 = memh(r3+#0) }: slot 1 before slot 0
+        , mk "a store and a load of it in one packet: the load sees the store" [0x3c016000, 0x9143c000]
+            (at 1 (inData + 1) `zipAt` (3, inData)) 0 [0, 0, 0, 0]
+        ] ++ floats mk base ++ others mk base
   outs <- runOracle exe cases
   pure $ conjoin (property True : [ counterexample (show c ++ "\n  " ++ why) False
                                   | (c, v) <- zip cases (zipWith judge cases outs), Just why <- [failed v] ])
   where
     zipAt xs (k, v) = [ if i == k then v else x | (i, x) <- zip [0 :: Int ..] xs ]
     failed v = case v of { Same -> Nothing; Differ w -> Just w; Skip w -> Just w }
+
+-- | Floating point: each instruction on operands that reach its edges
+-- (zeros of both signs, a denormal, the largest, infinities, a NaN against
+-- a number). A NaN the CPU makes has no value in the IR: such a case is
+-- not compared.
+floats :: (String -> [Word32] -> [Integer] -> Integer -> [Integer] -> Case) -> [Integer] -> [Case]
+floats mk base =
+  [ mk (name ++ " " ++ unwords (map hex vs)) [w] (with (zip [1 ..] vs)) 0 [0, 0, 0, 0]
+  | (name, w) <- singles2, vs <- pairs32 ] ++
+  [ mk (name ++ " " ++ unwords (map hex vs)) [w] (with (zip [0 ..] vs)) 0 [0, 0, 0, 0]
+  | (name, w) <- fused, vs <- triples32 ] ++
+  [ mk (name ++ " " ++ hex a ++ " " ++ hex b) [w] (with (halves 2 a ++ halves 4 b)) 0 [0, 0, 0, 0]
+  | (name, w) <- doubles2, (a, b) <- pairs64 ] ++
+  [ mk (name ++ " " ++ hex v) [w] (with [(1, v `mod` 2 ^ (32 :: Int)), (2, v `mod` 2 ^ (32 :: Int))]) 0 [0, 0, 0, 0]
+  | (name, w) <- from32, v <- ones32 ] ++
+  [ mk (name ++ " " ++ hex v) [w] (with (halves 2 v)) 0 [0, 0, 0, 0]
+  | (name, w) <- from64, v <- ones64 ] ++
+  [ mk ("a product of doubles " ++ hex a ++ " " ++ hex b) dfmpy (with (halves 0 a ++ halves 2 b)) 0 [0, 0, 0, 0]
+  | (a, b) <- pairs64 ++ products ] ++
+  -- the first approximations: their tables whole, and the edges
+  [ mk ("sfrecipa " ++ unwords (map hex vs)) [0xebe1c280] (with (zip [1 ..] vs)) 0 [0, 0, 0, 0]
+  | vs <- pairs32 ++ [ [0x3f800000, 0x3f800000 + k * 0x10000] | k <- [0 .. 127] ]
+                  ++ [ [0x7e000000, 0x00400000], [0x00400000, 0x7e000000], [0x00000003, 0x7f000000], [0x0c000000, 0x7e800000] ] ] ++
+  [ mk ("sfinvsqrta " ++ hex v) [0x8be1c000] (with [(1, v)]) 0 [0, 0, 0, 0]
+  | v <- ones32 ++ [ e + k * 0x20000 | e <- [0x3f800000, 0x40000000], k <- [0 .. 63] ] ++ [0x00400000, 0x0c800000, 0x0c000000] ] ++
+  -- { p0 = r3 } { r0 += sfmpy(r1,r2,p0):scale }
+  [ mk ("r0 += sfmpy:scale " ++ hex sc ++ " " ++ unwords (map hex vs)) [0x8543c000, 0xef61c280] (with ((3, sc) : zip [0 ..] vs)) 0 [0, 0, 0, 0]
+  | sc <- [0, 5, 0xfffffffb, 0x80, 0x7f, 0x17f], vs <- triples32 ]
+  where
+    with kvs = [ maybe x id (lookup i kvs) | (i, x) <- zip [0 :: Int ..] base ]
+    halves k v = [(k, v `mod` 2 ^ (32 :: Int)), (k + 1, v `div` 2 ^ (32 :: Int))]
+    singles2 = [ ("sfadd", 0xeb01c200), ("sfsub", 0xeb01c220), ("sfmpy", 0xeb41c200), ("sfmin", 0xeb81c220)
+               , ("sfmax", 0xeb81c200), ("sfcmp.eq", 0xc7e1c260), ("sfcmp.gt", 0xc7e1c280), ("sfcmp.ge", 0xc7e1c200)
+               , ("sfcmp.uo", 0xc7e1c220) ]
+    fused = [ ("r0 += sfmpy", 0xef01c280), ("r0 -= sfmpy", 0xef01c2a0), ("r0 += sfmpy:lib", 0xef01c2c0), ("r0 -= sfmpy:lib", 0xef01c2e0) ]
+    doubles2 = [ ("dfadd", 0xe802c460), ("dfsub", 0xe882c460), ("dfmin", 0xe8c2c460), ("dfmax", 0xe822c460)
+               , ("dfcmp.eq", 0xd2e2c400), ("dfcmp.gt", 0xd2e2c420), ("dfcmp.ge", 0xd2e2c440), ("dfcmp.uo", 0xd2e2c460) ]
+    from32 = [ ("convert_w2sf", 0x8b41c000), ("convert_uw2sf", 0x8b21c000), ("convert_w2df", 0x8482c040)
+             , ("convert_uw2df", 0x8482c020), ("convert_sf2df", 0x8482c000), ("convert_sf2w:chop", 0x8b81c020)
+             , ("convert_sf2uw:chop", 0x8b61c020), ("convert_sf2d:chop", 0x8482c0c0), ("convert_sf2ud:chop", 0x8482c0a0) ]
+    from64 = [ ("convert_df2sf", 0x8802c020), ("convert_d2df", 0x80e2c060), ("convert_ud2df", 0x80e2c040)
+             , ("convert_d2sf", 0x8842c020), ("convert_ud2sf", 0x8822c020), ("convert_df2w:chop", 0x88e2c020)
+             , ("convert_df2uw:chop", 0x88a2c020), ("convert_df2d:chop", 0x80e2c0c0), ("convert_df2ud:chop", 0x80e2c0e0) ]
+    -- { r5:4 = dfmpyfix(r1:0,r3:2); r7:6 = dfmpyfix(r3:2,r1:0) } { r9:8 = dfmpyll(r5:4,r7:6) }
+    -- { r9:8 += dfmpylh(r5:4,r7:6) } { r9:8 += dfmpylh(r7:6,r5:4) } { r9:8 += dfmpyhh(r5:4,r7:6) }
+    dfmpy = [0xe8404264, 0xe842c066, 0xe8a4c668, 0xea04c668, 0xea06c468, 0xea84c668]
+    specials32 = [0, 0x80000000, 1, 0x80000001, 0x7f7fffff, 0x7f800000, 0xff800000, 0x3f800000, 0xbfc00000, 0x7fc00000]
+    pairs32 = [ [a, b] | a <- specials32, b <- specials32 ] ++
+              [[0x3fc00000, 0x40100000], [0x4b000001, 0x4afffffe], [0x00800000, 0x3f000000], [0x5f000000, 0x5f000001]]
+    -- (the last: a product and a sum that a double rounds to a tie, and so
+    -- to the wrong single; a fused multiply-add rounds once)
+    triples32 = [ [c, a, b] | (a, b, c) <- [ (0x3fc00000, 0x40100000, 0x3f800000), (0x4b000001, 0x4afffffe, 0x62800001)
+                                          , (0x4b000001, 0x4afffffe, 0xe2800001), (0x7f7fffff, 0x40000000, 0xff7fffff)
+                                          , (0x00000001, 0x3f000000, 0x00000001), (0x80000000, 0x3f800000, 0)
+                                          , (0, 0x3f800000, 0x80000000), (0x7f800000, 0, 0x3f800000), (0x3eaaaaab, 0x40400000, 0xbf800000)
+                                          , (0x7f800000, 0x3f800000, 0xff800000), (0x7f800000, 0xbf800000, 0xff800000)
+                                          , (0x7f000000, 0x40000000, 0x7f000000), (0x80000000, 0x7f800000, 0x3f800000)
+                                          , (0x7f7fffff, 0x7f7fffff, 0), (0x00000000, 0x80000000, 0x80000000) ] ]
+    specials64 = [0, 0x8000000000000000, 1, 0x800fffffffffffff, 0x7fefffffffffffff, 0x7ff0000000000000, 0xfff0000000000000
+                 , 0x3ff0000000000000, 0xbff8000000000000, 0x7ff8000000000000, 0x0010000000000000]
+    pairs64 = [ (a, b) | a <- specials64, b <- specials64 ]
+    products = [ (0x3ff199999999999a, 0x400921fb54442d18), (0x0000000000000003, 0x4330000000000001), (0x2000000000000001, 0x1ff0000000000003)
+               , (0x3fefffffffffffff, 0x3ff0000000000001), (0x000fffffffffffff, 0x3ff0000000000001), (0x5fefffffffffffff, 0x5ff0000000000001)
+               , (0xc3d5555555555555, 0x0012345678abcdef), (0x8000000000000005, 0x7fe0000000000000) ]
+    ones32 = [0, 0x80000000, 1, 0xffffffff, 0x7fffffff, 0x7f7fffff, 0x7f800000, 0xff800000, 0x3f800000, 0xbfc00000, 0x7fc00000
+             , 0x4f000000, 0xcf000000, 0x4f800000, 0x5f000000, 0xdf000000, 0x5f800000, 0x00000001, 0x3f000000, 0xbf7fffff, 0x01000001]
+    ones64 = [0, 0x8000000000000000, 1, 0xffffffffffffffff, 0x7fffffffffffffff, 0x7fefffffffffffff, 0x7ff0000000000000
+             , 0x3ff0000000000000, 0xbff8000000000000, 0x41dfffffffc00000, 0x41e0000000000000, 0xc1e0000000000000, 0x41f0000000000000
+             , 0x43e0000000000000, 0xc3e0000000000000, 0x43f0000000000000, 0x43efffffffffffff, 0xbfefffffffffffff
+             , 0x0020000000000001, 0x8000000000000001, 0x00000000ffffffff, 0x0000010000000003, 0xfffffeffffffffff ]
+
+-- | Integer instructions the corpus needs beside the rest.
+others :: (String -> [Word32] -> [Integer] -> Integer -> [Integer] -> Case) -> [Integer] -> [Case]
+others mk base =
+  [ mk (name ++ " " ++ unwords (map hex vs)) ws (with (zip [1 ..] vs)) 0 [0, 0, 0, 0]
+  | (name, ws) <- [ (n, [w]) | (n, w) <- ops ] ++ packets, vs <- operands ]
+  where
+    with kvs = [ maybe x id (lookup i kvs) | (i, x) <- zip [0 :: Int ..] base ]
+    ops = [ ("pmpyw", 0xe542c3e0), ("add:raw:lo", 0xd362c4c0), ("add:raw:hi", 0xd362c4e0), ("add:<<16", 0xd542c100)
+          , ("sub:<<16", 0xd562c120), ("bitsplit", 0x88c2c580), ("swiz", 0x8c81c0e0), ("popcount", 0x8862c060)
+          , ("rol", 0x8c01c760), ("rol of a pair", 0x8002c560), ("rol of a pair, subtracted", 0x8202e560)
+          , ("mask", 0x8d00e560), ("togglebit", 0xc681c280), ("tstbit", 0xc701c200)
+          , ("setbit", 0xc681c200), ("clrbit", 0xc681c240), ("vlsrw", 0x8042c520), ("vlslw", 0xc302c4c0)
+          , ("vasrw", 0xc302c400), ("vaslw", 0x8042c340)
+          , ("vasrw into one register", 0x88c2c540), ("vasrw by a register into one", 0xc502c440)
+          , ("cl0 of a pair", 0x8842c040), ("cl1 of a pair", 0x8842c080), ("ct0 of a pair", 0x88e2c040)
+          , ("clb", 0x8c02c080), ("clb of a pair", 0x8842c000), ("add(clb(pair),#-5)", 0x8862fb40)
+          , ("add(clb,#7)", 0x8c22c700), ("normamt of a pair", 0x8862c000), ("normamt", 0x8c02c0e0)
+          , ("insert into a pair", 0x83a2cd20), ("extractu of a pair", 0x81a2cd20)
+          , ("extractu by a pair", 0xc902c400), ("extractu of a pair by a pair", 0xc102c400)
+          , ("dfclass, all", 0xdc82c3f0), ("dfclass, normal or subnormal", 0xdc82c0d0), ("sfclass", 0x85e2d900) ]
+    -- { p0 = r4 }, { r1:0 = vmux(p0,r3:2,r5:4) }
+    packets = [ ("vmux", [0x8544c000, 0xd102c400]) ]
+    operands = [ [a, b, c, d, e] | (a, b, c, d, e) <- [ (0x12345678, 0x9abcdef0, 0xdeadbeef, 0x80000001, 0xffffffff), (0xffffffff, 31, 32, 0x7fffffff, 1)
+                                                     , (0x8000, 0x7f, 0xffffffc0, 3, 0x40), (0xedb88320, 0x04c11db7, 0, 0xfffffff0, 0x3f)
+                                                     , (0, 0, 0, 0xffffffc1, 0x20) ] ]
 
 -- ---------------------------------------------------------------------------
 -- Random packets
@@ -386,19 +495,22 @@ judge c out = case words out of
         next = codeBase + 4 * fromIntegral (length (cWords c))
     in case [ t | L.Todo t _ <- ss ] of
          t : _ -> Differ ("not lifted: " ++ t)
-         [] -> case run st0 (map wrapAddr ss) of
+         [] -> case runAll st0 codeBase (64 :: Int) of
            Left why -> Skip ("lifter: " ++ why)
-           Right (st, to) ->
-             let exitIR = case to of
+           Right (st, t) ->
+             let to = Just t
+                 exitIR = case to of
                    Nothing -> Just (0 :: Integer)
-                   Just t | t == next -> Just 0
-                          | t == exitA -> Just 1
-                          | t == exitB -> Just 2
-                          | otherwise -> Nothing
+                   Just t' | t' == next -> Just 0
+                           | t' == exitA -> Just 1
+                           | t' == exitB -> Just 2
+                           | otherwise -> Nothing
                  names = [ 'r' : show i | i <- [0 .. 27 :: Int] ] ++ ["p3:0", "sa0", "lc0", "sa1", "lc1"]
                  got r = if r == "p3:0" then Just (sum [ maybe 0 id (evalE st (L.RegE ('p' : show i))) * 256 ^ i | i <- [0 .. 3 :: Integer] ])
                          else evalE st (L.RegE r)
-                 regDiffs = [ r ++ ": cpu " ++ hex v ++ ", ir " ++ maybe "?" hex g | (r, v) <- zip names vals, let g = got r, g /= Just v ]
+                 -- (no value in the IR: a NaN, as the CPU's must be)
+                 regDiffs = [ r ++ ": cpu " ++ hex v ++ ", ir " ++ maybe "?" hex g | (r, v) <- zip names vals, let g = got r, g /= Just v
+                            , not (g == Nothing && nan32 v) ]
                  byteIR a = evalE st (L.MemE (L.Const (toInteger dataBase + a)) 8)
                  written = [ a - toInteger dataBase | a <- M.keys (stMem st), a >= toInteger dataBase, a < toInteger dataBase + dataLen ]
                  memDiffs = [ "byte " ++ hex a ++ ": cpu " ++ hex v ++ ", ir " ++ maybe "?" hex (byteIR a)
@@ -413,6 +525,14 @@ judge c out = case words out of
     splitOn ch s = case break (== ch) s of
       (a, []) -> [a]
       (a, _ : more) -> a : splitOn ch more
+    -- the packets from one address on: a packet that falls through goes on
+    -- to the next, a jump to one of them goes there; anywhere else ends it
+    pkts = packets c
+    runAll st a fuel = case lookup a pkts of
+      Just ps | fuel > 0 -> run st (map wrapAddr ps) >>= \(st', to) ->
+        runAll st' (maybe (head ([ b | (b, _) <- pkts, b > a ] ++ [codeBase + 4 * fromIntegral (length (cWords c))])) id to) (fuel - 1)
+      Just _ -> Left "too many packets"
+      Nothing -> Right (st, a)
     run :: St -> [L.Stmt] -> Either String (St, Maybe Word64)
     run st [] = Right (st, Nothing)
     run st (s : more) = case s of
@@ -423,6 +543,8 @@ judge c out = case words out of
       L.Goto t -> Right (st, Just t)
       L.Ret -> Left "return"
       L.Call {} -> Left "call"
+      -- a value the IR does not give (a NaN): the register has none
+      L.Set r e | Nothing <- evalE st e -> run (sync s st { stUndef = S.insert r (stUndef st) }) more
       _ -> execStmt cfg0 st s >>= \(st', _) -> run (sync s st') more
     cfg0 = Cfg { cfgBits = bits, cfgResults = [], cfgClobber = const [] }
 
@@ -446,24 +568,36 @@ wrapAddr s = case s of
 -- | Register widths, as the register model has them.
 bits :: String -> Int
 bits r
-  | ':' `elem` r && r /= "p3:0" = 64
+  | ('r' : _, '_' : 'r' : _) <- break (== '_') r = 64
   | r `elem` ["p0", "p1", "p2", "p3"] = 8
   | take 4 r == "tmp1" && take 5 r == "tmp1_" = 1
   | take 5 r == "tmp8_" = 8
   | take 6 r == "tmp64_" = 64
   | otherwise = 32
 
+-- | A single NaN's bits (the CPU's NaN of a double has them in both halves).
+nan32 :: Integer -> Bool
+nan32 v = (v `shiftR` 23) .&. 0xFF == 0xFF && v .&. 0x7FFFFF /= 0
+
 -- | The views kept in step: a pair and its halves, p3:0 and the predicates.
+-- A register with no value makes its views have none.
 sync :: L.Stmt -> St -> St
+sync s st | L.Set r _ <- s, r `S.member` stUndef st = st { stUndef = S.union (stUndef st) (S.fromList (viewsOf r)) }
+  where
+    viewsOf r = case break (== '_') r of
+      ('r' : hi, '_' : 'r' : lo) -> ['r' : hi, 'r' : lo]
+      _ | 'r' : d <- r, all (`elem` ['0' .. '9']) d, not (null d) ->
+            let n = read d :: Int; l = n - n `mod` 2 in ['r' : show (l + 1) ++ "_r" ++ show l]
+        | otherwise -> []
 sync s st = case s of
   L.Set r _
-    | r == "p3:0" -> let v = val r in foldl (\acc i -> put ('p' : show i) ((v `shiftR` (8 * i)) .&. 0xFF) acc) st [0 .. 3 :: Int]
-    | r `elem` ["p0", "p1", "p2", "p3"] -> put "p3:0" (sum [ val ('p' : show i) `shiftL` (8 * i) | i <- [0 .. 3 :: Int] ]) st
-    | (hi, ':' : lo) <- break (== ':') r, take 1 hi == "r" ->
+    | r == "p3_p0" -> let v = val r in foldl (\acc i -> put ('p' : show i) ((v `shiftR` (8 * i)) .&. 0xFF) acc) st [0 .. 3 :: Int]
+    | r `elem` ["p0", "p1", "p2", "p3"] -> put "p3_p0" (sum [ val ('p' : show i) `shiftL` (8 * i) | i <- [0 .. 3 :: Int] ]) st
+    | (hi, '_' : 'r' : lo) <- break (== '_') r, take 1 hi == "r" ->
         let v = val r in put ('r' : lo) (v .&. 0xFFFFFFFF) (put hi (v `shiftR` 32) st)
     | 'r' : d <- r, all (`elem` ['0' .. '9']) d, not (null d) ->
         let n = read d :: Int; l = n - n `mod` 2
-            pr = 'r' : show (l + 1) ++ ":" ++ show l
+            pr = 'r' : show (l + 1) ++ "_r" ++ show l
         in put pr (val ('r' : show (l + 1)) `shiftL` 32 .|. val ('r' : show l)) st
   _ -> st
   where
@@ -477,9 +611,9 @@ regInit c r = M.findWithDefault 0 r m
     m = M.unions
       [ rs
       , M.fromList [ ('p' : show i, (cPreds c `shiftR` (8 * i)) .&. 0xFF) | i <- [0 .. 3 :: Int] ]
-      , M.fromList [("p3:0", cPreds c)]
+      , M.fromList [("p3_p0", cPreds c)]
       , M.fromList (zip ["sa0", "lc0", "sa1", "lc1"] (cLoops c))
-      , M.fromList [ ('r' : show (l + 1) ++ ":" ++ show l, M.findWithDefault 0 ('r' : show (l + 1)) rs `shiftL` 32 .|. M.findWithDefault 0 ('r' : show l) rs)
+      , M.fromList [ ('r' : show (l + 1) ++ "_r" ++ show l, M.findWithDefault 0 ('r' : show (l + 1)) rs `shiftL` 32 .|. M.findWithDefault 0 ('r' : show l) rs)
                    | l <- [0, 2 .. 26 :: Int] ] ]
 
 propCpu :: IO FilePath -> Property

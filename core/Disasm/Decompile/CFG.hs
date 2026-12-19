@@ -414,15 +414,30 @@ liftInsns isa liftInsn funcs img entry =
         (foldr close done [ (insn, fromInteger end) | insn <- M.elems seen, Field "until" end <- insnOps insn ])
         agains
       where
-        -- a loop's end: the first after its start (before another loop of
-        -- the same counter starts), else the last before it (a loop laid
-        -- out rotated, entered in the middle)
+        -- a loop's end: the nearest that ends it on a path from its start
+        -- (not through where another loop of the same counter is set up);
+        -- where the code is laid out does not say (a loop laid out rotated,
+        -- entered in the middle, ends before it starts, and may be followed
+        -- by another loop's end). If no path reaches one, the first after
+        -- the start, else the last before it.
         agains = M.fromListWith (++)
           [ (insnAddr x, [Field ("again:" ++ k) s])
-          | (k, s) <- starts, let ends = [ x | x <- M.elems seen, ("ends:" ++ k) `elem` [ m | Field m _ <- insnOps x ] ]
-          , x : _ <- [ [ x | x <- ends, insnAddr x >= fromInteger s
+          | (k, s) <- starts, let ends = [ x | x <- M.elems seen, ends' k x ]
+          , x : _ <- [ maybe [] pure (reach k (fromInteger s))
+                       ++ [ x | x <- ends, insnAddr x >= fromInteger s
                            , null [ () | (k', s') <- starts, k' == k, s' > s, fromInteger s' <= insnAddr x ] ]
                        ++ reverse [ x | x <- ends, insnAddr x < fromInteger s ] ] ]
+        ends' k x = ("ends:" ++ k) `elem` [ m | Field m _ <- insnOps x ]
+        -- breadth first from the start, over what is lifted so far
+        reach k s0 = bfs [s0] S.empty
+          where
+            bfs [] _ = Nothing
+            bfs (a : q) vis
+              | a `S.member` vis = bfs q vis
+              | Just x <- M.lookup a seen, ends' k x = Just x
+              | Just x <- M.lookup a seen, a /= s0, ("starts:" ++ k) `elem` [ m | Field m _ <- insnOps x ] = bfs q (S.insert a vis)
+              | Just (nxt, ss) <- M.lookup a done = bfs (q ++ concatMap targetOf ss ++ [ nxt | not (any noFall ss) ]) (S.insert a vis)
+              | otherwise = bfs q (S.insert a vis)
         starts = nub [ (k, s) | insn <- M.elems seen, Field n s <- insnOps insn, Just k <- [stripPrefix "starts:" n] ]
         relift a fs done' = case M.lookup a seen of
           Just x -> let x' = x { insnOps = insnOps x ++ nub fs } in insert x' (lifted x') done'

@@ -10,13 +10,14 @@ import qualified Data.Set as S
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
   ( Image(Image, imgRead, imgSpans)
-  , Instruction(insnUnits)
+  , Instruction(insnMnemonic, insnUnits)
   , Isa(isaDecode, isaFormat, isaSem)
   , semLift
   , semRegs
   , unitAt
   )
 import           Disasm.Decompile.CFG (BlockOf(bStart, bTerm), CfgStmt(succsOf), functionBlocks)
+import           Disasm.Decompile.Program (Program(pFuncs), buildProgram)
 import           Disasm.ISA.Hexagon (Pos(posLast, posPacket, posSlot), slot)
 import qualified Disasm.ISA.Hexagon as Hexagon
 import           Test.Tasty (TestTree, testGroup)
@@ -54,6 +55,10 @@ hexagonTests = testGroup "Hexagon decoder"
   , testProperty "a packet is what the decompiler decodes" $ once $
       let img = image [0x10004008, 0x5800c00a, 0x7f00c000]
       in fmap insnUnits (unitAt Hexagon.isa img 0) === Right 8 .&&. fmap insnUnits (unitAt Hexagon.isa img 8) === Right 4
+  , testProperty "a word inside a packet is no packet of its own" $ once $
+      -- { immext(#0x1540); call ... }: the call read alone goes elsewhere
+      let img = image [0x00004055, 0x5a00c068]
+      in fmap insnMnemonic (unitAt Hexagon.isa img 4) === Right ".word" .&&. fmap insnUnits (unitAt Hexagon.isa img 0) === Right 8
   , testProperty "two jumps in one packet: one branch, the first taken wins" $ once $
       -- { p0 = cmp.eq(r0,#0); if (p0.new) jump:nt 0x10; jump 0x14 }, nops,
       -- { jumpr r31 }, { r0 = #1; jumpr r31 }
@@ -65,6 +70,34 @@ hexagonTests = testGroup "Hexagon decoder"
       let bs = blocksOf [0x6900c029, 0xb0008020, 0x7f00c000, 0x529fc000]
       in counterexample (unlines (map show bs)) $
            [ (bStart b, succsOf (bTerm b)) | b <- bs ] === [(0, [4]), (4, [0xc, 5]), (5, [4]), (0xc, [])]
+  , testProperty "two loops of one counter, each laid out rotated: each ends at its own end" $ once $
+      -- { loop0(0x14,#3); jump 0x14 }, 8: { r0 = add(r0,#1); nop }:endloop0,
+      -- { jump 0x1c }, 0x14: { r1 = add(r1,#1); jump 0x8 },
+      -- 0x1c: { loop0(0x30,#2); jump 0x30 }, 0x24: { r2 = add(r2,#1); nop }:endloop0,
+      -- { jumpr r31 }, 0x30: { r3 = add(r3,#1); jump 0x24 }
+      -- (the first loop's end is not the first end after its start)
+      let bs = blocksOf [ 0x6900410b, 0x5800c00a, 0xb0008020, 0x7f00c000, 0x5800c006, 0xb0014021, 0x59fffffa
+                        , 0x6900410a, 0x5800c00a, 0xb0028022, 0x7f00c000, 0x529fc000, 0xb0034023, 0x59fffffa ]
+          back = [ (bStart b, t) | b <- bs, t <- succsOf (bTerm b), t `elem` [0x14, 0x30] ]
+      in counterexample (unlines (map show bs)) $
+           back === [(0, 0x14), (9, 0x14), (0x1c, 0x30), (0x25, 0x30)]
+  , testProperty "a jump by a table: a switch over its cases" $ once $
+      -- { p0 = cmp.gtu(r0,#2); if (p0.new) jump:nt 0x24 }, { r1 = add(pc,##0x24) },
+      -- { r0 = memw(r1+r0<<#2) }, { r1 = add(r1,r0) }, { jumpr r1 },
+      -- three cases and the default ({ r0 = #k; jumpr r31 }), the table of
+      -- their offsets from it at 0x28
+      let bs = blocksOf [ 0x1100c212, 0x00004000, 0x6a49d201, 0x3a81e000, 0xf301c001, 0x5281c000
+                        , 0x48a03fc0, 0x48b03fc0, 0x48c03fc0, 0x48003fc0, 0xfffffff0, 0xfffffff4, 0xfffffff8 ]
+      in counterexample (unlines (map show bs)) $
+           [ succsOf (bTerm b) | b <- bs, bStart b == 4 ] === [[0x18, 0x1c, 0x20]]
+  , testProperty "a loop's start is no function" $ once $
+      -- { loop0(0x4,#3) }, 4: { call 0x14 }, { nop; nop }:endloop0,
+      -- { jumpr r31 }, 0x14: { jumpr r31 }: sa0 holds 4, an address of
+      -- code that calls a known function, but of the function's own code
+      case isaSem Hexagon.isa of
+        Just sem -> S.toList (pFuncs (buildProgram Hexagon.isa sem (image [0x6900c00b, 0x5a00c008, 0x7f008000, 0x7f00c000, 0x529fc000, 0x529fc000]) [0]))
+                      === [0, 0x14]
+        Nothing -> counterexample "no semantics" False
   ]
   where
     blocksOf ws = case isaSem Hexagon.isa of

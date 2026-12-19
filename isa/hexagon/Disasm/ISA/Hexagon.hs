@@ -39,7 +39,7 @@ module Disasm.ISA.Hexagon
   ) where
 
 import           Data.Bits ((.&.), (.|.), shiftL, shiftR)
-import           Data.List (intercalate)
+import           Data.List (intercalate, isInfixOf)
 import           Data.Word (Word16, Word32, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
@@ -55,14 +55,21 @@ import           Disasm.Core
 import           Disasm.ISA.Hexagon.Decode
   ( Insn(Insn, iExtended, iOp, iVals)
   , Packet(pkAddr, pkLoop0, pkLoop1, pkWords)
+  , Row(rAsm, rSpecs)
   , Slot
+  , Spec(spName)
   , Val(VImm, VReg, VTarget)
   , decodePacket
   , packetStart
   , render
+  , rowOf
   , slotInsns
   )
-import           Disasm.ISA.Hexagon.Op (Op(J2_loop0i, J2_loop0r, J2_loop1i, J2_loop1r))
+import           Disasm.ISA.Hexagon.Op
+  ( Op
+        ( A2_add, C4_addipc, J2_jumpr, J2_loop0i, J2_loop0r, J2_loop1i, J2_loop1r, L4_loadri_rr,
+          SA1_addrx )
+  )
 import           Disasm.ISA.Hexagon.Sem (semantics)
 import           Numeric (showHex)
 
@@ -100,10 +107,16 @@ decodeAt img a = case fetch32 img a of
         , insnRaw = halves w, insnComment = Nothing }
     _ -> dotWord a w
 
--- | The packet that starts at an address, as one instruction.
+-- | The packet that starts at an address, as one instruction. An address
+-- inside another packet (the words before it make one that holds it) is a
+-- @.word@: what its word would say from there is not what runs (a @call@
+-- after its extender, read without it, goes elsewhere), and a sweep for
+-- calls ("Disasm.Decompile.Program") reads every word so.
 packetAt :: Image -> Word64 -> Either DecodeError Instruction
 packetAt img a = case fetch32 img a of
   Nothing -> Left (DecodeError a "fetch past end of image")
+  Just w | Just s <- packetStart (fetch32 img) a, s /= a
+         , Right p <- decodePacket (fetch32 img) s, a < pkAddr p + 4 * fromIntegral (length (pkWords p)) -> Right (dotWord a w)
   Just w -> Right $ case decodePacket (fetch32 img) a of
     Right p ->
       let ws = pkWords p
@@ -114,12 +127,107 @@ packetAt img a = case fetch32 img a of
            , insnOps = concat [ wordOps p k s | (k, (_, s)) <- zip [0 ..] ws ]
                        ++ [ Field ("starts:" ++ lc) (toInteger t) | Insn op (VTarget t : _) _ <- insns, Just lc <- [loopOf op] ]
                        ++ [ Field "ends:lc0" 1 | pkLoop0 p ] ++ [ Field "ends:lc1" 1 | pkLoop1 p ]
+                       ++ jumpTable img p
            , insnRaw = concatMap (halves . fst) ws, insnComment = Nothing }
     Left _ -> dotWord a w
   where
     loopOf op | op `elem` [J2_loop0i, J2_loop0r] = Just "lc0"
               | op `elem` [J2_loop1i, J2_loop1r] = Just "lc1"
               | otherwise = Nothing
+
+-- | A jump by a table, as LLVM makes one of a switch:
+--
+-- > { rb = add(pc,##table) }
+-- > { rx = memw(rb+ri<<#2) }        -- an offset from the table
+-- > { rt = add(rb,rx) }
+-- > { jumpr rt }
+--
+-- (other instructions beside them in their packets; nothing between them
+-- that writes the registers they pass on). The packet of the @jumpr@ gets
+-- each case's target, @Field "case" t@, from the table. How many: what the
+-- bounds check before the load lets through (@cmp.gtu(ri,#n)@ on the index,
+-- not written between: n + 1). Without one, its entries for as long as each
+-- gives the start of a packet in the image (up to 1024; what the check never
+-- lets through, "Disasm.Decompile.Tables" drops); a table longer than its
+-- cases reads the words after it, and a target in the middle of a packet
+-- would split the function's real packets. The packet of the load gets
+-- @Field "index" 1@: the lifter keeps the index there
+-- ("Disasm.ISA.Hexagon.Sem"), which the jump no longer has. Both are found
+-- from the jump, looking back over eight packets.
+jumpTable :: Image -> Packet -> [Operand]
+jumpTable img p =
+  [ Field "case" (toInteger t) | Just (_, base, bound) <- [tableOf img p], t <- entries base bound ]
+    ++ [ Field "index" 1 | or [ True | Insn L4_loadri_rr _ _ <- insnsOf p ]
+                           , any (\q -> fmap (\(a, _, _) -> a) (tableOf img q) == Just (pkAddr p)) (following (3 :: Int) p) ]
+  where
+    entries base bound = go base (maybe 1024 id bound)
+      where
+        go e n
+          | n == 0 = []
+          | Just w <- fetch32 img e
+          , let t = (base + fromIntegral w) .&. 0xFFFFFFFF
+          , t .&. 3 == 0, Just _ <- fetch32 img t
+          , bound /= Nothing || packetStart (fetch32 img) t == Just t = t : go (e + 4) (n - 1)
+          | otherwise = []
+    following k q
+      | k == 0 = []
+      | otherwise = case decodePacket (fetch32 img) (pkAddr q + 4 * fromIntegral (length (pkWords q))) of
+          Right q' -> q' : following (k - 1) q'
+          Left _ -> []
+
+-- | The load of a jump by a table ('jumpTable'), from the packet of its
+-- @jumpr@: the load's packet, the table's address, and how many entries the
+-- bounds check before lets through, if one is found.
+tableOf :: Image -> Packet -> Maybe (Word64, Word64, Maybe Int)
+tableOf img p = do
+  t <- case [ r | Insn J2_jumpr [VReg r] _ <- insnsOf p, r /= "r31" ] of { [r] -> Just r; _ -> Nothing }
+  (_, addI, rest1) <- nearest [t] (before (8 :: Int) (pkAddr p))
+  srcs <- case addI of
+    Insn A2_add [VReg _, VReg s1, VReg s2] _ -> Just [s1, s2]
+    Insn SA1_addrx vs _ -> Just [ v | VReg v <- vs ]
+    _ -> Nothing
+  (loadA, loadI, rest2) <- nearest srcs rest1
+  (b, i) <- case loadI of
+    Insn L4_loadri_rr [VReg d, VReg rb, VReg ri, VImm 2] _ | d `elem` srcs, rb `elem` srcs, d /= rb -> Just (rb, ri)
+    _ -> Nothing
+  (pcA, pcI, _) <- nearest [b] rest2
+  case pcI of
+    Insn C4_addipc [VReg _, VImm k] _ -> Just (loadA, (pcA + fromInteger k) .&. 0xFFFFFFFF, guard i rest2)
+    _ -> Nothing
+  where
+    -- the nearest compare of the index, unsigned, with a constant, before
+    -- anything writes it (a compare in the load's packet reads it as before)
+    guard i ps = case [ n | q <- takeWhile (not . any ((i `elem`) . writes) . insnsOf) ps, Just n <- map (gtu i) (insnsOf q) ] of
+      n : _ | n >= 0, n < 4096 -> Just (fromInteger n + 1)
+      _ -> Nothing
+    gtu i x
+      | "cmp.gtu(" `isInfixOf` rAsm (rowOf (iOp x)) = case dropWhile (/= VReg i) (iVals x) of
+          VReg _ : VImm n : _ -> Just n
+          _ -> Nothing
+      | otherwise = Nothing
+    before k a
+      | k == 0 || a < 4 = []
+      | otherwise = case packetStart (fetch32 img) (a - 4) >>= either (const Nothing) Just . decodePacket (fetch32 img) of
+          Just q | pkAddr q < a -> q : before (k - 1) (pkAddr q)
+          _ -> []
+    -- the nearest packet back that writes one of the registers, the one
+    -- instruction there that does, and the packets before it
+    nearest rs ps = case break (any (any (`elem` rs) . writes) . insnsOf) ps of
+      (_, q : more) -> case [ x | x <- insnsOf q, any (`elem` rs) (writes x) ] of
+        [x] -> Just (pkAddr q, x, more)
+        _ -> Nothing
+      _ -> Nothing
+
+insnsOf :: Packet -> [Insn]
+insnsOf p = [ x | (_, s) <- pkWords p, x <- slotInsns s ]
+
+-- | The registers an instruction writes (a pair: it and both halves).
+writes :: Insn -> [String]
+writes x = concat [ halvesOf r | (sp, VReg r) <- zip (rSpecs (rowOf (iOp x))) (iVals x), take 1 (drop 1 (spName sp)) `elem` ["d", "x", "e", "y"] ]
+  where
+    halvesOf r = case break (== ':') r of
+      ('r' : hi, ':' : lo) -> [r, 'r' : hi, 'r' : lo]
+      _ -> [r]
 
 -- | A word's operands: its instructions', then where it is in its packet.
 wordOps :: Packet -> Int -> Slot -> [Operand]

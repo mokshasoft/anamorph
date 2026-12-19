@@ -38,6 +38,7 @@ done
 step rt-x86 ./build.sh roundtrip --jobs 4 --out "$OUT/rt-x86"
 step rt-arm ./build.sh roundtrip --jobs 4 --arch arm --out "$OUT/rt-arm"
 step rt-a32 ./build.sh roundtrip --jobs 4 --arch a32 --out "$OUT/rt-a32"
+step rt-hexagon ./build.sh roundtrip --jobs 4 --arch hexagon --out "$OUT/rt-hexagon"
 step rt-c28x c28x ./build.sh roundtrip-c28x --jobs 4 --out "$OUT/rt-c28x"
 step asm-x86 ./build.sh roundtrip --jobs 4 --assembly --out "$OUT/asm-x86"
 step asm-arm ./build.sh roundtrip --jobs 4 --arch arm --assembly --out "$OUT/asm-arm"

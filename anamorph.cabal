@@ -147,6 +147,7 @@ library isa-hexagon
   exposed-modules:
       Disasm.ISA.Hexagon
       Disasm.ISA.Hexagon.Decode
+      Disasm.ISA.Hexagon.Float
       Disasm.ISA.Hexagon.Op
       Disasm.ISA.Hexagon.Sem
       Disasm.ISA.Hexagon.Tables
