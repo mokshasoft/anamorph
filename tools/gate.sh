@@ -41,6 +41,7 @@ step rt-a32 ./build.sh roundtrip --jobs 4 --arch a32 --out "$OUT/rt-a32"
 step rt-c28x c28x ./build.sh roundtrip-c28x --jobs 4 --out "$OUT/rt-c28x"
 step asm-x86 ./build.sh roundtrip --jobs 4 --assembly --out "$OUT/asm-x86"
 step asm-arm ./build.sh roundtrip --jobs 4 --arch arm --assembly --out "$OUT/asm-arm"
+step a32-decoder python3 -I isa/armv7a/tools/a32_check.py --lib --random 200000 --jobs 4
 
 A=$(cabal list-bin --offline anamorph | tail -1)
 for notes in "$@"; do
