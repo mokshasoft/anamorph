@@ -35,5 +35,5 @@ plain conversion to a wider signed type; it is written
 
 ## Found
 
-Plan 0.8, by the C28x round trip of the random programs. Before this folder
-it was a `test` row of `docs/bugs-found.md`.
+Plan 0.8, by the C28x round trip of the random programs. It was a `test` line of
+`anamorph.md` before this folder.
