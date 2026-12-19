@@ -186,6 +186,12 @@ functionTests = testGroup "whole functions"
   , testProperty "a function only reached through its address in data is one" $ once $
       let fs = functionsOf (analyse isa (image [[0x4770], [0x0081, 0x0800], [0x2001, 0x4770]]) [])
       in counterexample (show fs) (flash + 0x80 `elem` fs)
+    -- cmp r3,#1; bhi 0x14; adr r2,table; ldr.w pc,[r2,r3,lsl #2]; nop; table: .word 0x08000019, 0x0800001d;
+    -- 0x14: movs r0,#0; bx lr; 0x18: movs r0,#1; bx lr; 0x1c: movs r0,#2; bx lr
+  , testProperty "the cases of a switch through a table of addresses are no functions" $ once $
+      let fs = functionsOf (analyse isa (image [[0x2B01, 0xD807, 0xA201, 0xF852, 0xF023, 0xBF00, 0x0019, 0x0800, 0x001D, 0x0800
+                                                , 0x2000, 0x4770, 0x2001, 0x4770, 0x2002, 0x4770]]) [flash])
+      in counterexample (show fs) (flash `elem` fs && (flash + 0x18) `notElem` fs && (flash + 0x1c) `notElem` fs)
     -- push {r4,lr}; sub sp,#4; cmp r0,#0; itt eq; addeq sp,#4; popeq {r4,pc}; movs r0,#1; add sp,#4; pop {r4,pc}
     -- (one return gives back the frame under an IT: the frame is one on each path)
   , check "a return under an IT that gives back the frame" 0 [[0xB510, 0xB081, 0x2800, 0xBF04, 0xB001, 0xBD10, 0x2001, 0xB001, 0xBD10]]

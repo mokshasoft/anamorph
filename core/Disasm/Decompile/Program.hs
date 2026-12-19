@@ -265,7 +265,13 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- handlers, a pointer's initial value): a word, at a place one is kept,
     -- that the plugin recognises as a code pointer, to what reads as a
     -- function: instructions all through, that return or call
-    inData = [ p | a <- everyUnits img (fromIntegral perWord), Just v <- [wordAt a], Just p <- [rmCodePtr rm v], inImage img p, readsAsFunction p ]
+    -- (but not one inside a function found otherwise: the targets of a
+    -- switch's table of addresses are its cases)
+    inData = [ p | p <- inData0, not (any (\q -> q /= p && p `S.member` startsOf q) (S.toList others ++ inData0)) ]
+    inData0 = [ p | a <- everyUnits img (fromIntegral perWord), Just v <- [wordAt a], Just p <- [rmCodePtr rm v], inImage img p, readsAsFunction p ]
+    others = close roots0 roots0
+    roots0 = S.fromList (ptrs ++ isaEntries isa img ++ extra)
+    startsOf q = S.fromList (map fst (bodyOf q))
     perWord = max 1 (rmAddrBits rm `div` unitBits)
     wordAt a = do
       us <- mapM (imgRead img) [a .. a + fromIntegral perWord - 1]
@@ -279,7 +285,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- recursive descent with no function boundaries but the entry itself
     bodyOf f = liftFunction isa lift S.empty img f
     callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
-    (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ inData ++ isaEntries isa img ++ extra))
+    (trusted, funcs) = withHandlers S.empty (S.union roots0 (S.fromList inData))
     -- The functions, given those that are there for sure; and again with
     -- those whose address they use: the interrupt handlers they install, the
     -- tasks they start.

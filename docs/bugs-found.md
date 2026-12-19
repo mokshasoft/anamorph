@@ -182,3 +182,4 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | build | all | replace | C whose prototype was not the image's (another return, other parameters) was built and put in, passing them otherwise |
 | build | all | random | C that declared a function it calls otherwise than the image has it was built: printed with an analysis that knew one caller more, it said `fw_ret` (returned in memory) for a function that returns one register, and called it with its arguments in the wrong registers |
 | conv | x86-64, Thumb-2 | random | stack parameters counted as where C puts them at any offset: a function that reads only its second stack argument, declared with one, gets it where C puts the first |
+| pass | Thumb-2 | random | a target in the table of addresses of a switch was taken for a function only reached through the data (plan 0.13, section 1): its function was cut in two, and the whole program crashed |
