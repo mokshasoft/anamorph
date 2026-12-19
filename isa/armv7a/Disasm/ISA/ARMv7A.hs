@@ -1,12 +1,12 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | ARMv7-A plugin: the A32 (ARM) instruction set, for now without VFP and
--- Advanced SIMD, and without the decompiler (no 'isaSem' yet).
+-- Advanced SIMD. Its lifter is Thumb-2's ("Disasm.ISA.ARMv7A.Sem").
 --
 -- Byte-addressed, little-endian, every instruction one aligned word.
 -- Decoding is in "Disasm.ISA.ARMv7A.Decode"; this module adds what needs
--- the image: the value a load from near the pc loads, and the vector
--- table. A listing can be diffed against llvm-objdump
+-- the image: the value a load from near the pc loads, the cases of a jump
+-- table, and the vector table. A listing can be diffed against llvm-objdump
 -- (isa/armv7a/tools/a32_check.py).
 --
 -- 'insnRaw' holds the word's two halves, the high one first, so that the
@@ -46,6 +46,7 @@ import           Disasm.ISA.ARMv7A.Decode
   , shiftName
   )
 import qualified Disasm.ISA.ARMv7A.Mn as Mn
+import qualified Disasm.ISA.ARMv7A.Sem as Sem
 import           Numeric (showHex)
 
 isa :: Isa
@@ -55,7 +56,7 @@ isa = Isa
   , isaEndian  = LittleEndian
   , isaDecode  = decodeAt
   , isaFormat  = format
-  , isaSem     = Nothing
+  , isaSem     = Just Sem.semantics
   , isaAlign   = 4
   , isaEntries = vectors
   , isaAsm     = Nothing
@@ -83,7 +84,7 @@ decodeAt img a = case fetch img a of
       { insnAddr     = a
       , insnUnits    = 4
       , insnMnemonic = mnemonic d
-      , insnOps      = map operand (dOps d) ++ literal img a d
+      , insnOps      = map operand (dOps d) ++ literal img a d ++ switchTable img a d
       , insnRaw      = halves w
       , insnComment  = Nothing
       }
@@ -120,6 +121,24 @@ literal img a d = case (dMn d, dOps d) of
          Just bs -> [Field "literal" (sum [ toInteger b * 256 ^ i | (i, b) <- zip [0 :: Int ..] bs ])]
          Nothing -> []
   _ -> []
+
+-- | A jump through a table of whole addresses that follows it,
+-- @ldr pc, [pc, rm, lsl #2]@ (GCC puts a compare of rm with the last case,
+-- and a condition, before it, and a branch to the default case after it):
+-- each case's target, as @Field "case" t@. The table has no length; it
+-- ends where the earliest target begins (the code a compiler places right
+-- after it), at a word that is no A32 address in the image, or at 1024
+-- cases.
+switchTable :: Image -> Word64 -> D -> [Operand]
+switchTable img a d = case (dMn d, dOps d) of
+  (Mn.Ldr, [R 15, MemR 15 False _ SLsl 2 Off]) -> go (a + 8) maxBound (1024 :: Int)
+  _ -> []
+  where
+    go p end n
+      | p >= end || n == 0 = []
+      | Just v <- fetch img p, let t = fromIntegral v, v .&. 3 == 0, inImage img t, t > a =
+          Field "case" (toInteger t) : go (p + 4) (min end t) (n - 1)
+      | otherwise = []
 
 -- | LLVM's text, re-decoded from the word, and the literal a load loads.
 format :: Instruction -> String

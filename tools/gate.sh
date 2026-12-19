@@ -32,7 +32,7 @@ c28x() { NIX_HARDENING_ENABLE= "$@"; }
 step scope ./build.sh scope
 step build ./build.sh
 for p in "simplifyE:100000" "passes:30000" "stays small:3000" "C printer:100" "CPU:300" "typed IR:100000" \
-         "register file:30000" "graphs are closed:100000" "Thumb-2 lifter:100" "notes:3000" "switches from comparisons:600"; do
+         "register file:30000" "graphs are closed:100000" "Thumb-2 lifter:100" "A32 lifter:100" "notes:3000" "switches from comparisons:600"; do
   step "props-${p%%:*}" c28x ./build.sh props "${p%%:*}" "${p##*:}"
 done
 step rt-x86 ./build.sh roundtrip --jobs 4 --out "$OUT/rt-x86"

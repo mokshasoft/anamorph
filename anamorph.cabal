@@ -113,9 +113,12 @@ library isa-armv7a
       Disasm.ISA.ARMv7A
       Disasm.ISA.ARMv7A.Decode
       Disasm.ISA.ARMv7A.Mn
+      Disasm.ISA.ARMv7A.Sem
   build-depends:
       base      >=4.14 && <5
+    , containers
     , core
+    , isa-thumb2
 
 library isa-c28x
   import:           warnings
@@ -181,9 +184,9 @@ executable anamorph
 test-suite props
   import:           warnings
   type:             exitcode-stdio-1.0
-  hs-source-dirs:   test
+  hs-source-dirs:   test isa/armv7a/test
   main-is:          Props.hs
-  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuArm, Functions, FunctionsC28x, FunctionsX86, ImageT, JumpTable, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
+  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuA32, CpuArm, Functions, FunctionsC28x, FunctionsX86, ImageT, JumpTable, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:
@@ -193,6 +196,7 @@ test-suite props
     , containers
     , core
     , directory
+    , isa-armv7a
     , isa-c28x
     , isa-thumb2
     , isa-x86

@@ -44,7 +44,7 @@ core/        library core: CPU-agnostic
 isa/x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
 isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
-isa/armv7a/  library isa-armv7a: Disasm.ISA.ARMv7A.*  (A32 decoder; no lifter yet)
+isa/armv7a/  library isa-armv7a: Disasm.ISA.ARMv7A.*  (A32 decoder; its lifter is Thumb-2's)
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
@@ -224,6 +224,9 @@ unknown values stay visible, shapes not proven stay `goto`.
 - P4 `x86 lifter matches the CPU`: random instructions run natively
   (`test/cpu/oracle.c`) and lifted. `Thumb-2 lifter matches the CPU`: the
   same on qemu's Cortex-M3 (`test/cpu/oracle_arm.c`), with and without an IT.
+  `A32 lifter matches the CPU`: the same in the ARM instruction set, on
+  qemu's Cortex-A15 (`isa/armv7a/test/`), after named cases of what only
+  A32 has; what jumps (interworking among it) by the statements it lifts to.
 - `lowering keeps the value`: random well-typed expressions, typed
   interpreter against the lowered expression in the 64-bit-pattern one.
 - P6 `propagation stays small`: no exponential growth when values are

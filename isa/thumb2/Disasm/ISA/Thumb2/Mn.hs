@@ -124,6 +124,24 @@ data Mn
   | Strt
   | Strbt
   | Strht
+  -- What A32 has and the Cortex-M3 does not: the A32 lifter
+  -- ("Disasm.ISA.ARMv7A.Sem") gives its instructions this lifter's
+  -- mnemonics, so that the two instruction sets share one meaning for each
+  -- operation. (The DSP extension of Thumb-2 has most of them too.)
+  | Rsc
+  | Umaal
+  | Ldmda
+  | Ldmib
+  | Stmda
+  | Stmib
+  | Smlabb | Smlabt | Smlatb | Smlatt | Smlawb | Smlawt | Smulwb | Smulwt
+  | Smlalbb | Smlalbt | Smlaltb | Smlaltt | Smulbb | Smulbt | Smultb | Smultt
+  | Smlad | Smladx | Smuad | Smuadx | Smlsd | Smlsdx | Smusd | Smusdx
+  | Smlald | Smlaldx | Smlsld | Smlsldx | Smmla | Smmlar | Smmul | Smmulr | Smmls | Smmlsr
+  | Qadd | Qsub | Qdadd | Qdsub
+  | Pkhbt | Pkhtb
+  | Usad8 | Usada8
+  | Sxtb16 | Sxtab16 | Uxtb16 | Uxtab16
   | It String     -- ^ IT with its then/else letters: @itte@ is @It "te"@
   | Cop String    -- ^ a coprocessor instruction (UNDEFINED on Cortex-M3), by name
   deriving (Eq, Show)
