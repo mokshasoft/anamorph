@@ -265,13 +265,16 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- handlers, a pointer's initial value): a word, at a place one is kept,
     -- that the plugin recognises as a code pointer, to what reads as a
     -- function: instructions all through, that return or call
-    -- (but not one inside a function found otherwise: the targets of a
-    -- switch's table of addresses are its cases)
-    inData = [ p | p <- inData0, not (any (\q -> q /= p && p `S.member` startsOf q) (S.toList others ++ inData0)) ]
-    inData0 = [ p | a <- everyUnits img (fromIntegral perWord), Just v <- [wordAt a], Just p <- [rmCodePtr rm v], inImage img p, readsAsFunction p ]
+    -- (but not a word among the instructions of a function that reaches
+    -- where it points: a switch's table of addresses, its targets the
+    -- cases; a table of handlers is apart, though one handler may end in a
+    -- jump to another)
+    inData = [ p | (a, p) <- inData0, not (any (caseOf a p) (S.toList others ++ map snd inData0)) ]
+    inData0 = [ (a, p) | a <- everyUnits img (fromIntegral perWord), Just v <- [wordAt a], Just p <- [rmCodePtr rm v], inImage img p, readsAsFunction p ]
+    caseOf a p q = q /= p && p `S.member` ss && not (S.null ss) && S.findMin ss <= a && a <= S.findMax ss
+      where ss = S.fromList (map fst (bodyOf q))
     others = close roots0 roots0
     roots0 = S.fromList (ptrs ++ isaEntries isa img ++ extra)
-    startsOf q = S.fromList (map fst (bodyOf q))
     perWord = max 1 (rmAddrBits rm `div` unitBits)
     wordAt a = do
       us <- mapM (imgRead img) [a .. a + fromIntegral perWord - 1]
