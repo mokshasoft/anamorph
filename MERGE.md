@@ -47,7 +47,7 @@ gate finds before `main` sees it.
 | What | How |
 |---|---|
 | Scope, build | `./build.sh scope`; `./build.sh` (`-Werror=incomplete-patterns` still on) |
-| Properties | `./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100, notes 3000, switches from comparisons 600 |
+| Properties | `./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100, A32 lifter 100, notes 3000, switches from comparisons 600 |
 | Round trips in full | `./build.sh roundtrip --jobs 4`, the same with `--arch arm`, and `./build.sh roundtrip-c28x --jobs 4`; and printed as assembly (`--assembly`) |
 | The functions of an image in modules: the same machine code | `roundtrip/modules.py` |
 | Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |

@@ -15,6 +15,7 @@ import           ChecksumT (checksumTests)
 import           Chips (chipTests)
 import           Control.Monad (foldM)
 import           Cpu (cpuTests)
+import           CpuA32 (cpuA32Tests)
 import           CpuArm (cpuArmTests)
 import           Data.Bits (shiftL)
 import           Data.List (intercalate)
@@ -119,7 +120,7 @@ import           Trees (treeTests)
 import           Typed (typedTests)
 
 main :: IO ()
-main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
+main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> defaultMain $ testGroup "properties"
   [ adjustOption (max (QuickCheckTests 20000)) (testProperty "simplifyE keeps the value" propSimplify)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
@@ -130,6 +131,7 @@ main = cpuArmTests >>= \armTests -> defaultMain $ testGroup "properties"
   , testProperty "propagation: flags that read each other" (propPasses flagSwap)
   , cpuTests
   , armTests
+  , a32Tests
   , printTests
   , typedTests
   , regTests

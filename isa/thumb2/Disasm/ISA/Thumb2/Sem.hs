@@ -20,12 +20,29 @@
 -- anything that touches memory or control flow is jumped over when the
 -- condition is false. Both are exact.
 --
--- Checked against the instruction set by P4 (test/CpuArm.hs, under qemu).
+-- The A32 instruction set (ARMv7-A, "Disasm.ISA.ARMv7A.Sem") is lifted by
+-- this lifter too: its decoder's instructions are given this one's
+-- mnemonics and operands, so an operation has one meaning in both. What
+-- differs between the two is in 'At': what the pc reads, and whether a
+-- code pointer's bit 0 is dropped (Thumb) or kept as the instruction set
+-- it goes to (A32, where BX and BLX can go to Thumb code).
+--
+-- Checked against the instruction set by P4 (test/CpuArm.hs, under qemu),
+-- and in A32 by isa/armv7a/test/CpuA32.hs.
 module Disasm.ISA.Thumb2.Sem
   ( semantics
   , liftInsn
   , liftT
   , regModel
+  , At(..)
+  , lift
+  , predicate
+  , cmsis
+  , flagRegs
+  , ccCS
+  , shiftByImm
+  , shiftByReg
+  , rrx
   ) where
 
 import           Data.Bits ((.&.), xor)
@@ -151,7 +168,7 @@ liftT insn = case insnRaw insn of
     Nothing -> [Todo (text insn) (opReads (insnOps insn))]
     Just d  ->
       let cond = itCond d (insnMnemonic insn)
-          ss   = lift (insnAddr insn) lit cases d (cond == Nothing)
+          ss   = lift (At (insnAddr insn + 4) True) lit cases d (cond == Nothing)
       in case cond of
            Nothing -> ss
            -- (a run with one condition: one branch past it,
@@ -231,8 +248,8 @@ itCond d mn
           c     = take 2 rest1
       lookup c [(condName i, i) | i <- [0 .. 13]]
 
--- | Guard an instruction's effect with an IT condition; @next@ is the
--- address after it.
+-- | Guard an instruction's effect with an IT condition (or an A32
+-- instruction's own); @next@ is the address after it.
 predicate :: Int -> Word64 -> [Stmt] -> [Stmt]
 predicate c next ss
   | not (all pureSet ss) = IfGoto (notB (condition c)) next : ss
@@ -312,10 +329,15 @@ resultZN v = [Set ccEQ (isZero v), Set ccMI (negative v)]
 -- | The flags of a logical result, a move or a shift: V stays, and C does
 -- unless a shift sets it (already done, see 'setF').
 resultFlags :: E -> [Stmt]
-resultFlags v = resultZN v ++
-  [ Set ccHI (Logic LAnd (RegE ccCS) (Not (isZero v)))
-  , Set ccLT less, Set ccLE (Logic LOr (isZero v) less) ]
-  where less = Rel Ne (negative v) (RegE ccVS)
+resultFlags v = flagsOf (isZero v) (negative v)
+
+-- | The same from whether a result is zero and negative (a 64-bit one too).
+flagsOf :: B -> B -> [Stmt]
+flagsOf z n =
+  [ Set ccEQ z, Set ccMI n
+  , Set ccHI (Logic LAnd (RegE ccCS) (Not z))
+  , Set ccLT less, Set ccLE (Logic LOr z less) ]
+  where less = Rel Ne n (RegE ccVS)
 
 -- ---------------------------------------------------------------------------
 -- instructions
@@ -345,8 +367,50 @@ bitOf e n = Trunc (Shift Shr e (k32 n))
 ror :: E -> E -> E
 ror e n = Bin Or (Shift Shr e n) (Shift Shl e (Bin Sub (k32 32) n))
 
-lift :: Word64 -> Maybe Integer -> [Word64] -> D -> Bool -> [Stmt]
-lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
+-- | A register shifted by a constant, by the shift's name (as an operand
+-- has it). An "rrx" is the value 'rrx' gave the register "rrx" first, as
+-- it reads the carry the instruction may then change.
+shiftByImm :: String -> E -> Integer -> E
+shiftByImm k e n = case k of
+  "lsl" -> Shift Shl e (k32 n)
+  "lsr" -> Shift Shr e (k32 n)
+  "asr" -> Shift Sar e (k32 n)
+  "ror" -> ror e (k32 n)
+  _     -> RegE rrxValue
+
+-- | A value rotated right by one through the carry.
+rrx :: E -> E
+rrx e = Bin Or (Shift Shr e (k32 1)) (Shift Shl (ZExt (RegE ccCS)) (k32 31))
+
+-- | A value shifted by the low byte of a register (the count): the result,
+-- and the carry it leaves (a count of 0 leaves C as it was).
+shiftByReg :: Mn.Mn -> E -> E -> (E, B)
+shiftByReg sh a count = (value, Sel (isZero n) (RegE ccCS) out)
+  where
+    n = Bin And count (k32 0xFF)
+    before = Bin Sub n (k32 1)
+    n31 = Bin And count (k32 31)
+    (value, out)
+      | sh == Mn.Lsl = (Shift Shl a n, Trunc (Shift Shr (Shift Shl (ZExt a :: Expr 'W64) n) (k32 32)))
+      | sh == Mn.Lsr = (Shift Shr a n, Trunc (Shift Shr a before))
+      | sh == Mn.Asr = (Shift Sar a n, Trunc (Shift Sar a before))
+      | otherwise    = (ror a n31, negative (ror a n31))
+
+-- | What differs between the two instruction sets in what an instruction
+-- means.
+data At = At
+  { atPc    :: Word64  -- ^ what the pc reads: the address + 4 in Thumb, + 8 in A32
+  , atThumb :: Bool    -- ^ Thumb: a code pointer has bit 0 set, and the code
+                       -- is one lower. A32: bit 0 is kept, as it says which
+                       -- instruction set the code is in (BX, BLX, a load of the pc)
+  }
+
+-- | Lift a decoded instruction, without its IT condition: what the pc
+-- reads and the instruction set, the value a load from near the pc loads,
+-- a jump table's cases, the instruction, and whether a 16-bit form sets
+-- the flags (outside an IT block).
+lift :: At -> Maybe Integer -> [Word64] -> D -> Bool -> [Stmt]
+lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   -- moves -----------------------------------------------------------------
   (Mn.Mov, [C.Reg "pc", C.Reg "lr"]) -> [Ret]
   (Mn.Mov, [C.Reg rd, o])            -> logic rd o (val o)
@@ -375,7 +439,7 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (sh, [C.Reg rd, C.Reg rm, C.Reg rs]) | sh `elem` shifts -> shiftBy sh rd rm rs
   (sh, [C.Reg rd, C.Reg rs])           | sh `elem` shifts -> shiftBy sh rd rd rs
   (Mn.Mul, [C.Reg rd, C.Reg rn, C.Reg rm]) -> setF rd (Bin Mul (rE rn) (rE rm)) Nothing
-  (Mn.Mla, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) -> [Set (r32 rd) (Bin Add (Bin Mul (rE rn) (rE rm)) (rE ra))]
+  (Mn.Mla, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) -> setF rd (Bin Add (Bin Mul (rE rn) (rE rm)) (rE ra)) Nothing
   (Mn.Mls, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) -> [Set (r32 rd) (Bin Sub (rE ra) (Bin Mul (rE rn) (rE rm)))]
   (Mn.Umull, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Mul (ZExt (rE rn)) (ZExt (rE rm)))
   (Mn.Smull, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Mul (SExt (rE rn)) (SExt (rE rm)))
@@ -430,12 +494,10 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Push, [C.RegList rs]) ->
       let n = toInteger (length rs) in
       Set sp (Bin Sub (RegE sp) (k32 (4 * n)))
-        : [Store (Bin Add (RegE sp) (k32 (4 * i))) (rE x) | (i, x) <- zip [0 ..] rs]
+        : [Store (Bin Add (RegE sp) (k32 (4 * i))) (val (C.Reg x)) | (i, x) <- zip [0 ..] rs]
   (Mn.Pop, [C.RegList rs]) -> popRegs rs
-  (Mn.Ldm, [C.Reg b, C.RegList rs]) -> multi True b rs
-  (Mn.Stm, [C.Reg b, C.RegList rs]) -> multi False b rs
-  (Mn.Ldmdb, [C.Reg b, C.RegList rs]) -> multiDb True b rs
-  (Mn.Stmdb, [C.Reg b, C.RegList rs]) -> multiDb False b rs
+  (mn, [C.Reg b, C.RegList rs]) | Just (isLoad, first, after) <- lookup mn (blocks (toInteger (length rs))) ->
+      multi isLoad b rs first after
 
   -- control flow ----------------------------------------------------------
   (Mn.B, [C.Addr t]) -> case dCond d of
@@ -444,6 +506,8 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Cbz, [C.Reg rn, C.Addr t])  -> [IfGoto (Rel Eq (rE rn) (k32 0)) t]
   (Mn.Cbnz, [C.Reg rn, C.Addr t]) -> [IfGoto (Rel Ne (rE rn) (k32 0)) t]
   (Mn.Bl, [C.Addr t])  -> [Call (k32 (toInteger t)) std [] []]
+  -- (from A32 to Thumb; the other way has no address in Thumb's terms)
+  (Mn.Blx, [C.Addr t]) | not (atThumb at) -> [Call (k32 (toInteger t + 1)) std [] []]
   (Mn.Blx, [C.Reg rm]) -> [Call (thumbPtr rm) std [] []]
   (Mn.Bx, [C.Reg "lr"]) -> [Ret]
   -- bx rN elsewhere is a jump through a register; for compiled code that
@@ -473,13 +537,61 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Nop, _)   -> []
   (Mn.Yield, _) -> []
   (Mn.It _, _) -> []
+
+  -- what A32 has beside (see "Disasm.ISA.Thumb2.Mn") ----------------------
+  (Mn.Rsc, [C.Reg rd, C.Reg rn, o]) -> withCarry rd (val o) (rE rn) True
+  (Mn.Umaal, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) ->
+      long lo hi (Bin Add (Bin Add (Bin Mul (ZExt (rE rn)) (ZExt (rE rm))) (ZExt (rE lo))) (ZExt (rE hi)))
+  (Mn.Sxtab, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (Bin Add (rE rn) (sextBits 8 (val o)))]
+  (Mn.Sxtah, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (Bin Add (rE rn) (sextBits 16 (val o)))]
+  (Mn.Uxtab, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (Bin Add (rE rn) (Bin And (val o) (k32 0xFF)))]
+  (Mn.Uxtah, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (Bin Add (rE rn) (Bin And (val o) (k32 0xFFFF)))]
+  -- (two halves at once)
+  (Mn.Sxtb16, [C.Reg rd, o]) -> [Set (r32 rd) (halves (k32 0) (k32 0) (sextBits 8) (val o))]
+  (Mn.Uxtb16, [C.Reg rd, o]) -> [Set (r32 rd) (halves (k32 0) (k32 0) (\v -> Bin And v (k32 0xFF)) (val o))]
+  (Mn.Sxtab16, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (halves (rE rn) (Shift Shr (rE rn) (k32 16)) (sextBits 8) (val o))]
+  (Mn.Uxtab16, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (halves (rE rn) (Shift Shr (rE rn) (k32 16)) (\v -> Bin And v (k32 0xFF)) (val o))]
+  (Mn.Pkhbt, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (Bin Or (Bin And (rE rn) (k32 0xFFFF)) (Bin And (val o) (k32 0xFFFF0000)))]
+  (Mn.Pkhtb, [C.Reg rd, C.Reg rn, o]) -> [Set (r32 rd) (Bin Or (Bin And (rE rn) (k32 0xFFFF0000)) (Bin And (val o) (k32 0xFFFF)))]
+  -- products of halves (the sticky Q flag that some set is not modelled)
+  (mn, [C.Reg rd, C.Reg rn, C.Reg rm]) | Just (x, y) <- lookup mn halfMuls ->
+      [Set (r32 rd) (Bin Mul (half x (rE rn)) (half y (rE rm)))]
+  (mn, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) | Just (x, y) <- lookup mn halfMlas ->
+      [Set (r32 rd) (Bin Add (Bin Mul (half x (rE rn)) (half y (rE rm))) (rE ra))]
+  (mn, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) | Just (x, y) <- lookup mn halfMlals ->
+      long lo hi (Bin Add (pair lo hi) (SExt (Bin Mul (half x (rE rn)) (half y (rE rm)))))
+  (Mn.Smulwb, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (byWord rn (half False (rE rm)))]
+  (Mn.Smulwt, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (byWord rn (half True (rE rm)))]
+  (Mn.Smlawb, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) -> [Set (r32 rd) (Bin Add (byWord rn (half False (rE rm))) (rE ra))]
+  (Mn.Smlawt, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) -> [Set (r32 rd) (Bin Add (byWord rn (half True (rE rm))) (rE ra))]
+  -- two products of halves, added or subtracted
+  (mn, [C.Reg rd, C.Reg rn, C.Reg rm]) | Just (x, sub) <- lookup mn duals ->
+      let (p, q) = dual x rn rm in [Set (r32 rd) (Bin (if sub then Sub else Add) p q)]
+  (mn, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) | Just (x, sub) <- lookup mn dualAccs ->
+      let (p, q) = dual x rn rm in [Set (r32 rd) (Bin Add (Bin (if sub then Sub else Add) p q) (rE ra))]
+  (mn, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) | Just (x, sub) <- lookup mn dualLongs ->
+      let (p, q) = dual x rn rm
+      in long lo hi (Bin (if sub then Sub else Add) (Bin Add (pair lo hi) (SExt p)) (SExt q))
+  -- the high word of a product (rounded: + 0x80000000 first)
+  (mn, [C.Reg rd, C.Reg rn, C.Reg rm]) | Just r <- lookup mn [(Mn.Smmul, False), (Mn.Smmulr, True)] ->
+      [Set (r32 rd) (highWord (rounding r (product64 rn rm)))]
+  (mn, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) | Just (r, sub) <- lookup mn mostSig ->
+      [Set (r32 rd) (highWord (rounding r (Bin (if sub then Sub else Add) (Shift Shl (ZExt (rE ra)) (k32 32)) (product64 rn rm))))]
+  -- saturating (the Q flag not modelled)
+  (Mn.Qadd, [C.Reg rd, C.Reg rm, C.Reg rn]) -> [Set (r32 rd) (sat32 (Bin Add (SExt (rE rm)) (SExt (rE rn))))]
+  (Mn.Qsub, [C.Reg rd, C.Reg rm, C.Reg rn]) -> [Set (r32 rd) (sat32 (Bin Sub (SExt (rE rm)) (SExt (rE rn))))]
+  (Mn.Qdadd, [C.Reg rd, C.Reg rm, C.Reg rn]) -> [Set (r32 rd) (sat32 (Bin Add (SExt (rE rm)) (SExt (doubled rn))))]
+  (Mn.Qdsub, [C.Reg rd, C.Reg rm, C.Reg rn]) -> [Set (r32 rd) (sat32 (Bin Sub (SExt (rE rm)) (SExt (doubled rn))))]
+  (Mn.Usad8, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (sad rn rm)]
+  (Mn.Usada8, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) -> [Set (r32 rd) (Bin Add (sad rn rm) (rE ra))]
   _ -> todo
   where
     todo = [Todo (Mn.mnText (dMn d)) (opReads (dOps d))]
     rE = RegE . r32
-    -- a code pointer has the Thumb bit set; the function starts one lower
-    thumbPtr rm = Bin And (rE rm) (k32 0xFFFFFFFE)
-    pcAlign = toInteger ((addr + 4) .&. complement3)
+    -- a code pointer, as a target: in Thumb, the function starts one lower
+    codePtr e = if atThumb at then Bin And e (k32 0xFFFFFFFE) else e
+    thumbPtr rm = codePtr (rE rm)
+    pcAlign = toInteger (atPc at .&. complement3)
     -- a register that an offset is added to: for pc, its word
     base b = if b == "pc" then k32 pcAlign else rE b
     complement3 = fromIntegral (mask32 `xor` 3)
@@ -487,17 +599,11 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
     -- operand value
     val :: C.Operand -> E
     val o = case o of
-      C.Reg "pc"      -> k32 (toInteger addr + 4)
+      C.Reg "pc"      -> k32 (toInteger (atPc at))
       C.Reg x         -> rE x
       C.Imm n         -> k32 n
-      C.Shifted x k n -> shifted (val (C.Reg x)) k n
+      C.Shifted x k n -> shiftByImm k (val (C.Reg x)) n
       _               -> Unk "?"
-    shifted e k n = case k of
-      "lsl" -> Shift Shl e (k32 n)
-      "lsr" -> Shift Shr e (k32 n)
-      "asr" -> Shift Sar e (k32 n)
-      "ror" -> ror e (k32 n)
-      _     -> RegE rrxValue
 
     -- flag-setting write: the S suffix (16-bit forms only outside IT)
     setsFlags = case dFlags d of { S -> True; S16 -> flagsOk; NoS -> False }
@@ -523,7 +629,6 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
     -- An rrx operand takes in the carry the instruction may then change, so
     -- it has its value before anything else happens.
     rotated = [ Set rrxValue (rrx (rE x)) | C.Shifted x k _ <- dOps d, k `notElem` ["lsl", "lsr", "asr", "ror"] ]
-    rrx e = Bin Or (Shift Shr e (k32 1)) (Shift Shl (ZExt (RegE ccCS)) (k32 31))
     -- a logical result e of operand o, written to a register or only tested
     logic rd o e = if setsFlags then logicFlags o e (Just (r32 rd)) else [Set (r32 rd) e]
     logicFlags o e dest = carryFrom (carryOf o) ++ maybe (resultFlags e) (\r -> Set r e : resultFlags (RegE r)) dest
@@ -563,21 +668,45 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
 
     -- a shift by the low byte of a register: a count of 0 leaves C
     shifts = [Mn.Lsl, Mn.Lsr, Mn.Asr, Mn.Ror]
-    shiftBy sh rd rm rs = setF rd value (Just (Sel (isZero n) (RegE ccCS) out))
-      where
-        a = rE rm
-        n = Bin And (rE rs) (k32 0xFF)
-        before = Bin Sub n (k32 1)
-        n31 = Bin And (rE rs) (k32 31)
-        (value, out)
-          | sh == Mn.Lsl = (Shift Shl a n, Trunc (Shift Shr (Shift Shl (ZExt a :: Expr 'W64) n) (k32 32)))
-          | sh == Mn.Lsr = (Shift Shr a n, Trunc (Shift Shr a before))
-          | sh == Mn.Asr = (Shift Sar a n, Trunc (Shift Sar a before))
-          | otherwise    = (ror a n31, negative (ror a n31))
+    shiftBy sh rd rm rs = let (value, c) = shiftByReg sh (rE rm) (rE rs) in setF rd value (Just c)
 
+    -- (A32's long products may set N and Z, from all 64 bits)
     long lo hi e = [Set tmp e, Set (r32 lo) (Trunc (RegE tmp)), Set (r32 hi) (Trunc (Shift Shr (RegE tmp) (k32 32)))]
+                   ++ (if setsFlags then flagsOf (Rel Eq (RegE tmp) (cnst 0)) (negative (RegE tmp)) else [])
     pair :: String -> String -> Expr 'W64
     pair lo hi = Bin Or (Shift Shl (ZExt (rE hi)) (k32 32)) (ZExt (rE lo))
+
+    -- the bottom (False) or top half of a value, signed
+    half :: Bool -> E -> E
+    half top v = if top then Shift Sar v (k32 16) else sextBits 16 v
+    halfMuls = [ (Mn.Smulbb, (False, False)), (Mn.Smulbt, (False, True)), (Mn.Smultb, (True, False)), (Mn.Smultt, (True, True)) ]
+    halfMlas = [ (Mn.Smlabb, (False, False)), (Mn.Smlabt, (False, True)), (Mn.Smlatb, (True, False)), (Mn.Smlatt, (True, True)) ]
+    halfMlals = [ (Mn.Smlalbb, (False, False)), (Mn.Smlalbt, (False, True)), (Mn.Smlaltb, (True, False)), (Mn.Smlaltt, (True, True)) ]
+    -- a word by a half: the top 32 of the 48-bit product
+    byWord rn h = Trunc (Shift Sar (Bin Mul (SExt (rE rn)) (SExt h) :: Expr 'W64) (k32 16))
+    -- the products of the bottom halves and of the top ones; x: rm's halves swapped
+    dual x rn rm = let m = if x then ror (rE rm) (k32 16) else rE rm
+                   in (Bin Mul (half False (rE rn)) (half False m), Bin Mul (half True (rE rn)) (half True m))
+    duals = [ (Mn.Smuad, (False, False)), (Mn.Smuadx, (True, False)), (Mn.Smusd, (False, True)), (Mn.Smusdx, (True, True)) ]
+    dualAccs = [ (Mn.Smlad, (False, False)), (Mn.Smladx, (True, False)), (Mn.Smlsd, (False, True)), (Mn.Smlsdx, (True, True)) ]
+    dualLongs = [ (Mn.Smlald, (False, False)), (Mn.Smlaldx, (True, False)), (Mn.Smlsld, (False, True)), (Mn.Smlsldx, (True, True)) ]
+    mostSig = [ (Mn.Smmla, (False, False)), (Mn.Smmlar, (True, False)), (Mn.Smmls, (False, True)), (Mn.Smmlsr, (True, True)) ]
+    product64 :: String -> String -> Expr 'W64
+    product64 rn rm = Bin Mul (SExt (rE rn)) (SExt (rE rm))
+    rounding r e = if r then Bin Add e (cnst 0x80000000) else e
+    highWord :: Expr 'W64 -> E
+    highWord e = Trunc (Shift Shr e (k32 32))
+    sat32 :: Expr 'W64 -> E
+    sat32 v = Trunc (Sel (Rel Lt v (cnst (negate (2 ^ (31 :: Int))))) (cnst (negate (2 ^ (31 :: Int))))
+                         (Sel (Rel Gt v (cnst (2 ^ (31 :: Int) - 1))) (cnst (2 ^ (31 :: Int) - 1)) v))
+    doubled rn = sat32 (Bin Add (SExt (rE rn)) (SExt (rE rn)))
+    -- the sum of the differences of the four bytes
+    sad rn rm = foldl1 (Bin Add) [ let a = byteAt (rE rn) i; b = byteAt (rE rm) i
+                                   in Sel (Rel UGe a b) (Bin Sub a b) (Bin Sub b a) | i <- [0 .. 3] ]
+    byteAt v i = Bin And (Shift Shr v (k32 (8 * i))) (k32 0xFF)
+    -- each half: its base plus what f makes of the byte at its bottom
+    halves lo hi f v = Bin Or (Bin And (Bin Add lo (f v)) (k32 0xFFFF))
+                              (Shift Shl (Bin Add hi (f (Shift Shr v (k32 16)))) (k32 16))
 
     byteTo v i j = Shift Shl (Bin And (Shift Shr v (k32 (8 * i))) (k32 0xFF)) (k32 (8 * j))
     swapBits n m v = Bin Or (Bin And (Shift Shr v (k32 n)) (k32 m)) (Shift Shl (Bin And v (k32 m)) (k32 n))
@@ -597,14 +726,18 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
     ldst mn = lookup mn
       [ (Mn.Ldr, (True, 32, False)), (Mn.Ldrb, (True, 8, False)), (Mn.Ldrh, (True, 16, False))
       , (Mn.Ldrsb, (True, 8, True)), (Mn.Ldrsh, (True, 16, True))
-      , (Mn.Str, (False, 32, False)), (Mn.Strb, (False, 8, False)), (Mn.Strh, (False, 16, False)) ]
+      , (Mn.Str, (False, 32, False)), (Mn.Strb, (False, 8, False)), (Mn.Strh, (False, 16, False))
+        -- (unprivileged: the same where a program runs)
+      , (Mn.Ldrt, (True, 32, False)), (Mn.Ldrbt, (True, 8, False)), (Mn.Ldrht, (True, 16, False))
+      , (Mn.Ldrsbt, (True, 8, True)), (Mn.Ldrsht, (True, 16, True))
+      , (Mn.Strt, (False, 32, False)), (Mn.Strbt, (False, 8, False)), (Mn.Strht, (False, 16, False)) ]
 
     load rt bits sgn m
       | C.Mem "pc" _ _ <- m, Just v <- lit = [Set (r32 rt) (k32 (if sgn then sextI bits v else v))]
       | rt == "pc", C.Mem "sp" (ImmOff False 4) PostIndex <- m = popRegs ["pc"]
       | rt == "pc", C.Mem _ (RegOff rm 2) Offset <- m, not (null cases) = [Switch (rE rm) cases]
       -- (a jump through a pointer, as bx is)
-      | rt == "pc", C.Mem _ _ mode <- m, mode /= PostIndex = memAccess m $ \a -> [Call (Bin And (MemE a) (k32 0xFFFFFFFE)) std [] [], Ret]
+      | rt == "pc", C.Mem _ _ mode <- m, mode /= PostIndex = memAccess m $ \a -> [Call (codePtr (MemE a)) std [] [], Ret]
       | rt == "pc" = todo ++ [Ret]
       | otherwise = memAccess m $ \a -> [Set (r32 rt) (loadW bits sgn a)]
     loadW :: Int -> Bool -> E -> E
@@ -631,7 +764,11 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
         in case mode of
              Offset    -> k (Bin Add (base b) o)
              PreIndex  -> Set (r32 b) (Bin Add (base b) o) : k (rE b)
-             PostIndex -> k (base b) ++ [Set (r32 b) (Bin Add (base b) o)]
+             -- (an index register the load writes (A32) is added as it was
+             -- before: the base is written back first, and the access is
+             -- at what it was)
+             PostIndex | RegOff _ _ <- off -> Set (r32 b) (Bin Add (base b) o) : k (Bin Sub (rE b) o)
+                       | otherwise -> k (base b) ++ [Set (r32 b) (Bin Add (base b) o)]
       _ -> todo
 
     popRegs rs =
@@ -639,17 +776,18 @@ lift addr lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
           loads = [Set (r32 x) (MemE (Bin Add (RegE sp) (k32 (4 * i)))) | (i, x) <- zip [0 ..] rs, x /= "pc"]
       in loads ++ [Set sp (Bin Add (RegE sp) (k32 (4 * n)))] ++ [Ret | "pc" `elem` rs]
 
-    -- LDM/STM increment-after; "rN!" = writeback
-    multi isLoad b0 rs =
-      let (b, wb) = splitWb b0; n = toInteger (length rs)
-          at = [ (x, Bin Add (rE b) (k32 (4 * i))) | (i, x) <- zip [0 ..] rs ]
-          acc = if isLoad then loads b at else [ Store a (rE x) | (x, a) <- at ]
+    -- LDM/STM of n registers: load?, where the lowest register is from
+    -- the base, and the base after it ("rN!" = writeback)
+    blocks n =
+      [ (Mn.Ldm, (True, 0, 4 * n)), (Mn.Stm, (False, 0, 4 * n))
+      , (Mn.Ldmdb, (True, -4 * n, -4 * n)), (Mn.Stmdb, (False, -4 * n, -4 * n))
+      , (Mn.Ldmib, (True, 4, 4 * n)), (Mn.Stmib, (False, 4, 4 * n))
+      , (Mn.Ldmda, (True, 4 - 4 * n, -4 * n)), (Mn.Stmda, (False, 4 - 4 * n, -4 * n)) ]
+    -- (a pc stored is what it reads; one loaded is a jump, not lifted)
+    multi isLoad b0 rs first after =
+      let (b, wb) = splitWb b0
+          at' = [ (x, Bin Add (rE b) (k32 (first + 4 * i))) | (i, x) <- zip [0 ..] rs ]
+          acc = if isLoad then loads b at' else [ Store a (val (C.Reg x)) | (x, a) <- at' ]
       in if isLoad && "pc" `elem` rs then todo ++ [Ret]
-         else acc ++ [Set (r32 b) (Bin Add (rE b) (k32 (4 * n))) | wb]
-    multiDb isLoad b0 rs =
-      let (b, wb) = splitWb b0; n = toInteger (length rs)
-          at = [ (x, Bin Add (rE b) (k32 (4 * (i - n)))) | (i, x) <- zip [0 ..] rs ]
-          acc = if isLoad then loads b at else [ Store a (rE x) | (x, a) <- at ]
-      in if "pc" `elem` rs then todo ++ [Ret]
-         else acc ++ [Set (r32 b) (Bin Sub (rE b) (k32 (4 * n))) | wb]
+         else acc ++ [Set (r32 b) (if after < 0 then Bin Sub (rE b) (k32 (negate after)) else Bin Add (rE b) (k32 after)) | wb]
     splitWb s = case reverse s of { ('!' : r) -> (reverse r, True); _ -> (s, False) }
