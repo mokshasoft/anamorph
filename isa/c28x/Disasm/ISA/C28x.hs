@@ -36,7 +36,7 @@ import           Disasm.Core
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa
         ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
-          isaSem, isaUnit )
+          isaPacket, isaSem, isaUnit )
   , Operand(Addr, Field, Imm, Raw, Reg, Rel)
   , Passed(paBits, paFloat, paName, paPointer, paStack)
   , Piece(Name, Text)
@@ -66,6 +66,7 @@ isa = Isa
     -- the first words are bytes 00 7E 3A 57 = the 0x007E3A57 header read
     -- big-endian. (Still to confirm structurally via branch self-consistency.)
   , isaDecode = decode
+  , isaPacket = Nothing
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 1

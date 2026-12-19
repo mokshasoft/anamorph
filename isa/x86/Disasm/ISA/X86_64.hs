@@ -29,7 +29,7 @@ import           Disasm.Core
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa
         ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
-          isaSem, isaUnit )
+          isaPacket, isaSem, isaUnit )
   , Operand(Field, Imm)
   , Passed(paName, paStack)
   , Piece(Name, Text)
@@ -54,6 +54,7 @@ isa = Isa
   , isaUnit   = ByteAddressed
   , isaEndian = LittleEndian
   , isaDecode = decodeAt
+  , isaPacket = Nothing
   , isaFormat = format
   , isaSem    = Just Sem.semantics
   , isaAlign  = 1

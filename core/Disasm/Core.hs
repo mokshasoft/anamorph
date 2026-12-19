@@ -19,6 +19,7 @@ module Disasm.Core
   , everyUnits
   , isUnknown
   , Isa(..)
+  , unitAt
   , Builder(..)
   , Build(..)
   , Assembler(..)
@@ -133,6 +134,14 @@ data Isa = Isa
     -- halfword for Thumb) so the caller resynchronises on the next
     -- possible instruction start rather than guessing a length.
   , isaDecode :: Image -> Word64 -> Either DecodeError Instruction
+    -- | Decode what runs as one from the given address, if that is more
+    -- than an instruction: a packet of a VLIW (Hexagon), whose instructions
+    -- all read the registers as they were before it, and which is the unit
+    -- of jumps (a target is a packet's start, and a jump in it leaves after
+    -- all of it has run). One 'Instruction' with all of it, lifted as one.
+    -- 'Nothing' (every other CPU): the instruction 'isaDecode' gives. The
+    -- listing goes by 'isaDecode', the analysis by 'unitAt'.
+  , isaPacket :: Maybe (Image -> Word64 -> Either DecodeError Instruction)
     -- | Render one instruction to assembly text (mnemonic + operands).
   , isaFormat :: Instruction -> String
     -- | Decompiler support, if this ISA has it. The decompiler is
@@ -149,6 +158,11 @@ data Isa = Isa
     -- | How C is built for it.
   , isaBuild  :: Maybe Builder
   }
+
+-- | What runs as one from an address ('isaPacket'): what the decompiler
+-- decodes and lifts.
+unitAt :: Isa -> Image -> Word64 -> Either DecodeError Instruction
+unitAt isa = maybe (isaDecode isa) id (isaPacket isa)
 
 -- | The C compiler of an ISA, for one function that takes the place of an
 -- original one ("Disasm.Decompile.Place").

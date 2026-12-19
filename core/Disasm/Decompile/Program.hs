@@ -41,13 +41,14 @@ import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Image(imgRead)
   , Instruction(insnUnits)
-  , Isa(isaAlign, isaDecode, isaEntries, isaUnit)
+  , Isa(isaAlign, isaEntries, isaUnit)
   , Semantics
   , everyUnits
   , inImage
   , isUnknown
   , semLift
   , semRegs
+  , unitAt
   )
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
@@ -250,13 +251,13 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     step  = fromIntegral (max 1 (isaAlign isa))
     sites0 = [ (a, a + fromIntegral (insnUnits insn), fromInteger t)
             | a <- everyUnits img step
-            , Right insn <- [isaDecode isa img a]
+            , Right insn <- [unitAt isa img a]
             , Call (Const t) _ _ _ <- lift insn
             , inImg t ]
     -- functions only reached through pointers (callbacks, Reset_Handler's
     -- targets): constants the plugin recognises as code pointers
     ptrs  = [ p | a <- everyUnits img step
-                , Right insn <- [isaDecode isa img a]
+                , Right insn <- [unitAt isa img a]
                 , Set _ (Const v) <- lift insn
                 , Just p <- [rmCodePtr rm v], inImage img p ]
     inImg t = t >= 0 && inImage img (fromInteger t)
@@ -286,13 +287,13 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     readsAsCode fs a = all known body && or [ fromInteger g `S.member` fs | (_, ss) <- body, Call (Const g) _ _ _ <- ss ]
       where
         body = bodyOf a
-        known (at, ss) = either (const False) (not . isUnknown) (isaDecode isa img at) && null [ () | Todo{} <- ss ]
+        known (at, ss) = either (const False) (not . isUnknown) (unitAt isa img at) && null [ () | Todo{} <- ss ]
                          && and [ inImg g | Call (Const g) _ _ _ <- ss ]
     close acc frontier
       | S.null frontier = acc
       | otherwise = let new = S.unions (map callsIn (S.toList frontier)) `S.difference` acc
                     in close (S.union acc new) new
-    functionsFrom roots = (sure, S.union sure (S.fromList [ t | (_, t) <- sitesAround sure, Right insn <- [isaDecode isa img t], not (isUnknown insn) ]))
+    functionsFrom roots = (sure, S.union sure (S.fromList [ t | (_, t) <- sitesAround sure, Right insn <- [unitAt isa img t], not (isUnknown insn) ]))
       where sure = close roots roots
     -- (what data read as a call leads to may be no code either)
     sites = sitesAround trusted
@@ -304,7 +305,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
         -- the code the trusted functions are made of: instruction starts, and
         -- every unit their instructions cover
         known  = S.fromList [ a | f <- S.toList sure, (a, _) <- bodyOf f ]
-        covers = S.fromList [ u | a <- S.toList known, Right insn <- [isaDecode isa img a]
+        covers = S.fromList [ u | a <- S.toList known, Right insn <- [unitAt isa img a]
                                 , u <- [a .. a + fromIntegral (max 1 (insnUnits insn)) - 1] ]
 
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
@@ -580,7 +581,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
       where
         go a n killed acc
           | n >= 16 = acc
-          | otherwise = case isaDecode isa img a of
+          | otherwise = case unitAt isa img a of
               Left _ -> acc
               Right insn -> walk (lift insn) killed acc
                               (\k' acc' -> go (a + fromIntegral (max 1 (insnUnits insn))) (n + 1) k' acc')

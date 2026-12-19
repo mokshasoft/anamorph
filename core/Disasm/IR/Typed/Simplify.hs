@@ -29,7 +29,7 @@ import           Disasm.IR.Typed
   , LogOp(LAnd, LOr)
   , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , ShOp(Shl, Shr)
-  , SW()
+  , SW(SW1)
   , UnOp(Inv)
   , W(W1, W8)
   , bitsW
@@ -70,6 +70,9 @@ simplifyT e = fold $ case e of
     ZExt x -> resize w x                          -- the low bits of x
     SExt x -> sresize w x
     Trunc x | Just y <- truncTo w x -> y
+    -- a choice of two constants: of their low bits (a Hexagon predicate,
+    -- 0xff or 0, read for its bit 0)
+    Sel c x@(Const _) y@(Const _) | Just x' <- truncTo w x, Just y' <- truncTo w y -> sel c (fold x') (fold y')
     a' -> Trunc a'
   Sel c a b -> sel (simplifyT c) (simplifyT a) (simplifyT b)
   MemE a -> MemE (simplifyT a)
@@ -344,4 +347,7 @@ sel c a b = case c of
   Const 0 -> b
   Const _ -> a
   _ | a == b -> a
+    -- a bit that is the condition, or its opposite
+    | Just Refl <- testEquality (widthOf a) SW1, Const 1 <- a, Const 0 <- b -> c
+    | Just Refl <- testEquality (widthOf a) SW1, Const 0 <- a, Const 1 <- b -> notE c
     | otherwise -> Sel c a b

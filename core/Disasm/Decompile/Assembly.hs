@@ -28,13 +28,14 @@ import           Disasm.Core
         ( asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle, asUnits )
   , Image(imgRead)
   , Instruction(insnAddr, insnUnits)
-  , Isa(isaDecode, isaFormat)
+  , Isa(isaFormat)
   , Passed(Passed)
   , Piece(Name, Text)
   , Semantics
   , Target(Here, There)
   , semLift
   , semRegs
+  , unitAt
   )
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart)
@@ -111,7 +112,7 @@ assembly isa sem asm funcs dataName img entry = do
 -- address was lifted to. (Of two that overlap the first: the parts of one
 -- that is lifted in steps have addresses inside it.)
 instructionsOf :: Isa -> Semantics -> S.Set Word64 -> Image -> Word64 -> ([Instruction], M.Map Word64 [T.Stmt])
-instructionsOf isa sem funcs img entry = (whole 0 [ i | a <- M.keys lifted, live a, Right i <- [isaDecode isa img a] ], lifted)
+instructionsOf isa sem funcs img entry = (whole 0 [ i | a <- M.keys lifted, live a, Right i <- [unitAt isa img a] ], lifted)
   where
     whole _ [] = []
     whole from (i : is) | insnAddr i < from = whole from is
