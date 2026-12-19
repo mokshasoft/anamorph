@@ -49,7 +49,7 @@ import           Disasm.IR.Typed
   , RelOp(Eq)
   , SomeReg(SomeReg)
   , Stmt(Call, IfGoto, Ret, Set, Store, Todo)
-  , W(W16, W32)
+  , W(W1, W16, W32)
   , cnst
   , reg
   , regFile
@@ -74,6 +74,10 @@ a = reg "A"
 x = reg "X"
 y = reg "Y"
 
+-- | A flag: a register the model calls virtual ('rmVirtual').
+fl :: Reg 'W1
+fl = reg "F"
+
 al, ah, s :: Reg 'W16
 al = reg "AL"
 ah = reg "AH"
@@ -90,17 +94,23 @@ rm = RegModel
   , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
   , rmAddrBits = 32, rmIntBits = 32, rmPointerArgs = [] }
 
+-- | The same, where A and X together are one integer of twice the width
+-- ('rmPair', X its high half, as r1 is of r0:r1 on ARM), and with a flag.
+rmPairs :: RegModel
+rmPairs = rm { rmPair = Just ("A", "X"), rmVirtual = (== "F")
+             , rmRegs = regFile [SomeReg a, SomeReg x, SomeReg y, SomeReg al, SomeReg ah, SomeReg s, SomeReg fl] }
+
 -- | The signature of each function: (entry, parameters, results). Only the
 -- first function is an entry point; the others are found by their calls.
 -- The one at 0x1000, which calls the others, is left out.
-signatures :: [(Word64, [Stmt])] -> [(Word64, [String], [String])]
-signatures fs =
+signatures :: RegModel -> [(Word64, [Stmt])] -> [(Word64, [String], [String])]
+signatures model fs =
   [ (f, maybe [] sigParams sig, maybe [] sigRets sig) | (f, _) <- fs, f /= 0x1000, let sig = sigOf prog f ]
   where
     code = M.fromList (concat [ zip [f ..] (map pure ss) | (f, ss) <- fs ])
     prog = buildProgram isa sem img (map fst (take 1 fs))
     img = Image { imgSpans = [(0x1000, 0x1000)], imgRead = const (Just 0) }
-    sem = mkSemantics (\i -> M.findWithDefault [] (insnAddr i) code) rm
+    sem = mkSemantics (\i -> M.findWithDefault [] (insnAddr i) code) model
     isa = Isa { isaName = "test", isaUnit = WordAddressed 16, isaEndian = LittleEndian
               , isaDecode = \_ at -> if M.member at code then Right (Instruction at 1 "" [] [] Nothing)
                                                          else Left (DecodeError at "no code")
@@ -150,11 +160,43 @@ signatureTests = testGroup "signatures"
       [(g, [call f, Ret]), (f, [Set a (cnst 1), Ret])] [(g, [], ["A"]), (f, [], ["A"])]
   , expect "callers unknown, the argument left in place" [(g, [Ret])] [(g, ["A"], ["A"])]
   , expect "an address with no code returns nothing" [(g, [])] [(g, [], [])]
+    -- With a pair. g's callers are not known, and one way to its return
+    -- leaves X written and unread. On the other, f is called last; f reads
+    -- X itself and leaves no pair, so what is in X there is not g's: g
+    -- returns no pair
+  , expectP "no pair where a way leaves a callee's second register"
+      [ (g, [IfGoto (Rel Eq (RegE s) (cnst 0)) (g + 4), Set x (cnst 1), Set a (cnst 2), Ret, call f, Ret])
+      , (f, [Set x (cnst 3), out x, Set a (cnst 4), Ret]) ]
+      [(g, [], ["A"]), (f, [], ["A"])]
+    -- The same, but the way through f too long to follow back: g is
+    -- guessed to return the pair; f does not get that guess (it returned
+    -- X alone, in C the value of the function)
+  , expectP "a guess of a pair does not travel to a callee that leaves none"
+      [ (g, [IfGoto (Rel Eq (RegE s) (cnst 0)) (g + 4), Set x (cnst 1), Set a (cnst 2), Ret, call f]
+              ++ [ IfGoto (Rel Eq (RegE s) (cnst 0)) (g + i + 1) | i <- [5 .. 10] ] ++ [Ret])
+      , (f, [Set x (cnst 3), out x, Set a (cnst 4), Ret]) ]
+      [(g, [], ["A", "X"]), (f, [], ["A"])]
+    -- f compares X and a branch tests the flag: the comparison reads X, f
+    -- leaves no pair, and neither does g, which calls f last
+  , expectP "a register compared before the return is not left for the caller"
+      [ (g, [call f, Ret])
+      , (f, [Set a (cnst 1), Set x (cnst 5), Set fl (Rel Eq (RegE x) (cnst 0)), IfGoto (RegE fl) (f + 5), out a, Ret]) ]
+      [(g, [], ["A"]), (f, [], ["A"])]
+    -- the caller reads only the high half of what f leaves: f returns
+    -- the pair; when f leaves no pair, X is what f left there, no result
+    -- (it was X alone, in C the value of the function)
+  , expectP "the second register of a pair is read as the pair"
+      [(main_, [call f, out x, Set a (cnst 0), Ret]), (f, [Set a (cnst 1), Set x (cnst 2), Ret])]
+      [(f, [], ["A", "X"])]
+  , expectP "the second register alone, of a function that leaves no pair, is no result"
+      [(main_, [call f, out x, Set a (cnst 0), Ret]), (f, [Set x (cnst 2), out x, Set a (cnst 1), Ret])]
+      [(f, [], [])]
   , testProperty "a callee declared as the image's, or refused" propDeclared ]
   where
     (main_, f, g) = (0x1000, 0x1100, 0x1200)
-    expect :: String -> [(Word64, [Stmt])] -> [(Word64, [String], [String])] -> TestTree
-    expect name fs want = testProperty name (once (signatures fs === want) :: Property)
+    expect, expectP :: String -> [(Word64, [Stmt])] -> [(Word64, [String], [String])] -> TestTree
+    expect name fs want = testProperty name (once (signatures rm fs === want) :: Property)
+    expectP name fs want = testProperty name (once (signatures rmPairs fs === want) :: Property)
 
 -- | What 'declaredAs' lets through: a C file's declaration of a function it
 -- calls, against the image's prototype ('plainProto', of an x86-64
