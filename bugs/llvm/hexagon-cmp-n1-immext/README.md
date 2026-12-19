@@ -4,6 +4,22 @@ Status: not yet filed. No existing issue found (searched llvm-project issues for
 "hexagon disassembler immext", "hexagon cmp n1 extender", "hexagon extender
 objdump" on 2026-12-18).
 
+## In anamorph
+
+- What is wrong: llvm-objdump drops the constant extender of Hexagon's
+  compare-with-#-1-and-jump, and prints a wrong target.
+- Tool: LLVM 21.1.8 (`llvm-mc`, `llvm-objdump`), as below.
+- Reproduction: `repro.s`, run by this folder's flake (`nix run .` in this
+  folder, "Reproduce with Nix" below). It came from `../llvm-bugs/`, outside
+  the repository; not run again since it moved.
+- How anamorph goes around it: its Hexagon decoder applies the extender as
+  `Hexagon.td` says; `isa/hexagon/tools/hexagon_check.py` counts the
+  packets that differ only so apart, and they are no failure (on the
+  Hexagon branch, plan 0.10, section 3).
+- Found: plan 0.10, section 3, by the decoder against llvm-objdump on random
+  packets.
+- Status: not filed (below).
+
 ## Where to file it
 
 LLVM tracks bugs as GitHub issues: https://github.com/llvm/llvm-project/issues/new
