@@ -34,8 +34,8 @@ module Disasm.ISA.ARMv7A.Sem
 
 import           Data.Bits ((.|.), rotateR, shiftL)
 import           Data.List (nub)
-import           Data.Maybe (fromMaybe, listToMaybe)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (fromMaybe, listToMaybe)
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
   ( Instruction(insnAddr, insnMnemonic, insnOps, insnRaw)
@@ -60,7 +60,7 @@ import           Disasm.IR.Typed
   , Reg
   , ShOp(Shr)
   , SomeReg(SomeReg)
-  , Stmt(Ret, Set, Todo)
+  , Stmt(Ret, Set, Switch, Todo)
   , W(W1, W32)
   , cnst
   , reg
@@ -126,23 +126,30 @@ k32 = cnst
 
 liftT :: Instruction -> [Stmt]
 liftT insn = case insnRaw insn of
-  [hi, lo] | Right d <- decode a (fromIntegral hi `shiftL` 16 .|. fromIntegral lo) -> liftD a lit cases d
+  [hi, lo] | Right d <- decode a (fromIntegral hi `shiftL` 16 .|. fromIntegral lo) -> liftD a lit cases index d
   _ -> [Todo (insnMnemonic insn) ReadsAny]
   where
     a = insnAddr insn
     lit = listToMaybe [ v | C.Field "literal" v <- insnOps insn ]
     cases = [ fromInteger t | C.Field "case" t <- insnOps insn ]
+    index = [ fromInteger i | C.Field "index" i <- insnOps insn ]
 
 -- | An instruction at an address, with the value a load from near the pc
--- loads and the cases of a jump table.
-liftD :: Word64 -> Maybe Integer -> [Word64] -> D -> [Stmt]
-liftD a lit cases d
+-- loads, and the cases and index of a jump by a table.
+liftD :: Word64 -> Maybe Integer -> [Word64] -> [Int] -> D -> [Stmt]
+liftD a lit cases index d
   | dCond d < 14, dMn d /= A.B = predicate (dCond d) (a + 4) body
   | otherwise = body
   where
     body = case translate (a + 8) d of
+      -- (jumps by a table, "Disasm.ISA.ARMv7A": switchTable)
+      _ | A.Add <- dMn d, [R 15, R 15, ShImm x SLsl 2] <- dOps d, not (null cases) -> [Switch (regE x) cases]
+        | A.Mov <- dMn d, [R 15, R _] <- dOps d, [i] <- index, not (null cases) -> [Switch (regE i) cases]
       Just (pre, t) -> pre ++ lift (At (a + 8) False) lit cases t True
       Nothing       -> Todo (render d) (opReads d) : [Ret | writesPc d]
+
+regE :: Int -> E
+regE n = RegE (reg (T.regName n))
 
 -- | What an unlifted instruction may read: its registers and the flags.
 opReads :: D -> Reads
@@ -165,6 +172,8 @@ translate pcv d = case (dMn d, dOps d) of
   (A.Mov, [R 15, R m]) | not (dS d) -> plain Mn.Bx [reg' m]
   (mn, R 15 : _) | mn `elem` dataProc -> Nothing
   (mn, ops) | mn `elem` [A.Dsb, A.Dmb, A.Isb], all isTxt ops -> plain (thumbMn mn) []
+  (A.Parallel p l, [R rd, R rn, R rm]) | Just h <- lookup p halvings, Just l' <- lookup l lanes ->
+      plain (Mn.Par h l') [reg' rd, reg' rn, reg' rm]
   (mn, _) | mn `elem` [A.Pld, A.Pldw, A.Pli, A.Clrex] -> plain Mn.Nop []
   (mn, R rd : ImmH n : sh) | mn `elem` [A.Ssat, A.Usat] -> do
       sh' <- case sh of
@@ -216,6 +225,14 @@ translate pcv d = case (dMn d, dOps d) of
 
 rotated :: Int -> Int -> Word32
 rotated b rot = fromIntegral b `rotateR` rot
+
+-- | The SIMD instructions on halves and bytes that leave the GE flags.
+halvings :: [(A.PPre, Mn.Halving)]
+halvings = [(A.PQ, Mn.Q), (A.PUQ, Mn.UQ), (A.PSH, Mn.SH), (A.PUH, Mn.UH)]
+
+lanes :: [(A.POp, Mn.Lanes)]
+lanes = [ (A.Add16, Mn.Add16), (A.Asx, Mn.Asx), (A.Sax, Mn.Sax), (A.Sub16, Mn.Sub16)
+        , (A.Add8, Mn.Add8), (A.Sub8, Mn.Sub8) ]
 
 -- | The data-processing instructions: one that writes the pc is a jump.
 dataProc :: [A.Mn]

@@ -250,7 +250,8 @@ unknown values stay visible, shapes not proven stay `goto`.
   for any lifted code (gaps, overlaps, targets that were not lifted).
 - Round trip (`roundtrip/`): 60 C programs x gcc/clang x O0/O1/O2/Os,
   decompiled and recompiled; results and globals compared. On x86-64, and
-  with `--arch arm` on a Cortex-M3 under qemu. One program shares its
+  with `--arch arm` on a Cortex-M3 under qemu, and with `--arch a32` in
+  the ARM instruction set on a Cortex-A15 under qemu. One program shares its
   variables with an interrupt handler, called from a timer. Each CPU has a
   program with a context switch, which must come out as assembly;
   `--assembly` prints every function so.

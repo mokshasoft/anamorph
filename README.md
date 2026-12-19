@@ -23,6 +23,7 @@ the equation: for every program `s` of a corpus, with `b = c(s)`,
 
 - **x86-64**
 - **ARM Thumb-2** (ARMv7-M, Cortex-M3)
+- **ARM A32** (ARMv7-A, without VFP and NEON yet)
 - **TI C28x** (TMS320F28x DSPs)
 
 For each, the round trip passes on the whole test corpus at every

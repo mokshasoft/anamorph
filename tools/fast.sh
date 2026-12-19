@@ -40,6 +40,7 @@ trip() {  # NAME ARGS...
 if command -v arm-none-eabi-gcc qemu-arm > /dev/null; then
   trip 'ARM' roundtrip --arch arm --opt O1,Os "${sample[@]}" roundtrip/corpus/arm/*.c
   trip 'ARM as assembly' roundtrip --arch arm --assembly --opt O2 --cc gcc "${sample[@]}"
+  trip 'A32' roundtrip --arch a32 --opt Os "${sample[@]}"
 else say "ARM: NOT RUN (no arm-none-eabi-gcc or qemu-arm)"; fi
 trip 'x86' roundtrip --opt O1,Os "${sample[@]}" roundtrip/corpus/x86/*.c
 if [ -n "${C2000_CGT:-}" ]; then
