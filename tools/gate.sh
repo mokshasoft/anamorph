@@ -32,7 +32,7 @@ c28x() { NIX_HARDENING_ENABLE= "$@"; }
 step scope ./build.sh scope
 step build ./build.sh
 for p in "simplifyE:100000" "passes:30000" "stays small:3000" "C printer:100" "CPU:300" "typed IR:100000" \
-         "register file:30000" "graphs are closed:100000" "Thumb-2 lifter:100" "A32 lifter:100" "notes:3000" "switches from comparisons:600"; do
+         "register file:30000" "graphs are closed:100000" "Thumb-2 lifter:100" "A32 lifter:100" "Hexagon lifter:100" "notes:3000" "switches from comparisons:600"; do
   step "props-${p%%:*}" c28x ./build.sh props "${p%%:*}" "${p##*:}"
 done
 step rt-x86 ./build.sh roundtrip --jobs 4 --out "$OUT/rt-x86"
@@ -41,6 +41,9 @@ step rt-a32 ./build.sh roundtrip --jobs 4 --arch a32 --out "$OUT/rt-a32"
 step rt-c28x c28x ./build.sh roundtrip-c28x --jobs 4 --out "$OUT/rt-c28x"
 step asm-x86 ./build.sh roundtrip --jobs 4 --assembly --out "$OUT/asm-x86"
 step asm-arm ./build.sh roundtrip --jobs 4 --arch arm --assembly --out "$OUT/asm-arm"
+step a32-decoder python3 -I isa/armv7a/tools/a32_check.py --lib --random 200000 --jobs 4
+step hexagon-decoder-corpus python3 -I isa/hexagon/tools/hexagon_check.py corpus --out "$OUT/hx-corpus"
+step hexagon-decoder-random python3 -I isa/hexagon/tools/hexagon_check.py random --out "$OUT/hx-random" --seed 2 --count 25000
 
 A=$(cabal list-bin --offline anamorph | tail -1)
 for notes in "$@"; do
