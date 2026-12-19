@@ -108,6 +108,11 @@ class Program:
             a, b = self.expr(u, d), self.expr(u, d)
             one = '1u * ' if op == '*' and n <= 16 else ''
             e = f'({one}({a}) {op} ({b}))'
+            if op == '+' and n >= 32 and any(f'({w})' in x for w in ('uint8_t', 'uint16_t') for x in (a, b)):
+                # cl2000 22.6.1 adds a 16-bit number to one cut to 16 bits
+                # from 32 as if it had not been cut (ADDU ACC, AR4 with the
+                # whole value in ACC): a + b as a - ~b - 1
+                e = f'(({a}) - ~({b}) - 1u)'
             return f'({t}){e}' if u == t else f'({t})({u}){e}'
         if kind < 0.52:
             # (8 bits: the count of the narrower machine)
@@ -132,11 +137,13 @@ class Program:
             return f'({t})({self.cond(d)})'
         if kind < 0.79:
             return f'({t})({u})~({self.expr(u, d)})' if n > 16 else f'({t})({u})(({self.expr(u, d)}) ^ {2 ** n - 1}u)'
-        if kind < 0.86 and t == 'int32_t':
-            # a wider product or sum of signed ones: no overflow
-            return f'((int32_t)({self.expr("int16_t", d)}) {r.choice("*+-")} ({self.expr("int16_t", d)}))'
-        if kind < 0.86 and t == 'int64_t':
-            return f'((int64_t)({self.expr("int32_t", d)}) {r.choice("*+-")} ({self.expr("int32_t", d)}))'
+        if kind < 0.86 and t in ('int32_t', 'int64_t'):
+            # a wider product or sum of signed ones: no overflow. (Computed
+            # unsigned: cl2000 22.6.1 with optimisation takes the low half
+            # of a signed one as a product of that width that does not
+            # overflow, and (int16_t)(5 * (int32_t)p) > 2 as p > 0.)
+            n, u = ('int16_t', 'uint32_t') if t == 'int32_t' else ('int32_t', 'uint64_t')
+            return f'({t})(({u})({t})({self.expr(n, d)}) {r.choice("*+-")} ({u})({t})({self.expr(n, d)}))'
         # from another type
         return f'({t})({self.expr(self.type(), d)})'
 

@@ -39,9 +39,10 @@ import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
+  , Endian(BigEndian, LittleEndian)
   , Image(imgRead)
   , Instruction(insnUnits)
-  , Isa(isaAlign, isaDecode, isaEntries, isaUnit)
+  , Isa(isaAlign, isaDecode, isaEndian, isaEntries, isaUnit)
   , Semantics
   , everyUnits
   , inImage
@@ -97,7 +98,7 @@ import           Disasm.IR.Typed
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
   , SomeExpr(SomeExpr)
-  , Stmt(Call, Comment, Goto, Intrinsic, Set, Store, Todo)
+  , Stmt(Call, Comment, Goto, Intrinsic, Ret, Set, Store, Todo)
   , regsOf
   , someBits
   , someName
@@ -260,10 +261,34 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                 , Set _ (Const v) <- lift insn
                 , Just p <- [rmCodePtr rm v], inImage img p ]
     inImg t = t >= 0 && inImage img (fromInteger t)
+    -- functions only reached through an address in the data (a table of
+    -- handlers, a pointer's initial value): a word, at a place one is kept,
+    -- that the plugin recognises as a code pointer, to what reads as a
+    -- function: instructions all through, that return or call
+    -- (but not a word among the instructions of a function that reaches
+    -- where it points: a switch's table of addresses, its targets the
+    -- cases; a table of handlers is apart, though one handler may end in a
+    -- jump to another)
+    inData = [ p | (a, p) <- inData0, not (any (caseOf a p) (S.toList others ++ map snd inData0)) ]
+    inData0 = [ (a, p) | a <- everyUnits img (fromIntegral perWord), Just v <- [wordAt a], Just p <- [rmCodePtr rm v], inImage img p, readsAsFunction p ]
+    caseOf a p q = q /= p && p `S.member` ss && not (S.null ss) && S.findMin ss <= a && a <= S.findMax ss
+      where ss = S.fromList (map fst (bodyOf q))
+    others = close roots0 roots0
+    roots0 = S.fromList (ptrs ++ isaEntries isa img ++ extra)
+    perWord = max 1 (rmAddrBits rm `div` unitBits)
+    wordAt a = do
+      us <- mapM (imgRead img) [a .. a + fromIntegral perWord - 1]
+      pure (foldr (\u acc -> acc * 2 ^ unitBits + toInteger u) 0 (case isaEndian isa of { LittleEndian -> us; BigEndian -> reverse us }))
+    readsAsFunction a = not (null body) && all known body && or [ ends ss | (_, ss) <- body ]
+      where
+        body = bodyOf a
+        known (at, ss) = either (const False) (not . isUnknown) (isaDecode isa img at) && null [ () | Todo{} <- ss ]
+                         && and [ inImg g | Call (Const g) _ _ _ <- ss ]
+        ends ss = not (null ([ () | Ret <- ss ] ++ [ () | Call (Const g) _ _ _ <- ss, inImg g ]))
     -- recursive descent with no function boundaries but the entry itself
     bodyOf f = liftFunction isa lift S.empty img f
     callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
-    (trusted, funcs) = withHandlers S.empty (S.fromList (ptrs ++ isaEntries isa img ++ extra))
+    (trusted, funcs) = withHandlers S.empty (S.union roots0 (S.fromList inData))
     -- The functions, given those that are there for sure; and again with
     -- those whose address they use: the interrupt handlers they install, the
     -- tasks they start.
@@ -272,12 +297,16 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
       | otherwise = withHandlers fs (S.union roots (S.fromList new))
       where
         now@(_, fs) = functionsFrom roots
-        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f ++ filter (readsAsCode fs) (addressesIn fs f), h `S.notMember` fs ]
+        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f ++ filter (readsAsCode fs) (addressesIn fs f) ++ builtIn fs f, h `S.notMember` fs ]
     installs fs f = case rmHandler rm of
       Just h | not (null (addressesIn fs f)) ->
         [ fromInteger v | b <- propagateAll rm f M.empty (functionCode isa sem fs img f)
                         , Store (Const a) (Const v) <- bStmts b, hdVector h a, inImg v ]
       _ -> []
+    -- code pointers a function builds of more than one instruction (movw;
+    -- movt), to what reads as a function
+    builtIn fs f = [ p | b <- propagateAll rm f M.empty (functionCode isa sem fs img f), Set _ (Const v) <- bStmts b
+                       , Just p <- [rmCodePtr rm v], inImage img p, p `S.notMember` fs, readsAsFunction p ]
     -- the constants in a function that could be addresses of others
     addressesIn fs f = [ a | (_, ss) <- bodyOf f, Set _ (Const v) <- ss, inImg v, let a = fromInteger v, a `S.notMember` fs ]
     -- Where nothing tells the address of code from a number ('rmCodePtr'),
@@ -365,8 +394,12 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     usedRets = M.mapWithKey seen (M.unionWith S.union wide (retsStep Possible everyone True (readOnes (fst tk)) us))
     seen f rs | switching f || handler f = S.empty
               | otherwise   = flip S.filter rs (\r -> not (isRare r) || maybe False (S.member r) (M.lookup f us))
+    -- (The guess of a pair, 'wide', is no evidence either: it is not in
+    -- 'us'. It is what its function returns, so it reaches what that
+    -- function takes ('takenBy'), and of its callees only those that are
+    -- guessed to leave a pair themselves ('readsAfter').)
     (tk, us) = fixp (0 :: Int) Nothing ((M.fromList [ (f, []) | f <- S.toList funcs ], M.empty)
-                               , M.unionWith S.union wide (M.map (const S.empty) (retsStep Seen everyone True M.empty M.empty)))
+                               , M.map (const S.empty) (retsStep Seen everyone True M.empty M.empty))
     everyone = const True
     fixp n before now@(t@(ps, ss), u)
       | next == now = now
@@ -397,7 +430,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
       where
         fr  = frameWith t f
         bs  = frBlocks fr
-        cfg = paramCfg ev rm unitBits (firstResult f) (f `S.member` pointedTo) (S.filter (\r -> mayChange f r && isResult r) . halves . S.toList <$> M.lookup f u) bs
+        cfg = paramCfg ev rm unitBits (firstResult f) (f `S.member` pointedTo) (S.filter (\r -> mayChange f r && isResult r) . halves . S.toList <$> M.lookup f (M.unionWith S.union wide u)) bs
         -- incoming stack slots read before being written ("stk_*"
         -- variables), or read at all when the frame is kept as memory
         slots = sortOn (abs . fst) $ frIncoming fr ++
@@ -450,14 +483,24 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- for, and of such code if asked for; a function nothing calls directly
     -- has no entry.)
     retsStep :: Evidence -> (Word64 -> Bool) -> Bool -> M.Map Word64 [String] -> M.Map Word64 (S.Set String) -> M.Map Word64 (S.Set String)
-    retsStep ev which swept ps us = M.unionWith S.union
+    retsStep ev which swept ps us = M.mapWithKey pairUp $ M.unionWith S.union
       (M.fromListWith S.union
-         [ (fromInteger t, readsAfter ev ps us g byS b j)
+         [ (fromInteger t, readsAfter ev ps us g (fromInteger t) byS b j)
          | (g, bs) <- M.toList blocksOf, which g
          , let byS = M.fromList [ (bStart b', b') | b' <- bs ]
          , b <- bs, (j, Call (Const t) _ _ _) <- zip [0 :: Int ..] (bStmts b) ])
       (M.fromListWith S.union [ (t, usedAfter ev ps after) | swept, (after, t) <- sites ])
     isRare r = any (`elem` rmRareRets rm) (rmOverlaps rm r)
+    -- The second register of a pair read alone after a call to a function
+    -- that leaves a pair is a half of that pair (on the C28x P, the low
+    -- half: all a caller that narrows the result to 32 bits reads), so the
+    -- function returns the pair, and takes what it needs for both halves.
+    -- (Read alone after another function it is no result: 'normRets'.)
+    pairUp t rs = case (rmPair rm, pairSecond rm) of
+      (Just (lo, hi), Just second)
+        | t `S.member` leavesWide, has second, let other = if second == lo then hi else lo, not (has other) -> S.union rs (halves [other])
+      _ -> rs
+      where has r = any (`S.member` rs) (rmOverlaps rm r)
 
     -- What a function returns: what its callers read, and when they are not
     -- all known, the first result register if the function writes it or
@@ -497,20 +540,25 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
 
     -- a register the callee leaves alone still holds the caller's value
     -- after the call: only what the callee may change can be returned
-    rets = M.mapWithKey (\f us -> normRets rm (S.filter (mayChange f) us)) usedRets
+    rets = M.mapWithKey (\f us -> normRets rm (f `S.member` leavesWide) (S.filter (mayChange f) us)) usedRets
     mayChange f r = (not (isRare r) || f `S.member` leavesRare) && case M.lookup f clobbers of
       Nothing -> True
       Just cs -> any (`elem` cs) (rmOverlaps rm r)
     leavesRare = M.keysSet (M.filter (\bs -> not (null (rmRareRets rm)) && all (leftUnused rm unitBits bs) (rmRareRets rm)) blocksOf)
 
-    readsAfter ev ps us g byS b0 j0 = go (300 :: Int) S.empty [(drop (j0 + 1) (bStmts b0), bTerm b0, M.empty)] S.empty
+    readsAfter ev ps us g callee byS b0 j0 = go (300 :: Int) S.empty [(drop (j0 + 1) (bStmts b0), bTerm b0, M.empty)] S.empty
       where
         -- exactly what the caller returns: a caller returning AL reads AL,
         -- not the ACC around it
         -- (and one whose callers are not all known may return the first
-        -- result register, so what it called last may have set it)
+        -- result register, so what it called last may have set it; and a
+        -- pair, when it is guessed to return one, but only to a callee that
+        -- is guessed to leave one too: 'leavesPair' follows the ways back a
+        -- few blocks only, and on a longer one a callee that left something
+        -- else in the second register would be taken to return it)
         callerRets = M.findWithDefault S.empty g us `S.union`
-                     (if callersKnown g then S.empty else halves (firstResult g))
+                     (if callersKnown g then S.empty else halves (firstResult g)) `S.union`
+                     (if callee `S.member` leavesWide then M.findWithDefault S.empty g wide else S.empty)
         go _ _ [] acc = acc
         go n seen ((ss, t, k) : work) acc
           | n <= 0 = acc
@@ -708,23 +756,61 @@ leftUnused rm unitBits bs r = not saved && or [ True | b <- bs, left (bStart b) 
 -- again ('leftUnused'). The flags computed from it are no such code: nobody
 -- tests those of the high half, and the carry of the low half goes into the
 -- high one. (Given the same of the functions it calls.)
+--
+-- But not when a way to a return leaves in the second register what a
+-- callee that returns no pair left there: that is no value of the
+-- function's, and a caller that took the pair would read it. (One way that
+-- leaves a pair was taken as enough, as returning more seemed never wrong;
+-- on a real image a function of that kind returned the pair, and every
+-- callee on its other ways was then taken to return the second register.)
 leavesPair :: RegModel -> Int -> (Word64 -> Bool) -> [TBlock] -> Bool
 leavesPair rm unitBits ofCallee bs = case rmPair rm of
   Nothing -> False
-  Just (lo, hi) -> any (\r -> leftUnused rm unitBits (if r == lo then withoutFlags else tested) r) (pairSecond rm)
-                   || or [ True | b <- bs, TTRet _ <- [bTerm b], ends lo hi (reverse (bStmts b)) ]
+  Just (lo, _) -> (any (\r -> leftUnused rm unitBits (if r == lo then withoutFlags else tested) r) (pairSecond rm)
+                    || Just Leaves `elem` ways)
+                  && Just CalleeLeft `notElem` ways
   where
+    ways = [ endsIn (4 :: Int) b | b <- tested, TTRet _ <- [bTerm b] ]
+    -- (the code before the return may be in blocks of its own, the return
+    -- shared by several ways there: one of them that leaves a pair is
+    -- enough, unless another leaves a callee's)
+    endsIn :: Int -> TBlock -> Maybe Way
+    endsIn n b = case ends (reverse (bStmts b)) of
+      Just e -> Just e
+      Nothing | n > 0 -> let ws = map (endsIn (n - 1)) (into b)
+                         in case [ w | w <- [CalleeLeft, Leaves, Other], Just w `elem` ws ] of
+                              w : _ -> Just w
+                              [] -> Nothing
+              | otherwise -> Nothing
+    into b = [ p | p <- tested, bStart b `elem` succsOf (bTerm p) ]
     withoutFlags = [ b { bStmts = [ s | s <- bStmts b, not (setsFlag s) ] } | b <- bs ]
     setsFlag s = case s of { Set f _ -> rmVirtual rm (regName f); _ -> False }
     -- without the flags nobody tests
     tested = dse LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (S.filter (not . rmVirtual rm) (M.keysSet (rmRegs rm)))
                          , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits } bs
-    -- nothing but the restoring of registers after the call
-    ends lo hi (s : ss) = case s of
-      Call (Const g) _ _ _ -> ofCallee (fromInteger g)
-      Set v _ | regName v `notElem` (rmOverlaps rm lo ++ rmOverlaps rm hi) -> ends lo hi ss
-      _ -> False
-    ends _ _ [] = False
+    -- after the call, nothing but the restoring of registers; or the second
+    -- register written and not read again (flags aside, as above: those
+    -- left are tested, and a comparison of the second register that a
+    -- branch tests is a read of it. Skipping them took a counter compared
+    -- before the return for the high half of a result)
+    ends (s : ss) = case s of
+      Call (Const g) _ _ _ -> Just (if ofCallee (fromInteger g) then Leaves else CalleeLeft)
+      Call{} -> Just Other
+      Todo{} -> Just Other
+      Set v _ | rmVirtual rm (regName v), not (any (`elem` second) (stmtNames s)) -> ends ss
+              | any (`elem` second) (stmtNames s) && regName v `notElem` second -> Just Other
+              | regName v `elem` second -> Just Leaves
+              | otherwise -> ends ss
+      _ | any (`elem` second) (stmtNames s) -> Just Other
+        | otherwise -> ends ss
+    ends [] = Nothing
+    second = maybe [] (rmOverlaps rm) (pairSecond rm)
+
+-- | What a way to a return leaves in the second register of a pair: a
+-- value of the function's (or of a callee that leaves a pair), what a
+-- callee that leaves none left there, or something else (it was read).
+data Way = Leaves | CalleeLeft | Other
+  deriving (Eq)
 
 -- | The register a function seems to return a float in, when its callers do
 -- not say: the one for floats and the first result register are often both
@@ -798,8 +884,19 @@ returnsArgument rm bs = case rmRetRegs rm of
 
 -- | Which return registers callers read, by the narrowest name: callers
 -- that only ever read AL get AL, not ACC.
-normRets :: RegModel -> S.Set String -> [String]
-normRets rm used = nub
+--
+-- The second register of a pair ('pairSecond') is no result on its own: C
+-- returns one value in the first result register, and a value in the
+-- second only as a half of the pair. (Alone it was printed as the C
+-- function's value, which the C puts in the first register.) Read alone
+-- after a call to a function that leaves a pair ('leavesPair') it was
+-- taken for the pair already ('pairUp'). Read alone after any other, it is
+-- what the callee happened to leave there (on the C28x, P the product of a
+-- multiplication, read again where a caller passes it on to a call through
+-- a pointer): no result. (@pair@: the function leaves a pair; then it is
+-- the pair here too.)
+normRets :: RegModel -> Bool -> S.Set String -> [String]
+normRets rm pair used0 = nub
   [ name
   | c <- rmRetRegs rm ++ rmRareRets rm
   , let rs = [ r | r <- S.toList used, r `elem` rmOverlaps rm c ]
@@ -807,6 +904,13 @@ normRets rm used = nub
   , let name = case nub rs of
                  [p] | p /= c, p `elem` rmParts rm c -> p
                  _ -> c ]
+  where
+    used = case (rmPair rm, pairSecond rm) of
+      (Just (lo, hi), Just second)
+        | has second, let other = if second == lo then hi else lo, not (has other) ->
+            if pair then S.insert other used0 else S.filter (`notElem` rmOverlaps rm second) used0
+      _ -> used0
+    has r = any (`S.member` used0) (rmOverlaps rm r)
 
 names :: Expr w -> [String]
 names = map someName . regsOf

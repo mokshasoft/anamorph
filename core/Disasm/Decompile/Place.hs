@@ -5,9 +5,12 @@
 module Disasm.Decompile.Place
   ( room
   , replaceable
+  , declaredAs
+  , defined
   ) where
 
-import           Data.List (intercalate)
+import           Data.Char (isAlphaNum, isSpace)
+import           Data.List (intercalate, isPrefixOf, isSuffixOf, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (listToMaybe)
 import qualified Data.Set as S
@@ -26,13 +29,14 @@ import           Disasm.Decompile.Assembly
   , instructionsOf
   , joined
   )
+import           Disasm.Decompile.Print (ctype)
 import           Disasm.Decompile.Program
   ( Program(pFuncs, pKept)
   , Sig(sigHandler)
   , callersOf
   , sigOf
   )
-import           Disasm.IR (RegModel(rmFloatReg, rmPointerArgs, rmRegs))
+import           Disasm.IR (RegModel(rmAddrBits, rmFloatReg, rmPointerArgs, rmRegs))
 import qualified Disasm.IR.Typed as T
 import           Numeric (showHex)
 
@@ -81,3 +85,62 @@ replaceable isa sem prog isPointer via img entry = case (isaAsm isa, sigOf prog 
     ownWay a f = joined isa sem a prog isPointer img f
     meets a f = map why (if f == entry then take 1 (M.elems (ownWay a f)) else maybe [] pure (M.lookup entry (ownWay a f)))
     why j = case j of { Both w -> w; Kept w -> w }
+
+-- | Why C would call one of these functions otherwise than the image's is
+-- called, if so: the C's declaration of it, in this text, against the
+-- image's prototype (as the decompiler prints it). Given the functions, by
+-- the name the C uses.
+--
+-- The C may have been printed with another analysis than the image's now:
+-- one that knew a caller more, and so a result register more, declares a
+-- function that returns one register as returning an fw_ret, which the
+-- compiler returns in memory. Called so, the image's function gets its
+-- arguments in the wrong registers. What the analyses may disagree on
+-- without changing a call (a parameter that is a pointer, or signed) does
+-- not count.
+declaredAs :: RegModel -> String -> [(String, String)] -> Either String ()
+declaredAs rm text protos = sequence_
+  [ Left ("declares " ++ shown n theirs ++ ", and the image's is " ++ shown n mine)
+  | (n, proto) <- protos, Just theirs <- [defined n text], Just mine <- [defined n proto]
+  , passing rm theirs /= passing rm mine ]
+  where shown n (r, as) = r ++ " " ++ n ++ "(" ++ intercalate ", " as ++ ")"
+
+-- | The prototype of the function with that name, as its return type and
+-- the types of its parameters, from where a line starts with it:
+-- "fw_ret sub_1(uint64_t rdi, struct s *p)" gives ("fw_ret", ["uint64_t",
+-- "struct s *"]). Spaces do not count, nor the names of the parameters,
+-- nor static or inline.
+defined :: String -> String -> Maybe (String, [String])
+defined name text = listToMaybe
+  [ (unwords (filter (`notElem` ["static", "inline", "extern"]) (words (norm ret))), if map norm args == ["void"] then [] else map (norm . unnamed) args)
+  | l <- lines text, not (null l), not (isSpace (head l))
+  , (ret, rest) <- [ (take i l, drop (i + length name + 1) l) | (i, t) <- zip [0 ..] (tails l), (name ++ "(") `isPrefixOf` t
+                   , i > 0, isSpace (l !! (i - 1)) || l !! (i - 1) == '*' ]
+  , all (\c -> isAlphaNum c || c == '_' || c == '*' || isSpace c) ret, words ret `notElem` [["return"], ["else"]]
+  , (inside, ')' : _) <- [break (== ')') rest], '(' `notElem` inside
+  , let args = if all isSpace inside then [] else splitOn inside ]
+  where
+    splitOn s = case break (== ',') s of
+      (a, _ : more) -> a : splitOn more
+      (a, [])       -> [a]
+    -- (the parameter's name dropped, a '*' before it kept)
+    unnamed a = case reverse (dropWhile isSpace (reverse a)) of
+      t | ws@(_ : _ : _) <- words t, let w = last ws, any (\c -> isAlphaNum c || c == '_') w
+          -> unwords (init ws) ++ filter (== '*') w
+      t -> t
+    norm = unwords . words . concatMap (\c -> if c == '*' then " * " else [c])
+
+-- | Of a prototype, what decides how a call is made: a pointer is an
+-- address, a signed integer is passed as an unsigned one, and a float as a
+-- double.
+passing :: RegModel -> (String, [String]) -> (String, [String])
+passing rm (r, as) = (kind r, map kind as)
+  where
+    kind t
+      | '*' `elem` t = ctype (rmAddrBits rm)
+      | t `elem` ["float", "double"] = "double"
+      | otherwise = unwords [ unsigned w | w <- words t, w `notElem` ["volatile", "const"] ]
+    unsigned w = case w of
+      'i' : 'n' : 't' : more | "_t" `isSuffixOf` more -> "uint" ++ more
+      _ -> w
+

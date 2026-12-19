@@ -24,6 +24,7 @@ module Disasm.Core
   , Assembler(..)
   , AsmStyle(..)
   , Passed(..)
+  , inSlots
   , Piece(..)
   , Target(..)
   , Semantics
@@ -201,6 +202,21 @@ data Passed = Passed
   , paFloat   :: Bool            -- ^ a float
   , paStack   :: Maybe Integer   -- ^ on the stack: where, from the stack pointer on entry
   } deriving (Eq, Show)
+
+-- | Whether the parameters on the stack are where a C compiler puts them
+-- (as GNU C does on x86-64 and ARM): in the order they are declared, the
+-- first at this place, each in the slots of this size after the one before
+-- it, one wider than a slot aligned to its size. A function that reads only
+-- its second stack argument is not declared so: C would put that one where
+-- the first is.
+inSlots :: Integer -> Integer -> [Passed] -> Bool
+inSlots first slot ps = go first [ (c, toInteger (paBits p)) | p <- ps, Just c <- [paStack p] ]
+  where
+    go _ [] = True
+    go at ((c, bits) : more) =
+      let n = max 1 ((bits + 8 * slot - 1) `div` (8 * slot)) * slot
+          here = if n > slot then (at - first + n - 1) `div` n * n + first else at
+      in c == here && go (here + n) more
 
 -- | GNU C takes any number of lines in a statement, TI's one, and keeps
 -- the statements' order.

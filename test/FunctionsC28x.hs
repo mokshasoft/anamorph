@@ -109,6 +109,20 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- movl xar7,*-sp[10]; addul p,*-sp[4]; addcl acc,*-sp[6]; lcr *xar7
   , check "a 64-bit sum is passed whole through a pointer" [0xC54A, 0x5657, 0x0044, 0x5640, 0x0046, 0x3E67]
       ["/*P*/ P"] ["TODO"]
+    -- movl xar7,*-sp[10]; movl p,*-sp[6]; movl xar1,p; lcr *xar7: the copy
+    -- keeps P, it does not use it up
+  , check "P copied before a call through a pointer is passed all the same" [0xC54A, 0xA346, 0xA9A1, 0x3E67]
+      ["/*P*/ "] ["TODO"]
+    -- movl acc,*-sp[4]; sb +3,eq; lcr 0x3d8020; lretr (no caller is known).
+    -- There: addul p,*-sp[4]; addcl acc,*-sp[6]
+  , checkAt "a 64-bit result of the call before a return that another way reaches too"
+      [(0, [0x0644, 0x6103, 0x767D, 0x8020]), (0x20, [0x5657, 0x0044, 0x5640, 0x0046])]
+      ["uint64_t sub_3d8000("] ["TODO"]
+    -- addb sp,#2; movz ar4,sp; subb xar4,#2; mov *-sp[2],ar2; addl xar4,acc;
+    -- mov al,*+xar4[0]; subb sp,#2: AR2 is stored where the pointer may read,
+    -- not saved
+  , check "a register stored in the frame whose address is known, and not loaded again, is no save" [0xFE02, 0x5CAD, 0xDC82, 0x7A42, 0x5601, 0x00A4, 0x92C4, 0xFE82]
+      ["= AR2;"] ["TODO"]
     -- movl p,acc; lcr 0x3d8020; mov al,ph. There: mov pl,#7; mov al,pl
     -- movl xar4,#0x8040; lcr *xar7: C passes a pointer in XAR4, and only one
   , check "an argument in XAR4 of a call through a pointer is a pointer" [0x8F00, 0x8040, 0x3E67]

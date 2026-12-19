@@ -75,13 +75,11 @@ done
 step replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rep-x86"
 step replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rep-arm"
 step replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rep-c28x" "$OUT"/rt-c28x/*
-# random programs: known to fail (plan 0.13, section 4); GATE_RANDOM=1 runs them
-if [ "${GATE_RANDOM:-0}" = 1 ]; then
-  python3 -I roundtrip/random_c.py --out "$OUT/random" --seed "${GATE_SEED:-918}" --count 12 > /dev/null 2>&1
-  step random-replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rnd-x86" "$OUT"/random/*.c
-  step random-replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rnd-arm" "$OUT"/random/*.c
-  step random-rt-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/rnd-rt-c28x" "$OUT"/random/*.c
-  step random-replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rnd-c28x" "$OUT"/rnd-rt-c28x/*
-fi
+# random programs (GATE_SEED picks others)
+python3 -I roundtrip/random_c.py --out "$OUT/random" --seed "${GATE_SEED:-918}" --count 12 > /dev/null 2>&1
+step random-replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rnd-x86" "$OUT"/random/*.c
+step random-replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rnd-arm" "$OUT"/random/*.c
+step random-rt-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/rnd-rt-c28x" "$OUT"/random/*.c
+step random-replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rnd-c28x" "$OUT"/rnd-rt-c28x/*
 echo "gate $([ $bad = 0 ] && echo passed || echo FAILED) $(date +%T)" >> "$P"
 exit $bad

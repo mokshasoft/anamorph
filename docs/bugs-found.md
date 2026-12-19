@@ -27,6 +27,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | x86 | cpu | 16-bit bswap |
 | lift | x86 | cpu | flags of add and sub read an operand already overwritten |
 | lift | x86 | read | flags read the memory operand again after the store |
+| lift | x86 | random | missing: the flags of adc and sbb (a branch on them read an unknown value) |
 | lift | x86 | trip | after an unknown instruction, its other bytes were read as instructions |
 | lift | Thumb-2 | prop | decoder took bit-field encodings that are undefined |
 | lift | Thumb-2 | cpu | decoder took undefined MLA, STRH, SSAT, USAT |
@@ -34,6 +35,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | trip | condition of the last instructions of an IT block lost |
 | lift | Thumb-2 | cpu | ldrd and ldm overwrote their base before the last load |
 | lift | Thumb-2 | cpu | conditions without a value after ADDS and logic |
+| lift | Thumb-2 | random | a return under an IT that gives back the frame (`itt cc; addcc sp, #4; popcc {.., pc}`) left the stack pointer two offsets on one path: the function came out as assembly |
 | lift | C28x | type | SUBL loc32,ACC never matched its encoding |
 | lift | C28x | read | fixed bits of an encoding's second word not checked |
 | lift | C28x | trip | missing: about 50 instructions |
@@ -122,10 +124,13 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | conv | C28x | use | erased flash taken for functions: data read as a call led there |
 | conv | all | replace | a caller that keeps a caller-save register across a call (its compiler saw the callee) was not seen to need the callee as it is |
 | conv | C28x | replace | TI's calling convention: values of 32 bits and pointers first, those of 16 in what is left, then the stack; it was taken as AL, AH or ACC and no stack |
+| conv | C28x | random | a function called through a pointer, whose 64-bit result came from a call in a block of its own before a return that other ways reach too, was taken to return 32 bits |
+| conv | C28x | random | the low half of a 64-bit argument, in P, copied to another register before a call through a pointer, was taken as used up and not passed |
 | conv | all | replace | the parameters of a function nobody calls were not checked against the calling convention |
 | pass | all | use | missing: code that is copied before it runs, at the address where it runs |
 | pass | C28x | use | a crash: whether a device is at an address was asked of an access smaller than an address unit |
 | pass | C28x | random | a value unknown in one case only was dropped whole, its register printed |
+| pass | C28x | random | a register stored in the frame and never loaded back was taken for the save of a callee-saved one and left out, though the frame's address was known and a pointer read the slot (a local array) |
 | pass | C28x | read | a call through XAR7 just before a return was taken for an FFC helper's return (`LB *XAR7`), and left out |
 | struct | x86 | prop | failing && fell out of the || after it |
 | struct | all | prop | break and goto out of a loop confused |
@@ -161,9 +166,22 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | C28x | random | random programs stored a call's result at an index the call changes |
 | test | C28x | random | random programs shifted an `unsigned int`, which has 16 bits there |
 | test | C28x | random | TI's compiler, without optimisation, compares a widened unsigned number as signed |
+| test | C28x | random | TI's compiler adds a number of 16 bits to one of 32 cut to 16 as if it had not been cut (`ADDU ACC,AR4` with all of it in ACC) |
+| test | C28x | random | TI's compiler, with optimisation, takes the low half of a signed product of a wider type for a product of that width that does not overflow (`(int16_t)(5 * (int32_t)p) > 2` as `p > 0`) |
+| test | C28x | random | a function printed as assembly calls a helper that its C writes as an operator (64-bit `%`): the test gave the linker no address for it |
 | test | C28x | random | a stack argument read in halves by a function called through a pointer lost one |
 | test | C28x | replace | the replace test analysed other functions than the round trip, and so disagreed on what a function returns |
+| test | C28x | replace | a function whose results the 64-bit division helper leaves only in the caller's frame, and the helper, were tested as if the results were in registers |
+| test | C28x | replace | a test that did not count (it read a value not known) still narrowed down where the result may be, and a later test that agreed was reported as differing |
+| test | C28x | replace | the field a caller read of a direct call's results (`sub_x(...).r[1]`) was taken for the place of the whole result |
+| test | C28x | replace | a result of 16 bits among several was compared with all its bits, sign-extended on the host |
+| test | C28x | replace | a global low in memory, with a short name (`g_6`), had no address in the test's link |
 | test | all | replace | a program just written could not be run: another thread had forked while it was open for writing (ETXTBSY) |
 | test | all | replace | one slow `anamorph replace` ended the whole run instead of counting as a result |
 | build | x86-64 | replace | the linker put `.text` where its constants' alignment allowed, after the address asked for: the jump went to padding |
 | build | all | replace | C whose prototype was not the image's (another return, other parameters) was built and put in, passing them otherwise |
+| build | all | random | C that declared a function it calls otherwise than the image has it was built: printed with an analysis that knew one caller more, it said `fw_ret` (returned in memory) for a function that returns one register, and called it with its arguments in the wrong registers |
+| conv | x86-64, Thumb-2 | random | stack parameters counted as where C puts them at any offset: a function that reads only its second stack argument, declared with one, gets it where C puts the first |
+| pass | Thumb-2 | random | a target in the table of addresses of a switch was taken for a function only reached through the data (plan 0.13, section 1): its function was cut in two, and the whole program crashed |
+| conv | Thumb-2, C28x | image, replace | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough: on its other ways what a callee left in the second register was returned, and the guess, taken as a read at its return, made those callees return the second register alone, printed as their C value. Now a way that leaves a callee's second register rules the pair out, the guess reaches only callees that leave a pair themselves, and the second register read alone is the pair after a function that leaves one, else no result (shown when plan 0.13 section 1 made functions of code pointers in data) |
+| conv | Thumb-2 | image | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |

@@ -39,7 +39,7 @@ static unsigned char have[PAGES];
 
 enum kind { NONE, READ, WRITE, GOES, CONTROLS };
 static const char *kinds[] = { "nothing more", "read", "write", "call", "CPU" };
-struct event { enum kind kind; int bits; uint32_t at; u64 value; const char *what; };
+struct event { enum kind kind; int bits; uint32_t at; u64 value; const char *what; u64 cycles, insns; };
 struct side { struct event log[EVENTS]; int events; const char *end; u64 acc, p, xar4, r0h, control[8]; };
 static struct side sides[2], *now;
 static struct event store;                      /* a write to a device, its value not yet there */
@@ -117,9 +117,74 @@ static void poke(uint32_t at, int bits, u64 v)
     for (int i = 0; i < (bits + 15) / 16; i++) MEM[(at + i) & 0x3fffff] = (uint16_t)(v >> 16 * i);
 }
 
+/* ---- time: the cycles of the lifted code (time_c28x.py) ----
+ *
+ * RT_TIME names a table that time_c28x.py made of lifted.c, a line each:
+ *   B line cycles instructions taken-line taken not-taken    a block
+ *   S line cycles instructions                               a statement
+ * What a block costs is counted as it goes, up to the instruction of each
+ * access or call (S: what is before that instruction in the block), and the
+ * rest when it is left; a conditional branch at its end by where it went.
+ * RT_TIME_OUT gets, for each test, what the lifted code took: its own and
+ * with its callees, and each event with when it was. */
+struct cost { int cycles, insns, taken_line, taken, not_taken; };
+static struct cost *costs;
+static int (*before)[2];
+static struct { int line, cycles, insns; } frame[256];
+static u64 cycles, insns, own_cycles, own_insns;
+static FILE *timed;
+
+static void spend(int c, int i)
+{
+    cycles += c, insns += i;
+    if (!depth) own_cycles += c, own_insns += i;
+}
+static void leave(int next)
+{
+    int line = frame[depth & 255].line;
+    if (!line) return;
+    const struct cost *k = &costs[line];
+    spend(k->cycles - frame[depth & 255].cycles, k->insns - frame[depth & 255].insns);
+    if (k->taken || k->not_taken) spend(next == k->taken_line ? k->taken : k->not_taken, 0);
+    frame[depth & 255].line = 0;
+}
+static void timed_block(int line)
+{
+    if (!costs) return;
+    leave(line & 0xfffff);
+    frame[depth & 255].line = line & 0xfffff, frame[depth & 255].cycles = frame[depth & 255].insns = 0;
+}
+void rt_line(int line)
+{
+    if (!costs || !frame[depth & 255].line) return;
+    int *b = before[line & 0xfffff];
+    if (b[0] > frame[depth & 255].cycles || b[1] > frame[depth & 255].insns) {
+        spend(b[0] - frame[depth & 255].cycles, b[1] - frame[depth & 255].insns);
+        frame[depth & 255].cycles = b[0], frame[depth & 255].insns = b[1];
+    }
+}
+static void timing(void)
+{
+    const char *table = getenv("RT_TIME"), *out = getenv("RT_TIME_OUT");
+    FILE *f = table ? fopen(table, "r") : 0;
+    if (!f) return;
+    costs = calloc(1 << 20, sizeof *costs), before = calloc(1 << 20, sizeof *before);
+    char kind;
+    int line, a, b, c, d, e;
+    while (fscanf(f, " %c %d", &kind, &line) == 2) {
+        line &= 0xfffff;
+        if (kind == 'B' && fscanf(f, "%d %d %d %d %d", &a, &b, &c, &d, &e) == 5) costs[line] = (struct cost){ a, b, c, d, e };
+        else if (kind == 'S' && fscanf(f, "%d %d", &a, &b) == 2) before[line][0] = a, before[line][1] = b;
+        else break;
+    }
+    fclose(f);
+    timed = out ? fopen(out, "w") : 0;
+}
+
 static void note(struct event e)
 {
     if (now->events == EVENTS) stop("goes on");
+    if (e.kind != WRITE) e.cycles = cycles, e.insns = insns;
     now->log[now->events++] = e;
 }
 
@@ -142,7 +207,7 @@ static void touch(uint32_t at, int bits, int writes)
     make(((at + (bits - 1) / 16) & 0x3fffff) / PAGE);
     if (!device(at)) return;
     if (writes) {
-        store = (struct event){ WRITE, bits, at, 0, 0 };
+        store = (struct event){ WRITE, bits, at, 0, 0, cycles, insns };
     } else {
         /* (the k-th read of an address: not the k-th read of all, so that
          * two reads in another order are only that) */
@@ -160,6 +225,7 @@ static void in_memory(u64 at, int bits) { if (at + (bits - 1) / 16 >= WORDS) sto
 
 void rt_block(int line)
 {
+    timed_block(line);
     if (!depth) seen[line & 0xfffff] = 1;
     if (--fuel < 0) stop("goes on");
 }
@@ -231,6 +297,7 @@ static void go(u64 at)
         if (depth > 200) stop("goes on");
         depth++;
         f->run();
+        if (costs) leave(0);
         depth--;
     } else {
         /* out of the image: the same answer for both. (P: what nobody knows
@@ -346,11 +413,14 @@ static void running(struct side *s, void (*f)(void))
     store.kind = NONE;
     depth = outs = 0;
     rt_frames = MEM + FRAMES;
+    cycles = insns = own_cycles = own_insns = 0;
+    memset(frame, 0, sizeof frame);
     for (int i = 0; lifted_registers[i].name; i++) *lifted_registers[i].value = start[i];
     /* (gcc does not count the turns of an empty loop) */
     setitimer(ITIMER_VIRTUAL, &(struct itimerval){ .it_value = { 1, 0 } }, 0);
     if (!sigsetjmp(out_of_it, 1)) {
         f();
+        if (costs) depth = 0, leave(0);
         stored();
         s->end = "returns";
     }
@@ -496,6 +566,7 @@ int main(int argc, char **argv)
     struct sigaction act = { .sa_handler = fault, .sa_flags = SA_ONSTACK | SA_NODEFER };
     sigaction(SIGSEGV, &act, 0), sigaction(SIGBUS, &act, 0), sigaction(SIGABRT, &act, 0), sigaction(SIGFPE, &act, 0), sigaction(SIGTRAP, &act, 0), sigaction(SIGILL, &act, 0), sigaction(SIGVTALRM, &act, 0);
 
+    timing();
     const struct lifted_function *lifted = function(at);
     const struct drive *d = drives;
     while (d->run && d->at != at) d++;
@@ -524,6 +595,15 @@ int main(int argc, char **argv)
         memcpy(start_stack, MEM + STACK - PAGE, sizeof start_stack);
         running(&sides[0], lifted->run);
         controls(&sides[0]);
+        if (timed) {
+            fprintf(timed, "test %d %s|%llu %llu %llu %llu\n", t, sides[0].end, (unsigned long long)own_cycles, (unsigned long long)own_insns,
+                    (unsigned long long)cycles, (unsigned long long)insns);
+            for (int i = 0; i < sides[0].events; i++) {
+                const struct event *e = &sides[0].log[i];
+                fprintf(timed, "  %s %#x %d %llu %llu\n", e->kind == READ ? "read" : e->kind == WRITE ? "write" : e->kind == GOES ? "call" : "cpu",
+                        e->at, e->bits, (unsigned long long)e->cycles, (unsigned long long)e->insns);
+            }
+        }
         for (uint32_t p = 0; p < PAGES; p++)
             if ((have[p] = made[p] == run)) memcpy(kept + p * PAGE, MEM + p * PAGE, 2 * PAGE);
         int stops = strcmp(sides[0].end, "returns") && strcmp(sides[0].end, "goes on");
@@ -531,8 +611,11 @@ int main(int argc, char **argv)
         if (!stops) running(&sides[1], d->run), controls(&sides[1]);
         if (only >= 0) { show("lifted:", &sides[0]); if (!stops) show("C:", &sides[1]); }
         if (stops || (strcmp(sides[1].end, "returns") && strcmp(sides[1].end, "goes on") && strcmp(sides[1].end, "unknown value"))) { not++; why = stops ? sides[0].end : sides[1].end; continue; }
+        /* (a test that does not count says nothing of where the result is) */
+        unsigned was_where[8];
+        memcpy(was_where, where, sizeof where);
         const char *bad = difference(where, &reordered);
-        if (bad && unknowns) { not++; why = "depends on a value that is not known"; continue; }
+        if (bad && unknowns) { memcpy(where, was_where, sizeof where); not++; why = "depends on a value that is not known"; continue; }
         if (bad) { printf("DIFFERS: test %d: %s\n", t, bad); return 0; }
         if (!strcmp(sides[0].end, "returns")) returns++; else on++;
     }

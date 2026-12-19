@@ -12,17 +12,23 @@ module Passing
 import           Data.Maybe (fromJust)
 import           Disasm.Core (Assembler(asPassed), Isa(isaAsm), Passed(Passed))
 import qualified Disasm.ISA.C28x as C28x
+import qualified Disasm.ISA.Thumb2 as Thumb2
+import qualified Disasm.ISA.X86_64 as X86
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck (conjoin, counterexample, once, testProperty)
 
 passingTests :: TestTree
 passingTests = testGroup "calling convention"
-  [ testProperty "C28x parameters are where TI's compiler puts them" (once (conjoin (map check c28xCases)))
-  , testProperty "C28x parameters elsewhere are not" (once (conjoin (map refused c28xWrong))) ]
+  [ testProperty "C28x parameters are where TI's compiler puts them" (once (conjoin (map (check c28x) c28xCases)))
+  , testProperty "C28x parameters elsewhere are not" (once (conjoin (map (refused c28x) c28xWrong)))
+  , testProperty "ARM and x86-64 stack parameters are where GNU C puts them" (once (conjoin (map (check arm) armCases ++ map (check x86) x86Cases)))
+  , testProperty "ARM and x86-64 stack parameters elsewhere are not" (once (conjoin (map (refused arm) armWrong ++ map (refused x86) x86Wrong))) ]
   where
-    passed = asPassed (fromJust (isaAsm C28x.isa))
-    check (what, ps) = counterexample (what ++ ": " ++ show ps) (passed ps)
-    refused (what, ps) = counterexample (what ++ ": " ++ show ps) (not (passed ps))
+    c28x = asPassed (fromJust (isaAsm C28x.isa))
+    arm = asPassed (fromJust (isaAsm Thumb2.isa))
+    x86 = asPassed (fromJust (isaAsm X86.isa))
+    check passed (what, ps) = counterexample (what ++ ": " ++ show ps) (passed ps)
+    refused passed (what, ps) = counterexample (what ++ ": " ++ show ps) (not (passed ps))
 
 -- | A 16-bit, a 32-bit integer, a pointer, a float; in a register or at a
 -- place on the stack.
@@ -72,3 +78,28 @@ c28xWrong =
   , ("not in P", [l "ACC", l "P"])
   -- (the decompiler declares what is on the stack an integer)
   , ("an integer where pointers are passed takes ACC", [p "XAR4", p "XAR5", at 32 (-4)]) ]
+
+-- | Four registers, then the stack from where the stack pointer is on entry.
+armCases, armWrong :: [(String, [Passed])]
+armCases =
+  [ ("lllll", map l ["r0", "r1", "r2", "r3"] ++ [at 32 0])
+  , ("lllllll", map l ["r0", "r1", "r2", "r3"] ++ [at 32 0, at 32 4, at 32 8])
+  , ("a 64-bit one at the next even place", map l ["r0", "r1", "r2", "r3"] ++ [at 32 0, at 64 8]) ]
+armWrong =
+  [ ("the second stack argument alone", map l ["r0", "r1", "r2", "r3"] ++ [at 32 4])
+  , ("with a gap", map l ["r0", "r1", "r2", "r3"] ++ [at 32 0, at 32 8])
+  , ("out of order", map l ["r0", "r1", "r2", "r3"] ++ [at 32 4, at 32 0])
+  , ("a 64-bit one at an odd place", map l ["r0", "r1", "r2", "r3"] ++ [at 32 0, at 64 4])
+  , ("on the stack before the registers are taken", [l "r0", at 32 0]) ]
+
+-- | Six registers, then the stack above the return address.
+x86Cases, x86Wrong :: [(String, [Passed])]
+x86Cases =
+  [ ("lllllll", map q ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] ++ [at 64 8])
+  , ("lllllllll", map q ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] ++ [at 64 8, at 32 16, at 64 24]) ]
+  where q r = Passed r 64 False False Nothing
+x86Wrong =
+  [ ("the second stack argument alone", map q ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] ++ [at 64 16])
+  , ("at the return address", map q ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] ++ [at 64 0])
+  , ("with a gap", map q ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] ++ [at 64 8, at 64 24]) ]
+  where q r = Passed r 64 False False Nothing

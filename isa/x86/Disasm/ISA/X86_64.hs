@@ -35,6 +35,7 @@ import           Disasm.Core
   , Piece(Name, Text)
   , Target(There)
   , inImage
+  , inSlots
   )
 import           Disasm.ISA.X86_64.Decode
   ( D(dLen, dMn, dOps)
@@ -115,6 +116,8 @@ assembler = Assembler
   , asConstants = const Nothing
   , asPassed = \ps -> let { (fs, is) = partition ("xmm" `isPrefixOf`) [ paName p | p <- ps, isNothing (paStack p) ]; ints = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"] }
                        in is == take (length is) ints && (length is + length fs == length ps || length is == 6) && length fs <= 8
+                          -- (above the return address)
+                          && inSlots 8 8 ps
   }
   where
     bytes ws = ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]

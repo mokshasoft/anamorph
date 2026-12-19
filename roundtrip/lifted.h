@@ -22,14 +22,16 @@ void rt_lifted_call(u64 at);
 void rt_cpu(const char *what);
 u64 rt_unknown(const char *what);
 void rt_hole(const char *what);
+/* the line of lifted.c at an access or a call: for time_c28x.py */
+void rt_line(int line);
 
 #define MASK(w) ((w) >= 64 ? ~0ull : (1ull << (w)) - 1)
 #define REGISTER(r) u64 r;
 #define GET(r, at, w) (((r) >> (at)) & MASK(w))
 #define PUT(r, at, w, e) do { u64 v_ = (e); (r) = ((r) & ~(MASK(w) << (at))) | ((v_ & MASK(w)) << (at)); } while (0)
-#define LOAD(w, a) rt_load(w, a)
-#define STORE(w, a, e) do { u64 a_ = (a), v_ = (e); rt_store(w, a_, v_); } while (0)
-#define CALL(t) rt_lifted_call(t)
+#define LOAD(w, a) (rt_line(__LINE__), rt_load(w, a))
+#define STORE(w, a, e) do { u64 a_ = (a), v_ = (e); rt_line(__LINE__); rt_store(w, a_, v_); } while (0)
+#define CALL(t) do { u64 t_ = (t); rt_line(__LINE__); rt_lifted_call(t_); } while (0)
 #define CPU(what) rt_cpu(what)
 #define UNKNOWN(what) rt_unknown(what)
 #define HOLE(what) rt_hole(what)

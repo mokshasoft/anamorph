@@ -12,8 +12,9 @@ Usage (in the flake's shell, after run.py --out DIR):
 
 count.c is built with the host's cc against qemu's plugin header
 (QEMU_PLUGIN_INCLUDE, and glib's headers: GLIB_CFLAGS). A count is of
-instructions, not of time: the C28x has no simulator here, and neither x86
-nor a Cortex-M3 runs each instruction in one cycle.
+instructions, not of time: neither x86 nor a Cortex-M3 runs each instruction
+in one cycle. The C28x has no emulator here: isa/c28x/tools/time_c28x.py
+counts the cycles of its lifted code instead.
 """
 import argparse
 import os

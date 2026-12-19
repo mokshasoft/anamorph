@@ -15,7 +15,14 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
-import           Disasm.Decompile (Printed(prRefused), decompileFunc, decompileNoted, prText)
+import           Disasm.Decompile
+  ( Printed(prRefused)
+  , analyse
+  , decompileFunc
+  , decompileNoted
+  , functionsOf
+  , prText
+  )
 import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
 import           Disasm.Decompile.Modules (files)
@@ -175,6 +182,28 @@ functionTests = testGroup "whole functions"
     -- ldr r2,[r1,r0,lsl #2]; movs r1,#8; loop: adds r2,r2,r0; subs r1,#1; bne loop; mov r0,r2; bx lr
   , check "a count in a register that held a pointer is no pointer" 0 [[0xF851, 0x2020, 0x2108, 0x1812, 0x3901, 0xD1FC, 0x4610, 0x4770]]
       ["volatile uint32_t *r1", "r1[r0]", "r1_2 = 8;"] ["*)8"]
+    -- bx lr | .word 0x08000081 | movs r0,#1; bx lr: the third only reached through the word
+  , testProperty "a function only reached through its address in data is one" $ once $
+      let fs = functionsOf (analyse isa (image [[0x4770], [0x0081, 0x0800], [0x2001, 0x4770]]) [])
+      in counterexample (show fs) (flash + 0x80 `elem` fs)
+    -- cmp r3,#1; bhi 0x14; adr r2,table; ldr.w pc,[r2,r3,lsl #2]; nop; table: .word 0x08000019, 0x0800001d;
+    -- 0x14: movs r0,#0; bx lr; 0x18: movs r0,#1; bx lr; 0x1c: movs r0,#2; bx lr
+    -- movw r0,#0x41; movt r0,#0x800; bx lr | 0x40: movs r0,#1; bx lr: an address of two instructions
+  , testProperty "a function only reached through an address the code builds is one" $ once $
+      let fs = functionsOf (analyse isa (image [[0xF240, 0x0041, 0xF6C0, 0x0000, 0x4770], [0x2001, 0x4770]]) [flash])
+      in counterexample (show fs) (flash + 0x40 `elem` fs)
+    -- b.n 0x40 | 0x40: movs r0,#1; bx lr | .word 0x08000041: one function's end is a jump to the other
+  , testProperty "a function in a table of addresses that another jumps to is one" $ once $
+      let fs = functionsOf (analyse isa (image [[0xE01E], [0x2001, 0x4770], [0x0041, 0x0800]]) [flash])
+      in counterexample (show fs) (flash + 0x40 `elem` fs)
+  , testProperty "the cases of a switch through a table of addresses are no functions" $ once $
+      let fs = functionsOf (analyse isa (image [[0x2B01, 0xD807, 0xA201, 0xF852, 0xF023, 0xBF00, 0x0019, 0x0800, 0x001D, 0x0800
+                                                , 0x2000, 0x4770, 0x2001, 0x4770, 0x2002, 0x4770]]) [flash])
+      in counterexample (show fs) (flash `elem` fs && (flash + 0x18) `notElem` fs && (flash + 0x1c) `notElem` fs)
+    -- push {r4,lr}; sub sp,#4; cmp r0,#0; itt eq; addeq sp,#4; popeq {r4,pc}; movs r0,#1; add sp,#4; pop {r4,pc}
+    -- (one return gives back the frame under an IT: the frame is one on each path)
+  , check "a return under an IT that gives back the frame" 0 [[0xB510, 0xB081, 0x2800, 0xBF04, 0xB001, 0xBD10, 0x2001, 0xB001, 0xBD10]]
+      ["if (", "return"] ["Assembly", "TODO"]
     -- before the function: a halfword that is an IT, if it were code. There: adds r0,#1; bx lr
   , check "data before a function is no IT of its first instruction" 1 [replicate 31 0x4770 ++ [0xBF08], [0x3001, 0x4770]]
       ["r0 = r0 + 1;"] ["if (", "?"]
