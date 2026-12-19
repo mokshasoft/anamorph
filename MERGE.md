@@ -51,7 +51,7 @@ gate finds before `main` sees it.
 | Round trips in full | `./build.sh roundtrip --jobs 4`, the same with `--arch arm`, and `./build.sh roundtrip-c28x --jobs 4`; and printed as assembly (`--assembly`) |
 | The functions of an image in modules: the same machine code | `roundtrip/modules.py` |
 | Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |
-| Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left No `DIFFERS`, no `TIMEOUT`; and the same, with the C28x round trip, on the random programs of `roundtrip/random_c.py --seed 918 --count 12` |
+| Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left. No `DIFFERS`, no `TIMEOUT`; and the same, with the C28x round trip, on the random programs of `roundtrip/random_c.py --seed 918 --count 12` |
 | The flake | `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) |
 
 `tools/gate.sh OUTDIR NOTES.anamorph.toml...` runs every row but the flake's,
