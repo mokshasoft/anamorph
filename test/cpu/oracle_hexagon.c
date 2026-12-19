@@ -5,7 +5,8 @@
  * qemu-hexagon.
  *
  * Each input line:   <words> <r0> ... <r27> <p3:0> <sa0> <lc0> <sa1> <lc1> <seed>
- * (words: the packet's words in hex, joined by ','; seed: the data area's
+ * (words: the packet's words in hex, joined by ',', up to 16: a few packets
+ * run one after the other; seed: the data area's
  * bytes, see fill). Each output line:
  *   OK <exit> <r0> ... <r27> <p3:0> <sa0> <lc0> <sa1> <lc1> <offset>=<byte>,...
  * with the exit the packet left by (0: after it, 1: to CODE+0x80, 2: to
@@ -133,7 +134,7 @@ int main(void)
         for (uint32_t i = 0; i < DATALEN; i++) DATA[i] = before[i] = fill(seed, i);
 
         uint32_t n = 0;
-        for (char *w = strtok(words, ","); w && n < 4; w = strtok(NULL, ",")) {
+        for (char *w = strtok(words, ","); w && n < 16; w = strtok(NULL, ",")) {
             uint32_t v = strtoul(w, NULL, 16);
             memcpy(CODE + 4 * n++, &v, 4);
         }

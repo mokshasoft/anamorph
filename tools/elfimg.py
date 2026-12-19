@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Flatten an ELF executable (32 or 64 bits) into a raw image, and list its symbols.
 
-    elfimg.py image  <elf> <out.bin> [code end]
+    elfimg.py image  <elf> <out.bin> [code end] [--from-data]
                                        -> prints the base address (hex)
     elfimg.py syms   <elf>             -> "value size type bind file name" per symbol
     elfimg.py segs   <elf>             -> "vaddr filesz memsz flags offset" per PT_LOAD
@@ -14,6 +14,9 @@ With a code end, the code from that address on (the libraries) is all ones,
 while the constants stay: a table of handlers there says what is called
 through it. And it ends at a gap of more than 1 MB (the RAM of a
 microcontroller, far from its flash).
+It starts at the first code, or with --from-data at the first section of
+the program's bytes (Hexagon's linker puts the constants, jump tables
+among them, before the code).
 Only the standard library is used.
 """
 import struct
@@ -94,12 +97,16 @@ def main():
     cmd, path = sys.argv[1], sys.argv[2]
     b = read(path)
     if cmd == 'image':
-        code_end = int(sys.argv[4], 0) if len(sys.argv) > 4 else None
+        args = [a for a in sys.argv[4:] if a != '--from-data']
+        code_end = int(args[0], 0) if args else None
         segs = sorted(segments(b))
         # From the first code on: the ELF headers and symbol tables before it
         # are no part of a firmware image, and full of bytes that look like
-        # calls.
-        base = min((s[3] for s in sections(b) if s[2] & 4), default=segs[0][0])      # SHF_EXECINSTR
+        # calls. (Or from the first allocated PROGBITS section: the constants.)
+        if '--from-data' in sys.argv[4:]:
+            base = min(s[3] for s in sections(b) if s[1] == 1 and s[2] & 2 and s[3])   # SHT_PROGBITS, SHF_ALLOC
+        else:
+            base = min((s[3] for s in sections(b) if s[2] & 4), default=segs[0][0])      # SHF_EXECINSTR
         if code_end is not None:
             for i in range(1, len(segs)):
                 if segs[i][0] - (segs[i - 1][0] + segs[i - 1][2]) > 1 << 20:

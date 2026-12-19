@@ -51,6 +51,9 @@ if command -v llvm-objdump llvm-mc > /dev/null && [ -n "${ARM_CLANG:-}" ]; then
   else fail 'Hexagon decoder' "$out/log"; fi
   rm -rf "$out/hx"
 else say "Hexagon decoder: NOT RUN (no llvm-objdump, llvm-mc or \$ARM_CLANG)"; fi
+if command -v hexagon-clang qemu-hexagon > /dev/null; then
+  trip 'Hexagon' roundtrip --arch hexagon --opt O2 "${sample[@]}"
+else say "Hexagon: NOT RUN (no hexagon-clang or qemu-hexagon)"; fi
 trip 'x86' roundtrip --opt O1,Os "${sample[@]}" roundtrip/corpus/x86/*.c
 if [ -n "${C2000_CGT:-}" ]; then
   trip 'C28x' roundtrip-c28x roundtrip/corpus/*fnptr*.c roundtrip/corpus/5[1-9]_*.c roundtrip/corpus/60_*.c roundtrip/corpus/c28x/*.c

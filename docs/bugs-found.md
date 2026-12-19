@@ -57,6 +57,22 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | random | ADDW from pc at an address that is no multiple of 4 |
 | lift | Thumb-2 | random | missing: LDR pc from a table of addresses |
 | lift | C28x | random | repeated SUBCUL with a remainder in ACC (64-bit division) was unknown |
+| lift | Hexagon | cpu | halves added (`add(Rt.L,Rs.H)`) were not sign-extended |
+| lift | Hexagon | cpu | `cmpb.eq` against a constant is unsigned, `cmph.eq` signed, and an extended constant is compared whole |
+| lift | Hexagon | cpu | a 16x16 product into a pair was not extended |
+| lift | Hexagon | cpu | a predicate two compares write is their AND, for a `.new` read before the second one too |
+| print | Hexagon | trip | register pairs were named `r31:30`, no C identifier: undeclared in the C once not the frame's own |
+| test | Hexagon | trip | the compiler's helpers were linked after the harness, whose end blanks the code after it: functions calling them analysed garbage, slowly |
+| pass | all | survey | a hardware loop took the end of the next loop of its counter laid out after its start, not its own (a loop laid out rotated) |
+| lift | Hexagon | cpu | `rol` of a pair rotated 32 bits |
+| lift | Hexagon | cpu | `Rd = vasrw(Rss,#u5)` (into one register: the low half of each word) gave the pair's low word |
+| lift | Hexagon | trip | a load after a store in one packet read memory as before the packet: slot 1 runs first, and its store is seen |
+| lift | Hexagon | trip | missing: jump tables (`jumpr` through a register was a tail call into the original code) |
+| lift | Hexagon | trip | a jump table's length was read from the words after it: targets in the middle of packets split the function |
+| pass | all | read | a constant that is an address of the function's own code (a loop's start, in sa0) was taken for another function when the code there calls one: the loop would become a tail call |
+| lift | Hexagon | trip | a word inside a packet decoded as a packet of its own: a call read without its extender made code of a function a function, the jump to it a tail call |
+| test | Hexagon | trip | the image began at the code; the constants linked before it, jump tables among them, were not in it |
+| test | Hexagon | trip | clang 21's hardware loops miscompiled a decompiled loop with several exits: the C was right at -O0 |
 | lift | C28x | replace | a jump table with a move between its comparison and its branch was a jump through a pointer |
 | lift | all | objdump | reading an image at an address far above it (one computed below 0) crashed: the offset became a negative index |
 | conv | all | trip | an instruction not lifted read nothing: parameters lost |

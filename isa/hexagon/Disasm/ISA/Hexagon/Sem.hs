@@ -47,7 +47,7 @@ module Disasm.ISA.Hexagon.Sem
   , lifted
   ) where
 
-import           Data.Bits ((.&.))
+import           Data.Bits ((.&.), testBit)
 import           Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
 import           Data.List (nub, stripPrefix)
 import qualified Data.Map.Strict as M
@@ -67,15 +67,17 @@ import           Disasm.IR
   , rmOverlaps
   , views
   )
+import           Disasm.IR.Float (FpFun(F64ToF32), FpOp(FAdd, FMul, FSub))
 import           Disasm.IR.Typed
-  ( BinOp(Add, And, Mul, Or, SMulHi, Sub, UMulHi, Xor)
+  ( BinOp(Add, And, Fp, Mul, Or, SMulHi, Sub, UMulHi, Xor)
   , Expr(Const, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, ZExt)
   , Reads(ReadsAny, ReadsRegs)
   , Reg
   , RelOp(Eq, Gt, Lt, Ne, UGt, ULe)
   , ShOp(Sar, Shl, Shr)
   , SomeReg(SomeReg)
-  , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Todo)
+  , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch, Todo)
+  , UnOp(FpTo)
   , W(W1, W16, W32, W64, W8)
   , cnst
   , hasMem
@@ -87,7 +89,7 @@ import           Disasm.IR.Typed
   )
 import qualified Disasm.IR.Typed as T
 import           Disasm.ISA.Hexagon.Decode
-  ( Insn(iOp, iVals)
+  ( Insn(Insn, iOp, iVals)
   , Packet(pkLoop0, pkLoop1, pkWords)
   , Row(rAsm, rSpecs)
   , Spec(spName)
@@ -96,7 +98,8 @@ import           Disasm.ISA.Hexagon.Decode
   , rowOf
   , slotInsns
   )
-import           Disasm.ISA.Hexagon.Op (Op(A4_ext))
+import qualified Disasm.ISA.Hexagon.Float as F
+import           Disasm.ISA.Hexagon.Op (Op(A4_ext, L4_loadri_rr))
 import           Numeric (showHex)
 
 semantics :: Semantics
@@ -112,14 +115,23 @@ gprs, pairs, preds, controls, temps :: [String]
 gprs = [ 'r' : show n | n <- [0 .. 31 :: Int] ]
 pairs = [ pairName n | n <- [0, 2 .. 30] ]
 preds = ["p0", "p1", "p2", "p3"]
-controls = ["sa0", "lc0", "sa1", "lc1", "m0", "m1", "usr", "ugp", "gp", "cs0", "cs1"]
+controls = ["sa0", "lc0", "sa1", "lc1", "m0", "m1", "usr", "ugp", "gp", "cs0", "cs1", "index"]
 temps = [ "tmp" ++ show w ++ "_" ++ show k | (w, n) <- tempCounts, k <- [0 .. n - 1] ]
 
 tempCounts :: [(Int, Int)]
 tempCounts = [(1, 4), (8, 8), (32, 16), (64, 8)]
 
+-- | A pair by its low register: r1:0 is @r1_r0@. Every name of the model
+-- is a C identifier, as the printed C names variables by them; the
+-- decoder's operands (LLVM's text) are renamed by 'modelName'.
 pairName :: Int -> String
-pairName n = 'r' : show (n + 1) ++ ":" ++ show n
+pairName n = 'r' : show (n + 1) ++ "_r" ++ show n
+
+-- | A register of the text (@r1:0@, @p3:0@, @r31:30@) by the model's name.
+modelName :: String -> String
+modelName n = case break (== ':') n of
+  (hi@(c : _), ':' : lo) -> hi ++ "_" ++ c : lo
+  _ -> n
 
 -- | The Hexagon ABI: arguments in r0-r5, results in r0 and r1 (r1:0),
 -- r16-r27 and r29-r31 kept by a callee (r31, the return address, by the
@@ -127,7 +139,7 @@ pairName n = 'r' : show (n + 1) ++ ":" ++ show n
 regModel :: RegModel
 regModel = RegModel
   { rmViews      = views ([ (pairName n, ['r' : show n, 'r' : show (n + 1)]) | n <- [0, 2 .. 30 :: Int] ]
-                          ++ [("p3:0", preds)])
+                          ++ [("p3_p0", preds)])
   , rmVirtual    = const False
   , rmModes      = []
   , rmModesAtCalls = []
@@ -136,11 +148,11 @@ regModel = RegModel
   , rmPair       = Just ("r0", "r1")
   , rmFloatReg   = const False
   , rmCallerSave = [ 'r' : show n | n <- [0 .. 15 :: Int] ] ++ ["r28", "r31"] ++ preds
-                   ++ ["sa0", "lc0", "sa1", "lc1", "m0", "m1", "usr", "cs0", "cs1"] ++ temps
+                   ++ ["sa0", "lc0", "sa1", "lc1", "m0", "m1", "usr", "cs0", "cs1", "index"] ++ temps
   , rmRetRegs    = ["r0", "r1"]
   , rmRareRets   = []
   , rmArgOrder   = [map (: []) ["r0", "r1", "r2", "r3", "r4", "r5"]]
-  , rmRegs       = regFile (map (SomeReg . r32) (gprs ++ controls ++ ["p3:0"])
+  , rmRegs       = regFile (map (SomeReg . r32) (gprs ++ controls ++ ["p3_p0"])
                             ++ map (SomeReg . r64) pairs ++ map (SomeReg . p8) preds
                             ++ [ tempReg w k | (w, n) <- tempCounts, k <- [0 .. n - 1] ])
   , rmSP         = Just "r29"
@@ -179,7 +191,7 @@ p8 = reg
 -- | The width of a register of the model, by its name.
 widthOfName :: String -> Maybe Int
 widthOfName n
-  | n `elem` gprs || n `elem` controls || n == "p3:0" = Just 32
+  | n `elem` gprs || n `elem` controls || n == "p3_p0" = Just 32
   | n `elem` pairs = Just 64
   | n `elem` preds = Just 8
   | otherwise = Nothing
@@ -268,12 +280,19 @@ stmt ts = case ts of
   _ -> do
     (lhs, r) <- expr ts
     case r of
+      -- two results (@$Rd32,$Pe4 = sfrecipa(...)@): a call "," of both
+      TSym "," : more -> do
+        (lhs2, r1) <- expr more
+        r2 <- sym "=" r1
+        (rhs, r') <- expr r2
+        pure (SAssign (XCall "," [lhs, lhs2] []) "=" rhs, r')
       TSym o : more | o `elem` ["=", "+=", "-=", "&=", "|=", "^="] -> do
         (rhs, r') <- expr more
         pure (SAssign lhs o rhs, r')
       _ -> case lhs of
         XCall f as sf -> pure (SDo f as sf, r)
-        XId w -> pure (SWord w, r)
+        -- (a hint: @dealloc_return:t@)
+        XId w -> pure (SWord w, case r of { TSym ":" : TId h : r' | h `elem` ["t", "nt"] -> r'; _ -> r })
         _ -> Nothing
 
 sym :: String -> [Tok] -> Maybe [Tok]
@@ -453,6 +472,7 @@ data K
   | KRet
   | KCall E
   | KTail E                   -- ^ a jump through a register to elsewhere
+  | KSwitch [Word64]          -- ^ one by a table: the case "index" holds
 
 data Env = Env
   { enOps  :: M.Map String Val
@@ -461,6 +481,7 @@ data Env = Env
   , enFinal :: M.Map String V  -- ^ what it writes in all: the @.new@ values
   , enCond :: Maybe B          -- ^ inside an @if@
   , enEffs :: [Eff]            -- ^ (the last first)
+  , enCases :: [Word64]        -- ^ a jump by a table: its targets
   }
 
 newtype M a = M { runM :: Env -> Either String (a, Env) }
@@ -529,7 +550,7 @@ operand n = do
 
 regOf :: String -> M String
 regOf n = operand n >>= \v -> case v of
-  VReg r -> pure r
+  VReg r -> pure (modelName r)
   _ -> failM ("not a register: " ++ n)
 
 readReg :: String -> M V
@@ -548,16 +569,16 @@ newOf r = do
 value :: Maybe Int -> X -> M V
 value want x = case x of
   XOpd n -> operand n >>= \v -> case v of
-    VReg r -> readReg r
+    VReg r -> readReg (modelName r)
     VImm k -> pure (VK k)
     VTarget t -> pure (VK (toInteger t))
   XNew n -> regOf n >>= newOf
-  XIdNew r -> newOf r
+  XIdNew r -> newOf (modelName r)
   XHalf n h -> do
     v <- regOf n >>= readReg
     pure (V16 (Trunc (if h then Shift Shr (to32 v) (k32 16) else to32 v)))
   XLit k -> pure (VK k)
-  XId r -> readReg r
+  XId r -> readReg (modelName r)
   XPre '!' a -> value Nothing a >>= \v -> case v of
     V8 p -> pure (V8 (Un T.Inv p))
     _ -> pure (VB (notB (cond v)))
@@ -636,11 +657,14 @@ shiftReg pos neg a k =
     _ -> V32 (Sel negative (Shift neg (to32 a) back) (Shift pos (to32 a) n7))
 
 call :: Maybe Int -> String -> [X] -> [String] -> M V
-call want f as sf = do
-  if null sf then pure () else failM (f ++ ":" ++ concat sf)
-  case (lookup f loads, as) of
-    (Just (bits, signed), [a]) -> address a >>= load bits signed
-    _ -> mapM (value Nothing) as >>= values
+call want f as sf = case (lookup f loads, as) of
+    (Just (bits, signed), [a]) | null sf -> address a >>= load bits signed
+    _ -> do
+      vs <- mapM (value Nothing) as
+      case suffixed f sf vs of
+        Just v -> pure v
+        Nothing | null sf -> values vs
+                | otherwise -> failM (f ++ ":" ++ concat sf)
   where
    values vs = case (f, vs) of
     -- of two halves: a half, sign-extended
@@ -694,6 +718,17 @@ call want f as sf = do
                      | otherwise -> pure (V32 (T.Bin UMulHi (to32 a) (to32 b)))
     ("extractu", [a, VK w, VK o]) | not (wide a a), w <= 32, o < 32 ->
       pure (V32 (if w == 0 then k32 0 else T.Bin And (Shift Shr (to32 a) (k32 o)) (k32 (2 ^ w - 1))))
+    ("extractu", [V64 e, VK w, VK o]) | w <= 64, o < 64 ->
+      pure (V64 (if w == 0 then cnst 0 else T.Bin And (Shift Shr e (k32 o)) (cnst (2 ^ w - 1))))
+    -- by a pair: its high word the width (6 bits), its low word the offset
+    -- (7 bits, signed: below 0 a shift left), of the field as 64 bits
+    ("extractu", [a, V64 t]) ->
+      let width = T.Bin And (Trunc (Shift Shr t (k32 32))) (k32 0x3F)
+          off = Shift Sar (Shift Shl (Trunc t) (k32 25)) (k32 25) :: E
+          src = case a of { V64 e -> e; _ -> ZExt (to32 a) }
+          moved = Sel (Rel Lt off (k32 0)) (Shift Shl src (Un T.Neg off)) (Shift Shr src off)
+          field = Sel (Rel Eq width (k32 0)) (cnst 0) (T.Bin And moved (T.Bin Sub (Shift Shl (cnst 1) width) (cnst 1)))
+      in pure (if wide a a then V64 field else V32 (Trunc field))
     ("extract", [a, VK w, VK o]) | not (wide a a), w <= 32, o < 32 ->
       pure (V32 (if w == 0 then k32 0
                  else Shift Sar (Shift Shl (Shift Shr (to32 a) (k32 o)) (k32 (32 - w))) (k32 (32 - w))))
@@ -701,6 +736,35 @@ call want f as sf = do
     ("clrbit", [a, VK k]) | k < 32 -> pure (V32 (T.Bin And (to32 a) (k32 (0xFFFFFFFF - 2 ^ k))))
     ("togglebit", [a, VK k]) | k < 32 -> pure (V32 (T.Bin Xor (to32 a) (k32 (2 ^ k))))
     ("tstbit", [a, VK k]) | k < 32 -> pure (VB (Rel Ne (T.Bin And (to32 a) (k32 (2 ^ k))) (k32 0)))
+    -- by a register: its low 7 bits, signed (a negative amount or one of
+    -- 32 or more is no bit)
+    ("setbit", [a, k]) -> pure (V32 (T.Bin Or (to32 a) (bitAt k)))
+    ("clrbit", [a, k]) -> pure (V32 (T.Bin And (to32 a) (Un T.Inv (bitAt k))))
+    ("togglebit", [a, k]) -> pure (V32 (T.Bin Xor (to32 a) (bitAt k)))
+    ("tstbit", [a, k]) -> pure (VB (Rel Ne (T.Bin And (to32 a) (bitAt k)) (k32 0)))
+    ("mask", [VK w, VK o]) -> pure (VK ((2 ^ w - 1) * 2 ^ o `mod` 2 ^ (32 :: Int)))
+    ("rol", [V64 a, VK k]) | k `mod` 64 == 0 -> pure (V64 a)
+                           | otherwise -> pure (V64 (T.Bin Or (Shift Shl a (k32 (k `mod` 64))) (Shift Shr a (k32 (64 - k `mod` 64)))))
+    ("rol", [a, VK k]) | k `mod` 32 == 0 -> pure (V32 (to32 a))
+                       | otherwise -> pure (V32 (T.Bin Or (Shift Shl (to32 a) (k32 (k `mod` 32))) (Shift Shr (to32 a) (k32 (32 - k `mod` 32)))))
+    ("bitsplit", [a, VK k]) | k >= 0, k < 32 ->
+      pure (V64 (T.Bin Or (Shift Shl (ZExt (Shift Shr (to32 a) (k32 k))) (cnst 32 :: E)) (ZExt (T.Bin And (to32 a) (k32 (2 ^ k - 1))))))
+    ("swiz", [a]) -> let x = to32 a; byte n = T.Bin And (Shift Shr x (k32 (8 * n))) (k32 0xFF)
+                     in pure (V32 (foldr1 (T.Bin Or) [ Shift Shl (byte n) (k32 (8 * (3 - n))) | n <- [0 .. 3] ]))
+    ("popcount", [V64 e]) -> pure (V32 (Trunc (Un T.Popcnt e)))
+    -- each word of a pair shifted as one register would be
+    (_, [V64 e, k]) | Just (pos, neg) <- lookup f [("vaslw", (Shl, Sar)), ("vasrw", (Sar, Shl)), ("vlsrw", (Shr, Shl)), ("vlslw", (Shl, Shr))] ->
+      let one w = to32 (case k of { VK _ -> shiftBy pos (V32 w) k; _ -> shiftReg pos neg (V32 w) k })
+          hi = one (Trunc (Shift Shr e (k32 32)))
+          lo = one (Trunc e)
+      in pure $ if want == Just 32
+        -- into one register (@Rd = vasrw(Rss,#u5)@): the low half of each
+        then V32 (T.Bin Or (Shift Shl hi (k32 16)) (T.Bin And lo (k32 0xFFFF)))
+        else V64 (T.Bin Or (Shift Shl (ZExt hi) (k32 32)) (ZExt lo))
+    -- carry-less: the XOR of a shifted by each bit set in b
+    ("pmpyw", [a, b]) | not (wide a b) ->
+      pure (V64 (foldr1 (T.Bin Xor) [ Sel (Rel Ne (T.Bin And (to32 b) (k32 (2 ^ i))) (k32 0)) (Shift Shl (ZExt (to32 a)) (k32 i)) (cnst 0)
+                                     | i <- [0 .. 31 :: Integer] ]))
     ("bitsclr", [a, b]) -> pure (VB (Rel Eq (T.Bin And (to32 a) (to32 b)) (k32 0)))
     ("bitsset", [a, b]) -> pure (VB (Rel Eq (T.Bin And (to32 a) (to32 b)) (to32 b)))
     (">=", [a, b]) -> pure (rel T.Ge a b)
@@ -712,12 +776,46 @@ call want f as sf = do
     ("cmp.gtu", [a, b]) -> pure (rel UGt a b)
     ("any8", [p]) -> pure (VB (Rel Ne (to8 p) (cnst 0)))
     ("all8", [p]) -> pure (VB (Rel Eq (to8 p) (cnst 0xFF)))
+    -- of a pair: the count of 64 bits
+    ("ct0", [V64 e]) -> pure (V32 (Trunc (Un T.Ctz e)))
+    ("cl0", [V64 e]) -> pure (V32 (Trunc (Un T.Clz e)))
+    ("ct1", [V64 e]) -> pure (V32 (Trunc (Un T.Ctz (Un T.Inv e))))
+    ("cl1", [V64 e]) -> pure (V32 (Trunc (Un T.Clz (Un T.Inv e))))
+    -- the leading bits equal to the sign bit; normamt one less (0 of 0)
+    ("clb", [V64 e]) -> pure (V32 (Trunc (Sel (Rel Lt e (cnst 0)) (Un T.Clz (Un T.Inv e)) (Un T.Clz e))))
+    ("clb", [a]) -> let e = to32 a in pure (V32 (Sel (Rel Lt e (k32 0)) (Un T.Clz (Un T.Inv e)) (Un T.Clz e)))
+    ("normamt", [V64 e]) ->
+      pure (V32 (Sel (Rel Eq e (cnst 0)) (k32 0) (T.Bin Sub (Trunc (Sel (Rel Lt e (cnst 0)) (Un T.Clz (Un T.Inv e)) (Un T.Clz e))) (k32 1))))
+    ("normamt", [a]) -> let e = to32 a in
+      pure (V32 (Sel (Rel Eq e (k32 0)) (k32 0) (T.Bin Sub (Sel (Rel Lt e (k32 0)) (Un T.Clz (Un T.Inv e)) (Un T.Clz e)) (k32 1))))
+    -- the classes the constant's bits name (zero, normal, subnormal,
+    -- infinite, NaN): true if the number is one of them
+    ("dfclass", [a, VK k]) -> pure (VB (fclass 52 11 (to64 a) k))
+    ("sfclass", [a, VK k]) -> pure (VB (fclass 23 8 (to32 a) k))
+    -- each byte from the first or the second by its bit of the predicate
+    ("vmux", [p, a, b]) ->
+      let byteOf x i = T.Bin And (Shift Shr (to64 x) (k32 (8 * i))) (cnst 0xFF)
+      in pure (V64 (foldr1 (T.Bin Or) [ Shift Shl (Sel (Rel Ne (T.Bin And (to8 p) (cnst (2 ^ i))) (cnst 0)) (byteOf a i) (byteOf b i)) (k32 (8 * i))
+                                      | i <- [0 .. 7 :: Integer] ]))
     ("ct0", [a]) | not (wide a a) -> pure (V32 (Un T.Ctz (to32 a)))
     ("cl0", [a]) | not (wide a a) -> pure (V32 (Un T.Clz (to32 a)))
     ("ct1", [a]) | not (wide a a) -> pure (V32 (Un T.Ctz (Un T.Inv (to32 a))))
     ("cl1", [a]) | not (wide a a) -> pure (V32 (Un T.Clz (Un T.Inv (to32 a))))
     _ | Just (n, o) <- byteHalf, [a, b] <- vs -> pure (relN n o a b)
     _ -> failM ("function " ++ f)
+   bitAt k = case shiftReg Shl Shr (VK 1) k of { V32 e -> e; v -> to32 v }
+   fclass :: T.KnownW w => Integer -> Integer -> Expr w -> Integer -> B
+   fclass m eb x k =
+     let ex = T.Bin And (Shift Shr x (k32 m)) (cnst (2 ^ eb - 1))
+         mant = T.Bin And x (cnst (2 ^ m - 1))
+         e0 = Rel Eq ex (cnst 0)
+         eMax = Rel Eq ex (cnst (2 ^ eb - 1))
+         m0 = Rel Eq mant (cnst 0)
+         classes = [ (0, T.Logic T.LAnd e0 m0), (1, T.Logic T.LAnd (Not e0) (Not eMax)), (2, T.Logic T.LAnd e0 (Not m0))
+                   , (3, T.Logic T.LAnd eMax m0), (4, T.Logic T.LAnd eMax (Not m0)) ]
+     in case [ c | (i, c) <- classes, testBit k i ] of
+          [] -> cnst 0
+          cs -> foldr1 (T.Logic T.LOr) cs
    pick o a b
      | wide a b = V64 (Sel (Rel o (sx64 a) (sx64 b)) (sx64 a) (sx64 b))
      | otherwise = V32 (Sel (Rel o (to32 a) (to32 b)) (to32 a) (to32 b))
@@ -725,6 +823,53 @@ call want f as sf = do
      ("cmpb", _ : o) -> Just (8, o)
      ("cmph", _ : o) -> Just (16, o)
      _ -> Nothing
+
+-- | Floating point ("Disasm.ISA.Hexagon.Float"), and what has a suffix:
+-- @convert_df2w(...):chop@, @add(...):raw:lo@, @add(...):<<16@.
+suffixed :: String -> [String] -> [V] -> Maybe V
+suffixed f sf vs = case (f, sf, vs) of
+  ("sfadd", [], [a, b]) -> Just (V32 (fp32 FAdd a b))
+  ("sfsub", [], [a, b]) -> Just (V32 (fp32 FSub a b))
+  ("sfmpy", [], [a, b]) -> Just (V32 (fp32 FMul a b))
+  ("dfadd", [], [a, b]) -> Just (V64 (fp64 FAdd a b))
+  ("dfsub", [], [a, b]) -> Just (V64 (fp64 FSub a b))
+  ("sfmin", [], [a, b]) -> Just (V32 (F.minNumber (to32 a) (to32 b)))
+  ("sfmax", [], [a, b]) -> Just (V32 (F.maxNumber (to32 a) (to32 b)))
+  ("dfmin", [], [a, b]) -> Just (V64 (F.minNumber (to64 a) (to64 b)))
+  ("dfmax", [], [a, b]) -> Just (V64 (F.maxNumber (to64 a) (to64 b)))
+  ("dfmpyfix", [], [a, b]) -> Just (V64 (F.dfmpyfix (to64 a) (to64 b)))
+  ("dfmpyll", [], [a, b]) -> Just (V64 (F.dfmpyll (to64 a) (to64 b)))
+  ("dfmpylh", [], [a, b]) -> Just (V64 (F.dfmpylh (to64 a) (to64 b)))
+  ("add", ["raw", h], [V64 a, V64 b]) | h `elem` ["lo", "hi"] ->
+    Just (V64 (T.Bin Add b (SExt (Trunc (if h == "hi" then Shift Shr a (k32 32) else a) :: E))))
+  ("add", ["<<16"], [V16 a, V16 b]) -> Just (V32 (Shift Shl (ZExt (T.Bin Add a b)) (k32 16)))
+  ("sub", ["<<16"], [V16 a, V16 b]) -> Just (V32 (Shift Shl (ZExt (T.Bin Sub a b)) (k32 16)))
+  _ | Just o <- stripPrefix "sfcmp." f, [a, b] <- vs, null sf -> VB <$> F.fcmp o (to32 a) (to32 b)
+    | Just o <- stripPrefix "dfcmp." f, [a, b] <- vs, null sf -> VB <$> F.fcmp o (to64 a) (to64 b)
+    | Just conv <- stripPrefix "convert_" f, [a] <- vs -> convert conv (sf == ["chop"]) a
+  _ -> Nothing
+  where
+    fp32 o a b = T.Bin (Fp o) (to32 a) (to32 b)
+    fp64 o a b = T.Bin (Fp o) (to64 a) (to64 b)
+
+-- | @convert_X2Y@: from w, uw, d, ud (integers of 32 and 64 bits, signed
+-- or not), sf, df (single, double), to those. To an integer only toward
+-- zero (@:chop@: the others round as the USR says).
+convert :: String -> Bool -> V -> Maybe V
+convert c chop a = case break (== '2') c of
+  (from, _ : to) -> do
+    src <- lookup from [ ("w", Right (False, SExt (to32 a))), ("uw", Right (True, ZExt (to32 a)))
+                       , ("d", Right (False, to64 a)), ("ud", Right (True, to64 a))
+                       , ("sf", Left (True, F.double (to32 a))), ("df", Left (False, to64 a)) ]
+    case (src, to) of
+      (Right (u, x), "sf") -> Just (either V32 V64 (F.fromInt False u x))
+      (Right (u, x), "df") -> Just (either V32 V64 (F.fromInt True u x))
+      (Left (True, d), "df") -> Just (V64 d)
+      (Left (False, d), "sf") -> Just (V32 (Trunc (Un (FpTo F64ToF32) d)))
+      (Left (_, d), _) | chop, Just (bits, u) <- lookup to [("w", (32, False)), ("uw", (32, True)), ("d", (64, False)), ("ud", (64, True))] ->
+        let v = F.toInt bits u d in Just (if bits == 32 then V32 (Trunc v) else V64 v)
+      _ -> Nothing
+  _ -> Nothing
 
 -- | The loads: bits, sign-extended.
 loads :: [(String, (Int, Bool))]
@@ -769,7 +914,9 @@ run s = case s of
     modifyE (\en -> en { enCond = outer })
   SJump "jump" t -> target t >>= effect . KJump
   SJump "call" t -> target t >>= \a -> effect (KCall (k32 (toInteger a)))
-  SJump "jumpr" x -> named x >>= \r -> if r == "r31" then effect KRet else readReg r >>= effect . KTail . to32
+  SJump "jumpr" x -> named x >>= \r -> if r == "r31" then effect KRet else getE >>= \e -> case enCases e of
+    [] -> readReg r >>= effect . KTail . to32
+    ts -> effect (KSwitch ts)
   SJump "callr" x -> named x >>= readReg >>= effect . KCall . to32
   SDo "immext" _ _ -> pure ()
   SWord "nop" -> pure ()
@@ -779,20 +926,32 @@ run s = case s of
     unconditional (writeReg sa (VK (toInteger a)) >> writeReg lc c)
   SDo "allocframe" [k] [] -> allocframe "r29" k
   SDo "allocframe" [XOpd x, k] ["raw"] -> regOf x >>= \r -> allocframe r k
-  SWord "deallocframe" -> deallocframe "r31:30" "r30"
+  SWord "deallocframe" -> deallocframe "r31_r30" "r30"
   SAssign (XOpd d) "=" (XCall "deallocframe" [XOpd b] ["raw"]) -> do { rd <- regOf d; rb <- regOf b; deallocframe rd rb }
-  SWord "dealloc_return" -> deallocframe "r31:30" "r30" >> effect KRet
+  SWord "dealloc_return" -> deallocframe "r31_r30" "r30" >> effect KRet
   SAssign (XOpd d) "=" (XCall "dealloc_return" [XOpd b] ["raw"]) -> do
     rd <- regOf d
     rb <- regOf b
     deallocframe rd rb
     effect KRet
+  -- the first approximations of division and square root, and how the
+  -- library is to scale ("Disasm.ISA.Hexagon.Float")
+  SAssign (XCall "," [XOpd d, XOpd e] []) "=" (XCall f as []) | f `elem` ["sfrecipa", "sfinvsqrta"] -> do
+    vs <- mapM (fmap to32 . value Nothing) as
+    (v, pe) <- case (f, vs) of
+      ("sfrecipa", [a, b]) -> pure (F.recipa a b)
+      ("sfinvsqrta", [a]) -> pure (F.invsqrta a)
+      _ -> failM f
+    rd <- regOf d
+    re' <- regOf e
+    writeReg rd (V32 v)
+    writeReg re' (V8 pe)
   SAssign lhs op rhs -> assign lhs op rhs
   _ -> failM "statement"
   where
     named x = case x of
       XOpd n -> regOf n
-      XId r -> pure r
+      XId r -> pure (modelName r)
       _ -> failM "jump through"
     unconditional m = getE >>= \e -> case enCond e of
       Nothing -> m
@@ -812,7 +971,7 @@ allocframe sp k = do
   v <- value Nothing k
   s <- to32 <$> readReg sp
   let fp = T.Bin Sub s (k32 8)
-  ra <- readReg "r31:30"
+  ra <- readReg "r31_r30"
   store 64 fp ra
   writeReg "r30" (V32 fp)
   writeReg sp (V32 (T.Bin Sub fp (to32 v)))
@@ -862,10 +1021,39 @@ assign lhs op rhs = case lhs of
   _ -> do
     r <- case lhs of
       XOpd n -> regOf n
-      XId n -> pure n
+      XId n -> pure (modelName n)
       _ -> failM "destination"
     w <- maybe (failM ("register " ++ r)) pure (widthOfName r)
-    v <- case rhs of
+    case (op, rhs) of
+      -- a fused multiply-add, rounded once; the last step of a product of
+      -- doubles ("Disasm.ISA.Hexagon.Float")
+      (o, XCall "sfmpy" [x, y] []) | o `elem` ["+=", "-="] -> do
+        a <- value Nothing x
+        b <- value Nothing y
+        old <- readReg r
+        writeReg r (V32 (F.fma32 (o == "-=") (to32 a) (to32 b) (to32 old)))
+      (o, XCall "sfmpy" [x, y] ["lib"]) | o `elem` ["+=", "-="] -> do
+        a <- value Nothing x
+        b <- value Nothing y
+        old <- readReg r
+        writeReg r (V32 (F.fmaLib (o == "-=") (to32 a) (to32 b) (to32 old)))
+      ("+=", XCall "sfmpy" [x, y, pu] ["scale"]) -> do
+        a <- value Nothing x
+        b <- value Nothing y
+        p <- value Nothing pu
+        old <- readReg r
+        writeReg r (V32 (F.fmaScaled (to32 a) (to32 b) (to32 old) (to8 p)))
+      ("+=", XCall "dfmpyhh" [x, y] []) -> do
+        a <- value Nothing x
+        b <- value Nothing y
+        old <- readReg r
+        writeReg r (V64 (F.dfmpyhh (to64 old) (to64 a) (to64 b)))
+      _ -> plain r w
+  where
+    bitOp f old k0 = let k = k0 `mod` 32 in V32 (if f == "setbit" then T.Bin Or (to32 old) (k32 (2 ^ k))
+                         else T.Bin And (to32 old) (k32 (0xFFFFFFFF - 2 ^ k)))
+    plain r w = do
+     v <- case rhs of
       -- a field of the register itself replaced
       XCall "insert" [src, wx, ox] [] | w == 32 -> do
         sv <- to32 <$> value Nothing src
@@ -877,15 +1065,23 @@ assign lhs op rhs = case lhs of
             in pure (V32 (T.Bin Or (T.Bin And old (k32 (0xFFFFFFFF - m * 2 ^ o)))
                                    (Shift Shl (T.Bin And sv (k32 m)) (k32 o))))
           _ -> failM "insert"
+      XCall "insert" [src, wx, ox] [] | w == 64 -> do
+        sv <- to64 <$> value Nothing src
+        ks <- mapM (value Nothing) [wx, ox]
+        old <- to64 <$> readReg r
+        case ks of
+          [VK wd, VK o] | wd >= 0, wd <= 64, o >= 0, o < 64 ->
+            let m = 2 ^ wd - 1
+                full = 2 ^ (64 :: Integer) - 1
+            in pure (V64 (T.Bin Or (T.Bin And old (cnst (full - (m * 2 ^ o) `mod` 2 ^ (64 :: Integer))))
+                                   (Shift Shl (T.Bin And sv (cnst m)) (k32 o))))
+          _ -> failM "insert"
       _ -> value (Just w) rhs
-    v' <- if op == "=" then pure v else do
-      o <- binOp op
-      old <- readReg r
-      pure (arith o old v)
-    writeReg r v'
-  where
-    bitOp f old k0 = let k = k0 `mod` 32 in V32 (if f == "setbit" then T.Bin Or (to32 old) (k32 (2 ^ k))
-                         else T.Bin And (to32 old) (k32 (0xFFFFFFFF - 2 ^ k)))
+     v' <- if op == "=" then pure v else do
+       o <- binOp op
+       old <- readReg r
+       pure (arith o old v)
+     writeReg r v'
 
 binOp :: String -> M BinOp
 binOp o = maybe (failM ("operator " ++ o)) pure
@@ -910,8 +1106,8 @@ packetOf i = do
 
 -- | The instructions of a packet, run in order: each one's effects, or why
 -- it is not lifted.
-lifted :: Word64 -> [Insn] -> [Either String [Eff]]
-lifted pc insns = map (fmap fst) (pass final)
+lifted :: Word64 -> [Word64] -> [Insn] -> [Either String [Eff]]
+lifted pc cases insns = map (fmap fst) (pass final)
   where
     -- twice: the second time a .new reads what the whole packet writes
     final = case reverse [ new | Right (_, new) <- pass M.empty ] of
@@ -928,7 +1124,7 @@ lifted pc insns = map (fmap fst) (pass final)
       | otherwise = do
           let r = rowOf (iOp x)
           s <- maybe (Left ("text: " ++ rAsm r)) Right (parse (rAsm r))
-          let env = Env (M.fromList (zip (map spName (rSpecs r)) (iVals x))) pc new fin Nothing []
+          let env = Env (M.fromList (zip (map spName (rSpecs r)) (iVals x))) pc new fin Nothing [] cases
           ((), env') <- either (\m -> Left (rAsm r ++ ": " ++ m)) Right (runM (run s) env)
           pure (reverse (enEffs env'), enNew env')
 
@@ -937,14 +1133,17 @@ liftPacket i = case packetOf i of
   Nothing -> [Todo ("not a packet at 0x" ++ showHex (insnAddr i) "") ReadsAny]
   Just p ->
     let insns = [ x | (_, s) <- pkWords p, x <- slotInsns s ]
-        results = lifted (insnAddr i) insns
+        results = lifted (insnAddr i) [ fromInteger t | C.Field "case" t <- insnOps i ] insns
+        -- (a jump by a table: its index, which this packet loads by)
+        index = [ Set (r32 "index") (RegE (r32 (modelName rI)))
+                | or [ True | C.Field "index" _ <- insnOps i ], Insn L4_loadri_rr [_, _, VReg rI, _] _ <- insns ]
         effs = concat [ es | Right es <- results ]
         todos = [ why | Left why <- results ]
         again k = [ fromInteger v | C.Field n v <- insnOps i, n == "again:" ++ k ]
         ends = [ (k, again k) | (k, True) <- [("lc0", pkLoop0 p), ("lc1", pkLoop1 p)] ]
         next = insnAddr i + fromIntegral (insnUnits i)
-        reads = ReadsRegs (nub [ r | x <- insns, VReg n <- iVals x, Just r <- [someReg n] ])
-    in case todos of
+        reads = ReadsRegs (nub [ r | x <- insns, VReg n <- iVals x, Just r <- [someReg (modelName n)] ])
+    in index ++ case todos of
          [] -> emit next effs ends
          why : _ -> Todo why reads : control next [ e | e <- effs, isBranch (efKind e) ]
 
@@ -956,7 +1155,7 @@ someReg n = case widthOfName n of
   Nothing -> Nothing
 
 isBranch :: K -> Bool
-isBranch k = case k of { KJump _ -> True; KRet -> True; KCall _ -> True; KTail _ -> True; _ -> False }
+isBranch k = case k of { KJump _ -> True; KRet -> True; KCall _ -> True; KTail _ -> True; KSwitch _ -> True; _ -> False }
 
 -- | The branches of a packet whose data could not be lifted, so that what
 -- follows it is still found.
@@ -967,6 +1166,7 @@ control next bs = case bs of
   Eff Nothing (KJump t) : _ -> [Goto t]
   Eff Nothing KRet : _ -> [Ret]
   Eff Nothing (KTail e) : _ -> [Call e std [] [], Ret]
+  Eff Nothing (KSwitch ts) : _ -> [Switch (RegE (r32 "index")) ts]
   Eff Nothing (KCall e) : more -> Call e std [] [] : control next more
   Eff (Just c) k : more -> [IfGoto (notB c) next] ++ control next [Eff Nothing k] ++ more'
     where more' = if null more then [] else [Todo "more after a conditional branch" ReadsAny]
@@ -986,13 +1186,16 @@ emit next effs ends =
       lastOf xs = [ x | (k, x@(r, _)) <- zip [0 :: Int ..] xs, r `notElem` [ r' | (r', _) <- drop (k + 1) xs ] ]
       branches = [ e | e@(Eff c k) <- effs, isBranch k, isJump k || isNothing' c ]
       guarded0 = [ e | e@(Eff (Just _) k) <- effs, not (isJump k) ]
-      -- conditional stores beside a branch: each stores what is there
-      -- unless its condition holds (no jump around them inside a packet)
-      asStores = not (null branches) && not (null guarded0) && and [ True | Eff _ (KStore {}) <- guarded0 ]
-                 && length [ () | Eff _ (KStore {}) <- guarded0 ] == length guarded0
+      -- conditional stores beside a branch, a loop end, or what runs under
+      -- another condition: each stores what is there unless its condition
+      -- holds (no jump around them inside a packet)
+      gStores = [ e | e@(Eff _ (KStore {})) <- guarded0 ]
+      gOthers = [ e | e@(Eff _ k) <- guarded0, not (isStore k) ]
+      asStores = not (null gStores)
+                 && (not (null branches) || not (null ends) || not (null gOthers) || length (nub [ c | Eff c _ <- gStores ]) > 1)
       stores = [ (n, a, v) | Eff Nothing (KStore n a v) <- effs ]
-               ++ [ (n, a, select g (wordOf n v) (loadV n a)) | asStores, Eff (Just g) (KStore n a v) <- guarded0 ]
-      guarded = if asStores then [] else guarded0
+               ++ [ (n, a, select g (wordOf n v) (loadV n a)) | asStores, Eff (Just g) (KStore n a v) <- gStores ]
+      guarded = if asStores then gOthers else guarded0
       wordOf n v = if n == 64 then sized 64 v else sized 32 v
       loadV n a = case n of
         8 -> V32 (ZExt (MemE a :: Expr 'W8))
@@ -1005,12 +1208,18 @@ emit next effs ends =
       stored = not (null stores) || or [ True | Eff _ (KStore {}) <- guarded ]
       -- the register writes in order: a value in a temporary if a write
       -- before it changes what it reads, or if it loads and a store comes
-      -- first
-      writes ts _ [] = Right ([], [], ts)
+      -- first. The memory operations of a packet run in slot order, slot 1
+      -- (the first) before slot 0: a load after a store in the packet
+      -- reads what it stored (qemu-hexagon so, and clang relies on it), so
+      -- its temporary is taken after the stores.
+      afterStore = [ r | (k, Eff Nothing (KReg r v)) <- zip [0 :: Int ..] effs, mem v
+                       , or [ True | Eff _ (KStore {}) <- take k effs ] ]
+      writes ts _ [] = Right ([], [], [], ts)
       writes ts w ((r, v) : more) = do
+        let lateLoad = mem v && r `elem` afterStore
         (pre, v', ts') <- if touches w v || (stored && mem v) then hold ts v else Right ([], v, ts)
-        (pres, sets, ts'') <- writes ts' (w ++ rmOverlaps regModel r) more
-        pure (pre ++ pres, set r v' : sets, ts'')
+        (pres, posts, sets, ts'') <- writes ts' (w ++ rmOverlaps regModel r) more
+        pure (if lateLoad then (pres, pre ++ posts, set r v' : sets, ts'') else (pre ++ pres, posts, set r v' : sets, ts''))
       -- what runs under the condition, after all of that (a load is not
       -- moved out of it)
       guards ts _ [] = Right ([], [], ts)
@@ -1042,7 +1251,7 @@ emit next effs ends =
         (pres, rest, ts3) <- late ts2 more
         pure (pc ++ pk ++ pres, Eff c' k' : rest, ts3)
       built = do
-        (preR, sets, ts1) <- writes (Temps 0 0 0 0) [] regs
+        (preR, postR, sets, ts1) <- writes (Temps 0 0 0 0) [] regs
         (preG, gss, ts2) <- guards ts1 wU guarded
         (preB, branches', ts3) <- late ts2 branches
         -- the condition once, and the targets of what branches under it
@@ -1055,10 +1264,11 @@ emit next effs ends =
         let same = and [ efCond e == efCond e0 | e0 : _ <- [guarded], e <- guarded ]
         if same then Right () else Left "a packet with two conditions"
         tail' <- finish next branches' [ (gcond, k) | Eff _ k <- gks ] gss ends
-        pure (preR ++ preG ++ preB ++ preC ++ preT ++ [ storeStmt n a v | (n, a, v) <- stores ] ++ sets ++ tail')
+        pure (preR ++ preG ++ preB ++ preC ++ preT ++ [ storeStmt n a v | (n, a, v) <- stores ] ++ postR ++ sets ++ tail')
   in either (\why -> Todo why ReadsAny : control next branches) id built
   where
     isJump k = case k of { KJump _ -> True; _ -> False }
+    isStore k = case k of { KStore {} -> True; _ -> False }
     isNothing' = maybe True (const False)
     fits (Temps a b c d) = a <= 4 && b <= 8 && c <= 16 && d <= 8
 

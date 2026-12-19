@@ -179,8 +179,9 @@ static void map_reference(void)
 #ifndef HYBRID
 /* A code address the program stored as data (a handler table, a callback)
    is an original entry. Each one gets "jmp rel32" to its decompiled
-   function, so such a pointer reaches decompiled code and no original
-   code runs. An entry closer than 5 bytes to the next keeps its code. */
+   function (on Hexagon a jump with an extender, 8 bytes), so such a pointer
+   reaches decompiled code and no original code runs. An entry closer than
+   that to the next keeps its code. */
 #define X(a, f) extern void f(void);
 ENTRIES
 #undef X
@@ -192,6 +193,15 @@ static void patch_entries(void)
     unsigned n = sizeof e / sizeof e[0];
     for (unsigned i = 0; i < n; i++) {
         uintptr_t next = (i + 1 < n) ? e[i + 1].at : (uintptr_t)-1;
+#ifdef __hexagon__
+        /* one packet: immext(#off & ~63); jump #off, relative to the entry */
+        if (next - e[i].at < 8) continue;
+        uint32_t off = (uint32_t)(e[i].to - e[i].at);
+        uint32_t w[2] = { 0x4000 | ((off >> 6) & 0x3fff) | (((off >> 20) & 0xfff) << 16),
+                          0x5800c000 | ((off & 0x3f) << 1) };
+        memcpy((void *)e[i].at, w, 8);
+        continue;
+#endif
         if (next - e[i].at < 5) continue;
         int64_t rel = (int64_t)e[i].to - (int64_t)(e[i].at + 5);
         if (rel != (int32_t)rel) { fprintf(stderr, "entry %lx out of jmp range\n", (unsigned long)e[i].at); exit(2); }
