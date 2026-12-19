@@ -5,6 +5,8 @@
 -- not compile (a string could be mistyped and never match).
 module Disasm.ISA.Thumb2.Mn
   ( Mn(..)
+  , Halving(..)
+  , Lanes(..)
   , mnText
   , byteForm
   , unpriv
@@ -124,8 +126,38 @@ data Mn
   | Strt
   | Strbt
   | Strht
+  -- What A32 has and the Cortex-M3 does not: the A32 lifter
+  -- ("Disasm.ISA.ARMv7A.Sem") gives its instructions this lifter's
+  -- mnemonics, so that the two instruction sets share one meaning for each
+  -- operation. (The DSP extension of Thumb-2 has most of them too.)
+  | Rsc
+  | Umaal
+  | Ldmda
+  | Ldmib
+  | Stmda
+  | Stmib
+  | Smlabb | Smlabt | Smlatb | Smlatt | Smlawb | Smlawt | Smulwb | Smulwt
+  | Smlalbb | Smlalbt | Smlaltb | Smlaltt | Smulbb | Smulbt | Smultb | Smultt
+  | Smlad | Smladx | Smuad | Smuadx | Smlsd | Smlsdx | Smusd | Smusdx
+  | Smlald | Smlaldx | Smlsld | Smlsldx | Smmla | Smmlar | Smmul | Smmulr | Smmls | Smmlsr
+  | Qadd | Qsub | Qdadd | Qdsub
+  | Pkhbt | Pkhtb
+  | Usad8 | Usada8
+  | Sxtb16 | Sxtab16 | Uxtb16 | Uxtab16
+  | Par Halving Lanes   -- ^ SIMD on halves or bytes that leaves the GE flags: @qsub16@ is @Par Q Sub16@
   | It String     -- ^ IT with its then/else letters: @itte@ is @It "te"@
   | Cop String    -- ^ a coprocessor instruction (UNDEFINED on Cortex-M3), by name
+  deriving (Eq, Show)
+
+-- | How a SIMD instruction keeps each half or byte in range: saturating,
+-- signed or unsigned, or halving. (The plain ones set the GE flags,
+-- which are not modelled.)
+data Halving = Q | UQ | SH | UH
+  deriving (Eq, Show)
+
+-- | What it does to the halves or bytes: add them, subtract them, or (on
+-- halves) one of each with the other operand's halves exchanged.
+data Lanes = Add16 | Asx | Sax | Sub16 | Add8 | Sub8
   deriving (Eq, Show)
 
 -- | As the disassembly prints it.
@@ -133,6 +165,7 @@ mnText :: Mn -> String
 mnText m = case m of
   It letters -> "it" ++ letters
   Cop name   -> name
+  Par h l    -> map toLower (show h ++ show l)
   _          -> map toLower (show m)
 
 -- | The byte form of a word load or store (16-bit immediate encodings).

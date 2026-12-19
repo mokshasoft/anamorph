@@ -125,7 +125,8 @@ static void map_reference(void)
 }
 
 #ifndef HYBRID
-/* As on x86 (below): ldr.w pc, [pc, #n] and the address, 8 or 10 bytes. */
+/* As on x86 (below): ldr.w pc, [pc, #n] and the address, 8 or 10 bytes;
+ * in A32 code, ldr pc, [pc, #-4] and the address. */
 #define X(a, f) extern void f(void);
 ENTRIES
 #undef X
@@ -136,11 +137,17 @@ static void patch_entries(void)
 #undef X
     unsigned n = sizeof e / sizeof e[0];
     for (unsigned i = 0; i < n; i++) {
+#ifdef __thumb__
         uint16_t *p = (uint16_t *)e[i].at;
         unsigned pad = (e[i].at & 2) ? 1 : 0;           /* the word must be 4-aligned */
         if (i + 1 < n && e[i + 1].at - e[i].at < 8 + 2 * pad) continue;
         p[0] = 0xF8DF; p[1] = (uint16_t)(0xF000 + 4 * pad);
         p[2 + pad] = (uint16_t)e[i].to; p[3 + pad] = (uint16_t)(e[i].to >> 16);
+#else
+        uint32_t *p = (uint32_t *)e[i].at;
+        if (i + 1 < n && e[i + 1].at - e[i].at < 8) continue;
+        p[0] = 0xE51FF004; p[1] = (uint32_t)e[i].to;
+#endif
     }
 }
 #endif
@@ -201,7 +208,12 @@ static void patch_entries(void)
  * every 50 microseconds (on ARM by the Linux system calls qemu-arm has, and
  * every 500: it is slow to deliver a signal) */
 #ifdef __arm__
-static void interrupt(int sig) { (void)sig; ((void (*)(void))(uintptr_t)(A_IRQ | 1))(); }
+#ifdef __thumb__
+#define CODE_BIT 1     /* the reference is Thumb code */
+#else
+#define CODE_BIT 0
+#endif
+static void interrupt(int sig) { (void)sig; ((void (*)(void))(uintptr_t)(A_IRQ | CODE_BIT))(); }
 __attribute__((naked)) static void restorer(void) { __asm__("movs r7, #119\n svc 0"); }
 static int system_call(uint32_t n, uint32_t a, const void *b, void *c, uint32_t d)
 {

@@ -19,6 +19,13 @@ for p in 'functions 20' 'signatures 20' 'device 20' 'notes 20' 'passes 2000'; do
 done
 say "build, scope, properties"
 
+# The A32 decoder against llvm-objdump: the corpus optimised, random words.
+if command -v llvm-objdump arm-none-eabi-gcc > /dev/null; then
+  if python3 -I isa/armv7a/tools/a32_check.py --opt O2 --random 10000 --jobs 2 > "$out/log" 2>&1; then
+    say "A32 decoder: $(grep -E '^(compiled|random)' "$out/log" | sed 's/ not (.*/ not/' | tr '\n' ';')"
+  else fail 'A32 decoder against llvm-objdump' "$out/log"; fi
+else say "A32 decoder: NOT RUN (no llvm-objdump or arm-none-eabi-gcc)"; fi
+
 # A fifth of the corpus, what a change to one CPU or to calls through pointers
 # breaks first, and the newest programs; optimised, as that is harder.
 sample=(roundtrip/corpus/*[05]_*.c roundtrip/corpus/*fnptr*.c roundtrip/corpus/5[1-9]_*.c)
@@ -33,6 +40,7 @@ trip() {  # NAME ARGS...
 if command -v arm-none-eabi-gcc qemu-arm > /dev/null; then
   trip 'ARM' roundtrip --arch arm --opt O1,Os "${sample[@]}" roundtrip/corpus/arm/*.c
   trip 'ARM as assembly' roundtrip --arch arm --assembly --opt O2 --cc gcc "${sample[@]}"
+  trip 'A32' roundtrip --arch a32 --opt Os "${sample[@]}"
 else say "ARM: NOT RUN (no arm-none-eabi-gcc or qemu-arm)"; fi
 trip 'x86' roundtrip --opt O1,Os "${sample[@]}" roundtrip/corpus/x86/*.c
 if [ -n "${C2000_CGT:-}" ]; then

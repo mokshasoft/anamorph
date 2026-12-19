@@ -12,6 +12,10 @@
 -- has. Without them the property is not run, and its name says so.
 module CpuArm
   ( cpuArmTests
+  , regs13
+  , dataBase
+  , genReg
+  , flagConds
   ) where
 
 import           Cpu (hexBytes)

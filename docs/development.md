@@ -28,7 +28,7 @@ Builds and tests run under a cgroup memory cap (`tools/safe.sh`; caps in
 
 ## Layout
 
-One cabal package, five libraries; each has its own source directory:
+One cabal package, six libraries; each has its own source directory:
 
 ```
 core/        library core: CPU-agnostic
@@ -44,6 +44,7 @@ core/        library core: CPU-agnostic
 isa/x86/     library isa-x86:    Disasm.ISA.X86_64.*  (decoder, lifter)
 isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 map)
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
+isa/armv7a/  library isa-armv7a: Disasm.ISA.ARMv7A.*  (A32 decoder; its lifter is Thumb-2's)
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
@@ -223,6 +224,9 @@ unknown values stay visible, shapes not proven stay `goto`.
 - P4 `x86 lifter matches the CPU`: random instructions run natively
   (`test/cpu/oracle.c`) and lifted. `Thumb-2 lifter matches the CPU`: the
   same on qemu's Cortex-M3 (`test/cpu/oracle_arm.c`), with and without an IT.
+  `A32 lifter matches the CPU`: the same in the ARM instruction set, on
+  qemu's Cortex-A15 (`isa/armv7a/test/`), after named cases of what only
+  A32 has; what jumps (interworking among it) by the statements it lifts to.
 - `lowering keeps the value`: random well-typed expressions, typed
   interpreter against the lowered expression in the 64-bit-pattern one.
 - P6 `propagation stays small`: no exponential growth when values are
@@ -235,11 +239,19 @@ unknown values stay visible, shapes not proven stay `goto`.
   Thumb-2 table, parameters and results, modes a call leaves fixed.
 - `whole functions`, `whole C28x functions`, `whole x86 functions`: small functions in machine
   code, and what their C must and must not say.
+- A32 decoder (`isa/armv7a/tools/a32_check.py`): the listing of `anamorph disasm
+  ARMv7A` against llvm-objdump's, as text, at every address: the corpus
+  compiled for A32 by gcc and clang at four levels, the ARM-state objects
+  of the C library and libgcc (`--lib`), and random words (`--random N`).
+  Words the decoder calls UNPREDICTABLE (llvm decodes many of them) and
+  VFP/Advanced SIMD (not decoded yet) are counted apart.
+- `image reads only itself`: loading an image, for addresses anywhere.
 - `function graphs are closed`: every jump goes to a block of the function,
   for any lifted code (gaps, overlaps, targets that were not lifted).
 - Round trip (`roundtrip/`): 60 C programs x gcc/clang x O0/O1/O2/Os,
   decompiled and recompiled; results and globals compared. On x86-64, and
-  with `--arch arm` on a Cortex-M3 under qemu. One program shares its
+  with `--arch arm` on a Cortex-M3 under qemu, and with `--arch a32` in
+  the ARM instruction set on a Cortex-A15 under qemu. One program shares its
   variables with an interrupt handler, called from a timer. Each CPU has a
   program with a context switch, which must come out as assembly;
   `--assembly` prints every function so.

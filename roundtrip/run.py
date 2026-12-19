@@ -23,7 +23,11 @@ On ARM both programs are built for the Cortex-M3 and run under qemu-arm, so
 the decompiled C has 32-bit pointers as the original did. Needs
 arm-none-eabi-gcc (with newlib for v7-M) and qemu-arm; `nix develop` has them.
 
-    run.py [--arch x86|arm] [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [--assembly] [files...]
+With --arch a32 the same is done in the ARM instruction set (ARMv7-A,
+-marm, under qemu's Cortex-A15): the reference is A32 code, and so is the
+decompiled program.
+
+    run.py [--arch x86|arm|a32] [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [--assembly] [files...]
 
 With --assembly the functions are printed as assembly in C: those that can
 be.
@@ -63,6 +67,7 @@ class X86:
     link_dec = ['-no-pie', '-Wl,-Ttext-segment=0x20000000']
     run = run_irq = []
     code = staticmethod(lambda v: v)
+    thumb = False
 
 
 class Arm:
@@ -84,9 +89,28 @@ class Arm:
     # (else a signal comes only between two of qemu's blocks)
     run_irq = [*run, '-one-insn-per-tb']
     code = staticmethod(lambda v: v & ~1)      # (a function symbol has the Thumb bit)
+    thumb = True
 
 
-ARCHS = {'x86': X86, 'arm': Arm}
+A32_GCC = ['arm-none-eabi-gcc', '-mcpu=cortex-a15', '-marm', '-mfloat-abi=soft']
+
+
+class A32(Arm):
+    """ARMv7-A in the ARM instruction set, laid out as on the Cortex-M3."""
+    isa = 'ARMv7A'
+    compilers = {'gcc': A32_GCC,
+                 'clang': [os.environ.get('ARM_CLANG', 'clang'), '--target=armv7a-none-eabi', '-mcpu=cortex-a15', '-marm', '-mfloat-abi=soft']}
+    cflags = ['-std=c11', '-mcpu=cortex-a15', '-marm', '-mfloat-abi=soft', '-ffreestanding', '-fno-asynchronous-unwind-tables', '-w']
+    # (links with the libraries in A32, which only the default multilib
+    # has: those for ARMv7-A are Thumb)
+    cc = ['arm-none-eabi-gcc', '-marm']
+    run = ['qemu-arm', '-cpu', 'cortex-a15']
+    run_irq = [*run, '-one-insn-per-tb']
+    code = staticmethod(lambda v: v)
+    thumb = False
+
+
+ARCHS = {'x86': X86, 'arm': Arm, 'a32': A32}
 PROTO = re.compile(r'^(u?int(?:8|16|32)_t|void)\s+(t_\w+)\s*\(([^)]*)\)', re.M)
 
 
@@ -183,7 +207,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         for v, size, typ, bind, fname, nm in syms(os.path.join(d, f + '.o')):
             if typ in (1, 2):
                 names.setdefault(f, set()).add((nm, typ, bind))
-    linker = arch.cc if arch is Arm else arch.compilers[cc]
+    linker = arch.cc if issubclass(arch, Arm) else arch.compilers[cc]
     link = [*linker, '-O1', *(['-fno-reorder-functions'] if 'gcc' in linker[0] else []), *arch.link_ref, 'prog.o', 'driver.o', 'rt.o', *arch.helpers, 'harness.c', '-o', 'ref']
     rc, _o, e = sh(link, cwd=d)
     if rc:
@@ -349,7 +373,7 @@ def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
             split = [re.match(r'(.*?)(\w+)$', p).groups() for p in ps]
             names = ', '.join(n for _t, n in split)
             types = ', '.join(t for t, _n in split) or 'void'
-            call = f'(({ret} (*)({types}))0x{w + (arch is Arm):x})({names})'
+            call = f'(({ret} (*)({types}))0x{w + arch.thumb:x})({names})'
             parts.append(f'{ret} sub_{w:x}({params}) {{ {"return " if ret != "void" else ""}{call}; }}')
         parts.append(function(os.path.join(d, 'dec'), v))
         src = os.path.join(d, f'one_{v:x}.c')
@@ -377,6 +401,8 @@ def must_be_assembly(text):
 def corpus(arch):
     """The programs for every CPU (''), or only for one."""
     d = os.path.join(HERE, 'corpus', arch)
+    if not os.path.isdir(d):
+        return []
     return sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith('.c'))
 
 
@@ -403,8 +429,8 @@ def main():
     ap.add_argument('files', nargs='*')
     a = ap.parse_args()
     files = a.files or corpus('') + corpus(a.arch)
-    # (the Cortex-M3 has no FPU)
-    if a.arch == 'arm':
+    # (the Cortex-M3 has no FPU; A32's VFP is not lifted yet)
+    if a.arch in ('arm', 'a32'):
         files = [f for f in files if not needs_floats(open(f).read())]
     decompiler = find_decompiler()
     os.makedirs(a.out, exist_ok=True)

@@ -16,7 +16,8 @@ Found by: `trip` a round trip, `random` a round trip of random C programs,
 instructions against a CPU, `survey` firmware output read or counted,
 `read` reading the code, `image` the functions of a real image run beside
 their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in a real image, `type` a stronger type or a generated table,
-`replace` a function of an image put back as its own C, compiled (`roundtrip/replace.py`).
+`replace` a function of an image put back as its own C, compiled (`roundtrip/replace.py`),
+`objdump` a decoder's listing against llvm-objdump's (`isa/armv7a/tools/a32_check.py`).
 
 | Place | Arch | Found by | Bug |
 |---|---|---|---|
@@ -36,6 +37,10 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | cpu | ldrd and ldm overwrote their base before the last load |
 | lift | Thumb-2 | cpu | conditions without a value after ADDS and logic |
 | lift | Thumb-2 | random | a return under an IT that gives back the frame (`itt cc; addcc sp, #4; popcc {.., pc}`) left the stack pointer two offsets on one path: the function came out as assembly |
+| lift | ARMv7-A | cpu | a post-indexed load whose index register is the one it loads wrote the base back with the value loaded (the shared lifter; Thumb has no such form) |
+| lift | ARMv7-A | trip | PUSH stored sp as it is after the push; A32's STMDB sp! may store it, as it was before (GCC's __aeabi_uldivmod passes where the remainder goes so) |
+| lift | ARMv7-A | trip | missing: A32's jumps by a table (GCC's through whole addresses and by byte offsets, clang's through whole addresses in three forms) |
+| test | ARMv7-A | cpu | the evaluator took all 64 bits of an address where the IR means its low 32: a base plus a subtracted index (its negation) read far above memory |
 | lift | C28x | type | SUBL loc32,ACC never matched its encoding |
 | lift | C28x | read | fixed bits of an encoding's second word not checked |
 | lift | C28x | trip | missing: about 50 instructions |
@@ -53,6 +58,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | random | missing: LDR pc from a table of addresses |
 | lift | C28x | random | repeated SUBCUL with a remainder in ACC (64-bit division) was unknown |
 | lift | C28x | replace | a jump table with a move between its comparison and its branch was a jump through a pointer |
+| lift | all | objdump | reading an image at an address far above it (one computed below 0) crashed: the offset became a negative index |
 | conv | all | trip | an instruction not lifted read nothing: parameters lost |
 | conv | x86 | trip | partial register writes became parameters |
 | conv | x86 | trip | stack arguments pushed before a call taken for saves |

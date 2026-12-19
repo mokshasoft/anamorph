@@ -12,6 +12,7 @@ module Disasm.Registry
 
 import           Data.List (find)
 import           Disasm.Core (Isa(isaName))
+import qualified Disasm.ISA.ARMv7A as ARMv7A
 import qualified Disasm.ISA.C28x as C28x
 import qualified Disasm.ISA.Thumb2 as Thumb2
 import qualified Disasm.ISA.X86_64 as X86_64
@@ -19,7 +20,8 @@ import qualified Disasm.ISA.X86_64 as X86_64
 -- | All known ISAs. Add new CPUs here.
 registry :: [Isa]
 registry =
-  [ C28x.isa
+  [ ARMv7A.isa
+  , C28x.isa
   , Thumb2.isa
   , X86_64.isa
   ]
