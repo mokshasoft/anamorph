@@ -188,6 +188,10 @@ functionTests = testGroup "whole functions"
       in counterexample (show fs) (flash + 0x80 `elem` fs)
     -- cmp r3,#1; bhi 0x14; adr r2,table; ldr.w pc,[r2,r3,lsl #2]; nop; table: .word 0x08000019, 0x0800001d;
     -- 0x14: movs r0,#0; bx lr; 0x18: movs r0,#1; bx lr; 0x1c: movs r0,#2; bx lr
+    -- movw r0,#0x41; movt r0,#0x800; bx lr | 0x40: movs r0,#1; bx lr: an address of two instructions
+  , testProperty "a function only reached through an address the code builds is one" $ once $
+      let fs = functionsOf (analyse isa (image [[0xF240, 0x0041, 0xF6C0, 0x0000, 0x4770], [0x2001, 0x4770]]) [flash])
+      in counterexample (show fs) (flash + 0x40 `elem` fs)
     -- b.n 0x40 | 0x40: movs r0,#1; bx lr | .word 0x08000041: one function's end is a jump to the other
   , testProperty "a function in a table of addresses that another jumps to is one" $ once $
       let fs = functionsOf (analyse isa (image [[0xE01E], [0x2001, 0x4770], [0x0041, 0x0800]]) [flash])

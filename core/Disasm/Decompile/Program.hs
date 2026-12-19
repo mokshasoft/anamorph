@@ -297,12 +297,16 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
       | otherwise = withHandlers fs (S.union roots (S.fromList new))
       where
         now@(_, fs) = functionsFrom roots
-        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f ++ filter (readsAsCode fs) (addressesIn fs f), h `S.notMember` fs ]
+        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f ++ filter (readsAsCode fs) (addressesIn fs f) ++ builtIn fs f, h `S.notMember` fs ]
     installs fs f = case rmHandler rm of
       Just h | not (null (addressesIn fs f)) ->
         [ fromInteger v | b <- propagateAll rm f M.empty (functionCode isa sem fs img f)
                         , Store (Const a) (Const v) <- bStmts b, hdVector h a, inImg v ]
       _ -> []
+    -- code pointers a function builds of more than one instruction (movw;
+    -- movt), to what reads as a function
+    builtIn fs f = [ p | b <- propagateAll rm f M.empty (functionCode isa sem fs img f), Set _ (Const v) <- bStmts b
+                       , Just p <- [rmCodePtr rm v], inImage img p, p `S.notMember` fs, readsAsFunction p ]
     -- the constants in a function that could be addresses of others
     addressesIn fs f = [ a | (_, ss) <- bodyOf f, Set _ (Const v) <- ss, inImg v, let a = fromInteger v, a `S.notMember` fs ]
     -- Where nothing tells the address of code from a number ('rmCodePtr'),
