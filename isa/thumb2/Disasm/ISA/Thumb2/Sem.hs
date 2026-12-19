@@ -392,6 +392,31 @@ shiftByReg sh a count = (value, Sel (isZero n) (RegE ccCS) out)
       | sh == Mn.Asr = (Shift Sar a n, Trunc (Shift Sar a before))
       | otherwise    = (ror a n31, negative (ror a n31))
 
+-- | SIMD on the halves or bytes of two values: each lane of the result
+-- from the same lane of both (or, exchanged, the other lane of the second).
+parallel :: Mn.Halving -> Mn.Lanes -> E -> E -> E
+parallel h l a b = foldl1 (Bin Or) [ Shift Shl (Bin And (keep (op i)) (k32 mask)) (k32 (toInteger (w * i))) | i <- [0 .. n - 1] ]
+  where
+    (w, n) = if l `elem` [Mn.Add8, Mn.Sub8] then (8, 4) else (16, 2 :: Int)
+    mask = 2 ^ w - 1 :: Integer
+    signed = h `elem` [Mn.Q, Mn.SH]
+    lane v i = let x = Shift Shr v (k32 (toInteger (w * i)))
+               in if signed then sextBits w x else Bin And x (k32 mask)
+    op i = case l of
+      Mn.Asx | i == 0 -> Bin Sub (lane a 0) (lane b 1)
+             | otherwise -> Bin Add (lane a 1) (lane b 0)
+      Mn.Sax | i == 0 -> Bin Add (lane a 0) (lane b 1)
+             | otherwise -> Bin Sub (lane a 1) (lane b 0)
+      _ | l `elem` [Mn.Add16, Mn.Add8] -> Bin Add (lane a i) (lane b i)
+        | otherwise -> Bin Sub (lane a i) (lane b i)
+    -- (a sum fits in 32 bits; halving keeps the bit below the sign: by an
+    -- arithmetic shift, unsigned too, as a difference may be negative)
+    keep v = case h of
+      Mn.Q  -> inRange (negate (2 ^ (w - 1))) (2 ^ (w - 1) - 1) v
+      Mn.UQ -> inRange 0 mask v
+      _     -> Shift Sar v (k32 1)
+    inRange lo hi v = Sel (Rel Lt v (k32 lo)) (k32 lo) (Sel (Rel Gt v (k32 hi)) (k32 hi) v)
+
 -- | What differs between the two instruction sets in what an instruction
 -- means.
 data At = At
@@ -490,7 +515,7 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Push, [C.RegList rs]) ->
       let n = toInteger (length rs) in
       Set sp (Bin Sub (RegE sp) (k32 (4 * n)))
-        : [Store (Bin Add (RegE sp) (k32 (4 * i))) (val (C.Reg x)) | (i, x) <- zip [0 ..] rs]
+        : [Store (Bin Add (RegE sp) (k32 (4 * i))) (pushed n x) | (i, x) <- zip [0 ..] rs]
   (Mn.Pop, [C.RegList rs]) -> popRegs rs
   (mn, [C.Reg b, C.RegList rs]) | Just (isLoad, first, after) <- lookup mn (blocks (toInteger (length rs))) ->
       multi isLoad b rs first after
@@ -578,6 +603,7 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Qsub, [C.Reg rd, C.Reg rm, C.Reg rn]) -> [Set (r32 rd) (sat32 (Bin Sub (SExt (rE rm)) (SExt (rE rn))))]
   (Mn.Qdadd, [C.Reg rd, C.Reg rm, C.Reg rn]) -> [Set (r32 rd) (sat32 (Bin Add (SExt (rE rm)) (SExt (doubled rn))))]
   (Mn.Qdsub, [C.Reg rd, C.Reg rm, C.Reg rn]) -> [Set (r32 rd) (sat32 (Bin Sub (SExt (rE rm)) (SExt (doubled rn))))]
+  (Mn.Par h l, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (parallel h l (rE rn) (rE rm))]
   (Mn.Usad8, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (sad rn rm)]
   (Mn.Usada8, [C.Reg rd, C.Reg rn, C.Reg rm, C.Reg ra]) -> [Set (r32 rd) (Bin Add (sad rn rm) (rE ra))]
   _ -> todo
@@ -665,6 +691,10 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
     -- a shift by the low byte of a register: a count of 0 leaves C
     shifts = [Mn.Lsl, Mn.Lsr, Mn.Asr, Mn.Ror]
     shiftBy sh rd rm rs = let (value, c) = shiftByReg sh (rE rm) (rE rs) in setF rd value (Just c)
+
+    -- what PUSH stores of a register: sp as it was before (A32's STMDB sp!
+    -- may store it: GCC's __aeabi_uldivmod passes where the remainder goes so)
+    pushed n x = if x == "sp" then Bin Add (RegE sp) (k32 (4 * n)) else val (C.Reg x)
 
     -- (A32's long products may set N and Z, from all 64 bits)
     long lo hi e = [Set tmp e, Set (r32 lo) (Trunc (RegE tmp)), Set (r32 hi) (Trunc (Shift Shr (RegE tmp) (k32 32)))]

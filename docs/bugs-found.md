@@ -36,6 +36,8 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | cpu | ldrd and ldm overwrote their base before the last load |
 | lift | Thumb-2 | cpu | conditions without a value after ADDS and logic |
 | lift | ARMv7-A | cpu | a post-indexed load whose index register is the one it loads wrote the base back with the value loaded (the shared lifter; Thumb has no such form) |
+| lift | ARMv7-A | trip | PUSH stored sp as it is after the push; A32's STMDB sp! may store it, as it was before (GCC's __aeabi_uldivmod passes where the remainder goes so) |
+| lift | ARMv7-A | trip | missing: A32's jumps by a table (GCC's through whole addresses and by byte offsets, clang's through whole addresses in three forms) |
 | test | ARMv7-A | cpu | the evaluator took all 64 bits of an address where the IR means its low 32: a base plus a subtracted index (its negation) read far above memory |
 | lift | C28x | type | SUBL loc32,ACC never matched its encoding |
 | lift | C28x | read | fixed bits of an encoding's second word not checked |

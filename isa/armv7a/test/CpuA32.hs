@@ -20,6 +20,7 @@ module CpuA32
   ( cpuA32Tests
   ) where
 
+import           Control.Monad (foldM)
 import           Cpu (hexBytes)
 import           CpuArm (dataBase, flagConds, genReg, regs13)
 import           Data.Bits ((.&.), (.|.), rotateR, shiftL, shiftR, testBit)
@@ -35,7 +36,7 @@ import           Disasm.Core
 import           Disasm.IR
   ( BinOp(Add, And)
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
-  , Stmt(Call, IfGoto, Ret, Set, Store, Todo)
+  , Stmt(Call, IfGoto, Ret, Set, Store, Switch, Todo)
   )
 import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
@@ -175,7 +176,7 @@ genWord = do
                  , (0x0710F010, 0x000F0F0F), (0x0730F010, 0x000F0F0F)                            -- sdiv, udiv
                  , (0x01000050, 0x006FF00F)                                                      -- qadd, qsub, qdadd, qdsub
                  , (0x0700F010, 0x000F0F6F), (0x0750F010, 0x000F0F2F), (0x0780F010, 0x000F0F0F)  -- smuad..., smmul, usad8
-                 , (0x01A00060, 0x0010F00F) ]) ]                                                 -- rrx
+                 , (0x01A00060, 0x0010F00F), (0x06000F10, 0x007FF0EF) ]) ]                       -- rrx, SIMD on halves and bytes
   pure (fromIntegral (cond :: Int) `shiftL` 28 .|. w)
   where one b m = (\x -> b .|. (x .&. m)) <$> choose (minBound, maxBound)
         oneOf' bms = elements bms >>= uncurry one
@@ -236,7 +237,8 @@ usable pcOk w = case decode codeAt w of
       -- the two halves of a long result in one register
       (_, R lo : R hi : _ : _ : _) | dMn d `elem` longs -> lo /= hi
       -- a base written back, among the registers or as the one loaded or stored
-      (_, [RBang b, List rs _]) -> b `notElem` rs
+      -- (an STM may store it if it is the lowest: as it was before)
+      (mn, [RBang b, List rs _]) -> b `notElem` rs || (mn `elem` [Mn.Stm, Mn.Stmda, Mn.Stmdb, Mn.Stmib] && b == minimum rs)
       (mn, ops) | (rt : rest) <- [ r | R r <- ops ], (m : _) <- [ o | o <- ops, isMemO o ] ->
         let ts = rt : take (if mn `elem` [Mn.Ldrd, Mn.Strd] then 1 else 0) rest
         in case m of
@@ -276,6 +278,7 @@ usable pcOk w = case decode codeAt w of
       , Mn.Rev, Mn.Rev16, Mn.Revsh, Mn.Rbit, Mn.Clz, Mn.Sbfx, Mn.Ubfx, Mn.Bfc, Mn.Bfi
       , Mn.Ldr, Mn.Ldrb, Mn.Ldrh, Mn.Ldrsb, Mn.Ldrsh, Mn.Ldrd
       , Mn.Ldrt, Mn.Ldrbt, Mn.Ldrht, Mn.Ldrsbt, Mn.Ldrsht ]
+      ++ [ Mn.Parallel p o | p <- [Mn.PQ, Mn.PUQ, Mn.PSH, Mn.PUH], o <- [Mn.Add16, Mn.Asx, Mn.Sax, Mn.Sub16, Mn.Add8, Mn.Sub8] ]
 
 -- ---------------------------------------------------------------------------
 -- Comparing
@@ -314,11 +317,14 @@ judge c out = case words out of
         Just 0  -> run st ss
         Just _  -> Right st
         Nothing -> Left "condition"
-      _ -> execStmt cfg0 st s >>= \(st', _) -> run st' ss
-    cfg0 = Cfg { cfgBits = bits, cfgResults = [], cfgClobber = const [] }
-    bits r | r == "tmp" = 64
-           | take 3 r == "cc." = 1
-           | otherwise = 32
+      _ -> execStmt cfgA32 st s >>= \(st', _) -> run st' ss
+
+-- | The registers' widths.
+cfgA32 :: Cfg
+cfgA32 = Cfg { cfgBits = bits, cfgResults = [], cfgClobber = const [] }
+  where bits r | r == "tmp" = 64
+               | take 3 r == "cc." = 1
+               | otherwise = 32
 
 -- | An address in the IR is its low 32 bits ("Disasm.IR.Lower": a register
 -- plus an index subtracted is a register plus the index's negation); the
@@ -358,6 +364,16 @@ propCpu getExe gen = forAllShow (vectorOf 300 gen) (const "a batch of 300") $ \c
 -- ---------------------------------------------------------------------------
 -- Jumps
 
+-- | GCC's switch by a table of byte offsets: the add's cases, by the byte
+-- (0, 2, 1, 0: the byte 1 to the third case, 2 to the second).
+byOffsets :: [Stmt]
+byOffsets = either (const []) liftInsn (isaDecode isa img 0x1010)
+  where
+    code = [ 0xe3530003, 0x8a000005, 0xe59fc020, 0xe7dc3003   -- cmp r3, #3; bhi; ldr ip, =0x1100; ldrb r3, [ip, r3]
+           , 0xe08ff103, 0xe320f000 ]                         -- add pc, pc, r3, lsl #2; nop
+    bytes = M.fromList (zip [0x1000 ..] (concatMap le code) ++ zip [0x1030 ..] (le 0x1100) ++ zip [0x1100 ..] [0, 2, 1, 0])
+    img = Image { imgSpans = [(0x1000, 0x104)], imgRead = \a -> fromIntegral <$> M.lookup a bytes }
+
 -- | What jumps, by the statements it lifts to: the instruction set is part
 -- of the target (bit 0: Thumb), as BX, BLX and a load of the pc have it.
 propJumps :: Property
@@ -374,13 +390,22 @@ propJumps = conjoin
   , shape 0xe8bd8010 ["set", "set", "ret"]              -- pop {r4, pc}
   , shape 0xe49df004 ["set", "ret"]                     -- ldr pc, [sp], #4
   , shape 0x0a000000 ["if " ++ showHex (codeAt + 8) ""] -- beq: a branch on the condition
-  , shape 0x112fff1e ["if " ++ showHex (codeAt + 4) "", "ret"] ]  -- bxne lr: jumped over when false
+  , shape 0x112fff1e ["if " ++ showHex (codeAt + 4) "", "ret"]  -- bxne lr: jumped over when false
+  , counterexample "a jump by a table of byte offsets" (map kind byOffsets === ["switch 1018 101c 1020"])
+    -- (not to the CPU: the oracle's own stack)
+  , counterexample "push {sp, lr}: sp as it was before" $
+      let ss = maybe [] (map wrapped . liftInsn) (insnOf (Case 0xe92d6000 [] 0 []))
+          st0 = initSt (\r -> if r == "sp" then 0x10000100 else 0) (const 0)
+      in case foldM (\st s -> fst <$> execStmt cfgA32 st s) st0 ss of
+           Right st -> evalE st (MemE (Const 0x100000f8) 32) === Just 0x10000100
+           Left e -> counterexample e False ]
   where
     call t = "call " ++ show t
     shape w want =
       let got = maybe [] liftInsn (insnOf (Case w [] 0 []))
       in counterexample (either show render (decode codeAt w) ++ ": " ++ show got) (map kind got === want)
     kind s = case s of
+      Switch _ ts -> unwords ("switch" : [ showHex t "" | t <- ts ])
       Call t _ _ _ -> call t
       Ret -> "ret"
       IfGoto _ t -> "if " ++ showHex t ""

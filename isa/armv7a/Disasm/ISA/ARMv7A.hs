@@ -6,7 +6,7 @@
 -- Byte-addressed, little-endian, every instruction one aligned word.
 -- Decoding is in "Disasm.ISA.ARMv7A.Decode"; this module adds what needs
 -- the image: the value a load from near the pc loads, the cases of a jump
--- table, and the vector table. A listing can be diffed against llvm-objdump
+-- by a table, and the vector table. A listing can be diffed against llvm-objdump
 -- (isa/armv7a/tools/a32_check.py).
 --
 -- 'insnRaw' holds the word's two halves, the high one first, so that the
@@ -16,7 +16,7 @@ module Disasm.ISA.ARMv7A
   , fetch
   ) where
 
-import           Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import           Data.Bits ((.&.), (.|.), rotateR, shiftL, shiftR)
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
@@ -35,7 +35,7 @@ import           Disasm.Core
 import           Disasm.ISA.ARMv7A.Decode
   ( D(dMn, dOps)
   , Mode(Off, Post, Pre)
-  , Op(ImmD, ImmH, List, MemI, MemR, R, RBang, ShImm, Target, Txt)
+  , Op(ImmD, ImmH, List, MemI, MemR, ModImm, R, RBang, ShImm, Target, Txt)
   , Shift(SLsl)
   , Why(NotYet, Undefined, Unpredictable)
   , decode
@@ -122,23 +122,71 @@ literal img a d = case (dMn d, dOps d) of
          Nothing -> []
   _ -> []
 
--- | A jump through a table of whole addresses that follows it,
--- @ldr pc, [pc, rm, lsl #2]@ (GCC puts a compare of rm with the last case,
--- and a condition, before it, and a branch to the default case after it):
--- each case's target, as @Field "case" t@. The table has no length; it
--- ends where the earliest target begins (the code a compiler places right
--- after it), at a word that is no A32 address in the image, or at 1024
--- cases.
+-- | The jumps by a table that compilers make of a switch, each found by
+-- looking back from the jump, as a sweep would see the code (nothing
+-- between that writes the registers it reads, within 16 instructions):
+--
+-- * through a table of whole addresses: GCC's @ldr pc, [pc, ri, lsl #2]@,
+--   clang's @add rb, pc, #k; ...; ldr pc, [rb, ri, lsl #2]@ and, at -O0,
+--   @ldr rx, [rb, ri, lsl #2]; mov pc, rx@ (where the index is a field,
+--   @Field "index" ri@, as the jump does not name it). The table has no
+--   length: it ends where the earliest target begins (the code a compiler
+--   places right after it), at a word that is no A32 address in the
+--   image, or at 1024 cases.
+-- * by a table of byte offsets (GCC): @cmp ri, #n; ...; ldr rb, =table;
+--   ldrb rx, [rb, ri]; add pc, pc, rx, lsl #2@. The add jumps to the pc +
+--   4 times the byte; its cases are by that byte: for each value from 0
+--   to the largest in the table, where it goes, or (for one the table does
+--   not have, which the jump never sees) where the first in the table goes.
+--
+-- Each case's target is a @Field "case" t@.
 switchTable :: Image -> Word64 -> D -> [Operand]
 switchTable img a d = case (dMn d, dOps d) of
-  (Mn.Ldr, [R 15, MemR 15 False _ SLsl 2 Off]) -> go (a + 8) maxBound (1024 :: Int)
+  (Mn.Ldr, [R 15, MemR b False _ SLsl 2 Off]) | Just t <- base a b -> cases t
+  (Mn.Mov, [R 15, R x])
+    | Just (Mn.Ldr, [R x', MemR b False i SLsl 2 Off]) <- at (a - 4), x' == x, i /= x, Just t <- base (a - 4) b ->
+        Field "index" (toInteger i) : cases t
+  (Mn.Add, [R 15, R 15, ShImm x SLsl 2])
+    | Just (Mn.Ldrb, [R x', MemR b False i SLsl 0 Off]) <- at (a - 4), x' == x, b /= i
+    , Just t <- valueOf b (before (a - 4)), Just n <- bound i (before (a - 4))
+    , Just bs@(b0 : _) <- mapM (\k -> imgRead img (fromInteger t + k)) [0 .. n]
+    -> let vs = map toInteger bs
+       in [ Field "case" (toInteger a + 8 + 4 * (if v `elem` vs then v else toInteger b0)) | v <- [0 .. maximum vs] ]
   _ -> []
   where
+    cases t = go (fromInteger t) maxBound (1024 :: Int)
     go p end n
       | p >= end || n == 0 = []
       | Just v <- fetch img p, let t = fromIntegral v, v .&. 3 == 0, inImage img t, t > a =
           Field "case" (toInteger t) : go (p + 4) (min end t) (n - 1)
       | otherwise = []
+    -- the table's address in register b, at the instruction at p
+    base p b = if b == 15 then Just (toInteger p + 8) else valueOf b (before p)
+    decodeD p = fetch img p >>= either (const Nothing) Just . decode p
+    at p = (\w -> (dMn w, dOps w)) <$> decodeD p
+    before p = [ p - 4 * k | k <- [1 .. 16], p >= 4 * k ]
+    writes r (mn, ops) = case ops of
+      R r' : _ -> r' == r && mn `notElem` [Mn.Str, Mn.Strb, Mn.Strh, Mn.Strd, Mn.Cmp, Mn.Cmn, Mn.Tst, Mn.Teq]
+      RBang r' : _ -> r' == r
+      _ -> False
+    -- the constant the nearest instruction among ps that writes r gives it:
+    -- loaded from near the pc, the pc plus a constant, or by MOVW and MOVT
+    valueOf r ps = case [ (p, e) | p <- ps, Just e <- [at p], writes r e ] of
+      (p, (Mn.Ldr, [_, MemI 15 _ _ Off _])) : _ | Just w <- decodeD p -> case [ v | Field "literal" v <- literal img p w ] of
+        [v] -> Just v
+        _ -> Nothing
+      (p, (Mn.Add, [_, R 15, ModImm _ k rot])) : _ -> Just (toInteger p + 8 + toInteger (rotated k rot))
+      (p, (Mn.Sub, [_, R 15, ModImm _ k rot])) : _ -> Just (toInteger p + 8 - toInteger (rotated k rot))
+      (p, (Mn.Movt, [_, ImmH hi])) : _ -> (\lo -> hi * 65536 + lo) <$> valueOf r (filter (< p) ps)
+      (_, (Mn.Movw, [_, ImmH lo])) : _ -> Just lo
+      _ -> Nothing
+    rotated k rot = (fromIntegral k :: Word32) `rotateR` rot
+    -- the largest index: the nearest compare of it with a constant, after
+    -- the last write
+    bound r ps = case [ e | p <- ps, Just e <- [at p], writes r e || isCmp r e ] of
+      (Mn.Cmp, [_, ModImm _ v rot]) : _ | rot == 0, v < 256 -> Just (fromIntegral v)
+      _ -> Nothing
+    isCmp r (mn, ops) = mn == Mn.Cmp && take 1 ops == [R r]
 
 -- | LLVM's text, re-decoded from the word, and the literal a load loads.
 format :: Instruction -> String
