@@ -8,8 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 "$here/check.sh"
 cd "$here"
 flags="-O2 -fno-full-laziness -fno-cse -rtsopts -ibench -ihs"
-ghc $flags -outputdir _build/bench-lazy -o _build/bench-lazy bench/Main.hs >/dev/null
-ghc $flags -XStrictData -outputdir _build/bench-strict -o _build/bench-strict bench/Main.hs >/dev/null
+ghc $flags -outputdir _build/o-lazy -o _build/bench-lazy bench/Main.hs >/dev/null
+ghc $flags -XStrictData -outputdir _build/o-strict -o _build/bench-strict bench/Main.hs >/dev/null
 for v in lazy strict; do
   echo "== extracted module with $v fields"
   "_build/bench-$v" "$@" +RTS -s 2>&1 | grep -E "ms|trees|total memory|GC time"
