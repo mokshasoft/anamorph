@@ -212,6 +212,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | C28x | replace | a global low in memory, with a short name (`g_6`), had no address in the test's link |
 | test | all | replace | a program just written could not be run: another thread had forked while it was open for writing (ETXTBSY) |
 | test | all | replace | one slow `anamorph replace` ended the whole run instead of counting as a result |
+| test | x86 | trip | an interrupt program's loop ended only when the timer came between two reads six loads apart; x86-64 takes interrupts where it likes, so a run often waited seconds and the reference ran out of its 20 (60_interrupt_shared, `t_twice`, 4 runs of 10 at gcc -Os); the earlier gates passed by luck |
 | build | x86-64 | replace | the linker put `.text` where its constants' alignment allowed, after the address asked for: the jump went to padding |
 | build | all | replace | C whose prototype was not the image's (another return, other parameters) was built and put in, passing them otherwise |
 | build | all | random | C that declared a function it calls otherwise than the image has it was built: printed with an analysis that knew one caller more, it said `fw_ret` (returned in memory) for a function that returns one register, and called it with its arguments in the wrong registers |
