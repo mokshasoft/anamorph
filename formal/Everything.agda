@@ -7,3 +7,4 @@ module Everything where
 
 import Anamorph.Word
 import Anamorph.Word.Laws
+import Anamorph.Word.Residue
