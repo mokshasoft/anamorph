@@ -25,6 +25,8 @@ the equation: for every program `s` of a corpus, with `b = c(s)`,
 - **ARM Thumb-2** (ARMv7-M, Cortex-M3)
 - **ARM A32** (ARMv7-A, without VFP and NEON yet)
 - **TI C28x** (TMS320F28x DSPs)
+- **Qualcomm Hexagon** (V79 scalar, packets; without HVX, saturating and
+  vector forms yet)
 
 For each, the round trip passes on the whole test corpus at every
 optimisation level (see `docs/development.md`, "Tests").

@@ -6,26 +6,31 @@
 --  * closed: every register the register model names (arguments,
 --    results, caller-save registers, stack pointer, link register, mode
 --    registers, and the parts and splits of every register) is in it;
---  * true: a register the lifter writes or reads has the file's width.
+--  * true: a register the lifter writes or reads has the file's width;
+--  * named as C names a variable: the printed C declares registers by
+--    their names (a Hexagon pair was once @r1:0@); but for the virtual
+--    ones, which are never printed.
 --
 -- For every ISA in "Disasm.Registry" with decompiler support.
 module Regs
   ( regTests
   ) where
 
+import           Data.Char (isAlpha, isAlphaNum)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (catMaybes)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Image(Image, imgRead, imgSpans)
-  , Isa(isaDecode, isaName, isaSem, isaUnit)
+  , Isa(isaName, isaSem, isaUnit)
   , Semantics
   , semLift
   , semRegs
+  , unitAt
   )
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP)
+  ( RegModel(rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP, rmVirtual)
   , rmOverlaps
   , rmParts
   , rmSplit
@@ -48,8 +53,15 @@ regTests :: TestTree
 regTests = testGroup "register files"
   (concat [ [ testProperty (isaName isa ++ " register file closed") (once (propClosed rm))
             , testProperty (isaName isa ++ " lifter registers have the file's widths") (propWidths isa sem)
+            , testProperty (isaName isa ++ " register names are C identifiers")
+                (once (filter (\n -> not (identifier n || rmVirtual rm n)) (M.keys (rmRegs rm)) === []))
             ]
           | isa <- registry, Just sem <- [isaSem isa], let rm = semRegs sem ])
+
+identifier :: String -> Bool
+identifier n = case n of
+  c : cs -> (isAlpha c || c == '_') && all (\x -> isAlphaNum x || x == '_') cs
+  [] -> False
 
 propClosed :: RegModel -> Property
 propClosed rm =
@@ -62,14 +74,16 @@ propClosed rm =
 -- the statements name that the file has is at the file's width.
 propWidths :: Isa -> Semantics -> Property
 propWidths isa sem = forAll (vectorOf 8 (choose (0, unitMax))) $ \us ->
-  case isaDecode isa (image us) base of
+  case unitAt isa (image us) base of
     Left _ -> counterexample "no instruction" True
     Right insn ->
       let ss = semLift sem insn
           bad = [ (T.someName r, T.someBits r, T.someBits f)
                 | s <- ss, r <- T.stmtRegs s, Just f <- [M.lookup (T.someName r) (rmRegs (semRegs sem))]
                 , T.someBits r /= T.someBits f ]
-      in counterexample (show insn ++ "\n  " ++ show ss ++ "\n  (name, lifted, file): " ++ show bad) (null bad)
+          names = [ n | s <- ss, r <- T.stmtRegs s, let n = T.someName r, not (identifier n || rmVirtual (semRegs sem) n) ]
+      in counterexample (show insn ++ "\n  " ++ show ss ++ "\n  (name, lifted, file): " ++ show bad
+                         ++ "\n  not C identifiers: " ++ show names) (null bad && null names)
   where
     base = 0x1000 :: Word64
     unitMax :: Word16

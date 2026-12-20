@@ -15,6 +15,7 @@ module Disasm.Decompile.Propagate
   , propagateAll
   , propagateBlock
   , maxInline
+  , exprSize
   ) where
 
 import           Data.List (nub)

@@ -38,6 +38,7 @@ import           Disasm.Decompile.CFG
   , caseTargets
   )
 import           Disasm.Decompile.Flow (predMap, pruneUnreachable)
+import           Disasm.Decompile.Propagate (exprSize)
 import           Disasm.IR.Eval (St(stRegs), initSt)
 import           Disasm.IR.Typed
   ( BinOp(Add, Sub)
@@ -176,15 +177,31 @@ pureE e = not (hasMem e) && not (hasUnk e)
 -- values. (A call or an unknown instruction may change anything.)
 known :: Env -> Stmt -> Env
 known env s = case s of
-  Set r e | e' <- substEnv env e, pureE e, regName r `notElem` map someName (regsOf e') -> M.insert (regName r) (SomeSet r e') (forget (regName r))
+  Set r e | pureE e, small env e, e' <- substEnv env e, regName r `notElem` map someName (regsOf e') -> M.insert (regName r) (SomeSet r e') (forget (regName r))
           | otherwise -> forget (regName r)
   _ -> M.empty
   where forget n = M.filterWithKey (\k (SomeSet _ e) -> k /= n && n `notElem` map someName (regsOf e)) env
 
 substEnv :: Env -> Expr w -> Expr w
-substEnv env = simplifyT . substWith (\r -> case M.lookup (regName r) env of
+substEnv env = simplifyT . substIn env
+
+substIn :: Env -> Expr w -> Expr w
+substIn env = substWith (\r -> case M.lookup (regName r) env of
   Just (SomeSet r' e) | Just Refl <- testEquality (regW r') (regW r) -> Just e
   _ -> Nothing)
+
+-- | What a value is, in the root's terms, is only kept while it is small:
+-- x is a register through copies, offsets and extensions, and a value
+-- that reads others several times (Hexagon's @sfmpy:lib@ reads each
+-- operand some twenty times, and the library's division chains four)
+-- grows by that factor with every definition substituted into it, which
+-- ran out of memory. The size is counted on the substitution as it is
+-- made, lazily, so a large one is never built.
+small :: Env -> Expr w -> Bool
+small env e = exprSize maxValue (substIn env e) <= maxValue
+
+maxValue :: Int
+maxValue = 200
 
 -- | The tests from the root on. (As a tree: a block reached on two paths
 -- is there twice, and knows different things in each.)
@@ -198,7 +215,7 @@ treeAt byA root x env0 out = maybe (Exit a0) id (test S.empty a0 env0 (bTerm roo
       | otherwise = Exit a
     sets env ss = case ss of
       [] -> Just env
-      Set r e : more | pureE e -> sets (M.insert (regName r) (SomeSet r (substEnv env e)) env) more
+      Set r e : more | pureE e, small env e -> sets (M.insert (regName r) (SomeSet r (substEnv env e)) env) more
       _ -> Nothing
     test path a env t = case t of
       TTIf c y n | Just (c', ps) <- about (breaks var) c -> Just (If a (Test c' ps) (next y) (next n))

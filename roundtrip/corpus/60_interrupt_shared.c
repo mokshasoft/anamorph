@@ -31,20 +31,26 @@ uint32_t t_wait(uint32_t a)
     return payload;
 }
 
-/* two writes in a row: the first is seen by the handler only */
+/* two writes in a row: the first is seen by the handler only (a read
+ * between them: two stores alone are one packet on Hexagon, which no
+ * interrupt comes between) */
 uint32_t t_pulse(uint32_t a)
 {
     seen = 0;
     request = 2;
     do {
         line = 1;
+        (void)seen;
         line = 0;
     } while (seen == 0);
     return a + seen;
 }
 
 /* two reads of one variable differ now and then (the reads of another, 0,
- * give the interrupt time to come between) */
+ * give the interrupt time to come between: many of them, in a loop; six
+ * were so short a time that on x86-64 the timer, whose interrupts land
+ * where the CPU likes to take them, often came between only after
+ * seconds, and the run ran out of its 20) */
 uint32_t t_twice(uint32_t a)
 {
     uint32_t x, y, zero;
@@ -52,7 +58,9 @@ uint32_t t_twice(uint32_t a)
     request = 3;
     do {
         x = ticks;
-        zero = slot + slot + slot + slot + slot + slot;
+        zero = 0;
+        for (int k = 0; k < 64; k++)
+            zero += slot;
         y = ticks;
     } while (x == y + zero);
     request = 0;

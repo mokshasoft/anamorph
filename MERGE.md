@@ -47,12 +47,14 @@ gate finds before `main` sees it.
 | What | How |
 |---|---|
 | Scope, build | `./build.sh scope`; `./build.sh` (`-Werror=incomplete-patterns` still on) |
-| Properties | `./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100, A32 lifter 100, notes 3000, switches from comparisons 600 |
-| Round trips in full | `./build.sh roundtrip --jobs 4`, the same with `--arch arm` and `--arch a32`, and `./build.sh roundtrip-c28x --jobs 4`; and printed as assembly (`--assembly`, not A32) |
+| Properties | `./build.sh props <name> <count>`: simplifyE 100k, passes 30k, stays small 3k, C printer 100, CPU 300, typed IR 100k, register file 30k, graphs are closed 100k, Thumb-2 lifter 100, A32 lifter 100, Hexagon lifter 100, notes 3000, switches from comparisons 600 |
+| Round trips in full | `./build.sh roundtrip --jobs 4`, the same with `--arch arm`, `--arch a32` and `--arch hexagon`, and `./build.sh roundtrip-c28x --jobs 4`; and printed as assembly (`--assembly`, not A32 or Hexagon) |
 | The functions of an image in modules: the same machine code | `roundtrip/modules.py` |
 | Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |
 | Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left. No `DIFFERS`, no `TIMEOUT`; and the same, with the C28x round trip, on the random programs of `roundtrip/random_c.py --seed 918 --count 12` |
 | The A32 decoder against llvm-objdump | `isa/armv7a/tools/a32_check.py --lib --random 200000`: no text differs, nothing only one side decodes |
+| The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus`, and `random --seed 2 --count 25000`: the same |
+| The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus` (the corpus at four levels) and `random --seed 2 --count 25000`: no text differs, nothing only this decoder refuses |
 | The flake | `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) |
 
 `tools/gate.sh OUTDIR NOTES.anamorph.toml...` runs every row but the flake's,

@@ -225,11 +225,18 @@ k32 = cnst
 opReads :: [C.Operand] -> Reads
 opReads ops = ReadsRegs (map (SomeReg . r32) (nub (concatMap regs ops)) ++ map SomeReg flagRegs)
   where regs o = case o of
-          C.Reg r           -> [r]
+          C.Reg r           -> [fst (splitWb r)]
           C.Shifted r _ _   -> [r]
           C.RegList rs      -> rs
           C.Mem b off _     -> b : [ x | RegOff x _ <- [off] ]
           _                 -> []
+
+-- | A base register written back (@r1!@, as the decoders of Thumb-2 and
+-- A32 print it) is the register and a flag: whatever reads an operand's
+-- name reads it through this, or it reads a register that does not exist
+-- (an unlifted @ldm r1!@ once read @r1!@, so r1 looked unread).
+splitWb :: String -> (String, Bool)
+splitWb s = case reverse s of { ('!' : r) -> (reverse r, True); _ -> (s, False) }
 
 text :: Instruction -> String
 text insn = insnMnemonic insn ++ " " ++ unwords (map show' (insnOps insn))
@@ -820,4 +827,3 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
           acc = if isLoad then loads b at' else [ Store a (val (C.Reg x)) | (x, a) <- at' ]
       in if isLoad && "pc" `elem` rs then todo ++ [Ret]
          else acc ++ [Set (r32 b) (if after < 0 then Bin Sub (rE b) (k32 (negate after)) else Bin Add (rE b) (k32 after)) | wb]
-    splitWb s = case reverse s of { ('!' : r) -> (reverse r, True); _ -> (s, False) }

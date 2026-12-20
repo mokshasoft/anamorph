@@ -40,6 +40,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | ARMv7-A | cpu | a post-indexed load whose index register is the one it loads wrote the base back with the value loaded (the shared lifter; Thumb has no such form) |
 | lift | ARMv7-A | trip | PUSH stored sp as it is after the push; A32's STMDB sp! may store it, as it was before (GCC's __aeabi_uldivmod passes where the remainder goes so) |
 | lift | ARMv7-A | trip | missing: A32's jumps by a table (GCC's through whole addresses and by byte offsets, clang's through whole addresses in three forms) |
+| lift | Thumb-2, ARMv7-A | prop | an unlifted ldm or stm whose base is written back read the register `r1!`, a name the register file does not have, so the base looked unread (the property that every name the lifter uses is a C identifier found it) |
 | test | ARMv7-A | cpu | the evaluator took all 64 bits of an address where the IR means its low 32: a base plus a subtracted index (its negation) read far above memory |
 | lift | C28x | type | SUBL loc32,ACC never matched its encoding |
 | lift | C28x | read | fixed bits of an encoding's second word not checked |
@@ -57,6 +58,33 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Thumb-2 | random | ADDW from pc at an address that is no multiple of 4 |
 | lift | Thumb-2 | random | missing: LDR pc from a table of addresses |
 | lift | C28x | random | repeated SUBCUL with a remainder in ACC (64-bit division) was unknown |
+| lift | Hexagon | cpu | halves added (`add(Rt.L,Rs.H)`) were not sign-extended |
+| lift | Hexagon | cpu | `cmpb.eq` against a constant is unsigned, `cmph.eq` signed, and an extended constant is compared whole |
+| lift | Hexagon | cpu | a 16x16 product into a pair was not extended |
+| lift | Hexagon | cpu | a predicate two compares write is their AND, for a `.new` read before the second one too |
+| print | Hexagon | trip | register pairs were named `r31:30`, no C identifier: undeclared in the C once not the frame's own |
+| test | Hexagon | trip | the compiler's helpers were linked after the harness, whose end blanks the code after it: functions calling them analysed garbage, slowly |
+| pass | all | survey | a hardware loop took the end of the next loop of its counter laid out after its start, not its own (a loop laid out rotated) |
+| lift | Hexagon | cpu | `rol` of a pair rotated 32 bits |
+| lift | Hexagon | cpu | `Rd = vasrw(Rss,#u5)` (into one register: the low half of each word) gave the pair's low word |
+| lift | Hexagon | trip | a load after a store in one packet read memory as before the packet: slot 1 runs first, and its store is seen |
+| lift | Hexagon | trip | missing: jump tables (`jumpr` through a register was a tail call into the original code) |
+| lift | Hexagon | trip | a jump table's length was read from the words after it: targets in the middle of packets split the function |
+| pass | all | read | a constant that is an address of the function's own code (a loop's start, in sa0) was taken for another function when the code there calls one: the loop would become a tail call |
+| lift | Hexagon | trip | a word inside a packet decoded as a packet of its own: a call read without its extender made code of a function a function, the jump to it a tail call |
+| test | Hexagon | trip | the image began at the code; the constants linked before it, jump tables among them, were not in it |
+| test | Hexagon | trip | clang 21's hardware loops miscompiled a decompiled loop with several exits: the C was right at -O0 |
+| lift | Hexagon | cpu | `Rx += sfmpy(Rs,Rt)` whose sum is infinite: the rounding to odd tested TwoSum's error, infinity minus infinity, a NaN (no value in the IR) |
+| print | all | trip | sp0 was read as 64 bits on every CPU but declared `uintptr_t`, 32 bits on a 32-bit one: `(sp0 - k) << 32` (a frame address into the high half of a pair) lost it |
+| pass | all | trip | the switch from comparisons put every value of a block into the next without a bound: values that read each operand many times (`sfmpy:lib`, four in a row in the library's division) grew exponentially, out of memory |
+| test | Hexagon | trip | 60_interrupt_shared's two stores in a row are one packet on Hexagon, which no interrupt comes between: the reference never ended |
+| test | Hexagon | trip | qemu-hexagon ran the program with interrupts a translated block at a time, and takes a signal only where one ends: the same place in a loop every time |
+| test | Hexagon | trip | sqrt was linked after the harness, which blanks it: musl's libm.a is empty, its functions are in libc.a |
+| lift | Hexagon | trip | missing: `sffixupn`, `sffixupd`, `sffixupr` (the library's division and square root of singles) |
+| pass | all | trip | a call read in data (outside known code) into the middle of a known function made a function there: the function's own jump to it became a tail call, and what follows was lost (Hexagon's constants come before its code, and nearly every word of them decodes) |
+| test | Hexagon | cpu | the random packets took `dfmpyhh` alone, which has a value only after the partial products it rounds |
+| lift | Hexagon | cpu | `sfmpy` `:lib` and `:scale` with a product of zero left an Rx that is a NaN as it was: the CPU makes its own NaN |
+| lift | Hexagon | cpu | `Rx += sfmpy(Rs,Rt,Pu):scale` with a product of zero left Rx unscaled |
 | lift | C28x | replace | a jump table with a move between its comparison and its branch was a jump through a pointer |
 | lift | all | objdump | reading an image at an address far above it (one computed below 0) crashed: the offset became a negative index |
 | conv | all | trip | an instruction not lifted read nothing: parameters lost |
@@ -184,6 +212,7 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | C28x | replace | a global low in memory, with a short name (`g_6`), had no address in the test's link |
 | test | all | replace | a program just written could not be run: another thread had forked while it was open for writing (ETXTBSY) |
 | test | all | replace | one slow `anamorph replace` ended the whole run instead of counting as a result |
+| test | x86 | trip | an interrupt program's loop ended only when the timer came between two reads six loads apart; x86-64 takes interrupts where it likes, so a run often waited seconds and the reference ran out of its 20 (60_interrupt_shared, `t_twice`, 4 runs of 10 at gcc -Os); the earlier gates passed by luck |
 | build | x86-64 | replace | the linker put `.text` where its constants' alignment allowed, after the address asked for: the jump went to padding |
 | build | all | replace | C whose prototype was not the image's (another return, other parameters) was built and put in, passing them otherwise |
 | build | all | random | C that declared a function it calls otherwise than the image has it was built: printed with an analysis that knew one caller more, it said `fw_ret` (returned in memory) for a function that returns one register, and called it with its arguments in the wrong registers |

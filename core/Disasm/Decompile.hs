@@ -477,7 +477,8 @@ decompileWith isa sem img valid prog entry =
         TTIf c _ _   -> T.regsOf c
         TTSwitch e _ -> T.regsOf e
         _            -> []
-      varBits v | v == "sp0" = 64
+      -- (sp0 is declared so: 'frameStorage')
+      varBits v | v == "sp0" = rmAddrBits rm
                 | otherwise  = M.findWithDefault (error ("no width for " ++ v)) v widths
       retType  = case retsOf entry of
                    [r]     -> stypeHere (passedKind rm r) (varBits r)
@@ -499,7 +500,7 @@ decompileWith isa sem img valid prog entry =
       -- good as any value, and defined.
       liveAtEntry = liveIn cfg entry bs3
       -- a frame whose address escapes stays memory: give it storage
-      frameDecl = frameStorage unitBits (rmStackDown rm) (frSpRange frame)
+      frameDecl = frameStorage (rmAddrBits rm) unitBits (rmStackDown rm) (frSpRange frame)
                     ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
       -- what the C does not do
       unsaid   = listToMaybe ([ maybe "its stack" id (frNote frame) | null (frAtEntry frame), not (null ann) ]

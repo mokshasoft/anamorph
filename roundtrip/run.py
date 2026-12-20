@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Jonas Claeson
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Round-trip test of the decompiler on x86-64 and ARM (Cortex-M3).
+"""Round-trip test of the decompiler on x86-64, ARM (Cortex-M3, A32) and Hexagon.
 
 For every corpus program, compiler (gcc, clang) and optimisation level:
 
@@ -27,7 +27,11 @@ With --arch a32 the same is done in the ARM instruction set (ARMv7-A,
 -marm, under qemu's Cortex-A15): the reference is A32 code, and so is the
 decompiled program.
 
-    run.py [--arch x86|arm|a32] [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [--assembly] [files...]
+With --arch hexagon both are built by clang for Hexagon (Linux, musl) and
+run under qemu-hexagon (`nix develop` has hexagon-clang and qemu-hexagon).
+Only clang: --cc gcc builds nothing there.
+
+    run.py [--arch x86|arm|a32|hexagon] [--out DIR] [--cc gcc,clang] [--opt O0,O1,O2,Os] [--jobs N] [--assembly] [files...]
 
 With --assembly the functions are printed as assembly in C: those that can
 be.
@@ -110,7 +114,39 @@ class A32(Arm):
     thumb = False
 
 
-ARCHS = {'x86': X86, 'arm': Arm, 'a32': A32}
+class Hexagon:
+    """Hexagon (V68, clang's default), Linux and musl under qemu-hexagon:
+    `hexagon-clang` is the dev shell's clang with Qualcomm's sysroot."""
+    isa = 'Hexagon'
+    compilers = {'clang': ['hexagon-clang']}
+    cflags = ['-std=c11', '-fno-asynchronous-unwind-tables', '-w']
+    cc = ['hexagon-clang']
+    link_ref = ['-static']
+    # (the reference is linked from 0x10000 on)
+    link_dec = ['-static', '-Wl,--image-base=0x40000000']
+    helpers = None                 # compiler-rt's builtins, found by asking clang
+    # and the maths library: sqrt is a call (and division in it), which
+    # after the harness would be blanked. musl's libm.a is empty, its
+    # functions are in libc.a; lld takes from it here what the program
+    # calls, and what the harness calls only where the harness asks.
+    more_helpers = ['-lc']
+    run = ['qemu-hexagon']
+    # (a packet at a time: else a signal is only taken where a translated
+    # block ends, the same place in a loop every time)
+    run_irq = [*run, '-one-insn-per-tb']
+    code = staticmethod(lambda v: v)
+    thumb = False
+    # the constants (jump tables) are linked before the code: the image
+    # starts at them
+    image_from_data = True
+    # The decompiled C without hardware loops: clang 21 makes a loop with
+    # several exits (a counter, a compare, a goto out) a hardware loop of
+    # the wrong count (15_mutual_recursion -Os, t_parity: right at -O0 and
+    # at -O1 without them, so the C is not what is wrong).
+    cflags_dec = ['-mllvm', '-disable-hexagon-hwloops']
+
+
+ARCHS = {'x86': X86, 'arm': Arm, 'a32': A32, 'hexagon': Hexagon}
 PROTO = re.compile(r'^(u?int(?:8|16|32)_t|void)\s+(t_\w+)\s*\(([^)]*)\)', re.M)
 
 
@@ -125,6 +161,12 @@ def sh(cmd, cwd=None, timeout=120):
             if e.errno != errno.ETXTBSY or wait is None:
                 raise
             time.sleep(wait)
+
+
+def libgcc(cc):
+    """The compiler's library of helpers (64-bit division ...), as a file."""
+    rc, out, _e = sh([*cc, '-print-libgcc-file-name'])
+    return [out.strip()] if rc == 0 and out.strip() else []
 
 
 def protos(src):
@@ -208,7 +250,9 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
             if typ in (1, 2):
                 names.setdefault(f, set()).add((nm, typ, bind))
     linker = arch.cc if issubclass(arch, Arm) else arch.compilers[cc]
-    link = [*linker, '-O1', *(['-fno-reorder-functions'] if 'gcc' in linker[0] else []), *arch.link_ref, 'prog.o', 'driver.o', 'rt.o', *arch.helpers, 'harness.c', '-o', 'ref']
+    # (the helpers before the harness: the decompiler gets the code before it)
+    helpers = (arch.helpers if arch.helpers is not None else libgcc(arch.cc)) + getattr(arch, 'more_helpers', [])
+    link = [*linker, '-O1', *(['-fno-reorder-functions'] if 'gcc' in linker[0] else []), *arch.link_ref, 'prog.o', 'driver.o', 'rt.o', *helpers, 'harness.c', '-o', 'ref']
     rc, _o, e = sh(link, cwd=d)
     if rc:
         return fail('ref-link', e)
@@ -264,7 +308,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # before. (-fno-reorder-functions: else gcc puts main first.)
     code_end = [hex(arch.code(min(v for v, _s, typ, _b, f, _n in syms(os.path.join(d, 'ref')) if f == 'harness.c' and typ == 2)))]
     rc, base, e = sh([sys.executable, '-I', ELFIMG, 'image', os.path.join(d, 'ref'), os.path.join(d, 'ref.bin'),
-                       *code_end])
+                       *code_end, *(['--from-data'] if getattr(arch, 'image_from_data', False) else [])])
     base = res['base'] = base.strip()
     os.makedirs(os.path.join(d, 'dec'))
     # the compiler's own helpers (64-bit division on ARM) are called by
@@ -304,7 +348,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # 3. compile the decompiled program
     gl = sorted(set(re.findall(r'\b((?:g|rom)_([0-9a-f]+))\b', dec_c)))
     defs = [f'-Wl,--defsym,{nm}=0x{g}' for nm, g in gl]
-    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', f'-I{os.path.dirname(FWDEC)}', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), f'-I{os.path.dirname(FWDEC)}', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
@@ -379,7 +423,7 @@ def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
         src = os.path.join(d, f'one_{v:x}.c')
         open(src, 'w').write('\n'.join(parts) + '\n')
         exe = os.path.join(d, f'one_{v:x}.exe')
-        rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', '-DDEC', '-DHYBRID',
+        rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), '-DDEC', '-DHYBRID',
                         *arch.link_dec, src, 'harness.c', '-o', exe, *defs, '-lm'], cwd=d)
         if rc:
             bad.append(nm + '(compile)')
@@ -429,12 +473,14 @@ def main():
     ap.add_argument('files', nargs='*')
     a = ap.parse_args()
     files = a.files or corpus('') + corpus(a.arch)
+    # (only clang has a Hexagon target)
+    ccs = [c for c in a.cc.split(',') if c in ARCHS[a.arch].compilers]
     # (the Cortex-M3 has no FPU; A32's VFP is not lifted yet)
     if a.arch in ('arm', 'a32'):
         files = [f for f in files if not needs_floats(open(f).read())]
     decompiler = find_decompiler()
     os.makedirs(a.out, exist_ok=True)
-    jobs = [(f, cc, o) for f in files for cc in a.cc.split(',') for o in a.opt.split(',')]
+    jobs = [(f, cc, o) for f in files for cc in ccs for o in a.opt.split(',')]
     results = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         futs = {ex.submit(one, ARCHS[a.arch], f, cc, o, a.out, decompiler, a.vectors, a.assembly): (f, cc, o) for f, cc, o in jobs}
