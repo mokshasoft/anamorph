@@ -126,9 +126,14 @@ class Hexagon:
     link_dec = ['-static', '-Wl,--image-base=0x40000000']
     helpers = None                 # compiler-rt's builtins, found by asking clang
     # and the maths library: sqrt is a call (and division in it), which
-    # after the harness would be blanked
-    more_helpers = ['-lm']
-    run = run_irq = ['qemu-hexagon']
+    # after the harness would be blanked. musl's libm.a is empty, its
+    # functions are in libc.a; lld takes from it here what the program
+    # calls, and what the harness calls only where the harness asks.
+    more_helpers = ['-lc']
+    run = ['qemu-hexagon']
+    # (a packet at a time: else a signal is only taken where a translated
+    # block ends, the same place in a loop every time)
+    run_irq = [*run, '-one-insn-per-tb']
     code = staticmethod(lambda v: v)
     thumb = False
     # the constants (jump tables) are linked before the code: the image

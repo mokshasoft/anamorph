@@ -126,13 +126,19 @@ import           Numeric (readHex, showHex)
 -- takes (the frame the function allocates, which it may also reach
 -- through a pointer: @lea rax, [rbp-0x66]@ then @[rax-0xa]@ in a loop),
 -- and sp0 pointing into it.
-frameStorage :: Int -> Bool -> (Integer, Integer) -> [Expr] -> [String]
-frameStorage unitBits down (spLo, spHi) es
+--
+-- sp0 is declared with the CPU's address width (the first argument,
+-- 'rmAddrBits'), which is the width the printer reads it with: as
+-- @uintptr_t@ it had the compiling host's, and where that is 32 bits and
+-- the printer took 64, @(sp0 - k) << 32@ lost its high word.
+frameStorage :: Int -> Int -> Bool -> (Integer, Integer) -> [Expr] -> [String]
+frameStorage addrBits unitBits down (spLo, spHi) es
   | null offs = []
   | otherwise =
       [ elemT ++ " frame[0x" ++ showHex size "" ++ "];  /* the stack frame; sp0 = stack pointer on entry */"
-      , "uintptr_t sp0 = (uintptr_t)&frame[0x" ++ showHex (negate lo) "" ++ "];" ]
+      , spT ++ " sp0 = (" ++ spT ++ ")(uintptr_t)&frame[0x" ++ showHex (negate lo) "" ++ "];" ]
   where
+    spT = ctype addrBits
     elemT = if unitBits == 8 then "uint8_t" else "uint" ++ show unitBits ++ "_t"
     offs  = [ (k, n) | e <- es, x <- universeE e, Just (k, n) <- [access x] ]
     access x = case x of

@@ -103,7 +103,7 @@ functionTests = testGroup "whole functions"
       ["return r0"] ["frame["]
   , -- sub sp,#16; mov r1,sp; str r1,[r0]; ldrh.w r0,[sp,#16]; add sp,#16; bx lr
     check "a frame in memory starts with the stack argument in it" 1 stackArg
-      ["uint16_t stk_0)", "(sp0 + 0x0) = stk_0;"] []
+      ["uint16_t stk_0)", "(sp0 + 0x0) = stk_0;", "uint32_t sp0 = (uint32_t)(uintptr_t)&frame["] []
   , -- push {lr}; sub sp,#12; strh.w r1,[sp]; bl (the function above); add sp,#12; pop {pc}
     check "a parameter only passed on, on the stack" 0 stackArg
       ["(uint32_t r0, uint32_t r1)", "(r0, r1 & 0xffff)"] ["r1 = 0"]
@@ -115,6 +115,10 @@ functionTests = testGroup "whole functions"
   , -- ldr r0,[pc,#0]; bx lr; .word 0x20000100
     check "a variable only its address is taken of" 0 [[0x4800, 0x4770, 0x0100, 0x2000]]
       ["extern volatile uint8_t g_20000100;", "(uint32_t)&g_20000100"] []
+  , -- adds r0,#1; b L; bx lr; L: adds r0,#2; bx lr; and apart, as data,
+    -- what reads as bl L
+    check "data read as a call into a function is no call" 0 [[0x3001, 0xE000, 0x4770, 0x3002, 0x4770], [0xF7FF, 0xFFE1]]
+      ["uint32_t sub_8000000("] ["sub_8000006"]
   , -- push {r4,lr}; lsrs r0,r1; blx r3; pop {r4,pc}
     check "a call through a pointer keeps the code bit" 0 [[0xB510, 0x40C8, 0x4798, 0xBD10]]
       ["(*(uint32_t (*)(uint32_t, uint32_t, uint32_t, uint32_t))r3)("] ["0xfffffffe"]

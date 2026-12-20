@@ -332,9 +332,15 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     sites = sitesAround trusted
     -- The swept calls, but for a call decoded in the middle of known code,
     -- which is a misaligned decode (sites in code nothing known reaches still
-    -- count: interrupt handlers, code only reached through pointers).
-    sitesAround sure = [ (r, t) | (a, r, t) <- sites0, a `S.member` known || a `S.notMember` covers ]
+    -- count: interrupt handlers, code only reached through pointers), and
+    -- but for one from outside known code into the middle of a known
+    -- function: that is data read as a call (Hexagon's constants come before
+    -- its code, and nearly every word of them decodes, often as a call), and
+    -- would make the function's own jump there a tail call.
+    sitesAround sure = [ (r, t) | (a, r, t) <- sites0
+                                , a `S.member` known || (a `S.notMember` covers && not (inside t)) ]
       where
+        inside t = t `S.member` known && t `S.notMember` sure
         -- the code the trusted functions are made of: instruction starts, and
         -- every unit their instructions cover
         known  = S.fromList [ a | f <- S.toList sure, (a, _) <- bodyOf f ]

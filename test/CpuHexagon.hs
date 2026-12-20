@@ -238,7 +238,11 @@ floats mk base =
   -- the first approximations: their tables whole, and the edges
   [ mk ("sfrecipa " ++ unwords (map hex vs)) [0xebe1c280] (with (zip [1 ..] vs)) 0 [0, 0, 0, 0]
   | vs <- pairs32 ++ [ [0x3f800000, 0x3f800000 + k * 0x10000] | k <- [0 .. 127] ]
-                  ++ [ [0x7e000000, 0x00400000], [0x00400000, 0x7e000000], [0x00000003, 0x7f000000], [0x0c000000, 0x7e800000] ] ] ++
+                  ++ scaledPairs ] ++
+  [ mk (name ++ " " ++ unwords (map hex vs)) [w] (with (zip [1 ..] vs)) 0 [0, 0, 0, 0]
+  | (name, w) <- [("sffixupn", 0xebc1c200), ("sffixupd", 0xebc1c220)], vs <- pairs32 ++ scaledPairs ] ++
+  [ mk ("sffixupr " ++ hex v) [0x8ba1c000] (with [(1, v)]) 0 [0, 0, 0, 0]
+  | v <- ones32 ++ [0x00400000, 0x0c800000, 0x0c000000, 0x80400000] ] ++
   [ mk ("sfinvsqrta " ++ hex v) [0x8be1c000] (with [(1, v)]) 0 [0, 0, 0, 0]
   | v <- ones32 ++ [ e + k * 0x20000 | e <- [0x3f800000, 0x40000000], k <- [0 .. 63] ] ++ [0x00400000, 0x0c800000, 0x0c000000] ] ++
   -- { p0 = r3 } { r0 += sfmpy(r1,r2,p0):scale }
@@ -247,6 +251,10 @@ floats mk base =
   where
     with kvs = [ maybe x id (lookup i kvs) | (i, x) <- zip [0 :: Int ..] base ]
     halves k v = [(k, v `mod` 2 ^ (32 :: Int)), (k + 1, v `div` 2 ^ (32 :: Int))]
+    -- (each way sfrecipa scales: the quotient under- and overflowing, a
+    -- small numerator, a denominator small and large)
+    scaledPairs = [ [0x7e000000, 0x00400000], [0x00400000, 0x7e000000], [0x00000003, 0x7f000000], [0x0c000000, 0x7e800000]
+                  , [0x3f800000, 0x00400000], [0x3f800000, 0x7f000000], [0x00800000, 0x3f800000], [0xc0000000, 0x00000001] ]
     singles2 = [ ("sfadd", 0xeb01c200), ("sfsub", 0xeb01c220), ("sfmpy", 0xeb41c200), ("sfmin", 0xeb81c220)
                , ("sfmax", 0xeb81c200), ("sfcmp.eq", 0xc7e1c260), ("sfcmp.gt", 0xc7e1c280), ("sfcmp.ge", 0xc7e1c200)
                , ("sfcmp.uo", 0xc7e1c220) ]
@@ -631,7 +639,13 @@ propCpu getExe = forAllShow (vectorOf 300 genCase) (const "a batch of 300") $ \c
              outs <- runOracle exe [c]
              pure [ (c, why) | Differ why <- [judge c (head outs)] ]) bad
   let tags = [ tag v | (_, v) <- verdicts ]
+  -- what differed once: whether the packet before it, run with it, makes
+  -- it differ again (some state the machine kept between them)
+  after <- mapM (\(c, why) -> do
+             let prev = [ p | (p, q) <- zip cs (drop 1 cs), cName q == cName c, cWords q == cWords c, cSeed q == cSeed c ]
+             outs <- mapM (\p -> (,) p . last <$> (take 2 <$> runOracle exe [p, c])) (take 1 prev)
+             pure (take 100 why ++ concat [ "\n  after " ++ show p | (p, o) <- outs, Differ _ <- [judge c o] ])) (take 3 bad)
   pure $ tabulate "outcome" tags $ case again of
-    [] -> tabulate "differed once, not again" [ take 100 why | (_, why) <- take 1 bad ] (property True)
+    [] -> tabulate "differed once, not again" after (property True)
     _ -> counterexample (show (length again) ++ " of " ++ show (length cs) ++ " differ:\n"
                          ++ unlines [ show c ++ "\n  " ++ why | (c, why) <- take 6 again ]) False

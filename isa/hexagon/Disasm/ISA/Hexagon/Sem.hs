@@ -840,6 +840,9 @@ suffixed f sf vs = case (f, sf, vs) of
   ("dfmpyfix", [], [a, b]) -> Just (V64 (F.dfmpyfix (to64 a) (to64 b)))
   ("dfmpyll", [], [a, b]) -> Just (V64 (F.dfmpyll (to64 a) (to64 b)))
   ("dfmpylh", [], [a, b]) -> Just (V64 (F.dfmpylh (to64 a) (to64 b)))
+  ("sffixupn", [], [a, b]) -> Just (V32 (F.fixupn (to32 a) (to32 b)))
+  ("sffixupd", [], [a, b]) -> Just (V32 (F.fixupd (to32 a) (to32 b)))
+  ("sffixupr", [], [a]) -> Just (V32 (F.fixupr (to32 a)))
   ("add", ["raw", h], [V64 a, V64 b]) | h `elem` ["lo", "hi"] ->
     Just (V64 (T.Bin Add b (SExt (Trunc (if h == "hi" then Shift Shr a (k32 32) else a) :: E))))
   ("add", ["<<16"], [V16 a, V16 b]) -> Just (V32 (Shift Shl (ZExt (T.Bin Add a b)) (k32 16)))

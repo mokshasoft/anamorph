@@ -73,6 +73,14 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | lift | Hexagon | trip | a word inside a packet decoded as a packet of its own: a call read without its extender made code of a function a function, the jump to it a tail call |
 | test | Hexagon | trip | the image began at the code; the constants linked before it, jump tables among them, were not in it |
 | test | Hexagon | trip | clang 21's hardware loops miscompiled a decompiled loop with several exits: the C was right at -O0 |
+| lift | Hexagon | cpu | `Rx += sfmpy(Rs,Rt)` whose sum is infinite: the rounding to odd tested TwoSum's error, infinity minus infinity, a NaN (no value in the IR) |
+| print | all | trip | sp0 was read as 64 bits on every CPU but declared `uintptr_t`, 32 bits on a 32-bit one: `(sp0 - k) << 32` (a frame address into the high half of a pair) lost it |
+| pass | all | trip | the switch from comparisons put every value of a block into the next without a bound: values that read each operand many times (`sfmpy:lib`, four in a row in the library's division) grew exponentially, out of memory |
+| test | Hexagon | trip | 60_interrupt_shared's two stores in a row are one packet on Hexagon, which no interrupt comes between: the reference never ended |
+| test | Hexagon | trip | qemu-hexagon ran the program with interrupts a translated block at a time, and takes a signal only where one ends: the same place in a loop every time |
+| test | Hexagon | trip | sqrt was linked after the harness, which blanks it: musl's libm.a is empty, its functions are in libc.a |
+| lift | Hexagon | trip | missing: `sffixupn`, `sffixupd`, `sffixupr` (the library's division and square root of singles) |
+| pass | all | trip | a call read in data (outside known code) into the middle of a known function made a function there: the function's own jump to it became a tail call, and what follows was lost (Hexagon's constants come before its code, and nearly every word of them decodes) |
 | lift | C28x | replace | a jump table with a move between its comparison and its branch was a jump through a pointer |
 | lift | all | objdump | reading an image at an address far above it (one computed below 0) crashed: the offset became a negative index |
 | conv | all | trip | an instruction not lifted read nothing: parameters lost |

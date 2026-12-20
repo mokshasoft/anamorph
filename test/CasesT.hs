@@ -31,13 +31,14 @@ import           Disasm.IR.Eval
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
-  , BinOp(Add)
-  , Expr(Bin, RegE, Rel, ZExt)
+  , BinOp(Add, And, Xor)
+  , Expr(Bin, RegE, Rel, Shift, ZExt)
   , Reg
   , RelOp(Eq, Le, UGe, UGt, ULe)
+  , ShOp(Shl)
   , SomeExpr(SomeExpr)
   , Stmt(Set)
-  , W(W1, W32, W64)
+  , W(W1, W32, W64, W8)
   , cnst
   , reg
   , regsOf
@@ -57,13 +58,27 @@ import           Test.Tasty.QuickCheck
   , forAllShow
   , frequency
   , listOf
+  , once
   , testProperty
   , vectorOf
+  , within
   )
 
 casesTests :: TestTree
 casesTests = testGroup "switches from comparisons"
-  [ testProperty "every value leaves where it did, from one switch" propCases ]
+  [ testProperty "every value leaves where it did, from one switch" propCases
+  , testProperty "a value that reads the one before twice stays small" propDoubling ]
+
+-- | A root whose last value reads the one before it twice, forty times
+-- over, tested against a constant: what each value is, in the root's
+-- terms, is no search's x, and is not built (2^40 nodes).
+propDoubling :: Property
+propDoubling = once $ within 20000000 $
+  let rs = [ reg ("v" ++ show i) :: Reg 'W32 | i <- [0 .. 40 :: Int] ]
+      chain = [ Set b (Bin Xor (Shift Shl (RegE a) (cnst 1 :: Expr 'W8)) (Bin And (RegE a) (cnst 0x80))) | (a, b) <- zip rs (drop 1 rs) ]
+      bs = [ Block 0 chain (TTIf (Rel Eq (RegE (last rs)) (cnst 0)) 16 32)
+           , Block 16 [] (TTRet []), Block 32 [] (TTRet []) ]
+  in length (casesFromTests reads' 0 bs) === 3
 
 -- | How one step of the search is written: the kind, and an offset.
 type Style = (Int, Integer)

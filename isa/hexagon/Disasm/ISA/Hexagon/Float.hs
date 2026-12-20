@@ -33,6 +33,9 @@ module Disasm.ISA.Hexagon.Float
   , fmaLib
   , recipa
   , invsqrta
+  , fixupn
+  , fixupd
+  , fixupr
   ) where
 
 import           Disasm.IR.Float
@@ -152,7 +155,11 @@ fmaOdd negated a b c =
       even' = Rel Eq (T.Bin And s (cnst 1)) (cnst 0)
       -- toward e: a larger magnitude when e has the sign of s
       up = Rel Eq (Shift Shr (T.Bin Xor e s) (cnst 63 :: F)) (cnst 0)
-  in Sel (andB inexact even') (T.Bin Add s (Sel up (cnst 1) (cnst 0xFFFFFFFFFFFFFFFF))) s
+      -- An infinite sum (an operand was infinite: two singles' product and
+      -- a third single never overflow a double) is exact, and TwoSum's
+      -- infinity minus infinity is a NaN, which has no value in the IR.
+      finiteS = Rel Ne (T.Bin And s (cnst 0x7FF0000000000000)) (cnst 0x7FF0000000000000)
+  in Sel (andB finiteS (andB inexact even')) (T.Bin Add s (Sel up (cnst 1) (cnst 0xFFFFFFFFFFFFFFFF))) s
   where zero = cnst 0 :: D
 
 -- | An integer as a float: @convert_w2sf@ (signed, 32 bits), @uw2sf@,
@@ -309,28 +316,67 @@ isNaN32 x = Rel T.UGt (T.Bin And x (cnst 0x7FFFFFFF)) (cnst 0x7F800000)
 -- | @Rd,Pe = sfrecipa(Rs,Rt)@.
 recipa :: F -> F -> (F, Expr 'W8)
 recipa s t =
-  let rawE x = T.Bin And (Shift Shr x (cnst 23 :: F)) (cnst 0xFF)
-      n = rawE s
-      d = rawE t
+  let (bad, special, _, t') = recipCase s t
+      n = rawExp s
+      d = rawExp t
       q = T.Bin Add (T.Bin Sub n d) (cnst 127)
-      scale c = fp FMul t (cnst c)
-      under = Rel T.Le q (cnst 23)
-      over = Rel T.Gt q (cnst (254 - 24))
-      t' = Sel under (scale 0x1F800000)                         -- 2^-64
-             (Sel over (scale 0x4F800000)                       -- 2^32
-               (Sel (Rel T.Le n (cnst 25)) (scale 0x5F800000)   -- 2^64
-                 (Sel (Rel T.Le d (cnst 1)) (scale 0x4F800000)
-                   (Sel (Rel T.Gt d (cnst 252)) (scale 0x2F800000) t))))   -- 2^-32
-      pe = Sel under (cnst 0x80) (Sel over (cnst 0x40) (cnst 0)) :: Expr 'W8
+      pe = Sel (Rel T.Le q (cnst 23)) (cnst 0x80) (Sel (Rel T.Gt q (cnst (254 - 24))) (cnst 0x40) (cnst 0)) :: Expr 'W8
       idx = T.Bin And (Shift Shr t' (cnst 16 :: F)) (cnst 0x7F)
       mant = T.Bin Or (Shift Shl (Trunc (recipEntry (ZExt idx))) (cnst 15 :: F)) (cnst 1)
       ex = T.Bin Sub (cnst 253) (expOf t')
       rd = T.Bin Or (T.Bin And t' (cnst 0x80000000))
              (T.Bin Or (Shift Shl (T.Bin And ex (cnst 0xFF)) (cnst 23 :: F)) (T.Bin And mant (cnst 0x7FFFFF)))
+  in (Sel bad nan32 (Sel special one32 rd), Sel (orB bad special) (cnst 0) pe)
+
+rawExp :: F -> F
+rawExp x = T.Bin And (Shift Shr x (cnst 23 :: F)) (cnst 0xFF)
+
+-- | @Rd = sffixupn(Rs,Rt)@ and @sffixupd@: the numerator and the
+-- denominator the library divides after @sfrecipa(Rs,Rt)@, scaled as it
+-- scales the denominator (the quotient underflowing: Rs by 2^64, Rt by
+-- 2^-64, and Pe says -128; overflowing: Rs by 2^-32, Rt by 2^32, Pe 64;
+-- else both alike); where the quotient is known (a zero, an infinity, a
+-- NaN) the numerator is it and the denominator 1.
+fixupn, fixupd :: F -> F -> F
+fixupn s t =
+  let sign = T.Bin And (T.Bin Xor s t) (cnst 0x80000000)
+      inf = T.Bin Or sign (cnst 0x7F800000)
+      (bad, _, scaledS, _) = recipCase s t
+  in Sel bad nan32 (Sel (isZero t) inf (Sel (isInf t) sign (Sel (isZero s) sign (Sel (isInf s) inf scaledS))))
+fixupd s t =
+  let (bad, special, _, scaledT) = recipCase s t
+  in Sel bad nan32 (Sel special one32 scaledT)
+
+-- | What @sfrecipa@ and the fixups have in common: no quotient (a NaN in,
+-- infinity by infinity, zero by zero), a quotient known without dividing,
+-- and the two scaled.
+recipCase :: F -> F -> (B, B, F, F)
+recipCase s t =
+  let n = rawExp s
+      d = rawExp t
+      q = T.Bin Add (T.Bin Sub n d) (cnst 127)
+      under = Rel T.Le q (cnst 23)
+      over = Rel T.Gt q (cnst (254 - 24))
+      by x c = fp FMul x (cnst c)
+      scaled x cu co = Sel under (by x cu) (Sel over (by x co)
+                         (Sel (Rel T.Le n (cnst 25)) (by x 0x5F800000)                 -- 2^64
+                           (Sel (Rel T.Le d (cnst 1)) (by x 0x4F800000)                -- 2^32
+                             (Sel (Rel T.Gt d (cnst 252)) (by x 0x2F800000) x))))      -- 2^-32
       nanIn = orB (isNaN32 s) (isNaN32 t)
       bad = orB nanIn (orB (andB (isInf s) (isInf t)) (andB (isZero s) (isZero t)))
       special = orB (isZero t) (orB (isInf t) (orB (isZero s) (isInf s)))
-  in (Sel bad nan32 (Sel special one32 rd), Sel (orB bad special) (cnst 0) pe)
+  in (bad, special, scaled s 0x5F800000 0x2F800000, scaled t 0x1F800000 0x4F800000)
+
+-- | @Rd = sffixupr(Rs)@: the radicand the library takes the square root
+-- of after @sfinvsqrta(Rs)@, scaled as that scales it (a small one by
+-- 2^64); a NaN or a negative number gives a NaN, +infinity gives
+-- -infinity (so qemu-hexagon has it, as for @sfinvsqrta@), a zero itself.
+fixupr :: F -> F
+fixupr s =
+  let small = Rel T.Le (expOf s) (cnst 24)
+      negative = Rel (FpIs FLt) s (cnst 0)
+  in Sel (isNaN32 s) nan32 (Sel negative nan32 (Sel (isInf s) (cnst 0xFF800000)
+       (Sel (isZero s) s (Sel small (fp FMul s (cnst 0x5F800000)) s))))
 
 -- | @Rd,Pe = sfinvsqrta(Rs)@.
 invsqrta :: F -> (F, Expr 'W8)

@@ -31,13 +31,16 @@ uint32_t t_wait(uint32_t a)
     return payload;
 }
 
-/* two writes in a row: the first is seen by the handler only */
+/* two writes in a row: the first is seen by the handler only (a read
+ * between them: two stores alone are one packet on Hexagon, which no
+ * interrupt comes between) */
 uint32_t t_pulse(uint32_t a)
 {
     seen = 0;
     request = 2;
     do {
         line = 1;
+        (void)seen;
         line = 0;
     } while (seen == 0);
     return a + seen;
