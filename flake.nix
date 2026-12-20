@@ -64,6 +64,22 @@
         anamorph = hlib.dontCheck base;
 
         # The property tests, run in the build sandbox with the pinned tools.
+        # The proofs (formal/, plan 0.16): Agda's standard library and
+        # agda2hs's base, read by agda2hs from the store; formal/check.sh.
+        agda2hs = pkgs.haskellPackages.agda2hs;
+        agdaLibs = pkgs.writeText "anamorph-agda-libraries" ''
+          ${pkgs.agdaPackages.standard-library}/standard-library.agda-lib
+          ${pkgs.agdaPackages.agda2hs-base}/base.agda-lib
+        '';
+        formal = pkgs.runCommand "anamorph-formal" {
+          nativeBuildInputs = [ agda2hs haskellPackages.ghc ];
+          ANAMORPH_AGDA_LIBS = agdaLibs;
+        } ''
+          cp -r ${./formal} formal && chmod -R u+w formal
+          bash formal/check.sh > summary.txt
+          mkdir -p $out && cp summary.txt $out/
+        '';
+
         props = hlib.overrideCabal (old: {
           testToolDepends = (old.testToolDepends or [ ]) ++ testTools;
           # the default case counts; plenty for a check, a few minutes
@@ -121,7 +137,7 @@
         };
 
         checks = {
-          inherit props;
+          inherit props formal;
           roundtrip = roundtripOn "x86";
           roundtrip-arm = roundtripOn "arm";
         } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
@@ -135,8 +151,11 @@
             haskellPackages.haskell-language-server
             # (unicorn: an emulator, for roundtrip/functions.py)
             (pkgs.python3.withPackages (p: [ p.unicorn ]))
+            agda2hs
+            (pkgs.agda.withPackages (p: [ p.standard-library p.agda2hs-base ]))
           ] ++ testTools;
           inputsFrom = [ anamorph.env ];
+          ANAMORPH_AGDA_LIBS = agdaLibs;
           ARM_CLANG = "arm-clang";
           # for roundtrip/count.c, the qemu plugin of roundtrip/time.py
           QEMU_PLUGIN_INCLUDE = "${pkgs.qemu-user}/include";

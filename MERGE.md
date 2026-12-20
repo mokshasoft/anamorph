@@ -34,7 +34,8 @@ runs once, for the squash merge. What has to work is the squashed commit on
   imports, no `hiding`, no re-exports, imports sorted; zero tolerance);
 - the properties about whole functions, signatures, devices and notes, and
   the passes 2000 times;
-- a sample of the round trip on each CPU.
+- a sample of the round trip on each CPU;
+- the proofs (`formal/check.sh`), seconds.
 
 Besides it, only what the change is about: the test written for it, and where
 the output of real images can change, their survey, with each difference
@@ -52,6 +53,7 @@ gate finds before `main` sees it.
 | The functions of an image in modules: the same machine code | `roundtrip/modules.py` |
 | Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |
 | Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left. No `DIFFERS`, no `TIMEOUT`; and the same, with the C28x round trip, on the random programs of `roundtrip/random_c.py --seed 918 --count 12` |
+| The proofs | `formal/check.sh`: every proof checked, the extracted Haskell compiled with `-Wall -Werror` |
 | The A32 decoder against llvm-objdump | `isa/armv7a/tools/a32_check.py --lib --random 200000`: no text differs, nothing only one side decodes |
 | The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus`, and `random --seed 2 --count 25000`: the same |
 | The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus` (the corpus at four levels) and `random --seed 2 --count 25000`: no text differs, nothing only this decoder refuses |

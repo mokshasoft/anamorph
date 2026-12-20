@@ -42,6 +42,7 @@ step rt-hexagon ./build.sh roundtrip --jobs 4 --arch hexagon --out "$OUT/rt-hexa
 step rt-c28x c28x ./build.sh roundtrip-c28x --jobs 4 --out "$OUT/rt-c28x"
 step asm-x86 ./build.sh roundtrip --jobs 4 --assembly --out "$OUT/asm-x86"
 step asm-arm ./build.sh roundtrip --jobs 4 --arch arm --assembly --out "$OUT/asm-arm"
+step formal formal/check.sh
 step a32-decoder python3 -I isa/armv7a/tools/a32_check.py --lib --random 200000 --jobs 4
 step hexagon-decoder-corpus python3 -I isa/hexagon/tools/hexagon_check.py corpus --out "$OUT/hx-corpus"
 step hexagon-decoder-random python3 -I isa/hexagon/tools/hexagon_check.py random --out "$OUT/hx-random" --seed 2 --count 25000

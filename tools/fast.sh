@@ -19,6 +19,12 @@ for p in 'functions 20' 'signatures 20' 'device 20' 'notes 20' 'passes 2000' 'He
 done
 say "build, scope, properties"
 
+# The proofs (formal/, plan 0.16): seconds, Agda keeps what it checked.
+if command -v agda2hs > /dev/null && [ -n "${ANAMORPH_AGDA_LIBS:-}" ]; then
+  if formal/check.sh > "$out/log" 2>&1; then say "$(tail -1 "$out/log")"
+  else fail 'formal/check.sh' "$out/log"; fi
+else say "formal: NOT RUN (no agda2hs: not in the flake's shell)"; fi
+
 # The A32 decoder against llvm-objdump: the corpus optimised, random words.
 if command -v llvm-objdump arm-none-eabi-gcc > /dev/null; then
   if python3 -I isa/armv7a/tools/a32_check.py --opt O2 --random 10000 --jobs 2 > "$out/log" 2>&1; then

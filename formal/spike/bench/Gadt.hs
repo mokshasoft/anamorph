@@ -7,7 +7,7 @@
 -- (core/Disasm/IR/Typed.hs): the width in the type, strict fields.
 module Gadt where
 
-import Data.Type.Equality ((:~:)(Refl))
+import           Data.Type.Equality ((:~:)(Refl))
 
 data W = W1 | W8 | W16 | W32 | W64
 

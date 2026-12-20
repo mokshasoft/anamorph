@@ -12,6 +12,18 @@ import           Control.Exception (evaluate)
 import           Data.Bits (shiftR, xor)
 import           Data.Word (Word64)
 import           Gadt
+  ( BinOp(..)
+  , Expr(..)
+  , KnownW
+  , Lt
+  , Reg(..)
+  , SW(..)
+  , mapExpr
+  , weigh
+  , widthOf
+  , withKnown
+  , zextTwice
+  )
 import qualified Spike.Expr as V
 import           System.CPUTime (getCPUTime)
 import           System.Environment (getArgs)
