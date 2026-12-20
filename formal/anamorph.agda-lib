@@ -1,0 +1,4 @@
+name: anamorph-formal
+depend: standard-library-2.4 agda2hs-base
+include: .
+flags: --erasure

@@ -13,6 +13,7 @@ libs=${ANAMORPH_AGDA_LIBS:?"run in the flake's shell (nix develop): ANAMORPH_AGD
 
 # LIBRARY-DIR ROOT-MODULE-FILE: one per root; each library's modules hang off them.
 roots=(
+  ". Everything.agda"
   "spike Spike/Expr.agda"
 )
 
@@ -21,7 +22,10 @@ for r in "${roots[@]}"; do
   ( cd "$here/$lib" && agda2hs --library-file="$libs" -o hs "$file" > _build.log 2>&1 ) \
     || { cat "$here/$lib/_build.log"; echo "formal: $lib/$file FAILED"; exit 1; }
   hs="$here/$lib/hs"
-  ( cd "$hs" && find . -name '*.hs' -print0 | xargs -0 ghc -fno-code -Wall -Werror -i. > /dev/null ) \
-    || { echo "formal: the Haskell of $lib/$file FAILED"; exit 1; }
-  echo "formal: $lib/$file: proofs checked, $(find "$hs" -name '*.hs' | wc -l) Haskell module(s) compiled"
+  n=$(find "$hs" -name '*.hs' 2> /dev/null | wc -l)
+  if [ "$n" -gt 0 ]; then
+    ( cd "$hs" && find . -name '*.hs' -print0 | xargs -0 ghc -fno-code -Wall -Werror -i. > /dev/null ) \
+      || { echo "formal: the Haskell of $lib/$file FAILED"; exit 1; }
+  fi
+  echo "formal: $lib/$file: proofs checked, $n Haskell module(s) compiled"
 done

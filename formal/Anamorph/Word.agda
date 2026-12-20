@@ -1,0 +1,171 @@
+{-# OPTIONS --safe #-}
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- Words of w bits: the values of the IR (plan 0.16, section 1).
+--
+-- A value of width w is a natural number in [0, 2^w), as in
+-- core/Disasm/IR/Typed/Eval.hs, and every operation here is written the way
+-- the evaluator computes it: the result as an integer, then `mod2 w`. So
+-- this module is the evaluator's arithmetic, one function for each case of
+-- `evalT`, and the laws (Anamorph.Word.Laws) are about these.
+--
+-- From the word library of the author's Once compiler (Once.Spec.Word:
+-- words as residues, width a parameter, CompCert's model), with the IR's
+-- own choices where they differ: a division by zero has no value here
+-- (Once gives -1), and the bitwise operations are the IR's.
+module Anamorph.Word where
+
+open import Data.Bool.Base using (Bool; true; false; if_then_else_; _∧_; _∨_; not; _xor_)
+open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_]; ∣_∣; sign; _◃_)
+open import Data.Integer.DivMod using (_/ℕ_; _%ℕ_)
+open import Data.Maybe.Base using (Maybe; just; nothing)
+open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _∸_; _^_; _<ᵇ_; _≡ᵇ_; nonZero)
+open import Data.Nat.DivMod using (_%_; _/_)
+open import Data.Nat.Properties using (m^n≢0)
+import Data.Sign.Base as Sign
+
+-- ---------------------------------------------------------------------------
+-- Reduction and reading
+
+-- 2^w, never zero.
+modulus : ℕ → ℕ
+modulus w = 2 ^ w
+
+-- `mod2 w`: an integer reduced into [0, 2^w) (Haskell's `mod` by 2^w).
+mod2 : ℕ → ℤ → ℕ
+mod2 w z = (z %ℕ modulus w) ⦃ m^n≢0 2 w ⦄
+
+-- Division by 2^k, rounding down (Haskell's shiftR), of an integer and of
+-- a natural number.
+shiftRℤ : ℤ → ℕ → ℤ
+shiftRℤ z k = (z /ℕ modulus k) ⦃ m^n≢0 2 k ⦄
+
+shiftRℕ : ℕ → ℕ → ℕ
+shiftRℕ x k = (x / modulus k) ⦃ m^n≢0 2 k ⦄
+
+-- A value read as a signed w-bit number (Eval.hs's `signed`).
+signed : ℕ → ℕ → ℤ
+signed w x = if x <ᵇ 2 ^ (w ∸ 1) then + x else + x ℤ.- + modulus w
+
+-- ---------------------------------------------------------------------------
+-- Operators of one width (Eval.hs: Bin, Un)
+
+add sub mul : ℕ → ℕ → ℕ → ℕ
+add w x y = mod2 w (+ x ℤ.+ + y)
+sub w x y = mod2 w (+ x ℤ.- + y)
+mul w x y = mod2 w (+ x ℤ.* + y)
+
+neg inv : ℕ → ℕ → ℕ
+neg w x = mod2 w (ℤ.- + x)
+inv w x = mod2 w (ℤ.- + x ℤ.- + 1)        -- Haskell's complement x = -x - 1
+
+-- Bitwise, a bit at a time from the bottom, over w bits (the operands are
+-- below 2^w, so no bit above is lost).
+bitwise : (Bool → Bool → Bool) → ℕ → ℕ → ℕ → ℕ
+bitwise f zero    x y = 0
+bitwise f (suc w) x y =
+  (if f (odd x) (odd y) then 1 else 0) ℕ.+ 2 ℕ.* bitwise f w (x / 2) (y / 2)
+  where odd : ℕ → Bool
+        odd n = n % 2 ≡ᵇ 1
+
+and or xor : ℕ → ℕ → ℕ → ℕ
+and w x y = mod2 w (+ bitwise _∧_ w x y)
+or  w x y = mod2 w (+ bitwise _∨_ w x y)
+xor w x y = mod2 w (+ bitwise _xor_ w x y)
+
+-- Unsigned division: by zero, no value.
+udiv umod : ℕ → ℕ → ℕ → Maybe ℕ
+udiv w x zero      = nothing
+udiv w x y@(suc _) = just (mod2 w (+ (x / y)))
+umod w x zero      = nothing
+umod w x y@(suc _) = just (mod2 w (+ (x % y)))
+
+-- Division truncating toward zero (C, Haskell's quot and rem), of integers.
+tdiv tmod : ℤ → ℤ → ℤ
+tdiv a b = (sign a Sign.* sign b) ◃ (∣ a ∣ ÷ ∣ b ∣)
+  where _÷_ : ℕ → ℕ → ℕ
+        n ÷ zero    = zero
+        n ÷ (suc d) = n / suc d
+tmod a b = sign a ◃ (∣ a ∣ ⁒ ∣ b ∣)
+  where _⁒_ : ℕ → ℕ → ℕ
+        n ⁒ zero    = n
+        n ⁒ (suc d) = n % suc d
+
+-- Signed division: by zero, or the most negative value by -1, no value.
+isMin : ℕ → ℤ → Bool
+isMin w (+ _)    = false
+isMin w -[1+ n ] = suc n ≡ᵇ 2 ^ (w ∸ 1)
+
+sdivBy : (ℤ → ℤ → ℤ) → ℕ → ℕ → ℕ → Maybe ℕ
+sdivBy f w x y = go (signed w x) (signed w y)
+  where
+  go : ℤ → ℤ → Maybe ℕ
+  go p (+ zero)       = nothing
+  go p -[1+ zero ]    = if isMin w p then nothing else just (mod2 w (f p -[1+ zero ]))
+  go p q              = just (mod2 w (f p q))
+
+sdiv smod : ℕ → ℕ → ℕ → Maybe ℕ
+sdiv = sdivBy tdiv
+smod = sdivBy tmod
+
+-- The high w bits of the 2w-bit product (an arithmetic shift right by w).
+umulhi smulhi : ℕ → ℕ → ℕ → ℕ
+umulhi w x y = mod2 w (shiftRℤ (+ x ℤ.* + y) w)
+smulhi w x y = mod2 w (shiftRℤ (signed w x ℤ.* signed w y) w)
+
+-- ---------------------------------------------------------------------------
+-- Shifts (Eval.hs: Shift): a count of w or more gives 0, or the sign in
+-- every bit (Sar).
+
+shl shr sar : ℕ → ℕ → ℕ → ℕ
+shl w x k = if k <ᵇ w then mod2 w (+ (x ℕ.* 2 ^ k)) else 0
+shr w x k = if k <ᵇ w then shiftRℕ x k else 0
+sar w x k = mod2 w (shiftRℤ (signed w x) (if k <ᵇ w then k else w))
+
+-- ---------------------------------------------------------------------------
+-- Counting (Eval.hs: Un)
+
+-- Set bits among the low w.
+popcnt : ℕ → ℕ → ℕ
+popcnt zero    x = 0
+popcnt (suc w) x = x % 2 ℕ.+ popcnt w (x / 2)
+
+-- Zero bits from the bottom, up to w (w for 0).
+ctz : ℕ → ℕ → ℕ
+ctz zero    x = 0
+ctz (suc w) x = if x % 2 ≡ᵇ 1 then 0 else suc (ctz w (x / 2))
+
+-- Zero bits from the top of w bits (w for 0).
+clz : ℕ → ℕ → ℕ
+clz w x = go w
+  where
+  go : ℕ → ℕ                       -- bits w-1 .. 0, i of them left
+  go zero    = 0
+  go (suc i) = if shiftRℕ x i % 2 ≡ᵇ 1 then 0 else suc (go i)
+
+-- The nearest signed 32-bit number, at width w.
+sat32 : ℕ → ℕ → ℕ
+sat32 w x = mod2 w ((ℤ.- + 2147483648) ℤ.⊔ ((+ 2147483647) ℤ.⊓ signed w x))
+
+-- ---------------------------------------------------------------------------
+-- Changing width (Eval.hs: ZExt keeps the value; SExt reads it as signed;
+-- Trunc keeps the low bits). From width v to width w.
+
+zext : ℕ → ℕ → ℕ → ℕ
+zext v w x = x
+
+sext trunc : ℕ → ℕ → ℕ → ℕ
+sext  v w x = mod2 w (signed v x)
+trunc v w x = mod2 w (+ x)
+
+-- ---------------------------------------------------------------------------
+-- Comparisons (Eval.hs: Rel): signed ones read both as signed w-bit values.
+
+ult ule : ℕ → ℕ → Bool
+ult x y = x <ᵇ y
+ule x y = x <ᵇ suc y
+
+slt sle : ℕ → ℕ → ℕ → Bool
+slt w x y = signed w x ℤ.<ᵇ signed w y
+sle w x y = signed w x ℤ.≤ᵇ signed w y
