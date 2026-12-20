@@ -1,0 +1,4 @@
+name: anamorph-spike
+depend: agda2hs-base
+include: .
+flags: --erasure
