@@ -17,6 +17,14 @@ roots=(
   "spike Spike/Expr.agda"
 )
 
+# No escape from the proofs: --safe refuses COMPILE pragmas, so the modules
+# that are extracted (and what imports them) cannot use it; this refuses
+# what --safe would. (The spike is a measurement, not a proof: not checked.)
+escapes='postulate|TERMINATING|NON_TERMINATING|NO_POSITIVITY_CHECK|NO_UNIVERSE_CHECK|INJECTIVE|type-in-type|allow-unsolved|cubical|rewriting|BUILTIN REWRITE|primTrustMe|sized-types|guardedness|with-K|omega-in-omega|\\bunsafe'
+if found=$(cd "$here" && grep -rnE "$escapes" --include='*.agda' --include='*.agda-lib' Anamorph Everything.agda anamorph.agda-lib); then
+  echo "$found"; echo "formal: an escape from the proofs (above) FAILED"; exit 1
+fi
+
 for r in "${roots[@]}"; do
   read -r lib file <<< "$r"
   ( cd "$here/$lib" && agda2hs --library-file="$libs" -o hs "$file" > _build.log 2>&1 ) \

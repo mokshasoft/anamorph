@@ -97,13 +97,14 @@ isMin : ℕ → ℤ → Bool
 isMin w (+ _)    = false
 isMin w -[1+ n ] = suc n ≡ᵇ 2 ^ (w ∸ 1)
 
+-- (Of the operands read as signed: p / q.)
+sdivOf : (ℤ → ℤ → ℤ) → ℕ → ℤ → ℤ → Maybe ℕ
+sdivOf f w p (+ zero)    = nothing
+sdivOf f w p -[1+ zero ] = if isMin w p then nothing else just (mod2 w (f p -[1+ zero ]))
+sdivOf f w p q           = just (mod2 w (f p q))
+
 sdivBy : (ℤ → ℤ → ℤ) → ℕ → ℕ → ℕ → Maybe ℕ
-sdivBy f w x y = go (signed w x) (signed w y)
-  where
-  go : ℤ → ℤ → Maybe ℕ
-  go p (+ zero)       = nothing
-  go p -[1+ zero ]    = if isMin w p then nothing else just (mod2 w (f p -[1+ zero ]))
-  go p q              = just (mod2 w (f p q))
+sdivBy f w x y = sdivOf f w (signed w x) (signed w y)
 
 sdiv smod : ℕ → ℕ → ℕ → Maybe ℕ
 sdiv = sdivBy tdiv
@@ -137,12 +138,13 @@ ctz zero    x = 0
 ctz (suc w) x = if x % 2 ≡ᵇ 1 then 0 else suc (ctz w (x / 2))
 
 -- Zero bits from the top of w bits (w for 0).
+-- Bits i-1 .. 0 of x, from the top: how many are zero before a one.
+clzFrom : ℕ → ℕ → ℕ
+clzFrom x zero    = 0
+clzFrom x (suc i) = if shiftRℕ x i % 2 ≡ᵇ 1 then 0 else suc (clzFrom x i)
+
 clz : ℕ → ℕ → ℕ
-clz w x = go w
-  where
-  go : ℕ → ℕ                       -- bits w-1 .. 0, i of them left
-  go zero    = 0
-  go (suc i) = if shiftRℕ x i % 2 ≡ᵇ 1 then 0 else suc (go i)
+clz w x = clzFrom x w
 
 -- The nearest signed 32-bit number, at width w.
 sat32 : ℕ → ℕ → ℕ
