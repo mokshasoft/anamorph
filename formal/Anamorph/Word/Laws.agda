@@ -19,7 +19,7 @@ open import Data.Nat.DivMod using (m<n⇒m%n≡m; m≡m%n+[m/n]*n; [m+kn]%n≡m%
 open import Data.Nat.Properties
   using (m^n≢0; ^-monoʳ-≤; <⇒<ᵇ; <-≤-trans; ≤-trans; ≤-refl; ^-distribˡ-+-*; m∸n+n≡m; *-assoc;
          <⇒≤; ≮⇒≥; m∸[m∸n]≡n; m+n∸m≡n; m∸n≤m; ≤-<-trans; ∸-monoʳ-≤; ∸-suc; ≤⇒≯; <ᵇ⇒<;
-         m≤m+n; m<m+n; m^n>0; +-identityʳ; n≤1+n)
+         m≤m+n; m<m+n; m^n>0; +-identityʳ; n≤1+n; *-identityʳ; *-zeroʳ)
 open import Data.Empty using (⊥-elim)
 open import Data.Unit.Base using (tt)
 open import Data.Integer.Properties using ([+m]-[+n]≡m⊖n; ⊖-<)
@@ -209,3 +209,36 @@ signed-sext {u} {v} {x} u<v lt with x <ᵇ 2 ^ (u ∸ 1) in eq
 -- SExt (SExt x) = SExt x: x of u bits, extended to v, then to w.
 sext-sext : ∀ {u v w x} → u < v → x < modulus u → sext v w (sext u v x) ≡ sext u w x
 sext-sext {u} {v} {w} u<v lt = cong (mod2 w) (signed-sext u<v lt)
+
+-- ---------------------------------------------------------------------------
+-- The identities of `bin` (Simplify.hs), on words of w bits.
+
+add-0 : ∀ w {x} → x < modulus w → add w x 0 ≡ x
+add-0 w {x} lt = trans (cong (λ n → mod2 w (+ n)) (+-identityʳ x)) (mod2-id w lt)
+
+0-add : ∀ w {y} → y < modulus w → add w 0 y ≡ y
+0-add w lt = mod2-id w lt
+
+sub-0 : ∀ w {x} → x < modulus w → sub w x 0 ≡ x
+sub-0 w {x} lt = trans (cong (λ n → mod2 w (+ n)) (+-identityʳ x)) (mod2-id w lt)
+
+mod2-0 : ∀ w → mod2 w (+ 0) ≡ 0
+mod2-0 w = mod2-id w (m^n>0 2 w)
+
+-- An integer product of naturals is the natural product.
+mul-ℕ : ∀ w x y → mul w x y ≡ mod2 w (+ (x * y))
+mul-ℕ w x y = cong (mod2 w) (sym (ℤP.pos-* x y))
+
+mul-1 : ∀ w {x} → x < modulus w → mul w x 1 ≡ x
+mul-1 w {x} lt = trans (mul-ℕ w x 1) (trans (cong (λ n → mod2 w (+ n)) (*-identityʳ x)) (mod2-id w lt))
+
+1-mul : ∀ w {y} → y < modulus w → mul w 1 y ≡ y
+1-mul w {y} lt = trans (mul-ℕ w 1 y) (trans (cong (λ n → mod2 w (+ n)) (+-identityʳ y)) (mod2-id w lt))
+
+-- (Simplify.hs asks that x be stable, as x * 0 has a value even where x
+-- has none: that is the IR's business, not the word's.)
+mul-0 : ∀ w x → mul w x 0 ≡ 0
+mul-0 w x = trans (mul-ℕ w x 0) (trans (cong (λ n → mod2 w (+ n)) (*-zeroʳ x)) (mod2-0 w))
+
+0-mul : ∀ w y → mul w 0 y ≡ 0
+0-mul w y = trans (mul-ℕ w 0 y) (mod2-0 w)
