@@ -3,7 +3,8 @@
 How the source is laid out, how C is made from machine code, and how it is
 tested. What "correct" means for each layer is in `docs/structure.md`; how
 work is planned, merged and how bugs are handled is in `plans/`, `MERGE.md`
-and `BUGS.md`; the bugs found so far are counted in `docs/bugs-found.md`.
+and `BUGS.md`; the bugs found so far, anamorph's and the tools', are in
+`bugs/`.
 
 ## Why it exists
 
