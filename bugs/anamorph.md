@@ -10,68 +10,70 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-191 root causes. A row with two finders counts for the first, which found
+204 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 52, lift 49, pass 30, print 29, test 20, build 5, simp 4,
+By place: lift 54, conv 52, pass 32, print 30, test 25, build 5, simp 4,
 struct 2.
 
-By what found them: trip 57, random 30, replace 20, prop 20, cpu 17, read
+By what found them: trip 65, random 30, cpu 21, prop 21, replace 20, read
 15, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: missing 42, assume 39, width 38, extent 21, name 15, order 10,
-unknown 10, undefined 6, twice 5, cost 5.
+By kind: assume 46, missing 43, width 39, extent 23, name 16, order 10,
+unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 20, 0.11 11, 0.12 2, 0.13 16; not known 5. Plans 0.5 and 0.15 found
-none. The rows of 0.10 on Hexagon (15) were found on its branch, whose
-fixes are not on `main` yet.
+0.10 33, 0.11 11, 0.12 2, 0.13 16; not known 5. Plans 0.5 and 0.15 found
+none.
 
-By architecture: C28x 70, all 51, Thumb-2 33, x86 31, Hexagon 13, ARMv7-A 4.
+By architecture: C28x 70, all 54, Thumb-2 34, x86 32, Hexagon 21, ARMv7-A 5.
 
 Place and what found them:
 
-| | trip | random | replace | prop | cpu | read | survey | use | image | type | objdump | all |
+| | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| lift | 18 | 7 | 1 | 1 | 15 | 3 | 1 |  |  | 2 | 1 | 49 |
-| conv | 17 | 11 | 3 | 2 |  | 2 | 6 | 6 | 5 |  |  | 52 |
-| pass | 13 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 30 |
+| lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 | 54 |
+| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 52 |
+| pass | 15 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 32 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  | 2 |
-| print | 5 | 1 | 3 | 10 |  | 6 |  | 3 | 1 |  |  | 29 |
-| simp |  |  |  | 2 | 1 | 1 |  |  |  |  |  | 4 |
-| build |  | 1 | 4 |  |  |  |  |  |  |  |  | 5 |
-| test | 4 | 6 | 9 |  | 1 |  |  |  |  |  |  | 20 |
-| all | 57 | 30 | 20 | 20 | 17 | 15 | 11 | 11 | 6 | 3 | 1 | 191 |
+| print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  | 30 |
+| simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 4 |
+| build |  | 1 |  |  | 4 |  |  |  |  |  |  | 5 |
+| test | 8 | 6 | 2 |  | 9 |  |  |  |  |  |  | 25 |
+| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 204 |
 
 Kind and what found them:
 
-| | trip | random | replace | prop | cpu | read | survey | use | image | type | objdump | all |
+| | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 17 | 10 | 3 | 2 | 1 | 4 | 1 | 3 | 1 |  |  | 42 |
-| assume | 9 | 7 | 7 | 2 | 5 | 4 | 2 |  | 3 |  |  | 39 |
-| width | 8 | 4 | 2 | 10 | 7 | 2 |  | 2 |  | 2 | 1 | 38 |
-| extent | 8 | 4 |  | 1 |  | 1 | 3 | 4 |  |  |  | 21 |
-| name | 4 |  | 2 | 2 |  | 2 | 2 | 2 |  | 1 |  | 15 |
-| order | 4 |  | 1 | 1 | 3 | 1 |  |  |  |  |  | 10 |
-| unknown | 1 | 2 | 2 |  |  |  | 3 |  | 2 |  |  | 10 |
+| missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  | 43 |
+| assume | 12 | 7 | 9 | 2 | 7 | 4 | 2 |  | 3 |  |  | 46 |
+| width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 39 |
+| extent | 10 | 4 |  | 1 |  | 1 | 3 | 4 |  |  |  | 23 |
+| name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 16 |
+| order | 4 |  | 3 | 1 | 1 | 1 |  |  |  |  |  | 10 |
+| unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  | 10 |
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  | 6 |
-| twice | 2 | 1 | 2 |  |  |  |  |  |  |  |  | 5 |
-| cost | 2 |  | 1 | 1 | 1 |  |  |  |  |  |  | 5 |
+| twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 5 |
+| cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  | 6 |
+| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 204 |
 
 What they say:
 
-- Most bugs are in what crosses a call (52), more than in the lifters
-  (49). With the passes, the printer and the rest, 122 of the 191 are in
-  the generic part (all but `lift` and `test`).
+- The lifters have the most (54), just ahead of what crosses a call (52):
+  Hexagon's lifter alone added 14. With the passes, the printer and the
+  rest, 125 of the 204 are in the generic part (all but `lift` and
+  `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 107. Each new one found many at once: x86-64 in 0.1, ARM
-  in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9.
+  replace) found 115. Each new one found many at once: x86-64 in 0.1, ARM
+  in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
+  Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found most of the widths
-  and signs (17 of 38), and those are half of what they found (17 of 37).
-  The CPU found lifter bugs only (15 of 17; the other two a rewrite loop
-  and the test's own evaluator). The round trips found most cases not
-  handled (30 of 42). Real images (use, image) found where functions begin
+  and signs (17 of 39), and those are 17 of the 42 they found. The CPU
+  found lifter bugs (18 of 21; the others a rewrite loop and two in the
+  tests' own random packets). The round trips found most cases not
+  handled (31 of 43). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
 - A guess taken as a fact (`unknown`, 10) is mostly in what crosses a call
   (6), found by the round trips, the surveys and the images: never by a
@@ -82,13 +84,15 @@ What they say:
   another.
 - The structurer had 2, both found by the property of random trees; no
   round trip found one.
-- The two architectures of plan 0.10 found 20, of which 3 are in the
-  generic part (two in the passes, one in the printer). When that plan was
-  written it counted 58 of 83 there. Hexagon's round trip is not finished,
-  and A32 has had no random programs yet: too early to say the core is
-  general.
-- The test programs and the harness are 20: a round trip is code too, and
-  wrong in the same ways (a width, a name, an unspecified order).
+- The two architectures of plan 0.10 found 33, of which 6 are in the
+  generic part (four in the passes, two in the printer); 19 are in their
+  lifters, 8 in the tests. When that plan was written it counted 58 of 83
+  in the generic part. A new architecture now finds mostly its own bugs:
+  the core is close to general, though A32 and Hexagon have had no random
+  programs yet.
+- The test programs and the harness are 25: a round trip is code too, and
+  wrong in the same ways (a width, a name, an unspecified order), and in
+  assuming where an interrupt can come (three of plan 0.10's eight).
 
 ## The bugs
 
@@ -144,6 +148,11 @@ What they say:
 | lift | C28x | replace | missing | 0.9 | a jump table with a move between its comparison and its branch was a jump through a pointer |
 | lift | all | objdump | width | 0.10 | reading an image at an address far above it (one computed below 0) crashed: the offset became a negative index |
 | lift | all | type | width | 0.2 | the registers' widths in the name tables were wrong: 1-bit flags of 64 bits (x86) and 32 (Thumb-2); C28x had two tables that disagreed (`sxm` and `tc` 1 bit, `cmp.w` and `pm` 8, and 32 in the one the printer used) |
+| lift | Thumb-2, ARMv7-A | prop | name | 0.10 | an unlifted ldm or stm whose base is written back read the register `r1!`, a name the register file does not have, so the base looked unread (the property that every name the lifter uses is a C identifier found it) |
+| lift | Hexagon | cpu | assume | 0.10 | `Rx += sfmpy(Rs,Rt)` whose sum is infinite: the rounding to odd tested TwoSum's error, infinity minus infinity, a NaN (no value in the IR) |
+| lift | Hexagon | trip | missing | 0.10 | missing: `sffixupn`, `sffixupd`, `sffixupr` (the library's division and square root of singles) |
+| lift | Hexagon | cpu | assume | 0.10 | `sfmpy` `:lib` and `:scale` with a product of zero left an Rx that is a NaN as it was: the CPU makes its own NaN |
+| lift | Hexagon | cpu | assume | 0.10 | `Rx += sfmpy(Rs,Rt,Pu):scale` with a product of zero left Rx unscaled |
 | conv | all | trip | unknown | 0.1 | an instruction not lifted read nothing: parameters lost |
 | conv | x86 | trip | width | 0.1 | partial register writes became parameters |
 | conv | x86 | trip | assume | 0.1 | stack arguments pushed before a call taken for saves |
@@ -253,6 +262,7 @@ What they say:
 | print | C28x | replace | assume | 0.9 | a signed value of 8 bits was a cast to int8_t, which TI's compiler does not have (the round trip defined it away) |
 | print | all | prop | undefined | 0.9 | a compiler may make one operation of a multiplication and an addition of floats, which the machine rounds apart |
 | print | Hexagon | trip | name | 0.10 | register pairs were named `r31:30`, no C identifier: undeclared in the C once not the frame's own |
+| print | all | trip | width | 0.10 | sp0 was read as 64 bits on every CPU but declared `uintptr_t`, 32 bits on a 32-bit one: `(sp0 - k) << 32` (a frame address into the high half of a pair) lost it |
 | simp | all | read | width | 0.1 | rewrite rules dropped a sign extension |
 | simp | all | cpu | cost | 0.2 | rewrite loop on 2^(w-1) |
 | simp | all | prop | width | 0.2 | sub-byte load lowered without a mask |
@@ -264,6 +274,8 @@ What they say:
 | build | all | random | twice | 0.13 | C that declared a function it calls otherwise than the image has it was built: printed with an analysis that knew one caller more, it said `fw_ret` (returned in memory) for a function that returns one register, and called it with its arguments in the wrong registers |
 | conv | x86, Thumb-2 | random | assume | 0.13 | stack parameters counted as where C puts them at any offset: a function that reads only its second stack argument, declared with one, gets it where C puts the first |
 | pass | Thumb-2 | random | extent | 0.13 | a target in the table of addresses of a switch was taken for a function only reached through the data (plan 0.13, section 1): its function was cut in two, and the whole program crashed |
+| pass | all | trip | cost | 0.10 | the switch from comparisons put every value of a block into the next without a bound: values that read each operand many times (`sfmpy:lib`, four in a row in the library's division) grew exponentially, out of memory |
+| pass | all | trip | extent | 0.10 | a call read in data (outside known code) into the middle of a known function made a function there: the function's own jump to it became a tail call, and what follows was lost (Hexagon's constants come before its code, and nearly every word of them decodes) |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |
 | test | C28x | replace | assume | 0.9 | the comparison took the library's division, linked in with a function put back, for a call the C does not make |
@@ -285,3 +297,8 @@ What they say:
 | test | all | replace | cost | 0.9 | one slow `anamorph replace` ended the whole run instead of counting as a result |
 | test | Hexagon | trip | extent | 0.10 | the compiler's helpers were linked after the harness, whose end blanks the code after it: functions calling them analysed garbage, slowly |
 | test | Hexagon | trip | extent | 0.10 | the image began at the code; the constants linked before it, jump tables among them, were not in it |
+| test | Hexagon | trip | assume | 0.10 | 60_interrupt_shared's two stores in a row are one packet on Hexagon, which no interrupt comes between: the reference never ended |
+| test | Hexagon | trip | assume | 0.10 | qemu-hexagon ran the program with interrupts a translated block at a time, and takes a signal only where one ends: the same place in a loop every time |
+| test | Hexagon | trip | extent | 0.10 | sqrt was linked after the harness, which blanks it: musl's libm.a is empty, its functions are in libc.a |
+| test | Hexagon | cpu | assume | 0.10 | the random packets took `dfmpyhh` alone, which has a value only after the partial products it rounds |
+| test | x86 | trip | assume | 0.10 | an interrupt program's loop ended only when the timer came between two reads six loads apart; x86-64 takes interrupts where it likes, so a run often waited seconds and the reference ran out of its 20 (60_interrupt_shared, `t_twice`, 4 runs of 10 at gcc -Os); the earlier gates passed by luck |
