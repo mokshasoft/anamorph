@@ -3,9 +3,10 @@
 --
 -- The typed IR's expressions (core/Disasm/IR/Typed.hs), in the shape the
 -- spike chose (plan 0.16, section 0): the width is a value in the nodes
--- that fix it, and "e has width w" is the relation _∶_, which the proofs
--- carry and the compiled code never sees. Every constructor of the GADT is
--- here, with its index constraints moved into _∶_.
+-- that fix it, and "e has width w" is the relation _∶_
+-- (Anamorph.IR.Typing), which the proofs carry and the compiled code never
+-- sees. Every constructor of the GADT is here, with its index constraints
+-- moved into _∶_.
 module Anamorph.IR.Expr where
 
 open import Haskell.Prelude hiding (Eq)
@@ -147,21 +148,3 @@ widthOf (Trunc w _)   = w
 widthOf (Sel _ a _)   = widthOf a
 widthOf (Unk w _)     = w
 {-# COMPILE AGDA2HS widthOf #-}
-
--- | e has width w: the GADT's index, as a relation. A load's address and
--- a shift's count may have any width, as in the GADT.
-data _∶_ : Expr → W → Set where
-  tConst : ∀ {w k} → Const w k ∶ w
-  tReg   : ∀ {r} → RegE r ∶ regW r
-  tMem   : ∀ {w a u} → a ∶ u → MemE w a ∶ w
-  tBin   : ∀ {o a b w} → a ∶ w → b ∶ w → Bin o a b ∶ w
-  tShift : ∀ {o a c w u} → a ∶ w → c ∶ u → Shift o a c ∶ w
-  tRel   : ∀ {o a b w} → a ∶ w → b ∶ w → Rel o a b ∶ W1
-  tLogic : ∀ {o a b} → a ∶ W1 → b ∶ W1 → Logic o a b ∶ W1
-  tNot   : ∀ {a} → a ∶ W1 → Not a ∶ W1
-  tUn    : ∀ {o a w} → a ∶ w → Un o a ∶ w
-  tZExt  : ∀ {w v a} → v <W w → a ∶ v → ZExt w a ∶ w
-  tSExt  : ∀ {w v a} → v <W w → a ∶ v → SExt w a ∶ w
-  tTrunc : ∀ {w v a} → w <W v → a ∶ v → Trunc w a ∶ w
-  tSel   : ∀ {c a b w} → c ∶ W1 → a ∶ w → b ∶ w → Sel c a b ∶ w
-  tUnk   : ∀ {w s} → Unk w s ∶ w

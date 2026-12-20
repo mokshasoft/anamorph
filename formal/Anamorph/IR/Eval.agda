@@ -26,17 +26,8 @@ open import Data.Char.Base using (Char)
 open import Relation.Binary.PropositionalEquality using (_≡_)
 
 open import Anamorph.IR.Expr
+open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word
-
--- ---------------------------------------------------------------------------
--- Widths in bits
-
-bits : W → ℕ
-bits W1  = 1
-bits W8  = 8
-bits W16 = 16
-bits W32 = 32
-bits W64 = 64
 
 -- ---------------------------------------------------------------------------
 -- The machine

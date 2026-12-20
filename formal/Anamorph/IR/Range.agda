@@ -22,6 +22,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
+open import Anamorph.IR.Typing
 open import Anamorph.Word
 open import Anamorph.Word.Laws using (mod2-<; widen)
 
@@ -42,7 +43,7 @@ open import Anamorph.Word.Laws using (mod2-<; widen)
 
 -- widthOf says what the relation says.
 widthOf-sound : ∀ {e w} → e ∶ w → widthOf e ≡ w
-widthOf-sound tConst         = refl
+widthOf-sound (tConst _)     = refl
 widthOf-sound tReg           = refl
 widthOf-sound (tMem _)       = refl
 widthOf-sound (tBin ta _)    = widthOf-sound ta
@@ -180,7 +181,7 @@ module _ (M : Machine) where
   -- The lemma
 
   range : ∀ {e w x} → e ∶ w → eval e ≡ just x → x < 2 ^ bits w
-  range (tConst {w} {k}) refl = mod2-< (bits w) k
+  range (tConst {w} {n} _) refl = mod2-< (bits w) (+ n)
   range (tReg {r}) refl = mod2-< (bits (regW r)) (reg (regName r))
   range (tMem {w} {a} _) eq with map-just _ (eval a) eq
   ... | x , _ , refl = mod2-< (bits w) (load (bits w) x)
