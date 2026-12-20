@@ -259,8 +259,11 @@ unknown values stay visible, shapes not proven stay `goto`.
   for any lifted code (gaps, overlaps, targets that were not lifted).
 - Round trip (`roundtrip/`): 60 C programs x gcc/clang x O0/O1/O2/Os,
   decompiled and recompiled; results and globals compared. On x86-64, and
-  with `--arch arm` on a Cortex-M3 under qemu, and with `--arch a32` in
-  the ARM instruction set on a Cortex-A15 under qemu. One program shares its
+  with `--arch arm` on a Cortex-M3 under qemu, with `--arch a32` in
+  the ARM instruction set on a Cortex-A15 under qemu, and with `--arch
+  hexagon` by clang, static against musl, under qemu-hexagon (the decompiled
+  C built with `-mllvm -disable-hexagon-hwloops`: plan 0.10, "Bugs found").
+  One program shares its
   variables with an interrupt handler, called from a timer. Each CPU has a
   program with a context switch, which must come out as assembly;
   `--assembly` prints every function so.
@@ -303,6 +306,8 @@ Round trips at the last count:
   them with floats and doubles (SSE).
 - **ARM Thumb-2**: the same on an emulated Cortex-M3, which has no floats
   (464/464); also used on real firmware.
+- **Hexagon**: the 60 programs by clang at four levels under qemu-hexagon
+  (240/240), with floats and doubles.
 - **TI C28x**: the same programs compiled by TI's compiler at four levels,
   and two more with floats for its FPU, checked against the source
   (244/244); also used on real firmware.

@@ -107,13 +107,14 @@ fma32 negated a b c = Trunc (Un (FpTo F64ToF32) (fmaOdd negated a b c))
 
 -- | @Rx += sfmpy(Rs,Rt,Pu):scale@: the sum times 2 to the power of Pu
 -- (signed), rounded once (the sum rounded to odd is scaled exactly as a
--- double). A product that is zero leaves Rx as it was.
+-- double). A product that is zero leaves Rx as it was but scaled (and
+-- the sign of a zero Rx kept, which the sum would not).
 fmaScaled :: F -> F -> F -> Expr 'W8 -> F
 fmaScaled a b c p =
   let k = Shift Sar (Shift Shl (ZExt p) (cnst 56 :: F)) (cnst 56 :: F) :: D   -- Pu sign-extended
       pow2 = Shift Shl (T.Bin Add k (cnst 1023)) (cnst 52 :: F)
-      r = Trunc (Un (FpTo F64ToF32) (fp FMul (fmaOdd False a b c) pow2))
-  in Sel (zeroProduct a b) c r
+      scaled x = Trunc (Un (FpTo F64ToF32) (fp FMul x pow2))
+  in Sel (keeps a b c) (scaled (double c)) (scaled (fmaOdd False a b c))
 
 -- | @Rx += sfmpy(Rs,Rt):lib@ (and @-=@), for the library's division and
 -- square root: as 'fma32', but a product that is zero leaves Rx as it
@@ -121,7 +122,7 @@ fmaScaled a b c p =
 -- operand was infinite), and infinity minus infinity is 0.
 fmaLib :: Bool -> F -> F -> F -> F
 fmaLib negated a b c =
-  let r1 = Sel (zeroProduct a b) c (fma32 negated a b c)
+  let r1 = Sel (keeps a b c) c (fma32 negated a b c)
       infProd = orB (andB (isInf a) (isInf b)) (orB (andB (isInf a) (andB (finite b) (Not (isZero b))))
                                                      (andB (isInf b) (andB (finite a) (Not (isZero a)))))
       signOf x = Rel Ne (T.Bin And x (cnst 0x80000000)) (cnst 0)
@@ -135,6 +136,12 @@ isInf, isZero, finite :: F -> B
 isInf x = Rel Eq (T.Bin And x (cnst 0x7FFFFFFF)) (cnst 0x7F800000)
 isZero x = Rel Eq (T.Bin And x (cnst 0x7FFFFFFF)) (cnst 0)
 finite x = Rel Ne (T.Bin And x (cnst 0x7F800000)) (cnst 0x7F800000)
+
+-- | Where @:lib@ and @:scale@ leave Rx as it was: a product that is zero,
+-- unless Rx is a NaN (the CPU's own NaN then, which has no value here: as
+-- the sum gives).
+keeps :: F -> F -> F -> B
+keeps a b c = andB (zeroProduct a b) (Not (isNaN32 c))
 
 -- | One factor zero and the other finite.
 zeroProduct :: F -> F -> B

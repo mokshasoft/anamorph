@@ -81,6 +81,9 @@ their C (`roundtrip/functions.py`, `functions_c28x.py`), `use` naming things in 
 | test | Hexagon | trip | sqrt was linked after the harness, which blanks it: musl's libm.a is empty, its functions are in libc.a |
 | lift | Hexagon | trip | missing: `sffixupn`, `sffixupd`, `sffixupr` (the library's division and square root of singles) |
 | pass | all | trip | a call read in data (outside known code) into the middle of a known function made a function there: the function's own jump to it became a tail call, and what follows was lost (Hexagon's constants come before its code, and nearly every word of them decodes) |
+| test | Hexagon | cpu | the random packets took `dfmpyhh` alone, which has a value only after the partial products it rounds |
+| lift | Hexagon | cpu | `sfmpy` `:lib` and `:scale` with a product of zero left an Rx that is a NaN as it was: the CPU makes its own NaN |
+| lift | Hexagon | cpu | `Rx += sfmpy(Rs,Rt,Pu):scale` with a product of zero left Rx unscaled |
 | lift | C28x | replace | a jump table with a move between its comparison and its branch was a jump through a pointer |
 | lift | all | objdump | reading an image at an address far above it (one computed below 0) crashed: the offset became a negative index |
 | conv | all | trip | an instruction not lifted read nothing: parameters lost |

@@ -281,7 +281,9 @@ floats mk base =
                                           , (0, 0x3f800000, 0x80000000), (0x7f800000, 0, 0x3f800000), (0x3eaaaaab, 0x40400000, 0xbf800000)
                                           , (0x7f800000, 0x3f800000, 0xff800000), (0x7f800000, 0xbf800000, 0xff800000)
                                           , (0x7f000000, 0x40000000, 0x7f000000), (0x80000000, 0x7f800000, 0x3f800000)
-                                          , (0x7f7fffff, 0x7f7fffff, 0), (0x00000000, 0x80000000, 0x80000000) ] ]
+                                          , (0x7f7fffff, 0x7f7fffff, 0), (0x00000000, 0x80000000, 0x80000000)
+                                          , (0x80000000, 0x0000000f, 0xffffff68), (0, 0x3f800000, 0x7fc00000)
+                                          , (0x80000000, 0x244a3dde, 0x956f7198), (0, 0x3f800000, 0x3fc00000) ] ]
     specials64 = [0, 0x8000000000000000, 1, 0x800fffffffffffff, 0x7fefffffffffffff, 0x7ff0000000000000, 0xfff0000000000000
                  , 0x3ff0000000000000, 0xbff8000000000000, 0x7ff8000000000000, 0x0010000000000000]
     pairs64 = [ (a, b) | a <- specials64, b <- specials64 ]
@@ -337,11 +339,13 @@ candidates =
     known s = case s of { L.Todo {} -> False; _ -> True }
 
 -- | What the harness cannot set or see: the stack, the return address,
--- calls, loops, the global pointer, absolute addresses, control registers.
+-- calls, loops, the global pointer, absolute addresses, control registers;
+-- and @dfmpyhh@, which has a value only after the partial products it
+-- rounds ("Disasm.ISA.Hexagon.Float"; a named case runs them in order).
 forbidden :: [String]
 forbidden = ["call", "jumpr", "loop", "frame", "dealloc", "return", "r29", "r30", "r31", "gp", "memw(#", "memd(#"
             , "memb(#", "memh(#", "memub(#", "memuh(#", "=#$II)", "+#$II)", "$Cd", "$Cs", "$Css", "$Cdd", "pc", "trap", "usr"
-            , "$Mu2", ":circ", ":brev"]
+            , "$Mu2", ":circ", ":brev", "dfmpyhh"]
 
 genCase :: Gen Case
 genCase = do
