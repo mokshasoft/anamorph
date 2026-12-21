@@ -9,7 +9,7 @@
 -- The broad comparison, on many inputs, is a property test outside Agda.
 module Main (main) where
 
-import Anamorph.Prim.GHC (clzI, ctzI, divI, modI, popcntI, pow2, quotI, remI)
+import Anamorph.Prim.GHC (bitLenI, clzI, ctzI, divI, modI, popcntI, pow2, quotI, remI)
 import Data.Bits ((.&.), (.|.), xor)
 import Data.List (intercalate)
 import System.IO (hSetEncoding, stdout, utf8)
@@ -52,4 +52,5 @@ main = hSetEncoding stdout utf8 >> putStr (unlines $
   , intercalate "\n" [ "_ : " ++ n ++ " " ++ lit w ++ " " ++ lit x ++ " ≡ " ++ lit (f w x) ++ "\n_ = refl"
                      | (n, f) <- [ ("popcntI", popcntI), ("ctzI", ctzI), ("clzI", clzI) ]
                      , (w, x) <- [ (8, 0), (8, 0x90), (32, 0xffffffff), (64, 2 ^ (63 :: Int)), (64, 1), (1, 1), (-1, 3), (8, -1) ] ]
+  , intercalate "\n" [ "_ : bitLenI " ++ lit k ++ " ≡ " ++ lit (bitLenI k) ++ "\n_ = refl" | k <- [0, 1, 2, 3, 255, 256, -1, -5] ]
   , intercalate "\n" [ "_ : pow2 " ++ lit k ++ " ≡ " ++ lit (pow2 k) ++ "\n_ = refl" | k <- [-1, 0, 1, 63, 64] ] ] )

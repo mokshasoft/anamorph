@@ -164,6 +164,16 @@ clzFrom x (suc i) = if shiftRℕ x i % 2 ≡ᵇ 1 then 0 else suc (clzFrom x i)
 clz : ℕ → ℕ → ℕ
 clz w x = clzFrom x w
 
+-- How many bits a natural needs: 0 for 0 (Haskell: the length of
+-- takeWhile (> 0) (iterate (`div` 2) n)). The fuel, n, is never what stops
+-- it.
+bitLenF : ℕ → ℕ → ℕ
+bitLenF zero    n = 0
+bitLenF (suc f) n = if n ≡ᵇ 0 then 0 else suc (bitLenF f (n / 2))
+
+bitLen : ℕ → ℕ
+bitLen n = bitLenF n n
+
 -- The nearest signed 32-bit number, at width w.
 sat32 : ℕ → ℕ → ℕ
 sat32 w x = mod2 w ((ℤ.- + 2147483648) ℤ.⊔ ((+ 2147483647) ℤ.⊓ signed w x))

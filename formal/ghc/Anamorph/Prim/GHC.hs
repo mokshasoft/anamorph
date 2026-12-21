@@ -12,6 +12,7 @@ module Anamorph.Prim.GHC
   , popcntI
   , ctzI
   , clzI
+  , bitLenI
   ) where
 
 import Data.Bits (popCount, testBit, (.&.))
@@ -36,3 +37,7 @@ popcntI, ctzI, clzI :: Integer -> Integer -> Integer
 popcntI w x = if w < 0 || x < 0 then 0 else toInteger (popCount (x .&. (2 ^ w - 1)))
 ctzI w x = if w < 0 || x < 0 then 0 else toInteger (length (takeWhile (not . testBit x . fromInteger) [0 .. w - 1]))
 clzI w x = if w < 0 || x < 0 then 0 else toInteger (length (takeWhile (not . testBit x . fromInteger) [w - 1, w - 2 .. 0]))
+
+-- | How many bits k needs: 0 for 0 and for a negative k.
+bitLenI :: Integer -> Integer
+bitLenI k = toInteger (length (takeWhile (> 0) (iterate (`div` 2) k)))

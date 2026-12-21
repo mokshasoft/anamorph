@@ -71,3 +71,6 @@ rewrites:
   - from: "Anamorph.Prim.clzI"
     to: "clzI"
     importing: "Anamorph.Prim.GHC"
+  - from: "Anamorph.Prim.bitLenI"
+    to: "bitLenI"
+    importing: "Anamorph.Prim.GHC"

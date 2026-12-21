@@ -14,4 +14,6 @@ import Anamorph.IR.Typing
 import Anamorph.IR.Eval
 import Anamorph.IR.EvalI
 import Anamorph.IR.EvalI.Model
+import Anamorph.IR.Equal
+import Anamorph.IR.Simplify
 import Anamorph.IR.Range

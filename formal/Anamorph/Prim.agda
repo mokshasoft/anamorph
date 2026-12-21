@@ -21,7 +21,7 @@ open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Integer.DivMod using (_/ℕ_)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _∸_; _^_; _≡ᵇ_; _%_; _/_)
 
-open import Anamorph.Word using (tdiv; tmod; andN; orN; xorN; popcnt; ctz; clz)
+open import Anamorph.Word using (tdiv; tmod; andN; orN; xorN; popcnt; ctz; clz; bitLen)
 
 -- ---------------------------------------------------------------------------
 -- Arithmetic and comparison (GHC: +, -, *, negate, ==, <, <=, min, max)
@@ -101,3 +101,10 @@ ctzI    (+ w) (+ x) = + ctz w x
 ctzI    _     _     = + 0
 clzI    (+ w) (+ x) = + clz w x
 clzI    _     _     = + 0
+
+-- How many bits an integer needs (GHC: as Simplify.hs's bitsBound counts
+-- them, the length of takeWhile (> 0) (iterate (`div` 2) k)): 0 for 0 and
+-- for a negative k.
+bitLenI : ℤ → ℤ
+bitLenI (+ n)    = + bitLen n
+bitLenI -[1+ _ ] = + 0
