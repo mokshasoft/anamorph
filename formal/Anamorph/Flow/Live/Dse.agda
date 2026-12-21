@@ -231,3 +231,25 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
          → Runs bs a σ e fin → Done (dse cfg bs) a σ e fin
   dse-ok bs calls o r =
     dse-by (PartsOK.partsEquiv cfg F RF Wd FO) bs (liveness cfg bs) calls o r (validLive cfg bs (liveness cfg bs)) refl
+
+  -- The parameters (what the decompiler takes from liveIns at the entry):
+  -- where the liveness is a solution, what the blocks do from a state, what
+  -- dse makes of them does from any state that agrees with it on them.
+  params-by : PartsEquiv → ∀ bs lv → validLive cfg bs lv ≡ True → (∀ b → In b bs → AllCalls (bStmts b))
+            → ∀ {a b σ₁ σ₂ e fin} → lookupM a (byAddr bs) ≡ HM.Just b
+            → Agree cfg RF (findWithDefaultM emptyN a (startsOf cfg lv bs)) σ₁ σ₂ → Runs bs a σ₁ e fin
+            → Done (map (dseWith cfg lv) bs) a σ₂ e fin
+  params-by pe bs lv v calls {a} {b} h ag r =
+    runs-ok pe bs lv v calls
+      (subst (λ L → Agree cfg RF L _ _)
+             (trans (findWithDefault-just emptyN a (startsOf cfg lv bs) (startOf cfg lv b) (lookup-keyed-just bStart (startOf cfg lv) a bs b h))
+                    (sym (start-at pe bs lv v calls a b h)))
+             ag) r
+
+  params-ok : ∀ bs → validLive cfg bs (liveness cfg bs) ≡ True → (∀ b → In b bs → AllCalls (bStmts b))
+            → ∀ {a b σ₁ σ₂ e fin} → lookupM a (byAddr bs) ≡ HM.Just b
+            → Agree cfg RF (findWithDefaultM emptyN a (liveIns cfg bs)) σ₁ σ₂ → Runs bs a σ₁ e fin
+            → Done (dse cfg bs) a σ₂ e fin
+  params-ok bs v calls h ag r =
+    subst (λ bs′ → Done bs′ _ _ _ _) (sym (if-T {b = validLive cfg bs (liveness cfg bs)} v))
+      (params-by (PartsOK.partsEquiv cfg F RF Wd FO) bs (liveness cfg bs) v calls h ag r)
