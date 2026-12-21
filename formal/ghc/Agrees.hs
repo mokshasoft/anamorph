@@ -9,10 +9,10 @@
 -- The broad comparison, on many inputs, is a property test outside Agda.
 module Main (main) where
 
-import Anamorph.Prim.GHC (bitLenI, clzI, ctzI, divI, modI, popcntI, pow2, quotI, remI)
-import Data.Bits ((.&.), (.|.), xor)
-import Data.List (intercalate)
-import System.IO (hSetEncoding, stdout, utf8)
+import           Anamorph.Prim.GHC (bitLenI, clzI, ctzI, divI, modI, popcntI, pow2, quotI, remI)
+import           Data.Bits ((.&.), (.|.), xor)
+import           Data.List (intercalate)
+import           System.IO (hSetEncoding, stdout, utf8)
 
 -- | Edge cases: both signs, by 0, the widths' limits.
 pairs :: [(Integer, Integer)]

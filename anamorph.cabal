@@ -25,6 +25,23 @@ common warnings
 -- own source directory: a shared one would make an ISA library recompile
 -- core modules instead of using the core library.
 
+-- What is proved (formal/, plan 0.16), compiled from Agda by agda2hs:
+-- formal/hs is written by formal/check.sh and committed, so that this
+-- builds without Agda; the flake's check `formal` has the Agda give it.
+-- formal/ghc: the GHC functions the trusted primitives compile to.
+library formal
+  import:           warnings
+  hs-source-dirs:   formal/hs formal/ghc
+  default-language: Haskell2010
+  exposed-modules:
+      Anamorph.IR.Equal
+      Anamorph.IR.EvalI
+      Anamorph.IR.Expr
+      Anamorph.IR.Simplify
+      Anamorph.Prim.GHC
+  build-depends:
+      base      >=4.14 && <5
+
 library core
   import:           warnings
   hs-source-dirs:   core
@@ -72,6 +89,7 @@ library core
       base      >=4.14 && <5
     , bytestring
     , containers
+    , formal
 
 library isa-x86
   import:           warnings

@@ -15,7 +15,7 @@ module Anamorph.Prim.GHC
   , bitLenI
   ) where
 
-import Data.Bits (popCount, testBit, (.&.))
+import           Data.Bits ((.&.), popCount, testBit)
 
 -- | 2^k; 0 for a negative k.
 pow2 :: Integer -> Integer

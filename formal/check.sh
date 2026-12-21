@@ -40,6 +40,19 @@ mkdir -p "$here/Anamorph/Prim"
 ( cd "$here/ghc" && runghc -Wall -Werror -i. Agrees.hs ) > "$here/Anamorph/Prim/Agrees.agda" \
   || { echo "formal: ghc/Agrees.hs FAILED"; exit 1; }
 
+# The extracted Haskell of the main library (hs/) is committed: the cabal
+# library `formal` builds it, without Agda. agda2hs writes it here, and the
+# scope gate's formatter (tools/fmt-imports.py) puts its imports in the
+# gate's form. With ANAMORPH_FORMAL_VERIFY=1 (the flake's check) nothing may
+# change: the committed copy must be what the Agda gives.
+verify=${ANAMORPH_FORMAL_VERIFY:-}
+if [ -n "$verify" ]; then
+  rm -rf "$here/_build/hs.committed" && mkdir -p "$here/_build" && cp -r "$here/hs" "$here/_build/hs.committed"
+  # agda2hs writes only the modules it checks: from nothing, it checks all
+  find "$here" -path "$here/_build/hs.committed" -prune -o -name '*.agdai' -print0 | xargs -0 rm -f
+  rm -rf "$here/hs"
+fi
+
 # LIBRARY-DIR ROOT-MODULE-FILE: one per root; each library's modules hang off them.
 roots=(
   ". Everything.agda"
@@ -67,3 +80,9 @@ for r in "${roots[@]}"; do
   fi
   echo "formal: $lib/$file: proofs checked, $n Haskell module(s) compiled"
 done
+
+find "$here/hs" -name '*.hs' -print0 | xargs -0 python3 -I "$here/../tools/fmt-imports.py"
+if [ -n "$verify" ]; then
+  diff -r "$here/_build/hs.committed" "$here/hs" \
+    || { echo "formal: formal/hs is not what the Agda gives: run formal/check.sh and commit formal/hs FAILED"; exit 1; }
+fi

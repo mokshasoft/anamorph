@@ -31,6 +31,7 @@
             ./anamorph.cabal ./LICENSE ./README.md
             ./app ./core ./src ./isa
             ./test ./include ./roundtrip ./tools
+            ./formal/hs ./formal/ghc
           ];
         };
 
@@ -72,10 +73,13 @@
           ${pkgs.agdaPackages.agda2hs-base}/base.agda-lib
         '';
         formal = pkgs.runCommand "anamorph-formal" {
-          nativeBuildInputs = [ agda2hs haskellPackages.ghc ];
+          nativeBuildInputs = [ agda2hs haskellPackages.ghc pkgs.python3 ];
           ANAMORPH_AGDA_LIBS = agdaLibs;
+          # formal/hs, committed, must be what the Agda gives
+          ANAMORPH_FORMAL_VERIFY = "1";
         } ''
           cp -r ${./formal} formal && chmod -R u+w formal
+          mkdir tools && cp ${./tools/fmt-imports.py} tools/fmt-imports.py
           bash formal/check.sh > summary.txt 2>&1 || { cat summary.txt; exit 1; }
           mkdir -p $out && cp summary.txt $out/
         '';
