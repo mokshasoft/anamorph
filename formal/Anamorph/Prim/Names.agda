@@ -108,10 +108,12 @@ fromListM : {a : Set} → List (Integer × a) → AddrMap a
 fromListM xs = reverse xs
 
 -- Data.Map's insertWith f k v: f v old where the key is there.
+insertWithAt : {a : Set} → (a → a → a) → Integer → a → AddrMap a → Maybe a → AddrMap a
+insertWithAt f k v m Nothing  = (k , v) ∷ m
+insertWithAt f k v m (Just o) = (k , f v o) ∷ m
+
 insertWithM : {a : Set} → (a → a → a) → Integer → a → AddrMap a → AddrMap a
-insertWithM f k v m = case lookupM k m of λ where
-  Nothing  → (k , v) ∷ m
-  (Just o) → (k , f v o) ∷ m
+insertWithM f k v m = insertWithAt f k v m (lookupM k m)
 
 -- Data.Map's fromListWith f: each pair inserted in turn, with f.
 fromListWithM : {a : Set} → (a → a → a) → List (Integer × a) → AddrMap a

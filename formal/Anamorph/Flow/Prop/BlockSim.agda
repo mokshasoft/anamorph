@@ -214,10 +214,10 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
   open Graph cfg F RF Wd
   open PropValues cfg pc F RF FO pm
 
-  data NextR : Next → Next → Set where
-    nTo  : ∀ {a} → NextR (goTo a) (goTo a)
-    nEnd : NextR goEnd goEnd
-    nRet : ∀ {xs} (g : Expr → Expr) → NextR (goRet xs) (goRet (HP.map (λ a → MkArg (argReg a) (g (argVal a))) xs))
+  data NextR (g : Expr → Expr) : Next → Next → Set where
+    nTo  : ∀ {a} → NextR g (goTo a) (goTo a)
+    nEnd : NextR g goEnd goEnd
+    nRet : ∀ {xs} → NextR g (goRet xs) (goRet (HP.map (λ a → MkArg (argReg a) (g (argVal a))) xs))
 
   TermIn : Term → Set
   TermIn t = ∀ e → In e (termExprs t) → Typed e
@@ -232,8 +232,8 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     tval e T c h = trans (hyb-same (SP K) (sf e) c) (substV (SP K) e (t-input T) (t-ty T) h)
 
     go-sim : ∀ (t : Term) {nx} → TermIn t → (∀ e → In e (termExprs (mapTerm sf t)) → Clean asg e) → Go σ₁ t nx
-           → Σ Next (λ nx′ → Go σ₂ (mapTerm sf t) nx′ × NextR nx nx′)
-    go-sim (TRet xs)      T C gRet           = _ , gRet , nRet sf
+           → Σ Next (λ nx′ → Go σ₂ (mapTerm sf t) nx′ × NextR sf nx nx′)
+    go-sim (TRet xs)      T C gRet           = _ , gRet , nRet
     go-sim TEnd           T C gEnd           = goEnd , gEnd , nEnd
     go-sim (TFall n)      T C gFall          = goTo n , gFall , nTo
     go-sim (TGoto g)      T C gGoto          = goTo g , gGoto , nTo
@@ -251,7 +251,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
       o-ran   : Exec σ₂ (bStmts (fst (blockFrom pc b s0))) o-st e
       o-nx    : Next
       o-go    : Go o-st (bTerm (fst (blockFrom pc b s0))) o-nx
-      o-rel   : NextR nx o-nx
+      o-rel   : NextR (substE pc (withSplits pc (snd (blockFrom pc b s0)))) nx o-nx
       o-keeps : Keeps asg (snd (blockFrom pc b s0)) σ₁′ o-st
       o-invf  : InvF σ₁′ o-st
   open BlockOut public
@@ -277,7 +277,8 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
   block-fin″ : ∀ {asg σ₁′ σ₂ e nx} (b : Block) (s0 : State) (env0 : Env)
              → (S : Sim asg σ₁′ σ₂ e (HT._,_ [] env0) s0)
              → (g : Grew asg σ₁′ (after S) s0 (keepAll pc (fst s0) (snd s0))) → J2 (snd (keepAll pc (fst s0) (snd s0))) []
-             → Σ Next (λ nx′ → Go (after g) (mapTerm (substE pc (withSplits pc (endOut s0 (keepAll pc (fst s0) (snd s0))))) (bTerm b)) nx′ × NextR nx nx′)
+             → Σ Next (λ nx′ → Go (after g) (mapTerm (substE pc (withSplits pc (endOut s0 (keepAll pc (fst s0) (snd s0))))) (bTerm b)) nx′
+                              × NextR (substE pc (withSplits pc (endOut s0 (keepAll pc (fst s0) (snd s0))))) nx nx′)
              → BlockOut asg b s0 σ₁′ σ₂ e nx
   block-fin″ {σ₂ = σ₂} {e = e} b s0 env0 S g J (nx′ , go′ , rel) =
     block-out (after g)

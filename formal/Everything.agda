@@ -49,6 +49,8 @@ import Anamorph.Flow.Prop.Mem
 import Anamorph.Flow.Prop.Stmts
 import Anamorph.Flow.Prop.Block
 import Anamorph.Flow.Prop.BlockSim
+import Anamorph.Flow.Prop.Seeds
+import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws
 import Anamorph.Flow.Sem

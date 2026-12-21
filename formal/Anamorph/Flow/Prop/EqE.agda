@@ -14,7 +14,7 @@ open import Haskell.Prim using (magic)
 open import Haskell.Law.Eq.Def using (equality)
 open import Haskell.Law.Eq.Instances using (iLawfulEqList; iLawfulEqChar)
 open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
-open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans)
+open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst; subst₂)
 import Haskell.Prim.Maybe as HM
 import Data.Maybe.Base as DM
 import Data.Bool.Base as DB
@@ -25,8 +25,13 @@ open import Anamorph.IR.Eval using (Machine; module Meaning)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Equal
 open import Anamorph.IR.Equal.Views
-open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
-open import Anamorph.Flow.Prop
+open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; eqW-sound)
+open import Anamorph.IR.Typing using (_∶_; tConst; tReg; tMem; tBin; tShift; tRel; tLogic; tNot; tUn; tZExt; tSExt; tTrunc; tSel; tUnk)
+open import Anamorph.Prim using (eqI)
+open import Data.Integer.Base using (+_; -[1+_])
+open import Data.Nat.Properties using (≡ᵇ⇒≡)
+open import Data.Unit.Base using (tt)
+open import Anamorph.Flow.Prop renaming (subst to substE)
 open import Anamorph.Prim.Names.Laws using (T≢F)
 
 -- The names an expression reads.
@@ -88,7 +93,82 @@ mutual
 -- What eqMB says: a binding found, whose value reads alike.
 eqMB-alike : ∀ (m : HM.Maybe Bind) (b : Bind) → eqMB m b ≡ True → Σ Bind (λ b′ → m ≡ HM.Just b′ × Alike (bVal b′) (bVal b))
 eqMB-alike HM.Nothing   b ()
-eqMB-alike (HM.Just b′) b t = b′ , refl , eqE-alike (bVal b′) (bVal b) (&&-r (regName (bReg b′) == regName (bReg b)) _ t)
+eqMB-alike (HM.Just b′) b t =
+  b′ , refl , eqE-alike (bVal b′) (bVal b) (&&-r (eqW (regW (bReg b′)) (regW (bReg b))) _ (&&-r (regName (bReg b′) == regName (bReg b)) _ t))
+
+-- ---------------------------------------------------------------------------
+-- Two expressions eqE says are one: of one width.
+
+eqI-ok′ : ∀ a b → eqI a b ≡ True → a ≡ b
+eqI-ok′ (+ m)    (+ n)    p = cong +_ (≡ᵇ⇒≡ m n (subst DB.T (sym p) tt))
+eqI-ok′ -[1+ m ] -[1+ n ] p = cong -[1+_] (≡ᵇ⇒≡ m n (subst DB.T (sym p) tt))
+eqI-ok′ (+ _)    -[1+ _ ] ()
+
+mutual
+  eqE-ty′ : ∀ {a b w} → eqE-V a b → eqE a b ≡ True → b ∶ w → a ∶ w
+  eqE-ty′ (eqE-1 w a v b) p (tConst lt) =
+    subst₂ (λ u k → Const u k ∶ v) (sym (eqW-sound w v (&&-r (eqI a b) _ p))) (sym (eqI-ok′ a b (&&-l (eqI a b) _ p))) (tConst lt)
+  eqE-ty′ (eqE-2 r s) p tReg = subst (λ u → RegE r ∶ u) (eqW-sound (regW r) (regW s) (&&-r (regName r == regName s) _ p)) tReg
+  eqE-ty′ (eqE-3 w a v b) p (tMem t) =
+    subst (λ u → MemE u a ∶ v) (sym (eqW-sound w v (&&-r (eqE a b) _ p))) (tMem (eqE-ty a b (&&-l (eqE a b) _ p) t))
+  eqE-ty′ (eqE-4 o a b p′ a′ b′) q (tBin t u) =
+    tBin (eqE-ty a a′ (&&-l (eqE a a′) _ (&&-r (eqBinOp o p′) _ q)) t) (eqE-ty b b′ (&&-r (eqE a a′) _ (&&-r (eqBinOp o p′) _ q)) u)
+  eqE-ty′ (eqE-5 o a b p′ a′ b′) q (tShift t u) =
+    tShift (eqE-ty a a′ (&&-l (eqE a a′) _ (&&-r (eqShOp o p′) _ q)) t) (eqE-ty b b′ (&&-r (eqE a a′) _ (&&-r (eqShOp o p′) _ q)) u)
+  eqE-ty′ (eqE-6 o a b p′ a′ b′) q (tRel t u) =
+    tRel (eqE-ty a a′ (&&-l (eqE a a′) _ (&&-r (eqRelOp o p′) _ q)) t) (eqE-ty b b′ (&&-r (eqE a a′) _ (&&-r (eqRelOp o p′) _ q)) u)
+  eqE-ty′ (eqE-7 o a b p′ a′ b′) q (tLogic t u) =
+    tLogic (eqE-ty a a′ (&&-l (eqE a a′) _ (&&-r (eqLogOp o p′) _ q)) t) (eqE-ty b b′ (&&-r (eqE a a′) _ (&&-r (eqLogOp o p′) _ q)) u)
+  eqE-ty′ (eqE-8 a b) p (tNot t) = tNot (eqE-ty a b p t)
+  eqE-ty′ (eqE-9 o a p′ b) q (tUn t) = tUn (eqE-ty a b (&&-r (eqUnOp o p′) _ q) t)
+  eqE-ty′ (eqE-10 w a v b) p (tZExt lt t) =
+    subst (λ u → ZExt u a ∶ v) (sym (eqW-sound w v (&&-r (eqE a b) _ p))) (tZExt lt (eqE-ty a b (&&-l (eqE a b) _ p) t))
+  eqE-ty′ (eqE-11 w a v b) p (tSExt lt t) =
+    subst (λ u → SExt u a ∶ v) (sym (eqW-sound w v (&&-r (eqE a b) _ p))) (tSExt lt (eqE-ty a b (&&-l (eqE a b) _ p) t))
+  eqE-ty′ (eqE-12 w a v b) p (tTrunc lt t) =
+    subst (λ u → Trunc u a ∶ v) (sym (eqW-sound w v (&&-r (eqE a b) _ p))) (tTrunc lt (eqE-ty a b (&&-l (eqE a b) _ p) t))
+  eqE-ty′ (eqE-13 c a b c′ a′ b′) q (tSel tc ta tb) =
+    tSel (eqE-ty c c′ (&&-l (eqE c c′) _ q) tc)
+         (eqE-ty a a′ (&&-l (eqE a a′) _ (&&-r (eqE c c′) _ q)) ta)
+         (eqE-ty b b′ (&&-r (eqE a a′) _ (&&-r (eqE c c′) _ q)) tb)
+  eqE-ty′ (eqE-14 w s v t) p tUnk = subst (λ u → Unk u s ∶ v) (sym (eqW-sound w v (&&-r (s == t) _ p))) tUnk
+  eqE-ty′ (eqE-15 a b f) p t = magic (T≢F p f)
+
+  eqE-ty : ∀ a b {w} → eqE a b ≡ True → b ∶ w → a ∶ w
+  eqE-ty a b p t = eqE-ty′ (eqE-v a b) p t
+
+mutual
+  eqE-tyr′ : ∀ {a b w} → eqE-V a b → eqE a b ≡ True → a ∶ w → b ∶ w
+  eqE-tyr′ (eqE-1 w a v b) p (tConst lt) =
+    subst₂ (λ u k → Const u k ∶ w) (eqW-sound w v (&&-r (eqI a b) _ p)) (eqI-ok′ a b (&&-l (eqI a b) _ p)) (tConst lt)
+  eqE-tyr′ (eqE-2 r s) p tReg = subst (λ u → RegE s ∶ u) (sym (eqW-sound (regW r) (regW s) (&&-r (regName r == regName s) _ p))) tReg
+  eqE-tyr′ (eqE-3 w a v b) p (tMem t) =
+    subst (λ u → MemE u b ∶ w) (eqW-sound w v (&&-r (eqE a b) _ p)) (tMem (eqE-tyr a b (&&-l (eqE a b) _ p) t))
+  eqE-tyr′ (eqE-4 o a b p′ a′ b′) q (tBin t u) =
+    tBin (eqE-tyr a a′ (&&-l (eqE a a′) _ (&&-r (eqBinOp o p′) _ q)) t) (eqE-tyr b b′ (&&-r (eqE a a′) _ (&&-r (eqBinOp o p′) _ q)) u)
+  eqE-tyr′ (eqE-5 o a b p′ a′ b′) q (tShift t u) =
+    tShift (eqE-tyr a a′ (&&-l (eqE a a′) _ (&&-r (eqShOp o p′) _ q)) t) (eqE-tyr b b′ (&&-r (eqE a a′) _ (&&-r (eqShOp o p′) _ q)) u)
+  eqE-tyr′ (eqE-6 o a b p′ a′ b′) q (tRel t u) =
+    tRel (eqE-tyr a a′ (&&-l (eqE a a′) _ (&&-r (eqRelOp o p′) _ q)) t) (eqE-tyr b b′ (&&-r (eqE a a′) _ (&&-r (eqRelOp o p′) _ q)) u)
+  eqE-tyr′ (eqE-7 o a b p′ a′ b′) q (tLogic t u) =
+    tLogic (eqE-tyr a a′ (&&-l (eqE a a′) _ (&&-r (eqLogOp o p′) _ q)) t) (eqE-tyr b b′ (&&-r (eqE a a′) _ (&&-r (eqLogOp o p′) _ q)) u)
+  eqE-tyr′ (eqE-8 a b) p (tNot t) = tNot (eqE-tyr a b p t)
+  eqE-tyr′ (eqE-9 o a p′ b) q (tUn t) = tUn (eqE-tyr a b (&&-r (eqUnOp o p′) _ q) t)
+  eqE-tyr′ (eqE-10 w a v b) p (tZExt lt t) =
+    subst (λ u → ZExt u b ∶ w) (eqW-sound w v (&&-r (eqE a b) _ p)) (tZExt lt (eqE-tyr a b (&&-l (eqE a b) _ p) t))
+  eqE-tyr′ (eqE-11 w a v b) p (tSExt lt t) =
+    subst (λ u → SExt u b ∶ w) (eqW-sound w v (&&-r (eqE a b) _ p)) (tSExt lt (eqE-tyr a b (&&-l (eqE a b) _ p) t))
+  eqE-tyr′ (eqE-12 w a v b) p (tTrunc lt t) =
+    subst (λ u → Trunc u b ∶ w) (eqW-sound w v (&&-r (eqE a b) _ p)) (tTrunc lt (eqE-tyr a b (&&-l (eqE a b) _ p) t))
+  eqE-tyr′ (eqE-13 c a b c′ a′ b′) q (tSel tc ta tb) =
+    tSel (eqE-tyr c c′ (&&-l (eqE c c′) _ q) tc)
+         (eqE-tyr a a′ (&&-l (eqE a a′) _ (&&-r (eqE c c′) _ q)) ta)
+         (eqE-tyr b b′ (&&-r (eqE a a′) _ (&&-r (eqE c c′) _ q)) tb)
+  eqE-tyr′ (eqE-14 w s v t) p tUnk = subst (λ u → Unk u t ∶ w) (eqW-sound w v (&&-r (s == t) _ p)) tUnk
+  eqE-tyr′ (eqE-15 a b f) p t = magic (T≢F p f)
+
+  eqE-tyr : ∀ a b {w} → eqE a b ≡ True → a ∶ w → b ∶ w
+  eqE-tyr a b p t = eqE-tyr′ (eqE-v a b) p t
 
 -- ---------------------------------------------------------------------------
 -- What alwaysUnk says: no value, in any state.

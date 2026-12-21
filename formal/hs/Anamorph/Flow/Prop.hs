@@ -193,7 +193,7 @@ data Bind = MkBind{bReg :: Reg, bVal :: Expr}
 eqBind :: Bind -> Bind -> Bool
 eqBind b c
   = (Prelude.==) (regName (bReg b)) (regName (bReg c)) &&
-      eqE (bVal b) (bVal c)
+      eqW (regW (bReg b)) (regW (bReg c)) && eqE (bVal b) (bVal c)
 
 eqMB :: Maybe Bind -> Bind -> Bool
 eqMB Nothing _ = False
@@ -929,8 +929,8 @@ modeAtOK ::
            [String] -> [Block] -> AddrMap Env -> Maybe Block -> Bool
 modeAtOK _ _ _ _ Nothing = True
 modeAtOK cfg asg bs ins (Just b)
-  = maybe True (modeBlockOK cfg asg bs ins b)
-      (lookupM (bStart b) ins)
+  = modeBlockOK cfg asg bs ins b
+      (findWithDefaultM emptyNM (bStart b) ins)
 
 modesOK ::
         PropCfg -> [String] -> Integer -> [Block] -> AddrMap Env -> Bool

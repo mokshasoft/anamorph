@@ -214,7 +214,7 @@ open Bind public
 {-# COMPILE AGDA2HS Bind #-}
 
 eqBind : Bind → Bind → Bool
-eqBind b c = regName (bReg b) == regName (bReg c) && eqE (bVal b) (bVal c)
+eqBind b c = regName (bReg b) == regName (bReg c) && (eqW (regW (bReg b)) (regW (bReg c)) && eqE (bVal b) (bVal c))
 {-# COMPILE AGDA2HS eqBind #-}
 
 -- The binding found is the one given.
@@ -973,7 +973,8 @@ succOK bs ins out s = not (memberM s (byAddr bs)) || maybe True (λ es → subEn
 {-# COMPILE AGDA2HS succOK #-}
 
 -- The block at an address, from what it starts from: its successors start
--- from less, and what it gives is clean.
+-- from less, and what it gives is clean. A block the dataflow did not
+-- reach starts from nothing (its successors may be entered from it).
 modeBlockOK : PropCfg → List String → List Block → AddrMap Env → Block → Env → Bool
 modeBlockOK cfg asg bs ins b e =
   all (succOK bs ins (modeOut cfg ins (bStart b) b)) (succsOf (bTerm b))
@@ -982,7 +983,7 @@ modeBlockOK cfg asg bs ins b e =
 
 modeAtOK : PropCfg → List String → List Block → AddrMap Env → Maybe Block → Bool
 modeAtOK _ _ _ _ Nothing          = True
-modeAtOK cfg asg bs ins (Just b) = maybe True (modeBlockOK cfg asg bs ins b) (lookupM (bStart b) ins)
+modeAtOK cfg asg bs ins (Just b) = modeBlockOK cfg asg bs ins b (findWithDefaultM emptyNM (bStart b) ins)
 {-# COMPILE AGDA2HS modeAtOK #-}
 
 modesOK : PropCfg → List String → Integer → List Block → AddrMap Env → Bool
