@@ -36,6 +36,7 @@ libs=${ANAMORPH_AGDA_LIBS:?"run in the flake's shell (nix develop): ANAMORPH_AGD
 
 # The primitives' agreement with GHC at their edges (ghc/Agrees.hs), written
 # here and checked as a root.
+mkdir -p "$here/Anamorph/Prim"
 ( cd "$here/ghc" && runghc -Wall -Werror -i. Agrees.hs ) > "$here/Anamorph/Prim/Agrees.agda" \
   || { echo "formal: ghc/Agrees.hs FAILED"; exit 1; }
 
