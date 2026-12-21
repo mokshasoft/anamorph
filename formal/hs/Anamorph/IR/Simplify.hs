@@ -198,7 +198,7 @@ totalOp UDiv _ = False
 totalOp UMod _ = False
 totalOp SDiv _ = False
 totalOp SMod _ = False
-totalOp (Fp _) w = floatW w
+totalOp (Fp _) _ = False
 totalOp _ _ = True
 
 totalRel :: RelOp -> W -> Bool
@@ -206,7 +206,7 @@ totalRel (FpIs _) w = floatW w
 totalRel _ _ = True
 
 totalUn :: UnOp -> W -> Bool
-totalUn (FpTo _) w = eqW w W64
+totalUn (FpTo _) _ = False
 totalUn _ _ = True
 
 total :: Expr -> Bool
@@ -562,29 +562,25 @@ logicE f LOr a b
 lOrAbsR :: Fuel -> Expr -> Expr -> Expr -> Expr
 lOrAbsR f p (Logic LAnd q r) next
   = if stable p && eqE r (notE f p) then logicE f LOr p q else
-      if stable p && total p && eqE q (notE f p) then logicE f LOr p r
-        else next
+      if stable p && eqE q (notE f p) then logicE f LOr p r else next
 lOrAbsR _ _ _ next = next
 
 lOrAbsL :: Fuel -> Expr -> Expr -> Expr -> Expr
 lOrAbsL f (Logic LAnd q r) p next
   = if stable p && eqE r (notE f p) then logicE f LOr q p else
-      if stable p && total p && eqE q (notE f p) then logicE f LOr p r
-        else next
+      if stable p && eqE q (notE f p) then logicE f LOr p r else next
 lOrAbsL _ _ _ next = next
 
 lAndAbsR :: Fuel -> Expr -> Expr -> Expr -> Expr
 lAndAbsR f p (Logic LOr q r) next
   = if stable p && eqE r (notE f p) then logicE f LAnd p q else
-      if stable p && total p && eqE q (notE f p) then logicE f LAnd p r
-        else next
+      if stable p && eqE q (notE f p) then logicE f LAnd p r else next
 lAndAbsR _ _ _ next = next
 
 lAndAbsL :: Fuel -> Expr -> Expr -> Expr -> Expr
 lAndAbsL f (Logic LOr q r) p next
   = if stable p && eqE r (notE f p) then logicE f LAnd q p else
-      if stable p && total p && eqE q (notE f p) then logicE f LAnd p r
-        else next
+      if stable p && eqE q (notE f p) then logicE f LAnd p r else next
 lAndAbsL _ _ _ next = next
 
 lOrNotR :: Fuel -> Expr -> Expr -> Expr -> Expr
