@@ -590,20 +590,22 @@ retReg : Reg → Reg
 retReg r = MkReg (retName (regName r)) (regW r)
 {-# COMPILE AGDA2HS retReg #-}
 
--- The flags bound before the call that it may change: copied from the
--- registers after it (where the state given and the code's agree on
--- them), and bound to the copies.
-retCopies : PropCfg → List String → Env → State → State
-retCopies cfg ch env0 st =
-  foldl (λ s kv → writeVar cfg (retReg (bReg (snd kv))) (bReg (snd kv)) (RegE (bReg (snd kv))) s) st
-        (filter (λ kv → keptFlag cfg (fst kv) && elem (fst kv) ch) (toListNM env0))
+-- The flags the call may change: copied from the registers after it
+-- (where the state given and the code's agree on them), and bound to the
+-- copies. Each of them: a block after reads a flag from its variable.
+retFlags : PropCfg → List String → List Reg
+retFlags cfg ch = nubName [] (concatMap (λ k → maybe [] (λ r → r ∷ []) (pcRegAt cfg k)) (filter (keptFlag cfg) ch))
+{-# COMPILE AGDA2HS retFlags #-}
+
+retCopies : PropCfg → List String → State → State
+retCopies cfg ch st = foldl (λ s r → writeVar cfg (retReg r) r (RegE r) s) st (retFlags cfg ch)
 {-# COMPILE AGDA2HS retCopies #-}
 
 -- What the convention fixes holds after the call, and what it may change
 -- is forgotten; the flags it may change are what the callee left.
 callAfter : PropCfg → List String → Expr → Conv → List Arg → List Res → State → State
 callAfter cfg ch t c args res st1 =
-  retCopies cfg ch (snd st1)
+  retCopies cfg ch
     ( Call (subst cfg (withSplits cfg (snd st1)) t) c (map (substArg cfg (withSplits cfg (snd st1))) args) res ∷ fst st1
     , unionNM (modesAtCalls cfg)
               (filterWithKeyNM (survive ch) (snd st1)))

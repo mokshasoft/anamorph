@@ -81,6 +81,32 @@ in-++ʰʳ : ∀ (x : A) (xs ys : List A) → In x ys → In x (xs ++ ys)
 in-++ʰʳ x []       ys t = t
 in-++ʰʳ x (z ∷ xs) ys t = in-there (in-++ʰʳ x xs ys t)
 
+in-++-there′ : ∀ {y x : A} {xs ys : List A} → In y xs ⊎ In y ys → In y (x ∷ xs) ⊎ In y ys
+in-++-there′ (inj₁ t) = inj₁ (in-there t)
+in-++-there′ (inj₂ t) = inj₂ t
+
+in-++-inv : ∀ {y : A} (xs ys : List A) → In y (xs ++ ys) → In y xs ⊎ In y ys
+in-++-inv []       ys t            = inj₂ t
+in-++-inv (x ∷ xs) ys in-here      = inj₁ in-here
+in-++-inv (x ∷ xs) ys (in-there t) = in-++-there′ (in-++-inv xs ys t)
+
+-- The names statements set.
+setsOf : List Stmt → List String
+setsOf []       = []
+setsOf (s ∷ ss) = setNames s ++ setsOf ss
+
+mutual
+  in-sets-l : ∀ (n : String) (z₂ z₁ : List Stmt) → In n (setsOf z₂) → In n (setsOf (z₂ ++ˡ z₁))
+  in-sets-l n (s ∷ z₂) z₁ t = in-sets-l′ n s z₂ z₁ (in-++-inv (setNames s) (setsOf z₂) t)
+
+  in-sets-l′ : ∀ (n : String) (s : Stmt) (z₂ z₁ : List Stmt) → In n (setNames s) ⊎ In n (setsOf z₂) → In n (setsOf (s ∷ (z₂ ++ˡ z₁)))
+  in-sets-l′ n s z₂ z₁ (inj₁ t) = in-++ˡ n (setNames s) _ t
+  in-sets-l′ n s z₂ z₁ (inj₂ t) = in-++ʰʳ n (setNames s) _ (in-sets-l n z₂ z₁ t)
+
+in-sets-r : ∀ (n : String) (z₂ z₁ : List Stmt) → In n (setsOf z₁) → In n (setsOf (z₂ ++ˡ z₁))
+in-sets-r n []       z₁ t = t
+in-sets-r n (s ∷ z₂) z₁ t = in-++ʰʳ n (setNames s) _ (in-sets-r n z₂ z₁ t)
+
 -- Nothing in a list: it is empty.
 none-nil : ∀ (xs : List A) → (∀ x → In x xs → HP.⊥) → xs ≡ []
 none-nil []       h = refl
@@ -131,18 +157,23 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
       after : St
       ran   : Exec σ₂ (reverse zs) after []
       kept  : Keeps asg (snd sb) σ₁ after
+      -- what it does not set, as it was
+      g-frame : ∀ n → (In n (setsOf zs) → HP.⊥) → regs after n ≡ regs σ₂ n
+      g-mem   : SameMem after σ₂
   open Grew public
 
   Step : State → State → Set
   Step sa sb = ∀ {asg σ₁ σ₂} → Keeps asg (snd sa) σ₁ σ₂ → OutOK asg (fst sb) → Grew asg σ₁ σ₂ sa sb
 
   step-refl : ∀ sa → Step sa sa
-  step-refl sa {σ₂ = σ₂} K O = grew [] refl σ₂ xNil K
+  step-refl sa {σ₂ = σ₂} K O = grew [] refl σ₂ xNil K (λ n f → refl) (λ a → refl)
 
   step-trans′ : ∀ {asg σ₁ σ₂ sa sb sc} → (g : Grew asg σ₁ σ₂ sa sb) → Grew asg σ₁ (after g) sb sc → Grew asg σ₁ σ₂ sa sc
-  step-trans′ {sa = sa} (grew z₁ s₁ a₁ r₁ k₁) (grew z₂ s₂ a₂ r₂ k₂) =
+  step-trans′ {sa = sa} (grew z₁ s₁ a₁ r₁ k₁ f₁ m₁) (grew z₂ s₂ a₂ r₂ k₂ f₂ m₂) =
     grew (z₂ ++ˡ z₁) (trans s₂ (trans (cong (z₂ ++ˡ_) s₁) (sym (++-assoc z₂ z₁ (fst sa)))))
          a₂ (subst (λ z → Exec _ z a₂ []) (sym (reverse-++ z₂ z₁)) (exec-++ r₁ r₂)) k₂
+         (λ n f → trans (f₂ n (λ t → f (in-sets-l n z₂ z₁ t))) (f₁ n (λ t → f (in-sets-r n z₂ z₁ t))))
+         (λ a → trans (m₂ a) (m₁ a))
 
   step-trans : ∀ {sa sb sc} → Suf (fst sb) (fst sc) → Step sa sb → Step sb sc → Step sa sc
   step-trans {sa} {sb} {sc} u s₁ s₂ {asg} {σ₁} {σ₂} K O =
@@ -191,6 +222,8 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
                   → VarOK FK asg σ₁ σ₂ x e (snd (writeVar pc x r e sa)) → Grew asg σ₁ σ₂ sa (writeVar pc x r e sa)
     writeVar-grew x r e sa dn V =
       grew (Assign x e ∷ []) (cong (λ z → z ++ Assign x e ∷ fst sa) dn) (VarOK.after V) (VarOK.ran V) (VarOK.kept V)
+           (λ n f → VarOK.v-frame V n (λ eq → f (subst (λ z → In z (setsOf (Assign x e ∷ []))) (sym eq) in-here)))
+           (VarOK.v-mem V)
 
     writeVar-step : ∀ (x r : Reg) (e : Expr) (sa : State) → Fresh (regName x) → regW x ≡ regW r → (Fresh (regName r) → HP.⊥)
                   → NoRet (regName r) → (∀ k → regName x ≡ retName k → HP.⊥)

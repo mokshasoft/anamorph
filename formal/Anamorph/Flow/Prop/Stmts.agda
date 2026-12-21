@@ -48,15 +48,6 @@ open import Anamorph.Prim.Names.Laws
 open import Anamorph.Prim.Names.NameMaps
 
 -- Lists.
-in-++-there : ∀ {A : Set} {y x : A} {xs ys : List A} → In y xs ⊎ In y ys → In y (x ∷ xs) ⊎ In y ys
-in-++-there (inj₁ t) = inj₁ (in-there t)
-in-++-there (inj₂ t) = inj₂ t
-
-in-++-inv : ∀ {A : Set} {y : A} (xs ys : List A) → In y (xs ++ ys) → In y xs ⊎ In y ys
-in-++-inv []       ys t            = inj₂ t
-in-++-inv (x ∷ xs) ys in-here      = inj₁ in-here
-in-++-inv (x ∷ xs) ys (in-there t) = in-++-there (in-++-inv xs ys t)
-
 in-cm-there : ∀ {A B : Set} {y : B} {f : A → List B} {x : A} {xs : List A} → Σ A (λ z → In z xs × In y (f z)) → Σ A (λ z → In z (x ∷ xs) × In y (f z))
 in-cm-there (z , i , t) = z , in-there i , t
 
@@ -94,6 +85,30 @@ in-fl-done (inj₂ t) = t
 
 in-fromList : ∀ {A : Set} (p : String HT.× A) (kvs : List (String HT.× A)) → In p (fromListNM kvs) → In p kvs
 in-fromList p kvs t = in-fl-done (in-fromList′ p [] kvs t)
+
+mutual
+  in-filterL : ∀ {A : Set} {x : A} (p : A → Bool) (xs : List A) → In x (filter p xs) → In x xs
+  in-filterL p (y ∷ xs) t = in-filterL-if p y xs (p y) refl t
+
+  in-filterL-if : ∀ {A : Set} {x : A} (p : A → Bool) (y : A) (xs : List A) (b : Bool) → p y ≡ b
+                → In x (if b then y ∷ filter p xs else filter p xs) → In x (y ∷ xs)
+  in-filterL-if p y xs True  e in-here      = in-here
+  in-filterL-if p y xs True  e (in-there t) = in-there (in-filterL p xs t)
+  in-filterL-if p y xs False e t            = in-there (in-filterL p xs t)
+
+in-elem : ∀ (k : String) (xs : List String) → In k xs → elem k xs ≡ True
+in-elem k (y ∷ xs) in-here      = ||-l (elem k xs) (eqS-refl k)
+in-elem k (y ∷ xs) (in-there t) = ||-r (k == y) (in-elem k xs t)
+
+mutual
+  in-nubName : ∀ {r : Reg} (seen : List String) (rs : List Reg) → In r (nubName seen rs) → In r rs
+  in-nubName seen (q ∷ rs) t = in-nub-if seen q rs (elem (regName q) seen) refl t
+
+  in-nub-if : ∀ {r : Reg} (seen : List String) (q : Reg) (rs : List Reg) (b : Bool) → elem (regName q) seen ≡ b
+            → In r (if b then nubName seen rs else q ∷ nubName (regName q ∷ seen) rs) → In r (q ∷ rs)
+  in-nub-if seen q rs True  e t            = in-there (in-nubName seen rs t)
+  in-nub-if seen q rs False e in-here      = in-here
+  in-nub-if seen q rs False e (in-there t) = in-there (in-nubName (regName q ∷ seen) rs t)
 
 nothing-just : ∀ {A : Set} {x : A} → nothing ≡ just x → HP.⊥
 nothing-just ()
@@ -205,8 +220,9 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
       c-dep  : ∀ tv avs c rs σ σ′ → SameMem σ σ′ → RealSame σ σ′
              → ∀ n → elem n (changedOf pc c rs) ≡ True → regs (call Wd tv avs c σ) n ≡ regs (call Wd tv avs c σ′) n
       c-reg  : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n
-      c-mnf  : ∀ n v → In (HT._,_ n v) (pcModesAtCalls pc) → Fresh n → HP.⊥
-      c-mnr  : ∀ n v → In (HT._,_ n v) (pcModesAtCalls pc) → NoRet n
+      -- the model's registers: not names propagation makes
+      c-rnf  : ∀ n r → pcRegAt pc n ≡ HM.Just r → Fresh n → HP.⊥
+      c-rnr  : ∀ n r → pcRegAt pc n ≡ HM.Just r → NoRet n
       c-mode : ∀ n v r tv avs c σ → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
              → ev (call Wd tv avs c σ) (RegE r) ≡ ev (call Wd tv avs c σ) (cnst (regW r) v)
   open CallOK public
@@ -333,7 +349,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
     mode-one : ∀ k b n v r → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
              → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (cnst (regW r) v)) → BindOK k b σ₁′ σ₂′
     mode-one .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq refl =
-      bind-ok refl (λ f → c-mnf CO n v i (subst Fresh (c-reg CO n r eq) f)) (subst NoRet (sym (c-reg CO n r eq)) (c-mnr CO n v i)) (cnst-t (regW r) v)
+      bind-ok refl (λ f → c-rnf CO n r eq (subst Fresh (c-reg CO n r eq) f)) (subst NoRet (sym (c-reg CO n r eq)) (c-rnr CO n r eq)) (cnst-t (regW r) v)
         (sym (c-mode CO n v r tv avs c σ₁ i eq))
 
     mode-r : ∀ k b (nv : String HT.× Integer) → In nv (pcModesAtCalls pc) → (m : HM.Maybe Reg) → pcRegAt pc (HT.fst nv) ≡ m
@@ -364,15 +380,16 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
                (λ n nv na → same-or n (elem n ch) refl (r-unas K n nv na))
                (λ k b h → bind-after k b (in-union (HT._,_ k b) (modesAtCalls pc) (filterWithKeyNM (survive ch) (snd st1)) h)))
 
-  -- The flags bound before the call that it may change: copied after it
-  -- from the registers, where the two states agree on them.
-  retStep : State → String HT.× Bind → State
-  retStep sa kv = writeVar pc (retReg (bReg (HT.snd kv))) (bReg (HT.snd kv)) (RegE (bReg (HT.snd kv))) sa
+  -- The flags the call may change: copied after it from the registers,
+  -- where the two states agree on them.
+  retStep : State → Reg → State
+  retStep sa r = writeVar pc (retReg r) r (RegE r) sa
 
-  retQ : List String → String HT.× Bind → Bool
-  retQ ch kv = keptFlag pc (HT.fst kv) && elem (HT.fst kv) ch
+  -- What is asked of a register copied after a call.
+  RetIn : List String → Reg → Set
+  RetIn ch r = (elem (regName r) ch ≡ True) × ((Fresh (regName r) → HP.⊥) × NoRet (regName r))
 
-  module RetM (ch : List String) {asg : List String} {env0 : Env} {σa σb σ₁′ : St} (K0 : Keeps asg env0 σa σb) where
+  module RetM (ch : List String) {asg : List String} {σ₁′ : St} where
 
     -- The names the call may change: the same in both.
     Sync : St → Set
@@ -383,51 +400,58 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
     hyb-at σc n eq (inj₁ v) = trans (if-T v) eq
     hyb-at σc n eq (inj₂ v) = if-F v
 
-    ret1′ : ∀ (sa : State) (σc : St) (k : String) (b : Bind) → BindOK k b σa σb → retQ ch (HT._,_ k b) ≡ True
-          → Keeps asg (snd sa) σ₁′ σc → Sync σc → OutOK asg (fst (retStep sa (HT._,_ k b)))
-          → regs σ₁′ (regName (bReg b)) ≡ regs σc (regName (bReg b))
-          → Σ (Grew asg σ₁′ σc sa (retStep sa (HT._,_ k b))) (λ g → Sync (Grew.after g))
-    ret1′ sa σc k b B q K S O sy =
-      writeVar-grew FK (retReg (bReg b)) (bReg b) (RegE (bReg b)) sa (WV.D-nil FK (retReg (bReg b)) (bReg b) (RegE (bReg b)) sa K O)
-        (WriteVar.ok FK K (retReg (bReg b)) (bReg b) (RegE (bReg b)) (regName (bReg b) , inj₂ (inj₂ refl)) refl
-           (cong (λ z → just (mod2 (bits (regW (bReg b))) z)) (sym (hyb-at σc (regName (bReg b)) sy (bool (pcVirtual pc (regName (bReg b)))))))
-           (cong (λ z → just (mod2 (bits (regW (bReg b))) z)) (trans (hyb-at σc (regName (bReg b)) sy (bool (pcVirtual pc (regName (bReg b))))) (sym sy)))
-           (subst (λ z → Fresh z → HP.⊥) (sym (b-key B)) (b-nf B))
-           (subst NoRet (sym (b-key B)) (b-nr B))) ,
-      (λ n e nf → trans (S n e nf) (sym (other FK (retReg (bReg b)) _ σc n (regName (bReg b) , inj₂ (inj₂ refl)) (λ eq → nf (subst Fresh (sym eq) (regName (bReg b) , inj₂ (inj₂ refl)))))))
-
-    ret1 : ∀ (sa : State) (σc : St) (k : String) (b : Bind) → Has k b env0 → retQ ch (HT._,_ k b) ≡ True
-         → Keeps asg (snd sa) σ₁′ σc → Sync σc → OutOK asg (fst (retStep sa (HT._,_ k b)))
-         → Σ (Grew asg σ₁′ σc sa (retStep sa (HT._,_ k b))) (λ g → Sync (Grew.after g))
-    ret1 sa σc k b h q K S O =
-      ret1′ sa σc k b (r-bind K0 k b h) q K S O
-        (S (regName (bReg b)) (subst (λ z → elem z ch ≡ True) (sym (b-key (r-bind K0 k b h))) (HT.snd (&&-T {keptFlag pc k} q)))
-           (subst (λ z → Fresh z → HP.⊥) (sym (b-key (r-bind K0 k b h))) (b-nf (r-bind K0 k b h))))
+    ret1′ : ∀ (sa : State) (σc : St) (r : Reg) → (Fresh (regName r) → HP.⊥) → NoRet (regName r)
+          → Keeps asg (snd sa) σ₁′ σc → Sync σc → OutOK asg (fst (retStep sa r))
+          → regs σ₁′ (regName r) ≡ regs σc (regName r)
+          → Σ (Grew asg σ₁′ σc sa (retStep sa r)) (λ g → Sync (Grew.after g))
+    ret1′ sa σc r nf nr K S O sy =
+      writeVar-grew FK (retReg r) r (RegE r) sa (WV.D-nil FK (retReg r) r (RegE r) sa K O)
+        (WriteVar.ok FK K (retReg r) r (RegE r) (regName r , inj₂ (inj₂ refl)) refl
+           (cong (λ z → just (mod2 (bits (regW r)) z)) (sym (hyb-at σc (regName r) sy (bool (pcVirtual pc (regName r))))))
+           (cong (λ z → just (mod2 (bits (regW r)) z)) (trans (hyb-at σc (regName r) sy (bool (pcVirtual pc (regName r)))) (sym sy)))
+           nf nr) ,
+      (λ n e nf′ → trans (S n e nf′) (sym (other FK (retReg r) _ σc n (regName r , inj₂ (inj₂ refl)) (λ eq → nf′ (subst Fresh (sym eq) (regName r , inj₂ (inj₂ refl)))))))
 
     mutual
-      retF : ∀ (sa : State) (σc : St) (kvs : List (String HT.× Bind)) → (∀ kv → In kv kvs → In kv env0 × retQ ch kv ≡ True)
-           → Keeps asg (snd sa) σ₁′ σc → Sync σc → OutOK asg (fst (foldl retStep sa kvs)) → Grew asg σ₁′ σc sa (foldl retStep sa kvs)
-      retF sa σc [] I K S O = grew [] refl σc xNil K
-      retF sa σc (HT._,_ k b ∷ kvs) I K S O =
-        retF-c sa σc k b kvs I O
-          (ret1 sa σc k b (proj₁ (I _ in-here)) (proj₂ (I _ in-here)) K S
-             (out-suf {asg} (foldl-suf retStep (λ s′ kv → writeVar-suf pc (retReg (bReg (HT.snd kv))) (bReg (HT.snd kv)) (RegE (bReg (HT.snd kv))) s′)
-                                       (retStep sa (HT._,_ k b)) kvs) O))
+      retF : ∀ (sa : State) (σc : St) (rs : List Reg) → (∀ r → In r rs → RetIn ch r)
+           → Keeps asg (snd sa) σ₁′ σc → Sync σc → OutOK asg (fst (foldl retStep sa rs)) → Grew asg σ₁′ σc sa (foldl retStep sa rs)
+      retF sa σc [] I K S O = grew [] refl σc xNil K (λ n f → refl) (λ a → refl)
+      retF sa σc (r ∷ rs) I K S O =
+        retF-c sa σc r rs I O
+          (ret1′ sa σc r (proj₁ (proj₂ (I r in-here))) (proj₂ (proj₂ (I r in-here))) K S
+             (out-suf {asg} (foldl-suf retStep (λ s′ q → writeVar-suf pc (retReg q) q (RegE q) s′) (retStep sa r) rs) O)
+             (S (regName r) (proj₁ (I r in-here)) (proj₁ (proj₂ (I r in-here)))))
 
-      retF-c : ∀ (sa : State) (σc : St) (k : String) (b : Bind) (kvs : List (String HT.× Bind))
-             → (∀ kv → In kv (HT._,_ k b ∷ kvs) → In kv env0 × retQ ch kv ≡ True)
-             → OutOK asg (fst (foldl retStep (retStep sa (HT._,_ k b)) kvs))
-             → Σ (Grew asg σ₁′ σc sa (retStep sa (HT._,_ k b))) (λ g → Sync (Grew.after g))
-             → Grew asg σ₁′ σc sa (foldl retStep (retStep sa (HT._,_ k b)) kvs)
-      retF-c sa σc k b kvs I O (g , S′) =
-        step-trans′ g (retF (retStep sa (HT._,_ k b)) (Grew.after g) kvs (λ kv i → I kv (in-there i)) (Grew.kept g) S′ O)
+      retF-c : ∀ (sa : State) (σc : St) (r : Reg) (rs : List Reg) → (∀ q → In q (r ∷ rs) → RetIn ch q)
+             → OutOK asg (fst (foldl retStep (retStep sa r) rs))
+             → Σ (Grew asg σ₁′ σc sa (retStep sa r)) (λ g → Sync (Grew.after g))
+             → Grew asg σ₁′ σc sa (foldl retStep (retStep sa r) rs)
+      retF-c sa σc r rs I O (g , S′) =
+        step-trans′ g (retF (retStep sa r) (Grew.after g) rs (λ q i → I q (in-there i)) (Grew.kept g) S′ O)
 
-  -- The flags the call's bindings would lose copied, then the call, then
-  -- the flags it may change copied.
-  call-suf : ∀ (ch : List String) (env0 : Env) (sa : State) → Suf (fst sa) (fst (retCopies pc ch env0 sa))
-  call-suf ch env0 sa =
-    foldl-suf retStep (λ s′ kv → writeVar-suf pc (retReg (bReg (HT.snd kv))) (bReg (HT.snd kv)) (RegE (bReg (HT.snd kv))) s′) sa
-      (filter (retQ ch) (toListNM env0))
+  -- A register of retFlags: one of the model's, of a name the call may change.
+  ret-maybe : ∀ (r : Reg) (k : String) (m : HM.Maybe Reg) → pcRegAt pc k ≡ m → In r (maybe [] (λ q → q ∷ []) m)
+            → pcRegAt pc k ≡ HM.Just r
+  ret-maybe r k HM.Nothing  eq ()
+  ret-maybe r k (HM.Just q) eq t = trans eq (cong HM.Just (sym (one-in t)))
+
+  ret-at : ∀ (ch : List String) (r : Reg) → Σ String (λ k → In k (filter (keptFlag pc) ch) × In r (maybe [] (λ q → q ∷ []) (pcRegAt pc k)))
+         → Σ String (λ k → In k ch × pcRegAt pc k ≡ HM.Just r)
+  ret-at ch r (k , i , t) = k , in-filterL (keptFlag pc) ch i , ret-maybe r k (pcRegAt pc k) refl t
+
+  ret-in′ : ∀ (CO : CallOK) (ch : List String) (r : Reg) → Σ String (λ k → In k ch × pcRegAt pc k ≡ HM.Just r) → RetIn ch r
+  ret-in′ CO ch r (k , i , eq) =
+    subst (λ z → elem z ch ≡ True) (sym (c-reg CO k r eq)) (in-elem k ch i) ,
+    (λ f → c-rnf CO k r eq (subst Fresh (c-reg CO k r eq) f)) ,
+    subst NoRet (sym (c-reg CO k r eq)) (c-rnr CO k r eq)
+
+  ret-in : ∀ (CO : CallOK) (ch : List String) (r : Reg) → In r (retFlags pc ch) → RetIn ch r
+  ret-in CO ch r t =
+    ret-in′ CO ch r (ret-at ch r (in-concatMap (λ k → maybe [] (λ q → q ∷ []) (pcRegAt pc k)) (filter (keptFlag pc) ch)
+                                   (in-nubName [] _ t)))
+
+  call-suf : ∀ (ch : List String) (sa : State) → Suf (fst sa) (fst (retCopies pc ch sa))
+  call-suf ch sa = foldl-suf retStep (λ s′ q → writeVar-suf pc (retReg q) q (RegE q) s′) sa (retFlags pc ch)
 
   callCore : List String → Expr → Conv → List Arg → List Res → State → State
   callCore ch t c args rs st1 =
@@ -435,7 +459,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
            (unionNM (modesAtCalls pc) (filterWithKeyNM (survive ch) (snd st1)))
 
   callAfter-suf : ∀ ch t c args rs (st1 : State) → Suf (fst st1) (fst (callAfter pc ch t c args rs st1))
-  callAfter-suf ch t c args rs st1 = suf-trans (suf-cons _ (fst st1)) (call-suf ch (snd st1) (callCore ch t c args rs st1))
+  callAfter-suf ch t c args rs st1 = suf-trans (suf-cons _ (fst st1)) (call-suf ch (callCore ch t c args rs st1))
 
   call-r3 : ∀ (CO : CallOK) {asg σ₁ σ₂ st1 t c args rs tv avs} (K : Keeps asg (snd st1) σ₁ σ₂) (TT : Typed t)
           → (TA : ∀ e → In e (HP.map argVal args) → Typed e) (ht : ev σ₁ t ≡ just tv) (hs : evalAll σ₁ (HP.map argVal args) ≡ just avs)
@@ -444,9 +468,9 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
           → Sim asg (call Wd tv avs c σ₁) σ₂ (ECall tv avs ∷ []) st1 (callAfter pc (changedOf pc c rs) t c args rs st1)
   call-r3 CO {asg = asg} {σ₁ = σ₁} {σ₂ = σ₂} {st1 = st1} {c = c} {rs = rs} {tv = tv} {avs = avs} K TT TA ht hs O′ O =
     sim-grew (CallM.sim-call CO {asg} K TT TA ht hs O′)
-      (RetM.retF (changedOf pc c rs) {asg} {snd st1} {σ₁′ = call Wd tv avs c σ₁} K (CallM.core CO K TT TA ht hs O′) (call Wd tv avs c σ₂)
-         (filter (retQ (changedOf pc c rs)) (toListNM (snd st1)))
-         (λ kv i → in-filter (retQ (changedOf pc c rs)) kv (snd st1) i , in-filter-pass (retQ (changedOf pc c rs)) kv (snd st1) i)
+      (RetM.retF (changedOf pc c rs) {asg} {σ₁′ = call Wd tv avs c σ₁} (CallM.core CO K TT TA ht hs O′) (call Wd tv avs c σ₂)
+         (retFlags pc (changedOf pc c rs))
+         (ret-in CO (changedOf pc c rs))
          (kept (CallM.sim-call CO {asg} K TT TA ht hs O′))
          (λ n e nf → c-dep CO tv avs c rs σ₁ σ₂ (r-mem K) (r-real K) n e)
          O)
@@ -456,7 +480,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
          → OutOK asg (fst (callAfter pc (changedOf pc c rs) t c args rs st1))
          → Sim asg (call Wd tv avs c σ₁) σ₂ (ECall tv avs ∷ []) st1 (callAfter pc (changedOf pc c rs) t c args rs st1)
   call-r CO {asg = asg} {st1 = st1} {t = t} {c = c} {args = args} {rs = rs} K TT TA ht hs O =
-    call-r3 CO K TT TA ht hs (out-suf {asg} (call-suf (changedOf pc c rs) (snd st1) _) O) O
+    call-r3 CO K TT TA ht hs (out-suf {asg} (call-suf (changedOf pc c rs) _) O) O
 
   call-g : ∀ (CO : CallOK) {asg σ₁ σ₂ t c args rs tv avs} (sa : State) (TT : Typed t) (TA : ∀ e → In e (HP.map argVal args) → Typed e)
          → (ht : ev σ₁ t ≡ just tv) (hs : evalAll σ₁ (HP.map argVal args) ≡ just avs)

@@ -528,22 +528,22 @@ retName k = flagVar k ++ "_ret"
 retReg :: Reg -> Reg
 retReg r = MkReg (retName (regName r)) (regW r)
 
-retCopies :: PropCfg -> [String] -> Env -> State -> State
-retCopies cfg ch env0 st
-  = foldl
-      (\ s kv ->
-         writeVar cfg (retReg (bReg (snd kv))) (bReg (snd kv))
-           (RegE (bReg (snd kv)))
-           s)
-      st
-      (filter (\ kv -> keptFlag cfg (fst kv) && elem (fst kv) ch)
-         (toListNM env0))
+retFlags :: PropCfg -> [String] -> [Reg]
+retFlags cfg ch
+  = nubName []
+      (concatMap (\ k -> maybe [] (\ r -> [r]) (pcRegAt cfg k))
+         (filter (keptFlag cfg) ch))
+
+retCopies :: PropCfg -> [String] -> State -> State
+retCopies cfg ch st
+  = foldl (\ s r -> writeVar cfg (retReg r) r (RegE r) s) st
+      (retFlags cfg ch)
 
 callAfter ::
           PropCfg ->
             [String] -> Expr -> Conv -> [Arg] -> [Res] -> State -> State
 callAfter cfg ch t c args res st1
-  = retCopies cfg ch (snd st1)
+  = retCopies cfg ch
       (Call (subst cfg (withSplits cfg (snd st1)) t) c
          (map (substArg cfg (withSplits cfg (snd st1))) args)
          res

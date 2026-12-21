@@ -45,6 +45,7 @@ import Anamorph.Flow.Prop.Flags
 import Anamorph.Flow.Prop.Assign
 import Anamorph.Flow.Prop.Mem
 import Anamorph.Flow.Prop.Stmts
+import Anamorph.Flow.Prop.Block
 import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws
 import Anamorph.Flow.Sem

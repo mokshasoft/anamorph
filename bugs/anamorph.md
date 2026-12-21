@@ -18,7 +18,7 @@ By place: lift 54, conv 52, pass 34, print 30, test 25, simp 6, build 5,
 struct 2.
 
 By what found them: trip 65, random 30, cpu 21, prop 21, replace 20, read
-15, survey 11, use 11, image 6, type 3, proof 4, objdump 1.
+15, survey 11, use 11, image 6, proof 4, type 3, objdump 1.
 
 By kind: assume 48, missing 43, width 39, extent 23, name 16, order 12,
 unknown 10, cost 6, undefined 6, twice 5.

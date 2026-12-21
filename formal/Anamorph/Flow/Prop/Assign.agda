@@ -110,13 +110,13 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
   -- Copies, then the statement.
   grew-sim : ∀ {asg σ₁ σ₁′ σ₂ tr sa sb sc} → (g : Grew asg σ₁ σ₂ sa sb) → Sim asg σ₁′ (Grew.after g) tr sb sc → Sim asg σ₁′ σ₂ tr sa sc
-  grew-sim {sa = sa} (grew z₁ s₁ a₁ r₁ k₁) (sim z₂ s₂ a₂ r₂ k₂) =
+  grew-sim {sa = sa} (grew z₁ s₁ a₁ r₁ k₁ _ _) (sim z₂ s₂ a₂ r₂ k₂) =
     sim (z₂ ++ˡ z₁) (trans s₂ (trans (cong (z₂ ++ˡ_) s₁) (sym (++-assoc z₂ z₁ (fst sa)))))
         a₂ (subst (λ z → Exec _ z a₂ _) (sym (reverse-++ z₂ z₁)) (exec-++ r₁ r₂)) k₂
 
   -- The statement, then copies.
   sim-grew : ∀ {asg σ₁′ σ₂ tr sa sb sc} → (s : Sim asg σ₁′ σ₂ tr sa sb) → Grew asg σ₁′ (after s) sb sc → Sim asg σ₁′ σ₂ tr sa sc
-  sim-grew {tr = tr} {sa = sa} (sim z₁ s₁ a₁ r₁ k₁) (grew z₂ s₂ a₂ r₂ k₂) =
+  sim-grew {tr = tr} {sa = sa} (sim z₁ s₁ a₁ r₁ k₁) (grew z₂ s₂ a₂ r₂ k₂ _ _) =
     sim (z₂ ++ˡ z₁) (trans s₂ (trans (cong (z₂ ++ˡ_) s₁) (sym (++-assoc z₂ z₁ (fst sa)))))
         a₂ (subst (λ z → Exec _ (reverse (z₂ ++ˡ z₁)) a₂ z) (++-identityʳ tr) (subst (λ z → Exec _ z a₂ (tr ++ˡ [])) (sym (reverse-++ z₂ z₁)) (exec-++ r₁ r₂)))
         k₂

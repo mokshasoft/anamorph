@@ -99,6 +99,8 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
         after : St
         ran   : Exec σ₂ (Assign x e ∷ []) after []
         kept  : Keeps asg env′ σ₁ after
+        v-frame : ∀ n → (n ≡ regName x → ⊥) → regs after n ≡ regs σ₂ n
+        v-mem   : SameMem after σ₂
 
     fenv : Reg → Env → Env
     fenv x env = filterNM (λ w → not (bindMentions (regName x) w)) env
@@ -154,3 +156,4 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
                     (λ n nv nf → trans (r-real K n nv nf) (sym (other x v σ₂ n fx (fresh-not-real n (regName x) nf fx))))
                     (λ n vt na → trans (r-unas K n vt na) (sym (other x v σ₂ n fx (fresh-not-virtual n (regName x) vt fx))))
                     all-bind)
+             (λ n ne → other x v σ₂ n fx ne) (λ a → refl)
