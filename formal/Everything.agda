@@ -12,6 +12,7 @@ import Anamorph.Word.Bits
 import Anamorph.Word.BitLaws
 import Anamorph.Word.Arith
 import Anamorph.Word.Ring
+import Anamorph.Word.Shift
 import Anamorph.Prim
 import Anamorph.IR.Expr
 import Anamorph.IR.Typing
@@ -27,4 +28,7 @@ import Anamorph.IR.Simplify.Value.Laws
 import Anamorph.IR.Simplify.Value.Logic
 import Anamorph.IR.Simplify.Value.BinSem
 import Anamorph.IR.Simplify.Value.Bin
+import Anamorph.IR.Simplify.Value.Shift
+import Anamorph.IR.Simplify.Value.Width
+import Anamorph.IR.Simplify.Value
 import Anamorph.IR.Range
