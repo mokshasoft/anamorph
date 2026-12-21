@@ -18,7 +18,7 @@ open import Data.List.Properties using (++-identityʳ)
 open import Data.Maybe.Base using (_>>=_; just)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst)
-open import Anamorph.IR.Typing using (bits)
+open import Anamorph.IR.Typing using (bits; _∶_)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
@@ -275,10 +275,11 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   -- -------------------------------------------------------------------------
   -- Every statement, and a list of them
 
-  -- The premise of the calls among the statements.
+  -- The premises of the statements: what each call reads and changes, and
+  -- each register write well typed.
   CallsOK : Stmt → Set
   CallsOK (Call t c args was) = CallSpec t c args was
-  CallsOK (Assign _ _)        = ⊤
+  CallsOK (Assign r e)        = e ∶ regW r
   CallsOK (Store _ _)         = ⊤
   CallsOK Ret                 = ⊤
   CallsOK (Goto _)            = ⊤
@@ -305,5 +306,5 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   -- Anamorph.Flow.Live.Parts): written one after another, they give what
   -- the whole write gives, on what is live after it.
   PartsEquiv : Set
-  PartsEquiv = ∀ r e L ss σ v → usedParts cfg r e L ≡ Just ss → Ok (regs σ) → evalS σ e ≡ just v
+  PartsEquiv = ∀ r e L ss σ v → e ∶ regW r → usedParts cfg r e L ≡ Just ss → Ok (regs σ) → evalS σ e ≡ just v
              → PartsRun r e L ss σ v

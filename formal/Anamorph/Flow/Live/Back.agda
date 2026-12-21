@@ -26,8 +26,17 @@ open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.IR.Typing using (_∶_)
+open import Anamorph.IR.Eval using (Machine)
+open import Anamorph.IR.EvalI.Closed using (ClosedAgree)
+open import Anamorph.IR.Simplify.Typing using (simplifyT-t)
+open import Anamorph.Flow.Live.PartOf using (partOf-t; used-of; UsedFacts)
+open UsedFacts
 
-module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+-- (M₀, C₀: an evaluator's agreement on closed expressions, for the typing of
+-- what the simplifier gives; any machine will do.)
+module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
+            (M₀ : Machine) (C₀ : ClosedAgree M₀ (lcMachine cfg)) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd
@@ -59,18 +68,17 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   open ResOKs
 
   -- The parts are register writes: no calls among them.
-  parts-calls : ∀ cfg′ e (qs : List (Integer × Reg)) → AllCalls (map (partStmt cfg′ e) qs)
-  parts-calls cfg′ e []       = calls-[]
-  parts-calls cfg′ e (q ∷ qs) = calls-∷ tt (parts-calls cfg′ e qs)
+  -- The parts are register writes, well typed: no calls among them.
+  parts-calls : ∀ e (qs : List (Integer × Reg)) → bitwise e ≡ True → ∀ {W} → e ∶ W
+              → AllCalls (map (partStmt cfg e) qs)
+  parts-calls e []       bw te = calls-[]
+  parts-calls e (q ∷ qs) bw te =
+    calls-∷ (simplifyT-t M₀ (lcMachine cfg) C₀ (partOf cfg (regW (snd q)) (fst q) e) (partOf-t cfg e (regW (snd q)) (fst q) bw te))
+            (parts-calls e qs bw te)
 
-  used-calls′ : ∀ r e L ss (b : Bool)
-              → (if b then Nothing else Just (map (partStmt cfg e) (neededParts cfg r L))) ≡ Just ss → AllCalls ss
-  used-calls′ r e L ss True  ()
-  used-calls′ r e L ss False refl = parts-calls cfg e (neededParts cfg r L)
-
-  used-calls : ∀ r e L ss → usedParts cfg r e L ≡ Just ss → AllCalls ss
-  used-calls r e L ss h = used-calls′ r e L ss (null (neededParts cfg r L) || length (neededParts cfg r L) == length (partsAt cfg r) || not (bitwise e)
-                                                 || not (partsOK cfg r e L (neededParts cfg r L))) h
+  used-calls : ∀ r e L ss → e ∶ regW r → usedParts cfg r e L ≡ Just ss → AllCalls ss
+  used-calls r e L ss te u =
+    subst AllCalls (sym (u-ss (used-of cfg r e L ss u))) (parts-calls e (neededParts cfg r L) (u-bw (used-of cfg r e L ss u)) te)
 
   kept-ok : ∀ r e acc L → ResOK (Assign r e) acc L (stepKept cfg r e (acc , L))
   kept-ok r e acc L = res-ok (Assign r e ∷ []) refl (kept-sim r e L)
@@ -87,9 +95,9 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
             → Agree cfg RF (snd res) σ₁ σ₂ → Out σ₂ (outs so) [] L (setReg r v σ₁)
   parts-out r e L ss v (parts-run σ″ prun psame pmem pok) so a = parts-fin r v L (ok₁ a) (sims so a prun) psame pmem
 
-  parts-sim : PartsEquiv → ∀ r e L ss → usedParts cfg r e L ≡ Just ss
+  parts-sim : PartsEquiv → ∀ r e L ss → e ∶ regW r → usedParts cfg r e L ≡ Just ss
             → ∀ {acc res} (so : ResOKs ss acc L res) → Sim (outs so) (Assign r e) (snd res) L
-  parts-sim pe r e L ss u so {σ₁} {σ₂} a (xAssign {v = v} ev) = parts-out r e L ss v (pe r e L ss σ₁ v u (ok₁ a) ev) so a
+  parts-sim pe r e L ss te u so {σ₁} {σ₂} a (xAssign {v = v} ev) = parts-out r e L ss v (pe r e L ss σ₁ v te u (ok₁ a) ev) so a
 
   -- -------------------------------------------------------------------------
   -- Each statement, and the statements after it
@@ -116,7 +124,7 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   module _ (pe : PartsEquiv) where
     mutual
       step-ok : ∀ n s acc L → CallsOK s → ResOK s acc L (step cfg n s (acc , L))
-      step-ok n (Assign r e) acc L cs = assign-by n r e acc L (deadSet cfg L r e) refl
+      step-ok n (Assign r e) acc L cs = assign-by n r e acc L cs (deadSet cfg L r e) refl
       step-ok n (Call t (Std ks) args was) acc L cs = res-ok _ refl (std-call-sim t ks args was L cs)
       step-ok n (Call t (Own ks) args was) acc L cs = res-ok _ refl (own-call-sim t ks args was L cs)
       step-ok n (Todo x (ReadsRegs rs)) acc L cs = res-ok _ refl (todo-sim x (ReadsRegs rs) _ _ L)
@@ -129,21 +137,21 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
       step-ok n (Intrinsic x) acc L cs = res-ok _ refl (intrinsic-sim x L)
       step-ok n (Comment x) acc L cs = res-ok _ refl (comment-sim x L)
 
-      assign-by : ∀ n r e acc L (b : Bool) → deadSet cfg L r e ≡ b
+      assign-by : ∀ n r e acc L → e ∶ regW r → (b : Bool) → deadSet cfg L r e ≡ b
                 → ResOK (Assign r e) acc L (if b then (acc , L) else stepParts cfg n r e (acc , L))
-      assign-by n r e acc L True  d = res-ok [] refl (dead-sim r e L d)
-      assign-by n r e acc L False d = parts-ok n r e acc L
+      assign-by n r e acc L te True  d = res-ok [] refl (dead-sim r e L d)
+      assign-by n r e acc L te False d = parts-ok n r e acc L te
 
-      parts-ok : ∀ n r e acc L → ResOK (Assign r e) acc L (stepParts cfg n r e (acc , L))
-      parts-ok Done     r e acc L = kept-ok r e acc L
-      parts-ok (More n) r e acc L = used-by n r e acc L (usedParts cfg r e L) refl
+      parts-ok : ∀ n r e acc L → e ∶ regW r → ResOK (Assign r e) acc L (stepParts cfg n r e (acc , L))
+      parts-ok Done     r e acc L te = kept-ok r e acc L
+      parts-ok (More n) r e acc L te = used-by n r e acc L te (usedParts cfg r e L) refl
 
-      used-by : ∀ n r e acc L m → usedParts cfg r e L ≡ m → ResOK (Assign r e) acc L (stepUsed cfg n r e m (acc , L))
-      used-by n r e acc L Nothing   u = kept-ok r e acc L
-      used-by n r e acc L (Just ss) u =
-        res-ok (outs (steps-ok n ss acc L (used-calls r e L ss u)))
-               (shapes (steps-ok n ss acc L (used-calls r e L ss u)))
-               (parts-sim pe r e L ss u (steps-ok n ss acc L (used-calls r e L ss u)))
+      used-by : ∀ n r e acc L → e ∶ regW r → ∀ m → usedParts cfg r e L ≡ m → ResOK (Assign r e) acc L (stepUsed cfg n r e m (acc , L))
+      used-by n r e acc L te Nothing   u = kept-ok r e acc L
+      used-by n r e acc L te (Just ss) u =
+        res-ok (outs (steps-ok n ss acc L (used-calls r e L ss te u)))
+               (shapes (steps-ok n ss acc L (used-calls r e L ss te u)))
+               (parts-sim pe r e L ss te u (steps-ok n ss acc L (used-calls r e L ss te u)))
 
       steps-ok : ∀ n ss acc L → AllCalls ss → ResOKs ss acc L (stepAll cfg n ss (acc , L))
       steps-ok n []       acc L calls-[] = ress-ok [] refl (λ a x → nil-out a x)

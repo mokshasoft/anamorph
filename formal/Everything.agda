@@ -48,3 +48,4 @@ import Anamorph.Flow.Live.Dse
 import Anamorph.Word.Slice
 import Anamorph.IR.EvalI.Closed
 import Anamorph.Flow.Live.PartOf
+import Anamorph.Flow.Live.Parts

@@ -10,8 +10,10 @@
 --
 -- Where the liveness it is given is a solution (validLive, checked as dse
 -- runs) by each block's backBlock (Anamorph.Flow.Live.Back); else dse keeps
--- the blocks as they are. The premises are those of backBlock: what each
--- call reads and changes (CallSpec), and PartsEquiv.
+-- the blocks as they are. The premises: of each statement, what a call
+-- reads and changes (CallSpec) and a register write well typed; and the
+-- float operations of the evaluator the liveness simplifies with, the
+-- model's (FloatsOK).
 module Anamorph.Flow.Live.Dse where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing)
@@ -27,6 +29,7 @@ open import Anamorph.Flow.Live
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.Back
+open import Anamorph.Flow.Live.Parts using (FloatsOK; module PartsOK)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Sem.Graph
@@ -35,6 +38,7 @@ open import Anamorph.Prim.Names.Laws
 open import Anamorph.Prim.Names.Maps
 
 import Haskell.Prim.Maybe as HM
+import Data.Integer.Base
 open import Haskell.Data.Maybe using (isJust)
 
 -- How a run ends, seen alike.
@@ -69,11 +73,15 @@ nth-in (1+ v) (t ∷ ts) a h   = in-there (nth-in v ts a h)
 ∈-unions-map f (x ∷ xs) a n in-here      t = ∈-unionˡ n (f x) (unionsN (map f xs)) t
 ∈-unions-map f (x ∷ xs) a n (in-there i) t = ∈-unionʳ n (f x) (unionsN (map f xs)) (∈-unions-map f xs a n i t)
 
-module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd
-  open Back cfg F RF Wd
+  -- (any state, for the typing of what the simplifier gives)
+  σ₀ : St
+  σ₀ = st (λ _ → Data.Integer.Base.+_ 0) (λ _ → Data.Integer.Base.+_ 0)
+
+  open Back cfg F RF Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd FO σ₀)
   open Graph cfg F RF Wd
 
   -- The ending of a run of the blocks dse keeps.
@@ -219,6 +227,7 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
 
   -- dse is sound: what the blocks do from a state, what dse makes of them
   -- does from it, seen alike.
-  dse-ok : PartsEquiv → ∀ bs → (∀ b → In b bs → AllCalls (bStmts b)) → ∀ {a σ e fin} → Ok (regs σ)
+  dse-ok : ∀ bs → (∀ b → In b bs → AllCalls (bStmts b)) → ∀ {a σ e fin} → Ok (regs σ)
          → Runs bs a σ e fin → Done (dse cfg bs) a σ e fin
-  dse-ok pe bs calls o r = dse-by pe bs (liveness cfg bs) calls o r (validLive cfg bs (liveness cfg bs)) refl
+  dse-ok bs calls o r =
+    dse-by (PartsOK.partsEquiv cfg F RF Wd FO) bs (liveness cfg bs) calls o r (validLive cfg bs (liveness cfg bs)) refl

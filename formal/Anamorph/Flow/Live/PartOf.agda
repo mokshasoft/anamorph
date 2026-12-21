@@ -23,7 +23,12 @@ open import Data.Product.Base using (_×_; _,_; proj₁; proj₂; ∃-syntax)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
 
 open import Haskell.Prim using (if_then_else_)
-open import Haskell.Prim.Bool using (_&&_)
+open import Haskell.Prim.Bool using (_&&_; _||_; not)
+open import Haskell.Prim.Foldable using (null; length)
+open import Haskell.Prim.Eq using (_==_)
+open import Haskell.Prim.List using () renaming (map to map′)
+open import Anamorph.IR.Stmt using (Stmt)
+open import Anamorph.Prim.Names using (NameSet)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
@@ -271,3 +276,36 @@ module Value (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (σ : St) (FL : Flo
     un-case Clz      a w o v () _ _ _ _
     un-case Sat32    a w o v () _ _ _ _
     un-case (FpTo _) a w o v () _ _ _ _
+
+-- ---------------------------------------------------------------------------
+-- What usedParts checked, where it wrote parts
+
+record UsedFacts (cfg : LiveCfg) (r : Reg) (e : Expr) (L : NameSet) (ss : List Stmt) : Set where
+  constructor used-facts
+  field
+    u-bw : bitwise e ≡ true
+    u-ok : partsOK cfg r e L (neededParts cfg r L) ≡ true
+    u-ss : ss ≡ map′ (partStmt cfg e) (neededParts cfg r L)
+
+||-F : ∀ {a b : Bool} → (a || b) ≡ false → a ≡ false × b ≡ false
+||-F {false} {false} _ = refl , refl
+
+not-F : ∀ {a : Bool} → not a ≡ false → a ≡ true
+not-F {true} _ = refl
+
+used-by : ∀ cfg r e L ss (b : Bool)
+        → (null (neededParts cfg r L) || length (neededParts cfg r L) == length (partsAt cfg r) || not (bitwise e)
+           || not (partsOK cfg r e L (neededParts cfg r L))) ≡ b
+        → (if b then HM.Nothing else HM.Just (map′ (partStmt cfg e) (neededParts cfg r L))) ≡ HM.Just ss
+        → UsedFacts cfg r e L ss
+used-by cfg r e L ss false c refl =
+  used-facts (not-F (proj₁ (||-F {not (bitwise e)} (proj₂ (||-F {length (neededParts cfg r L) == length (partsAt cfg r)}
+                                                     (proj₂ (||-F {null (neededParts cfg r L)} c)))))))
+             (not-F (proj₂ (||-F {not (bitwise e)} (proj₂ (||-F {length (neededParts cfg r L) == length (partsAt cfg r)}
+                                                     (proj₂ (||-F {null (neededParts cfg r L)} c)))))))
+             refl
+
+used-of : ∀ cfg r e L ss → usedParts cfg r e L ≡ HM.Just ss → UsedFacts cfg r e L ss
+used-of cfg r e L ss h =
+  used-by cfg r e L ss (null (neededParts cfg r L) || length (neededParts cfg r L) == length (partsAt cfg r) || not (bitwise e)
+                        || not (partsOK cfg r e L (neededParts cfg r L))) refl h
