@@ -20,4 +20,6 @@ import Anamorph.IR.EvalI.Model
 import Anamorph.IR.Equal
 import Anamorph.IR.Simplify
 import Anamorph.IR.Simplify.Typing
+import Anamorph.IR.Simplify.Value.Base
+import Anamorph.IR.Simplify.Value.Bounds
 import Anamorph.IR.Range

@@ -42,10 +42,12 @@ mkdir -p "$here/Anamorph/Prim"
 
 # The views of the simplifier's functions, for the proofs about them: the
 # cases a catch-all clause stands for, written out (scripts/views.py).
-mkdir -p "$here/Anamorph/IR/Simplify"
-python3 -I "$here/scripts/views.py" "$here/Anamorph/IR/Simplify.agda" \
-  "$here/Anamorph/IR/Simplify/Views.agda" Anamorph.IR.Simplify.Views > /dev/null \
-  || { echo "formal: scripts/views.py FAILED"; exit 1; }
+for m in IR/Simplify IR/Equal; do
+  mkdir -p "$here/Anamorph/$m"
+  python3 -I "$here/scripts/views.py" "$here/Anamorph/$m.agda" \
+    "$here/Anamorph/$m/Views.agda" "Anamorph.${m//\//.}.Views" > /dev/null \
+    || { echo "formal: scripts/views.py FAILED on $m"; exit 1; }
+done
 
 # The extracted Haskell of the main library (hs/) is committed: the cabal
 # library `formal` builds it, without Agda. agda2hs writes it here, and the
