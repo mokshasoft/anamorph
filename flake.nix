@@ -76,7 +76,7 @@
           ANAMORPH_AGDA_LIBS = agdaLibs;
         } ''
           cp -r ${./formal} formal && chmod -R u+w formal
-          bash formal/check.sh > summary.txt
+          bash formal/check.sh > summary.txt 2>&1 || { cat summary.txt; exit 1; }
           mkdir -p $out && cp summary.txt $out/
         '';
 
