@@ -3,3 +3,5 @@ _build.log
 spike/hs/
 # written by check.sh from ghc/Agrees.hs
 Anamorph/Prim/Agrees.agda
+# written by check.sh from Anamorph/IR/Simplify.agda (scripts/views.py)
+Anamorph/IR/Simplify/Views.agda

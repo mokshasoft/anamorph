@@ -40,6 +40,13 @@ mkdir -p "$here/Anamorph/Prim"
 ( cd "$here/ghc" && runghc -Wall -Werror -i. Agrees.hs ) > "$here/Anamorph/Prim/Agrees.agda" \
   || { echo "formal: ghc/Agrees.hs FAILED"; exit 1; }
 
+# The views of the simplifier's functions, for the proofs about them: the
+# cases a catch-all clause stands for, written out (scripts/views.py).
+mkdir -p "$here/Anamorph/IR/Simplify"
+python3 -I "$here/scripts/views.py" "$here/Anamorph/IR/Simplify.agda" \
+  "$here/Anamorph/IR/Simplify/Views.agda" Anamorph.IR.Simplify.Views > /dev/null \
+  || { echo "formal: scripts/views.py FAILED"; exit 1; }
+
 # The extracted Haskell of the main library (hs/) is committed: the cabal
 # library `formal` builds it, without Agda. agda2hs writes it here, and the
 # scope gate's formatter (tools/fmt-imports.py) puts its imports in the
