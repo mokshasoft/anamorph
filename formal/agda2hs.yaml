@@ -4,7 +4,8 @@
 # The trusted list (plan 0.16, section 2): each primitive of
 # formal/Anamorph/Prim.agda, and the GHC function that takes its place in
 # the extracted Haskell. For every input, the GHC function gives what the
-# Agda definition gives; a property test checks each.
+# Agda definition gives. Assumed (plan 0.16, section 2), checked only on
+# edge cases by formal/ghc/Agrees.hs.
 rewrites:
   - from: "Anamorph.Prim.addI"
     to: "(+)"
