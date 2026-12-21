@@ -1,0 +1,153 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: it reads Anamorph.IR.Stmt, which agda2hs compiles.)
+--
+-- The meaning of statements (plan 0.16, section 3): a state is the
+-- registers by name and the bytes by address; a statement takes a state to
+-- a state, and a call is seen (its target and the values of its
+-- arguments). It is core/Disasm/IR/Eval.hs's execStmt on the typed IR, with
+-- two things that file leaves out made parameters:
+--
+--  * The register file. Names overlap (the C28x's AL and AH are ACC): a
+--    write goes through `write`, and its laws are what the passes may
+--    assume of every architecture's register model: a write leaves what it
+--    does not overlap, decides what it wholly covers, and changes the rest
+--    of each name from that name alone; where a register is exactly its
+--    parts, the parts decide it (in the states that can be, `Ok`).
+--  * The world. What a call does is not known: `call` is a parameter, and
+--    what a pass assumes of it (which registers it reads, which it may
+--    change) is a premise of the theorem about the pass, said there.
+--
+-- A statement that has no meaning in a block (a jump, an unlifted
+-- instruction) has no step: the code has no behaviour there, and a pass may
+-- give it any.
+module Anamorph.Flow.Sem where
+
+open import Data.Bool.Base using (Bool; true; false; if_then_else_)
+open import Data.Integer.Base as ℤ using (ℤ; +_)
+open import Data.List.Base using (List; []; _∷_; _++_; upTo; foldr)
+open import Haskell.Prim.List using (map)
+open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
+open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _<_; _^_; _≡ᵇ_)
+open import Data.Nat.DivMod using (_/_; _%_)
+open import Data.Nat.Properties using (m^n≢0)
+open import Data.Char.Base using (Char)
+open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong)
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Eval
+open import Anamorph.IR.Typing using (bits)
+open import Anamorph.IR.Stmt
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit)
+open import Anamorph.Prim.Names using (NameSet)
+open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_)
+open import Anamorph.Word using (mod2)
+
+Name : Set
+Name = List Char
+
+-- ---------------------------------------------------------------------------
+-- States
+
+record St : Set where
+  constructor st
+  field
+    regs  : Name → ℤ
+    bytes : ℕ → ℤ
+open St public
+
+-- The float operations, as Anamorph.IR.Eval's machine has them.
+record Floats : Set where
+  field
+    fpArith : FpOp → ℕ → ℕ → ℕ → Maybe ℕ
+    fpRel   : FpRel → ℕ → ℕ → ℕ → Maybe Bool
+    fpFun   : FpFun → ℕ → Maybe ℕ
+    fpArith-< : ∀ {o w x y r} → fpArith o w x y ≡ just r → r < 2 ^ w
+    fpFun-<   : ∀ {o x r} → fpFun o x ≡ just r → r < 2 ^ 64
+open Floats public
+
+mach : Floats → St → Machine
+mach F σ = record
+  { reg = regs σ ; byte = bytes σ
+  ; fpArith = fpArith F ; fpRel = fpRel F ; fpFun = fpFun F
+  ; fpArith-< = fpArith-< F ; fpFun-< = fpFun-< F }
+
+-- ---------------------------------------------------------------------------
+-- The register file, as the liveness of a LiveCfg names it
+
+record RegFile (cfg : LiveCfg) : Set₁ where
+  field
+    Ok     : (Name → ℤ) → Set
+    write  : Reg → ℕ → (Name → ℤ) → (Name → ℤ)
+    write-ok : ∀ r v ρ → Ok ρ → Ok (write r v ρ)
+    -- a write leaves what it does not overlap
+    frame  : ∀ r v ρ n → n ∉N lcOverlaps cfg (regName r) → write r v ρ n ≡ ρ n
+    -- each name it changes, it changes from that name alone
+    local  : ∀ r v ρ ρ′ n → ρ n ≡ ρ′ n → write r v ρ n ≡ write r v ρ′ n
+    -- and what it wholly covers, from nothing
+    covers : ∀ r v ρ ρ′ n → n ∈N lcParts cfg (regName r) → write r v ρ n ≡ write r v ρ′ n
+    -- a register that is exactly its parts is what its parts are
+    halves : ∀ ρ ρ′ r h hs → Ok ρ → Ok ρ′ → lcSplit cfg r ≡ h ∷ hs
+           → (∀ p → p ∈N (h ∷ hs) → ρ p ≡ ρ′ p) → ρ r ≡ ρ′ r
+
+-- ---------------------------------------------------------------------------
+-- What is seen
+
+data Event : Set where
+  ECall : ℕ → List ℕ → Event
+
+-- What calls do: a function of the target, the arguments' values, the
+-- convention and the state. (What a pass may assume of it: a premise.)
+record World : Set where
+  field
+    call : ℕ → List ℕ → Conv → St → St
+open World public
+
+-- A store of `w` bits at `a`: w/8 bytes (at least one), little-endian,
+-- each at an address reduced to 64 bits (Anamorph.IR.Eval's load, the
+-- other way).
+putByte : ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
+putByte a v i m x = if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + (((v / 2 ^ (8 ℕ.* i)) ⦃ m^n≢0 2 (8 ℕ.* i) ⦄) % 256) else m x
+
+storeAt : ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
+storeAt w a v μ = foldr (putByte a v) μ (upTo (ℕ._⊔_ 1 (w / 8)))
+
+module Run (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+  open RegFile RF
+
+  evalS : St → Expr → Maybe ℕ
+  evalS σ e = Meaning.eval (mach F σ) e
+
+  evalAll : St → List Expr → Maybe (List ℕ)
+  evalAll σ []       = just []
+  evalAll σ (e ∷ es) = evalS σ e >>= λ v → evalAll σ es >>= λ vs → just (v ∷ vs)
+
+  setReg : Reg → ℕ → St → St
+  setReg r v σ = st (write r v (regs σ)) (bytes σ)
+
+  data Exec1 : St → Stmt → St → List Event → Set where
+    xAssign : ∀ {σ r e v} → evalS σ e ≡ just v → Exec1 σ (Assign r e) (setReg r v σ) []
+    xStore  : ∀ {σ a e x v} → evalS σ a ≡ just x → evalS σ e ≡ just v
+            → Exec1 σ (Store a e) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) []
+    xCall   : ∀ {σ t c args rs tv avs} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
+            → Exec1 σ (Call t c args rs) (call Wd tv avs c σ) (ECall tv avs ∷ [])
+    xComment   : ∀ {σ x} → Exec1 σ (Comment x) σ []
+    xIntrinsic : ∀ {σ x} → Exec1 σ (Intrinsic x) σ []
+
+  data Exec : St → List Stmt → St → List Event → Set where
+    xNil  : ∀ {σ} → Exec σ [] σ []
+    xCons : ∀ {σ σ′ σ″ s ss e e′} → Exec1 σ s σ′ e → Exec σ′ ss σ″ e′ → Exec σ (s ∷ ss) σ″ (e ++ e′)
+
+-- A store on memories that agree gives memories that agree.
+putByte-cong : ∀ a v i (m₁ m₂ : ℕ → ℤ) x → m₁ x ≡ m₂ x → putByte a v i m₁ x ≡ putByte a v i m₂ x
+putByte-cong a v i m₁ m₂ x h =
+  cong (λ z → if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + (((v / 2 ^ (8 ℕ.* i)) ⦃ m^n≢0 2 (8 ℕ.* i) ⦄) % 256) else z) h
+
+puts-same : ∀ a v (μ₁ μ₂ : ℕ → ℤ) → (∀ x → μ₁ x ≡ μ₂ x) → ∀ is x → foldr (putByte a v) μ₁ is x ≡ foldr (putByte a v) μ₂ is x
+puts-same a v μ₁ μ₂ h []       x = h x
+puts-same a v μ₁ μ₂ h (i ∷ is) x = putByte-cong a v i (foldr (putByte a v) μ₁ is) (foldr (putByte a v) μ₂ is) x (puts-same a v μ₁ μ₂ h is x)
+
+storeAt-same : ∀ (μ₁ μ₂ : ℕ → ℤ) → (∀ x → μ₁ x ≡ μ₂ x) → ∀ w a v x → storeAt w a v μ₁ x ≡ storeAt w a v μ₂ x
+storeAt-same μ₁ μ₂ h w a v x = puts-same a v μ₁ μ₂ h (upTo (ℕ._⊔_ 1 (w / 8))) x
