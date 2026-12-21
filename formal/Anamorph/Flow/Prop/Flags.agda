@@ -108,13 +108,6 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
   exec-++ {σ″ = σ″} {e′ = e′} (xCons {s = s} {ss = ss} {e = e₁} {e′ = e₂} x xs) y =
     subst (Exec _ (s ∷ (ss ++ˡ _)) σ″) (sym (++-assoc e₁ e₂ e′)) (xCons x (exec-++ xs y))
 
-  -- The flag names: kept flags are the copies of no other name, nor saved values.
-  record FlagNames : Set where
-    field
-      flag-inj : ∀ j k → keptFlag pc j ≡ True → flagVar j ≡ flagVar k → j ≡ k
-      flag-was : ∀ j k → keptFlag pc j ≡ True → flagVar j ≡ flagVar k ++ "_was" → HP.⊥
-  open FlagNames public
-
   -- -------------------------------------------------------------------------
   -- A step
 
@@ -176,14 +169,6 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
       D-nil : D ≡ []
       D-nil = none-nil D (λ s t → absurd-D′ s (in-map-inv fw s (filter q′ (snd sa)) t))
 
-      ND′ : ∀ k b → Has k b (snd sa) → (k == regName r) ≡ False → bindMentions (regName x) b ≡ True
-          → pcVirtual pc k ≡ True ⊎ pcVirtual pc k ≡ False → pcVirtual pc k ≡ False
-      ND′ k b h ne mt (inj₁ v) = magic (absurd-in k b h (&&-I (not-I ne) (&&-I v mt)))
-      ND′ k b h ne mt (inj₂ v) = v
-
-      ND : ∀ k b → Has k b (snd sa) → (k == regName r) ≡ False → bindMentions (regName x) b ≡ True → pcVirtual pc k ≡ False
-      ND k b h ne mt = ND′ k b h ne mt (bool (pcVirtual pc k))
-
       ce : Clean asg e
       ce = proj₁ (O (Assign x e) (in-++ʰʳ _ D _ in-here)) e in-here
 
@@ -193,17 +178,16 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
       grew (Assign x e ∷ []) (cong (λ z → z ++ Assign x e ∷ fst sa) dn) (VarOK.after V) (VarOK.ran V) (VarOK.kept V)
 
     writeVar-step : ∀ (x r : Reg) (e : Expr) (sa : State) → Fresh (regName x) → regW x ≡ regW r → (Fresh (regName r) → HP.⊥)
-                  → (∀ j → keptFlag pc j ≡ True → flagVar j ≡ regName x → j ≡ regName r)
                   → (∀ {asg σ₁ σ₂} → Keeps asg (snd sa) σ₁ σ₂ → ev (hyb σ₁ σ₂) e ≡ ev σ₁ (RegE r))
                   → Step sa (writeVar pc x r e sa)
-    writeVar-step x r e sa fx wx nr XS hv K O =
+    writeVar-step x r e sa fx wx nr hv K O =
       writeVar-grew x r e sa (WV.D-nil x r e sa K O)
-        (WriteVar.ok FK K x r e fx wx (WV.ce x r e sa K O) (hv K) (WV.ND x r e sa K O) nr XS)
+        (WriteVar.ok FK K x r e fx wx (WV.ce x r e sa K O) (hv K) nr)
 
   -- -------------------------------------------------------------------------
   -- A flag's value saved, and a flag copied
 
-  module Copies (FK : FreshOK) (FN : FlagNames) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg) where
+  module Copies (FK : FreshOK) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg) where
     open PropValues cfg pc F RF FO pm
 
     sub-step : ∀ {sa sb sc : State} → sb ≡ sc → Step sa sb → Step sa sc
@@ -216,7 +200,6 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
       sub-step (sym (if-T (cong not u)))
         (writeVar-step FK (wasReg (bReg b)) (bReg b) (bVal b) sa (regName (bReg b) , inj₂ refl) refl
            (subst (λ z → Fresh z → HP.⊥) (sym (b-key (r-look K j b eq))) (b-nf (r-look K j b eq)))
-           (λ j′ kf e → magic (flag-was FN j′ (regName (bReg b)) kf e))
            (λ K′ → b-val (r-look K′ j b eq)))
         K O
 
@@ -232,7 +215,6 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
     copyDone-step b sa nr =
       writeVar-step FK (flagReg (bReg b)) (bReg b) (fromMaybe (RegE (bReg b)) (lookupE (bReg b) (snd sa))) sa
         (regName (bReg b) , inj₁ refl) refl nr
-        (λ j kf e → flag-inj FN j (regName (bReg b)) kf e)
         (λ K → p-v (pt K (bReg b) nr))
 
     mutual

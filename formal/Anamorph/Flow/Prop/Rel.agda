@@ -119,8 +119,6 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
       r-real : ∀ n → pcVirtual pc n ≡ False → (Fresh n → ⊥) → regs σ₁ n ≡ regs σ₂ n
       r-unas : ∀ n → pcVirtual pc n ≡ True → elem n asg ≡ False → regs σ₁ n ≡ regs σ₂ n
       r-bind : ∀ k b → Has k b env → BindOK k b σ₁ σ₂
-      r-sync : ∀ k r → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just r → lookupNM k env ≡ HM.Nothing
-             → mod2 (bits (regW r)) (regs σ₁ k) ≡ mod2 (bits (regW r)) (regs σ₂ (flagVar k))
   open Keeps public
 
   -- What a lookup finds holds.

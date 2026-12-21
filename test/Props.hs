@@ -19,7 +19,7 @@ import           CpuA32 (cpuA32Tests)
 import           CpuArm (cpuArmTests)
 import           CpuHexagon (cpuHexagonTests)
 import           Data.Bits (shiftL)
-import           Data.List (intercalate)
+import           Data.List (intercalate, isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
@@ -67,7 +67,7 @@ import           Disasm.IR
           rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
           rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
           rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
-  , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch)
+  , Stmt(Call, Goto, IfGoto, Ret, Set, Store, Switch, Todo)
   , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
   , flatModel
   , rmOverlaps
@@ -131,6 +131,8 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "function graphs are closed: link register returns" propLinkReturn
   , testProperty "propagation: modes the calling convention fixes" propModes
   , testProperty "propagation: flags that read each other" (propPasses flagSwap)
+  , testProperty "propagation: a mode set before an instruction not lifted" propModeTodo
+  , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
   , armTests
   , a32Tests
@@ -485,6 +487,48 @@ flagSwap = TProg
   , Block (addr 1) [ T.Set r (T.Bin T.Add (T.ZExt (T.RegE e)) (T.Shift T.Shl (T.ZExt (T.RegE b)) (T.cnst 1 :: T.Expr 'T.W8)))
                    | r <- take 1 tRegs ] (TTRet [ T.Arg r (T.RegE r) | r <- take 1 tRegs ]) ]
   where (e, b, tf) = case tFlags of { [x, y, z] -> (x, y, z); _ -> error "tFlags" }
+
+-- | A mode set before an instruction not lifted, read after it (a C28x
+-- library function, LPADDR): the instruction forgets every binding, so the
+-- set must stay where the read sees it. Propagation once dropped it and the
+-- read saw the mode the function was entered with.
+propModeTodo :: Property
+propModeTodo = counterexample (intercalate "\n" (map show out)) (not (any readsMode after) || any setsMode out)
+  where
+    rm = testRm { rmModes = ["tf"], rmModesAtCalls = [("tf", 0)]
+                , rmRegs = T.regFile (T.SomeReg mode : [ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews) }
+    (r0, mode) = case (tRegs, tFlags) of { (a : _, [_, _, c]) -> (a, c); _ -> error "tRegs" }
+    bs = [Block 0 [T.Set mode (T.cnst 1), T.Todo "LPADDR" T.ReadsAny, T.Set r0 (T.ZExt (T.RegE mode))] (TTRet [])]
+    out = concatMap (bStmts . lowerBlock) (propagateAll rm 0 (modeDataflow rm 0 bs) bs)
+    after = drop 1 (dropWhile (not . isTodo) out)
+    isTodo s = case s of { Todo _ _ -> True; _ -> False }
+    readsMode s = case s of { Set "r0" e -> "tf" `isInfixOf` show e; _ -> False }
+    setsMode s = case s of { Set "tf" _ -> True; _ -> False }
+
+-- | Programs of flags that read each other while what they read changes:
+-- copies in a circle, values saved, and saved again (where a flag copied
+-- or saved can be left reading a variable written after).
+genFlagProg :: Gen TProg
+genFlagProg = do
+  n <- choose (1, 3)
+  TProg <$> mapM (\i -> if i + 1 < n then blk i else lastBlk i) [0 .. n - 1]
+  where
+    blk i = do
+      ss <- choose (2, 10) >>= \k -> vectorOf k stmt
+      Block (addr i) ss <$> term i
+    lastBlk i = do
+      ss <- choose (2, 10) >>= \k -> vectorOf k stmt
+      pure (Block (addr i) ss tRet)
+    term i = frequency [ (1, pure tRet), (2, pure (TTFall (addr (i + 1)))), (2, TTIf <$> (T.RegE <$> elements tFlags) <*> pure (addr (i + 1)) <*> pure (addr (i + 1))) ]
+    stmt = frequency
+      [ (3, T.Set <$> elements tFlags <*> genTRel)
+      , (4, T.Set <$> elements tFlags <*> (T.RegE <$> elements tFlags))
+      , (3, T.Set <$> elements tFlags <*> (T.Not . T.RegE <$> elements tFlags))
+      , (2, (\f c t e -> T.Set f (T.Sel (T.RegE c) (T.RegE t) (T.RegE e)))
+              <$> elements tFlags <*> elements tFlags <*> elements tFlags <*> elements tFlags)
+      , (2, (\f o a b -> T.Set f (T.Logic o (T.RegE a) (T.RegE b))) <$> elements tFlags <*> elements [T.LAnd, T.LOr] <*> elements tFlags <*> elements tFlags)
+      , (3, T.Set <$> elements tRegs <*> genTSmall T.SW64)
+      , (1, (\r f -> T.Set r (T.ZExt (T.RegE f))) <$> elements tRegs <*> elements tFlags) ]
 
 propModes :: Property
 propModes = conjoin

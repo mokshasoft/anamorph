@@ -109,9 +109,7 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
     module WriteVar {asg : List String} {env : Env} {σ₁ σ₂ : St} (K : Keeps asg env σ₁ σ₂) (x r : Reg) (e : Expr)
              (fx : Fresh (regName x)) (wx : regW x ≡ regW r) (ce : Clean asg e)
              (hv : ev (hyb σ₁ σ₂) e ≡ ev σ₁ (RegE r))
-             (ND : ∀ k b → Has k b env → (k == regName r) ≡ False → bindMentions (regName x) b ≡ True → pcVirtual pc k ≡ False)
-             (nr : Fresh (regName r) → ⊥)
-             (XS : ∀ j → keptFlag pc j ≡ True → flagVar j ≡ regName x → j ≡ regName r) where
+             (nr : Fresh (regName r) → ⊥) where
 
       v : ℕ
       v = mod2 (bits (regW r)) (regs σ₁ (regName r))
@@ -150,33 +148,9 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
       all-bind : ∀ k b → Has k b env′ → BindOK k b σ₁ σ₂′
       all-bind k b h = bind-case k b (in-insert (HT._,_ k b) (regName r) (MkBind r (RegE x)) (fenv x env) h)
 
-      -- A kept flag left unbound: unbound before, its copy not x.
-      not-r : ∀ j → keptFlag pc j ≡ True → (j == regName r) ≡ False → flagVar j ≡ regName x → ⊥
-      not-r j kf f eq = T≢F (subst (λ z → (j == z) ≡ True) (XS j kf eq) (eqS-refl j)) f
-
-      sync-old : ∀ j (w : Reg) → (j == regName r) ≡ False → (m : HM.Maybe Bind) → lookupNM j env ≡ m
-               → keptFlag pc j ≡ True → pcRegAt pc j ≡ HM.Just w → lookupNM j (fenv x env) ≡ HM.Nothing
-               → mod2 (bits (regW w)) (regs σ₁ j) ≡ mod2 (bits (regW w)) (regs σ₂′ (flagVar j))
-      sync-old j w f HM.Nothing  eq kf ra lf =
-        trans (r-sync K j w kf ra eq) (cong (mod2 (bits (regW w))) (sym (other x v σ₂ (flagVar j) fx (not-r j kf f))))
-      sync-old j w f (HM.Just b) eq kf ra lf =
-        magic (T≢F (HT.fst (&&-T kf))
-                   (ND j b (lookup-has j env b eq) f (not-F (lookup-filter-out q j env b eq lf))))
-
-      sync-at : ∀ j (w : Reg) → (c : Bool) → (j == regName r) ≡ c → keptFlag pc j ≡ True → pcRegAt pc j ≡ HM.Just w
-              → (if c then HM.Just (MkBind r (RegE x)) else lookupNM j (fenv x env)) ≡ HM.Nothing
-              → mod2 (bits (regW w)) (regs σ₁ j) ≡ mod2 (bits (regW w)) (regs σ₂′ (flagVar j))
-      sync-at j w True  c kf ra ln = Just≢Nothing ln
-      sync-at j w False c kf ra ln = sync-old j w c (lookupNM j env) refl kf ra ln
-
-      all-sync : ∀ j (w : Reg) → keptFlag pc j ≡ True → pcRegAt pc j ≡ HM.Just w → lookupNM j env′ ≡ HM.Nothing
-               → mod2 (bits (regW w)) (regs σ₁ j) ≡ mod2 (bits (regW w)) (regs σ₂′ (flagVar j))
-      all-sync j w kf ra ln =
-        sync-at j w (j == regName r) refl kf ra (trans (sym (lookup-insert j (regName r) (MkBind r (RegE x)) (fenv x env))) ln)
-
       ok : VarOK asg σ₁ σ₂ x e env′
       ok = var-ok σ₂′ (xCons (xAssign (trans (hyb-same K e ce) hv)) xNil)
              (keeps (r-mem K) (r-ok₁ K) (write-ok x v (regs σ₂) (r-ok₂ K))
                     (λ n nv nf → trans (r-real K n nv nf) (sym (other x v σ₂ n fx (fresh-not-real n (regName x) nf fx))))
                     (λ n vt na → trans (r-unas K n vt na) (sym (other x v σ₂ n fx (fresh-not-virtual n (regName x) vt fx))))
-                    all-bind all-sync)
+                    all-bind)
