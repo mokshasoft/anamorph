@@ -42,10 +42,13 @@ import Anamorph.Flow.Prop.Values
 import Anamorph.Flow.Prop.Emit
 import Anamorph.Flow.Prop.Copy
 import Anamorph.Flow.Prop.Flags
+import Anamorph.Flow.Prop.EqE
+import Anamorph.Flow.Prop.Keep
 import Anamorph.Flow.Prop.Assign
 import Anamorph.Flow.Prop.Mem
 import Anamorph.Flow.Prop.Stmts
 import Anamorph.Flow.Prop.Block
+import Anamorph.Flow.Prop.BlockSim
 import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws
 import Anamorph.Flow.Sem

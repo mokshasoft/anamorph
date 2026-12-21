@@ -52,7 +52,24 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
     field
       fresh-virtual : ∀ n → Fresh n → pcVirtual pc n ≡ False
       fresh-own     : ∀ n m → Fresh m → n ∈N lcOverlaps cfg m → n ≡ m
+      -- a flag's variable is its own: no other name's, nor where a value
+      -- is saved or a flag copied after a call
+      flag-inj      : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ flagVar b → a ≡ b
+      flag-was      : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ flagVar b ++ "_was" → ⊥
+      flag-ret      : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ retName b → ⊥
+      -- a write changes a flag, or a fresh name, only if it is the one written
+      touched-flag  : ∀ k n → keptFlag pc k ≡ True → elem k (touched pc n) ≡ True → k ≡ n
+      touched-fresh : ∀ m n → Fresh m → elem m (touched pc n) ≡ True → m ≡ n
+      -- no kept flag is the empty name (keep passes it)
+      kept-name : keptFlag pc "" ≡ False
   open FreshOK public
+
+  -- Not equal, by the comparison.
+  ne-F : ∀ (k j : String) → (k == j) ≡ False → k ≡ j → ⊥
+  ne-F k .k f refl = T≢F (eqS-refl k) f
+
+  kept-virtual : ∀ (k : String) → keptFlag pc k ≡ True → pcVirtual pc k ≡ True
+  kept-virtual k t = HT.fst (&&-T t)
 
   module _ (FK : FreshOK) where
 
@@ -93,12 +110,12 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
     -- -----------------------------------------------------------------------
     -- x := e, then the binding of r to x
 
-    record VarOK (asg : List String) (σ₁ σ₂ : St) (x : Reg) (e : Expr) (env′ : Env) : Set where
+    record VarOK (P : String → Set) (asg : List String) (σ₁ σ₂ : St) (x : Reg) (e : Expr) (env′ : Env) : Set where
       constructor var-ok
       field
         after : St
         ran   : Exec σ₂ (Assign x e ∷ []) after []
-        kept  : Keeps asg env′ σ₁ after
+        kept  : Keeps′ P asg env′ σ₁ after
         v-frame : ∀ n → (n ≡ regName x → ⊥) → regs after n ≡ regs σ₂ n
         v-mem   : SameMem after σ₂
 
@@ -108,10 +125,20 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
     Just≢Nothing : ∀ {B C : Set} {b : B} → HM.Just b ≡ HM.Nothing → C
     Just≢Nothing ()
 
-    module WriteVar {asg : List String} {env : Env} {σ₁ σ₂ : St} (K : Keeps asg env σ₁ σ₂) (x r : Reg) (e : Expr)
+    -- What a write of x for r asks: the names (rw, xk), and that no
+    -- binding of a virtual register but r's reads x (else it is written out).
+    record VarIn (env : Env) (x r : Reg) : Set where
+      constructor var-in
+      field
+        rw : FlagW (regName r) r
+        xk : ∀ k → keptFlag pc k ≡ True → flagVar k ≡ regName x → k ≡ regName r
+        dn : ∀ k b → Has k b env → pcVirtual pc k ≡ True → (k ≡ regName r → ⊥) → bindMentions (regName x) b ≡ False
+
+    module WriteVar {P : String → Set} {asg : List String} {env : Env} {σ₁ σ₂ : St} (K : Keeps′ P asg env σ₁ σ₂) (x r : Reg) (e : Expr)
              (fx : Fresh (regName x)) (wx : regW x ≡ regW r) (se : ev σ₂ e ≡ ev (hyb σ₁ σ₂) e)
              (hv : ev (hyb σ₁ σ₂) e ≡ ev σ₁ (RegE r))
-             (nr : Fresh (regName r) → ⊥) (nr′ : NoRet (regName r)) where
+             (nr : Fresh (regName r) → ⊥) (nr′ : NoRet (regName r)) (VI : VarIn env x r) where
+      open VarIn VI
 
       v : ℕ
       v = mod2 (bits (regW r)) (regs σ₁ (regName r))
@@ -133,11 +160,11 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
                                  (write-read x v (regs σ₂) (r-ok₂ K) lt))
 
       new-bind : ∀ k b → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (RegE x)) → BindOK k b σ₁ σ₂′
-      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr nr′ (subst (RegE x ∶_) wx tReg) new-val
+      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr nr′ (subst (RegE x ∶_) wx tReg) rw new-val
 
       old-bind′ : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂ → BindOK k b σ₁ σ₂′
       old-bind′ k b h B =
-        bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B)
+        bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
                 (trans (keeps-value x v σ₁ σ₂ (bVal b) fx (not-T (in-filter-pass q (HT._,_ k b) env h))) (b-val B))
 
       old-bind : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂′
@@ -150,10 +177,31 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
       all-bind : ∀ k b → Has k b env′ → BindOK k b σ₁ σ₂′
       all-bind k b h = bind-case k b (in-insert (HT._,_ k b) (regName r) (MkBind r (RegE x)) (fenv x env) h)
 
-      ok : VarOK asg σ₁ σ₂ x e env′
+      -- A flag not bound after was not bound before, and its variable is not x.
+      flag-var : ∀ k qr → keptFlag pc k ≡ True → (k == regName r) ≡ False → InVar σ₁ σ₂ k qr ⊎ P k → InVar σ₁ σ₂′ k qr ⊎ P k
+      flag-var k qr kf ne (inj₁ iv) =
+        inj₁ (trans (cong (mod2 (bits (regW qr))) (other x v σ₂ (flagVar k) fx (λ eq → ne-F k (regName r) ne (xk k kf eq)))) iv)
+      flag-var k qr kf ne (inj₂ p) = inj₂ p
+
+      flag-old : ∀ k qr → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just qr → (k == regName r) ≡ False
+               → (m : HM.Maybe Bind) → lookupNM k env ≡ m → lookupNM k (fenv x env) ≡ HM.Nothing → InVar σ₁ σ₂′ k qr ⊎ P k
+      flag-old k qr kf pq ne HM.Nothing  eq n = flag-var k qr kf ne (r-flag K k qr kf pq eq)
+      flag-old k qr kf pq ne (HM.Just b) eq n =
+        magic (T≢F (not-F (lookup-filter-out q k env b eq n)) (dn k b (lookup-has k env b eq) (kept-virtual k kf) (ne-F k (regName r) ne)))
+
+      flag-at : ∀ k qr → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just qr → (c : Bool) → (k == regName r) ≡ c
+              → (if c then HM.Just (MkBind r (RegE x)) else lookupNM k (fenv x env)) ≡ HM.Nothing → InVar σ₁ σ₂′ k qr ⊎ P k
+      flag-at k qr kf pq True  c ()
+      flag-at k qr kf pq False c n = flag-old k qr kf pq c (lookupNM k env) refl n
+
+      all-flag : ∀ k qr → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just qr → lookupNM k env′ ≡ HM.Nothing → InVar σ₁ σ₂′ k qr ⊎ P k
+      all-flag k qr kf pq n =
+        flag-at k qr kf pq (k == regName r) refl (trans (sym (lookup-insert k (regName r) (MkBind r (RegE x)) (fenv x env))) n)
+
+      ok : VarOK P asg σ₁ σ₂ x e env′
       ok = var-ok σ₂′ (xCons (xAssign (trans se hv)) xNil)
              (keeps (r-mem K) (r-ok₁ K) (write-ok x v (regs σ₂) (r-ok₂ K))
                     (λ n nv nf → trans (r-real K n nv nf) (sym (other x v σ₂ n fx (fresh-not-real n (regName x) nf fx))))
                     (λ n vt na → trans (r-unas K n vt na) (sym (other x v σ₂ n fx (fresh-not-virtual n (regName x) vt fx))))
-                    all-bind)
+                    all-bind all-flag)
              (λ n ne → other x v σ₂ n fx ne) (λ a → refl)

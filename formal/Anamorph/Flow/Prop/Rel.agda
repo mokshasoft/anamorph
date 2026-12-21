@@ -103,6 +103,14 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
   hyb : St → St → St
   hyb σ₁ σ₂ = st (λ n → if pcVirtual pc n then regs σ₁ n else regs σ₂ n) (bytes σ₂)
 
+  -- A flag's register has the width the register model gives the flag.
+  FlagW : String → Reg → Set
+  FlagW k r = ∀ q → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just q → regW r ≡ regW q
+
+  -- A flag in its variable, read at its width.
+  InVar : St → St → String → Reg → Set
+  InVar σ₁ σ₂ k q = mod2 (bits (regW q)) (regs σ₂ (flagVar k)) ≡ mod2 (bits (regW q)) (regs σ₁ k)
+
   -- A binding holds: its register, in the first state, has the value its
   -- expression has in the hybrid.
   record BindOK (k : String) (b : Bind) (σ₁ σ₂ : St) : Set where
@@ -112,11 +120,13 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
       b-nf  : Fresh k → ⊥
       b-nr  : NoRet k
       b-ty  : bVal b ∶ regW (bReg b)
+      b-w   : FlagW k (bReg b)
       b-val : ev (hyb σ₁ σ₂) (bVal b) ≡ ev σ₁ (RegE (bReg b))
   open BindOK public
 
-  -- asg: the virtual registers the function assigns.
-  record Keeps (asg : List String) (env : Env) (σ₁ σ₂ : St) : Set where
+  -- asg: the virtual registers the function assigns. A flag not bound is
+  -- in its variable, but where P says (a call's flags, until copied).
+  record Keeps′ (P : String → Set) (asg : List String) (env : Env) (σ₁ σ₂ : St) : Set where
     constructor keeps
     field
       r-mem  : SameMem σ₁ σ₂
@@ -125,10 +135,17 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
       r-real : ∀ n → pcVirtual pc n ≡ False → (Fresh n → ⊥) → regs σ₁ n ≡ regs σ₂ n
       r-unas : ∀ n → pcVirtual pc n ≡ True → elem n asg ≡ False → regs σ₁ n ≡ regs σ₂ n
       r-bind : ∀ k b → Has k b env → BindOK k b σ₁ σ₂
-  open Keeps public
+      r-flag : ∀ k q → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just q → lookupNM k env ≡ HM.Nothing → InVar σ₁ σ₂ k q ⊎ P k
+  open Keeps′ public
+
+  NoP : String → Set
+  NoP _ = ⊥
+
+  Keeps : List String → Env → St → St → Set
+  Keeps = Keeps′ NoP
 
   -- What a lookup finds holds.
-  r-look : ∀ {asg env σ₁ σ₂} → Keeps asg env σ₁ σ₂ → ∀ k b → lookupNM k env ≡ HM.Just b → BindOK k b σ₁ σ₂
+  r-look : ∀ {P asg env σ₁ σ₂} → Keeps′ P asg env σ₁ σ₂ → ∀ k b → lookupNM k env ≡ HM.Just b → BindOK k b σ₁ σ₂
   r-look {env = env} R k b h = r-bind R k b (lookup-has k env b h)
 
   -- An expression what is given may hold: it reads no virtual register
@@ -136,15 +153,15 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
   Clean : List String → Expr → Set
   Clean asg e = ∀ r → r ∈R regsOf e → elem (regName r) asg ≡ False
 
-  hyb-name : ∀ {asg env σ₁ σ₂} → Keeps asg env σ₁ σ₂ → (n : String) → elem n asg ≡ False
+  hyb-name : ∀ {P asg env σ₁ σ₂} → Keeps′ P asg env σ₁ σ₂ → (n : String) → elem n asg ≡ False
            → pcVirtual pc n ≡ True ⊎ pcVirtual pc n ≡ False → regs σ₂ n ≡ regs (hyb σ₁ σ₂) n
   hyb-name R n f (inj₁ v) = trans (sym (r-unas R n v f)) (sym (if-T v))
   hyb-name R n f (inj₂ v) = sym (if-F v)
 
-  hyb-named : ∀ {asg env σ₁ σ₂} → Keeps asg env σ₁ σ₂ → (e : Expr) → Clean asg e → (n : String)
+  hyb-named : ∀ {P asg env σ₁ σ₂} → Keeps′ P asg env σ₁ σ₂ → (e : Expr) → Clean asg e → (n : String)
             → Named (regsOf e) n → regs σ₂ n ≡ regs (hyb σ₁ σ₂) n
   hyb-named R e c n (r , i , refl) = hyb-name R (regName r) (c r i) (bool (pcVirtual pc (regName r)))
 
   -- On what is given, the hybrid is the second state.
-  hyb-same : ∀ {asg env σ₁ σ₂} → Keeps asg env σ₁ σ₂ → (e : Expr) → Clean asg e → ev σ₂ e ≡ ev (hyb σ₁ σ₂) e
+  hyb-same : ∀ {P asg env σ₁ σ₂} → Keeps′ P asg env σ₁ σ₂ → (e : Expr) → Clean asg e → ev σ₂ e ≡ ev (hyb σ₁ σ₂) e
   hyb-same {σ₁ = σ₁} {σ₂ = σ₂} R e c = eval-same F σ₂ (hyb σ₁ σ₂) (λ a → refl) e (λ n t → hyb-named R e c n (regs-in e n t))

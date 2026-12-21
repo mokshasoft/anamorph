@@ -51,14 +51,14 @@ suf-app ys x xs = ys ++ˡ (x ∷ []) , ++-assoc-cons ys x xs
 writeVar-suf : ∀ (cfg : PropCfg) (x r : Reg) (e : Expr) (st : State) → Suf (fst st) (fst (writeVar cfg x r e st))
 writeVar-suf cfg x r e st = suf-app (dropped cfg (regName x) (regName r) (snd st)) (Assign x e) (fst st)
 
-saveJ-suf : ∀ (cfg : PropCfg) (st : State) (b : Bind) → alwaysUnk (bVal b) ≡ True ⊎ alwaysUnk (bVal b) ≡ False
+saveJ-suf : ∀ (cfg : PropCfg) (st : State) (b : Bind) → saves b ≡ True ⊎ saves b ≡ False
           → Suf (fst st) (fst (saveAt cfg st (HM.Just b)))
-saveJ-suf cfg st b (inj₁ t) = subst (λ z → Suf (fst st) (fst z)) (sym (if-F (cong not t))) (suf-refl (fst st))
-saveJ-suf cfg st b (inj₂ f) = subst (λ z → Suf (fst st) (fst z)) (sym (if-T (cong not f))) (writeVar-suf cfg (wasReg (bReg b)) (bReg b) (bVal b) st)
+saveJ-suf cfg st b (inj₂ t) = subst (λ z → Suf (fst st) (fst z)) (sym (if-F t)) (suf-refl (fst st))
+saveJ-suf cfg st b (inj₁ f) = subst (λ z → Suf (fst st) (fst z)) (sym (if-T f)) (writeVar-suf cfg (wasReg (bReg b)) (bReg b) (bVal b) st)
 
 saveAt-suf : ∀ (cfg : PropCfg) (st : State) (m : HM.Maybe Bind) → Suf (fst st) (fst (saveAt cfg st m))
 saveAt-suf cfg st HM.Nothing  = suf-refl (fst st)
-saveAt-suf cfg st (HM.Just b) = saveJ-suf cfg st b (bool (alwaysUnk (bVal b)))
+saveAt-suf cfg st (HM.Just b) = saveJ-suf cfg st b (bool (saves b))
 
 save-suf : ∀ (cfg : PropCfg) (st : State) (j : String) → Suf (fst st) (fst (save cfg st j))
 save-suf cfg st j = saveAt-suf cfg st (lookupNM j (snd st))

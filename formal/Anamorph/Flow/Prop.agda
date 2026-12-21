@@ -425,10 +425,16 @@ wasReg : Reg → Reg
 wasReg r = MkReg (flagVar (regName r) ++ "_was") (regW r)
 {-# COMPILE AGDA2HS wasReg #-}
 
+-- A value worth saving: one known, and not a flag's copy already (whose
+-- variable a copy of another flag does not write).
+saves : Bind → Bool
+saves b = not (alwaysUnk (bVal b)) && not (isFlagCopy (regName (bReg b)) b)
+{-# COMPILE AGDA2HS saves #-}
+
 saveAt : PropCfg → State → Maybe Bind → State
 saveAt _   st Nothing  = st
 saveAt cfg st (Just b) =
-  if not (alwaysUnk (bVal b)) then writeVar cfg (wasReg (bReg b)) (bReg b) (bVal b) st else st
+  if saves b then writeVar cfg (wasReg (bReg b)) (bReg b) (bVal b) st else st
 {-# COMPILE AGDA2HS saveAt #-}
 
 save : PropCfg → State → String → State
