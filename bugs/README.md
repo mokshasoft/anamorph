@@ -40,7 +40,8 @@ reading the code; `survey` output read or counted (the firmware, or a
 corpus no round trip runs yet); `use` naming things in a real image; `image`
 the functions of a real image run beside their C (`roundtrip/functions.py`,
 `functions_c28x.py`); `type` a stronger type or a generated table;
-`objdump` a decoder's listing against llvm-objdump's. Two finders: the first
+`objdump` a decoder's listing against llvm-objdump's; `proof` a formal proof
+that would not go through (`formal/`). Two finders: the first
 found it first.
 
 **Kind**, what sort of mistake it was. Settled from the lines, not before

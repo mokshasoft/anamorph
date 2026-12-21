@@ -3,14 +3,14 @@ module Anamorph.IR.Simplify where
 import           Anamorph.IR.Equal (eqE)
 import           Anamorph.IR.EvalI (MachineI, bitsI, evalI, mod2I)
 import           Anamorph.IR.Expr
-  ( BinOp(Add, And, Mul, Or, SDiv, SMod, Sub, UDiv, UMod, Xor)
+  ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, Sub, UDiv, UMod, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , FpRel(FEq)
   , LogOp(LAnd, LOr)
   , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , ShOp(Shl, Shr)
-  , UnOp(Inv)
-  , W(W1, W8)
+  , UnOp(FpTo, Inv)
+  , W(W1, W32, W64, W8)
   , eqW
   , ltW
   , widthOf
@@ -188,9 +188,48 @@ only operand (Rel (FpIs FEq) x x') = eqE x x' && operand x
 only operand (Logic LAnd a b) = only operand a && only operand b
 only _ _ = False
 
+floatW :: W -> Bool
+floatW W32 = True
+floatW W64 = True
+floatW _ = False
+
+totalOp :: BinOp -> W -> Bool
+totalOp UDiv _ = False
+totalOp UMod _ = False
+totalOp SDiv _ = False
+totalOp SMod _ = False
+totalOp (Fp _) w = floatW w
+totalOp _ _ = True
+
+totalRel :: RelOp -> W -> Bool
+totalRel (FpIs _) w = floatW w
+totalRel _ _ = True
+
+totalUn :: UnOp -> W -> Bool
+totalUn (FpTo _) w = eqW w W64
+totalUn _ _ = True
+
+total :: Expr -> Bool
+total (Const _ _) = True
+total (RegE _) = True
+total (MemE _ a) = total a
+total (Unk _ _) = False
+total (Bin o a b) = totalOp o (widthOf a) && total a && total b
+total (Shift _ a c) = total a && total c
+total (Rel o a b) = totalRel o (widthOf a) && total a && total b
+total (Logic _ a b) = total a && total b
+total (Not a) = total a
+total (Un o a) = totalUn o (widthOf a) && total a
+total (ZExt _ a) = total a
+total (SExt _ a) = total a
+total (Trunc _ a) = total a
+total (Sel c a b) = total c && total a && total b
+
 numbers :: Expr -> Expr -> Bool
 numbers p (Rel (FpIs _) u v)
-  = stable u && stable v && only (\ x -> eqE x u || eqE x v) p
+  = stable u &&
+      stable v &&
+        total u && total v && only (\ x -> eqE x u || eqE x v) p
 numbers _ _ = False
 
 mapRel :: Maybe RelOp -> Expr -> Expr -> Maybe Expr
@@ -529,7 +568,7 @@ lOrAbsR _ _ _ next = next
 lOrAbsL :: Fuel -> Expr -> Expr -> Expr -> Expr
 lOrAbsL f (Logic LAnd q r) p next
   = if stable p && eqE r (notE f p) then logicE f LOr q p else
-      if stable p && eqE q (notE f p) then logicE f LOr r p else next
+      if stable p && eqE q (notE f p) then logicE f LOr p r else next
 lOrAbsL _ _ _ next = next
 
 lAndAbsR :: Fuel -> Expr -> Expr -> Expr -> Expr
@@ -541,7 +580,7 @@ lAndAbsR _ _ _ next = next
 lAndAbsL :: Fuel -> Expr -> Expr -> Expr -> Expr
 lAndAbsL f (Logic LOr q r) p next
   = if stable p && eqE r (notE f p) then logicE f LAnd q p else
-      if stable p && eqE q (notE f p) then logicE f LAnd r p else next
+      if stable p && eqE q (notE f p) then logicE f LAnd p r else next
 lAndAbsL _ _ _ next = next
 
 lOrNotR :: Fuel -> Expr -> Expr -> Expr -> Expr
