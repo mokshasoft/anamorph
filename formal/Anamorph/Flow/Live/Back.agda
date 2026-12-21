@@ -69,7 +69,8 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   used-calls′ r e L ss False refl = parts-calls cfg e (neededParts cfg r L)
 
   used-calls : ∀ r e L ss → usedParts cfg r e L ≡ Just ss → AllCalls ss
-  used-calls r e L ss h = used-calls′ r e L ss (null (neededParts cfg r L) || length (neededParts cfg r L) == length (partsAt cfg r) || not (bitwise e)) h
+  used-calls r e L ss h = used-calls′ r e L ss (null (neededParts cfg r L) || length (neededParts cfg r L) == length (partsAt cfg r) || not (bitwise e)
+                                                 || not (partsOK cfg r e L (neededParts cfg r L))) h
 
   kept-ok : ∀ r e acc L → ResOK (Assign r e) acc L (stepKept cfg r e (acc , L))
   kept-ok r e acc L = res-ok (Assign r e ∷ []) refl (kept-sim r e L)

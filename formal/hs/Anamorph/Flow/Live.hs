@@ -182,13 +182,48 @@ partStmt cfg e q
   = Assign (snd q)
       (simplifyT (lcMachine cfg) (partOf cfg (regW (snd q)) (fst q) e))
 
+partNames :: [(Integer, Reg)] -> [String]
+partNames qs = map (\ q -> regName (snd q)) qs
+
+fitsOK :: Reg -> [(Integer, Reg)] -> Bool
+fitsOK r qs
+  = all
+      (\ q -> (<=) ((+) (fst q) (bitsI (regW (snd q)))) (bitsI (regW r)))
+      qs
+
+liveOK :: LiveCfg -> Reg -> [(Integer, Reg)] -> NameSet -> Bool
+liveOK cfg r qs live
+  = all (\ n -> not (memberN n live) || elem n (partNames qs))
+      (lcOverlaps cfg (regName r) ++
+         concatMap (\ q -> lcOverlaps cfg (regName (snd q))) qs)
+
+clearOf ::
+        LiveCfg -> Expr -> (Integer, Reg) -> (Integer, Reg) -> Bool
+clearOf cfg e q q2
+  = not (elem (regName (snd q)) (lcOverlaps cfg (regName (snd q2))))
+      &&
+      all (\ n -> not (elem n (lcOverlaps cfg (regName (snd q)))))
+        (stmtNames (partStmt cfg e q2))
+
+orderOK :: LiveCfg -> Expr -> [(Integer, Reg)] -> Bool
+orderOK _ _ [] = True
+orderOK cfg e (q : qs)
+  = all (clearOf cfg e q) qs && orderOK cfg e qs
+
+partsOK ::
+        LiveCfg -> Reg -> Expr -> NameSet -> [(Integer, Reg)] -> Bool
+partsOK cfg r e live qs
+  = fitsOK r qs && liveOK cfg r qs live && orderOK cfg e qs
+
 usedParts :: LiveCfg -> Reg -> Expr -> NameSet -> Maybe [Stmt]
 usedParts cfg r e live
   = if
       null (neededParts cfg r live) ||
         (Prelude.==) (length (neededParts cfg r live))
           (length (partsAt cfg r))
-          || not (bitwise e)
+          ||
+          not (bitwise e) ||
+            not (partsOK cfg r e live (neededParts cfg r live))
       then Nothing else
       Just (map (partStmt cfg e) (neededParts cfg r live))
 

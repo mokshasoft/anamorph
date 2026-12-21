@@ -32,7 +32,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (MachineI; bitsI)
 open import Anamorph.IR.Simplify using (simplifyT; cnst; resize; Fuel; Done; More; dbl)
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim using (addI; divI; pow2; eqI)
+open import Anamorph.Prim using (addI; divI; pow2; eqI; leI)
 open import Anamorph.Prim.Names
 open import Haskell.Data.Maybe using (isJust; isNothing; mapMaybe)
 
@@ -199,9 +199,44 @@ partStmt : LiveCfg → Expr → Integer × Reg → Stmt
 partStmt cfg e q = Assign (snd q) (simplifyT (lcMachine cfg) (partOf cfg (regW (snd q)) (fst q) e))
 {-# COMPILE AGDA2HS partStmt #-}
 
+-- What is checked of the parts before they are written in place of the
+-- whole (Anamorph.Flow.Live.Parts proves them so): each lies within the
+-- register; of what overlaps the register or a part, only the parts written
+-- are live; and no part's write changes a part written before it, or what a
+-- part written after it reads.
+partNames : List (Integer × Reg) → List String
+partNames qs = map (λ q → regName (snd q)) qs
+{-# COMPILE AGDA2HS partNames #-}
+
+fitsOK : Reg → List (Integer × Reg) → Bool
+fitsOK r qs = all (λ q → leI (addI (fst q) (bitsI (regW (snd q)))) (bitsI (regW r))) qs
+{-# COMPILE AGDA2HS fitsOK #-}
+
+liveOK : LiveCfg → Reg → List (Integer × Reg) → NameSet → Bool
+liveOK cfg r qs live =
+  all (λ n → not (memberN n live) || elem n (partNames qs))
+      (lcOverlaps cfg (regName r) ++ concatMap (λ q → lcOverlaps cfg (regName (snd q))) qs)
+{-# COMPILE AGDA2HS liveOK #-}
+
+clearOf : LiveCfg → Expr → Integer × Reg → Integer × Reg → Bool
+clearOf cfg e q q2 =
+  not (elem (regName (snd q)) (lcOverlaps cfg (regName (snd q2))))
+  && all (λ n → not (elem n (lcOverlaps cfg (regName (snd q))))) (stmtNames (partStmt cfg e q2))
+{-# COMPILE AGDA2HS clearOf #-}
+
+orderOK : LiveCfg → Expr → List (Integer × Reg) → Bool
+orderOK _   _ []       = True
+orderOK cfg e (q ∷ qs) = all (clearOf cfg e q) qs && orderOK cfg e qs
+{-# COMPILE AGDA2HS orderOK #-}
+
+partsOK : LiveCfg → Reg → Expr → NameSet → List (Integer × Reg) → Bool
+partsOK cfg r e live qs = fitsOK r qs && liveOK cfg r qs live && orderOK cfg e qs
+{-# COMPILE AGDA2HS partsOK #-}
+
 usedParts : LiveCfg → Reg → Expr → NameSet → Maybe (List Stmt)
 usedParts cfg r e live =
   if null (neededParts cfg r live) || length (neededParts cfg r live) == length (partsAt cfg r) || not (bitwise e)
+     || not (partsOK cfg r e live (neededParts cfg r live))
   then Nothing
   else Just (map (partStmt cfg e) (neededParts cfg r live))
 {-# COMPILE AGDA2HS usedParts #-}
