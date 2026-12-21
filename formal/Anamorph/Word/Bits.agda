@@ -14,12 +14,16 @@ open import Data.Bool.Properties as BP using ()
 open import Data.Empty using (⊥-elim)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _+_; _*_; _∸_; _^_; _≤_; _<_; z≤n; s≤s; _<ᵇ_; _≡ᵇ_; _/_; _%_; NonZero)
 open import Data.Nat.DivMod using (m≡m%n+[m/n]*n; m%n<n; +-distrib-/; m*n/n≡m; [m+kn]%n≡m%n; m<n⇒m/n≡0;
-                                   m/n/o≡m/[n*o]; m%[n*o]/o≡m/o%n; m/n≤m; m<n⇒m%n≡m)
+                                   m/n/o≡m/[n*o]; m%[n*o]/o≡m/o%n; m/n≤m; m<n⇒m%n≡m; n/1≡n; n%1≡0)
 open import Data.Nat.Properties as NP using (m^n≢0; *-comm; +-comm; m+n≡0⇒m≡0; m+n≡0⇒n≡0; ≤-trans; ≤-refl;
                                             +-mono-<-≤; +-mono-≤-<; <-≤-trans; ≤-pred; n≤1+n)
+open import Data.Integer.Base using (+_)
+open import Data.Product.Base using (∃; _,_)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst)
 
-open import Anamorph.Word using (odd; bit; bitsOf; bitsAt; andN; orN; xorN; modulus)
+open import Anamorph.Word using (odd; bit; bitsOf; bitsAt; andN; orN; xorN; modulus; mod2; shiftRℕ)
+open import Anamorph.Word.Laws using (mod2-<)
 
 -- | Bit i of n.
 bitAt : ℕ → ℕ → Bool
@@ -138,3 +142,73 @@ orN-bit m n i = bitsOf-bit′ _∨_ refl (m + n) m n ≤-refl i
 
 xorN-bit : ∀ m n i → bitAt (xorN m n) i ≡ (bitAt m i xor bitAt n i)
 xorN-bit m n i = bitsOf-bit′ _xor_ refl (m + n) m n ≤-refl i
+
+-- ---------------------------------------------------------------------------
+-- Powers of two
+
+-- | x / 2^k: the bits from k up.
+div-bit : ∀ k x i → bitAt (shiftRℕ x k) i ≡ bitAt x (k + i)
+div-bit zero    x i = cong (λ z → bitAt z i) (n/1≡n x)
+div-bit (suc k) x i =
+  trans (cong (λ z → bitAt z i) (sym (m/n/o≡m/[n*o] x 2 (2 ^ k) ⦃ _ ⦄ ⦃ m^n≢0 2 k ⦄ ⦃ m^n≢0 2 (suc k) ⦄)))
+        (div-bit k (x / 2) i)
+
+-- the same number, divided by
+%-cong : ∀ x {d e} .⦃ _ : NonZero d ⦄ .⦃ _ : NonZero e ⦄ → d ≡ e → x % d ≡ x % e
+%-cong x refl = refl
+
+-- x mod 2^(w+1), halved, is x halved mod 2^w; its low bit is x's
+mod2-half : ∀ x w → (x % 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄ / 2 ≡ ((x / 2) % 2 ^ w) ⦃ m^n≢0 2 w ⦄
+mod2-half x w =
+  trans (cong (_/ 2) (%-cong x ⦃ m^n≢0 2 (suc w) ⦄ ⦃ NP.m*n≢0 (2 ^ w) 2 ⦃ m^n≢0 2 w ⦄ ⦄ (*-comm 2 (2 ^ w))))
+        (m%[n*o]/o≡m/o%n x (2 ^ w) 2 ⦃ m^n≢0 2 w ⦄ ⦃ _ ⦄ ⦃ NP.m*n≢0 (2 ^ w) 2 ⦃ m^n≢0 2 w ⦄ ⦄)
+
+mod2-low : ∀ x w → odd ((x % 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄) ≡ odd x
+mod2-low x w = cong (λ z → z ≡ᵇ 1) (sym (trans (cong (_% 2) (m≡m%n+[m/n]*n x (2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄))
+  (trans (cong (λ z → ((x % 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄ + z) % 2) (rearr x w))
+         ([m+kn]%n≡m%n ((x % 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄) ((x / 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄ * 2 ^ w) 2))))
+  where rearr : ∀ x w → (x / 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄ * 2 ^ suc w ≡ (x / 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄ * 2 ^ w * 2
+        rearr x w = trans (cong ((x / 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄ *_) (*-comm 2 (2 ^ w)))
+                          (sym (NP.*-assoc ((x / 2 ^ suc w) ⦃ m^n≢0 2 (suc w) ⦄) (2 ^ w) 2))
+
+-- | x mod 2^w: the bits below w.
+mod-bit : ∀ w x i → bitAt (mod2 w (+ x)) i ≡ (bitAt x i ∧ (i <ᵇ w))
+mod-bit zero    x i = trans (cong (λ z → bitAt z i) (n%1≡0 x)) (trans (bitAt-0 i) (sym (BP.∧-zeroʳ (bitAt x i))))
+mod-bit (suc w) x zero = trans (mod2-low x w) (sym (BP.∧-identityʳ (odd x)))
+mod-bit (suc w) x (suc i) =
+  trans (cong (λ z → bitAt z i) (mod2-half x w)) (mod-bit w (x / 2) i)
+
+twice : ∀ x k → x * 2 ^ suc k ≡ 2 * (x * 2 ^ k)
+twice x k = trans (sym (NP.*-assoc x 2 (2 ^ k)))
+                  (trans (cong (_* 2 ^ k) (*-comm x 2)) (NP.*-assoc 2 x (2 ^ k)))
+
+-- | x * 2^k: the bits of x, k up.
+mul-bit : ∀ k x i → bitAt (x * 2 ^ k) i ≡ (if i <ᵇ k then false else bitAt x (i ∸ k))
+mul-bit zero    x i = cong (λ z → bitAt z i) (NP.*-identityʳ x)
+mul-bit (suc k) x zero = trans (cong odd (twice x k)) (low false (x * 2 ^ k))
+mul-bit (suc k) x (suc i) =
+  trans (cong (λ z → bitAt z i) (trans (cong (_/ 2) (twice x k)) (2*-/2 (x * 2 ^ k)))) (mul-bit k x i)
+
+-- | Below 2^w: no bit from w up.
+below-bit : ∀ w x j → x < 2 ^ w → bitAt x (w + j) ≡ false
+below-bit w x j lt =
+  trans (sym (div-bit w x j))
+        (trans (cong (λ z → bitAt z j) (m<n⇒m/n≡0 ⦃ m^n≢0 2 w ⦄ lt)) (bitAt-0 j))
+
+-- i is below w, or w + j
+below-or : ∀ w i → (i <ᵇ w) ≡ true ⊎ ∃ λ j → i ≡ w + j
+below-or zero    i       = inj₂ (i , refl)
+below-or (suc w) zero    = inj₁ refl
+below-or (suc w) (suc i) = mapS (below-or w i)
+  where mapS : (i <ᵇ w) ≡ true ⊎ ∃ (λ j → i ≡ w + j) → (suc i <ᵇ suc w) ≡ true ⊎ ∃ (λ j → suc i ≡ suc w + j)
+        mapS (inj₁ p)       = inj₁ p
+        mapS (inj₂ (j , e)) = inj₂ (j , cong suc e)
+
+-- | No bit from w up: below 2^w.
+bit-below : ∀ w x → (∀ j → bitAt x (w + j) ≡ false) → x < 2 ^ w
+bit-below w x clear = subst (_< 2 ^ w) (bit-ext (mod2 w (+ x)) x same) (mod2-< w (+ x))
+  where same : ∀ i → bitAt (mod2 w (+ x)) i ≡ bitAt x i
+        same i = trans (mod-bit w x i) (by (below-or w i))
+          where by : (i <ᵇ w) ≡ true ⊎ ∃ (λ j → i ≡ w + j) → (bitAt x i ∧ (i <ᵇ w)) ≡ bitAt x i
+                by (inj₁ p) = trans (cong (bitAt x i ∧_) p) (BP.∧-identityʳ (bitAt x i))
+                by (inj₂ (j , refl)) = trans (cong (_∧ ((w + j) <ᵇ w)) (clear j)) (sym (clear j))
