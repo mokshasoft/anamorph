@@ -35,6 +35,7 @@ library formal
   default-language: Haskell2010
   exposed-modules:
       Anamorph.Flow.Live
+      Anamorph.Flow.Prop
       Anamorph.IR.Equal
       Anamorph.IR.EvalI
       Anamorph.IR.Expr

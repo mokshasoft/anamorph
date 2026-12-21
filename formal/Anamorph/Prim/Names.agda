@@ -18,7 +18,7 @@
 module Anamorph.Prim.Names where
 
 open import Haskell.Prelude
-open import Haskell.Data.Maybe using (isJust; fromMaybe)
+open import Haskell.Data.Maybe using (isJust; fromMaybe; mapMaybe)
 
 -- ---------------------------------------------------------------------------
 -- Sets of names (Data.Set String)
@@ -116,3 +116,68 @@ insertWithM f k v m = case lookupM k m of λ where
 -- Data.Map's fromListWith f: each pair inserted in turn, with f.
 fromListWithM : {a : Set} → (a → a → a) → List (Integer × a) → AddrMap a
 fromListWithM f xs = foldl (λ m kv → insertWithM f (fst kv) (snd kv) m) [] xs
+
+-- ---------------------------------------------------------------------------
+-- Maps by name (Data.Map String a): a list of pairs, by name in order,
+-- each name once, as Data.Map keeps them, so its toList is the Haskell one.
+
+NameMap : Set → Set
+NameMap a = List (String × a)
+
+emptyNM : {a : Set} → NameMap a
+emptyNM = []
+
+singletonNM : {a : Set} → String → a → NameMap a
+singletonNM k v = (k , v) ∷ []
+
+lookupNM : {a : Set} → String → NameMap a → Maybe a
+lookupNM k []             = Nothing
+lookupNM k ((j , v) ∷ m) = if k == j then Just v else lookupNM k m
+
+memberNM : {a : Set} → String → NameMap a → Bool
+memberNM k m = isJust (lookupNM k m)
+
+findWithDefaultNM : {a : Set} → a → String → NameMap a → a
+findWithDefaultNM d k m = fromMaybe d (lookupNM k m)
+
+mutual
+  insertNM : {a : Set} → String → a → NameMap a → NameMap a
+  insertNM k v []             = (k , v) ∷ []
+  insertNM k v ((j , w) ∷ m) = insertAt k v j w m (compare k j)
+
+  insertAt : {a : Set} → String → a → String → a → NameMap a → Ordering → NameMap a
+  insertAt k v j w m LT = (k , v) ∷ (j , w) ∷ m
+  insertAt k v j w m EQ = (k , v) ∷ m
+  insertAt k v j w m GT = (j , w) ∷ insertNM k v m
+
+deleteNM : {a : Set} → String → NameMap a → NameMap a
+deleteNM k m = filter (λ kv → not (fst kv == k)) m
+
+-- Data.Map's fromList: the last pair of a name wins.
+fromListNM : {a : Set} → List (String × a) → NameMap a
+fromListNM kvs = foldl (λ m kv → insertNM (fst kv) (snd kv) m) [] kvs
+
+toListNM : {a : Set} → NameMap a → List (String × a)
+toListNM m = m
+
+keysNM : {a : Set} → NameMap a → List String
+keysNM m = map fst m
+
+sizeNM : {a : Set} → NameMap a → Int
+sizeNM m = length m
+
+filterNM : {a : Set} → (a → Bool) → NameMap a → NameMap a
+filterNM p m = filter (λ kv → p (snd kv)) m
+
+filterWithKeyNM : {a : Set} → (String → a → Bool) → NameMap a → NameMap a
+filterWithKeyNM p m = filter (λ kv → p (fst kv) (snd kv)) m
+
+-- Data.Map's union: the left one's where a name is in both.
+unionNM : {a : Set} → NameMap a → NameMap a → NameMap a
+unionNM l r = foldr (λ kv acc → insertNM (fst kv) (snd kv) acc) r l
+
+mapMaybeNM : {a b : Set} → (a → Maybe b) → NameMap a → NameMap b
+mapMaybeNM f m = mapMaybe (λ kv → fmap (λ y → (fst kv , y)) (f (snd kv))) m
+
+intersectionWithNM : {a b c : Set} → (a → b → c) → NameMap a → NameMap b → NameMap c
+intersectionWithNM f l r = mapMaybe (λ kv → fmap (λ y → (fst kv , f (snd kv) y)) (lookupNM (fst kv) r)) l

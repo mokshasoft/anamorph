@@ -100,6 +100,10 @@ record RegFile (cfg : LiveCfg) : Set₁ where
     -- writing the register gives a part what writing it those bits gives it
     part-write : ∀ ρ ρ′ r o p v → Ok ρ → Ok ρ′ → In (+ o HT., p) (partsAt cfg r) → v < 2 ^ bits (regW r)
                → write r v ρ (regName p) ≡ write p (slice o (bits (regW p)) v) ρ′ (regName p)
+    -- a register written reads as what was written
+    write-read : ∀ r v ρ → Ok ρ → v < 2 ^ bits (regW r) → mod2 (bits (regW r)) (write r v ρ (regName r)) ≡ v
+    -- and written what it reads, nothing changes
+    write-self : ∀ r ρ v n → Ok ρ → mod2 (bits (regW r)) (ρ (regName r)) ≡ v → write r v ρ n ≡ ρ n
 
 -- ---------------------------------------------------------------------------
 -- What is seen

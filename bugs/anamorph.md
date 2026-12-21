@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-206 root causes. A row with two finders counts for the first, which found
+207 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: lift 54, conv 52, pass 32, print 30, test 25, simp 6, build 5,
+By place: lift 54, conv 52, pass 33, print 30, test 25, simp 6, build 5,
 struct 2.
 
 By what found them: trip 65, random 30, cpu 21, prop 21, replace 20, read
-15, survey 11, use 11, image 6, type 3, proof 2, objdump 1.
+15, survey 11, use 11, image 6, type 3, proof 3, objdump 1.
 
-By kind: assume 46, missing 43, width 39, extent 23, name 16, order 12,
+By kind: assume 47, missing 43, width 39, extent 23, name 16, order 12,
 unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 2; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 3; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 70, all 56, Thumb-2 34, x86 32, Hexagon 21, ARMv7-A 5.
+By architecture: C28x 71, all 56, Thumb-2 34, x86 32, Hexagon 21, ARMv7-A 5.
 
 Place and what found them:
 
@@ -35,20 +35,20 @@ Place and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  |  | 52 |
-| pass | 15 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  |  | 32 |
+| pass | 15 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 1 | 33 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 8 | 6 | 2 |  | 9 |  |  |  |  |  |  |  | 25 |
-| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 2 | 206 |
+| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 3 | 207 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 12 | 7 | 9 | 2 | 7 | 4 | 2 |  | 3 |  |  |  | 46 |
+| assume | 12 | 7 | 9 | 2 | 7 | 4 | 2 |  | 3 |  |  | 1 | 47 |
 | width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 |  | 39 |
 | extent | 10 | 4 |  | 1 |  | 1 | 3 | 4 |  |  |  |  | 23 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  |  | 16 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  |  | 5 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 2 | 206 |
+| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 3 | 207 |
 
 What they say:
 
@@ -278,6 +278,7 @@ What they say:
 | pass | Thumb-2 | random | extent | 0.13 | a target in the table of addresses of a switch was taken for a function only reached through the data (plan 0.13, section 1): its function was cut in two, and the whole program crashed |
 | pass | all | trip | cost | 0.10 | the switch from comparisons put every value of a block into the next without a bound: values that read each operand many times (`sfmpy:lib`, four in a row in the library's division) grew exponentially, out of memory |
 | pass | all | trip | extent | 0.10 | a call read in data (outside known code) into the middle of a known function made a function there: the function's own jump to it became a tail call, and what follows was lost (Hexagon's constants come before its code, and nearly every word of them decodes) |
+| pass | C28x | proof | assume | 0.16 | a mode's binding (`sxm := 1`, `arp := 4`) was dropped before an instruction not lifted (`Todo`), which forgot every binding: what followed read the mode the function was entered with, not the one set (an `LPADDR` function of the C28x library). Found by the check propagation is now proved under: such a function is left unpropagated |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |
 | test | C28x | replace | assume | 0.9 | the comparison took the library's division, linked in with a function put back, for a call the C does not make |

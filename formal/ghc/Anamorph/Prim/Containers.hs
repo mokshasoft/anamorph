@@ -29,6 +29,23 @@ module Anamorph.Prim.Containers
   , fromListM
   , insertWithM
   , fromListWithM
+  , NameMap
+  , emptyNM
+  , singletonNM
+  , lookupNM
+  , memberNM
+  , findWithDefaultNM
+  , insertNM
+  , deleteNM
+  , fromListNM
+  , toListNM
+  , keysNM
+  , sizeNM
+  , filterNM
+  , filterWithKeyNM
+  , unionNM
+  , mapMaybeNM
+  , intersectionWithNM
   ) where
 
 import qualified Data.Map.Strict as M
@@ -105,3 +122,53 @@ insertWithM = M.insertWith
 
 fromListWithM :: (a -> a -> a) -> [(Integer, a)] -> AddrMap a
 fromListWithM = M.fromListWith
+
+type NameMap a = M.Map String a
+
+emptyNM :: NameMap a
+emptyNM = M.empty
+
+singletonNM :: String -> a -> NameMap a
+singletonNM = M.singleton
+
+lookupNM :: String -> NameMap a -> Maybe a
+lookupNM = M.lookup
+
+memberNM :: String -> NameMap a -> Bool
+memberNM = M.member
+
+findWithDefaultNM :: a -> String -> NameMap a -> a
+findWithDefaultNM = M.findWithDefault
+
+insertNM :: String -> a -> NameMap a -> NameMap a
+insertNM = M.insert
+
+deleteNM :: String -> NameMap a -> NameMap a
+deleteNM = M.delete
+
+fromListNM :: [(String, a)] -> NameMap a
+fromListNM = M.fromList
+
+toListNM :: NameMap a -> [(String, a)]
+toListNM = M.toList
+
+keysNM :: NameMap a -> [String]
+keysNM = M.keys
+
+sizeNM :: NameMap a -> Int
+sizeNM = M.size
+
+filterNM :: (a -> Bool) -> NameMap a -> NameMap a
+filterNM = M.filter
+
+filterWithKeyNM :: (String -> a -> Bool) -> NameMap a -> NameMap a
+filterWithKeyNM = M.filterWithKey
+
+unionNM :: NameMap a -> NameMap a -> NameMap a
+unionNM = M.union
+
+mapMaybeNM :: (a -> Maybe b) -> NameMap a -> NameMap b
+mapMaybeNM = M.mapMaybe
+
+intersectionWithNM :: (a -> b -> c) -> NameMap a -> NameMap b -> NameMap c
+intersectionWithNM = M.intersectionWith

@@ -18,6 +18,7 @@ module Disasm.Decompile.Bridge
   , stmtB
   , blockU
   , blocksBack
+  , blocksFrom
   ) where
 
 import qualified Anamorph.IR.Expr as U
@@ -141,3 +142,21 @@ blockU b = U.MkBlock (toInteger (bStart b)) (map stmtU (bStmts b)) (termU (bTerm
 -- pass here changes them).
 blocksBack :: [TBlock] -> [U.Block] -> [TBlock]
 blocksBack = zipWith (\b u -> Block (bStart b) (map stmtB (U.bStmts u)) (bTerm b))
+
+-- | A terminator a pass gave, by the one it was given: a switch keeps its
+-- cases (the pass gave only its targets), the rest is as it gave.
+termBack :: TTerm -> U.Term -> TTerm
+termBack orig u = case u of
+  U.TRet as     -> TTRet (map argB as)
+  U.TFall n     -> TTFall (fromInteger n)
+  U.TGoto g     -> TTGoto (fromInteger g)
+  U.TIf c g n   -> TTIf (exprAt SW1 c) (fromInteger g) (fromInteger n)
+  U.TSwitch e _ -> case (orig, exprB e) of
+    (TTSwitch _ cs, SomeExpr e') -> TTSwitch e' cs
+    _ -> error "Bridge: a switch where there was none"
+  U.TEnd        -> TTEnd
+
+-- | The blocks a pass gave, by the blocks it was given (in the same order):
+-- their statements and terminators as it gave them.
+blocksFrom :: [TBlock] -> [U.Block] -> [TBlock]
+blocksFrom = zipWith (\b u -> Block (bStart b) (map stmtB (U.bStmts u)) (termBack (bTerm b) (U.bTerm u)))
