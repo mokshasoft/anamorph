@@ -1,0 +1,26 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+-- | The primitives of formal/Anamorph/Prim.agda that GHC's own functions
+-- are not total for: each gives what the Agda definition gives, also where
+-- GHC's would fail. Part of the trusted list (formal/agda2hs.yaml).
+module Anamorph.Prim.GHC
+  ( pow2
+  , divI
+  , modI
+  , quotI
+  , remI
+  ) where
+
+-- | 2^k; 0 for a negative k.
+pow2 :: Integer -> Integer
+pow2 k = if k < 0 then 0 else 2 ^ k
+
+-- | div and mod; by 0, 0 and x.
+divI, modI :: Integer -> Integer -> Integer
+divI x d = if d == 0 then 0 else div x d
+modI x d = if d == 0 then x else mod x d
+
+-- | quot and rem; by 0, 0 and x.
+quotI, remI :: Integer -> Integer -> Integer
+quotI x d = if d == 0 then 0 else quot x d
+remI x d = if d == 0 then x else rem x d

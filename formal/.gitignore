@@ -1,3 +1,5 @@
 _build/
 _build.log
 hs/
+# written by check.sh from ghc/Agrees.hs
+Anamorph/Prim/Agrees.agda

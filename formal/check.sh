@@ -3,17 +3,46 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # formal/check.sh: the proofs (plan 0.16). Each root module below is checked
 # by agda2hs, which type-checks it (the proofs) and writes what is marked
-# COMPILE as Haskell into hs/ beside its library; GHC then checks that
-# Haskell with -Wall -Werror. Run in the flake's shell (nix develop), which
+# COMPILE as Haskell into hs/ beside its library, the primitives of
+# Anamorph.Prim rewritten to GHC's by agda2hs.yaml; GHC then checks that
+# Haskell with -Wall -Werror (with ghc/, the guarded primitives). Run in the flake's shell (nix develop), which
 # sets ANAMORPH_AGDA_LIBS (the standard library, agda2hs's base); the flake's
 # check "formal" runs it too. ./build.sh fast and the full gate run it.
+#
+# Memory (as Once's formal/scripts/agda-safe.sh): the whole check runs in a
+# systemd user scope capped at ANAMORPH_CHECK_MEM (default 3300M, so two
+# sessions share this 7.5 GB machine), so the out-of-memory killer can take
+# only the check, never the shell or the agent that started it (2026-12-20:
+# an uncapped check beside another session's Agda took the machine down).
+# Agda's heap stops 600M below the cap, its old generation compacted in place
+# (-c: the copying collector needs twice the live data). Each module gets
+# ANAMORPH_UNIT_SECS (default 60) seconds with no new "Checking" line
+# (scripts/watchdog.sh). Without systemd (the flake's sandbox) only the heap
+# limit applies. A check killed for memory with no other Agda running is a
+# patch too expensive to check (see Once's docs/performance-patterns.md).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+mem=${ANAMORPH_CHECK_MEM:-3300M}
+if [ -z "${ANAMORPH_CHECK_CAPPED:-}" ] && command -v systemd-run > /dev/null \
+   && systemctl --user show-environment > /dev/null 2>&1; then
+  exec systemd-run --user --scope --quiet -p MemoryMax="$mem" -p MemorySwapMax=2G \
+    -- env ANAMORPH_CHECK_CAPPED=1 bash "$here/check.sh" "$@"
+fi
+heap=$(( ${mem%M} - 600 ))
+unit_secs=${ANAMORPH_UNIT_SECS:-60}
+watch=()
+command -v setsid > /dev/null && watch=("$here/scripts/watchdog.sh" "$unit_secs")
 libs=${ANAMORPH_AGDA_LIBS:?"run in the flake's shell (nix develop): ANAMORPH_AGDA_LIBS is not set"}
+
+# The primitives' agreement with GHC at their edges (ghc/Agrees.hs), written
+# here and checked as a root.
+( cd "$here/ghc" && runghc -Wall -Werror -i. Agrees.hs ) > "$here/Anamorph/Prim/Agrees.agda" \
+  || { echo "formal: ghc/Agrees.hs FAILED"; exit 1; }
 
 # LIBRARY-DIR ROOT-MODULE-FILE: one per root; each library's modules hang off them.
 roots=(
   ". Everything.agda"
+  ". Anamorph/Prim/Agrees.agda"
   "spike Spike/Expr.agda"
 )
 
@@ -27,12 +56,12 @@ fi
 
 for r in "${roots[@]}"; do
   read -r lib file <<< "$r"
-  ( cd "$here/$lib" && agda2hs --library-file="$libs" -o hs "$file" > _build.log 2>&1 ) \
+  ( cd "$here/$lib" && WATCHDOG_QUIET=1 "${watch[@]}" agda2hs --library-file="$libs" --config="$here/agda2hs.yaml" -o hs "$file" +RTS -M"${heap}"m -c -A128m -RTS > _build.log 2>&1 ) \
     || { cat "$here/$lib/_build.log"; echo "formal: $lib/$file FAILED"; exit 1; }
   hs="$here/$lib/hs"
   n=$(find "$hs" -name '*.hs' 2> /dev/null | wc -l)
   if [ "$n" -gt 0 ]; then
-    ( cd "$hs" && find . -name '*.hs' -print0 | xargs -0 ghc -fno-code -Wall -Werror -i. > /dev/null ) \
+    ( cd "$hs" && find . -name '*.hs' -print0 | xargs -0 ghc -fno-code -Wall -Werror -i. -i"$here/ghc" > /dev/null ) \
       || { echo "formal: the Haskell of $lib/$file FAILED"; exit 1; }
   fi
   echo "formal: $lib/$file: proofs checked, $n Haskell module(s) compiled"
