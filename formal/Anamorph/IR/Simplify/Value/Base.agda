@@ -78,18 +78,22 @@ if-F {g = False} _ = refl
 -- Refinement
 
 -- | e' has every value e has.
-_⊑_ : Expr → Expr → Set
-e ⊑ e' = ∀ {v} → eval e ≡ just v → eval e' ≡ just v
+-- (A record, not a function: a lemma's implicit expressions are then
+-- found from it, where under eval they are not.)
+record _⊑_ (e e' : Expr) : Set where
+  constructor refines
+  field run : ∀ {v} → eval e ≡ just v → eval e' ≡ just v
+open _⊑_ public
 
 ⊑-refl : ∀ {e} → e ⊑ e
-⊑-refl p = p
+⊑-refl = refines (λ p → p)
 
 ⊑-trans : ∀ {a b c} → a ⊑ b → b ⊑ c → a ⊑ c
-⊑-trans ab bc p = bc (ab p)
+⊑-trans ab bc = refines (λ p → run bc (run ab p))
 
 -- (of a rule that gives what the rules after it give)
 ⊑-≡ : ∀ {e n r} → r ≡ n → e ⊑ n → e ⊑ r
-⊑-≡ {e} eq k p = trans (cong eval eq) (k p)
+⊑-≡ {e} eq k = refines (λ p → trans (cong eval eq) (run k p))
 
 -- ---------------------------------------------------------------------------
 -- Evaluations: taken apart, put together
@@ -427,4 +431,4 @@ eqE-ok a b p = eqE-ok′ (tree a) (eqE-v a b) p
 
 -- | Of two expressions eqE says are one, a value of one is the other's.
 eqE-⊑ : ∀ a b → eqE a b ≡ True → a ⊑ b
-eqE-⊑ a b p q = trans (sym (proj₁ (eqE-ok a b p))) q
+eqE-⊑ a b p = refines (λ q → trans (sym (proj₁ (eqE-ok a b p))) q)

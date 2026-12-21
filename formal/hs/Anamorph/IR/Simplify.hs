@@ -568,7 +568,8 @@ lOrAbsR _ _ _ next = next
 lOrAbsL :: Fuel -> Expr -> Expr -> Expr -> Expr
 lOrAbsL f (Logic LAnd q r) p next
   = if stable p && eqE r (notE f p) then logicE f LOr q p else
-      if stable p && eqE q (notE f p) then logicE f LOr p r else next
+      if stable p && total p && eqE q (notE f p) then logicE f LOr p r
+        else next
 lOrAbsL _ _ _ next = next
 
 lAndAbsR :: Fuel -> Expr -> Expr -> Expr -> Expr
@@ -580,7 +581,8 @@ lAndAbsR _ _ _ next = next
 lAndAbsL :: Fuel -> Expr -> Expr -> Expr -> Expr
 lAndAbsL f (Logic LOr q r) p next
   = if stable p && eqE r (notE f p) then logicE f LAnd q p else
-      if stable p && eqE q (notE f p) then logicE f LAnd p r else next
+      if stable p && total p && eqE q (notE f p) then logicE f LAnd p r
+        else next
 lAndAbsL _ _ _ next = next
 
 lOrNotR :: Fuel -> Expr -> Expr -> Expr -> Expr

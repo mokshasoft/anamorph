@@ -22,4 +22,6 @@ import Anamorph.IR.Simplify
 import Anamorph.IR.Simplify.Typing
 import Anamorph.IR.Simplify.Value.Base
 import Anamorph.IR.Simplify.Value.Bounds
+import Anamorph.IR.Simplify.Value.Laws
+import Anamorph.IR.Simplify.Value.Logic
 import Anamorph.IR.Range
