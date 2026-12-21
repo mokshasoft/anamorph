@@ -11,6 +11,7 @@ import Anamorph.Word.Residue
 import Anamorph.Word.Bits
 import Anamorph.Word.BitLaws
 import Anamorph.Word.Arith
+import Anamorph.Word.Ring
 import Anamorph.Prim
 import Anamorph.IR.Expr
 import Anamorph.IR.Typing
