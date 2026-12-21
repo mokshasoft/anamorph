@@ -403,17 +403,36 @@ State : Set
 State = List Stmt × Env
 {-# COMPILE AGDA2HS State #-}
 
-saveAt : State → Maybe Bind → State
-saveAt st Nothing  = st
-saveAt st (Just b) =
-  if not (alwaysUnk (bVal b))
-  then (Assign (MkReg (flagVar (regName (bReg b)) ++ "_was") (regW (bReg b))) (bVal b) ∷ fst st
-       , bind (bReg b) (RegE (MkReg (flagVar (regName (bReg b)) ++ "_was") (regW (bReg b)))) (snd st))
-  else st
+-- A variable written drops the bindings that read it. One of a virtual
+-- register dropped is written, which the check after (propagateChecked)
+-- refuses, with the whole function: a flag's copy or saved value goes
+-- first, so none is dropped; a real register's binding may go, the
+-- register holding its value.
+dropped : PropCfg → String → String → Env → List Stmt
+dropped cfg x except env =
+  map (λ kv → Assign (bReg (snd kv)) (bVal (snd kv)))
+      (filter (λ kv → not (fst kv == except) && pcVirtual cfg (fst kv) && bindMentions x (snd kv)) (toListNM env))
+{-# COMPILE AGDA2HS dropped #-}
+
+-- x := e, the binding of r then x.
+writeVar : PropCfg → Reg → Reg → Expr → State → State
+writeVar cfg x r e st =
+  ( dropped cfg (regName x) (regName r) (snd st) ++ Assign x e ∷ fst st
+  , bind r (RegE x) (filterNM (λ w → not (bindMentions (regName x) w)) (snd st)))
+{-# COMPILE AGDA2HS writeVar #-}
+
+wasReg : Reg → Reg
+wasReg r = MkReg (flagVar (regName r) ++ "_was") (regW r)
+{-# COMPILE AGDA2HS wasReg #-}
+
+saveAt : PropCfg → State → Maybe Bind → State
+saveAt _   st Nothing  = st
+saveAt cfg st (Just b) =
+  if not (alwaysUnk (bVal b)) then writeVar cfg (wasReg (bReg b)) (bReg b) (bVal b) st else st
 {-# COMPILE AGDA2HS saveAt #-}
 
-save : State → String → State
-save st j = saveAt st (lookupNM j (snd st))
+save : PropCfg → State → String → State
+save cfg st j = saveAt cfg st (lookupNM j (snd st))
 {-# COMPILE AGDA2HS save #-}
 
 -- The flags other than k whose values read the variable.
@@ -421,29 +440,29 @@ depsOf : String → Reg → Env → List String
 depsOf k var env = map fst (filter (λ jw → not (fst jw == k) && bindMentions (regName var) (snd jw)) (toListNM env))
 {-# COMPILE AGDA2HS depsOf #-}
 
-copyDone : Reg → Bind → State → State
-copyDone var b st =
-  (Assign var (fromMaybe (bVal b) (lookupE (bReg b) (snd st))) ∷ fst st
-  , bind (bReg b) (RegE var) (filterNM (λ w → not (bindMentions (regName var) w)) (snd st)))
+-- (What the flag is bound to now: its copies before may have saved it. A
+-- flag no longer bound is read itself, which the check refuses.)
+copyDone : PropCfg → Reg → Bind → State → State
+copyDone cfg var b st = writeVar cfg var (bReg b) (fromMaybe (RegE (bReg b)) (lookupE (bReg b) (snd st))) st
 {-# COMPILE AGDA2HS copyDone #-}
 
 -- (Out of fuel, which the environment's size makes enough, the flag's
 -- value is saved: what is given stays right without a bound on the depth.)
 mutual
-  copyFlagIn : Fuel → List String → State → String → State
-  copyFlagIn Done     _ st k = save st k
-  copyFlagIn (More f) busy st k = copyFound f busy st k (lookupNM k (snd st))
+  copyFlagIn : PropCfg → Fuel → List String → State → String → State
+  copyFlagIn cfg Done     _ st k = save cfg st k
+  copyFlagIn cfg (More f) busy st k = copyFound cfg f busy st k (lookupNM k (snd st))
 
-  copyFound : Fuel → List String → State → String → Maybe Bind → State
-  copyFound _ _ st _ Nothing  = st
-  copyFound f busy st k (Just b) =
+  copyFound : PropCfg → Fuel → List String → State → String → Maybe Bind → State
+  copyFound _ _ _ st _ Nothing  = st
+  copyFound cfg f busy st k (Just b) =
     if not (isFlagCopy k b) && not (alwaysUnk (bVal b))
-    then copyDone (flagReg (bReg b)) b
-           (foldl (before f busy k) st (depsOf k (flagReg (bReg b)) (snd st)))
+    then copyDone cfg (flagReg (bReg b)) b
+           (foldl (before cfg f busy k) st (depsOf k (flagReg (bReg b)) (snd st)))
     else st
 
-  before : Fuel → List String → String → State → String → State
-  before f busy k st j = if elem j busy then save st j else copyFlagIn f (k ∷ busy) st j
+  before : PropCfg → Fuel → List String → String → State → String → State
+  before cfg f busy k st j = if elem j busy then save cfg st j else copyFlagIn cfg f (k ∷ busy) st j
 {-# COMPILE AGDA2HS copyFlagIn #-}
 {-# COMPILE AGDA2HS copyFound #-}
 {-# COMPILE AGDA2HS before #-}
@@ -452,15 +471,15 @@ copyFuel : Env → Fuel
 copyFuel env = More (countF (keysNM env))
 {-# COMPILE AGDA2HS copyFuel #-}
 
-copyFlag : State → String → State
-copyFlag st k = copyFlagIn (copyFuel (snd st)) [] st k
+copyFlag : PropCfg → State → String → State
+copyFlag cfg st k = copyFlagIn cfg (copyFuel (snd st)) [] st k
 {-# COMPILE AGDA2HS copyFlag #-}
 
 -- The flags of env0 that the environment after a statement (after) does
 -- not keep as they are, but r's, copied first.
 keepBut : PropCfg → String → List Stmt → Env → Env → State
 keepBut cfg rn out env0 after =
-  foldl copyFlag (out , env0)
+  foldl (copyFlag cfg) (out , env0)
     (map fst (filter (λ kv → not (fst kv == rn) && keptFlag cfg (fst kv) && not (isFlagCopy (fst kv) (snd kv))
                             && not (eqMB (lookupNM (fst kv) after) (snd kv)))
                      (toListNM env0)))
@@ -472,7 +491,7 @@ keep cfg out env0 after = keepBut cfg "" out env0 after
 
 keepAll : PropCfg → List Stmt → Env → State
 keepAll cfg out env0 =
-  foldl copyFlag (out , env0)
+  foldl (copyFlag cfg) (out , env0)
     (map fst (filter (λ kv → keptFlag cfg (fst kv) && not (isFlagCopy (fst kv) (snd kv))) (toListNM env0)))
 {-# COMPILE AGDA2HS keepAll #-}
 
@@ -514,7 +533,7 @@ envSet cfg r e env1 = if okBind cfg r e then bind r e env1 else env1
 setWith : PropCfg → Reg → Expr → List Stmt → Env → State
 setWith cfg r e out0 env1 =
   if keptFlag cfg (regName r) && (not (small e) || hasMem e)
-  then copyFlag (outSet cfg r e out0 , envSet cfg r e env1) (regName r)
+  then copyFlag cfg (outSet cfg r e out0 , envSet cfg r e env1) (regName r)
   else (outSet cfg r e out0 , envSet cfg r e env1)
 {-# COMPILE AGDA2HS setWith #-}
 

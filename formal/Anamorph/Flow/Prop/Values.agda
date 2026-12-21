@@ -88,7 +88,7 @@ module PropValues (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg)
   at-ok K r nf HM.Nothing  eq = unbound K r nf
   at-ok K r nf (HM.Just b) eq = at-w K r nf b eq (bool (eqW (regW r) (regW (bReg b))))
   at-w K r nf b eq (inj₁ t) =
-    subst (λ z → PtOK _ _ r (fromMaybe (RegE r) z)) (sym (if-T t)) (bound′ r b (r-bind K (regName r) b eq) (eqW-sound (regW r) (regW (bReg b)) t))
+    subst (λ z → PtOK _ _ r (fromMaybe (RegE r) z)) (sym (if-T t)) (bound′ r b (r-look K (regName r) b eq) (eqW-sound (regW r) (regW (bReg b)) t))
   at-w K r nf b eq (inj₂ f) = subst (λ z → PtOK _ _ r (fromMaybe (RegE r) z)) (sym (if-F f)) (unbound K r nf)
 
   pt : ∀ {asg env σ₁ σ₂} → Keeps asg env σ₁ σ₂ → (r : Reg) → (Fresh (regName r) → ⊥) → PtOK σ₁ σ₂ r (given env r)

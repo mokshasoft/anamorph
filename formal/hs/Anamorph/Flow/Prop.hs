@@ -354,22 +354,33 @@ withSplits cfg env
 
 type State = ([Stmt], Env)
 
-saveAt :: State -> Maybe Bind -> State
-saveAt st Nothing = st
-saveAt st (Just b)
-  = if not (alwaysUnk (bVal b)) then
-      (Assign
-         (MkReg (flagVar (regName (bReg b)) ++ "_was") (regW (bReg b)))
-         (bVal b)
-         : fst st,
-       bind (bReg b)
-         (RegE
-            (MkReg (flagVar (regName (bReg b)) ++ "_was") (regW (bReg b))))
-         (snd st))
-      else st
+dropped :: PropCfg -> String -> String -> Env -> [Stmt]
+dropped cfg x except env
+  = map (\ kv -> Assign (bReg (snd kv)) (bVal (snd kv)))
+      (filter
+         (\ kv ->
+            not ((Prelude.==) (fst kv) except) &&
+              pcVirtual cfg (fst kv) && bindMentions x (snd kv))
+         (toListNM env))
 
-save :: State -> String -> State
-save st j = saveAt st (lookupNM j (snd st))
+writeVar :: PropCfg -> Reg -> Reg -> Expr -> State -> State
+writeVar cfg x r e st
+  = (dropped cfg (regName x) (regName r) (snd st) ++
+       (Assign x e : fst st),
+     bind r (RegE x)
+       (filterNM (\ w -> not (bindMentions (regName x) w)) (snd st)))
+
+wasReg :: Reg -> Reg
+wasReg r = MkReg (flagVar (regName r) ++ "_was") (regW r)
+
+saveAt :: PropCfg -> State -> Maybe Bind -> State
+saveAt _ st Nothing = st
+saveAt cfg st (Just b)
+  = if not (alwaysUnk (bVal b)) then
+      writeVar cfg (wasReg (bReg b)) (bReg b) (bVal b) st else st
+
+save :: PropCfg -> State -> String -> State
+save cfg st j = saveAt cfg st (lookupNM j (snd st))
 
 depsOf :: String -> Reg -> Env -> [String]
 depsOf k var env
@@ -380,40 +391,44 @@ depsOf k var env
               bindMentions (regName var) (snd jw))
          (toListNM env))
 
-copyDone :: Reg -> Bind -> State -> State
-copyDone var b st
-  = (Assign var (fromMaybe (bVal b) (lookupE (bReg b) (snd st))) :
-       fst st,
-     bind (bReg b) (RegE var)
-       (filterNM (\ w -> not (bindMentions (regName var) w)) (snd st)))
+copyDone :: PropCfg -> Reg -> Bind -> State -> State
+copyDone cfg var b st
+  = writeVar cfg var (bReg b)
+      (fromMaybe (RegE (bReg b)) (lookupE (bReg b) (snd st)))
+      st
 
-copyFlagIn :: Fuel -> [String] -> State -> String -> State
-copyFlagIn Done _ st k = save st k
-copyFlagIn (More f) busy st k
-  = copyFound f busy st k (lookupNM k (snd st))
+copyFlagIn ::
+           PropCfg -> Fuel -> [String] -> State -> String -> State
+copyFlagIn cfg Done _ st k = save cfg st k
+copyFlagIn cfg (More f) busy st k
+  = copyFound cfg f busy st k (lookupNM k (snd st))
 
 copyFound ::
-          Fuel -> [String] -> State -> String -> Maybe Bind -> State
-copyFound _ _ st _ Nothing = st
-copyFound f busy st k (Just b)
+          PropCfg ->
+            Fuel -> [String] -> State -> String -> Maybe Bind -> State
+copyFound _ _ _ st _ Nothing = st
+copyFound cfg f busy st k (Just b)
   = if not (isFlagCopy k b) && not (alwaysUnk (bVal b)) then
-      copyDone (flagReg (bReg b)) b
-        (foldl (before f busy k) st (depsOf k (flagReg (bReg b)) (snd st)))
+      copyDone cfg (flagReg (bReg b)) b
+        (foldl (before cfg f busy k) st
+           (depsOf k (flagReg (bReg b)) (snd st)))
       else st
 
-before :: Fuel -> [String] -> String -> State -> String -> State
-before f busy k st j
-  = if elem j busy then save st j else copyFlagIn f (k : busy) st j
+before ::
+       PropCfg -> Fuel -> [String] -> String -> State -> String -> State
+before cfg f busy k st j
+  = if elem j busy then save cfg st j else
+      copyFlagIn cfg f (k : busy) st j
 
 copyFuel :: Env -> Fuel
 copyFuel env = More (countF (keysNM env))
 
-copyFlag :: State -> String -> State
-copyFlag st k = copyFlagIn (copyFuel (snd st)) [] st k
+copyFlag :: PropCfg -> State -> String -> State
+copyFlag cfg st k = copyFlagIn cfg (copyFuel (snd st)) [] st k
 
 keepBut :: PropCfg -> String -> [Stmt] -> Env -> Env -> State
 keepBut cfg rn out env0 after
-  = foldl copyFlag (out, env0)
+  = foldl (copyFlag cfg) (out, env0)
       (map (\ r -> fst r)
          (filter
             (\ kv ->
@@ -428,7 +443,7 @@ keep cfg out env0 after = keepBut cfg "" out env0 after
 
 keepAll :: PropCfg -> [Stmt] -> Env -> State
 keepAll cfg out env0
-  = foldl copyFlag (out, env0)
+  = foldl (copyFlag cfg) (out, env0)
       (map (\ r -> fst r)
          (filter
             (\ kv ->
@@ -463,7 +478,7 @@ envSet cfg r e env1
 setWith :: PropCfg -> Reg -> Expr -> [Stmt] -> Env -> State
 setWith cfg r e out0 env1
   = if keptFlag cfg (regName r) && (not (small e) || hasMem e) then
-      copyFlag (outSet cfg r e out0, envSet cfg r e env1) (regName r)
+      copyFlag cfg (outSet cfg r e out0, envSet cfg r e env1) (regName r)
       else (outSet cfg r e out0, envSet cfg r e env1)
 
 setAfter :: PropCfg -> Reg -> Expr -> State -> State

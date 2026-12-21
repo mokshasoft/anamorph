@@ -40,6 +40,9 @@ import Anamorph.Flow.Prop.Subst
 import Anamorph.Flow.Prop.Rel
 import Anamorph.Flow.Prop.Values
 import Anamorph.Flow.Prop.Emit
+import Anamorph.Flow.Prop.Copy
+import Anamorph.Flow.Prop.Flags
+import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws
 import Anamorph.Flow.Sem
 import Anamorph.Flow.Sem.Eval

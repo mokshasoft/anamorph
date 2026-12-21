@@ -36,6 +36,7 @@ open import Anamorph.Flow.Prop
 open import Anamorph.Flow.Prop.Subst
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.NameMaps using (Has; lookup-has)
 
 -- ---------------------------------------------------------------------------
 -- The registers an expression reads, by name
@@ -103,6 +104,7 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
     constructor bind-ok
     field
       b-key : regName (bReg b) ≡ k
+      b-nf  : Fresh k → ⊥
       b-ty  : bVal b ∶ regW (bReg b)
       b-val : ev (hyb σ₁ σ₂) (bVal b) ≡ ev σ₁ (RegE (bReg b))
   open BindOK public
@@ -116,10 +118,14 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
       r-ok₂  : Ok (regs σ₂)
       r-real : ∀ n → pcVirtual pc n ≡ False → (Fresh n → ⊥) → regs σ₁ n ≡ regs σ₂ n
       r-unas : ∀ n → pcVirtual pc n ≡ True → elem n asg ≡ False → regs σ₁ n ≡ regs σ₂ n
-      r-bind : ∀ k b → lookupNM k env ≡ HM.Just b → BindOK k b σ₁ σ₂
+      r-bind : ∀ k b → Has k b env → BindOK k b σ₁ σ₂
       r-sync : ∀ k r → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just r → lookupNM k env ≡ HM.Nothing
              → mod2 (bits (regW r)) (regs σ₁ k) ≡ mod2 (bits (regW r)) (regs σ₂ (flagVar k))
   open Keeps public
+
+  -- What a lookup finds holds.
+  r-look : ∀ {asg env σ₁ σ₂} → Keeps asg env σ₁ σ₂ → ∀ k b → lookupNM k env ≡ HM.Just b → BindOK k b σ₁ σ₂
+  r-look {env = env} R k b h = r-bind R k b (lookup-has k env b h)
 
   -- An expression what is given may hold: it reads no virtual register
   -- the function assigns.
