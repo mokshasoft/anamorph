@@ -28,7 +28,8 @@ open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.IR.Typing
 open import Anamorph.IR.Eval using (Machine; module Meaning)
 open import Anamorph.IR.EvalI
-open import Anamorph.IR.EvalI.Model using (Corresponds; agree; mod2I-okW; hs)
+open import Anamorph.IR.EvalI.Model using (mod2I-okW; hs)
+open import Anamorph.IR.EvalI.Closed using (ClosedAgree; closed-of)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
 open import Anamorph.IR.Simplify.Views
@@ -682,7 +683,9 @@ unOf-T (unOf-2 _ _ eq) ta = back (_∶ _) eq (tUn ta)
 -- ---------------------------------------------------------------------------
 -- What folds: the evaluator, on a machine that a model gives meaning to
 
-module _ (M : Machine) (MI : MachineI) (C : Corresponds M MI) where
+-- (C: the evaluator gives the model's value of a closed expression,
+-- Anamorph.IR.EvalI.Closed; Corresponds gives it, as do the floats alone.)
+module _ (M : Machine) (MI : MachineI) (C : ClosedAgree M MI) where
   open Meaning M
 
   foldOf : ∀ {w} e r → eval e ≡ r → e ∶ w → foldWith e (hs r) ∶ w
@@ -693,7 +696,7 @@ module _ (M : Machine) (MI : MachineI) (C : Corresponds M MI) where
   fold-t : ∀ {w} e → e ∶ w → fold MI e ∶ w
   fold-t {w} e te =
     ifT (closed e && not (isConst e))
-      (λ _ → back (λ z → foldWith e z ∶ w) (agree M MI C te) (foldOf e (eval e) refl te)) te
+      (λ h → back (λ z → foldWith e z ∶ w) (C e (closed-of e h) te) (foldOf e (eval e) refl te)) te
 
   truncSelOf-T : ∀ {v w a c x y} → truncSelOf-V MI w a c x y → w <W v → a ∶ v → c ∶ W1 →
                  TM w x → TM w y → truncSelOf MI w a c x y ∶ w

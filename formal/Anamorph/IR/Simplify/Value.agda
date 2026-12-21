@@ -9,10 +9,10 @@
 
 open import Anamorph.IR.Eval using (Machine)
 open import Anamorph.IR.EvalI using (MachineI; evalI)
-open import Anamorph.IR.EvalI.Model using (Corresponds)
+open import Anamorph.IR.EvalI.Closed using (ClosedAgree; closed-of)
 open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
 
-module Anamorph.IR.Simplify.Value (M : Machine) (L : FloatLaws M) (MI : MachineI) (C : Corresponds M MI) where
+module Anamorph.IR.Simplify.Value (M : Machine) (L : FloatLaws M) (MI : MachineI) (C : ClosedAgree M MI) where
 
 open import Agda.Builtin.Equality using (_≡_; refl)
 open import Data.Integer.Base as ℤ using (+_)
@@ -26,7 +26,7 @@ open import Haskell.Prim.Bool using (_&&_; not)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Typing
 open import Anamorph.IR.Eval using (module Meaning)
-open import Anamorph.IR.EvalI.Model using (agree; hs)
+open import Anamorph.IR.EvalI.Model using (hs)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
 open import Anamorph.IR.Simplify.Views
@@ -46,14 +46,14 @@ open import Anamorph.IR.Simplify.Value.Width M L
 -- ---------------------------------------------------------------------------
 -- fold: a closed node, its value
 
-foldE : ∀ {w v} e → e ∶ w → eval e ≡ just v → eval (foldWith e (evalI MI e)) ≡ just v
-foldE {w} {v} e te p =
-  trans (cong (λ r → eval (foldWith e r)) (trans (agree M MI C te) (cong hs p)))
+foldE : ∀ {w v} e → closed e ≡ True → e ∶ w → eval e ≡ just v → eval (foldWith e (evalI MI e)) ≡ just v
+foldE {w} {v} e hc te p =
+  trans (cong (λ r → eval (foldWith e r)) (trans (C e hc te) (cong hs p)))
     (cong just (trans (cong (λ u → mod2 (bits u) (+ v)) (widthOf-sound te)) (mod2-id (bits w) (range M te p))))
 
 fold-ok : ∀ {w} e → e ∶ w → e ⊑ fold MI e
 fold-ok e te =
-  if-elim (λ z → e ⊑ z) (closed e && not (isConst e)) (λ _ → refines (λ p → foldE e te p)) (λ _ → ⊑-refl)
+  if-elim (λ z → e ⊑ z) (closed e && not (isConst e)) (λ h → refines (λ p → foldE e (closed-of e h) te p)) (λ _ → ⊑-refl)
 
 -- ---------------------------------------------------------------------------
 -- Trunc of a choice of two constants

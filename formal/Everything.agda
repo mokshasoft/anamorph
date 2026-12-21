@@ -45,3 +45,6 @@ import Anamorph.Flow.Live.Back
 import Anamorph.Prim.Names.Maps
 import Anamorph.Flow.Sem.Graph
 import Anamorph.Flow.Live.Dse
+import Anamorph.Word.Slice
+import Anamorph.IR.EvalI.Closed
+import Anamorph.Flow.Live.PartOf

@@ -40,7 +40,10 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; partsAt)
+open import Anamorph.Prim.Names.Maps using (In)
+import Haskell.Prim.Tuple as HT
+open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Prim.Names using (NameSet)
 open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_)
 open import Anamorph.Word using (mod2)
@@ -91,6 +94,12 @@ record RegFile (cfg : LiveCfg) : Set₁ where
     -- a register that is exactly its parts is what its parts are
     halves : ∀ ρ ρ′ r h hs → Ok ρ → Ok ρ′ → lcSplit cfg r ≡ h ∷ hs
            → (∀ p → p ∈N (h ∷ hs) → ρ p ≡ ρ′ p) → ρ r ≡ ρ′ r
+    -- a part, at its offset in the register, reads as those bits of it
+    part-read : ∀ ρ r o p → Ok ρ → In (+ o HT., p) (partsAt cfg r)
+              → mod2 (bits (regW p)) (ρ (regName p)) ≡ slice o (bits (regW p)) (mod2 (bits (regW r)) (ρ (regName r)))
+    -- writing the register gives a part what writing it those bits gives it
+    part-write : ∀ ρ ρ′ r o p v → Ok ρ → Ok ρ′ → In (+ o HT., p) (partsAt cfg r) → v < 2 ^ bits (regW r)
+               → write r v ρ (regName p) ≡ write p (slice o (bits (regW p)) v) ρ′ (regName p)
 
 -- ---------------------------------------------------------------------------
 -- What is seen
