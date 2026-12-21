@@ -133,6 +133,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: flags that read each other" (propPasses flagSwap)
   , testProperty "propagation: a mode set before an instruction not lifted" propModeTodo
   , testProperty "propagation: a flag a call changes is not read from before it" propCallFlag
+  , testProperty "propagation: a flag a call changes is not read stale in a later block" propCallFlagLater
   , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
   , armTests
@@ -524,6 +525,26 @@ propCallFlag = counterexample (intercalate "\n" (map show out)) (any readsRet af
     isCall s = case s of { Call {} -> True; _ -> False }
     readsCopy s = case s of { Set "r2" x -> "cc_e" `isInfixOf` show x && not ("cc_e_ret" `isInfixOf` show x); _ -> False }
     readsRet s = case s of { Set "r2" x -> "cc_e_ret" `isInfixOf` show x; _ -> False }
+
+-- | A flag set in one block, changed by a call in the next, which does not
+-- otherwise look at it (a loop head: it starts from no bindings), read in
+-- the third: the third must not read the copy made at the end of the first.
+propCallFlagLater :: Property
+propCallFlagLater = counterexample (intercalate "\n" (map show out)) (not (any readsOld third))
+  where
+    rm = testRm { rmCallerSave = concatMap withParts regNames ++ ["cc.e"]
+                , rmRegs = T.regFile (T.SomeReg e : [ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews) }
+    (r0, r1, r2, e) = case (tRegs, tFlags) of { (a : b : c : _, f : _) -> (a, b, c, f); _ -> error "tRegs" }
+    bs = [ Block 0 [T.Set e (T.Rel T.ULt (T.RegE r0) (T.RegE r1))] (TTFall 0x10)
+         , Block 0x10 [T.Call (T.cnst 0x900 :: T.Expr 'T.W64) T.std [] []] (TTFall 0x20)
+         , Block 0x20 [T.Set r2 (T.ZExt (T.RegE e))] (TTIf (T.Rel T.Eq (T.RegE r0) (T.RegE r1)) 0x10 0x30)
+         , Block 0x30 [] (TTRet []) ]
+    outBs = map lowerBlock (propagateAll rm 0 (modeDataflow rm 0 bs) bs)
+    out = concatMap bStmts outBs
+    third = concatMap bStmts (filter ((== 0x20) . bStart) outBs)
+    -- the variable the first block's copy is in, unless written after the call
+    written = [ () | b <- outBs, bStart b == 0x10, Set "cc_e" _ <- bStmts b ]
+    readsOld s = null written && case s of { Set "r2" x -> "cc_e" `isInfixOf` show x && not ("cc_e_ret" `isInfixOf` show x); _ -> False }
 
 -- | Programs of flags that read each other while what they read changes:
 -- copies in a circle, values saved, and saved again (where a flag copied
