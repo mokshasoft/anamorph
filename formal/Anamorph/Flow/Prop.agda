@@ -579,13 +579,34 @@ substArg : PropCfg → Env → Arg → Arg
 substArg cfg env a = MkArg (argReg a) (subst cfg env (argVal a))
 {-# COMPILE AGDA2HS substArg #-}
 
--- Flag copies are variables: they survive the call; and what the convention
--- fixes holds after it.
+-- Where a flag the call may change is copied to, right after it: what the
+-- callee left (ARM's __aeabi_cdcmple returns in the flags). No other
+-- statement writes such a name.
+retName : String → String
+retName k = flagVar k ++ "_ret"
+{-# COMPILE AGDA2HS retName #-}
+
+retReg : Reg → Reg
+retReg r = MkReg (retName (regName r)) (regW r)
+{-# COMPILE AGDA2HS retReg #-}
+
+-- The flags bound before the call that it may change: copied from the
+-- registers after it (where the state given and the code's agree on
+-- them), and bound to the copies.
+retCopies : PropCfg → List String → Env → State → State
+retCopies cfg ch env0 st =
+  foldl (λ s kv → writeVar cfg (retReg (bReg (snd kv))) (bReg (snd kv)) (RegE (bReg (snd kv))) s) st
+        (filter (λ kv → keptFlag cfg (fst kv) && elem (fst kv) ch) (toListNM env0))
+{-# COMPILE AGDA2HS retCopies #-}
+
+-- What the convention fixes holds after the call, and what it may change
+-- is forgotten; the flags it may change are what the callee left.
 callAfter : PropCfg → List String → Expr → Conv → List Arg → List Res → State → State
 callAfter cfg ch t c args res st1 =
-  ( Call (subst cfg (withSplits cfg (snd st1)) t) c (map (substArg cfg (withSplits cfg (snd st1))) args) res ∷ fst st1
-  , unionNM (modesAtCalls cfg)
-            (filterWithKeyNM (λ k v → survive ch k v || (keptFlag cfg k && isFlagCopy k v)) (snd st1)))
+  retCopies cfg ch (snd st1)
+    ( Call (subst cfg (withSplits cfg (snd st1)) t) c (map (substArg cfg (withSplits cfg (snd st1))) args) res ∷ fst st1
+    , unionNM (modesAtCalls cfg)
+              (filterWithKeyNM (survive ch) (snd st1)))
 {-# COMPILE AGDA2HS callAfter #-}
 
 stepCallCh : PropCfg → List String → State → Expr → Conv → List Arg → List Res → State
@@ -888,10 +909,48 @@ assigned cfg bs = filter (pcVirtual cfg) (concatMap (λ b → concatMap setNames
 {-# COMPILE AGDA2HS assigned #-}
 
 -- A block given reads none of them, and assigns no virtual register.
+-- A flag's copy right after a call (retCopies): it reads the flag.
+isRetE : Reg → Expr → Bool
+isRetE _ (Const _ _)   = False
+isRetE x (RegE k)      = regName x == retName (regName k)
+isRetE _ (MemE _ _)    = False
+isRetE _ (Bin _ _ _)   = False
+isRetE _ (Shift _ _ _) = False
+isRetE _ (Rel _ _ _)   = False
+isRetE _ (Logic _ _ _) = False
+isRetE _ (Not _)       = False
+isRetE _ (Un _ _)      = False
+isRetE _ (ZExt _ _)    = False
+isRetE _ (SExt _ _)    = False
+isRetE _ (Trunc _ _)   = False
+isRetE _ (Sel _ _ _)   = False
+isRetE _ (Unk _ _)     = False
+{-# COMPILE AGDA2HS isRetE #-}
+
+isRetCopy : Stmt → Bool
+isRetCopy (Assign x e)    = isRetE x e
+isRetCopy (Store _ _)     = False
+isRetCopy (Call _ _ _ _)  = False
+isRetCopy (Todo _ _)      = False
+isRetCopy Ret             = False
+isRetCopy (Goto _)        = False
+isRetCopy (IfGoto _ _)    = False
+isRetCopy (Switch _ _)    = False
+isRetCopy (Intrinsic _)   = False
+isRetCopy (Comment _)     = False
+{-# COMPILE AGDA2HS isRetCopy #-}
+
+cleanE : List String → Expr → Bool
+cleanE asg e = all (λ r → notElem (regName r) asg) (regsOf e)
+{-# COMPILE AGDA2HS cleanE #-}
+
+cleanStmt : PropCfg → List String → Stmt → Bool
+cleanStmt cfg asg s =
+  isRetCopy s || (all (cleanE asg) (stmtExprs s) && all (λ r → not (pcVirtual cfg (regName r))) (setRegs s))
+{-# COMPILE AGDA2HS cleanStmt #-}
+
 cleanOut : PropCfg → List String → Block → Bool
-cleanOut cfg asg b =
-  all (λ e → all (λ r → notElem (regName r) asg) (regsOf e)) (blockExprs b)
-  && all (λ s → all (λ r → not (pcVirtual cfg (regName r))) (setRegs s)) (bStmts b)
+cleanOut cfg asg b = all (cleanStmt cfg asg) (bStmts b) && all (cleanE asg) (termExprs (bTerm b))
 {-# COMPILE AGDA2HS cleanOut #-}
 
 -- Each binding of the first, the second has.

@@ -107,9 +107,9 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
     Just≢Nothing ()
 
     module WriteVar {asg : List String} {env : Env} {σ₁ σ₂ : St} (K : Keeps asg env σ₁ σ₂) (x r : Reg) (e : Expr)
-             (fx : Fresh (regName x)) (wx : regW x ≡ regW r) (ce : Clean asg e)
+             (fx : Fresh (regName x)) (wx : regW x ≡ regW r) (se : ev σ₂ e ≡ ev (hyb σ₁ σ₂) e)
              (hv : ev (hyb σ₁ σ₂) e ≡ ev σ₁ (RegE r))
-             (nr : Fresh (regName r) → ⊥) where
+             (nr : Fresh (regName r) → ⊥) (nr′ : NoRet (regName r)) where
 
       v : ℕ
       v = mod2 (bits (regW r)) (regs σ₁ (regName r))
@@ -131,11 +131,11 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
                                  (write-read x v (regs σ₂) (r-ok₂ K) lt))
 
       new-bind : ∀ k b → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (RegE x)) → BindOK k b σ₁ σ₂′
-      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr (subst (RegE x ∶_) wx tReg) new-val
+      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr nr′ (subst (RegE x ∶_) wx tReg) new-val
 
       old-bind′ : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂ → BindOK k b σ₁ σ₂′
       old-bind′ k b h B =
-        bind-ok (b-key B) (b-nf B) (b-ty B)
+        bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B)
                 (trans (keeps-value x v σ₁ σ₂ (bVal b) fx (not-T (in-filter-pass q (HT._,_ k b) env h))) (b-val B))
 
       old-bind : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂′
@@ -149,7 +149,7 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
       all-bind k b h = bind-case k b (in-insert (HT._,_ k b) (regName r) (MkBind r (RegE x)) (fenv x env) h)
 
       ok : VarOK asg σ₁ σ₂ x e env′
-      ok = var-ok σ₂′ (xCons (xAssign (trans (hyb-same K e ce) hv)) xNil)
+      ok = var-ok σ₂′ (xCons (xAssign (trans se hv)) xNil)
              (keeps (r-mem K) (r-ok₁ K) (write-ok x v (regs σ₂) (r-ok₂ K))
                     (λ n nv nf → trans (r-real K n nv nf) (sym (other x v σ₂ n fx (fresh-not-real n (regName x) nf fx))))
                     (λ n vt na → trans (r-unas K n vt na) (sym (other x v σ₂ n fx (fresh-not-virtual n (regName x) vt fx))))

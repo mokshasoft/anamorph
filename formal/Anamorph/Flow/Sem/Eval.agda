@@ -45,7 +45,8 @@ foldr-cong : ∀ {A B : Set} {f g : A → B → B} (z : B) (xs : List A) → (�
 foldr-cong z []       h = refl
 foldr-cong {f = f} {g = g} z (x ∷ xs) h = trans (cong (f x) (foldr-cong z xs h)) (h x (foldr g z xs))
 
-module _ (F : Floats) (σ₁ σ₂ : St) (hm : SameMem σ₁ σ₂) where
+-- The operators read nothing of the state.
+module Ops (F : Floats) (σ₁ σ₂ : St) where
   private
     M₁ = mach F σ₁
     M₂ = mach F σ₂
@@ -88,6 +89,15 @@ module _ (F : Floats) (σ₁ σ₂ : St) (hm : SameMem σ₁ σ₂) where
   unOp-eq Clz      w x = refl
   unOp-eq Sat32    w x = refl
   unOp-eq (FpTo o) w x = refl
+
+module _ (F : Floats) (σ₁ σ₂ : St) (hm : SameMem σ₁ σ₂) where
+  private
+    M₁ = mach F σ₁
+    M₂ = mach F σ₂
+    module E₁ = Meaning M₁
+    module E₂ = Meaning M₂
+
+  open Ops F σ₁ σ₂ public
 
   load-eq : ∀ w x → E₁.load w x ≡ E₂.load w x
   load-eq w x = foldr-cong (ℤ.+ 0) (upTo (1 ⊔ (w / 8)))

@@ -132,6 +132,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: modes the calling convention fixes" propModes
   , testProperty "propagation: flags that read each other" (propPasses flagSwap)
   , testProperty "propagation: a mode set before an instruction not lifted" propModeTodo
+  , testProperty "propagation: a flag a call changes is not read from before it" propCallFlag
   , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
   , armTests
@@ -504,6 +505,25 @@ propModeTodo = counterexample (intercalate "\n" (map show out)) (not (any readsM
     isTodo s = case s of { Todo _ _ -> True; _ -> False }
     readsMode s = case s of { Set "r0" e -> "tf" `isInfixOf` show e; _ -> False }
     setsMode s = case s of { Set "tf" _ -> True; _ -> False }
+
+-- | A flag the call may change (flags are caller-save on every target):
+-- read after the call, it is what the callee left (ARM's __aeabi_cdcmple
+-- returns in the flags), copied right after the call, not a copy of the
+-- value before.
+propCallFlag :: Property
+propCallFlag = counterexample (intercalate "\n" (map show out)) (any readsRet after && not (any readsCopy after))
+  where
+    rm = testRm { rmCallerSave = concatMap withParts regNames ++ ["cc.e"]
+                , rmRegs = T.regFile (T.SomeReg e : [ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews) }
+    (r0, r1, r2, e) = case (tRegs, tFlags) of { (a : b : c : _, f : _) -> (a, b, c, f); _ -> error "tRegs" }
+    bs = [Block 0 [ T.Set e (T.Rel T.ULt (T.RegE r0) (T.RegE r1))
+                  , T.Call (T.cnst 0x900 :: T.Expr 'T.W64) T.std [] []
+                  , T.Set r2 (T.ZExt (T.RegE e)) ] (TTRet [])]
+    out = concatMap (bStmts . lowerBlock) (propagateAll rm 0 (modeDataflow rm 0 bs) bs)
+    after = drop 1 (dropWhile (not . isCall) out)
+    isCall s = case s of { Call {} -> True; _ -> False }
+    readsCopy s = case s of { Set "r2" x -> "cc_e" `isInfixOf` show x && not ("cc_e_ret" `isInfixOf` show x); _ -> False }
+    readsRet s = case s of { Set "r2" x -> "cc_e_ret" `isInfixOf` show x; _ -> False }
 
 -- | Programs of flags that read each other while what they read changes:
 -- copies in a circle, values saved, and saved again (where a flag copied

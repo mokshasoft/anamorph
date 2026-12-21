@@ -92,7 +92,12 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
   -- The names propagation makes: a variable a name is copied to, and where
   -- its old value is saved.
   Fresh : String → Set
-  Fresh n = Σ String (λ k → n ≡ flagVar k ⊎ n ≡ flagVar k ++ "_was")
+  Fresh n = Σ String (λ k → n ≡ flagVar k ⊎ (n ≡ flagVar k ++ "_was" ⊎ n ≡ retName k))
+
+  -- A register's copies are not where a flag is copied after a call: what
+  -- is asked of the names of the code's registers.
+  NoRet : String → Set
+  NoRet n = ∀ b → (flagVar n ≡ retName b → ⊥) × (flagVar n ++ "_was" ≡ retName b → ⊥)
 
   -- The second state, with the virtual registers of the first.
   hyb : St → St → St
@@ -105,6 +110,7 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
     field
       b-key : regName (bReg b) ≡ k
       b-nf  : Fresh k → ⊥
+      b-nr  : NoRet k
       b-ty  : bVal b ∶ regW (bReg b)
       b-val : ev (hyb σ₁ σ₂) (bVal b) ≡ ev σ₁ (RegE (bReg b))
   open BindOK public

@@ -522,18 +522,34 @@ survive ch k b
 substArg :: PropCfg -> Env -> Arg -> Arg
 substArg cfg env a = MkArg (argReg a) (subst cfg env (argVal a))
 
+retName :: String -> String
+retName k = flagVar k ++ "_ret"
+
+retReg :: Reg -> Reg
+retReg r = MkReg (retName (regName r)) (regW r)
+
+retCopies :: PropCfg -> [String] -> Env -> State -> State
+retCopies cfg ch env0 st
+  = foldl
+      (\ s kv ->
+         writeVar cfg (retReg (bReg (snd kv))) (bReg (snd kv))
+           (RegE (bReg (snd kv)))
+           s)
+      st
+      (filter (\ kv -> keptFlag cfg (fst kv) && elem (fst kv) ch)
+         (toListNM env0))
+
 callAfter ::
           PropCfg ->
             [String] -> Expr -> Conv -> [Arg] -> [Res] -> State -> State
 callAfter cfg ch t c args res st1
-  = (Call (subst cfg (withSplits cfg (snd st1)) t) c
-       (map (substArg cfg (withSplits cfg (snd st1))) args)
-       res
-       : fst st1,
-     unionNM (modesAtCalls cfg)
-       (filterWithKeyNM
-          (\ k v -> survive ch k v || keptFlag cfg k && isFlagCopy k v)
-          (snd st1)))
+  = retCopies cfg ch (snd st1)
+      (Call (subst cfg (withSplits cfg (snd st1)) t) c
+         (map (substArg cfg (withSplits cfg (snd st1))) args)
+         res
+         : fst st1,
+       unionNM (modesAtCalls cfg)
+         (filterWithKeyNM (survive ch) (snd st1)))
 
 stepCallCh ::
            PropCfg ->
@@ -845,14 +861,47 @@ assigned cfg bs
   = filter (pcVirtual cfg)
       (concatMap (\ b -> concatMap setNames (bStmts b)) bs)
 
+isRetE :: Reg -> Expr -> Bool
+isRetE _ (Const _ _) = False
+isRetE x (RegE k) = (Prelude.==) (regName x) (retName (regName k))
+isRetE _ (MemE _ _) = False
+isRetE _ (Bin _ _ _) = False
+isRetE _ (Shift _ _ _) = False
+isRetE _ (Rel _ _ _) = False
+isRetE _ (Logic _ _ _) = False
+isRetE _ (Not _) = False
+isRetE _ (Un _ _) = False
+isRetE _ (ZExt _ _) = False
+isRetE _ (SExt _ _) = False
+isRetE _ (Trunc _ _) = False
+isRetE _ (Sel _ _ _) = False
+isRetE _ (Unk _ _) = False
+
+isRetCopy :: Stmt -> Bool
+isRetCopy (Assign x e) = isRetE x e
+isRetCopy (Store _ _) = False
+isRetCopy (Call _ _ _ _) = False
+isRetCopy (Todo _ _) = False
+isRetCopy Ret = False
+isRetCopy (Goto _) = False
+isRetCopy (IfGoto _ _) = False
+isRetCopy (Switch _ _) = False
+isRetCopy (Intrinsic _) = False
+isRetCopy (Comment _) = False
+
+cleanE :: [String] -> Expr -> Bool
+cleanE asg e = all (\ r -> notElem (regName r) asg) (regsOf e)
+
+cleanStmt :: PropCfg -> [String] -> Stmt -> Bool
+cleanStmt cfg asg s
+  = isRetCopy s ||
+      all (cleanE asg) (stmtExprs s) &&
+        all (\ r -> not (pcVirtual cfg (regName r))) (setRegs s)
+
 cleanOut :: PropCfg -> [String] -> Block -> Bool
 cleanOut cfg asg b
-  = all (\ e -> all (\ r -> notElem (regName r) asg) (regsOf e))
-      (blockExprs b)
-      &&
-      all
-        (\ s -> all (\ r -> not (pcVirtual cfg (regName r))) (setRegs s))
-        (bStmts b)
+  = all (cleanStmt cfg asg) (bStmts b) &&
+      all (cleanE asg) (termExprs (bTerm b))
 
 subEnv :: Env -> Env -> Bool
 subEnv x y

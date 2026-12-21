@@ -148,7 +148,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     keeps (λ a → trans (mem a) (r-mem K a)) ok (r-ok₂ K)
           (λ n v nf → trans (eq n) (r-real K n v nf))
           (λ n v na → trans (eq n) (r-unas K n v na))
-          (λ k b h → bind-ok (b-key (r-bind K k b h)) (b-nf (r-bind K k b h)) (b-ty (r-bind K k b h))
+          (λ k b h → bind-ok (b-key (r-bind K k b h)) (b-nf (r-bind K k b h)) (b-nr (r-bind K k b h)) (b-ty (r-bind K k b h))
              (trans (eval-same F (hyb σ₁′ σ₂) (hyb σ₁ σ₂) (λ a → refl) (bVal b) (λ n t → hyb-pt σ₁ σ₁′ σ₂ eq n))
                     (trans (b-val (r-bind K k b h)) (cong (λ z → just (mod2 (bits (regW (bReg b))) z)) (sym (eq (regName (bReg b))))))))
 
@@ -160,6 +160,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
       a-ty    : e ∶ regW r
       a-input : Input e
       a-nf    : Fresh (regName r) → HP.⊥
+      a-nr    : NoRet (regName r)
       a-asg   : pcVirtual pc (regName r) ≡ True → elem (regName r) asg ≡ True
   open InAssign public
 
@@ -252,7 +253,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     old-bind′ : ∀ (σ₂′ : St) → (∀ n → n ∉N ov → regs σ₂′ n ≡ regs σ₂ n) → SameMem σ₂′ σ₂
               → ∀ k b → Has k b env1 → BindOK k b σ₁ σ₂ → BindOK k b σ₁′ σ₂′
     old-bind′ σ₂′ fr mem k b hb B =
-      bind-ok (b-key B) (b-nf B) (b-ty B)
+      bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B)
         (trans (eval-same F (hyb σ₁′ σ₂′) (hyb σ₁ σ₂) mem (bVal b)
                   (λ n t → hyb-frame σ₂′ fr n (inv-names k b hb n t) (bool (pcVirtual pc n))))
                (trans (b-val B)
@@ -276,7 +277,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     new-bind : ∀ (σ₂′ : St) → (∀ n → n ∉N ov → regs σ₂′ n ≡ regs σ₂ n) → SameMem σ₂′ σ₂ → okBind pc r e′ ≡ True
              → BindOK (regName r) (MkBind r e′) σ₁′ σ₂′
     new-bind σ₂′ fr mem okb =
-      bind-ok refl (a-nf A) ty′
+      bind-ok refl (a-nf A) (a-nr A) ty′
         (trans (trans (eval-same F (hyb σ₁′ σ₂′) (hyb σ₁ σ₂) mem e′
                          (λ n t → hyb-frame σ₂′ fr n (ok-names okb n t) (bool (pcVirtual pc n))))
                       he′)
@@ -305,7 +306,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
             → Sim asg σ₁′ σ₂ [] st0 (HT._,_ (outSet pc r e′ (fst st0)) env′)
     written c O =
       sim (Assign r e′ ∷ []) (if-F c) (setReg r v σ₂)
-          (xCons (xAssign (trans (hyb-same K e′ (proj₁ (O (Assign r e′) (subst (In (Assign r e′)) (sym (if-F c)) in-here)) e′ in-here)) he′)) xNil)
+          (xCons (xAssign (trans (hyb-same K e′ (proj₁ (ok-stmt {asg} (Assign r e′) (O (Assign r e′) (subst (In (Assign r e′)) (sym (if-F c)) in-here)) (λ t → a-nf A (ret-fresh r e′ t))) e′ in-here)) he′)) xNil)
           (keeps (r-mem K) (write-ok r v (regs σ₁) (r-ok₁ K)) (write-ok r v (regs σ₂) (r-ok₂ K))
                  (λ n nv nf → local r v (regs σ₁) (regs σ₂) n (r-real K n nv nf))
                  (λ n nv na → local r v (regs σ₁) (regs σ₂) n (r-unas K n nv na))
