@@ -267,7 +267,7 @@ What they say:
 | simp | all | cpu | cost | 0.2 | rewrite loop on 2^(w-1) |
 | simp | all | prop | width | 0.2 | sub-byte load lowered without a mask |
 | simp | all | prop | width | ? | merged shift count did not fit its width |
-| simp | all | proof | order | 0.16 | `(q \|\| r) && p`, q the opposite of p, became `r && p`: r, which the original read only where p held, was read first, a load p guards among them (`(ptr == 0 \|\| *ptr == 5) && ptr != 0`); `(q && r) \|\| p` likewise |
+| simp | all | proof | order | 0.16 | `(q \|\| r) && p`, q the opposite of p, became `r && p`: r, which the original read only where p held, was read first, a load p guards among them (`(ptr == 0 \|\| *ptr == 5) && ptr != 0`); `(q && r) \|\| p` likewise. Now `p && r`, where p has a value wherever its registers do (the original need not read it) |
 | simp | all | proof | order | 0.16 | `(x == x) && x < y` became `x < y` for any y: where x is a NaN the original reads no further, and a y with no value (a division by zero in it) left the whole with none |
 | build | C28x | replace | missing | 0.9 | no runtime library was linked, so a function that divides could not be put back |
 | build | Thumb-2 | replace | unknown | 0.9 | a function was put back that a caller relies on to leave a register alone, as the caller was code no known function contains (reached through a pointer): only callers known as functions were asked |

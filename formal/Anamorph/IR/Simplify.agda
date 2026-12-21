@@ -561,26 +561,27 @@ mutual
   -- p || !p && q  is  p || q; p && (!p || q)  is  p && q. What the
   -- original reads only when another condition holds stays behind it:
   -- (!p || r) && p is p && r, not r && p, whose r may be a load that p
-  -- guards (a bug, found proving the rules: plan 0.16).
+  -- guards; and p, which the original need not read (!p and r false),
+  -- must have a value (a bug, found proving the rules: plan 0.16).
   lOrAbsR lOrAbsL lAndAbsR lAndAbsL : Fuel → Expr → Expr → Expr → Expr
   lOrAbsR f p (Logic LAnd q r) next =
     if stable p && eqE r (notE f p) then logicE f LOr p q
-    else if stable p && eqE q (notE f p) then logicE f LOr p r
+    else if stable p && total p && eqE q (notE f p) then logicE f LOr p r
     else next
   lOrAbsR _ _ _ next = next
   lOrAbsL f (Logic LAnd q r) p next =
     if stable p && eqE r (notE f p) then logicE f LOr q p
-    else if stable p && eqE q (notE f p) then logicE f LOr p r
+    else if stable p && total p && eqE q (notE f p) then logicE f LOr p r
     else next
   lOrAbsL _ _ _ next = next
   lAndAbsR f p (Logic LOr q r) next =
     if stable p && eqE r (notE f p) then logicE f LAnd p q
-    else if stable p && eqE q (notE f p) then logicE f LAnd p r
+    else if stable p && total p && eqE q (notE f p) then logicE f LAnd p r
     else next
   lAndAbsR _ _ _ next = next
   lAndAbsL f (Logic LOr q r) p next =
     if stable p && eqE r (notE f p) then logicE f LAnd q p
-    else if stable p && eqE q (notE f p) then logicE f LAnd p r
+    else if stable p && total p && eqE q (notE f p) then logicE f LAnd p r
     else next
   lAndAbsL _ _ _ next = next
 

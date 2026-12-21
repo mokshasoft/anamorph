@@ -534,25 +534,25 @@ mutual
   lOrAbsR-T : ∀ f {a b n} → lOrAbsR-V f a b n → a ∶ W1 → b ∶ W1 → n ∶ W1 → lOrAbsR f a b n ∶ W1
   lOrAbsR-T f (lOrAbsR-1 _ p q r _) tp (tLogic tq tr) tn =
     ifT (stable p && eqE r (notE f p)) (λ _ → logicE-t f LOr p q tp tq)
-      (ifT (stable p && eqE q (notE f p)) (λ _ → logicE-t f LOr p r tp tr) tn)
+      (ifT (stable p && total p && eqE q (notE f p)) (λ _ → logicE-t f LOr p r tp tr) tn)
   lOrAbsR-T f (lOrAbsR-2 _ _ _ _ eq) _ _ tn = back (_∶ W1) eq tn
 
   lOrAbsL-T : ∀ f {a b n} → lOrAbsL-V f a b n → a ∶ W1 → b ∶ W1 → n ∶ W1 → lOrAbsL f a b n ∶ W1
   lOrAbsL-T f (lOrAbsL-1 _ q r p _) (tLogic tq tr) tp tn =
     ifT (stable p && eqE r (notE f p)) (λ _ → logicE-t f LOr q p tq tp)
-      (ifT (stable p && eqE q (notE f p)) (λ _ → logicE-t f LOr p r tp tr) tn)
+      (ifT (stable p && total p && eqE q (notE f p)) (λ _ → logicE-t f LOr p r tp tr) tn)
   lOrAbsL-T f (lOrAbsL-2 _ _ _ _ eq) _ _ tn = back (_∶ W1) eq tn
 
   lAndAbsR-T : ∀ f {a b n} → lAndAbsR-V f a b n → a ∶ W1 → b ∶ W1 → n ∶ W1 → lAndAbsR f a b n ∶ W1
   lAndAbsR-T f (lAndAbsR-1 _ p q r _) tp (tLogic tq tr) tn =
     ifT (stable p && eqE r (notE f p)) (λ _ → logicE-t f LAnd p q tp tq)
-      (ifT (stable p && eqE q (notE f p)) (λ _ → logicE-t f LAnd p r tp tr) tn)
+      (ifT (stable p && total p && eqE q (notE f p)) (λ _ → logicE-t f LAnd p r tp tr) tn)
   lAndAbsR-T f (lAndAbsR-2 _ _ _ _ eq) _ _ tn = back (_∶ W1) eq tn
 
   lAndAbsL-T : ∀ f {a b n} → lAndAbsL-V f a b n → a ∶ W1 → b ∶ W1 → n ∶ W1 → lAndAbsL f a b n ∶ W1
   lAndAbsL-T f (lAndAbsL-1 _ q r p _) (tLogic tq tr) tp tn =
     ifT (stable p && eqE r (notE f p)) (λ _ → logicE-t f LAnd q p tq tp)
-      (ifT (stable p && eqE q (notE f p)) (λ _ → logicE-t f LAnd p r tp tr) tn)
+      (ifT (stable p && total p && eqE q (notE f p)) (λ _ → logicE-t f LAnd p r tp tr) tn)
   lAndAbsL-T f (lAndAbsL-2 _ _ _ _ eq) _ _ tn = back (_∶ W1) eq tn
 
   lOrNotR-T : ∀ f {a b n} → lOrNotR-V f a b n → a ∶ W1 → b ∶ W1 → n ∶ W1 → lOrNotR f a b n ∶ W1
