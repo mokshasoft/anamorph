@@ -32,3 +32,6 @@ import Anamorph.IR.Simplify.Value.Shift
 import Anamorph.IR.Simplify.Value.Width
 import Anamorph.IR.Simplify.Value
 import Anamorph.IR.Range
+import Anamorph.Prim.Names
+import Anamorph.IR.Stmt
+import Anamorph.Flow.Live

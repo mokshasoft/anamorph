@@ -158,7 +158,9 @@
             agda2hs
             (pkgs.agda.withPackages (p: [ p.standard-library p.agda2hs-base ]))
           ] ++ testTools;
-          inputsFrom = [ anamorph.env ];
+          # (the package with its tests: the shell has the test suite's
+          # packages, which ./build.sh builds against, offline)
+          inputsFrom = [ props.env ];
           ANAMORPH_AGDA_LIBS = agdaLibs;
           ARM_CLANG = "arm-clang";
           # for roundtrip/count.c, the qemu plugin of roundtrip/time.py

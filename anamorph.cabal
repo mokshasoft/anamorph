@@ -34,13 +34,17 @@ library formal
   hs-source-dirs:   formal/hs formal/ghc
   default-language: Haskell2010
   exposed-modules:
+      Anamorph.Flow.Live
       Anamorph.IR.Equal
       Anamorph.IR.EvalI
       Anamorph.IR.Expr
       Anamorph.IR.Simplify
+      Anamorph.IR.Stmt
+      Anamorph.Prim.Containers
       Anamorph.Prim.GHC
   build-depends:
       base      >=4.14 && <5
+    , containers
 
 library core
   import:           warnings
@@ -65,6 +69,7 @@ library core
       Disasm.Decompile.Access
       Disasm.Decompile.Assembly
       Disasm.Decompile.Place
+      Disasm.Decompile.Bridge
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
       Disasm.Decompile.Cases

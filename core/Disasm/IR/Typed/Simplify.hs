@@ -17,6 +17,15 @@ module Disasm.IR.Typed.Simplify
   , bitsBound
   , notE
   , logicE
+    -- * The boundary, for the other modules compiled from Agda
+  , toU
+  , at
+  , some
+  , Sized(Sized)
+  , wU
+  , wB
+  , SomeSW(SomeSW)
+  , machine
   ) where
 
 import           Anamorph.IR.EvalI (MachineI(MachineI))
