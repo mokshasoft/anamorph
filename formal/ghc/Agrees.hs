@@ -9,7 +9,7 @@
 -- The broad comparison, on many inputs, is a property test outside Agda.
 module Main (main) where
 
-import Anamorph.Prim.GHC (divI, modI, pow2, quotI, remI)
+import Anamorph.Prim.GHC (clzI, ctzI, divI, modI, popcntI, pow2, quotI, remI)
 import Data.Bits ((.&.), (.|.), xor)
 import Data.List (intercalate)
 import System.IO (hSetEncoding, stdout, utf8)
@@ -49,4 +49,7 @@ main = hSetEncoding stdout utf8 >> putStr (unlines $
       , ("divI", divI), ("modI", modI), ("quotI", quotI), ("remI", remI) ] ] ++
   [ intercalate "\n" (map (lawB n f) pairs) | (n, f) <- [ ("eqI", (==)), ("ltI", (<)), ("leI", (<=)) ] ] ++
   [ intercalate "\n" [ "_ : negI " ++ lit x ++ " ≡ " ++ lit (negate x) ++ "\n_ = refl" | x <- [0, 1, -1, 2 ^ (63 :: Int), negate (2 ^ (64 :: Int))] ]
+  , intercalate "\n" [ "_ : " ++ n ++ " " ++ lit w ++ " " ++ lit x ++ " ≡ " ++ lit (f w x) ++ "\n_ = refl"
+                     | (n, f) <- [ ("popcntI", popcntI), ("ctzI", ctzI), ("clzI", clzI) ]
+                     , (w, x) <- [ (8, 0), (8, 0x90), (32, 0xffffffff), (64, 2 ^ (63 :: Int)), (64, 1), (1, 1), (-1, 3), (8, -1) ] ]
   , intercalate "\n" [ "_ : pow2 " ++ lit k ++ " ≡ " ++ lit (pow2 k) ++ "\n_ = refl" | k <- [-1, 0, 1, 63, 64] ] ] )

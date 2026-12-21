@@ -16,12 +16,12 @@
 -- Nothing here is compiled itself; only its uses are, rewritten.
 module Anamorph.Prim where
 
-open import Data.Bool.Base using (Bool; true; false; _∧_; _∨_; _xor_; if_then_else_)
+open import Data.Bool.Base using (Bool; true; false; if_then_else_)
 open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Integer.DivMod using (_/ℕ_)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _∸_; _^_; _≡ᵇ_; _%_; _/_)
 
-open import Anamorph.Word using (tdiv; tmod)
+open import Anamorph.Word using (tdiv; tmod; andN; orN; xorN; popcnt; ctz; clz)
 
 -- ---------------------------------------------------------------------------
 -- Arithmetic and comparison (GHC: +, -, *, negate, ==, <, <=, min, max)
@@ -52,32 +52,7 @@ leI = ℤ._≤ᵇ_
 -- ---------------------------------------------------------------------------
 -- Bits (GHC: Data.Bits .&., .|., xor, on two's complement integers)
 
--- Of naturals, a bit at a time from the bottom until both are 0 (no
--- operation here sets a bit where both are clear). The fuel, m + n, is
--- never what stops it (a number m has at most m bits); it only shows Agda that
--- it stops. No with and no where (Once's docs/performance-patterns.md A1,
--- A2): the stop is decided by bitsAt, given the value of x + y.
-odd : ℕ → Bool
-odd n = n % 2 ≡ᵇ 1
-
-bit : Bool → ℕ
-bit b = if b then 1 else 0
-
-bitsOf : (Bool → Bool → Bool) → ℕ → ℕ → ℕ → ℕ
-bitsAt : (Bool → Bool → Bool) → ℕ → ℕ → ℕ → ℕ → ℕ
-
-bitsOf f zero    x y = 0
-bitsOf f (suc k) x y = bitsAt f k x y (x ℕ.+ y)
-
--- s is x + y: 0 exactly when both are.
-bitsAt f k x y zero    = 0
-bitsAt f k x y (suc _) = bit (f (odd x) (odd y)) ℕ.+ 2 ℕ.* bitsOf f k (x / 2) (y / 2)
-
-andN orN xorN : ℕ → ℕ → ℕ
-andN m n = bitsOf _∧_ (m ℕ.+ n) m n
-orN  m n = bitsOf _∨_ (m ℕ.+ n) m n
-xorN m n = bitsOf _xor_ (m ℕ.+ n) m n
-
+-- The bits of naturals are Anamorph.Word's andN, orN, xorN (the model's).
 -- -[1+ m ] is the complement of m (every bit of m flipped, and the
 -- infinitely many above set).
 andI orI xorI : ℤ → ℤ → ℤ
@@ -114,3 +89,15 @@ modI x d = x ℤ.- d ℤ.* divI x d
 quotI remI : ℤ → ℤ → ℤ
 quotI = tdiv
 remI  = tmod
+
+-- ---------------------------------------------------------------------------
+-- Counting bits of a w-bit word (GHC: Anamorph.Prim.GHC, as Eval.hs counts:
+-- popCount, and testBit from the bottom or the top): the model's popcnt,
+-- ctz and clz (Anamorph.Word); 0 for a negative width or value.
+popcntI ctzI clzI : ℤ → ℤ → ℤ
+popcntI (+ w) (+ x) = + popcnt w x
+popcntI _     _     = + 0
+ctzI    (+ w) (+ x) = + ctz w x
+ctzI    _     _     = + 0
+clzI    (+ w) (+ x) = + clz w x
+clzI    _     _     = + 0

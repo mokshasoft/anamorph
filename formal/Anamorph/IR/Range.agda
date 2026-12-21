@@ -9,7 +9,7 @@
 -- for an x that is already a word.
 module Anamorph.IR.Range where
 
-open import Data.Bool.Base using (Bool; true; false; T; if_then_else_; _∧_; _∨_; _xor_)
+open import Data.Bool.Base using (Bool; true; false; T; if_then_else_)
 open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _^_; _<_; _≤_; _≡ᵇ_; _<ᵇ_; _%_; _/_; _+_; z≤n; s≤s)
@@ -136,9 +136,9 @@ module _ (M : Machine) where
   binOp-< Add    {w} {x} {y} refl = mod2-< w (+ x ℤ.+ + y)
   binOp-< Sub    {w} {x} {y} refl = mod2-< w (+ x ℤ.- + y)
   binOp-< Mul    {w} {x} {y} refl = mod2-< w (+ x ℤ.* + y)
-  binOp-< And    {w} {x} {y} refl = mod2-< w (+ bitwise _∧_ w x y)
-  binOp-< Or     {w} {x} {y} refl = mod2-< w (+ bitwise _∨_ w x y)
-  binOp-< Xor    {w} {x} {y} refl = mod2-< w (+ bitwise _xor_ w x y)
+  binOp-< And    {w} {x} {y} refl = mod2-< w (+ andN x y)
+  binOp-< Or     {w} {x} {y} refl = mod2-< w (+ orN x y)
+  binOp-< Xor    {w} {x} {y} refl = mod2-< w (+ xorN x y)
   binOp-< UDiv   {w} {x} {y} eq = udiv-< w x y eq
   binOp-< UMod   {w} {x} {y} eq = umod-< w x y eq
   binOp-< SDiv   {w} {x} {y} eq = sdivOf-< tdiv w (signed w x) (signed w y) eq

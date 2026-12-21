@@ -9,7 +9,12 @@ module Anamorph.Prim.GHC
   , modI
   , quotI
   , remI
+  , popcntI
+  , ctzI
+  , clzI
   ) where
+
+import Data.Bits (popCount, testBit, (.&.))
 
 -- | 2^k; 0 for a negative k.
 pow2 :: Integer -> Integer
@@ -24,3 +29,10 @@ modI x d = if d == 0 then x else mod x d
 quotI, remI :: Integer -> Integer -> Integer
 quotI x d = if d == 0 then 0 else quot x d
 remI x d = if d == 0 then x else rem x d
+
+-- | Set bits of a w-bit word, and its zero bits from the bottom or the top
+-- (w for 0); 0 for a negative width or value.
+popcntI, ctzI, clzI :: Integer -> Integer -> Integer
+popcntI w x = if w < 0 || x < 0 then 0 else toInteger (popCount (x .&. (2 ^ w - 1)))
+ctzI w x = if w < 0 || x < 0 then 0 else toInteger (length (takeWhile (not . testBit x . fromInteger) [0 .. w - 1]))
+clzI w x = if w < 0 || x < 0 then 0 else toInteger (length (takeWhile (not . testBit x . fromInteger) [w - 1, w - 2 .. 0]))

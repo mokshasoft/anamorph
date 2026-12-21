@@ -60,19 +60,37 @@ neg inv : ℕ → ℕ → ℕ
 neg w x = mod2 w (ℤ.- + x)
 inv w x = mod2 w (ℤ.- + x ℤ.- + 1)        -- Haskell's complement x = -x - 1
 
--- Bitwise, a bit at a time from the bottom, over w bits (the operands are
--- below 2^w, so no bit above is lost).
-bitwise : (Bool → Bool → Bool) → ℕ → ℕ → ℕ → ℕ
-bitwise f zero    x y = 0
-bitwise f (suc w) x y =
-  (if f (odd x) (odd y) then 1 else 0) ℕ.+ 2 ℕ.* bitwise f w (x / 2) (y / 2)
-  where odd : ℕ → Bool
-        odd n = n % 2 ≡ᵇ 1
+-- Bitwise, of naturals (Haskell's .&., .|., xor on non-negative
+-- integers), a bit at a time from the bottom until both are 0: no operation
+-- here sets a bit where both are clear. The fuel, m + n, is never what stops
+-- it (a number m has at most m bits); it only shows Agda that it stops. No
+-- with and no where (Once's docs/performance-patterns.md A1, A2): the stop
+-- is decided by bitsAt, given the value of x + y.
+odd : ℕ → Bool
+odd n = n % 2 ≡ᵇ 1
+
+bit : Bool → ℕ
+bit b = if b then 1 else 0
+
+bitsOf : (Bool → Bool → Bool) → ℕ → ℕ → ℕ → ℕ
+bitsAt : (Bool → Bool → Bool) → ℕ → ℕ → ℕ → ℕ → ℕ
+
+bitsOf f zero    x y = 0
+bitsOf f (suc k) x y = bitsAt f k x y (x ℕ.+ y)
+
+-- s is x + y: 0 exactly when both are.
+bitsAt f k x y zero    = 0
+bitsAt f k x y (suc _) = bit (f (odd x) (odd y)) ℕ.+ 2 ℕ.* bitsOf f k (x / 2) (y / 2)
+
+andN orN xorN : ℕ → ℕ → ℕ
+andN m n = bitsOf _∧_ (m ℕ.+ n) m n
+orN  m n = bitsOf _∨_ (m ℕ.+ n) m n
+xorN m n = bitsOf _xor_ (m ℕ.+ n) m n
 
 and or xor : ℕ → ℕ → ℕ → ℕ
-and w x y = mod2 w (+ bitwise _∧_ w x y)
-or  w x y = mod2 w (+ bitwise _∨_ w x y)
-xor w x y = mod2 w (+ bitwise _xor_ w x y)
+and w x y = mod2 w (+ andN x y)
+or  w x y = mod2 w (+ orN x y)
+xor w x y = mod2 w (+ xorN x y)
 
 -- Unsigned division: by zero, no value.
 udiv umod : ℕ → ℕ → ℕ → Maybe ℕ
