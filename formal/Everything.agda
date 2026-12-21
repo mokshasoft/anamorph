@@ -9,6 +9,7 @@ import Anamorph.Word
 import Anamorph.Word.Laws
 import Anamorph.Word.Residue
 import Anamorph.Word.Bits
+import Anamorph.Word.BitLaws
 import Anamorph.Prim
 import Anamorph.IR.Expr
 import Anamorph.IR.Typing
