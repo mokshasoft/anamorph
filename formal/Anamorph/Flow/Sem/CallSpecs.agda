@@ -75,10 +75,11 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
   (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RF P E prog c n ≡ Prog.clobB cfg F RF P E prog c m)
   (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
               → (elem n (fRets f) || Prog.clobB cfg F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E prog c m))
+  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RF P E prog c (regName r) ≡ True)
   (n : ℕ) where
   open RegFile RF
   open Prog cfg F RF P E prog
-  open CallDep cfg F RF P E prog okMix clobClosed retsClosed
+  open CallDep cfg F RF P E prog okMix clobClosed retsClosed modesClob
   open Steps cfg F RF (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
 
   kills-clob : ∀ c m → CallKills c m → clobB c m ≡ True

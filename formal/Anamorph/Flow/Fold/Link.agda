@@ -36,6 +36,8 @@ open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 
 import Haskell.Prim.Maybe as HM
+import Haskell.Prim.Tuple as HT
+open import Anamorph.Prim.Names.Maps using (In)
 
 module FoldLink (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (P : Proto) (E : Env) (FO : FloatsOK (fcLive fc) F)
   (progP progQ : List Func)
@@ -45,6 +47,7 @@ module FoldLink (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (P : Prot
               → Prog.clobB (fcLive fc) F RF P E progQ c n ≡ Prog.clobB (fcLive fc) F RF P E progQ c m)
   (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry (fcLive fc) F RF P E progQ) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps (fcLive fc) n
               → (elem n (fRets f) || Prog.clobB (fcLive fc) F RF P E progQ c n) ≡ (elem m (fRets f) || Prog.clobB (fcLive fc) F RF P E progQ c m))
+  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB (fcLive fc) F RF P E progQ c (regName r) ≡ True)
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)
   (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fc) t)
   (spAll  : regName (pSp P) ∈N lcAll (fcLive fc))
@@ -60,7 +63,7 @@ module FoldLink (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (P : Prot
     open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; s-regs; s-mem; FinSm; fsRet; fsEnd; fsOut; fsCut; evs-same; same-ok; runs-world)
     open FoldGraph fc F RF (PQ.callsAt n) FO using (FMatch; fmRet; fmEnd; fmOut; fmCut; FDone; fdone; ProgOK; ResCfg; RetCfg)
     open FoldTemps fc F RF (PP.callsAt n) (PQ.callsAt n) FO using (FoldsTo; folds-to; module Sound)
-    open ProgWorlds fc F RF FO P E progQ okMix clobClosed retsClosed spRd sp0Rd spAll sp0All n using (foldWorld; ownWorld)
+    open ProgWorlds fc F RF FO P E progQ okMix clobClosed retsClosed modesClob spRd sp0Rd spAll sp0All n using (foldWorld; ownWorld)
 
     evR : ∀ {σ τ} → Sm σ τ → ∀ es → evalR σ es ≡ evalR τ es
     evR {σ} {τ} q es = trans (sym (eval-world cfg F RF (PP.callsAt n) σ es)) (trans (evs-same q es) (eval-world cfg F RF (PP.callsAt n) τ es))
@@ -85,10 +88,10 @@ module FoldLink (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (P : Prot
            → (∀ n → FoldGraph.ProgOK fc F RF (PQ.callsAt n) FO (fBlocks f))
            → (∀ n → FoldGraph.ResCfg fc F RF (PQ.callsAt n) FO) → (∀ n → FoldGraph.RetCfg fc F RF (PQ.callsAt n) FO)
            → FunSim f (MkFunc (fEntry f) (foldTemps fc (fBlocks f)) (fRets f))
-  fold-fun f K PO RC RT n cs cc ((hr , hm) , o₁ , o₂) r =
+  fold-fun f K PO RC RT n cs cc ((hr , hm) , o₁ , o₂ , _) r =
     fold-fin n cs cc f (kept-fin n f K r)
       (FoldTemps.Sound.fold-cont fc F RF (PP.callsAt n) (PQ.callsAt n) FO (Crossing.same-world n cs cc)
-         (ProgWorlds.foldWorld fc F RF FO P E progQ okMix clobClosed retsClosed spRd sp0Rd spAll sp0All n)
-         (ProgWorlds.ownWorld fc F RF FO P E progQ okMix clobClosed retsClosed spRd sp0Rd spAll sp0All n)
+         (ProgWorlds.foldWorld fc F RF FO P E progQ okMix clobClosed retsClosed modesClob spRd sp0Rd spAll sp0All n)
+         (ProgWorlds.ownWorld fc F RF FO P E progQ okMix clobClosed retsClosed modesClob spRd sp0Rd spAll sp0All n)
          (RC n) (RT n) (fBlocks f) (PO n) o₂
          (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f) (SameW.same-ok hr hm o₁ o₂) r))

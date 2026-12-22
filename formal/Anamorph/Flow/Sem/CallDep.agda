@@ -42,6 +42,7 @@ open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Maps using (In)
 
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -51,7 +52,8 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
          → RegFile.Ok RF ρ₁ → RegFile.Ok RF ρ₂ → RegFile.Ok RF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
   (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RF P E prog c n ≡ Prog.clobB cfg F RF P E prog c m)
   (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
-              → (elem n (fRets f) || Prog.clobB cfg F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E prog c m)) where
+              → (elem n (fRets f) || Prog.clobB cfg F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E prog c m))
+  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RF P E prog c (regName r) ≡ True) where
   open RegFile RF
   open Prog cfg F RF P E prog
 
@@ -114,10 +116,23 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
     store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-agree args avs c A) (a-mem A) a
 
   enter-agree : ∀ {tv args avs c σ₁ σ₂ σi} → Agree σ₁ σ₂ → Enter tv σ₁ args avs c σi → Enter tv σ₂ args avs c σi
-  enter-agree {tv} {args} {avs} {c} {σi = σi} A (eb , ok , ai , rs , r0 , li) =
+  enter-agree {tv} {args} {avs} {c} {σi = σi} A (eb , ok , ai , rs , r0 , li , mi) =
     (λ a → trans (eb a) (enterMem-agree tv args avs c A a)) , ok , ai ,
     subst (λ e → ReadsAs (pSp P) e σi) (entrySp-agree args avs c A) rs ,
-    subst (λ e → ReadsAs sp0R e σi) (entrySp-agree args avs c A) r0 , li
+    subst (λ e → ReadsAs sp0R e σi) (entrySp-agree args avs c A) r0 , li , mi
+
+  -- (the mode registers, taken from the first state)
+  or-r : ∀ (a : Bool) {b : Bool} → b ≡ True → (a || b) ≡ True
+  or-r True  _ = refl
+  or-r False h = h
+
+  mb : ∀ (b : Bool) {σ₁′ σ₂ : St} r v → b ≡ True → ReadsAs r v σ₁′
+     → mod2 (bits (regW r)) (DB.if b then regs σ₁′ (regName r) else regs σ₂ (regName r)) ≡ v
+  mb True r v refl h = h
+
+  modes-mix : ∀ (S : Name → Bool) {σ₁′ σ₂} → (∀ r v → In (r HT., v) (pModes P) → S (regName r) ≡ True)
+            → ModesIn σ₁′ → ModesIn (mix S σ₁′ σ₂)
+  modes-mix S {σ₁′} {σ₂} hs mi r v i = mb (S (regName r)) {σ₁′} {σ₂} r v (hs r v i) (mi r v i)
 
   above-agree : ∀ {σ₁ σ₂} a → mod2 spW (regs σ₁ (regName (pSp P))) ≡ mod2 spW (regs σ₂ (regName (pSp P))) → Above σ₂ a → Above σ₁ a
   above-agree a h q = subst (λ x → DB.if pDown P then x ℕ.≤ a else a ℕ.< x) (sym h) q
@@ -142,9 +157,10 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
             → Leave c (fRets f) σ₁ σe σ₁′
             → Leave c (fRets f) σ₂ σe (mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂)
               × Dep c σ₁ σ₂ σ₁′ (mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂)
-  leave-dep {tv} {f} {c} {σ₁} {σ₂} {σe} {σ₁′} h A ok₂ (mem , ok₁ , at) =
+  leave-dep {tv} {f} {c} {σ₁} {σ₂} {σe} {σ₁′} h A ok₂ (mem , ok₁ , at , mi) =
     ((λ a q → mem a (above-agree {σ₁} {σ₂} a (a-sp A) q)) , okMix (λ m → elem m (fRets f) || clobB c m) (regs σ₁′) (regs σ₂) (retsClosed tv f c h) ok₁ ok₂ ,
-     (λ n → lb (elem n (fRets f)) (clobB c n) {σ₁} {σ₂} {σe} {σ₁′} {mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂} n refl (at n))) ,
+     (λ n → lb (elem n (fRets f)) (clobB c n) {σ₁} {σ₂} {σe} {σ₁′} {mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂} n refl (at n)) ,
+     modes-mix (λ m → elem m (fRets f) || clobB c m) {σ₁′} {σ₂} (λ r v i → or-r (elem (regName r) (fRets f)) (modesClob c r v i)) mi) ,
     dep (λ a → refl) ok₁ (okMix (λ m → elem m (fRets f) || clobB c m) (regs σ₁′) (regs σ₂) (retsClosed tv f c h) ok₁ ok₂)
         (λ n q → db (elem n (fRets f)) (clobB c n) {σ₁} {σ₂} {σe} {σ₁′} {mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂} n refl (at n) q)
 
@@ -172,11 +188,12 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
   ext-dep : ∀ {c tv avs s s′ μ μ′ σ₁ σ₂ σ₁′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → Agree σ₁ σ₂ → Ok (regs σ₂)
           → ExtLeave c (ext E tv avs s μ) σ₁ σ₁′
           → ExtLeave c (ext E tv avs s′ μ′) σ₂ (mix (clobB c) σ₁′ σ₂) × Dep c σ₁ σ₂ σ₁′ (mix (clobB c) σ₁′ σ₂)
-  ext-dep {c} {tv} {avs} {s} {μ = μ} {μ′} {σ₁} {σ₂} {σ₁′} refl hm A ok₂ (mem , ok₁ , si , ot) =
+  ext-dep {c} {tv} {avs} {s} {μ = μ} {μ′} {σ₁} {σ₂} {σ₁′} refl hm A ok₂ (mem , ok₁ , si , ot , mi) =
     ((λ a q → trans (mem a (above-agree {σ₁} {σ₂} a (a-sp A) q)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) ,
      okMix (clobB c) (regs σ₁′) (regs σ₂) (clobClosed c) ok₁ ok₂ ,
      sets-mix c (HT.fst (ext E tv avs s μ′)) {σ₁′} {σ₂} (subst (λ xs → SetsIn c xs σ₁′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si) ,
-     (λ n h → ot-b (clobB c n) (regs σ₁′ n) (regs σ₂ n) _ refl h)) ,
+     (λ n h → ot-b (clobB c n) (regs σ₁′ n) (regs σ₂ n) _ refl h) ,
+     modes-mix (clobB c) {σ₁′} {σ₂} (λ r v i → modesClob c r v i) mi) ,
     dep (λ a → refl) ok₁ (okMix (clobB c) (regs σ₁′) (regs σ₂) (clobClosed c) ok₁ ok₂)
         (λ n q → od-b (clobB c n) (regs σ₁′ n) (regs σ₂ n) _ (regs σ₁ n) (regs σ₂ n) refl (ot n) q)
 

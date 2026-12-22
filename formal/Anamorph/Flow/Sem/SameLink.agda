@@ -56,9 +56,10 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   Eqv : St → St → Set
   Eqv σ τ = (∀ n → regs σ n ≡ regs τ n) × (∀ a → bytes σ a ≡ bytes τ a)
 
-  -- The same, both states that can be (at an entry).
+  -- The same, both states that can be, the mode registers as the
+  -- convention fixes them (at an entry).
   EqvOk : St → St → Set
-  EqvOk σ τ = Eqv σ τ × (Ok (regs σ) × Ok (regs τ))
+  EqvOk σ τ = Eqv σ τ × (Ok (regs σ) × (Ok (regs τ) × PP.ModesIn σ))
 
   CallE : St → List Reg → List ℕ → St → List Reg → List ℕ → Set
   CallE σ args avs τ args′ avs′ = Eqv σ τ × ((args ≡ args′) × (avs ≡ avs′))
@@ -73,10 +74,10 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
 
   -- Where it goes starts from the same state.
   tailE : ∀ {σ τ σ′} → OutE σ τ → PP.TailEnter σ σ′ → Σ St (λ τ′ → PQ.TailEnter τ τ′ × EqvOk σ′ τ′)
-  tailE {σ} {τ} {σ′} (hr , hm) (bm , ok , hl , s0) =
+  tailE {σ} {τ} {σ′} (hr , hm) (bm , ok , hl , s0 , mi) =
     σ′ , ((λ a → trans (bm a) (hm a)) , ok , (λ n h → trans (hl n h) (hr n h))
-         , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach) s0)
-    , ((λ _ → refl) , (λ _ → refl)) , ok , ok
+         , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach) s0 , mi)
+    , ((λ _ → refl) , (λ _ → refl)) , ok , ok , mi
 
   AfterE : St → St → St → St → Set
   AfterE σ τ σ′ τ′ = Eqv σ′ τ′
@@ -110,19 +111,19 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- What an external call gives, from the same as it is given, to callers the same.
   ext-same : ∀ c tv avs {s s′ μ μ′ σc τc σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → (∀ n → regs σc n ≡ regs τc n)
            → PP.ExtLeave c (ext E tv avs s μ) σc σ′ → PQ.ExtLeave c (ext E tv avs s′ μ′) τc σ′
-  ext-same c tv avs {s} {μ = μ} {μ′} {σc} {τc} {σ′} refl hm hc (m , ok , si , ot) =
+  ext-same c tv avs {s} {μ = μ} {μ′} {σc} {τc} {σ′} refl hm hc (m , ok , si , ot , mi) =
     (λ a h → trans (m a (above-same {σc} {τc} a hc h)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) , ok ,
-    subst (λ xs → PP.SetsIn c xs σ′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si , (λ n h → trans (ot n h) (hc n))
+    subst (λ xs → PP.SetsIn c xs σ′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si , (λ n h → trans (ot n h) (hc n)) , mi
 
   -- -------------------------------------------------------------------------
   -- The premises of the linking theorem
 
   enterR : ∀ {tv args avs args′ avs′ c σ τ σi} → CallE σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
          → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EqvOk σi τi)
-  enterR {tv} {args} {avs} {c = c} {σ} {τ} {σi} ((hc , hm) , refl , refl) (eb , ok , ai , rs , r0 , li) =
+  enterR {tv} {args} {avs} {c = c} {σ} {τ} {σi} ((hc , hm) , refl , refl) (eb , ok , ai , rs , r0 , li , mi) =
     σi , ((λ a → trans (eb a) (enterMem-same tv args avs c (hc , hm) a)) , ok , ai ,
           subst (λ e → PQ.ReadsAs (pSp P) e σi) (entrySp-same {σ} {τ} args avs c hc) rs ,
-          subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li) , eqv-refl , ok , ok
+          subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li , mi) , eqv-refl , ok , ok , mi
 
   leaveR : ∀ {rs args avs args′ avs′ c σ τ σe τe σ′} → CallE σ args avs τ args′ avs′ → RetE rs σe τe
          → PP.Leave c rs σ σe σ′ → Σ St (λ τ′ → PQ.Leave c rs τ τe τ′ × AfterE σ τ σ′ τ′)
@@ -225,7 +226,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
             → (∀ n {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
                                            → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin)
             → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
-  one-world f bs′ thm n cs cc ((hr , hm) , o₁ , o₂) r =
+  one-world f bs′ thm n cs cc ((hr , hm) , o₁ , o₂ , _) r =
     OneWorld.ow-run n cs cc f bs′ o₂ (thm n)
       (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
                         (SameW.same-ok hr hm o₁ o₂) r)
@@ -294,7 +295,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
               → (∀ n {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
                                              → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
               → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
-  match-world f bs′ K RN thm n cs cc ((hr , hm) , o₁ , o₂) r =
+  match-world f bs′ K RN thm n cs cc ((hr , hm) , o₁ , o₂ , _) r =
     MatchWorld.mw-run n cs cc f RN bs′ o₂ (kept-fin n f K r) (thm n)
       (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
                         (SameW.same-ok hr hm o₁ o₂) r)

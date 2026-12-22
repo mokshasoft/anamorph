@@ -385,7 +385,11 @@ arguments, the stack pointer, sp0, the link register and memory, and
 anything else as any value (`Enter`). The caller gets back what the callee
 returns (its `fRets`), any value for the other registers the convention
 clobbers, its own values for the rest, and memory at and above its stack
-pointer (`Leave`). What the callee returns is what its return statement
+pointer (`Leave`). The mode registers the convention fixes (`pModes`:
+the C28x's pm and ovm, the model's `rmModesAtCalls`) read as it fixes them
+on entry to a function and after a call (`ModesIn`, in `Enter`,
+`TailEnter`, `Leave` and `ExtLeave`); they are among what every call
+clobbers (`modesClob`, a law of the model). What the callee returns is what its return statement
 says: each value written to its register by the register file's write,
 the rest of its registers as it left them (`retWrites`); a return with a
 value that has none gives no result. A function jumped to (a tail call) starts from the

@@ -56,7 +56,7 @@ open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name; module RunCore; mach)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
-open import Anamorph.Prim.Names.Maps using (keyed)
+open import Anamorph.Prim.Names.Maps using (keyed; In)
 
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -77,6 +77,9 @@ record Proto : Set where
     pPush : Conv → ℕ       -- the bytes a call pushes (its return address)
     pLink : HM.Maybe Reg   -- the register a call sets to its return address
     pDown : Bool           -- the stack grows down
+    -- the mode registers the convention fixes, and their values: on entry
+    -- to a function and after a call (the C28x's pm and ovm)
+    pModes : List (Reg HT.× ℕ)
 open Proto public
 
 -- What is outside the program: the return addresses, and what an external
@@ -171,6 +174,10 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   ArgsIn (g ∷ gs) []       σ = ⊤
   ArgsIn []       _        σ = ⊤
 
+  -- The mode registers read as the convention fixes them.
+  ModesIn : St → Set
+  ModesIn σ = ∀ r v → In (r HT., v) (pModes P) → ReadsAs r v σ
+
   LinkIn : ℕ → St → Set
   LinkIn tv σ = HM.maybe ⊤ (λ l → ReadsAs l (raOf E tv) σ) (pLink P)
 
@@ -185,7 +192,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   Enter : ℕ → St → List Reg → List ℕ → Conv → St → Set
   Enter tv σ args avs c σ′ =
     (∀ a → bytes σ′ a ≡ enterMem tv σ args avs c a) × (Ok (regs σ′) × (ArgsIn args avs σ′
-    × (ReadsAs (pSp P) (entrySp σ args avs c) σ′ × (ReadsAs sp0R (entrySp σ args avs c) σ′ × LinkIn tv σ′))))
+    × (ReadsAs (pSp P) (entrySp σ args avs c) σ′ × (ReadsAs sp0R (entrySp σ args avs c) σ′ × (LinkIn tv σ′ × ModesIn σ′)))))
 
   -- The caller's live stack: at and above its stack pointer (below, where
   -- the stack grows up).
@@ -212,7 +219,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   LeaveAt c rs σc σe σ′ n = LeaveB (elem n rs) (clobB c n) σc σe σ′ n
 
   Leave : Conv → List Name → St → St → St → Set
-  Leave c rs σc σe σ′ = (∀ a → Above σc a → bytes σ′ a ≡ bytes σe a) × (Ok (regs σ′) × (∀ n → LeaveAt c rs σc σe σ′ n))
+  Leave c rs σc σe σ′ = (∀ a → Above σc a → bytes σ′ a ≡ bytes σe a) × (Ok (regs σ′) × ((∀ n → LeaveAt c rs σc σe σ′ n) × ModesIn σ′))
 
   -- The registers a body from tv returns: its function's, or, run out of
   -- the program (a tail call outside it), all those an external call sets.
@@ -230,7 +237,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   ExtLeave : Conv → List (Reg HT.× ℕ) HT.× (ℕ → ℤ) → St → St → Set
   ExtLeave c r σc σ′ =
     (∀ a → Above σc a → bytes σ′ a ≡ HT.snd r a) × (Ok (regs σ′) × (SetsIn c (HT.fst r) σ′
-    × (∀ n → clobB c n ≡ False → regs σ′ n ≡ regs σc n)))
+    × ((∀ n → clobB c n ≡ False → regs σ′ n ≡ regs σc n) × ModesIn σ′)))
 
   -- A call outside the program: it is given its arguments' values, its
   -- entry stack pointer and memory.
@@ -246,7 +253,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   TailEnter : St → St → Set
   TailEnter σ σ′ =
     (∀ a → bytes σ′ a ≡ bytes σ a) × (Ok (regs σ′)
-    × ((∀ n → n ∈N lcAll cfg → regs σ′ n ≡ regs σ n) × ReadsAs sp0R (mod2 spW (spOf σ)) σ′))
+    × ((∀ n → n ∈N lcAll cfg → regs σ′ n ≡ regs σ n) × (ReadsAs sp0R (mod2 spW (spOf σ)) σ′ × ModesIn σ′)))
 
   -- Running a function from its entry, with calls as Cs gives them: to a
   -- return (Just its end state), or cut (Nothing). A jump out of it to
@@ -302,9 +309,9 @@ module LeaveSame (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
 
   leave-same : ∀ {c rs σ τ σe τe σ′} → (∀ n → regs σ n ≡ regs τ n) → (∀ n → elem n rs ≡ True → regs σe n ≡ regs τe n)
              → (∀ a → bytes σe a ≡ bytes τe a) → Leave c rs σ σe σ′ → Leave c rs τ τe σ′
-  leave-same {c} {rs} {σ} {τ} hc hr hm (m , ok , at) =
+  leave-same {c} {rs} {σ} {τ} hc hr hm (m , ok , at , mi) =
     (λ a h → trans (m a (above-same {σ} {τ} a hc h)) (hm a)) , ok ,
-    λ n → leave-b (elem n rs) (clobB c n) n (hr n) (hc n) (at n)
+    (λ n → leave-b (elem n rs) (clobB c n) n (hr n) (hc n) (at n)) , mi
 
 -- A call of the program leaves a state that can be.
 module ProgOk (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where

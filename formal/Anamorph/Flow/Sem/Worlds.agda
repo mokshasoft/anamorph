@@ -40,6 +40,7 @@ open import Relation.Binary.PropositionalEquality using (cong; subst; sym; trans
 open import Anamorph.Word using (mod2)
 
 import Haskell.Prim.Maybe as HM
+import Haskell.Prim.Tuple as HT
 
 module ProgWorlds (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (FO : FloatsOK (fcLive fc) F)
   (P : Proto) (E : Env) (prog : List Func)
@@ -49,6 +50,7 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (FO : F
               → Prog.clobB (fcLive fc) F RF P E prog c n ≡ Prog.clobB (fcLive fc) F RF P E prog c m)
   (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry (fcLive fc) F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps (fcLive fc) n
               → (elem n (fRets f) || Prog.clobB (fcLive fc) F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB (fcLive fc) F RF P E prog c m))
+  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB (fcLive fc) F RF P E prog c (regName r) ≡ True)
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)
   (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fc) t)
   (spAll  : regName (pSp P) ∈N lcAll (fcLive fc))
@@ -57,7 +59,7 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (FO : F
   open RegFile RF
   open Prog (fcLive fc) F RF P E prog
   open ProgOk (fcLive fc) F RF P E prog using (done-ok)
-  open CallDep (fcLive fc) F RF P E prog okMix clobClosed retsClosed
+  open CallDep (fcLive fc) F RF P E prog okMix clobClosed retsClosed modesClob
   open FoldSteps fc F RF (callsAt n) (callsAt n) FO using (FoldWorld; StdGives; std-gives)
   open FoldGraph fc F RF (callsAt n) FO using (OwnWorld)
 
@@ -120,6 +122,7 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) 
   (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RF P E prog c n ≡ Prog.clobB cfg F RF P E prog c m)
   (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
               → (elem n (fRets f) || Prog.clobB cfg F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E prog c m))
+  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RF P E prog c (regName r) ≡ True)
   (wc : WebCfg)
   (wFrame : ∀ r v ρ n → (n ≡ regName r → ⊥) → RegFile.write RF r v ρ n ≡ ρ n)
   (clobEq : ∀ c → wcClob wc c ≡ lcClobbers cfg c)
@@ -132,7 +135,7 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) 
   open RegFile RF
   open Prog cfg F RF P E prog
   open ProgOk cfg F RF P E prog using (done-ok)
-  open CallDep cfg F RF P E prog okMix clobClosed retsClosed
+  open CallDep cfg F RF P E prog okMix clobClosed retsClosed modesClob
   open WebsSim cfg F RF (callsAt n) wc using (WebWorld; WebGives; web-gives)
 
   clob-of : ∀ c m → elem m (wcClob wc c) ≡ True → clobB c m ≡ True
@@ -152,9 +155,9 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) 
   keep-b b1    True  () h l
 
   keep-done : ∀ k {tv gs avs c σ σ′ e} m → done (callsAt k) tv gs avs c σ σ′ e → clobB c m ≡ False → regs σ′ m ≡ regs σ m
-  keep-done zero    m (_ , (_ , _ , _ , ot) , _) h = ot m h
-  keep-done (suc k) m (inj₁ (_ , (_ , _ , _ , ot) , _)) h = ot m h
-  keep-done (suc k) {c = c} m (inj₂ (f , lk , _ , _ , _ , _ , (_ , _ , la))) h =
+  keep-done zero    m (_ , (_ , _ , _ , ot , _) , _) h = ot m h
+  keep-done (suc k) m (inj₁ (_ , (_ , _ , _ , ot , _) , _)) h = ot m h
+  keep-done (suc k) {c = c} m (inj₂ (f , lk , _ , _ , _ , _ , (_ , _ , la , _))) h =
     keep-b (elem m (fRets f)) (clobB c m) h (retsClob _ f c lk m) (la m)
 
   web-of : ∀ {tv gs avs c σ₁ σ₂ σ₁′ e}
