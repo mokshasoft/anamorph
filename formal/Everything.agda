@@ -58,6 +58,7 @@ import Anamorph.Flow.Fold.NoMem
 import Anamorph.Flow.Fold.Steps
 import Anamorph.Flow.Fold.Block
 import Anamorph.Flow.Fold.Graph
+import Anamorph.Flow.Fold.Link
 import Anamorph.Flow.Sep
 import Anamorph.Flow.Sep.Rel
 import Anamorph.Flow.Sep.Read
