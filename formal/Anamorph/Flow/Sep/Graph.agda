@@ -34,7 +34,7 @@ open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.Flow.Sep
 open import Anamorph.Flow.Sep.Rel
 open import Anamorph.Flow.Sep.Read using (module Reads)
-open import Anamorph.Flow.Sep.Step using (module Merges; in-mapH)
+open import Anamorph.Flow.Sep.Step using (module Merges; in-mapH; in-mapH-inv)
 open import Anamorph.Flow.Sep.Stmt using (module SepStmts)
 open import Anamorph.Flow.Sep.End using (module Ends)
 open import Anamorph.Flow.Sem
@@ -47,7 +47,11 @@ open import Anamorph.Prim.Names.Laws using (if-T; if-F)
 open import Anamorph.Flow.Prop.Subst using (_∈R_)
 open import Anamorph.Flow.Prop.Seeds using (lookup-key; nubI-cover; pairs-keyed; lookup-at; pair-inj)
 open import Anamorph.Flow.Prop.GraphSim using (go-succ; pred-nub)
-open import Anamorph.Prim.Names using (lookupM; emptyNM; fromListM)
+open import Anamorph.Prim.Names using (lookupM; emptyNM; fromListM; lookupNM; unionNM)
+open import Anamorph.Prim.Names.NameMaps using (lookup-union)
+open import Anamorph.Prim using (eqI)
+open import Anamorph.IR.Simplify using (Done; More)
+open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-keyed; lookup-keyed-just; fmapM)
 
 -- ---------------------------------------------------------------------------
@@ -329,6 +333,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
 module Separate (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (bs : List Block) where
   open SepGraph sc F SW (insOf sc (viewsOf sc) bs) public
   open Rels sc F SW
+  open Ends sc F SW using (weaken)
 
   ins : Ins
   ins = insOf sc (viewsOf sc) bs
@@ -348,3 +353,101 @@ module Separate (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (bs : List Block
   separate-ok : (oks : ∀ b → In b bs → BlockOK b) → ∀ {a σ τ e fin} → SRel (Hin a) σ τ → GO.Runs bs a σ e fin
               → Σ Final (λ f → GF.Runs (separate sc bs) a τ e f × SMatch fin f)
   separate-ok oks R r = so-by oks R r (HP.null (viewsOf sc)) refl
+
+  -- -------------------------------------------------------------------------
+  -- At the entry: the parameters in the variables the signature names
+
+  atE : Held
+  atE = atEntry sc (viewsOf sc)
+
+  entry : Integer
+  entry = scEntry sc
+
+  ≡ᵇ-refl′ : ∀ m → (m ℕ.≡ᵇ m) ≡ True
+  ≡ᵇ-refl′ ℕ.zero    = refl
+  ≡ᵇ-refl′ (ℕ.suc m) = ≡ᵇ-refl′ m
+
+  eqI-refl : ∀ a → eqI a a ≡ True
+  eqI-refl (+ m)      = ≡ᵇ-refl′ m
+  eqI-refl ℤ.-[1+ m ] = ≡ᵇ-refl′ m
+
+  uw-by : ∀ A g n (m : HM.Maybe Holder) → lookupNM n A ≡ m → heldAt A n ≡ InBoth ⊎ heldAt (unionNM A g) n ≡ heldAt A n
+  uw-by A g n (HM.Just x) e =
+    inj₂ (trans (cong (fromMaybe InBoth) (trans (lookup-union n A g) (cong (HP.maybe (lookupNM n g) HM.Just) e))) (sym (cong (fromMaybe InBoth) e)))
+  uw-by A g n HM.Nothing  e = inj₁ (cong (fromMaybe InBoth) e)
+
+  -- What a union adds to holds where the first said nothing.
+  union-wk : ∀ A g n → heldAt A n ≡ InBoth ⊎ heldAt (unionNM A g) n ≡ heldAt A n
+  union-wk A g n = uw-by A g n (lookupNM n A) refl
+
+  EInv : Ins → Set
+  EInv m = ∀ kv → In kv m → eqI (HT.fst kv) entry ≡ True → ∀ h → HT.snd kv ≡ HM.Just h → Σ Held (λ g → h ≡ unionNM atE g)
+
+  just-inj : ∀ {x y : Held} → HM.Just x ≡ HM.Just y → x ≡ y
+  just-inj refl = refl
+
+  mi-by : ∀ (f : Block → HM.Maybe Held) → (∀ b → eqI (bStart b) entry ≡ True → ∀ h → f b ≡ HM.Just h → Σ Held (λ g → h ≡ unionNM atE g))
+        → ∀ kv → Σ Block (λ b → In b bs × (bStart b HT., f b) ≡ kv) → eqI (HT.fst kv) entry ≡ True → ∀ h → HT.snd kv ≡ HM.Just h
+        → Σ Held (λ g → h ≡ unionNM atE g)
+  mi-by f ok .(bStart b HT., f b) (b , t , refl) e h eh = ok b e h eh
+
+  map-inv : ∀ (f : Block → HM.Maybe Held) → (∀ b → eqI (bStart b) entry ≡ True → ∀ h → f b ≡ HM.Just h → Σ Held (λ g → h ≡ unionNM atE g))
+          → EInv (map (λ b → (bStart b HT., f b)) bs)
+  map-inv f ok kv t e h eh = mi-by f ok kv (in-mapH-inv (λ b → (bStart b HT., f b)) bs t) e h eh
+
+  fm-start : ∀ a (X : HM.Maybe Held) → eqI a entry ≡ True → ∀ h → HP.fmap (start sc (viewsOf sc) a) X ≡ HM.Just h → Σ Held (λ g → h ≡ unionNM atE g)
+  fm-start a (HM.Just x) e h eh = x , trans (sym (just-inj eh)) (if-T e)
+
+  init-ok : ∀ b → eqI (bStart b) entry ≡ True → ∀ h
+          → (if eqI (bStart b) entry then HM.Just (start sc (viewsOf sc) (bStart b) emptyNM) else HM.Nothing) ≡ HM.Just h
+          → Σ Held (λ g → h ≡ unionNM atE g)
+  init-ok b e h eh = emptyNM , trans (sym (just-inj (trans (sym (if-T e)) eh))) (if-T e)
+
+  step-inv : ∀ m → EInv (stepIns sc (viewsOf sc) bs m)
+  step-inv m = map-inv _ (λ b e h eh → fm-start (bStart b) _ e h eh)
+
+  mutual
+    settle-inv : ∀ n m → EInv m → EInv (settle sc (viewsOf sc) bs n m)
+    settle-inv Done     m I = I
+    settle-inv (More n) m I = sb-inv n m (stepIns sc (viewsOf sc) bs m) I (step-inv m) (eqIns (stepIns sc (viewsOf sc) bs m) m) refl
+
+    sb-inv : ∀ n m m2 → EInv m → EInv m2 → (c : Bool) → eqIns m2 m ≡ c → EInv (settleBy sc (viewsOf sc) bs n m m2)
+    sb-inv n m m2 I I2 True  c = subst EInv (sym (if-T c)) I
+    sb-inv n m m2 I I2 False c = subst EInv (sym (if-F c)) (settle-inv n m2 I2)
+
+  ins-inv : EInv ins
+  ins-inv = settle-inv (fuelL (HP.concatMap (λ b → b ∷ HP.concatMap (λ v → b ∷ b ∷ map (λ _ → b) (vParts v)) (viewsOf sc)) bs) (More Done)) _ (map-inv _ init-ok)
+
+  hb-there : ∀ {kv m a h} → Σ (Integer HT.× HM.Maybe Held) (λ kv′ → In kv′ m × eqI (HT.fst kv′) a ≡ True × HT.snd kv′ ≡ HM.Just h)
+           → Σ (Integer HT.× HM.Maybe Held) (λ kv′ → In kv′ (kv ∷ m) × eqI (HT.fst kv′) a ≡ True × HT.snd kv′ ≡ HM.Just h)
+  hb-there (kv′ , t , c , e) = kv′ , in-there t , c , e
+
+  hit-by : ∀ kv m a h → (c : Bool) → eqI (HT.fst kv) a ≡ c → (if c then HT.snd kv else insAt m a) ≡ HM.Just h
+         → (∀ h′ → insAt m a ≡ HM.Just h′ → Σ (Integer HT.× HM.Maybe Held) (λ kv′ → In kv′ m × eqI (HT.fst kv′) a ≡ True × HT.snd kv′ ≡ HM.Just h′))
+         → Σ (Integer HT.× HM.Maybe Held) (λ kv′ → In kv′ (kv ∷ m) × eqI (HT.fst kv′) a ≡ True × HT.snd kv′ ≡ HM.Just h)
+  hit-by kv m a h True  c e ih = kv , in-here , c , e
+  hit-by kv m a h False c e ih = hb-there (ih h e)
+
+  insAt-hit : ∀ m a h → insAt m a ≡ HM.Just h → Σ (Integer HT.× HM.Maybe Held) (λ kv → In kv m × eqI (HT.fst kv) a ≡ True × HT.snd kv ≡ HM.Just h)
+  insAt-hit (kv ∷ m) a h e = hit-by kv m a h (eqI (HT.fst kv) a) refl e (insAt-hit m a)
+
+  eh-by : ∀ {h} → Σ (Integer HT.× HM.Maybe Held) (λ kv → In kv ins × eqI (HT.fst kv) entry ≡ True × HT.snd kv ≡ HM.Just h)
+        → Σ Held (λ g → h ≡ unionNM atE g)
+  eh-by {h} (kv , t , c , e) = ins-inv kv t c h e
+
+  er-u : ∀ {σ τ h} → SRel atE σ τ → Σ Held (λ g → h ≡ unionNM atE g) → SRel h σ τ
+  er-u R (g , refl) = weaken R (λ {u} {o} {p} iu t → union-wk atE g (regName p))
+
+  er-by : ∀ {σ τ} → SRel atE σ τ → (m : HM.Maybe Held) → insAt ins entry ≡ m → SRel (fromMaybe (start sc (viewsOf sc) entry emptyNM) m) σ τ
+  er-by {σ} {τ} R (HM.Just h) e = er-u R (eh-by (insAt-hit ins entry h e))
+  er-by {σ} {τ} R HM.Nothing  e =
+    subst (λ z → SRel z σ τ) (sym (if-T (eqI-refl entry))) (weaken R (λ {u} {o} {p} iu t → union-wk atE emptyNM (regName p)))
+
+  -- The holders at the entry hold when the parameters' holders do.
+  entry-rel : ∀ {σ τ} → SRel atE σ τ → SRel (Hin entry) σ τ
+  entry-rel R = er-by R (insAt ins entry) refl
+
+  -- The theorem from the function's entry.
+  separate-entry : (oks : ∀ b → In b bs → BlockOK b) → ∀ {σ τ e fin} → SRel atE σ τ → GO.Runs bs entry σ e fin
+                 → Σ Final (λ f → GF.Runs (separate sc bs) entry τ e f × SMatch fin f)
+  separate-entry oks R r = separate-ok oks (entry-rel R) r
