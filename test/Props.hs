@@ -38,6 +38,7 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Expr (exprSize)
+import           Disasm.Decompile (callReadsOf)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , constBranches
@@ -135,6 +136,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: a flag a call changes is not read from before it" propCallFlag
   , testProperty "propagation: a flag a call changes is not read stale in a later block" propCallFlagLater
   , testProperty "foldTemps: a frame slot an indirect call may read keeps its write" propFoldSlot
+  , testProperty "dse: a write of the stack pointer a call reads is kept" propDseSpCall
   , testProperty "constBranches: a constant condition by its value, not its literal" propConstLiteral
   , testProperty "separate: a whole read after a call that clobbers its part alone" propSepClobberPart
   , testProperty "separate: views synced before a helper with its own convention" propSepOwnCall
@@ -556,6 +558,25 @@ propFoldSlot = counterexample (intercalate "\n" (map show out)) (any writesSlot 
     cfg = (liveCfg rm bs) { lcCallRd = \(T.SomeExpr t) -> case t of { T.Const _ -> S.empty; _ -> S.fromList ["slot0"] } }
     out = concatMap (bStmts . lowerBlock) (foldTemps cfg bs)
     writesSlot s' = case s' of { Set "slot0" _ -> True; _ -> False }
+
+-- | A call reads the stack pointer: the callee's frame starts there (the
+-- call rule, Flow.Sem.Prog). A write of it before a call that no statement
+-- after reads (the stack pointer set again from another register, as x86's
+-- `leave` does) is not dead. dse took it as dead, the configuration's call
+-- reads (Decompile.hs's callReadsOf) not naming the stack pointer; found
+-- proving the call premises from the program's semantics (plan 0.16).
+propDseSpCall :: Property
+propDseSpCall = counterexample (intercalate "\n" (map show out)) (any setsSp (takeWhile (not . isCall) out))
+  where
+    rm = testRm { rmSP = Just "r3", rmCallerSave = concatMap withParts ["r0", "r1", "r2"] }
+    (r1, r3) = case tRegs of { (_ : b : _ : d : _) -> (b, d); _ -> error "tRegs" }
+    bs = [Block 0 [ T.Set r3 (T.Bin T.Sub (T.RegE r3) (T.cnst 16))
+                  , T.Call (T.cnst 0x940 :: T.Expr 'T.W64) T.std [] []
+                  , T.Set r3 (T.RegE r1) ] (TTRet [])]
+    cfg = (liveCfg rm bs) { lcCallRd = callReadsOf rm [] }
+    out = concatMap (bStmts . lowerBlock) (dse cfg bs)
+    setsSp s' = case s' of { Set "r3" _ -> True; _ -> False }
+    isCall s' = case s' of { Call {} -> True; _ -> False }
 
 -- | A call that clobbers a part but not its whole leaves the whole's
 -- other bits as they were: a read of the whole after it merges the part's

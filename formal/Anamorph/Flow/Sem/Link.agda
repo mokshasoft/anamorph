@@ -33,7 +33,8 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
-open import Anamorph.Flow.Sem using (World; done; cut; St; Floats; RegFile; Event; Name)
+open import Anamorph.Flow.Sem using (World; done; cut; St; bytes; Floats; RegFile; Event; ECall; Name)
+open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Prim.Names using (lookupM)
@@ -97,7 +98,8 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     (extR    : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallR σ args avs τ args′ avs′
              → PP.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
              → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′))
-    (extTail : ∀ {tv σ τ} → EntryR σ τ → RetR (lcClobbers cfg (Std [])) (PP.extAt (Std []) tv [] σ) (PQ.extAt (Std []) tv [] τ))
+    (extTail : ∀ {tv σ τ σe} → EntryR σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
+             → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetR (lcClobbers cfg (Std [])) σe τe))
     -- a tail call returns at least what its caller returns (checked)
     (tailR   : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
@@ -114,6 +116,11 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
              → ResR (PP.bodyRets a) r r′ → ResR (fRets f) r r′
     res-tail {n} h q (rr-just R) = rr-just (tailR {n} h q R)
     res-tail h q rr-none = rr-none
+
+    body-ext : ∀ n {tv τ σe} → lookupM (+ tv) PP.byEntry ≡ HM.Nothing
+             → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetR (lcClobbers cfg (Std [])) σe τe)
+             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (ECall tv [] ∷ []) r′ × ResR (PP.bodyRets tv) (HM.Just σe) r′)
+    body-ext n {tv} {σe = σe} h (τe , X , RR) = HM.Just τe , PQ.Body.bExt (outside _ h) X , rr-just (subst (λ z → RetR z σe τe) (sym (rets-out h)) RR)
 
     -- A function's body, run from related states, at depth n.
     body : ∀ n → CallsSim n → CallsCut n → ∀ {tv σ τ e r} → EntryR σ τ
@@ -151,9 +158,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     body n cs cc R (PP.Body.bCut {f = f} h r) = body-cut n {f = f} (fd-at (funs _ f h)) (fd-sim (funs _ f h) n cs cc R r)
     body n cs cc R (PP.Body.bEnd {f = f} h r) = body-end n {f = f} (fd-at (funs _ f h)) (fd-sim (funs _ f h) n cs cc R r)
     body n cs cc R (PP.Body.bTail {f = f} h r b2) = body-tail n cs cc h (fd-at (funs _ f h)) r (fd-sim (funs _ f h) n cs cc R r) b2
-    body n cs cc {σ = σ} {τ} R (PP.Body.bExt {tv} h) =
-      _ , PQ.Body.bExt (outside _ h)
-        , rr-just (subst (λ z → RetR z (PP.extAt (Std []) tv [] σ) (PQ.extAt (Std []) tv [] τ)) (sym (rets-out h)) (extTail R))
+    body n cs cc {σ = σ} {τ} R (PP.Body.bExt {tv} {σe = σe} h X) = body-ext n {tv} {σe = σe} h (extTail R X)
 
     -- Every call keeps the relations, at every depth.
     calls : ∀ n → CallsSim n × CallsCut n
@@ -192,23 +197,23 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     calls-cut : ∀ n → CallsSim n × CallsCut n → ∀ {tv τ ev σi} {args′ avs′ c} → PP.Body.Body (PP.callsAt n) tv σi ev HM.Nothing
               → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR σi τi)
               → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × PQ.Body.Body (PQ.callsAt n) tv τi ev HM.Nothing)
-    calls-cut n (cs , ct) {args′ = args′} {avs′} {c} b (τi , Ei , Ri) = calls-cut2 n {args′ = args′} {avs′ = avs′} {c = c} Ei (body n cs ct Ri b)
+    calls-cut n (cs , ct) {tv} {τ} {args′ = args′} {avs′} {c} b (τi , Ei , Ri) = calls-cut2 n {tv} {τ} {args′ = args′} {avs′ = avs′} {c = c} Ei (body n cs ct Ri b)
 
     ext-up : ∀ n {tv args′ avs′ c σ τ σ′ ev}
            → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
            → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
     ext-up n (τ′ , d , A) = τ′ , inj₁ d , A
 
-    calls zero = (λ {tv} {args} {avs} {args′} {avs′} {c} R d → extR {tv} {args} {avs} {args′} {avs′} {c} R d (outside tv (proj₁ d))) , (λ R ())
+    calls zero = (λ {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R d → extR {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R d (outside tv (proj₁ d))) , (λ R ())
     calls (suc n) = done-step n (calls n) , cut-step n (calls n)
 
     done-step n cc {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R (inj₁ d) =
-      ext-up n {tv} {args′} {avs′} {c} (extR {tv} {args} {avs} {args′} {avs′} {c} R d (outside tv (proj₁ d)))
+      ext-up n {tv} {args′} {avs′} {c} {σ} {τ} (extR {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R d (outside tv (proj₁ d)))
     done-step n cc {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R (inj₂ (f , h , σi , Ei , σe , b , L)) =
-      calls-in n cc {tv} {f} {args} {avs} {args′} {avs′} {c} h R L b (enterR {tv} {args} {avs} {args′} {avs′} {c} R Ei)
+      calls-in n cc {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} h R L b (enterR {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R Ei)
 
-    cut-step n cc {tv} {args} {avs} {args′} {avs′} {c} R (σi , Ei , b) =
-      calls-cut n cc {args′ = args′} {avs′ = avs′} {c = c} b (enterR {tv} {args} {avs} {args′} {avs′} {c} R Ei)
+    cut-step n cc {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R (σi , Ei , b) =
+      calls-cut n cc {tv} {τ} {args′ = args′} {avs′ = avs′} {c = c} b (enterR {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R Ei)
 
     -- A run of the input program from a function, from related states, is
     -- matched by a run of the output program: the same events, ending

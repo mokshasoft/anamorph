@@ -10,45 +10,45 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-218 root causes. A row with two finders counts for the first, which found
+219 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: lift 54, conv 54, pass 40, print 30, test 27, simp 6, build 5,
+By place: conv 55, lift 54, pass 40, print 30, test 27, simp 6, build 5,
 struct 2.
 
 By what found them: trip 66, random 30, cpu 22, prop 22, replace 20, read
-15, survey 11, use 11, proof 11, image 6, type 3, objdump 1.
+15, proof 12, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 56, missing 43, width 40, extent 24, name 16, order 12,
+By kind: assume 57, missing 43, width 40, extent 24, name 16, order 12,
 unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 14; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 15; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 73, all 64, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
+By architecture: C28x 73, all 65, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
-| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 2 | 54 |
+| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 3 | 55 |
 | pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 7 | 40 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 8 | 6 | 3 | 1 | 9 |  |  |  |  |  |  |  | 27 |
-| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 11 | 218 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 12 | 219 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 13 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 8 | 56 |
+| assume | 13 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 9 | 57 |
 | width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 40 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  |  | 16 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  |  | 5 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 11 | 218 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 12 | 219 |
 
 What they say:
 
@@ -290,6 +290,7 @@ What they say:
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |
 | conv | all | proof | assume | 0.16 | after a call that clobbers a part of a register but not the register it is part of, `separate` held the part as in both variables, as for a part clobbered with its whole: a read of the whole after the call read the whole's variable, the part's bits in it from before the call, not what the callee left. The models' conventions clobber every part of a register when they clobber one, so only bits that hold no value differed, and no output showed one; found proving the call. Such a part is now held in its own variable (a test now) |
 | conv | all | proof | assume | 0.16 | before a call to a helper with its own convention, which may read any register, `separate` merged only the wholes the call's target and arguments read: the helper could see a whole without the part written just before it. The property tests' calls read only their arguments, so none showed one; found proving the call. Every register's two variables are now made the same before such a call (a test now) |
+| conv | all | proof | assume | 0.16 | what a call reads (the configuration's `lcCallRd`) did not name the stack pointer, though the callee's frame starts there: dse took a write of it before a call, read by no statement after (the stack pointer set again from another register, as x86's `leave` does), as dead, which moves the callee's frame. Only a function framePass leaves as it was keeps such writes, and no output changed; found proving the call premises from the program's semantics. A call now reads the stack pointer and sp0 (`callReadsOf`, a test now) |
 | test | C28x | replace | assume | 0.9 | the comparison took the library's division, linked in with a function put back, for a call the C does not make |
 | test | x86 | trip | assume | 0.1 | code pointers led to the original code |
 | test | C28x | trip | undefined | 0.7 | program read bytes it never set |

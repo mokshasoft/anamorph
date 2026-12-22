@@ -27,6 +27,7 @@ module Disasm.Decompile
   , functionsOf
   , declaredPointers
   , plainProto
+  , callReadsOf
   ) where
 
 import           Data.Char (isAlphaNum)
@@ -148,7 +149,7 @@ import           Disasm.IR
   , MemSym(MemVar)
   , RegModel
         ( rmAddrBits, rmArgRegs, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler,
-          rmMemSym, rmPair, rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmStackDown, rmVirtual )
+          rmMemSym, rmPair, rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , flatModel
   , isPair
   , pairSecond
@@ -301,6 +302,17 @@ decompileFrom prog form isa img notes entries = case isaSem isa of
         work (e, (w, g, _)) = Work (Just e) (instructions e) (maybe 0 length w + sum (M.elems (gSizes g)))
     pure $ (,) (analysis : map work fs) [ printed e r (inForm e (rdProto r, rdDecls r, rdBody r)) | (e, (_, _, render')) <- fs, let r = render' gl solved ]
 
+-- | What a call reads besides its arguments: the stack pointer and sp0,
+-- where the callee's frame starts (the call rule, Flow.Sem.Prog); and an
+-- indirect call any slot of the frame (a direct call's stack arguments are
+-- explicit). Without the stack pointer, dse took a write of it before a
+-- call, read by no statement after, as dead (found proving the call
+-- premises from the program's semantics, plan 0.16).
+callReadsOf :: RegModel -> [String] -> T.SomeExpr -> S.Set String
+callReadsOf m locals (T.SomeExpr t) = S.union (S.fromList ("sp0" : maybe [] pure (rmSP m))) $ case t of
+  T.Const _ -> S.empty
+  _         -> S.fromList locals
+
 -- | A prototype that says only which registers: for a function that is
 -- called and not printed.
 plainProto :: RegModel -> String -> Sig -> String
@@ -404,11 +416,7 @@ decompileWith isa sem img valid prog entry =
         { lcRm      = m
         , lcAll     = allRegs bs
         , lcAtRet   = \rs -> S.union keptAtRet (returned rs)
-        , lcCallRd  = \(T.SomeExpr t) -> case t of
-            -- a direct call's stack arguments are explicit; an indirect
-            -- call may read any slot of the frame
-            T.Const _ -> S.empty
-            _         -> S.fromList (M.keys locals)
+        , lcCallRd  = callReadsOf m (M.keys locals)
         , lcResults = \(T.SomeExpr t) live ->
             let cands = case t of
                   T.Const g -> maybe [] sigRets (sigAt (fromInteger g))

@@ -38,7 +38,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   open RegFile RF
   module PP = Prog cfg F RF P E progP
   module PQ = Prog cfg F RF P E progQ
-  open LeaveSame cfg F RF P E progP using (leave-same)
+  open LeaveSame cfg F RF P E progP using (leave-same; above-same)
 
   -- The same state.
   Eqv : St → St → Set
@@ -59,18 +59,6 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- -------------------------------------------------------------------------
   -- The call rule, of states the same
 
-  mutual
-    argWrites-same : ∀ args avs {ρ ρ′} → (∀ n → ρ n ≡ ρ′ n) → ∀ n → PP.argWrites args avs ρ n ≡ PP.argWrites args avs ρ′ n
-    argWrites-same (g ∷ gs) (v ∷ vs) h n = aw-b (regName g == "@sp") g gs v vs h n
-    argWrites-same (g ∷ gs) []       h n = h n
-    argWrites-same []       _        h n = h n
-
-    aw-b : ∀ (b : Bool) g gs v vs {ρ ρ′} → (∀ n → ρ n ≡ ρ′ n)
-         → ∀ n → (if b then PP.argWrites gs vs ρ else PP.argWrites gs vs (write g v ρ)) n
-                ≡ (if b then PP.argWrites gs vs ρ′ else PP.argWrites gs vs (write g v ρ′)) n
-    aw-b True  g gs v vs h n = argWrites-same gs vs h n
-    aw-b False g gs v vs h n = argWrites-same gs vs (λ m → local g v _ _ m (h m)) n
-
   callerBase-same : ∀ {σ τ} args avs → (∀ n → regs σ n ≡ regs τ n) → PP.callerBase σ args avs ≡ PP.callerBase τ args avs
   callerBase-same args avs hc =
     cong₂ (λ x y → HM.maybe x (λ d → y ℤ.+ s64 d) (depthOf args avs)) (hc (regName (pSp P))) (hc sp0Name)
@@ -79,54 +67,34 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   entrySp-same {σ} {τ} args avs c hc =
     cong (λ b → mod2 PP.spW (DB.if pDown P then b ℤ.- + pPush P c else b ℤ.+ + pPush P c)) (callerBase-same {σ} {τ} args avs hc)
 
-  enterRegs-same : ∀ {σ τ} args avs c → (∀ n → regs σ n ≡ regs τ n) → ∀ n → PP.enterRegs σ args avs c n ≡ PP.enterRegs τ args avs c n
-  enterRegs-same {σ} {τ} args avs c hc n =
-    trans (local PP.sp0R (PP.entrySp σ args avs c) _ _ n (local (pSp P) (PP.entrySp σ args avs c) _ _ n (argWrites-same args avs hc n)))
-          (cong (λ e → write PP.sp0R e (write (pSp P) e (PP.argWrites args avs (regs τ))) n) (entrySp-same {σ} {τ} args avs c hc))
-
-  link-same : ∀ (m : HM.Maybe Reg) {ρ ρ′} v → (∀ n → ρ n ≡ ρ′ n) → ∀ n → HM.maybe ρ (λ l → write l v ρ) m n ≡ HM.maybe ρ′ (λ l → write l v ρ′) m n
-  link-same HM.Nothing  v h n = h n
-  link-same (HM.Just l) v h n = local l v _ _ n (h n)
-
   store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
           → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
   store-b True  w {e} v refl hm a = storeAt-same _ _ hm w e v a
   store-b False w v refl hm a = hm a
 
-  enter-same : ∀ tv args avs c {σ τ} → Eqv σ τ → Eqv (PP.enter tv σ args avs c) (PP.enter tv τ args avs c)
-  enter-same tv args avs c {σ} {τ} (hc , hm) =
-    (λ n → link-same (pLink P) (raOf E tv) (enterRegs-same {σ} {τ} args avs c hc) n) ,
-    (λ a → store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-same {σ} {τ} args avs c hc) hm a)
-
-  mutual
-    setsTo-same : ∀ c xs {ρ ρ′} → (∀ n → ρ n ≡ ρ′ n) → ∀ n → PP.setsTo c xs ρ n ≡ PP.setsTo c xs ρ′ n
-    setsTo-same c []                  h n = h n
-    setsTo-same c ((r HT., v) ∷ rest) h n = st-b (elem (regName r) (lcClobbers cfg c)) c r v rest h n
-
-    st-b : ∀ (b : Bool) c r v rest {ρ ρ′} → (∀ n → ρ n ≡ ρ′ n)
-         → ∀ n → (if b then PP.setsTo c rest (write r v ρ) else PP.setsTo c rest ρ) n
-                ≡ (if b then PP.setsTo c rest (write r v ρ′) else PP.setsTo c rest ρ′) n
-    st-b True  c r v rest h n = setsTo-same c rest (λ m → local r v _ _ m (h m)) n
-    st-b False c r v rest h n = setsTo-same c rest h n
+  enterMem-same : ∀ tv args avs c {σ τ} → Eqv σ τ → ∀ a → PP.enterMem tv σ args avs c a ≡ PP.enterMem tv τ args avs c a
+  enterMem-same tv args avs c {σ} {τ} (hc , hm) a =
+    store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-same {σ} {τ} args avs c hc) hm a
 
   sp-same : ∀ {σ τ} → Eqv σ τ → mod2 PP.spW (PP.spOf σ) ≡ mod2 PP.spW (PP.spOf τ)
   sp-same (hc , hm) = cong (mod2 PP.spW) (hc (regName (pSp P)))
 
-  extAt-same : ∀ c tv avs {σ τ} → Eqv σ τ → Eqv (PP.extAt c tv avs σ) (PP.extAt c tv avs τ)
-  extAt-same c tv avs {σ} {τ} (hc , hm) =
-    (λ n → trans (setsTo-same c (HT.fst (ext E tv avs (mod2 PP.spW (PP.spOf σ)) (bytes σ))) hc n)
-                 (cong (λ xs → PP.setsTo c xs (regs τ) n)
-                       (trans (cong (λ s → HT.fst (ext E tv avs s (bytes σ))) (sp-same {σ} {τ} (hc , hm))) (proj₁ (ext-cong E tv avs _ _ _ hm))))) ,
-    (λ a → trans (cong (λ s → HT.snd (ext E tv avs s (bytes σ)) a) (sp-same {σ} {τ} (hc , hm))) (proj₂ (ext-cong E tv avs _ _ _ hm) a))
+  -- What an external call gives, from the same as it is given, to callers the same.
+  ext-same : ∀ c tv avs {s s′ μ μ′ σc τc σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → (∀ n → regs σc n ≡ regs τc n)
+           → PP.ExtLeave c (ext E tv avs s μ) σc σ′ → PQ.ExtLeave c (ext E tv avs s′ μ′) τc σ′
+  ext-same c tv avs {s} {μ = μ} {μ′} {σc} {τc} {σ′} refl hm hc (m , ok , si , ot) =
+    (λ a h → trans (m a (above-same {σc} {τc} a hc h)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) , ok ,
+    subst (λ xs → PP.SetsIn c xs σ′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si , (λ n h → trans (ot n h) (hc n))
 
   -- -------------------------------------------------------------------------
   -- The premises of the linking theorem
 
   enterR : ∀ {tv args avs args′ avs′ c σ τ σi} → CallE σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
          → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × Eqv σi τi)
-  enterR {tv} {args} {avs} {c = c} {σi = σi} (q , refl , refl) (eb , ok , eg) =
-    σi , ((λ a → trans (eb a) (proj₂ (enter-same tv args avs c q) a)) , ok ,
-          (λ n h → trans (eg n h) (proj₁ (enter-same tv args avs c q) n))) , eqv-refl
+  enterR {tv} {args} {avs} {c = c} {σ} {τ} {σi} ((hc , hm) , refl , refl) (eb , ok , ai , rs , r0 , li) =
+    σi , ((λ a → trans (eb a) (enterMem-same tv args avs c (hc , hm) a)) , ok , ai ,
+          subst (λ e → PQ.ReadsAs (pSp P) e σi) (entrySp-same {σ} {τ} args avs c hc) rs ,
+          subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li) , eqv-refl
 
   leaveR : ∀ {rs args avs args′ avs′ c σ τ σe τe σ′} → CallE σ args avs τ args′ avs′ → RetE rs σe τe
          → PP.Leave c rs σ σe σ′ → Σ St (λ τ′ → PQ.Leave c rs τ τe τ′ × AfterE σ τ σ′ τ′)
@@ -135,13 +103,13 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   extR : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallE σ args avs τ args′ avs′
        → PP.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
        → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterE σ τ σ′ τ′)
-  extR {tv} {args} {avs} {c = c} {σ} {τ} {σ′} (q , refl , refl) (hn , L , ev) hq =
-    σ′ , (hq , leave-same {c} {lcClobbers cfg c} {σ} {τ} {PP.extAt c tv (realArgs args avs) (PP.enter tv σ args avs c)}
-                          {PP.extAt c tv (realArgs args avs) (PP.enter tv τ args avs c)} {σ′} (proj₁ q) (λ n _ → proj₁ (extAt-same c tv (realArgs args avs) (enter-same tv args avs c q)) n)
-                          (proj₂ (extAt-same c tv (realArgs args avs) (enter-same tv args avs c q))) L , ev) , eqv-refl
+  extR {tv} {args} {avs} {c = c} {σ} {τ} {σ′} ((hc , hm) , refl , refl) (hn , X , ev) hq =
+    σ′ , (hq , ext-same c tv (realArgs args avs) {PP.entrySp σ args avs c} {PP.entrySp τ args avs c}
+                        {PP.enterMem tv σ args avs c} {PP.enterMem tv τ args avs c} {σ} {τ} {σ′} (entrySp-same {σ} {τ} args avs c hc) (enterMem-same tv args avs c {σ} {τ} (hc , hm)) hc X , ev) , eqv-refl
 
-  extTail : ∀ {tv σ τ} → Eqv σ τ → RetE (lcClobbers cfg (Std [])) (PP.extAt (Std []) tv [] σ) (PQ.extAt (Std []) tv [] τ)
-  extTail {tv} q = (λ n _ → proj₁ (extAt-same (Std []) tv [] q) n) , proj₂ (extAt-same (Std []) tv [] q)
+  extTail : ∀ {tv σ τ σe} → Eqv σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
+          → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetE (lcClobbers cfg (Std [])) σe τe)
+  extTail {tv} {σ} {τ} {σe} q X = σe , ext-same (Std []) tv [] {μ = bytes σ} {bytes τ} {σ} {τ} {σe} (sp-same {σ} {τ} q) (λ a → proj₂ q a) (λ n → proj₁ q n) X , (λ n _ → refl) , (λ a → refl)
 
   open Link cfg F RF P E progP progQ CallE Eqv RetE AfterE public hiding (module PP; module PQ)
 

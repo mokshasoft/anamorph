@@ -131,31 +131,31 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   entrySp σ args avs c =
     mod2 spW (DB.if pDown P then callerBase σ args avs ℤ.- + pPush P c else callerBase σ args avs ℤ.+ + pPush P c)
 
-  -- each argument's value in its register (`@sp` is sp0's)
-  argWrites : List Reg → List ℕ → (Name → ℤ) → (Name → ℤ)
-  argWrites (g ∷ gs) (v ∷ vs) ρ = if regName g == "@sp" then argWrites gs vs ρ else argWrites gs vs (write g v ρ)
-  argWrites (g ∷ gs) []       ρ = ρ
-  argWrites []       _        ρ = ρ
+  -- A register reads as a value.
+  ReadsAs : Reg → ℕ → St → Set
+  ReadsAs r v σ = mod2 (bits (regW r)) (regs σ (regName r)) ≡ v
 
-  enterRegs : St → List Reg → List ℕ → Conv → Name → ℤ
-  enterRegs σ args avs c = write sp0R (entrySp σ args avs c) (write (pSp P) (entrySp σ args avs c) (argWrites args avs (regs σ)))
+  -- each argument's register reads as its value (`@sp`'s is sp0's)
+  ArgsIn : List Reg → List ℕ → St → Set
+  ArgsIn (g ∷ gs) (v ∷ vs) σ = (DB.if regName g == "@sp" then ⊤ else ReadsAs g v σ) × ArgsIn gs vs σ
+  ArgsIn (g ∷ gs) []       σ = ⊤
+  ArgsIn []       _        σ = ⊤
 
-  -- What the callee is given: its arguments, the stack pointer, sp0 and
-  -- the link register.
-  givenNames : List Reg → List Name
-  givenNames args = regName (pSp P) ∷ sp0Name ∷ HM.maybe [] (λ l → regName l ∷ []) (pLink P) ++ˡ map regName args
+  LinkIn : ℕ → St → Set
+  LinkIn tv σ = HM.maybe ⊤ (λ l → ReadsAs l (raOf E tv) σ) (pLink P)
 
-  enter : ℕ → St → List Reg → List ℕ → Conv → St
-  enter tv σ args avs c =
-    st (HM.maybe (enterRegs σ args avs c) (λ l → write l (raOf E tv) (enterRegs σ args avs c)) (pLink P))
-       (DB.if 0 <ᵇ pPush P c then storeAt (8 ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ)
+  -- memory at the callee's entry: the return address pushed
+  enterMem : ℕ → St → List Reg → List ℕ → Conv → ℕ → ℤ
+  enterMem tv σ args avs c =
+    DB.if 0 <ᵇ pPush P c then storeAt (8 ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ
 
-  -- What a callee starts from: what it is given as the call rule says,
-  -- every other register any value; memory as the call rule says.
+  -- What a callee starts from: its arguments, the stack pointer and sp0 at
+  -- its entry stack pointer, the link register at the return address;
+  -- every other register any value; memory with the return address pushed.
   Enter : ℕ → St → List Reg → List ℕ → Conv → St → Set
   Enter tv σ args avs c σ′ =
-    (∀ a → bytes σ′ a ≡ bytes (enter tv σ args avs c) a) × (Ok (regs σ′)
-    × (∀ n → elem n (givenNames args) ≡ True → regs σ′ n ≡ regs (enter tv σ args avs c) n))
+    (∀ a → bytes σ′ a ≡ enterMem tv σ args avs c a) × (Ok (regs σ′) × (ArgsIn args avs σ′
+    × (ReadsAs (pSp P) (entrySp σ args avs c) σ′ × (ReadsAs sp0R (entrySp σ args avs c) σ′ × LinkIn tv σ′))))
 
   -- The caller's live stack: at and above its stack pointer (below, where
   -- the stack grows up).
@@ -180,23 +180,25 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   bodyRets : ℕ → List Name
   bodyRets tv = HM.maybe (lcClobbers cfg (Std [])) fRets (lookupM (+ tv) byEntry)
 
-  -- An external call's effect, in the callee: what it sets of what its
-  -- convention clobbers, and memory.
-  setsTo : Conv → List (Reg HT.× ℕ) → (Name → ℤ) → (Name → ℤ)
-  setsTo c []                   ρ = ρ
-  setsTo c ((r HT., v) ∷ rest) ρ =
-    if elem (regName r) (lcClobbers cfg c) then setsTo c rest (write r v ρ) else setsTo c rest ρ
+  -- An external call's effect, as the caller sees it: each register its
+  -- convention clobbers that it sets reads as what it sets, the others it
+  -- clobbers any value, every other register the caller's; memory at and
+  -- above the caller's stack pointer its.
+  SetsIn : Conv → List (Reg HT.× ℕ) → St → Set
+  SetsIn c []                  σ = ⊤
+  SetsIn c ((r HT., v) ∷ rest) σ = (DB.if elem (regName r) (lcClobbers cfg c) then ReadsAs r v σ else ⊤) × SetsIn c rest σ
 
-  extAt : Conv → ℕ → List ℕ → St → St
-  extAt c tv avs σ =
-    st (setsTo c (HT.fst (ext E tv avs (mod2 spW (spOf σ)) (bytes σ))) (regs σ))
-       (HT.snd (ext E tv avs (mod2 spW (spOf σ)) (bytes σ)))
+  ExtLeave : Conv → List (Reg HT.× ℕ) HT.× (ℕ → ℤ) → St → St → Set
+  ExtLeave c r σc σ′ =
+    (∀ a → Above σc a → bytes σ′ a ≡ HT.snd r a) × (Ok (regs σ′) × (SetsIn c (HT.fst r) σ′
+    × (∀ n → elem n (lcClobbers cfg c) ≡ False → regs σ′ n ≡ regs σc n)))
 
-  -- A call outside the program.
+  -- A call outside the program: it is given its arguments' values, its
+  -- entry stack pointer and memory.
   ExtDone : ℕ → List Reg → List ℕ → Conv → St → St → List Event → Set
   ExtDone tv args avs c σ σ′ ev =
     (lookupM (+ tv) byEntry ≡ HM.Nothing)
-    × Leave c (lcClobbers cfg c) σ (extAt c tv (realArgs args avs) (enter tv σ args avs c)) σ′
+    × ExtLeave c (ext E tv (realArgs args avs) (entrySp σ args avs c) (enterMem tv σ args avs c)) σ σ′
     × (ev ≡ ECall tv (realArgs args avs) ∷ [])
 
   -- Running a function from its entry, with calls as Cs gives them: to a
@@ -215,8 +217,9 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
             → Runs (fBlocks f) (fEntry f) σ e (fEnd σe) → Body tv σ e HM.Nothing
       bTail : ∀ {tv f σ e a σ1 e′ r} → lookupM (+ tv) byEntry ≡ HM.Just f
             → Runs (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1) → Body a σ1 e′ r → Body tv σ (e ++ˡ e′) r
-      bExt  : ∀ {tv σ} → lookupM (+ tv) byEntry ≡ HM.Nothing
-            → Body tv σ (ECall tv [] ∷ []) (HM.Just (extAt (Std []) tv [] σ))
+      bExt  : ∀ {tv σ σe} → lookupM (+ tv) byEntry ≡ HM.Nothing
+            → ExtLeave (Std []) (ext E tv [] (mod2 spW (spOf σ)) (bytes σ)) σ σe
+            → Body tv σ (ECall tv [] ∷ []) (HM.Just σe)
 
   callsAt : ℕ → World
   callsAt zero = record
