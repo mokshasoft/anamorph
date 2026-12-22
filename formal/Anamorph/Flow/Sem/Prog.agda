@@ -85,6 +85,9 @@ record Env : Set where
   field
     raOf : ℕ → ℕ
     ext  : ℕ → List ℕ → ℕ → (ℕ → ℤ) → List (Reg HT.× ℕ) HT.× (ℕ → ℤ)
+    -- of memory's contents
+    ext-cong : ∀ tv avs s μ μ′ → (∀ a → μ a ≡ μ′ a)
+             → (HT.fst (ext tv avs s μ) ≡ HT.fst (ext tv avs s μ′)) × (∀ a → HT.snd (ext tv avs s μ) a ≡ HT.snd (ext tv avs s μ′) a)
 open Env public
 
 sp0Name : Name
@@ -151,7 +154,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   -- every other register any value; memory as the call rule says.
   Enter : ℕ → St → List Reg → List ℕ → Conv → St → Set
   Enter tv σ args avs c σ′ =
-    (bytes σ′ ≡ bytes (enter tv σ args avs c)) × (Ok (regs σ′)
+    (∀ a → bytes σ′ a ≡ bytes (enter tv σ args avs c) a) × (Ok (regs σ′)
     × (∀ n → elem n (givenNames args) ≡ True → regs σ′ n ≡ regs (enter tv σ args avs c) n))
 
   -- The caller's live stack: at and above its stack pointer (below, where

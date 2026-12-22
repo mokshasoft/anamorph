@@ -376,6 +376,19 @@ can give alike; `CallExt` for webs). These premises are to become theorems
 in the program's semantics (`Flow.Sem.Prog`), once its return is a
 relation (plan 0.16, section 3, item 2).
 
+The program's semantics (`Flow.Sem.Prog`) trusts its environment (`Env`):
+the return addresses the IR's calls do not carry yet (`raOf`), and what an
+external call does within the ABI (`ext`, from its target, arguments,
+entry stack pointer and memory), which depends on memory's contents alone
+(`ext-cong`). At a call the ABI is the interface: the callee is given its
+arguments, the stack pointer, sp0, the link register and memory, and
+anything else as any value (`Enter`). The caller gets back what the callee
+returns (its `fRets`), any value for the other registers the convention
+clobbers, its own values for the rest, and memory at and above its stack
+pointer (`Leave`). That this is the machine's meaning for the code
+anamorph lifts is to be checked (plan 0.16, section 3, the checks (1) to
+(3)).
+
 ## Not proved yet
 
 - What propagation gives where its checks fail: the function as it was,
