@@ -36,6 +36,7 @@ data Reads : Set where
 -- The callee's register, and the caller's value for it.
 record Arg : Set where
   no-eta-equality
+  pattern
   constructor MkArg
   field
     argReg : Reg
@@ -77,6 +78,7 @@ data Term : Set where
 
 record Block : Set where
   no-eta-equality
+  pattern
   constructor MkBlock
   field
     bStart : Integer

@@ -30,7 +30,7 @@ open import Anamorph.Flow.Sep
 open import Anamorph.Prim.Names using (deleteNM)
 open import Anamorph.Flow.Sep.Rel
 open import Anamorph.Flow.Sep.Held
-open import Anamorph.Flow.Sep.Read using (module Reads)
+open import Anamorph.Flow.Sep.Read using (module Reads; whole-part)
 open import Anamorph.Flow.Sep.Step using (module Merges; ne-F; in-mapH; in-mapH-inv)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Prop.Block using (foldl-same)
@@ -155,7 +155,6 @@ module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
       cp-τ  : St
       cp-ex : RF.Exec τc ss cp-τ []
       cp-R  : SRel hd σ cp-τ
-      cp-np : AllNP hd
   open CpOK public
 
   mk : View → ℤ HT.× Reg → Stmt
@@ -167,51 +166,74 @@ module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   isW : Held → ℤ HT.× Reg → Bool
   isW h op = isWhole (heldAt h (regName (HT.snd op)))
 
-  cp-one-nat : ∀ {hc σ τc u} x p → u ∈V VS → In (x HT., p) (vParts u) → SRel hc σ τc → AllNP hc → ∃[ o ] (x ≡ + o)
+  cp-one-nat : ∀ {hc σ τc u} x p → u ∈V VS → In (x HT., p) (vParts u) → SRel hc σ τc → isPart (heldAt hc (regName p)) ≡ False → ∃[ o ] (x ≡ + o)
              → CpOK σ τc (mk u (x HT., p) ∷ []) (deleteNM (regName p) hc)
-  cp-one-nat {hc} .(+ o) p iu t R a (o , refl) = record
-    { cp-τ  = τp R iu t (a iu t)
-    ; cp-ex = RF.xCons (cp-exec R iu t (a iu t)) RF.xNil
-    ; cp-R  = cp-rel R iu t (a iu t)
-    ; cp-np = np-del hc (regName p) a }
+  cp-one-nat {hc} .(+ o) p iu t R np (o , refl) = record
+    { cp-τ  = τp R iu t np
+    ; cp-ex = RF.xCons (cp-exec R iu t np) RF.xNil
+    ; cp-R  = cp-rel R iu t np }
 
-  cp-one : ∀ {hc σ τc u} op → u ∈V VS → In op (vParts u) → SRel hc σ τc → AllNP hc → CpOK σ τc (mk u op ∷ []) (deleteNM (nm op) hc)
-  cp-one {u = u} (x HT., p) iu t R a = cp-one-nat {u = u} x p iu t R a (off-nat sc iu t)
+  cp-one : ∀ {hc σ τc u} op → u ∈V VS → In op (vParts u) → SRel hc σ τc → isPart (heldAt hc (nm op)) ≡ False → CpOK σ τc (mk u op ∷ []) (deleteNM (nm op) hc)
+  cp-one {u = u} (x HT., p) iu t R np = cp-one-nat {u = u} x p iu t R np (off-nat sc iu t)
 
-  mutual
-    cp-ops : ∀ {u} → u ∈V VS → ∀ h0 ops → (∀ op → In op ops → In op (vParts u)) → ∀ {hc σ τc} → SRel hc σ τc → AllNP hc
-           → CpOK σ τc (map (mk u) (filter (isW h0) ops)) (dels (map nm (filter (isW h0) ops)) hc)
-    cp-ops iu h0 []         sub {τc = τc} R a = record { cp-τ = τc ; cp-ex = RF.xNil ; cp-R = R ; cp-np = a }
-    cp-ops iu h0 (op ∷ ops) sub R a = cp-ops-by iu h0 op ops sub R a (isW h0 op)
-
-    cp-ops-by : ∀ {u} → u ∈V VS → ∀ h0 op ops → (∀ op′ → In op′ (op ∷ ops) → In op′ (vParts u)) → ∀ {hc σ τc} → SRel hc σ τc → AllNP hc
-              → (b : Bool)
-              → CpOK σ τc (map (mk u) (if b then op ∷ filter (isW h0) ops else filter (isW h0) ops))
-                          (dels (map nm (if b then op ∷ filter (isW h0) ops else filter (isW h0) ops)) hc)
-    cp-ops-by iu h0 op ops sub R a True  = cp-then (cp-one op iu (sub op in-here) R a) (λ C → cp-ops iu h0 ops (λ o′ t → sub o′ (in-there t)) (cp-R C) (cp-np C))
-    cp-ops-by iu h0 op ops sub R a False = cp-ops iu h0 ops (λ o′ t → sub o′ (in-there t)) R a
-
-    cp-then : ∀ {σ τc s ss h1 h2} → (C : CpOK σ τc (s ∷ []) h1) → ((D : CpOK σ τc (s ∷ []) h1) → CpOK σ (cp-τ D) ss h2) → CpOK σ τc (s ∷ ss) h2
-    cp-then C k = record { cp-τ = cp-τ (k C) ; cp-ex = exec-++ (cp-ex C) (cp-ex (k C)) ; cp-R = cp-R (k C) ; cp-np = cp-np (k C) }
-
-  cnames : Held → List View → List String
-  cnames h0 vs = concatMap (λ v → map nm (filter (isW h0) (vParts v))) vs
+  cp-then : ∀ {σ τc s ss h1 h2} → (C : CpOK σ τc (s ∷ []) h1) → ((D : CpOK σ τc (s ∷ []) h1) → CpOK σ (cp-τ D) ss h2) → CpOK σ τc (s ∷ ss) h2
+  cp-then C k = record { cp-τ = cp-τ (k C) ; cp-ex = exec-++ (cp-ex C) (cp-ex (k C)) ; cp-R = cp-R (k C) }
 
   cp-cat : ∀ {σ τc xs ys hc} ns ms → (C : CpOK σ τc xs (dels ns hc)) → ((D : CpOK σ τc xs (dels ns hc)) → CpOK σ (cp-τ D) ys (dels ms (dels ns hc)))
          → CpOK σ τc (xs HP.++ ys) (dels (ns HP.++ ms) hc)
   cp-cat {σ} {hc = hc} ns ms C k = record
     { cp-τ  = cp-τ (k C)
     ; cp-ex = exec-++ (cp-ex C) (cp-ex (k C))
-    ; cp-R  = subst (λ z → SRel z σ (cp-τ (k C))) (sym (dels-++ ns ms hc)) (cp-R (k C))
-    ; cp-np = subst AllNP (sym (dels-++ ns ms hc)) (cp-np (k C)) }
+    ; cp-R  = subst (λ z → SRel z σ (cp-τ (k C))) (sym (dels-++ ns ms hc)) (cp-R (k C)) }
 
-  cp-views : ∀ h0 vs → (∀ {w} → w ∈V vs → w ∈V VS) → ∀ {hc σ τc} → SRel hc σ τc → AllNP hc
-           → CpOK σ τc (copiesOf (scMachine sc) vs h0) (dels (cnames h0 vs) hc)
-  cp-views h0 []       sub {τc = τc} R a = record { cp-τ = τc ; cp-ex = RF.xNil ; cp-R = R ; cp-np = a }
-  cp-views h0 (v ∷ vs) sub R a =
-    cp-cat (map nm (filter (isW h0) (vParts v))) (cnames h0 vs)
-      (cp-ops (sub vhere) h0 (vParts v) (λ op t → t) R a)
-      (λ C → cp-views h0 vs (λ w → sub (vthere w)) (cp-R C) (cp-np C))
+  -- The copies of the parts a filter picks, each held by its whole.
+  module Copies (Q : ℤ HT.× Reg → Bool) where
+
+    NPQ : Held → Set
+    NPQ hc = ∀ op → Q op ≡ True → isPart (heldAt hc (nm op)) ≡ False
+
+    npq-del : ∀ hc n → NPQ hc → NPQ (deleteNM n hc)
+    npq-del hc n a op q = np-del-by hc n (nm op) (a op q) (nm op == n) refl
+
+    npq-dels : ∀ ns hc → NPQ hc → NPQ (dels ns hc)
+    npq-dels []       hc a = a
+    npq-dels (n ∷ ns) hc a = npq-dels ns (deleteNM n hc) (npq-del hc n a)
+
+    qnames : List View → List String
+    qnames vs = concatMap (λ v → map nm (filter Q (vParts v))) vs
+
+    copies : List View → List Stmt
+    copies vs = concatMap (λ v → map (mk v) (filter Q (vParts v))) vs
+
+    mutual
+      cp-ops : ∀ {u} → u ∈V VS → ∀ ops → (∀ op → In op ops → In op (vParts u)) → ∀ {hc σ τc} → SRel hc σ τc → NPQ hc
+             → CpOK σ τc (map (mk u) (filter Q ops)) (dels (map nm (filter Q ops)) hc)
+      cp-ops iu []         sub {τc = τc} R a = record { cp-τ = τc ; cp-ex = RF.xNil ; cp-R = R }
+      cp-ops iu (op ∷ ops) sub R a = cp-ops-by iu op ops sub R a (Q op) refl
+
+      cp-ops-by : ∀ {u} → u ∈V VS → ∀ op ops → (∀ op′ → In op′ (op ∷ ops) → In op′ (vParts u)) → ∀ {hc σ τc} → SRel hc σ τc → NPQ hc
+                → (b : Bool) → Q op ≡ b
+                → CpOK σ τc (map (mk u) (if b then op ∷ filter Q ops else filter Q ops))
+                            (dels (map nm (if b then op ∷ filter Q ops else filter Q ops)) hc)
+      cp-ops-by iu op ops sub {hc} R a True  q =
+        cp-then (cp-one op iu (sub op in-here) R (a op q))
+                (λ C → cp-ops iu ops (λ o′ t → sub o′ (in-there t)) (cp-R C) (npq-del hc (nm op) a))
+      cp-ops-by iu op ops sub R a False q = cp-ops iu ops (λ o′ t → sub o′ (in-there t)) R a
+
+    cp-views : ∀ vs → (∀ {w} → w ∈V vs → w ∈V VS) → ∀ {hc σ τc} → SRel hc σ τc → NPQ hc
+             → CpOK σ τc (copies vs) (dels (qnames vs) hc)
+    cp-views []       sub {τc = τc} R a = record { cp-τ = τc ; cp-ex = RF.xNil ; cp-R = R }
+    cp-views (v ∷ vs) sub {hc} R a =
+      cp-cat (map nm (filter Q (vParts v))) (qnames vs)
+        (cp-ops (sub vhere) (vParts v) (λ op t → t) R a)
+        (λ C → cp-views vs (λ w → sub (vthere w)) (cp-R C) (npq-dels (map nm (filter Q (vParts v))) hc a))
+
+  cnames : Held → List View → List String
+  cnames h0 vs = Copies.qnames (isW h0) vs
+
+  allnp-dels : ∀ ns h → AllNP h → AllNP (dels ns h)
+  allnp-dels []       h a = a
+  allnp-dels (n ∷ ns) h a = allnp-dels ns (deleteNM n h) (np-del h n a)
 
   -- -------------------------------------------------------------------------
   -- Every view synced
@@ -279,7 +301,10 @@ module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
     anp {u} iu t = an-by iu t (Pm u) refl
 
     C : CpOK σ (s-τ M) (copiesOf (scMachine sc) VS h0) (dels (cnames h0 VS) h0)
-    C = cp-views h0 VS (λ w → w) (s-rel M) anp
+    C = Copies.cp-views (isW h0) VS (λ w → w) (s-rel M) (λ op q → whole-part (heldAt h0 (nm op)) q)
+
+    C-np : AllNP (dels (cnames h0 VS) h0)
+    C-np = allnp-dels (cnames h0 VS) h0 anp
 
     hd : Held
     hd = dels (cnames h0 VS) h0
@@ -307,7 +332,7 @@ module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
       { r-mem   = r-mem (cp-R C)
       ; r-oth   = r-oth (cp-R C)
       ; r-part  = λ iu t _ → r-part (cp-R C) iu t (hd-nw iu t)
-      ; r-whole = λ iu t _ → r-whole (cp-R C) iu t (cp-np C iu t)
+      ; r-whole = λ iu t _ → r-whole (cp-R C) iu t (C-np iu t)
       ; r-rest  = r-rest (cp-R C)
       ; r-okO   = r-okO (cp-R C)
       ; r-okF   = r-okF (cp-R C) }
@@ -316,7 +341,7 @@ module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
     fin-full = record
       { f-oth   = λ n nv → r-oth (cp-R C) n (proj₁ nv) (proj₂ nv)
       ; f-part  = λ iu t → sym (r-part (cp-R C) iu t (hd-nw iu t))
-      ; f-whole = λ {u} iu → sym (whole-eq (cp-R C) iu (λ t → cp-np C iu t)) }
+      ; f-whole = λ {u} iu → sym (whole-eq (cp-R C) iu (λ t → C-np iu t)) }
 
     all-with : AllOK σ τ (syncAllWith (scMachine sc) VS q0)
     all-with = record { a-τ = cp-τ C ; a-ex = exec-++ (s-ex M) (cp-ex C) ; a-rel = fin-rel ; a-full = fin-full }
