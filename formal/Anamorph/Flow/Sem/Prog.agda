@@ -33,7 +33,8 @@ module Anamorph.Flow.Sem.Prog where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; filter; map; ⊥)
 open import Haskell.Prim.List using (map; filter)
-open import Data.Maybe.Base using (Maybe; just; nothing)
+open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
+open import Anamorph.IR.Eval using (module Meaning)
 open import Data.Product.Base using (Σ; _,_; _×_)
 open import Relation.Binary.PropositionalEquality using (trans; subst; sym)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
@@ -52,7 +53,7 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcParts; lcAll)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name)
+open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name; module RunCore; mach)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
 open import Anamorph.Prim.Names.Maps using (keyed)
@@ -109,8 +110,36 @@ realArgs [] _              = []
 s64 : ℕ → ℤ
 s64 d = DB.if d <ᵇ 2 ^ 63 then + d else + d ℤ.- + (2 ^ 64)
 
+-- What a return gives, of no program in particular.
+module ProgRet (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) where
+  open RegFile RF
+
+  -- The values of a list of expressions (as every world's evalAll).
+  evalR : St → List Expr → Maybe (List ℕ)
+  evalR σ []       = just []
+  evalR σ (e ∷ es) = Meaning.eval (mach F σ) e >>= λ v → evalR σ es >>= λ vs → just (v ∷ vs)
+
+  -- What a return gives: each value written to its register (the
+  -- register file's write, as the machine does), the rest as the function
+  -- left it.
+  retWrites : List Reg → List ℕ → (Name → ℤ) → (Name → ℤ)
+  retWrites []       _        ρ = ρ
+  retWrites (r ∷ rs) []       ρ = ρ
+  retWrites (r ∷ rs) (v ∷ vs) ρ = write r v (retWrites rs vs ρ)
+
+  retSt : List Reg → List ℕ → St → St
+  retSt gs vs σ = st (retWrites gs vs (regs σ)) (bytes σ)
+
+  -- A name some register of a return wholly covers (a register is among
+  -- its parts).
+  coveredB : List Reg → Name → Bool
+  coveredB []       n = False
+  coveredB (r ∷ rs) n = elem n (lcParts cfg (regName r)) || coveredB rs n
+
+
 module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
   open RegFile RF
+  open ProgRet cfg F RF public
 
   byEntry : AddrMap Func
   byEntry = keyed fEntry (λ f → f) prog
@@ -227,8 +256,9 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     open Graph cfg F RF Cs
 
     data Body : ℕ → St → List Event → HM.Maybe St → Set where
-      bRet  : ∀ {tv f σ e xs σe} → lookupM (+ tv) byEntry ≡ HM.Just f
-            → Runs (fBlocks f) (fEntry f) σ e (fRet xs σe) → Body tv σ e (HM.Just σe)
+      bRet  : ∀ {tv f σ e xs σe vs} → lookupM (+ tv) byEntry ≡ HM.Just f
+            → Runs (fBlocks f) (fEntry f) σ e (fRet xs σe) → evalR σe (map argVal xs) ≡ just vs
+            → Body tv σ e (HM.Just (retSt (map argReg xs) vs σe))
       bCut  : ∀ {tv f σ e} → lookupM (+ tv) byEntry ≡ HM.Just f
             → Runs (fBlocks f) (fEntry f) σ e fCut → Body tv σ e HM.Nothing
       bEnd  : ∀ {tv f σ e σe} → lookupM (+ tv) byEntry ≡ HM.Just f

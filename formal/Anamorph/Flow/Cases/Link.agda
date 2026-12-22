@@ -39,8 +39,8 @@ module CasesLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
            → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ a τ e fin′ × Match cfg fin fin′)
   done-sim n (Dse.done fin′ r m) = fin′ , r , m
 
-  cases-fun : ∀ f a0 x cs us → casesStep cfg (fBlocks f) a0 x cs ≡ HM.Just us → RetsKept f
+  cases-fun : ∀ f a0 x cs us → casesStep cfg (fBlocks f) a0 x cs ≡ HM.Just us → RetsKept f → RetNames
             → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F RF (PQ.callsAt n) (PQ.callsAt n) (bStmts b))
             → FunSim f (MkFunc (fEntry f) us (fRets f))
-  cases-fun f a0 x cs us h K calls =
-    match-world f us K (λ n o r → done-sim n (CasesSound.cases-ok cfg F RF (PQ.callsAt n) FO (fBlocks f) a0 x cs us h (calls n) o r))
+  cases-fun f a0 x cs us h K RN calls =
+    match-world f us K RN (λ n o r → done-sim n (CasesSound.cases-ok cfg F RF (PQ.callsAt n) FO (fBlocks f) a0 x cs us h (calls n) o r))

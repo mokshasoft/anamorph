@@ -32,7 +32,13 @@ open import Anamorph.Flow.Sem using (done; St; st; regs; bytes; Floats; RegFile;
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
 open import Anamorph.Flow.Sem.Same using (module SameW)
-open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fOut)
+open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
+open import Anamorph.Flow.Sem.Ret using (SameLen; writes-or; retR-len; eval-world; runs-ret)
+open import Anamorph.Flow.Live.Step using (module Steps)
+open import Anamorph.Prim.Names.Maps using (In)
+open import Data.Maybe.Base using (just)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Unit.Base using (⊤; tt)
 open import Anamorph.Prim.Names using (lookupM)
 
 import Haskell.Prim.Maybe as HM
@@ -44,6 +50,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   module PP = Prog cfg F RF P E progP
   module PQ = Prog cfg F RF P E progQ
   open LeaveSame cfg F RF P E progP using (leave-same; above-same)
+  open ProgRet cfg F RF using (evalR; retSt; coveredB)
 
   -- The same state.
   Eqv : St → St → Set
@@ -132,7 +139,26 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
           → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetE (lcClobbers cfg (Std [])) σe τe)
   extTail {tv} {σ} {τ} {σe} (q , _) X = σe , ext-same (Std []) tv [] {μ = bytes σ} {bytes τ} {σ} {τ} {σe} (sp-same {σ} {τ} q) (λ a → proj₂ q a) (λ n → proj₁ q n) X , (λ n _ → refl) , (λ a → refl)
 
-  open Link cfg F RF P E progP progQ CallE EqvOk OutE RetE AfterE public hiding (module PP; module PQ)
+  -- How two returns end: the same registers, the values the first has the
+  -- second's, and at each result a register returned or the same value;
+  -- the same memory.
+  RetFE : List Name → List Arg → St → List Arg → St → Set
+  RetFE rs xs σ xs′ τ =
+    (map argReg xs ≡ map argReg xs′)
+    × ((∀ vs → evalR σ (map argVal xs) ≡ just vs → evalR τ (map argVal xs′) ≡ just vs)
+    × ((∀ n → elem n rs ≡ True → coveredB (map argReg xs) n ≡ True ⊎ regs σ n ≡ regs τ n)
+    × (∀ a → bytes σ a ≡ bytes τ a)))
+
+  ret-regs : ∀ (rs : List Name) (gs gs′ : List Reg) (vs : List ℕ) {σ τ : St} → gs ≡ gs′ → SameLen gs vs → (∀ n → elem n rs ≡ True → coveredB gs n ≡ True ⊎ regs σ n ≡ regs τ n)
+           → ∀ n → elem n rs ≡ True → regs (retSt gs vs σ) n ≡ regs (retSt gs′ vs τ) n
+  ret-regs rs gs .gs vs {σ} {τ} refl l hc n h = writes-or cfg F RF gs vs (regs σ) (regs τ) n l (hc n h)
+
+  retR : ∀ {rs xs xs′ σ τ vs} → RetFE rs xs σ xs′ τ → evalR σ (map argVal xs) ≡ just vs
+       → Σ (List ℕ) (λ vs′ → evalR τ (map argVal xs′) ≡ just vs′ × RetE rs (retSt (map argReg xs) vs σ) (retSt (map argReg xs′) vs′ τ))
+  retR {rs} {xs} {xs′} {σ} {τ} {vs} (hg , hv , hc , hm) ev =
+    vs , hv vs ev , ret-regs rs (map argReg xs) (map argReg xs′) vs {σ} {τ} hg (retR-len cfg F RF σ xs vs ev) hc , hm
+
+  open Link cfg F RF P E progP progQ CallE EqvOk OutE RetE RetFE AfterE public hiding (module PP; module PQ)
 
   -- A pass that keeps calls as they are keeps the meaning of the whole
   -- program, given its theorem for each function, that it keeps the
@@ -146,7 +172,8 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
              → RetE (PP.bodyRets a) σe τe → RetE (fRets f) σe τe) where
     open Theorem funs outside enterR
       (λ {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} → leaveR {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′})
-      extR extTail tailE
+      extR extTail
+      (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
   -- -------------------------------------------------------------------------
@@ -178,8 +205,11 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   module OneWorld (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
     open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; same-ok; s-regs; s-mem; s-ok₁; s-ok₂; FinSm; fsRet; fsEnd; fsOut; fsCut; runs-world)
 
+    evR : ∀ {σ τ} → Sm σ τ → ∀ es → evalR σ es ≡ evalR τ es
+    evR {σ} {τ} q es = trans (sym (eval-world cfg F RF (PP.callsAt n) σ es)) (trans (SameW.evs-same cfg F RF (PP.callsAt n) (PQ.callsAt n) q es) (eval-world cfg F RF (PP.callsAt n) τ es))
+
     fin-r : ∀ {rs fin fin′} → FinSm fin fin′ → FinR rs fin fin′
-    fin-r (fsRet q) = fr-ret ((λ m _ → s-regs q m) , s-mem q)
+    fin-r (fsRet {xs} q) = fr-ret (refl , (λ vs h → trans (sym (evR q (map argVal xs))) h) , (λ m _ → inj₂ (s-regs q m)) , s-mem q)
     fin-r (fsEnd q) = fr-end
     fin-r (fsOut q) = fr-out ((λ m _ → s-regs q m) , s-mem q)
     fin-r fsCut     = fr-cut
@@ -204,35 +234,67 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- A pass proved in one world up to what is live (Live.Dse's Match), for
   -- one function: given check (1), that its returns keep its results.
 
+  -- Check (1): every return of the function writes each of its results.
+  RetCov : Func → Term → Set
+  RetCov f (TRet xs) = ∀ n → elem n (fRets f) ≡ True → coveredB (map argReg xs) n ≡ True
+  RetCov f _         = ⊤
+
   RetsKept : Func → Set
-  RetsKept f = ∀ xs n → elem n (fRets f) ≡ True → n ∈N lcAtRet cfg xs
+  RetsKept f = ∀ b → In b (fBlocks f) → RetCov f (bTerm b)
 
-  module MatchWorld (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) (f : Func) (K : RetsKept f) where
-    open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; s-regs; s-mem; FinSm; fsRet; fsEnd; fsOut; fsCut)
+  FinCov : List Name → Final → Set
+  FinCov rs (fRet xs σ) = ∀ n → elem n rs ≡ True → coveredB (map argReg xs) n ≡ True
+  FinCov rs _           = ⊤
 
-    fin-m : ∀ {fin mid fin′} → FinSm fin mid → Match cfg mid fin′ → FinR (fRets f) fin fin′
-    fin-m (fsRet {xs} q) (mRet hr hm) = fr-ret ((λ m h → trans (s-regs q m) (hr m (K xs m h))) , (λ a → trans (s-mem q a) (hm a)))
-    fin-m (fsEnd q)      (mEnd hr hm) = fr-end
-    fin-m (fsOut q)      (mOut hr hm) = fr-out ((λ m h → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
-    fin-m fsCut          mCut         = fr-cut
+  kept-ret : ∀ f {xs σ} → RetsKept f → Σ Block (λ b → In b (fBlocks f) × (bTerm b ≡ TRet xs)) → FinCov (fRets f) (fRet xs σ)
+  kept-ret f K (b , i , eq) = subst (RetCov f) eq (K b i)
 
-    mw-fin : ∀ bs′ {τ e fin mid} → FinSm fin mid
+  kept-fin : ∀ n f {σ e fin} → RetsKept f → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e fin → FinCov (fRets f) fin
+  kept-fin n f {fin = fRet xs σ′} K r = kept-ret f {xs} {σ′} K (runs-ret cfg F RF (PP.callsAt n) r)
+  kept-fin n f {fin = fEnd σ′}    K r = tt
+  kept-fin n f {fin = fOut a σ′}  K r = tt
+  kept-fin n f {fin = fCut}       K r = tt
+
+  -- (the configuration's: what a return's values read it keeps)
+  RetNames : Set
+  RetNames = ∀ xs n → n ∈N concatMap namesE (map argVal xs) → n ∈N lcAtRet cfg xs
+
+  module MatchWorld (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) (f : Func) (RN : RetNames) where
+    open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; s-regs; s-mem; FinSm; fsRet; fsEnd; fsOut; fsCut; evs-same)
+    open Steps cfg F RF (PQ.callsAt n) (PQ.callsAt n) using (evalAll-same)
+
+    evR : ∀ {σ τ} → Sm σ τ → ∀ es → evalR σ es ≡ evalR τ es
+    evR {σ} {τ} q es = trans (sym (eval-world cfg F RF (PP.callsAt n) σ es)) (trans (evs-same q es) (eval-world cfg F RF (PP.callsAt n) τ es))
+
+    evM : ∀ {xs σ τ} → SameOn (lcAtRet cfg xs) σ τ → (∀ a → bytes σ a ≡ bytes τ a) → evalR σ (map argVal xs) ≡ evalR τ (map argVal xs)
+    evM {xs} {σ} {τ} hr hm =
+      trans (sym (eval-world cfg F RF (PQ.callsAt n) σ (map argVal xs)))
+            (trans (evalAll-same (map argVal xs) (λ m h → hr m (RN xs m h)) hm) (eval-world cfg F RF (PQ.callsAt n) τ (map argVal xs)))
+
+    fin-m : ∀ {fin mid fin′} → FinCov (fRets f) fin → FinSm fin mid → Match cfg mid fin′ → FinR (fRets f) fin fin′
+    fin-m c (fsRet {xs} q) (mRet hr hm) =
+      fr-ret (refl , (λ vs h → trans (sym (evM {xs} hr hm)) (trans (sym (evR q (map argVal xs))) h)) , (λ m h → inj₁ (c m h)) , (λ a → trans (s-mem q a) (hm a)))
+    fin-m c (fsEnd q)      (mEnd hr hm) = fr-end
+    fin-m c (fsOut q)      (mOut hr hm) = fr-out ((λ m h → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
+    fin-m c fsCut          mCut         = fr-cut
+
+    mw-fin : ∀ bs′ {τ e fin mid} → FinCov (fRets f) fin → FinSm fin mid
            → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg mid fin′)
            → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e f′ × FinR (fRets f) fin f′)
-    mw-fin bs′ w (fin′ , r′ , m) = fin′ , r′ , fin-m w m
+    mw-fin bs′ c w (fin′ , r′ , m) = fin′ , r′ , fin-m c w m
 
-    mw-run : ∀ bs′ {τ e fin} → Ok (regs τ)
+    mw-run : ∀ bs′ {τ e fin} → Ok (regs τ) → FinCov (fRets f) fin
            → (∀ {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
                                          → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
            → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e f′ × FinSm fin f′)
            → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e f′ × FinR (fRets f) fin f′)
-    mw-run bs′ o thm (mid , r , w) = mw-fin bs′ w (thm o r)
+    mw-run bs′ o c thm (mid , r , w) = mw-fin bs′ c w (thm o r)
 
-  match-world : ∀ f bs′ → RetsKept f
+  match-world : ∀ f bs′ → RetsKept f → RetNames
               → (∀ n {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
                                              → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
               → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
-  match-world f bs′ K thm n cs cc ((hr , hm) , o₁ , o₂) r =
-    MatchWorld.mw-run n cs cc f K bs′ o₂ (thm n)
+  match-world f bs′ K RN thm n cs cc ((hr , hm) , o₁ , o₂) r =
+    MatchWorld.mw-run n cs cc f RN bs′ o₂ (kept-fin n f K r) (thm n)
       (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
                         (SameW.same-ok hr hm o₁ o₂) r)

@@ -385,7 +385,10 @@ arguments, the stack pointer, sp0, the link register and memory, and
 anything else as any value (`Enter`). The caller gets back what the callee
 returns (its `fRets`), any value for the other registers the convention
 clobbers, its own values for the rest, and memory at and above its stack
-pointer (`Leave`). A function jumped to (a tail call) starts from the
+pointer (`Leave`). What the callee returns is what its return statement
+says: each value written to its register by the register file's write,
+the rest of its registers as it left them (`retWrites`); a return with a
+value that has none gives no result. A function jumped to (a tail call) starts from the
 machine's registers (`lcAll`) and memory as they are, sp0 at the stack
 pointer, and any value for every other name: the code's own variables are
 not the machine's (`TailEnter`). That this is the machine's meaning for the code
