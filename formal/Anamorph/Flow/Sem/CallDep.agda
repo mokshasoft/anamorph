@@ -35,6 +35,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
+open import Anamorph.Word.Arith using (mod2-+ˡ; mod2--ˡ)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcOverlaps)
 open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; Event; storeAt; storeAt-same)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
@@ -58,8 +59,8 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
   record Agree (σ₁ σ₂ : St) : Set where
     constructor agree
     field
-      a-sp  : regs σ₁ (regName (pSp P)) ≡ regs σ₂ (regName (pSp P))
-      a-sp0 : regs σ₁ sp0Name ≡ regs σ₂ sp0Name
+      a-sp  : mod2 spW (regs σ₁ (regName (pSp P))) ≡ mod2 spW (regs σ₂ (regName (pSp P)))
+      a-sp0 : mod2 spW (regs σ₁ sp0Name) ≡ mod2 spW (regs σ₂ sp0Name)
       a-mem : SameMem σ₁ σ₂
   open Agree public
 
@@ -81,10 +82,27 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
   -- -------------------------------------------------------------------------
   -- The entry
 
+  -- (the stack pointer and sp0 are read at the stack pointer's width)
+  mod2-add-cong : ∀ w {a a′} b → mod2 w a ≡ mod2 w a′ → mod2 w (a ℤ.+ b) ≡ mod2 w (a′ ℤ.+ b)
+  mod2-add-cong w {a} {a′} b h = trans (sym (mod2-+ˡ w a b)) (trans (cong (λ z → mod2 w (+ z ℤ.+ b)) h) (mod2-+ˡ w a′ b))
+
+  mod2-sub-cong : ∀ w {a a′} b → mod2 w a ≡ mod2 w a′ → mod2 w (a ℤ.- b) ≡ mod2 w (a′ ℤ.- b)
+  mod2-sub-cong w {a} {a′} b h = trans (sym (mod2--ˡ w a b)) (trans (cong (λ z → mod2 w (+ z ℤ.- b)) h) (mod2--ˡ w a′ b))
+
+  cb-m : ∀ (m : HM.Maybe ℕ) {x x′ y y′} → mod2 spW x ≡ mod2 spW x′ → mod2 spW y ≡ mod2 spW y′
+       → mod2 spW (HM.maybe x (λ d → y ℤ.+ s64 d) m) ≡ mod2 spW (HM.maybe x′ (λ d → y′ ℤ.+ s64 d) m)
+  cb-m HM.Nothing  hx hy = hx
+  cb-m (HM.Just d) {y = y} {y′} hx hy = mod2-add-cong spW {y} {y′} (s64 d) hy
+
+  es-b : ∀ (b : Bool) {x x′} k → mod2 spW x ≡ mod2 spW x′
+       → mod2 spW (DB.if b then x ℤ.- k else x ℤ.+ k) ≡ mod2 spW (DB.if b then x′ ℤ.- k else x′ ℤ.+ k)
+  es-b True  {x} {x′} k h = mod2-sub-cong spW {x} {x′} k h
+  es-b False {x} {x′} k h = mod2-add-cong spW {x} {x′} k h
+
   entrySp-agree : ∀ {σ₁ σ₂} args avs c → Agree σ₁ σ₂ → entrySp σ₁ args avs c ≡ entrySp σ₂ args avs c
-  entrySp-agree args avs c A =
-    cong (λ b → mod2 spW (DB.if pDown P then b ℤ.- + pPush P c else b ℤ.+ + pPush P c))
-         (cong₂ (λ x y → HM.maybe x (λ d → y ℤ.+ s64 d) (depthOf args avs)) (a-sp A) (a-sp0 A))
+  entrySp-agree {σ₁} {σ₂} args avs c A =
+    es-b (pDown P) {callerBase σ₁ args avs} {callerBase σ₂ args avs} (+ pPush P c)
+      (cb-m (depthOf args avs) {spOf σ₁} {spOf σ₂} {regs σ₁ sp0Name} {regs σ₂ sp0Name} (a-sp A) (a-sp0 A))
 
   store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
           → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
@@ -101,8 +119,8 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
     subst (λ e → ReadsAs (pSp P) e σi) (entrySp-agree args avs c A) rs ,
     subst (λ e → ReadsAs sp0R e σi) (entrySp-agree args avs c A) r0 , li
 
-  above-agree : ∀ {σ₁ σ₂} a → regs σ₁ (regName (pSp P)) ≡ regs σ₂ (regName (pSp P)) → Above σ₂ a → Above σ₁ a
-  above-agree a h q = subst (λ x → DB.if pDown P then mod2 spW x ℕ.≤ a else a ℕ.< mod2 spW x) (sym h) q
+  above-agree : ∀ {σ₁ σ₂} a → mod2 spW (regs σ₁ (regName (pSp P))) ≡ mod2 spW (regs σ₂ (regName (pSp P))) → Above σ₂ a → Above σ₁ a
+  above-agree a h q = subst (λ x → DB.if pDown P then x ℕ.≤ a else a ℕ.< x) (sym h) q
 
   -- -------------------------------------------------------------------------
   -- The return of a function of the program

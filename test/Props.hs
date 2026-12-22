@@ -38,7 +38,7 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Expr (exprSize)
-import           Disasm.Decompile (callReadsOf)
+import           Disasm.Decompile (callReadsOf, websCallRd)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , constBranches
@@ -137,6 +137,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: a flag a call changes is not read stale in a later block" propCallFlagLater
   , testProperty "foldTemps: a frame slot an indirect call may read keeps its write" propFoldSlot
   , testProperty "dse: a write of the stack pointer a call reads is kept" propDseSpCall
+  , testProperty "splitPointers: a write of the stack pointer a call reads is not renamed" propWebsSpCall
   , testProperty "constBranches: a constant condition by its value, not its literal" propConstLiteral
   , testProperty "separate: a whole read after a call that clobbers its part alone" propSepClobberPart
   , testProperty "separate: views synced before a helper with its own convention" propSepOwnCall
@@ -565,6 +566,27 @@ propFoldSlot = counterexample (intercalate "\n" (map show out)) (any writesSlot 
 -- `leave` does) is not dead. dse took it as dead, the configuration's call
 -- reads (Decompile.hs's callReadsOf) not naming the stack pointer; found
 -- proving the call premises from the program's semantics (plan 0.16).
+-- The stack pointer is a register of the address's width, which Decompile
+-- lets splitPointers split; a call by the convention reads it (where its
+-- callee's frame starts) though it is not among the call's arguments.
+propWebsSpCall :: Property
+propWebsSpCall = counterexample (intercalate "\n" (map show out)) (lastSp (takeWhile (not . isCall) out) == Just "r3")
+  where
+    rm = testRm { rmSP = Just "r3", rmCallerSave = concatMap withParts ["r0", "r1", "r2"] }
+    (r1, r2, r3) = case tRegs of { (_ : b : c : d : _) -> (b, c, d); _ -> error "tRegs" }
+    at r k = T.Bin T.Add (T.RegE r) (T.cnst k) :: T.Expr 'T.W64
+    -- the stack pointer, moved and then set from another register (an
+    -- epilogue's sp = fp), memory accessed at both
+    bs = [Block 0 [ T.Set r3 (T.Bin T.Sub (T.RegE r3) (T.cnst 16))
+                  , T.Store (at r3 8) (T.RegE r1)
+                  , T.Set r3 (T.RegE r2)
+                  , T.Store (at r3 0) (T.RegE r1)
+                  , T.Call (T.cnst 0x940 :: T.Expr 'T.W64) T.std [] [] ] (TTRet [])]
+    out = concatMap (bStmts . lowerBlock) (fst (splitPointers rm 8 (== "r3") (\_ _ -> True) (websCallRd rm []) 0 bs))
+    -- the register the stack pointer's last value (r2's) is in
+    lastSp ss = case [ d | Set d (RegE "r2") <- ss ] of { [] -> Nothing; ds -> Just (last ds) }
+    isCall s' = case s' of { Call {} -> True; _ -> False }
+
 propDseSpCall :: Property
 propDseSpCall = counterexample (intercalate "\n" (map show out)) (any setsSp (takeWhile (not . isCall) out))
   where

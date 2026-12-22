@@ -19,6 +19,7 @@ open import Data.Nat.Base using (ℕ)
 open import Data.Integer.Base using (+_)
 import Data.Bool.Base as DB
 open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong)
+open import Anamorph.Word using (mod2)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
@@ -103,6 +104,6 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
     { sees  = se
     ; stepC = λ {tv} {avs} {σ₁} {σ₂} {σ₁′} {ev} et so sm o₁ o₂ d →
         step-of {tv} {map argReg args} {avs} {c} {was} {σ₁} {σ₂} {σ₁′} {ev} rc
-          (call-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (so _ sp) (so _ sp0) sm) o₂ d)
+          (call-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) o₂ d)
     ; cutC  = λ {tv} {avs} {σ₁} {σ₂} {ev} et so sm o₁ o₂ k →
-        cut-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {ev} (agree (so _ sp) (so _ sp0) sm) k }
+        cut-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) k }

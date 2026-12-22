@@ -79,10 +79,10 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- any) on that register.
   record OwnWorld : Set where
     field
-      ow-call : ∀ {tv gs avs ks σ₁ σ₂ σ₁′ e} → SameOn (lcAll cfg) σ₁ σ₂ → SameMem σ₁ σ₂ → done Wd tv gs avs (Own ks) σ₁ σ₁′ e
+      ow-call : ∀ {tv gs avs ks σ₁ σ₂ σ₁′ e} → SameOn (lcAll cfg) σ₁ σ₂ → SameMem σ₁ σ₂ → Ok (regs σ₂) → done Wd tv gs avs (Own ks) σ₁ σ₁′ e
               → Σ St (λ σ₂′ → done Wd tv gs avs (Own ks) σ₂ σ₂′ e
                               × ((∀ n → regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n) × SameMem σ₁′ σ₂′))
-      ow-cut  : ∀ {tv gs avs ks σ₁ σ₂ e} → SameOn (lcAll cfg) σ₁ σ₂ → SameMem σ₁ σ₂
+      ow-cut  : ∀ {tv gs avs ks σ₁ σ₂ e} → SameOn (lcAll cfg) σ₁ σ₂ → SameMem σ₁ σ₂ → Ok (regs σ₂)
               → cut Wd tv gs avs (Own ks) σ₁ e → cut Wd tv gs avs (Own ks) σ₂ e
   open OwnWorld public
 
@@ -154,9 +154,9 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     { sees  = std-sees t ks args
     ; stepC = λ et sr sm o₁ o₂ d →
                 std-give W {t} {ks} {args} {was} rk o₁ o₂ d
-                  (fw-std W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm d)
+                  (fw-std W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm o₂ d)
     ; cutC  = λ et sr sm o₁ o₂ k →
-                fw-std-cut W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm k
+                fw-std-cut W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm o₂ k
     }
 
   own-or : ∀ {ks was σ₁ σ₂} → (∀ n → n ∈N resNames was → n ∈N lcAll cfg) → SameOn (lcAll cfg) σ₁ σ₂ → ∀ n
@@ -176,8 +176,8 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   own-spec : FoldWorld → OwnWorld → ∀ t ks args was → CallG (Call t (Own ks) args was) → CallSpec t (Own ks) args was
   own-spec W OW t ks args was cg = record
     { sees  = proj₁ cg
-    ; stepC = λ et sr sm o₁ o₂ d → own-give W {t} {ks} {args} {was} cg sr o₁ o₂ d (ow-call OW sr sm d)
-    ; cutC  = λ et sr sm o₁ o₂ k → ow-cut OW sr sm k
+    ; stepC = λ et sr sm o₁ o₂ d → own-give W {t} {ks} {args} {was} cg sr o₁ o₂ d (ow-call OW sr sm o₂ d)
+    ; cutC  = λ et sr sm o₁ o₂ k → ow-cut OW sr sm o₂ k
     }
 
   good-calls : FoldWorld → OwnWorld → ∀ s → Good s → CallsOK s

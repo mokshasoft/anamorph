@@ -95,9 +95,9 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       w-keep  : ∀ {tv gs avs c σ σ′ e} → done Wd tv gs avs c σ σ′ e → ∀ n → elem n (wcClob wc c) ≡ False → regs σ′ n ≡ regs σ n
       -- and, done from a state, is done from one that it sees alike, giving
       -- what it clobbers, and memory, alike; and a cut inside it alike
-      w-step  : ∀ {t tv gs avs c σ τ σ′ e} → Sees t c σ τ → done Wd tv gs avs c σ σ′ e
+      w-step  : ∀ {t tv gs avs c σ τ σ′ e} → Sees t c σ τ → Ok (regs τ) → done Wd tv gs avs c σ σ′ e
               → Σ St (λ τ′ → done Wd tv gs avs c τ τ′ e × WebGives c σ′ τ′)
-      w-cut   : ∀ {t tv gs avs c σ τ e} → Sees t c σ τ → cut Wd tv gs avs c σ e → cut Wd tv gs avs c τ e
+      w-cut   : ∀ {t tv gs avs c σ τ e} → Sees t c σ τ → Ok (regs τ) → cut Wd tv gs avs c σ e → cut Wd tv gs avs c τ e
 
   record WR (m : Facts) (σ τ : St) : Set where
     field
@@ -449,7 +449,7 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       call-sim ba i R t c args rs (&&-l {okE m t} ok)
         (&&-l {okArgs m args} (&&-r {okE m t} ok))
         (&&-r {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))
-        ht ha d (w-step (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) d)
+        ht ha d (w-step (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) d)
     stmt-sim ba i R ok _ xComment   = _ , xCons xComment xNil , R
     stmt-sim ba i R ok _ xIntrinsic = _ , xCons xIntrinsic xNil , R
 
@@ -487,7 +487,7 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       cHere (xCallCut (trans (sym (Ev.ev R t (&&-l {okE m t} ok))) ht)
                       (trans (sym (args-ev R args (&&-l {okArgs m args} (&&-r {okE m t} ok)))) ha)
                       (subst (λ z → cut Wd tv z avs c τ ev) (sym (regs-ren m args))
-                             (w-cut (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) k)))
+                             (w-cut (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) k)))
 
     exec-cut-h : ∀ {τ τ₁ xs ys e₁ e₂} → Exec τ xs τ₁ e₁ → ExecCut τ₁ ys e₂ → ExecCut τ (xs HP.++ ys) (e₁ ++ˡ e₂)
     exec-cut-h xNil y = y

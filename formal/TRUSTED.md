@@ -402,6 +402,13 @@ function returns together with it (`retsClosed`). For each call it also
 needs: it reads the stack pointer and sp0 (`callReadsOf`), it sees what it
 reads, and its results are registers it clobbers.
 
+The passes' other premises of the world (`FoldWorld`, `OwnWorld`,
+`WebWorld`) are proved of the program's calls too (`Sem.Worlds`), from the
+same laws and these: the stack pointer and sp0 are read by every call and
+are machine registers (`lcAll`); the variables' file writes its own name
+alone; the webs' clobbers are liveness's; a clobbered register's parts are
+listed; and a function's results are among what a call to it clobbers.
+
 ## Not proved yet
 
 - What propagation gives where its checks fail: the function as it was,

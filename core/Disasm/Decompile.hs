@@ -28,6 +28,7 @@ module Disasm.Decompile
   , declaredPointers
   , plainProto
   , callReadsOf
+  , websCallRd
   ) where
 
 import           Data.Char (isAlphaNum)
@@ -308,6 +309,16 @@ decompileFrom prog form isa img notes entries = case isaSem isa of
 -- explicit). Without the stack pointer, dse took a write of it before a
 -- call, read by no statement after, as dead (found proving the call
 -- premises from the program's semantics, plan 0.16).
+-- | What a call reads besides its arguments, for splitPointers (as
+-- 'callReadsOf'): the stack pointer and sp0, where its callee's frame
+-- starts (sp0 at the stack pointer's width); an indirect one, any slot of
+-- the frame, by its bits.
+websCallRd :: RegModel -> [(String, Int)] -> T.SomeExpr -> [T.SomeReg]
+websCallRd m locals (T.SomeExpr t) = spRegs ++ case t of
+  T.Const _ -> []
+  _         -> [ T.SomeReg (T.Reg n w) | (n, b) <- locals, Just (T.SomeW w) <- [T.someW b] ]
+  where spRegs = [ s | Just n <- [rmSP m], T.SomeReg r <- [someRegOf m n], s <- [T.SomeReg r, T.SomeReg (T.Reg "sp0" (T.regW r))] ]
+
 callReadsOf :: RegModel -> [String] -> T.SomeExpr -> S.Set String
 callReadsOf m locals (T.SomeExpr t) = S.union (S.fromList ("sp0" : maybe [] pure (rmSP m))) $ case t of
   T.Const _ -> S.empty
@@ -408,8 +419,10 @@ decompileWith isa sem img valid prog entry =
          ++ (if callersKnown then drop 1 rets else [ r | r <- take 1 (rmRetRegs rm), not (any (rmFloatReg rm) rets) ]))
       -- what code the function cannot see may read: the machine's
       -- registers and the frame, never the core's own variables (a
-      -- repeated load's register, a flag's copy)
-      allRegs bs = S.filter (\r -> M.member r (rmRegs rm) || M.member r locals) $
+      -- repeated load's register, a flag's copy); always the stack
+      -- pointer and sp0, which a callee or a jump is given (plan 0.16)
+      allRegs bs = S.union (S.fromList ("sp0" : maybe [] pure (rmSP rm))) $
+                 S.filter (\r -> M.member r (rmRegs rm) || M.member r locals) $
                  S.fromList (concat [ concatMap stmtNames (bStmts b) ++ [ T.regName r | T.Set r _ <- bStmts b ] | b <- bs ]
                              ++ rmRetRegs rm ++ rmArgRegs rm ++ rmCallerSave rm)
       liveCfg m bs = LiveCfg
@@ -435,11 +448,7 @@ decompileWith isa sem img valid prog entry =
       -- which variables are pointers is known from here: those, and those a
       -- person said
       (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (dse cfg (casesFromTests cfg entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
-      -- what a call reads besides its arguments: an indirect one, any slot
-      -- of the frame (as lcCallRd)
-      callRd (T.SomeExpr t) = case t of
-        T.Const _ -> []
-        _         -> [ T.SomeReg (T.Reg n w) | (n, b) <- M.toList locals, Just (T.SomeW w) <- [T.someW b] ]
+      callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves
       ownName v = (M.lookup v locals `orElse` (T.someBits <$> M.lookup v (rmRegs rm))) == Just (rmAddrBits rm) && not (rmIO rm v || v == "sp0" || isStackArg v)
