@@ -50,6 +50,7 @@ open import Anamorph.Flow.Live.Dse using (module Dse; ∈-unions-map)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem)
 open import Anamorph.Flow.Sem.Graph
+open import Anamorph.Flow.Sem.Same using (module SameW)
 open import Anamorph.Flow.Prop using (mapStmtE)
 open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Flow.Fold
@@ -67,20 +68,22 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   open RegFile RF
   open Run cfg F RF Wd
   open Graph cfg F RF Wd
-  open Steps cfg F RF Wd
-  open FoldSteps fc F RF Wd FO using (FoldWorld; fw-ok; fw-mem; fw-reg; TypedS; TypedX; facts; f-call; f-wid; same-refl)
+  open Steps cfg F RF Wd Wd
+  open FoldSteps fc F RF Wd Wd FO using (FoldWorld; fw-ok₁; fw-ok₂; fw-std; fw-std-cut; StdGives; sg-mem; sg-reg; TypedS; TypedX; facts; f-call; f-wid; same-refl)
   open FoldBlock fc F RF Wd FO
-  open Back cfg F RF Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd FO σ₀) using (used-calls; backBlock-ok)
-  open Dse cfg F RF Wd FO using (NextAgree; GoOK; go-ok; go-same; start-at; out-at; at-end; endOf; agree-refl)
+  open Back cfg F RF Wd Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd Wd FO σ₀) using (used-calls; backBlock-ok; backBlock-cut)
+  open Dse cfg F RF Wd Wd FO using (NextAgree; GoOK; go-ok; go-same; start-at; out-at; at-end; endOf; agree-refl)
 
   -- A helper with its own convention: what it gives depends on the
   -- machine's registers and memory, and of a register (it need not change
   -- any) on that register.
   record OwnWorld : Set where
     field
-      ow-call : ∀ tv avs ks σ₁ σ₂ → SameOn (lcAll cfg) σ₁ σ₂ → SameMem σ₁ σ₂
-              → (∀ n → regs σ₁ n ≡ regs σ₂ n → regs (call Wd tv avs (Own ks) σ₁) n ≡ regs (call Wd tv avs (Own ks) σ₂) n)
-                × SameMem (call Wd tv avs (Own ks) σ₁) (call Wd tv avs (Own ks) σ₂)
+      ow-call : ∀ {tv gs avs ks σ₁ σ₂ σ₁′ e} → SameOn (lcAll cfg) σ₁ σ₂ → SameMem σ₁ σ₂ → done Wd tv gs avs (Own ks) σ₁ σ₁′ e
+              → Σ St (λ σ₂′ → done Wd tv gs avs (Own ks) σ₂ σ₂′ e
+                              × ((∀ n → regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n) × SameMem σ₁′ σ₂′))
+      ow-cut  : ∀ {tv gs avs ks σ₁ σ₂ e} → SameOn (lcAll cfg) σ₁ σ₂ → SameMem σ₁ σ₂
+              → cut Wd tv gs avs (Own ks) σ₁ e → cut Wd tv gs avs (Own ks) σ₂ e
   open OwnWorld public
 
   -- ---------------------------------------------------------------------------
@@ -134,13 +137,26 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   std-or rk n (inj₂ (inj₁ (kills-std kd))) = inj₁ kd
   std-or rk n (inj₂ (inj₂ q)) = inj₂ q
 
+  -- The target, read alike.
+  t-at : ∀ t ks args {tv σ₁ σ₂} → evalS σ₁ t ≡ just tv → SameOn (callReads t (Std ks) args) σ₁ σ₂ → SameMem σ₁ σ₂ → evalS σ₂ t ≡ just tv
+  t-at t ks args et sr sm =
+    trans (sym (evalS-same t (λ n u → sr n (∈-unionˡ n (argNames t args) (lcCallRd cfg t) (∈-unionˡ n (namesE t) _ u))) sm)) et
+
+  std-give : FoldWorld → ∀ {t ks args was tv avs σ₁ σ₂ σ₁′ ev} → CallG (Call t (Std ks) args was) → Ok (regs σ₁) → Ok (regs σ₂)
+           → done Wd tv (map′ argReg args) avs (Std ks) σ₁ σ₁′ ev
+           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Std ks) σ₂ σ₂′ ev × StdGives ks σ₁ σ₂ σ₁′ σ₂′)
+           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Std ks) σ₂ σ₂′ ev HP.× CallGives (Std ks) was σ₁ σ₂ σ₁′ σ₂′)
+  std-give W {ks = ks} {was = was} {σ₁ = σ₁} {σ₂} rk o₁ o₂ d (σ₂′ , d₂ , G) =
+    σ₂′ , (d₂ ,ʰ gives-ok (sg-mem G) (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → sg-reg G n (std-or {ks} {was} {σ₁} {σ₂} rk n q)))
+
   std-spec : FoldWorld → ∀ t ks args was → CallG (Call t (Std ks) args was) → CallSpec t (Std ks) args was
   std-spec W t ks args was rk = record
     { sees  = std-sees t ks args
-    ; okC   = λ tv avs σ o → fw-ok W tv avs (Std ks) σ o
-    ; memC  = λ tv avs σ₁ σ₂ et sr sm → fw-mem W t ks tv avs σ₁ σ₂ et (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm
-    ; gives = λ tv avs σ₁ σ₂ n et sr sm d →
-                fw-reg W t ks tv avs σ₁ σ₂ n et (λ m u → sr m (∈-unionʳ m (argNames t args) (lcCallRd cfg t) u)) sm (std-or {ks} {was} {σ₁} {σ₂} rk n d)
+    ; stepC = λ et sr sm o₁ o₂ d →
+                std-give W {t} {ks} {args} {was} rk o₁ o₂ d
+                  (fw-std W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm d)
+    ; cutC  = λ et sr sm o₁ o₂ k →
+                fw-std-cut W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm k
     }
 
   own-or : ∀ {ks was σ₁ σ₂} → (∀ n → n ∈N resNames was → n ∈N lcAll cfg) → SameOn (lcAll cfg) σ₁ σ₂ → ∀ n
@@ -149,12 +165,19 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   own-or ra sr n (inj₂ (inj₁ ()))
   own-or ra sr n (inj₂ (inj₂ q)) = q
 
+  own-give : FoldWorld → ∀ {t ks args was tv avs σ₁ σ₂ σ₁′ ev} → CallG (Call t (Own ks) args was) → SameOn (lcAll cfg) σ₁ σ₂
+           → Ok (regs σ₁) → Ok (regs σ₂) → done Wd tv (map′ argReg args) avs (Own ks) σ₁ σ₁′ ev
+           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Own ks) σ₂ σ₂′ ev
+                           × ((∀ n → regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n) × SameMem σ₁′ σ₂′))
+           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Own ks) σ₂ σ₂′ ev HP.× CallGives (Own ks) was σ₁ σ₂ σ₁′ σ₂′)
+  own-give W {ks = ks} {was = was} {σ₁ = σ₁} {σ₂} cg sr o₁ o₂ d (σ₂′ , d₂ , (rr , rm)) =
+    σ₂′ , (d₂ ,ʰ gives-ok rm (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → rr n (own-or {ks} {was} {σ₁} {σ₂} (proj₂ cg) sr n q)))
+
   own-spec : FoldWorld → OwnWorld → ∀ t ks args was → CallG (Call t (Own ks) args was) → CallSpec t (Own ks) args was
   own-spec W OW t ks args was cg = record
     { sees  = proj₁ cg
-    ; okC   = λ tv avs σ o → fw-ok W tv avs (Own ks) σ o
-    ; memC  = λ tv avs σ₁ σ₂ et sr sm → proj₂ (ow-call OW tv avs ks σ₁ σ₂ sr sm)
-    ; gives = λ tv avs σ₁ σ₂ n et sr sm d → proj₁ (ow-call OW tv avs ks σ₁ σ₂ sr sm) n (own-or {ks} {was} {σ₁} {σ₂} (proj₂ cg) sr n d)
+    ; stepC = λ et sr sm o₁ o₂ d → own-give W {t} {ks} {args} {was} cg sr o₁ o₂ d (ow-call OW sr sm d)
+    ; cutC  = λ et sr sm o₁ o₂ k → ow-cut OW sr sm k
     }
 
   good-calls : FoldWorld → OwnWorld → ∀ s → Good s → CallsOK s
@@ -397,7 +420,7 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
       starts = startsOf cfg lv bs
       fb     = foldBlock fc byA starts lv
       bs″    = HP.map fb bs
-      pe     = PartsOK.partsEquiv cfg F RF Wd FO
+      pe     = PartsOK.partsEquiv cfg F RF Wd Wd FO
 
     -- What goF gives of a block.
     gb : Block → List Stmt HT.× Term
@@ -436,6 +459,10 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
         fblock a b h (lookup-in bStart a bs b h) (ok₂ ag)
           (backBlock-ok pe (endOf pe bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
              (subst (λ L → Agree cfg RF L _ _) (start-at pe bs lv valid calls a b h) ag) x) g th
+      fruns {a} ag (rStopIn {b = b} h c) =
+        fcut a b h (lookup-in bStart a bs b h) (ok₂ ag)
+          (backBlock-cut pe (endOf pe bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+             (subst (λ L → Agree cfg RF L _ _) (start-at pe bs lv valid calls a b h) ag) c)
       fruns {a} ag (rStop {b = b} h x) =
         fstop a b h (lookup-in bStart a bs b h) (ok₂ ag)
           (backBlock-ok pe (endOf pe bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
@@ -451,6 +478,17 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
       fsim b i o run =
         go-sim W (outFor cfg byA starts (bTerm b)) (fuelL (bStmts (dseWith cfg lv b)) (More Done)) (bStmts (dseWith cfg lv b)) (bTerm b)
           (good-back RC (endOf pe bs lv valid calls b) (bStmts b) (proj₁ (P b i))) (proj₂ (P b i)) (same-refl o) run
+
+      -- Cut inside a call: cut alike.
+      fcut : ∀ {σ₂ e} a b → lookupM a byA ≡ HM.Just b → In b bs → Ok (regs σ₂)
+           → ExecCut σ₂ (bStmts (dseWith cfg lv b)) e → FDone bs″ a σ₂ e fCut
+      fcut a b h i o c =
+        fdone fCut
+          (rStopIn (found″ a b h)
+            (subst (λ ss → ExecCut _ ss _) (sym (mk-stmts (bStart b) (gb b)))
+              (go-cut W (outFor cfg byA starts (bTerm b)) (fuelL (bStmts (dseWith cfg lv b)) (More Done)) (bStmts (dseWith cfg lv b)) (bTerm b)
+                (good-back RC (endOf pe bs lv valid calls b) (bStmts b) (proj₁ (P b i))) (proj₂ (P b i)) (same-refl o) c)))
+          fmCut
 
       fstop : ∀ {σ₂ σ₁′ e} a b → lookupM a byA ≡ HM.Just b → In b bs → Ok (regs σ₂)
             → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endOf pe bs lv valid calls b)) σ₁′ → FDone bs″ a σ₂ e fCut
@@ -564,3 +602,38 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     -- makes of them does from it, seen alike.
     foldTemps-ok : ∀ bs → ProgOK bs → ∀ {a σ e fin} → Ok (regs σ) → Runs bs a σ e fin → FDone (foldTemps fc bs) a σ e fin
     foldTemps-ok bs P o r = iter-ok (fuelL (concatMap bStmts bs) (More Done)) bs P o r
+
+-- ---------------------------------------------------------------------------
+-- From the input's world to the output's
+
+-- The blocks run in the input's world are run in the output's from the same
+-- state (SameWorld: the worlds agree on a call from the same state); there
+-- foldTemps is sound (in the output's world, which respects the convention:
+-- FoldWorld and OwnWorld of it).
+module FoldTemps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd′ : World) (FO : FloatsOK (fcLive fc) F) where
+  private
+    cfg : LiveCfg
+    cfg = fcLive fc
+  open RegFile RF
+  open SameW cfg F RF Wd Wd′ using (Sm; same-ok; FinSm; SameWorld; runs-world; module SG)
+  open FoldGraph fc F RF Wd′ FO using (OwnWorld; ResCfg; RetCfg; ProgOK; FDone; module Theorem)
+  open FoldSteps fc F RF Wd′ Wd′ FO using (FoldWorld)
+
+  -- How a run ends, seen alike: the same, then as foldTemps sees it.
+  record FoldsTo (bs″ : List Block) (a : Integer) (σ : St) (e : List Event) (fin : Final) : Set where
+    constructor folds-to
+    field
+      mid  : Final
+      same : FinSm fin mid
+      done : FDone bs″ a σ e mid
+
+  module Sound (X : SameWorld) (W : FoldWorld) (OW : OwnWorld) (RC : ResCfg) (RT : RetCfg) where
+    open Theorem W OW RC RT using (foldTemps-ok)
+
+    fold-cont : ∀ bs → ProgOK bs → ∀ {a σ e fin} → Ok (regs σ) → Σ Final (λ f → Graph.Runs cfg F RF Wd′ bs a σ e f × FinSm fin f)
+              → FoldsTo (foldTemps fc bs) a σ e fin
+    fold-cont bs P o (f , r , q) = folds-to f q (foldTemps-ok bs P o r)
+
+    -- foldTemps is sound, from the input's world to the output's.
+    foldTemps-sound : ∀ bs → ProgOK bs → ∀ {a σ e fin} → Ok (regs σ) → SG.Runs bs a σ e fin → FoldsTo (foldTemps fc bs) a σ e fin
+    foldTemps-sound bs P o r = fold-cont bs P o (runs-world X bs (same-ok (λ _ → refl) (λ _ → refl) o o) r)

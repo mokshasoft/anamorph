@@ -21,7 +21,7 @@ open import Data.Empty using (⊥)
 open import Data.Bool.Base using (if_then_else_)
 open import Data.Integer.Base as ℤ using (ℤ; +_)
 open import Data.List.Base using (List; []; _∷_) renaming (_++_ to _++ˡ_)
-open import Data.List.Properties using (++-assoc)
+open import Data.List.Properties using (++-assoc; ++-identityʳ)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
 open import Data.Nat.Base as ℕ using (ℕ; _<_; _^_)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
@@ -70,24 +70,34 @@ sel-by False _ h = h
 module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc : WebCfg) where
   open RegFile RF
   open RunR cfg F RF Wd
+  open Run cfg F RF Wd using (xCallCut)
 
   -- What a call sees: memory, what else it reads (of the input's target),
   -- and for a helper with its own convention the machine's registers.
   Sees : Expr → Conv → St → St → Set
   Sees t c σ τ = SameMem σ τ × AtW (wcCallRd wc t) σ τ × (IsOwn c → AtW (wcRegs wc) σ τ)
 
+  -- What a call gives from two states it sees alike.
+  record WebGives (c : Conv) (σ′ τ′ : St) : Set where
+    constructor web-gives
+    field
+      wg-give : ∀ n → elem n (wcClob wc c) ≡ True → regs σ′ n ≡ regs τ′ n
+      wg-mem  : SameMem σ′ τ′
+  open WebGives public
+
   -- The premises: the variables' file, and the world.
   record WebWorld : Set where
     field
       -- a write changes its own name alone
       w-frame : ∀ r v ρ n → (n ≡ regName r → ⊥) → write r v ρ n ≡ ρ n
-      w-ok    : ∀ tv avs c σ → Ok (regs σ) → Ok (regs (call Wd tv avs c σ))
+      w-ok    : ∀ {tv gs avs c σ σ′ e} → done Wd tv gs avs c σ σ′ e → Ok (regs σ) → Ok (regs σ′)
       -- a call changes only what its convention clobbers
-      w-keep  : ∀ tv avs c σ n → elem n (wcClob wc c) ≡ False → regs (call Wd tv avs c σ) n ≡ regs σ n
-      -- and gives it, and memory, alike where it sees alike
-      w-give  : ∀ tv avs t c σ τ → Sees t c σ τ → ∀ n → elem n (wcClob wc c) ≡ True
-              → regs (call Wd tv avs c σ) n ≡ regs (call Wd tv avs c τ) n
-      w-mem   : ∀ tv avs t c σ τ → Sees t c σ τ → SameMem (call Wd tv avs c σ) (call Wd tv avs c τ)
+      w-keep  : ∀ {tv gs avs c σ σ′ e} → done Wd tv gs avs c σ σ′ e → ∀ n → elem n (wcClob wc c) ≡ False → regs σ′ n ≡ regs σ n
+      -- and, done from a state, is done from one that it sees alike, giving
+      -- what it clobbers, and memory, alike; and a cut inside it alike
+      w-step  : ∀ {t tv gs avs c σ τ σ′ e} → Sees t c σ τ → done Wd tv gs avs c σ σ′ e
+              → Σ St (λ τ′ → done Wd tv gs avs c τ τ′ e × WebGives c σ′ τ′)
+      w-cut   : ∀ {t tv gs avs c σ τ e} → Sees t c σ τ → cut Wd tv gs avs c σ e → cut Wd tv gs avs c τ e
 
   record WR (m : Facts) (σ τ : St) : Set where
     field
@@ -327,23 +337,24 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       ; r-fact = λ k → hold-st {σ} {τ} k (factOf m k) (storeAt w₁ x v (bytes σ)) (storeAt w₁ x v (bytes τ)) (r-fact R k) }
 
     -- A call: what it changes is what it gave.
-    clob-k : ∀ {m σ τ} tv avs t c → WR m σ τ → Sees t c σ τ → (k : String) → CF (wcClob wc c) m k
-           → Holds k (factOf (clobFacts (wcClob wc c) m) k) (call Wd tv avs c σ) (call Wd tv avs c τ)
-    clob-k {m} {σ} {τ} tv avs t c R S k (inj₁ (i HT., q)) =
-      subst (λ f → Holds k f (call Wd tv avs c σ) (call Wd tv avs c τ)) (sym q) (sym (w-give tv avs t c σ τ S k i))
-    clob-k {m} {σ} {τ} tv avs t c R S k (inj₂ (i HT., inj₁ g)) =
-      subst (λ f → Holds k f (call Wd tv avs c σ) (call Wd tv avs c τ)) (sym g) tt
-    clob-k {m} {σ} {τ} tv avs t c R S k (inj₂ (i HT., inj₂ (q HT., af))) =
-      subst (λ f → Holds k f (call Wd tv avs c σ) (call Wd tv avs c τ)) (sym q)
-            (hm-ks k (wcClob wc c) (factOf m k) af (λ u e → w-keep tv avs c τ u e) (w-keep tv avs c σ k i) (r-fact R k))
+    clob-k : ∀ {m σ τ σc τc c tv gs avs e e′} → WR m σ τ → done Wd tv gs avs c σ σc e → done Wd tv gs avs c τ τc e′
+           → WebGives c σc τc → (k : String) → CF (wcClob wc c) m k
+           → Holds k (factOf (clobFacts (wcClob wc c) m) k) σc τc
+    clob-k {m} {σc = σc} {τc} R d₁ d₂ G k (inj₁ (i HT., q)) =
+      subst (λ f → Holds k f σc τc) (sym q) (sym (wg-give G k i))
+    clob-k {m} {σc = σc} {τc} R d₁ d₂ G k (inj₂ (i HT., inj₁ g)) =
+      subst (λ f → Holds k f σc τc) (sym g) tt
+    clob-k {m} {σc = σc} {τc} {c} R d₁ d₂ G k (inj₂ (i HT., inj₂ (q HT., af))) =
+      subst (λ f → Holds k f σc τc) (sym q)
+            (hm-ks k (wcClob wc c) (factOf m k) af (λ u e → w-keep d₂ u e) (w-keep d₁ k i) (r-fact R k))
 
-    clob-rel : ∀ {m σ τ} tv avs t c → WR m σ τ → Sees t c σ τ
-             → WR (clobFacts (wcClob wc c) m) (call Wd tv avs c σ) (call Wd tv avs c τ)
-    clob-rel {m} {σ} {τ} tv avs t c R S = record
-      { r-mem  = w-mem tv avs t c σ τ S
-      ; r-ok₁  = w-ok tv avs c σ (r-ok₁ R)
-      ; r-ok₂  = w-ok tv avs c τ (r-ok₂ R)
-      ; r-fact = λ k → clob-k tv avs t c R S k (clob-fact (wcClob wc c) m k) }
+    clob-rel : ∀ {m σ τ σc τc c tv gs avs e e′} → WR m σ τ → done Wd tv gs avs c σ σc e → done Wd tv gs avs c τ τc e′
+             → WebGives c σc τc → WR (clobFacts (wcClob wc c) m) σc τc
+    clob-rel {m} {c = c} R d₁ d₂ G = record
+      { r-mem  = wg-mem G
+      ; r-ok₁  = w-ok d₁ (r-ok₁ R)
+      ; r-ok₂  = w-ok d₂ (r-ok₂ R)
+      ; r-fact = λ k → clob-k R d₁ d₂ G k (clob-fact (wcClob wc c) m k) }
 
     -- The results, each read from what the callee left.
     ResEq : St → St → List Res → Set
@@ -411,20 +422,34 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       _ , xCons (xAssign (trans (sym (Ev.ev R e (subst (λ z → (z || okE m e) ≡ True) sb ok))) h)) xNil ,
       asg-rel r (wcDef wc ba i (regName r)) v R (range (mach F σ) te h)
 
+    regs-ren : ∀ (m : Facts) (xs : List Arg) → HP.map argReg (HP.map (renArg m) xs) ≡ HP.map argReg xs
+    regs-ren m []       = refl
+    regs-ren m (x ∷ xs) = cong (argReg x ∷_) (regs-ren m xs)
+
+    call-sim : ∀ (ba i : Integer) {m σ τ σc ev tv avs} → WR m σ τ → ∀ t c args rs → okE m t ≡ True → okArgs m args ≡ True
+             → okRes (clobFacts (wcClob wc c) m) rs ≡ True → evalS σ t ≡ just tv → evalAll σ (HP.map argVal args) ≡ just avs
+             → done Wd tv (HP.map argReg args) avs c σ σc ev
+             → Σ St (λ τc → done Wd tv (HP.map argReg args) avs c τ τc ev × WebGives c σc τc)
+             → Σ St (λ τ′ → Exec τ (Call (renE m t) c (HP.map (renArg m) args) (HP.map (renRes wc ba i) rs) ∷ []) τ′ ev
+                            × WR (resFacts wc ba i rs (clobFacts (wcClob wc c) m)) (afterCall rs σc) τ′)
+    call-sim ba i {m} {σ} {τ} {σc} {ev} {tv} {avs} R t c args rs okt oka okr ht ha d (τc , d₂ , G) =
+      afterCall (HP.map (renRes wc ba i) rs) τc ,
+      subst (Exec τ _ _) (++-identityʳ ev)
+        (xCons (xCall (trans (sym (Ev.ev R t okt)) ht) (trans (sym (args-ev R args oka)) ha)
+                      (subst (λ z → done Wd tv z avs c τ τc ev) (sym (regs-ren m args)) d₂)) xNil) ,
+      res-rel ba i σc τc rs (clob-rel R d d₂ G) (res-eq rs (clob-rel R d d₂ G) okr)
+
     stmt-sim : ∀ (ba i : Integer) {m σ τ s σ′ ev} → WR m σ τ → okS wc m s ≡ True → STyped s → Exec1 σ s σ′ ev
              → Σ St (λ τ′ → Exec τ (renS wc ba i m s) τ′ ev × WR (factsS wc ba i m s) σ′ τ′)
     stmt-sim ba i R ok te (xAssign {r = r} {e} h) = asg-by ba i r e R ok te h (isSelfE r e) refl
     stmt-sim ba i {m} R ok _ (xStore {a = x} {e} {xv} {vv} ha he) =
       _ , xCons (xStore (trans (sym (Ev.ev R x (&&-l {okE m x} ok))) ha) (trans (sym (Ev.ev R e (&&-r {okE m x} ok))) he)) xNil ,
       st-rel R (bits (widthOf e)) (bits (widthOf (renE m e))) xv vv (cong bits (sym (wid-ren m e)))
-    stmt-sim ba i {m} {σ} {τ} R ok _ (xCall {t = t} {c} {args} {rs} {tv} {avs} ht ha) =
-      afterCall tv avs c (HP.map (renRes wc ba i) rs) τ ,
-      xCons (xCall (trans (sym (Ev.ev R t (&&-l {okE m t} ok))) ht)
-                   (trans (sym (args-ev R args (&&-l {okArgs m args} (&&-r {okE m t} ok)))) ha)) xNil ,
-      res-rel ba i (call Wd tv avs c σ) (call Wd tv avs c τ) rs
-        (clob-rel tv avs t c R (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))))
-        (res-eq rs (clob-rel tv avs t c R (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))))
-                (&&-r {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok))))
+    stmt-sim ba i {m} {σ} {τ} R ok _ (xCall {t = t} {c} {args} {rs} {tv} {avs} ht ha d) =
+      call-sim ba i R t c args rs (&&-l {okE m t} ok)
+        (&&-l {okArgs m args} (&&-r {okE m t} ok))
+        (&&-r {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))
+        ht ha d (w-step (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) d)
     stmt-sim ba i R ok _ xComment   = _ , xCons xComment xNil , R
     stmt-sim ba i R ok _ xIntrinsic = _ , xCons xIntrinsic xNil , R
 
@@ -453,3 +478,36 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
                → Σ St (λ τ′ → Exec τ (walkR wc ba i m (s ∷ ss)) τ′ (e ++ˡ e′) × WR (walkF wc ba i m (s ∷ ss)) σ′ τ′)
       walk-two ba s ss i {m} R ok ty (τ₁ , x₁ , R₁) xs =
         walk-fin x₁ (walk-sim ba ss (nextI i s) R₁ (&&-r {okS wc m s} ok) (λ q iq → ty q (in-there iq)) xs)
+
+    -- -----------------------------------------------------------------------
+    -- Cut inside a call: cut alike
+
+    stmt-cut : ∀ (ba i : Integer) {m σ τ s ev} → WR m σ τ → okS wc m s ≡ True → Run.Cut1 cfg F RF Wd σ s ev → ExecCut τ (renS wc ba i m s) ev
+    stmt-cut ba i {m} {σ} {τ} {ev = ev} R ok (xCallCut {t = t} {c} {args} {tv = tv} {avs} ht ha k) =
+      cHere (xCallCut (trans (sym (Ev.ev R t (&&-l {okE m t} ok))) ht)
+                      (trans (sym (args-ev R args (&&-l {okArgs m args} (&&-r {okE m t} ok)))) ha)
+                      (subst (λ z → cut Wd tv z avs c τ ev) (sym (regs-ren m args))
+                             (w-cut (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) k)))
+
+    exec-cut-h : ∀ {τ τ₁ xs ys e₁ e₂} → Exec τ xs τ₁ e₁ → ExecCut τ₁ ys e₂ → ExecCut τ (xs HP.++ ys) (e₁ ++ˡ e₂)
+    exec-cut-h xNil y = y
+    exec-cut-h {e₂ = e₂} (xCons {e = e} {e′ = e′} x xs) y = subst (ExecCut _ _) (sym (++-assoc e e′ e₂)) (cThere x (exec-cut-h xs y))
+
+    cut-h : ∀ {τ xs ys e} → ExecCut τ xs e → ExecCut τ (xs HP.++ ys) e
+    cut-h (cHere k)     = cHere k
+    cut-h (cThere x xs) = cThere x (cut-h xs)
+
+    mutual
+      walk-cut : ∀ (ba : Integer) (ss : List Stmt) (i : Integer) {m σ τ ev} → WR m σ τ → walkOk wc ba i m ss ≡ True → AllTyped ss
+               → ExecCut σ ss ev → ExecCut τ (walkR wc ba i m ss) ev
+      walk-cut ba []       i R ok ty ()
+      walk-cut ba (s ∷ ss) i {m} R ok ty (cHere k) = cut-h (stmt-cut ba i R (&&-l {okS wc m s} ok) k)
+      walk-cut ba (s ∷ ss) i {m} R ok ty (cThere x xs) =
+        walk-cut2 ba s ss i R ok ty (stmt-sim ba i R (&&-l {okS wc m s} ok) (ty s in-here) x) xs
+
+      walk-cut2 : ∀ (ba : Integer) (s : Stmt) (ss : List Stmt) (i : Integer) {m σ τ σ₁ e e′} → WR m σ τ
+                → walkOk wc ba i m (s ∷ ss) ≡ True → AllTyped (s ∷ ss)
+                → Σ St (λ τ₁ → Exec τ (renS wc ba i m s) τ₁ e × WR (factsS wc ba i m s) σ₁ τ₁)
+                → ExecCut σ₁ ss e′ → ExecCut τ (walkR wc ba i m (s ∷ ss)) (e ++ˡ e′)
+      walk-cut2 ba s ss i {m} R ok ty (τ₁ , x₁ , R₁) xs =
+        exec-cut-h x₁ (walk-cut ba ss (nextI i s) R₁ (&&-r {okS wc m s} ok) (λ q iq → ty q (in-there iq)) xs)

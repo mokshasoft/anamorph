@@ -175,53 +175,48 @@ module Calls (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   -- ---------------------------------------------------------------------------
   -- After a call
 
-  module _ {h : Held} {σ τ : St} (R : SRel h σ τ) (tv : ℕ) (avs : List ℕ) (c : Conv) (sees : Sees sc c σ τ) where
-
-    σc : St
-    σc = call Wo tv avs c σ
-
-    τc : St
-    τc = call Wf tv avs c τ
+  module _ {h : Held} {σ τ : St} (R : SRel h σ τ) {tv : ℕ} {gs : List Reg} {avs : List ℕ} {c : Conv} {σc τc : St} {e e′ : List Event}
+           (dO : done Wo tv gs avs c σ σc e) (dF : done Wf tv gs avs c τ τc e′) (G : SepGives sc c σc τc) where
 
     hc : Held
     hc = clobbered VS (scClobbers sc c) h
 
     c-oth-by : ∀ n → lookupWhole VS n ≡ HM.Nothing → lookupPart VS n ≡ HM.Nothing → (b : Bool) → K sc c n ≡ b → regs σc n ≡ regs τc n
-    c-oth-by n nw np True  e = c-give tv avs c σ τ sees n (nw , np) e
-    c-oth-by n nw np False e = trans (c-keepO tv avs c σ n (nw , np) e) (trans (r-oth R n nw np) (sym (c-keepF tv avs c τ n e)))
+    c-oth-by n nw np True  e = sp-give G n (nw , np) e
+    c-oth-by n nw np False e = trans (c-keepO dO n (nw , np) e) (trans (r-oth R n nw np) (sym (c-keepF dF n e)))
 
     c-prt-by : ∀ {u o p} → u ∈V VS → In (+ o HT., p) (vParts u) → (a b : Bool) → K sc c (wn u) ≡ a → K sc c (regName p) ≡ b
              → isWhole (clobH a b (heldAt h (regName p))) ≡ False
              → mod2 (bits (regW p)) (regs τc (regName p)) ≡ mod2 (bits (regW p)) (regs σc (regName p))
-    c-prt-by iu t True  True  ea eb nw = sym (c-give-part tv avs c σ τ sees iu t eb)
+    c-prt-by iu t True  True  ea eb nw = sym (sp-part G iu t eb)
     c-prt-by iu t True  False ea eb ()
-    c-prt-by iu t False True  ea eb nw = sym (c-give-part tv avs c σ τ sees iu t eb)
+    c-prt-by iu t False True  ea eb nw = sym (sp-part G iu t eb)
     c-prt-by {u} {o} {p} iu t False False ea eb nw =
-      trans (cong (mod2 (bits (regW p))) (c-keepF tv avs c τ (regName p) eb))
-            (trans (r-part R iu t nw) (sym (c-keepO-part tv avs c σ iu t ea eb)))
+      trans (cong (mod2 (bits (regW p))) (c-keepF dF (regName p) eb))
+            (trans (r-part R iu t nw) (sym (c-keepO-part dO iu t ea eb)))
 
     c-whl-by : ∀ {u o p} → u ∈V VS → In (+ o HT., p) (vParts u) → (a b : Bool) → K sc c (wn u) ≡ a → K sc c (regName p) ≡ b
              → isPart (clobH a b (heldAt h (regName p))) ≡ False
              → slice o (bits (regW p)) (mod2 (WW u) (regs τc (wn u))) ≡ mod2 (bits (regW p)) (regs σc (regName p))
     c-whl-by {u} {o} {p} iu t True b ea eb np =
-      trans (cong (slice o (bits (regW p))) (sym (c-give-whole tv avs c σ τ sees iu ea)))
-            (sym (view-read (regs σc) iu t (c-okO tv avs c σ (r-okO R))))
+      trans (cong (slice o (bits (regW p))) (sym (sp-whole G iu ea)))
+            (sym (view-read (regs σc) iu t (c-okO dO (r-okO R))))
     c-whl-by iu t False True  ea eb ()
     c-whl-by {u} {o} {p} iu t False False ea eb np =
-      trans (cong (λ z → slice o (bits (regW p)) (mod2 (WW u) z)) (c-keepF tv avs c τ (wn u) ea))
-            (trans (r-whole R iu t np) (sym (c-keepO-part tv avs c σ iu t ea eb)))
+      trans (cong (λ z → slice o (bits (regW p)) (mod2 (WW u) z)) (c-keepF dF (wn u) ea))
+            (trans (r-whole R iu t np) (sym (c-keepO-part dO iu t ea eb)))
 
     c-rst-by : ∀ {u} → u ∈V VS → ∀ i → i < WW u → Outside (vParts u) i → (a : Bool) → K sc c (wn u) ≡ a
              → bitAt (mod2 (WW u) (regs τc (wn u))) i ≡ bitAt (mod2 (WW u) (regs σc (wn u))) i
-    c-rst-by iu i lt f True  ea = cong (λ z → bitAt z i) (sym (c-give-whole tv avs c σ τ sees iu ea))
+    c-rst-by iu i lt f True  ea = cong (λ z → bitAt z i) (sym (sp-whole G iu ea))
     c-rst-by {u} iu i lt f False ea =
-      trans (cong (λ z → bitAt (mod2 (WW u) z) i) (c-keepF tv avs c τ (wn u) ea))
-            (trans (r-rest R iu i lt f) (sym (c-keepO-bits tv avs c σ iu ea i (λ t _ → f t))))
+      trans (cong (λ z → bitAt (mod2 (WW u) z) i) (c-keepF dF (wn u) ea))
+            (trans (r-rest R iu i lt f) (sym (c-keepO-bits dO iu ea i (λ t _ → f t))))
 
     -- A call keeps the relation, with the holders Sep.clobbered gives.
     call-rel : SRel hc σc τc
     call-rel = record
-      { r-mem   = c-mem tv avs c σ τ sees
+      { r-mem   = sp-mem G
       ; r-oth   = λ n nw np → c-oth-by n nw np (K sc c n) refl
       ; r-part  = λ {u} {o} {p} iu t nw →
           c-prt-by iu t (K sc c (wn u)) (K sc c (regName p)) refl refl
@@ -230,8 +225,8 @@ module Calls (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
           c-whl-by iu t (K sc c (wn u)) (K sc c (regName p)) refl refl
             (trans (cong isPart (sym (clob-held (scClobbers sc c) h iu t))) np)
       ; r-rest  = λ {u} iu i lt f → c-rst-by iu i lt f (K sc c (wn u)) refl
-      ; r-okO   = c-okO tv avs c σ (r-okO R)
-      ; r-okF   = c-okF tv avs c τ (r-okF R) }
+      ; r-okO   = c-okO dO (r-okO R)
+      ; r-okF   = c-okF dF (r-okF R) }
 
   -- ---------------------------------------------------------------------------
   -- Results: a whole both worlds agree on may hold its parts; a part they

@@ -143,10 +143,10 @@ elem-map g n (x ∷ xs) t = elem-map′ g n x xs (elem-map g n xs) (∈-∷ n (g
 -- ---------------------------------------------------------------------------
 -- The parts, one after another
 
-module PartsOK (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
+module PartsOK (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
-  open Steps cfg F RF Wd
+  open Steps cfg F RF Wd Wd′
 
   CA : ∀ σ → ClosedAgree (mach F σ) (lcMachine cfg)
   CA σ = floats-closed (mach F σ) (lcMachine cfg) (fa FO σ)

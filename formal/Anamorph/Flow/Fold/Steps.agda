@@ -139,13 +139,14 @@ not-ov fc rn ns n h t o = T≢F o (any-F-∈ (λ m → elem m (ovs fc rn)) ns n 
 -- ---------------------------------------------------------------------------
 -- The states
 
-module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : World) (FO : FloatsOK (fcLive fc) F) where
+module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd′ : World) (FO : FloatsOK (fcLive fc) F) where
   private
     cfg : LiveCfg
     cfg = fcLive fc
   open RegFile RF
   open Run cfg F RF Wd
-  open Steps cfg F RF Wd using (evalS-same; evalAll-same)
+  module O = Run cfg F RF Wd′
+  open Steps cfg F RF Wd Wd′ using (evalS-same; evalAll-same)
   open Sub fc F FO using (sub-v; sub-w)
 
   -- What calls are assumed to do: keep the registers' file, depend on the
@@ -153,16 +154,31 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- the registers their arguments were computed from (passed by value);
   -- what they do not change all of they change from it alone. And the same
   -- from states that agree on everything.
+  -- What a call by the convention, done from σ₁ in the input's world, gives
+  -- done from σ₂ in the output's.
+  record StdGives (ks : List Reg) (σ₁ σ₂ σ₁′ σ₂′ : St) : Set where
+    constructor std-gives
+    field
+      sg-mem : SameMem σ₁′ σ₂′
+      sg-reg : ∀ n → Killed cfg n (lcClobbers cfg (Std ks)) ⊎ regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n
+  open StdGives public
+
+  -- (As said above, of the input's world and the output's: done in the one
+  -- from a state, a call is done in the other from one that agrees as
+  -- said, and a cut inside it is too.)
   record FoldWorld : Set where
     field
-      fw-ok  : ∀ tv avs c σ → Ok (regs σ) → Ok (regs (call Wd tv avs c σ))
-      fw-mem : ∀ t ks tv avs σ₁ σ₂ → evalS σ₁ t ≡ just tv → SameOn (lcCallRd cfg t) σ₁ σ₂ → SameMem σ₁ σ₂
-             → SameMem (call Wd tv avs (Std ks) σ₁) (call Wd tv avs (Std ks) σ₂)
-      fw-reg : ∀ t ks tv avs σ₁ σ₂ n → evalS σ₁ t ≡ just tv → SameOn (lcCallRd cfg t) σ₁ σ₂ → SameMem σ₁ σ₂
-             → Killed cfg n (lcClobbers cfg (Std ks)) ⊎ regs σ₁ n ≡ regs σ₂ n
-             → regs (call Wd tv avs (Std ks) σ₁) n ≡ regs (call Wd tv avs (Std ks) σ₂) n
-      fw-ext : ∀ tv avs c σ₁ σ₂ → (∀ n → regs σ₁ n ≡ regs σ₂ n) → SameMem σ₁ σ₂
-             → (∀ n → regs (call Wd tv avs c σ₁) n ≡ regs (call Wd tv avs c σ₂) n) × SameMem (call Wd tv avs c σ₁) (call Wd tv avs c σ₂)
+      fw-ok₁ : ∀ {tv gs avs c σ σ′ e} → done Wd tv gs avs c σ σ′ e → Ok (regs σ) → Ok (regs σ′)
+      fw-ok₂ : ∀ {tv gs avs c σ σ′ e} → done Wd′ tv gs avs c σ σ′ e → Ok (regs σ) → Ok (regs σ′)
+      fw-std : ∀ {t ks tv gs avs σ₁ σ₂ σ₁′ e} → evalS σ₂ t ≡ just tv → SameOn (lcCallRd cfg t) σ₁ σ₂ → SameMem σ₁ σ₂
+             → done Wd tv gs avs (Std ks) σ₁ σ₁′ e → Σ St (λ σ₂′ → done Wd′ tv gs avs (Std ks) σ₂ σ₂′ e × StdGives ks σ₁ σ₂ σ₁′ σ₂′)
+      fw-std-cut : ∀ {t ks tv gs avs σ₁ σ₂ e} → evalS σ₂ t ≡ just tv → SameOn (lcCallRd cfg t) σ₁ σ₂ → SameMem σ₁ σ₂
+                 → cut Wd tv gs avs (Std ks) σ₁ e → cut Wd′ tv gs avs (Std ks) σ₂ e
+      fw-ext : ∀ {tv gs avs c σ₁ σ₂ σ₁′ e} → (∀ n → regs σ₁ n ≡ regs σ₂ n) → SameMem σ₁ σ₂
+             → done Wd tv gs avs c σ₁ σ₁′ e
+             → Σ St (λ σ₂′ → done Wd′ tv gs avs c σ₂ σ₂′ e × ((∀ n → regs σ₁′ n ≡ regs σ₂′ n) × SameMem σ₁′ σ₂′))
+      fw-ext-cut : ∀ {tv gs avs c σ₁ σ₂ e} → (∀ n → regs σ₁ n ≡ regs σ₂ n) → SameMem σ₁ σ₂
+                 → cut Wd tv gs avs c σ₁ e → cut Wd′ tv gs avs c σ₂ e
   open FoldWorld public
 
   -- Agree but on the registers overlapping rn.
@@ -215,30 +231,47 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
               → Same (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
   stored-same {σ} {τ} (same sr sm o₁ o₂) w x v = same sr (λ a → storeAt-same (bytes σ) (bytes τ) sm w x v a) o₁ o₂
 
-  exec1-same : FoldWorld → ∀ {σ τ s σ′ ev} → Same σ τ → Exec1 σ s σ′ ev → Σ St (λ τ′ → Exec1 τ s τ′ ev × Same σ′ τ′)
+  ext-fin : FoldWorld → ∀ {σ τ σ′ t c args rs tv avs ev} → Same σ τ → done Wd tv (HP.map argReg args) avs c σ σ′ ev
+          → O.evalS τ t ≡ just tv → O.evalAll τ (HP.map argVal args) ≡ just avs
+          → Σ St (λ τ′ → done Wd′ tv (HP.map argReg args) avs c τ τ′ ev × ((∀ n → regs σ′ n ≡ regs τ′ n) × SameMem σ′ τ′))
+          → Σ St (λ τ′ → O.Exec1 τ (Call t c args rs) τ′ ev × Same σ′ τ′)
+  ext-fin W S d ht hs (τ′ , d₂ , (rr , rm)) = τ′ , xCall ht hs d₂ , same rr rm (fw-ok₁ W d (s-ok₁ S)) (fw-ok₂ W d₂ (s-ok₂ S))
+
+  exec1-same : FoldWorld → ∀ {σ τ s σ′ ev} → Same σ τ → Exec1 σ s σ′ ev → Σ St (λ τ′ → O.Exec1 τ s τ′ ev × Same σ′ τ′)
   exec1-same W S (xAssign {r = r} {e} {v} h) = setReg r v _ , xAssign (trans (sym (same-ev S e)) h) , same-write r v S
   exec1-same W S (xStore {a = a} {e} {x} {v} ha he) =
     _ , xStore (trans (sym (same-ev S a)) ha) (trans (sym (same-ev S e)) he) , stored-same S (bits (widthOf e)) x v
-  exec1-same W {σ} {τ} S (xCall {t = t} {c} {args} {tv = tv} {avs} ht hs) =
-    call Wd tv avs c τ ,
-    xCall (trans (sym (same-ev S t)) ht) (trans (sym (same-evs S (HP.map argVal args))) hs) ,
-    same (proj₁ (fw-ext W tv avs c σ τ (s-regs S) (s-mem S))) (proj₂ (fw-ext W tv avs c σ τ (s-regs S) (s-mem S)))
-         (fw-ok W tv avs c σ (s-ok₁ S)) (fw-ok W tv avs c τ (s-ok₂ S))
+  exec1-same W {σ} {τ} S (xCall {t = t} {c} {args} {tv = tv} {avs} ht hs d) =
+    ext-fin W S d (trans (sym (same-ev S t)) ht) (trans (sym (same-evs S (HP.map argVal args))) hs) (fw-ext W (s-regs S) (s-mem S) d)
   exec1-same W S xComment   = _ , xComment , S
   exec1-same W S xIntrinsic = _ , xIntrinsic , S
 
   mutual
-    exec-same : FoldWorld → ∀ {σ τ ss σ′ ev} → Same σ τ → Exec σ ss σ′ ev → Σ St (λ τ′ → Exec τ ss τ′ ev × Same σ′ τ′)
+    exec-same : FoldWorld → ∀ {σ τ ss σ′ ev} → Same σ τ → Exec σ ss σ′ ev → Σ St (λ τ′ → O.Exec τ ss τ′ ev × Same σ′ τ′)
     exec-same W S xNil = _ , xNil , S
     exec-same W S (xCons x xs) = cons-same W (exec1-same W S x) xs
 
-    cons-same : FoldWorld → ∀ {τ s ss σ′ σ″ e e′} → Σ St (λ τ′ → Exec1 τ s τ′ e × Same σ′ τ′) → Exec σ′ ss σ″ e′
-              → Σ St (λ τ″ → Exec τ (s ∷ ss) τ″ (e ++ˡ e′) × Same σ″ τ″)
+    cons-same : FoldWorld → ∀ {τ s ss σ′ σ″ e e′} → Σ St (λ τ′ → O.Exec1 τ s τ′ e × Same σ′ τ′) → Exec σ′ ss σ″ e′
+              → Σ St (λ τ″ → O.Exec τ (s ∷ ss) τ″ (e ++ˡ e′) × Same σ″ τ″)
     cons-same W (τ′ , x , S) xs = cons-same2 x (exec-same W S xs)
 
-    cons-same2 : ∀ {τ τ′ s ss σ″ e e′} → Exec1 τ s τ′ e → Σ St (λ τ″ → Exec τ′ ss τ″ e′ × Same σ″ τ″)
-               → Σ St (λ τ″ → Exec τ (s ∷ ss) τ″ (e ++ˡ e′) × Same σ″ τ″)
+    cons-same2 : ∀ {τ τ′ s ss σ″ e e′} → O.Exec1 τ s τ′ e → Σ St (λ τ″ → O.Exec τ′ ss τ″ e′ × Same σ″ τ″)
+               → Σ St (λ τ″ → O.Exec τ (s ∷ ss) τ″ (e ++ˡ e′) × Same σ″ τ″)
     cons-same2 x (τ″ , xs′ , S′) = τ″ , xCons x xs′ , S′
+
+  -- A run cut inside a call, from states that agree on everything: cut alike.
+  cut1-same : FoldWorld → ∀ {σ τ s ev} → Same σ τ → Cut1 σ s ev → O.Cut1 τ s ev
+  cut1-same W S (xCallCut {t = t} {args = args} ht hs c) =
+    xCallCut (trans (sym (same-ev S t)) ht) (trans (sym (same-evs S (HP.map argVal args))) hs) (fw-ext-cut W (s-regs S) (s-mem S) c)
+
+  mutual
+    cut-same : FoldWorld → ∀ {σ τ ss ev} → Same σ τ → ExecCut σ ss ev → O.ExecCut τ ss ev
+    cut-same W S (cHere c)     = cHere (cut1-same W S c)
+    cut-same W S (cThere x xs) = cut-same2 W (exec1-same W S x) xs
+
+    cut-same2 : FoldWorld → ∀ {τ s ss σ′ e e′} → Σ St (λ τ′ → O.Exec1 τ s τ′ e × Same σ′ τ′) → ExecCut σ′ ss e′
+              → O.ExecCut τ (s ∷ ss) (e ++ˡ e′)
+    cut-same2 W (τ′ , x′ , S′) xs = cThere x′ (cut-same W S′ xs)
 
   -- -------------------------------------------------------------------------
   -- From the write to the use
@@ -271,7 +304,7 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   mid-no r e w x h n t = any-F-∈ (λ m → elem m (ovs fc (regName w))) (regName r ∷ namesE e) n (not-T (HT.fst (&&-T h))) t
 
   mid-step : ∀ {r e v σ τ s σ′ ev} → okMid fc r e s ≡ True → readsR fc (regName r) s ≡ False
-           → Mid r e v σ τ → Exec1 σ s σ′ ev → Σ St (λ τ′ → Exec1 τ s τ′ ev × Mid r e v σ′ τ′)
+           → Mid r e v σ τ → Exec1 σ s σ′ ev → Σ St (λ τ′ → O.Exec1 τ s τ′ ev × Mid r e v σ′ τ′)
   mid-step {r} {e} {v} {σ} {τ} {Assign w x} ok rd M (xAssign {v = y} h) =
     setReg w y τ ,
     xAssign (trans (sym (evalS-same {σ} {τ} x (one-ag {σ} {τ} w x (reads-ag (Assign w x) rd (m-off M))) (o-mem (m-off M)))) h) ,
@@ -394,17 +427,17 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- A write that is the use.
   use-assign : ∀ {r e v σ τ w x σ′ ev} → Mid r e v σ τ → e ∶ regW r → UseFacts r e (Assign w x) → TypedS (Assign w x)
              → Exec1 σ (Assign w x) σ′ ev
-             → Σ St (λ τ′ → Exec1 τ (Assign w (subF fc r e x)) τ′ ev × (Off (regName r) σ′ τ′ × (fullW fc (regName r) w ≡ True → Same σ′ τ′)))
+             → Σ St (λ τ′ → O.Exec1 τ (Assign w (subF fc r e x)) τ′ ev × (Off (regName r) σ′ τ′ × (fullW fc (regName r) w ≡ True → Same σ′ τ′)))
   use-assign {τ = τ} {w} {x} M te uf ty (xAssign {v = y} h) =
     setReg w y τ , xAssign (use-v M te uf in-here (ty x in-here) h) , off-write w y (m-off M) , (λ fw → full-same w y fw (m-off M))
 
   -- A store that is the use.
   use-store : ∀ {r e v σ τ a x σ′ ev} → Mid r e v σ τ → e ∶ regW r → UseFacts r e (Store a x) → TypedS (Store a x)
             → Exec1 σ (Store a x) σ′ ev
-            → Σ St (λ τ′ → Exec1 τ (Store (subF fc r e a) (subF fc r e x)) τ′ ev × Off (regName r) σ′ τ′)
+            → Σ St (λ τ′ → O.Exec1 τ (Store (subF fc r e a) (subF fc r e x)) τ′ ev × Off (regName r) σ′ τ′)
   use-store {r} {e} {σ = σ} {τ} {a} {x} M te uf ty (xStore {x = xa} {v = y} ha hx) =
     st (regs τ) (storeAt (bits (widthOf x)) xa y (bytes τ)) ,
-    subst (λ W → Exec1 τ (Store (subF fc r e a) (subF fc r e x)) (st (regs τ) (storeAt (bits W) xa y (bytes τ))) [])
+    subst (λ W → O.Exec1 τ (Store (subF fc r e a) (subF fc r e x)) (st (regs τ) (storeAt (bits W) xa y (bytes τ))) [])
           (use-w τ te uf (in-there in-here) (ty x (in-there in-here)))
           (xStore (use-v M te uf in-here (ty a in-here) ha) (use-v M te uf (in-there in-here) (ty x (in-there in-here)) hx)) ,
     off (o-regs (m-off M)) (λ b → storeAt-same (bytes σ) (bytes τ) (o-mem (m-off M)) (bits (widthOf x)) xa y b) (o-ok₁ (m-off M)) (o-ok₂ (m-off M))
@@ -440,25 +473,53 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   crd-of : ∀ {rn σ τ} (live : NameSet) → anyLive live (ovs fc rn) ≡ False → Off rn σ τ → SameOn live τ σ
   crd-of {rn} live h O n t = sym (o-regs O n (λ inov → T≢F t (any-F-∈ (λ x → memberN x live) (ovs fc rn) n h inov)))
 
-  off-call : FoldWorld → ∀ {rn σ τ} t ks tv avs → evalS τ t ≡ just tv → SameOn (lcCallRd cfg t) τ σ → Off rn σ τ
-           → Off rn (call Wd tv avs (Std ks) σ) (call Wd tv avs (Std ks) τ)
-  off-call W {σ = σ} {τ} t ks tv avs ht crd O =
-    off (λ n no → sym (fw-reg W t ks tv avs τ σ n ht crd (λ b → sym (o-mem O b)) (inj₂ (sym (o-regs O n no)))))
-        (λ b → sym (fw-mem W t ks tv avs τ σ ht crd (λ b′ → sym (o-mem O b′)) b))
-        (fw-ok W tv avs (Std ks) σ (o-ok₁ O)) (fw-ok W tv avs (Std ks) τ (o-ok₂ O))
+  crd-of′ : ∀ {rn σ τ} (live : NameSet) → anyLive live (ovs fc rn) ≡ False → Off rn σ τ → SameOn live σ τ
+  crd-of′ {rn} live h O n t = o-regs O n (λ inov → T≢F t (any-F-∈ (λ x → memberN x live) (ovs fc rn) n h inov))
+
+  -- Folding keeps where each argument goes.
+  argRegs-map : ∀ (f : Expr → Expr) (args : List Arg) → HP.map argReg (HP.map (λ a → MkArg (argReg a) (f (argVal a))) args) ≡ HP.map argReg args
+  argRegs-map f []       = refl
+  argRegs-map f (a ∷ as) = cong (argReg a ∷_) (argRegs-map f as)
+
+  -- A call by the convention from states Off rn, the call reading nothing
+  -- overlapping rn: Off after.
+  off-fin : FoldWorld → ∀ {rn σ τ σ′ τ′ ks tv gs avs c e e′} → Off rn σ τ → done Wd tv gs avs c σ σ′ e → done Wd′ tv gs avs c τ τ′ e′
+          → StdGives ks σ τ σ′ τ′ → Off rn σ′ τ′
+  off-fin W O d d₂ G = off (λ n no → sg-reg G n (inj₂ (o-regs O n no))) (sg-mem G) (fw-ok₁ W d (o-ok₁ O)) (fw-ok₂ W d₂ (o-ok₂ O))
+
+  use-done : FoldWorld → ∀ {r e σ τ σ′ g ks args was tv avs ev} → Off (regName r) σ τ → done Wd tv (HP.map argReg args) avs (Std ks) σ σ′ ev
+          → O.evalS τ (subF fc r e g) ≡ just tv
+          → O.evalAll τ (HP.map argVal (HP.map (λ a → MkArg (argReg a) (subF fc r e (argVal a))) args)) ≡ just avs
+          → Σ St (λ τ′ → done Wd′ tv (HP.map argReg args) avs (Std ks) τ τ′ ev × StdGives ks σ τ σ′ τ′)
+          → Σ St (λ τ′ → O.Exec1 τ (Call (subF fc r e g) (Std ks) (HP.map (λ a → MkArg (argReg a) (subF fc r e (argVal a))) args) was) τ′ ev
+                         × Off (regName r) σ′ τ′)
+  use-done W {r} {e} {τ = τ} {ks = ks} {args = args} {tv = tv} {avs} {ev} O d ht hs (τ′ , d₂ , G) =
+    τ′ , xCall ht hs (subst (λ z → done Wd′ tv z avs (Std ks) τ τ′ ev) (sym (argRegs-map (subF fc r e) args)) d₂) , off-fin W O d d₂ G
 
   use-call : FoldWorld → ∀ {r e v σ τ g ks args was σ′ ev} → Mid r e v σ τ → e ∶ regW r
            → UseFacts r e (Call g (Std ks) args was) → TypedS (Call g (Std ks) args was)
            → Exec1 σ (Call g (Std ks) args was) σ′ ev
-           → Σ St (λ τ′ → Exec1 τ (Call (subF fc r e g) (Std ks) (HP.map (λ a → MkArg (argReg a) (subF fc r e (argVal a))) args) was) τ′ ev
+           → Σ St (λ τ′ → O.Exec1 τ (Call (subF fc r e g) (Std ks) (HP.map (λ a → MkArg (argReg a) (subF fc r e (argVal a))) args) was) τ′ ev
                           × Off (regName r) σ′ τ′)
-  use-call W {r} {e} {σ = σ} {τ} {g} {ks} {args} M te uf ty (xCall {tv = tv} {avs} ht hs) =
-    call Wd tv avs (Std ks) τ ,
-    xCall (use-v M te uf in-here (ty g in-here) ht)
-          (args-v (subF fc r e) σ τ args avs
-                  (λ a i y h → use-v M te uf (in-there (in-map argVal a args i)) (ty (argVal a) (in-there (in-map argVal a args i))) h) hs) ,
-    off-call W (subF fc r e g) ks tv avs (use-v M te uf in-here (ty g in-here) ht)
-             (crd-of (lcCallRd cfg (subF fc r e g)) (not-T (f-call uf)) (m-off M)) (m-off M)
+  use-call W {r} {e} {σ = σ} {τ} {g} {ks} {args} M te uf ty (xCall {tv = tv} {avs} ht hs d) =
+    use-done W {r} {e} {g = g} {ks = ks} {args = args} (m-off M) d (use-v M te uf in-here (ty g in-here) ht)
+      (args-v (subF fc r e) σ τ args avs
+              (λ a i y h → use-v M te uf (in-there (in-map argVal a args i)) (ty (argVal a) (in-there (in-map argVal a args i))) h) hs)
+      (fw-std W (use-v M te uf in-here (ty g in-here) ht)
+              (crd-of′ (lcCallRd cfg (subF fc r e g)) (not-T (f-call uf)) (m-off M)) (o-mem (m-off M)) d)
+
+  -- The use, a call cut inside: cut alike.
+  use-call-cut : FoldWorld → ∀ {r e v σ τ g ks args was ev} → Mid r e v σ τ → e ∶ regW r
+               → UseFacts r e (Call g (Std ks) args was) → TypedS (Call g (Std ks) args was)
+               → Cut1 σ (Call g (Std ks) args was) ev
+               → O.Cut1 τ (Call (subF fc r e g) (Std ks) (HP.map (λ a → MkArg (argReg a) (subF fc r e (argVal a))) args) was) ev
+  use-call-cut W {r} {e} {σ = σ} {τ} {g} {ks} {args} {ev = ev} M te uf ty (xCallCut {tv = tv} {avs} ht hs c) =
+    xCallCut (use-v M te uf in-here (ty g in-here) ht)
+      (args-v (subF fc r e) σ τ args avs
+              (λ a i y h → use-v M te uf (in-there (in-map argVal a args i)) (ty (argVal a) (in-there (in-map argVal a args i))) h) hs)
+      (subst (λ z → cut Wd′ tv z avs (Std ks) τ ev) (sym (argRegs-map (subF fc r e) args))
+             (fw-std-cut W (use-v M te uf in-here (ty g in-here) ht)
+                         (crd-of′ (lcCallRd cfg (subF fc r e g)) (not-T (f-call uf)) (m-off M)) (o-mem (m-off M)) c))
 
   -- -------------------------------------------------------------------------
   -- After the use, to the end
@@ -494,20 +555,11 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                                                (HT.snd (&&-T h)) t)))
   kill-or rn ks n h (inj₂ f) O = inj₂ (o-regs O n (λ t → T≢F t f))
 
-  -- A call from states Off rn: Off after, Same if it changes them all.
-  call-st : FoldWorld → ∀ {rn σ τ} t ks tv avs → evalS σ t ≡ just tv → SameOn (lcCallRd cfg t) σ τ → Off rn σ τ
-          → Off rn (call Wd tv avs (Std ks) σ) (call Wd tv avs (Std ks) τ)
-  call-st W {σ = σ} {τ} t ks tv avs ht crd O =
-    off (λ n no → fw-reg W t ks tv avs σ τ n ht crd (o-mem O) (inj₂ (o-regs O n no)))
-        (fw-mem W t ks tv avs σ τ ht crd (o-mem O))
-        (fw-ok W tv avs (Std ks) σ (o-ok₁ O)) (fw-ok W tv avs (Std ks) τ (o-ok₂ O))
-
-  call-same : FoldWorld → ∀ {rn σ τ} t ks tv avs → evalS σ t ≡ just tv → SameOn (lcCallRd cfg t) σ τ → Off rn σ τ
-            → killsAll fc rn (Std ks) ≡ True → Same (call Wd tv avs (Std ks) σ) (call Wd tv avs (Std ks) τ)
-  call-same W {rn} {σ} {τ} t ks tv avs ht crd O k =
-    same (λ n → fw-reg W t ks tv avs σ τ n ht crd (o-mem O) (kill-or rn ks n k (bool (memberN n (ovs fc rn))) O))
-         (fw-mem W t ks tv avs σ τ ht crd (o-mem O))
-         (fw-ok W tv avs (Std ks) σ (o-ok₁ O)) (fw-ok W tv avs (Std ks) τ (o-ok₂ O))
+  -- A call from states Off rn that changes them all: Same after.
+  call-same : FoldWorld → ∀ {rn σ τ σ′ τ′ ks tv gs avs c e e′} → Off rn σ τ → killsAll fc rn (Std ks) ≡ True
+            → done Wd tv gs avs c σ σ′ e → done Wd′ tv gs avs c τ τ′ e′ → StdGives ks σ τ σ′ τ′ → Same σ′ τ′
+  call-same W {rn} {ks = ks} O k d d₂ G =
+    same (λ n → sg-reg G n (kill-or rn ks n k (bool (memberN n (ovs fc rn))) O)) (sg-mem G) (fw-ok₁ W d (o-ok₁ O)) (fw-ok₂ W d₂ (o-ok₂ O))
 
   -- Where a statement reads nothing overlapping rn: its call, alike.
   call-ag : ∀ {rn σ τ} g c args was → readsR fc rn (Call g c args was) ≡ False → Off rn σ τ
@@ -517,16 +569,16 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     evalAll-same (HP.map argVal args) (λ n t → reads-ag (Call g c args was) rd O n (∈-unionʳ n (namesE g) _ t)) (o-mem O)
 
   WalkR : Term → NameSet → St → List Stmt → St → List Event → Set
-  WalkR t out τ ss σ′ ev = Σ St (λ τ′ → Exec τ ss τ′ ev × EndAg t out σ′ τ′)
+  WalkR t out τ ss σ′ ev = Σ St (λ τ′ → O.Exec τ ss τ′ ev × EndAg t out σ′ τ′)
 
-  walk-cons : ∀ t out {τ τ₁ s ss σ″ e e′} → Exec1 τ s τ₁ e → WalkR t out τ₁ ss σ″ e′ → WalkR t out τ (s ∷ ss) σ″ (e ++ˡ e′)
+  walk-cons : ∀ t out {τ τ₁ s ss σ″ e e′} → O.Exec1 τ s τ₁ e → WalkR t out τ₁ ss σ″ e′ → WalkR t out τ (s ∷ ss) σ″ (e ++ˡ e′)
   walk-cons t out x (τ′ , xs , ag) = τ′ , xCons x xs , ag
 
-  walk-same2 : ∀ t out {τ τ₁ s ss σ″ e e′} → Exec1 τ s τ₁ e → Σ St (λ τ′ → Exec τ₁ ss τ′ e′ × Same σ″ τ′)
+  walk-same2 : ∀ t out {τ τ₁ s ss σ″ e e′} → O.Exec1 τ s τ₁ e → Σ St (λ τ′ → O.Exec τ₁ ss τ′ e′ × Same σ″ τ′)
              → WalkR t out τ (s ∷ ss) σ″ (e ++ˡ e′)
   walk-same2 t out x (τ′ , xs , S) = τ′ , xCons x xs , same-end t out S
 
-  walk-same : FoldWorld → ∀ t out {τ τ₁ s ss σ₁ σ″ e e′} → Exec1 τ s τ₁ e → Same σ₁ τ₁ → Exec σ₁ ss σ″ e′
+  walk-same : FoldWorld → ∀ t out {τ τ₁ s ss σ₁ σ″ e e′} → O.Exec1 τ s τ₁ e → Same σ₁ τ₁ → Exec σ₁ ss σ″ e′
             → WalkR t out τ (s ∷ ss) σ″ (e ++ˡ e′)
   walk-same W t out x S xs = walk-same2 t out x (exec-same W S xs)
 
@@ -547,12 +599,12 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     step W {rn} out (Assign w x) more t {σ} {τ} h O (xAssign {v = y} hv) xs =
       step-assign W out w x more t (proj₁ (ifF (hitsOv fc rn (namesE x)) _ h))
         (ifT (fullW fc rn w) (walkDead fc out rn more t) (proj₂ (ifF (hitsOv fc rn (namesE x)) _ h))) O hv xs
-    step W {rn} out (Call g (Std ks) args was) more t {σ} {τ} h O (xCall {tv = tv} {avs} ht hs) xs =
+    step W {rn} out (Call g (Std ks) args was) more t {σ} {τ} h O (xCall {tv = tv} {avs} ht hs d) xs =
       step-call W out g ks args was more t
         (orF (readsR fc rn (Call g (Std ks) args was)) (anyLive (lcCallRd cfg g) (ovs fc rn))
              (proj₁ (ifF (readsR fc rn (Call g (Std ks) args was) || anyLive (lcCallRd cfg g) (ovs fc rn)) _ h)))
         (ifT (killsAll fc rn (Std ks)) (walkDead fc out rn more t)
-             (proj₂ (ifF (readsR fc rn (Call g (Std ks) args was) || anyLive (lcCallRd cfg g) (ovs fc rn)) _ h))) O ht hs xs
+             (proj₂ (ifF (readsR fc rn (Call g (Std ks) args was) || anyLive (lcCallRd cfg g) (ovs fc rn)) _ h))) O ht hs d xs
     step W out (Call g (Own ks) args was) more t () O x xs
     step W out (Todo _ _) more t () O x xs
     step W {rn} out (Store a x) more t {σ} {τ} h O (xStore {x = xa} {v = y} ha hx) xs =
@@ -578,16 +630,114 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
       walk-cons t out (xAssign (trans (sym (evalS-same x (λ n u → o-regs O n (not-ov fc rn (namesE x) n nh u)) (o-mem O))) hv))
                 (walk W out more t h (off-write w y O) xs)
 
-    step-call : FoldWorld → ∀ {rn} out g ks args was more t {σ τ σ′ tv avs e′}
+    step-call : FoldWorld → ∀ {rn} out g ks args was more t {σ τ σ₁ σ′ tv avs e e′}
               → (readsR fc rn (Call g (Std ks) args was) ≡ False) × (anyLive (lcCallRd cfg g) (ovs fc rn) ≡ False)
               → (killsAll fc rn (Std ks) ≡ True) ⊎ ((killsAll fc rn (Std ks) ≡ False) × (walkDead fc out rn more t ≡ True))
               → Off rn σ τ → evalS σ g ≡ just tv → evalAll σ (HP.map argVal args) ≡ just avs
-              → Exec (call Wd tv avs (Std ks) σ) more σ′ e′
-              → WalkR t out τ (Call g (Std ks) args was ∷ more) σ′ (ECall tv avs ∷ [] ++ˡ e′)
-    step-call W {rn} out g ks args was more t {σ} {τ} {tv = tv} {avs} (rd , cr) (inj₁ k) O ht hs xs =
-      walk-same W t out (xCall (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (trans (sym (proj₂ (call-ag g (Std ks) args was rd O))) hs))
-                (call-same W g ks tv avs ht (λ n u → sym (crd-of (lcCallRd cfg g) cr O n u)) O k) xs
-    step-call W {rn} out g ks args was more t {σ} {τ} {tv = tv} {avs} (rd , cr) (inj₂ (_ , h)) O ht hs xs =
-      walk-cons t out (xCall (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (trans (sym (proj₂ (call-ag g (Std ks) args was rd O))) hs))
-                (walk W out more t h (call-st W g ks tv avs ht (λ n u → sym (crd-of (lcCallRd cfg g) cr O n u)) O) xs)
+              → done Wd tv (HP.map argReg args) avs (Std ks) σ σ₁ e
+              → Exec σ₁ more σ′ e′
+              → WalkR t out τ (Call g (Std ks) args was ∷ more) σ′ (e ++ˡ e′)
+    step-call W {rn} out g ks args was more t (rd , cr) kk O ht hs d xs =
+      step-call2 W out g ks args was more t kk O d
+        (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (trans (sym (proj₂ (call-ag g (Std ks) args was rd O))) hs) xs
+        (fw-std W (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (crd-of′ (lcCallRd cfg g) cr O) (o-mem O) d)
 
+    step-call2 : FoldWorld → ∀ {rn} out g ks args was more t {σ τ σ₁ σ′ tv avs e e′}
+               → (killsAll fc rn (Std ks) ≡ True) ⊎ ((killsAll fc rn (Std ks) ≡ False) × (walkDead fc out rn more t ≡ True))
+               → Off rn σ τ → done Wd tv (HP.map argReg args) avs (Std ks) σ σ₁ e
+               → O.evalS τ g ≡ just tv → O.evalAll τ (HP.map argVal args) ≡ just avs
+               → Exec σ₁ more σ′ e′
+               → Σ St (λ τ₁ → done Wd′ tv (HP.map argReg args) avs (Std ks) τ τ₁ e × StdGives ks σ τ σ₁ τ₁)
+               → WalkR t out τ (Call g (Std ks) args was ∷ more) σ′ (e ++ˡ e′)
+    step-call2 W out g ks args was more t (inj₁ k) O d ht hs xs (τ₁ , d₂ , G) =
+      walk-same W t out (xCall ht hs d₂) (call-same W O k d d₂ G) xs
+    step-call2 W out g ks args was more t (inj₂ (_ , h)) O d ht hs xs (τ₁ , d₂ , G) =
+      walk-cons t out (xCall ht hs d₂) (walk W out more t h (off-fin W O d d₂ G) xs)
+
+  -- -------------------------------------------------------------------------
+  -- After the use, to the end, a run cut inside a call: cut alike
+
+  -- A call that reads nothing overlapping rn, cut inside: cut alike.
+  call-cut1 : FoldWorld → ∀ {rn σ τ ev} g ks args was
+            → (readsR fc rn (Call g (Std ks) args was) ≡ False) × (anyLive (lcCallRd cfg g) (ovs fc rn) ≡ False)
+            → Off rn σ τ → Cut1 σ (Call g (Std ks) args was) ev → O.Cut1 τ (Call g (Std ks) args was) ev
+  call-cut1 W g ks args was (rd , cr) O (xCallCut ht hs c) =
+    xCallCut (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (trans (sym (proj₂ (call-ag g (Std ks) args was rd O))) hs)
+             (fw-std-cut W (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (crd-of′ (lcCallRd cfg g) cr O) (o-mem O) c)
+
+  mutual
+    walk-cut : FoldWorld → ∀ {rn} out ss t {σ τ ev} → walkDead fc out rn ss t ≡ True → Off rn σ τ → ExecCut σ ss ev
+             → O.ExecCut τ ss ev
+    walk-cut W out (s ∷ more) t h O c = step-cut W out s more t h O c
+
+    step-cut : FoldWorld → ∀ {rn} out s more t {σ τ ev} → stepDead fc out rn s more t ≡ True → Off rn σ τ
+             → ExecCut σ (s ∷ more) ev → O.ExecCut τ (s ∷ more) ev
+    step-cut W {rn} out (Assign w x) more t h O (cThere (xAssign {v = y} hv) xs) =
+      step-assign-cut W out w x more t (proj₁ (ifF (hitsOv fc rn (namesE x)) _ h))
+        (ifT (fullW fc rn w) (walkDead fc out rn more t) (proj₂ (ifF (hitsOv fc rn (namesE x)) _ h))) O hv xs
+    step-cut W out (Assign w x) more t h O (cHere ())
+    step-cut W {rn} out (Call g (Std ks) args was) more t h O (cHere k) =
+      cHere (call-cut1 W g ks args was
+               (orF (readsR fc rn (Call g (Std ks) args was)) (anyLive (lcCallRd cfg g) (ovs fc rn))
+                    (proj₁ (ifF (readsR fc rn (Call g (Std ks) args was) || anyLive (lcCallRd cfg g) (ovs fc rn)) _ h))) O k)
+    step-cut W {rn} out (Call g (Std ks) args was) more t h O (cThere (xCall ht hs d) xs) =
+      step-call-cut W out g ks args was more t
+        (orF (readsR fc rn (Call g (Std ks) args was)) (anyLive (lcCallRd cfg g) (ovs fc rn))
+             (proj₁ (ifF (readsR fc rn (Call g (Std ks) args was) || anyLive (lcCallRd cfg g) (ovs fc rn)) _ h)))
+        (ifT (killsAll fc rn (Std ks)) (walkDead fc out rn more t)
+             (proj₂ (ifF (readsR fc rn (Call g (Std ks) args was) || anyLive (lcCallRd cfg g) (ovs fc rn)) _ h))) O ht hs d xs
+    step-cut W out (Call g (Own ks) args was) more t () O c
+    step-cut W out (Todo _ _) more t () O c
+    step-cut W {rn} out (Store a x) more t {σ} {τ} h O (cThere (xStore {x = xa} {v = y} ha hx) xs) =
+      cThere (xStore (trans (sym (proj₁ (store-ag a x (proj₁ (ifF (readsR fc rn (Store a x)) _ h)) O))) ha)
+                     (trans (sym (proj₂ (store-ag a x (proj₁ (ifF (readsR fc rn (Store a x)) _ h)) O))) hx))
+             (walk-cut W out more t (proj₂ (ifF (readsR fc rn (Store a x)) _ h))
+                   (off (o-regs O) (λ b → storeAt-same (bytes σ) (bytes τ) (o-mem O) (bits (widthOf x)) xa y b) (o-ok₁ O) (o-ok₂ O)) xs)
+    step-cut W out (Store a x) more t h O (cHere ())
+    step-cut W out (Comment _) more t h O (cThere xComment xs) = cThere xComment (walk-cut W out more t h O xs)
+    step-cut W out (Comment _) more t h O (cHere ())
+    step-cut W out (Intrinsic _) more t h O (cThere xIntrinsic xs) = cThere xIntrinsic (walk-cut W out more t h O xs)
+    step-cut W out (Intrinsic _) more t h O (cHere ())
+    step-cut W out Ret more t h O (cHere ())
+    step-cut W out Ret more t h O (cThere () xs)
+    step-cut W out (Goto _) more t h O (cHere ())
+    step-cut W out (Goto _) more t h O (cThere () xs)
+    step-cut W out (IfGoto _ _) more t h O (cHere ())
+    step-cut W out (IfGoto _ _) more t h O (cThere () xs)
+    step-cut W out (Switch _ _) more t h O (cHere ())
+    step-cut W out (Switch _ _) more t h O (cThere () xs)
+
+    step-assign-cut : FoldWorld → ∀ {rn} out w x more t {σ τ y e′} → hitsOv fc rn (namesE x) ≡ False
+                    → (fullW fc rn w ≡ True) ⊎ ((fullW fc rn w ≡ False) × (walkDead fc out rn more t ≡ True))
+                    → Off rn σ τ → evalS σ x ≡ just y → ExecCut (setReg w y σ) more e′
+                    → O.ExecCut τ (Assign w x ∷ more) ([] ++ˡ e′)
+    step-assign-cut W {rn} out w x more t {σ} {τ} {y = y} nh (inj₁ fw) O hv xs =
+      cThere (xAssign (trans (sym (evalS-same x (λ n u → o-regs O n (not-ov fc rn (namesE x) n nh u)) (o-mem O))) hv))
+             (cut-same W (full-same w y fw O) xs)
+    step-assign-cut W {rn} out w x more t {σ} {τ} {y = y} nh (inj₂ (_ , h)) O hv xs =
+      cThere (xAssign (trans (sym (evalS-same x (λ n u → o-regs O n (not-ov fc rn (namesE x) n nh u)) (o-mem O))) hv))
+             (walk-cut W out more t h (off-write w y O) xs)
+
+    step-call-cut : FoldWorld → ∀ {rn} out g ks args was more t {σ τ σ₁ tv avs e e′}
+                  → (readsR fc rn (Call g (Std ks) args was) ≡ False) × (anyLive (lcCallRd cfg g) (ovs fc rn) ≡ False)
+                  → (killsAll fc rn (Std ks) ≡ True) ⊎ ((killsAll fc rn (Std ks) ≡ False) × (walkDead fc out rn more t ≡ True))
+                  → Off rn σ τ → evalS σ g ≡ just tv → evalAll σ (HP.map argVal args) ≡ just avs
+                  → done Wd tv (HP.map argReg args) avs (Std ks) σ σ₁ e
+                  → ExecCut σ₁ more e′
+                  → O.ExecCut τ (Call g (Std ks) args was ∷ more) (e ++ˡ e′)
+    step-call-cut W {rn} out g ks args was more t (rd , cr) kk O ht hs d xs =
+      step-call-cut2 W out g ks args was more t kk O d
+        (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (trans (sym (proj₂ (call-ag g (Std ks) args was rd O))) hs) xs
+        (fw-std W (trans (sym (proj₁ (call-ag g (Std ks) args was rd O))) ht) (crd-of′ (lcCallRd cfg g) cr O) (o-mem O) d)
+
+    step-call-cut2 : FoldWorld → ∀ {rn} out g ks args was more t {σ τ σ₁ tv avs e e′}
+                   → (killsAll fc rn (Std ks) ≡ True) ⊎ ((killsAll fc rn (Std ks) ≡ False) × (walkDead fc out rn more t ≡ True))
+                   → Off rn σ τ → done Wd tv (HP.map argReg args) avs (Std ks) σ σ₁ e
+                   → O.evalS τ g ≡ just tv → O.evalAll τ (HP.map argVal args) ≡ just avs
+                   → ExecCut σ₁ more e′
+                   → Σ St (λ τ₁ → done Wd′ tv (HP.map argReg args) avs (Std ks) τ τ₁ e × StdGives ks σ τ σ₁ τ₁)
+                   → O.ExecCut τ (Call g (Std ks) args was ∷ more) (e ++ˡ e′)
+    step-call-cut2 W out g ks args was more t (inj₁ k) O d ht hs xs (τ₁ , d₂ , G) =
+      cThere (xCall ht hs d₂) (cut-same W (call-same W O k d d₂ G) xs)
+    step-call-cut2 W out g ks args was more t (inj₂ (_ , h)) O d ht hs xs (τ₁ , d₂ , G) =
+      cThere (xCall ht hs d₂) (walk-cut W out more t h (off-fin W O d d₂ G) xs)

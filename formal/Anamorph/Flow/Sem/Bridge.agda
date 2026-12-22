@@ -58,11 +58,13 @@ SelfS (Todo _ _)      = ⊤
 AllSelf : List Block → Set
 AllSelf bs = ∀ b → In b bs → ∀ s → In s (bStmts b) → SelfS s
 
-module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) where
   open RegFile RF
   module S  = Run cfg F RF Wd
   module SG = Graph cfg F RF Wd
-  module T  = RunR cfg F RF Wd
+  module T  = RunR cfg F RF Wd′
+  module TG = Graph cfg F RF Wd′
+  module TS = Run cfg F RF Wd′
 
   -- The same at every name, memory the same.
   record Same (σ τ : St) : Set where
@@ -73,13 +75,13 @@ module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
       s-ok₂  : Ok (regs τ)
   open Same public
 
-  -- The premise: a call keeps the register file's laws, and from states the
-  -- same gives states the same.
+  -- The premise: a call done from a state is done from one the same, in
+  -- the other world, to a state the same (and a cut inside it is too).
   record CallExt : Set where
     field
-      e-ok   : ∀ tv avs c σ → Ok (regs σ) → Ok (regs (call Wd tv avs c σ))
-      e-regs : ∀ tv avs c σ τ → (∀ n → regs σ n ≡ regs τ n) → SameMem σ τ → ∀ n → regs (call Wd tv avs c σ) n ≡ regs (call Wd tv avs c τ) n
-      e-mem  : ∀ tv avs c σ τ → (∀ n → regs σ n ≡ regs τ n) → SameMem σ τ → SameMem (call Wd tv avs c σ) (call Wd tv avs c τ)
+      e-step : ∀ {tv args avs c σ τ σ′ ev} → Same σ τ → done Wd tv args avs c σ σ′ ev
+             → Σ St (λ τ′ → done Wd′ tv args avs c τ τ′ ev × Same σ′ τ′)
+      e-cut  : ∀ {tv args avs c σ τ ev} → Same σ τ → cut Wd tv args avs c σ ev → cut Wd′ tv args avs c τ ev
 
   data FinSame : Final → Final → Set where
     fsRet : ∀ {xs σ τ} → Same σ τ → FinSame (fRet xs σ) (fRet xs τ)
@@ -124,13 +126,17 @@ module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   module Steps (CE : CallExt) where
     open CallExt CE
 
-    call-same : ∀ {σ τ} tv avs c (rs : List Res) → SelfRes rs → Same σ τ → Same (call Wd tv avs c σ) (T.afterCall tv avs c rs τ)
-    call-same {σ} {τ} tv avs c rs sr q = record
-      { s-regs = λ n → trans (e-regs tv avs c σ τ (s-regs q) (s-mem q) n)
-                             (sym (proj₁ (put-self (call Wd tv avs c τ) rs (call Wd tv avs c τ) sr (λ _ → refl) (e-ok tv avs c τ (s-ok₂ q))) n))
-      ; s-mem  = λ a → trans (e-mem tv avs c σ τ (s-regs q) (s-mem q) a) (sym (put-bytes (call Wd tv avs c τ) rs (call Wd tv avs c τ) a))
-      ; s-ok₁  = e-ok tv avs c σ (s-ok₁ q)
-      ; s-ok₂  = proj₂ (put-self (call Wd tv avs c τ) rs (call Wd tv avs c τ) sr (λ _ → refl) (e-ok tv avs c τ (s-ok₂ q))) }
+    call-same : ∀ {σ τ} (rs : List Res) → SelfRes rs → Same σ τ → Same σ (T.afterCall rs τ)
+    call-same {σ} {τ} rs sr q = record
+      { s-regs = λ n → trans (s-regs q n) (sym (proj₁ (put-self τ rs τ sr (λ _ → refl) (s-ok₂ q)) n))
+      ; s-mem  = λ a → trans (s-mem q a) (sym (put-bytes τ rs τ a))
+      ; s-ok₁  = s-ok₁ q
+      ; s-ok₂  = proj₂ (put-self τ rs τ sr (λ _ → refl) (s-ok₂ q)) }
+
+    call-fin : ∀ {τ t c args rs tv avs σ′ ev} → TS.evalS τ t ≡ just tv → TS.evalAll τ (map argVal args) ≡ just avs → SelfRes rs
+             → Σ St (λ τ′ → done Wd′ tv (map argReg args) avs c τ τ′ ev × Same σ′ τ′)
+             → Σ St (λ τ′ → T.Exec1 τ (Call t c args rs) τ′ ev × Same σ′ τ′)
+    call-fin ht ha sr (τ′ , d , q′) = _ , T.xCall ht ha d , call-same _ sr q′
 
     store-same : ∀ {σ τ} w x v → Same σ τ → Same (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
     store-same {σ} {τ} w x v q = record
@@ -143,8 +149,8 @@ module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     stmt-same q sr (S.xAssign {r = r} {e} {v} h) = _ , T.xAssign (trans (sym (ev-same q e)) h) , set-same r v q
     stmt-same q sr (S.xStore {a = a} {e} {x} {v} ha he) =
       _ , T.xStore (trans (sym (ev-same q a)) ha) (trans (sym (ev-same q e)) he) , store-same (bits (widthOf e)) x v q
-    stmt-same q sr (S.xCall {t = t} {c} {args} {rs} {tv} {avs} ht ha) =
-      _ , T.xCall (trans (sym (ev-same q t)) ht) (trans (sym (evs-same q (map argVal args))) ha) , call-same tv avs c rs sr q
+    stmt-same q sr (S.xCall {t = t} {c} {args} {rs} {tv} {avs} ht ha d) =
+      call-fin (trans (sym (ev-same q t)) ht) (trans (sym (evs-same q (map argVal args))) ha) sr (e-step q d)
     stmt-same q sr S.xComment   = _ , T.xComment , q
     stmt-same q sr S.xIntrinsic = _ , T.xIntrinsic , q
 
@@ -161,14 +167,30 @@ module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
                → Σ St (λ τ′ → T.Exec τ (s ∷ ss) τ′ (e ++ˡ e′) × Same σ′ τ′)
       exec-two (τ₁ , x₁ , q₁) sr′ xs′ = exec-fin x₁ (exec-same q₁ sr′ xs′)
 
-    go-same : ∀ {σ τ t nx} → Same σ τ → SG.Go σ t nx → SG.Go τ t nx
-    go-same q SG.gRet  = SG.gRet
-    go-same q SG.gEnd  = SG.gEnd
-    go-same q SG.gFall = SG.gFall
-    go-same q SG.gGoto = SG.gGoto
-    go-same q (SG.gIfT {c = c} h) = SG.gIfT (trans (sym (ev-same q c)) h)
-    go-same q (SG.gIfF {c = c} h) = SG.gIfF (trans (sym (ev-same q c)) h)
-    go-same q (SG.gSw {e = e} h i) = SG.gSw (trans (sym (ev-same q e)) h) i
+    cut1-same : ∀ {σ τ s e} → Same σ τ → S.Cut1 σ s e → TS.Cut1 τ s e
+    cut1-same q (S.xCallCut {t = t} {args = args} ht ha k) =
+      TS.xCallCut (trans (sym (ev-same q t)) ht) (trans (sym (evs-same q (map argVal args))) ha) (e-cut q k)
+
+    cut-fin : ∀ {τ s ss τ₁ e e′} → T.Exec1 τ s τ₁ e → T.ExecCut τ₁ ss e′ → T.ExecCut τ (s ∷ ss) (e ++ˡ e′)
+    cut-fin x₁ y = T.cThere x₁ y
+
+    mutual
+      cut-same : ∀ {σ τ ss e} → Same σ τ → (∀ s → In s ss → SelfS s) → S.ExecCut σ ss e → T.ExecCut τ ss e
+      cut-same q sr (S.cHere k) = T.cHere (cut1-same q k)
+      cut-same q sr (S.cThere x xs) = cut-two (stmt-same q (sr _ in-here) x) (λ s i → sr s (in-there i)) xs
+
+      cut-two : ∀ {τ s ss σ₁ e e′} → Σ St (λ τ₁ → T.Exec1 τ s τ₁ e × Same σ₁ τ₁) → (∀ s → In s ss → SelfS s) → S.ExecCut σ₁ ss e′
+              → T.ExecCut τ (s ∷ ss) (e ++ˡ e′)
+      cut-two (τ₁ , x₁ , q₁) sr′ xs′ = cut-fin x₁ (cut-same q₁ sr′ xs′)
+
+    go-same : ∀ {σ τ t nx} → Same σ τ → SG.Go σ t nx → TG.Go τ t nx
+    go-same q SG.gRet  = TG.gRet
+    go-same q SG.gEnd  = TG.gEnd
+    go-same q SG.gFall = TG.gFall
+    go-same q SG.gGoto = TG.gGoto
+    go-same q (SG.gIfT {c = c} h) = TG.gIfT (trans (sym (ev-same q c)) h)
+    go-same q (SG.gIfF {c = c} h) = TG.gIfF (trans (sym (ev-same q c)) h)
+    go-same q (SG.gSw {e = e} h i) = TG.gSw (trans (sym (ev-same q e)) h) i
 
     -- The runs of the blocks
     module BRuns (bs : List Block) (sr : AllSelf bs) where
@@ -189,7 +211,7 @@ module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
       th-to : ∀ {a τ e fin} → Σ Final (λ f → T.Runs bs a τ e f × FinSame fin f) → Σ Final (λ f → T.Then bs (goTo a) τ e f × FinSame fin f)
       th-to (f , r , w) = f , T.tTo r , w
 
-      blk-fin : ∀ {a b τ τ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b → T.Exec τ (bStmts b) τ′ e → SG.Go τ′ (bTerm b) nx
+      blk-fin : ∀ {a b τ τ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b → T.Exec τ (bStmts b) τ′ e → TG.Go τ′ (bTerm b) nx
               → Σ Final (λ f → T.Then bs nx τ′ e′ f × FinSame fin f) → Σ Final (λ f → T.Runs bs a τ (e ++ˡ e′) f × FinSame fin f)
       blk-fin lk x g (f , th , w) = f , T.rBlock lk x g th , w
 
@@ -198,6 +220,7 @@ module Bridge (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
         runs-same q SG.rCut        = fCut , T.rCut , fsCut
         runs-same q (SG.rOut lk)   = _ , T.rOut lk , fsOut q
         runs-same q (SG.rStop {b = b} lk x) = stop-fin lk (drop-same (exec-same q (sr b (blk-in lk)) x))
+        runs-same q (SG.rStopIn {b = b} lk x) = fCut , T.rStopIn lk (cut-same q (sr b (blk-in lk)) x) , fsCut
         runs-same q (SG.rBlock {b = b} lk x g th) = block-same lk g th (exec-same q (sr b (blk-in lk)) x)
 
         block-same : ∀ {a b τ σ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b → SG.Go σ′ (bTerm b) nx → SG.Then bs nx σ′ e′ fin

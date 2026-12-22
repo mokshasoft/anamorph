@@ -353,6 +353,11 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
     like-sim M (rOut {a} n) = rOut (like-none M a n)
     like-sim M (rBlock {a} {b} l x g t) = like-step M (like-look M a b l) x g t
     like-sim M (rStop {a} {b} l x) = like-stop (like-look M a b l) x
+    like-sim M (rStopIn {a} {b} l c) = like-cut (like-look M a b l) c
+
+    like-cut : ∀ {bs′ a b σ e} → Σ Block (λ b′ → lookupM a (byAddr bs′) ≡ HM.Just b′ × BLike b b′)
+             → ExecCut σ (bStmts b) e → Runs bs′ a σ e fCut
+    like-cut (b′ , l , B) c = rStopIn l (subst (λ s → ExecCut _ s _) (sym (l-stmts B)) c)
 
     like-stop : ∀ {bs′ a b σ σ′ e} → Σ Block (λ b′ → lookupM a (byAddr bs′) ≡ HM.Just b′ × BLike b b′)
               → Exec σ (bStmts b) σ′ e → Runs bs′ a σ e fCut
@@ -553,6 +558,12 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
     kept-sim {entry} {bs} {seen} C k (rOut {a} n) = rOut (trans (cong (lookupM a) (by-kept seen bs)) (fk3 seen a (byAddr bs) n))
     kept-sim {entry} {bs} {seen} C k (rBlock {a} {b} l x g t) = kept-blk {entry} {bs} {seen} C (||-T {memberM a seen} k) l x g t
     kept-sim {entry} {bs} {seen} C k (rStop {a} {b} l x) = kept-stop {bs} {seen} (||-T {memberM a seen} k) l x
+    kept-sim {entry} {bs} {seen} C k (rStopIn {a} {b} l c) = kept-cut {bs} {seen} (||-T {memberM a seen} k) l c
+
+    kept-cut : ∀ {bs seen a b σ e} → memberM a seen ≡ True ⊎ not (memberM a (byAddr bs)) ≡ True
+             → lookupM a (byAddr bs) ≡ HM.Just b → ExecCut σ (bStmts b) e → Runs (keptBy seen bs) a σ e fCut
+    kept-cut {bs} {seen} {a} (inj₁ m) l c = rStopIn (trans (cong (lookupM a) (by-kept seen bs)) (trans (fk1 seen a (byAddr bs) m) l)) c
+    kept-cut {bs} {seen} {a} {b} (inj₂ o) l c = magic (member-nothing a (byAddr bs) b l o)
 
     kept-stop : ∀ {bs seen a b σ σ′ e} → memberM a seen ≡ True ⊎ not (memberM a (byAddr bs)) ≡ True
               → lookupM a (byAddr bs) ≡ HM.Just b → Exec σ (bStmts b) σ′ e → Runs (keptBy seen bs) a σ e fCut
@@ -603,6 +614,11 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
   null-nil : ∀ {A : Set} (xs : List A) → null xs ≡ True → xs ≡ []
   null-nil []       e = refl
   null-nil (x ∷ xs) ()
+
+  -- No statements: none is cut.
+  cut-nil : ∀ {σ e} {ss : List Stmt} → ss ≡ [] → ExecCut σ ss e → ∀ {A : Set} → A
+  cut-nil () (cHere _)
+  cut-nil () (cThere _ _)
 
   exec-nil : ∀ {σ σ′ e} {ss : List Stmt} → ss ≡ [] → Exec σ ss σ′ e → (σ′ ≡ σ) × (e ≡ [])
   exec-nil refl xNil = refl , refl
@@ -656,6 +672,7 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
       mt-sim rCut = rCut
       mt-sim (rOut {a} n) = rOut (trans (cong (lookupM a) by-out) (trans (lookup-keyed bStart (withTerm (mapTargets fo)) a bs) (cong (fmapM (withTerm (mapTargets fo))) n)))
       mt-sim (rStop {a} {b} l x) = rStop (trans (cong (lookupM a) by-out) (lookup-keyed-just bStart (withTerm (mapTargets fo)) a bs b l)) x
+      mt-sim (rStopIn {a} {b} l c) = rStopIn (trans (cong (lookupM a) by-out) (lookup-keyed-just bStart (withTerm (mapTargets fo)) a bs b l)) c
       mt-sim (rBlock {a} {b} l x g t) = rBlock (trans (cong (lookupM a) by-out) (lookup-keyed-just bStart (withTerm (mapTargets fo)) a bs b l)) x (map-go fo g) (mt-then t)
 
       mt-then : ∀ {nx σ e fin} → Then bs nx σ e fin → Then out (mapNext fo nx) σ e fin
@@ -691,6 +708,8 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
       mt-hop f seen x b t l ht (rOut n) = nj (trans (sym l) n)
       mt-hop f seen x b t l ht (rStop {b = b′} l′ ex) =
         stop-nil (exec-nil (subst (λ z → bStmts z ≡ []) (jb-inj (trans (sym l) l′)) (null-nil (bStmts b) (proj₁ (hopT-inv (null (bStmts b)) (bTerm b) ht)))) ex)
+      mt-hop f seen x b t l ht (rStopIn {b = b′} l′ c) =
+        cut-nil (subst (λ z → bStmts z ≡ []) (jb-inj (trans (sym l) l′)) (null-nil (bStmts b) (proj₁ (hopT-inv (null (bStmts b)) (bTerm b) ht)))) c
       mt-hop f seen x b t l ht (rBlock {b = b′} {σ′ = σ′} {e = e₁} {e′ = e₂} l′ ex g th) =
         mt-hop′ f seen t (exec-nil (subst (λ z → bStmts z ≡ []) (jb-inj (trans (sym l) l′)) (null-nil (bStmts b) (proj₁ (hopT-inv (null (bStmts b)) (bTerm b) ht)))) ex)
           (go-goto (subst (λ z → bTerm z ≡ TGoto t) (jb-inj (trans (sym l) l′)) (proj₂ (hopT-inv (null (bStmts b)) (bTerm b) ht))) g) th
@@ -879,11 +898,16 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
       ms ny rCut = rCut
       ms {y} ny (rOut n) = rOut (out-none y n)
       ms {y} ny (rStop {b = w} l x) = ms-stop (classify y w l ny) x
+      ms {y} ny (rStopIn {b = w} l c) = ms-cut (classify y w l ny) c
       ms {y} ny (rBlock {b = w} l x g th) = ms-blk (classify y w l ny) x g th
 
       ms-stop : ∀ {y w σ σ′ e} → Cls y w → Exec σ (bStmts w) σ′ e → Runs bs2 y σ e fCut
       ms-stop (c-a refl ya) x = rStop (subst (λ zq → lookupM zq (byAddr bs2) ≡ HM.Just a′) (sym ya) look-a′) x
       ms-stop (c-o l2 na iw) x = rStop l2 x
+
+      ms-cut : ∀ {y w σ e} → Cls y w → ExecCut σ (bStmts w) e → Runs bs2 y σ e fCut
+      ms-cut (c-a refl ya) c = rStopIn (subst (λ zq → lookupM zq (byAddr bs2) ≡ HM.Just a′) (sym ya) look-a′) c
+      ms-cut (c-o l2 na iw) c = rStopIn l2 c
 
       ms-blk : ∀ {y w σ σ′ e e′ nx fin} → Cls y w → Exec σ (bStmts w) σ′ e → Go σ′ (bTerm w) nx → Then bs nx σ′ e′ fin
              → Runs bs2 y σ (e ++ˡ e′) fin
@@ -906,6 +930,7 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
       ms-b {e = e} l2 x h rCut = subst (λ q → Runs bs2 _ _ q fCut) (sym (++-identityʳ e)) (rStop l2 x)
       ms-b l2 x h (rOut n) = nj (trans (sym look-b) n)
       ms-b l2 x h (rStop {b = w} l′ x′) = stop-b l2 x (exec-nil (b-nil w l′) x′)
+      ms-b l2 x h (rStopIn {b = w} l′ c′) = cut-nil (b-nil w l′) c′
       ms-b l2 x h (rBlock {b = w} l′ x′ g′ th′) =
         blk-b l2 x h (exec-nil (b-nil w l′) x′) (subst (λ t → Go _ t _) (b-term w l′) g′) th′
 

@@ -4,7 +4,7 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- What a function means, with its calls' results (plan 0.16, section 3).
--- Flow.Sem's call is the callee: the world changes the state. A call's
+-- Flow.Sem's call is the callee: the world gives its end state. A call's
 -- results (each the callee's register and the caller's variable it is
 -- given to) are the caller's: after the callee returns, each variable is
 -- set to its register's value, read at the register's width, as wide as
@@ -45,15 +45,16 @@ module RunR (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   putRes σc []       σ = σ
   putRes σc (r ∷ rs) σ = putRes σc rs (setReg (resVar r) (resVal σc r) σ)
 
-  afterCall : ℕ → List ℕ → Conv → List Res → St → St
-  afterCall tv avs c rs σ = putRes (call Wd tv avs c σ) rs (call Wd tv avs c σ)
+  -- After a call whose callee left σc.
+  afterCall : List Res → St → St
+  afterCall rs σc = putRes σc rs σc
 
   data Exec1 : St → Stmt → St → List Event → Set where
     xAssign : ∀ {σ r e v} → evalS σ e ≡ just v → Exec1 σ (Assign r e) (setReg r v σ) []
     xStore  : ∀ {σ a e x v} → evalS σ a ≡ just x → evalS σ e ≡ just v
             → Exec1 σ (Store a e) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) []
-    xCall   : ∀ {σ t c args rs tv avs} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
-            → Exec1 σ (Call t c args rs) (afterCall tv avs c rs σ) (ECall tv avs ∷ [])
+    xCall   : ∀ {σ σc t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
+            → done Wd tv (map argReg args) avs c σ σc ev → Exec1 σ (Call t c args rs) (afterCall rs σc) ev
     xComment   : ∀ {σ x} → Exec1 σ (Comment x) σ []
     xIntrinsic : ∀ {σ x} → Exec1 σ (Intrinsic x) σ []
 
@@ -61,11 +62,16 @@ module RunR (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     xNil  : ∀ {σ} → Exec σ [] σ []
     xCons : ∀ {σ σ′ σ″ s ss e e′} → Exec1 σ s σ′ e → Exec σ′ ss σ″ e′ → Exec σ (s ∷ ss) σ″ (e ++ˡ e′)
 
+  data ExecCut : St → List Stmt → List Event → Set where
+    cHere  : ∀ {σ s ss e} → Run.Cut1 cfg F RF Wd σ s e → ExecCut σ (s ∷ ss) e
+    cThere : ∀ {σ σ′ s ss e e′} → Exec1 σ s σ′ e → ExecCut σ′ ss e′ → ExecCut σ (s ∷ ss) (e ++ˡ e′)
+
   -- As Flow.Sem.Graph's runs.
   mutual
     data Runs (bs : List Block) : Integer → St → List Event → Final → Set where
       rCut   : ∀ {a σ} → Runs bs a σ [] fCut
       rStop  : ∀ {a b σ σ′ e} → lookupM a (byAddr bs) ≡ HM.Just b → Exec σ (bStmts b) σ′ e → Runs bs a σ e fCut
+      rStopIn : ∀ {a b σ e} → lookupM a (byAddr bs) ≡ HM.Just b → ExecCut σ (bStmts b) e → Runs bs a σ e fCut
       rOut   : ∀ {a σ} → lookupM a (byAddr bs) ≡ HM.Nothing → Runs bs a σ [] (fOut a σ)
       rBlock : ∀ {a b σ σ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b
              → Exec σ (bStmts b) σ′ e → Go σ′ (bTerm b) nx → Then bs nx σ′ e′ fin

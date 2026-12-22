@@ -23,11 +23,11 @@ open import Anamorph.Flow.Prop.Assign using (Links)
 open import Anamorph.Flow.Prop.Splits using (module Splits)
 open import Anamorph.Flow.Prop.GraphSim using (module GraphSim)
 
-module Theorem (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
-               (FK : Copy.FreshOK cfg pc F RF Wd) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
+module Theorem (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+               (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
                (LK : Links cfg pc)
                (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
                (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg pc F RF n → HP.⊥)
                (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n) where
   open Splits cfg pc F RF LK n-reg n-rnf n-rnr using (splits-ok)
-  open GraphSim cfg pc F RF Wd FK FO pm splits-ok LK public
+  open GraphSim cfg pc F RF Wd Wd′ FK FO pm splits-ok LK public

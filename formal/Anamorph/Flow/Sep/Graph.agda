@@ -184,6 +184,11 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
     ; t-ex  = exec-++ (t-ex (stmt-ok R (ok s in-here) x)) (t-ex (body-run (t-rel (stmt-ok R (ok s in-here) x)) (λ s′ t → ok s′ (in-there t)) xs))
     ; t-rel = t-rel (body-run (t-rel (stmt-ok R (ok s in-here) x)) (λ s′ t → ok s′ (in-there t)) xs) }
 
+  body-cut : ∀ {h σ τ ss ev} → SRel h σ τ → (∀ s → In s ss → StmtOK s) → RO.ExecCut σ ss ev → RF.ExecCut τ (fst (bodyS sc VS h ss)) ev
+  body-cut {h} R ok (RO.cHere {s = s} k) = cut-h (c-ex (stmt-cut R (ok s in-here) k))
+  body-cut {h} R ok (RO.cThere {s = s} x xs) =
+    exec-cut-h (t-ex (stmt-ok R (ok s in-here) x)) (body-cut (t-rel (stmt-ok R (ok s in-here) x)) (λ s′ t → ok s′ (in-there t)) xs)
+
   -- -------------------------------------------------------------------------
   -- A block: the statements, the end's merges, the end's syncs
 
@@ -221,6 +226,10 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
     blk-mk {b = b} (body-run R (proj₁ ok) ex)
       (pre-for (t-rel (body-run R (proj₁ ok) ex)) (termExprs (bTerm b)))
       (end-ok (p-rel (pre-for (t-rel (body-run R (proj₁ ok) ex)) (termExprs (bTerm b)))) (nexts b))
+
+  -- A block cut inside a call: the separated block is cut alike.
+  blk-cut : ∀ {σ τ ev} b → BlockOK b → SRel (Hin (bStart b)) σ τ → RO.ExecCut σ (bStmts b) ev → RF.ExecCut τ (bStmts (rw b)) ev
+  blk-cut b ok R c = cut-h (cut-h (body-cut R (proj₁ ok) c))
 
   -- -------------------------------------------------------------------------
   -- The end goes where the machine's went
@@ -315,6 +324,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
       sep-runs : ∀ {a σ τ e fin} → SRel (Hin a) σ τ → GO.Runs bs a σ e fin → Σ Final (λ f → GF.Runs bs′ a τ e f × SMatch fin f)
       sep-runs R GO.rCut = fCut , GF.rCut , sCut
       sep-runs R (GO.rOut lk) = _ , GF.rOut (look-none lk) , sOut R
+      sep-runs R (GO.rStopIn {b = b} lk c) = fCut , GF.rStopIn (look-just lk) (blk-cut b (oks b (blk-in lk)) (rel-at lk R) c) , sCut
       sep-runs R (GO.rStop {b = b} lk ex) = fCut , GF.rStop (look-just lk) (k-ex (blk-run b (oks b (blk-in lk)) (rel-at lk R) ex)) , sCut
       sep-runs R (GO.rBlock {b = b} lk ex go th) =
         blk-fin lk (oks b (blk-in lk)) (blk-run b (oks b (blk-in lk)) (rel-at lk R) ex) go

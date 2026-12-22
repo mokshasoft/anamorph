@@ -131,17 +131,18 @@ in3′ ys zs (inj₂ t) = inj₂ (pp-inv ys zs t)
 in-++-inv3 : ∀ {A : Set} {y : A} (xs ys zs : List A) → In y (xs ++ ys ++ zs) → In y xs ⊎ (In y ys ⊎ In y zs)
 in-++-inv3 xs ys zs t = in3′ ys zs (pp-inv xs (ys ++ zs) t)
 
-module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
-                (FK : Copy.FreshOK cfg pc F RF Wd) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
+module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+                (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
                 (SP : ∀ {asg env σ₁ σ₂} → Rels.Keeps cfg pc F RF asg env σ₁ σ₂ → Rels.Keeps cfg pc F RF asg (withSplits pc env) σ₁ σ₂)
                 (LK : Links cfg pc) where
   open RegFile RF
   open Rels cfg pc F RF
   open Run cfg F RF Wd
+  module O = Run cfg F RF Wd′
   open Graph cfg F RF Wd
-  open Flags cfg pc F RF Wd using (StmtOK; OutOK)
-  open Stmts cfg pc F RF Wd FK FO pm SP LK using (CallOK; StmtIn)
-  open BlockSim cfg pc F RF Wd FK FO pm SP LK
+  open Flags cfg pc F RF Wd′ using (StmtOK; OutOK)
+  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK using (CallOK; StmtIn)
+  open BlockSim cfg pc F RF Wd Wd′ FK FO pm SP LK
 
   -- -------------------------------------------------------------------------
   -- A binding, for one eqBind says is the same
@@ -602,25 +603,37 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     -- -----------------------------------------------------------------------
     -- A run, and the run of what propagation gives
 
-    gto : ∀ {a σ₂ e fin} → Σ Final (λ fin₂ → Runs bs′ a σ₂ e fin₂ × PMatch fin fin₂) → Σ Final (λ fin₂ → Then bs′ (goTo a) σ₂ e fin₂ × PMatch fin fin₂)
+    gto : ∀ {a σ₂ e fin} → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ e fin₂ × PMatch fin fin₂) → Σ Final (λ fin₂ → OG.Then bs′ (goTo a) σ₂ e fin₂ × PMatch fin fin₂)
     gto (fin₂ , r , p) = fin₂ , tTo r , p
 
     gfin : ∀ (a : Integer) (sb : SB) → LA a ≡ HM.Just sb → ∀ {σ₂ σ₂′ e e′ nx′ fin}
-         → Exec σ₂ (bStmts (outOf sb)) σ₂′ e → Go σ₂′ (bTerm (outOf sb)) nx′
-         → Σ Final (λ fin₂ → Then bs′ nx′ σ₂′ e′ fin₂ × PMatch fin fin₂)
-         → Σ Final (λ fin₂ → Runs bs′ a σ₂ (e ++ˡ e′) fin₂ × PMatch fin fin₂)
+         → O.Exec σ₂ (bStmts (outOf sb)) σ₂′ e → OG.Go σ₂′ (bTerm (outOf sb)) nx′
+         → Σ Final (λ fin₂ → OG.Then bs′ nx′ σ₂′ e′ fin₂ × PMatch fin fin₂)
+         → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ (e ++ˡ e′) fin₂ × PMatch fin fin₂)
     gfin a sb La ran go (fin₂ , th , p) = fin₂ , rBlock (out-found a sb La) ran go th , p
 
     mutual
-      gsim : Checks → ∀ {a σ₁ σ₂ e fin} → Runs bs a σ₁ e fin → Ent a σ₁ σ₂ → Σ Final (λ fin₂ → Runs bs′ a σ₂ e fin₂ × PMatch fin fin₂)
+      gsim : Checks → ∀ {a σ₁ σ₂ e fin} → Runs bs a σ₁ e fin → Ent a σ₁ σ₂ → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ e fin₂ × PMatch fin fin₂)
       gsim C rCut E = fCut , rCut , pCut
       gsim C {a} {σ₁} {σ₂} (rOut nf) E = fOut a σ₂ , rOut (not-found a nf) , pOut (e-base E) (e-invf E)
       gsim C {a} (rBlock {b = b} lk x g th) E = gblock C a b x g th E (found a b lk)
       gsim C {a} (rStop {b = b} lk x) E = gstop C a b x E (found a b lk)
+      gsim C {a} (rStopIn {b = b} lk x) E = gstopIn C a b x E (found a b lk)
+
+      -- Cut inside a call of the statements.
+      gstopIn : Checks → ∀ (a : Integer) (b : Block) {σ₁ σ₂ e} → ExecCut σ₁ (bStmts b) e
+              → Ent a σ₁ σ₂ → Σ SB (λ sb → LA a ≡ HM.Just sb × HT.snd sb ≡ b)
+              → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ e fin₂ × PMatch fCut fin₂)
+      gstopIn C a .(HT.snd sb) x E (sb , La , refl) =
+        fCut , rStopIn (out-found a sb La)
+                 (block-cut CO {asg} (HT.fst sb) (HT.snd sb) (e-seed E sb La) (e-invf E)
+                    (widths-flags bs (HT.snd sb) (ch-widths C) (in-bs sb (sb-in a sb La)))
+                    (ch-stmts C (HT.snd sb) (in-bs sb (sb-in a sb La)))
+                    (clean-out asg (outOf sb) (clean-sb C a sb La)) x) , pCut
 
       gstop : Checks → ∀ (a : Integer) (b : Block) {σ₁ σ₁′ σ₂ e} → Exec σ₁ (bStmts b) σ₁′ e
             → Ent a σ₁ σ₂ → Σ SB (λ sb → LA a ≡ HM.Just sb × HT.snd sb ≡ b)
-            → Σ Final (λ fin₂ → Runs bs′ a σ₂ e fin₂ × PMatch fCut fin₂)
+            → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ e fin₂ × PMatch fCut fin₂)
       gstop C a .(HT.snd sb) x E (sb , La , refl) =
         gstop′ a sb La
           (block-stop CO {asg} (HT.fst sb) (HT.snd sb) (e-seed E sb La) (e-invf E)
@@ -629,13 +642,13 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
              (clean-out asg (outOf sb) (clean-sb C a sb La)) x)
 
       gstop′ : ∀ (a : Integer) (sb : SB) → LA a ≡ HM.Just sb → ∀ {σ₂ e}
-             → Σ St (λ st′ → Exec σ₂ (bStmts (outOf sb)) st′ e)
-             → Σ Final (λ fin₂ → Runs bs′ a σ₂ e fin₂ × PMatch fCut fin₂)
+             → Σ St (λ st′ → O.Exec σ₂ (bStmts (outOf sb)) st′ e)
+             → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ e fin₂ × PMatch fCut fin₂)
       gstop′ a sb La (st′ , ran) = fCut , rStop (out-found a sb La) ran , pCut
 
       gblock : Checks → ∀ (a : Integer) (b : Block) {σ₁ σ₁′ σ₂ e e′ nx fin} → Exec σ₁ (bStmts b) σ₁′ e → Go σ₁′ (bTerm b) nx → Then bs nx σ₁′ e′ fin
              → Ent a σ₁ σ₂ → Σ SB (λ sb → LA a ≡ HM.Just sb × HT.snd sb ≡ b)
-             → Σ Final (λ fin₂ → Runs bs′ a σ₂ (e ++ˡ e′) fin₂ × PMatch fin fin₂)
+             → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ (e ++ˡ e′) fin₂ × PMatch fin fin₂)
       gblock C a .(HT.snd sb) x g th E (sb , La , refl) =
         gblock′ C a sb La x g th E
           (block-sim CO {asg} (HT.fst sb) (HT.snd sb) (e-seed E sb La) (e-invf E)
@@ -646,7 +659,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
       gblock′ : Checks → ∀ (a : Integer) (sb : SB) → LA a ≡ HM.Just sb → ∀ {σ₁ σ₁′ σ₂ e e′ nx fin}
               → Exec σ₁ (bStmts (HT.snd sb)) σ₁′ e → Go σ₁′ (bTerm (HT.snd sb)) nx → Then bs nx σ₁′ e′ fin → Ent a σ₁ σ₂
               → BlockOut asg (HT.snd sb) (foldl (step pc) (HT._,_ [] (entryEnv (HT.fst sb) (HT.snd sb))) (bStmts (HT.snd sb))) σ₁′ σ₂ e nx
-              → Σ Final (λ fin₂ → Runs bs′ a σ₂ (e ++ˡ e′) fin₂ × PMatch fin fin₂)
+              → Σ Final (λ fin₂ → OG.Runs bs′ a σ₂ (e ++ˡ e′) fin₂ × PMatch fin fin₂)
       gblock′ C a sb La x g th E (block-out σ₂′ ran nx′ go rel K′ I′) =
         gfin a sb La ran go (gthen C a sb La x g E σ₂′ K′ I′ rel th)
 
@@ -654,7 +667,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
             → Exec σ₁ (bStmts (HT.snd sb)) σ₁′ e → Go σ₁′ (bTerm (HT.snd sb)) nx → Ent a σ₁ σ₂
             → (σ₂′ : St) → (K′ : Keeps asg (endOf sb) σ₁′ σ₂′) → InvF σ₁′ σ₂′
             → NextR (GoM.sf K′) nx nx′ → Then bs nx σ₁′ e′ fin
-            → Σ Final (λ fin₂ → Then bs′ nx′ σ₂′ e′ fin₂ × PMatch fin fin₂)
+            → Σ Final (λ fin₂ → OG.Then bs′ nx′ σ₂′ e′ fin₂ × PMatch fin fin₂)
       gthen C a sb La x g E σ₂′ K′ I′ nTo (tTo r) = gto (gsim C r (ent-next C sb La E x g K′ I′))
       gthen C a sb La x g E σ₂′ K′ I′ nEnd tEnd = fEnd σ₂′ , tEnd , pEnd (keeps-mk K′ I′ (λ k b ())) I′
       gthen C a sb La x g E σ₂′ K′ I′ (nRet {xs}) tRet =
@@ -665,15 +678,15 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
 
     propagate-all-sim : ∀ {σ₁ σ₂ e fin} → Checks → (∀ k b → Has k b (modesAtCalls pc) → BindOK k b σ₁ σ₂)
                       → Keeps asg emptyNM σ₁ σ₂ → InvF σ₁ σ₂ → Runs bs entry σ₁ e fin
-                      → Σ Final (λ fin₂ → Runs (propagateAll pc entry seeds bs) entry σ₂ e fin₂ × PMatch fin fin₂)
+                      → Σ Final (λ fin₂ → OG.Runs (propagateAll pc entry seeds bs) entry σ₂ e fin₂ × PMatch fin fin₂)
     propagate-all-sim {σ₂ = σ₂} {e} {fin} C MA K I r =
-      subst (λ z → Σ Final (λ f → Runs z entry σ₂ e f × PMatch fin f)) (sym all-out) (gsim C r (ent0 C MA K I))
+      subst (λ z → Σ Final (λ f → OG.Runs z entry σ₂ e f × PMatch fin f)) (sym all-out) (gsim C r (ent0 C MA K I))
 
     checked-true : Checks → (widthsOK pc bs && modesOK pc asg entry bs seeds && all (cleanOut pc asg) (propagateAll pc entry seeds bs)) ≡ True
     checked-true C = &&-I (ch-widths C) (&&-I (ch-modes C) (ch-clean C))
 
     propagate-checked-sim : ∀ {σ₁ σ₂ e fin} → Checks → (∀ k b → Has k b (modesAtCalls pc) → BindOK k b σ₁ σ₂)
                           → Keeps asg emptyNM σ₁ σ₂ → InvF σ₁ σ₂ → Runs bs entry σ₁ e fin
-                          → Σ Final (λ fin₂ → Runs (propagateChecked pc entry seeds bs) entry σ₂ e fin₂ × PMatch fin fin₂)
+                          → Σ Final (λ fin₂ → OG.Runs (propagateChecked pc entry seeds bs) entry σ₂ e fin₂ × PMatch fin fin₂)
     propagate-checked-sim {σ₂ = σ₂} {e} {fin} C MA K I r =
-      subst (λ z → Σ Final (λ f → Runs z entry σ₂ e f × PMatch fin f)) (sym (if-T (checked-true C))) (propagate-all-sim C MA K I r)
+      subst (λ z → Σ Final (λ f → OG.Runs z entry σ₂ e f × PMatch fin f)) (sym (if-T (checked-true C))) (propagate-all-sim C MA K I r)

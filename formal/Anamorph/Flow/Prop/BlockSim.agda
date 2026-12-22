@@ -42,6 +42,7 @@ open import Anamorph.Flow.Prop.Values
 open import Anamorph.Flow.Prop.Assign using (Links; reg-ty; any-mem-F; module Assign)
 open import Anamorph.Flow.Prop.Stmts
 open import Anamorph.Flow.Prop.Block using (taken; sets-cm; rev-same)
+open import Anamorph.Flow.Prop.Emit using (Suf)
 import Data.List.Base
 open import Anamorph.Prim using (subI)
 open import Anamorph.Prim.Names
@@ -53,18 +54,18 @@ mentions-in : ∀ (r : Reg) (rs : List Reg) → r ∈R rs → elem (regName r) (
 mentions-in r (r ∷ rs) here      = ||-l (elem (regName r) (HP.map regName rs)) (eqS-refl (regName r))
 mentions-in r (s ∷ rs) (there i) = ||-r (regName r == regName s) (mentions-in r rs i)
 
-module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
-                (FK : Copy.FreshOK cfg pc F RF Wd) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
+module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+                (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
                 (SP : ∀ {asg env σ₁ σ₂} → Rels.Keeps cfg pc F RF asg env σ₁ σ₂ → Rels.Keeps cfg pc F RF asg (withSplits pc env) σ₁ σ₂)
                 (LK : Links cfg pc) where
   open RegFile RF
   open Rels cfg pc F RF
   open Run cfg F RF Wd
-  open Copy cfg pc F RF Wd using (fresh-virtual)
-  open Flags cfg pc F RF Wd
-  open Keep cfg pc F RF Wd FK FO pm
-  open Stmts cfg pc F RF Wd FK FO pm SP LK
-  open Assign cfg pc F RF Wd FK FO pm SP LK using (Sim; zs; shape; after; ran; kept)
+  open Copy cfg pc F RF Wd′ using (fresh-virtual)
+  open Flags cfg pc F RF Wd′
+  open Keep cfg pc F RF Wd′ FK FO pm
+  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK
+  open Assign cfg pc F RF Wd′ FK FO pm SP LK using (Sim; zs; shape; after; ran; kept)
 
   -- -------------------------------------------------------------------------
   -- Every flag in its variable
@@ -212,6 +213,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
   -- its values substituted)
 
   open Graph cfg F RF Wd
+  module OG = Graph cfg F RF Wd′
   open PropValues cfg pc F RF FO pm
 
   data NextR (g : Expr → Expr) : Next → Next → Set where
@@ -232,7 +234,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     tval e T c h = trans (hyb-same (SP K) (sf e) c) (substV (SP K) e (t-input T) (t-ty T) h)
 
     go-sim : ∀ (t : Term) {nx} → TermIn t → (∀ e → In e (termExprs (mapTerm sf t)) → Clean asg e) → Go σ₁ t nx
-           → Σ Next (λ nx′ → Go σ₂ (mapTerm sf t) nx′ × NextR sf nx nx′)
+           → Σ Next (λ nx′ → OG.Go σ₂ (mapTerm sf t) nx′ × NextR sf nx nx′)
     go-sim (TRet xs)      T C gRet           = _ , gRet , nRet
     go-sim TEnd           T C gEnd           = goEnd , gEnd , nEnd
     go-sim (TFall n)      T C gFall          = goTo n , gFall , nTo
@@ -248,9 +250,9 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     constructor block-out
     field
       o-st    : St
-      o-ran   : Exec σ₂ (bStmts (fst (blockFrom pc b s0))) o-st e
+      o-ran   : O.Exec σ₂ (bStmts (fst (blockFrom pc b s0))) o-st e
       o-nx    : Next
-      o-go    : Go o-st (bTerm (fst (blockFrom pc b s0))) o-nx
+      o-go    : OG.Go o-st (bTerm (fst (blockFrom pc b s0))) o-nx
       o-rel   : NextR (substE pc (withSplits pc (snd (blockFrom pc b s0)))) nx o-nx
       o-keeps : Keeps asg (snd (blockFrom pc b s0)) σ₁′ o-st
       o-invf  : InvF σ₁′ o-st
@@ -277,13 +279,13 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
   block-fin″ : ∀ {asg σ₁′ σ₂ e nx} (b : Block) (s0 : State) (env0 : Env)
              → (S : Sim asg σ₁′ σ₂ e (HT._,_ [] env0) s0)
              → (g : Grew asg σ₁′ (after S) s0 (keepAll pc (fst s0) (snd s0))) → J2 (snd (keepAll pc (fst s0) (snd s0))) []
-             → Σ Next (λ nx′ → Go (after g) (mapTerm (substE pc (withSplits pc (endOut s0 (keepAll pc (fst s0) (snd s0))))) (bTerm b)) nx′
+             → Σ Next (λ nx′ → OG.Go (after g) (mapTerm (substE pc (withSplits pc (endOut s0 (keepAll pc (fst s0) (snd s0))))) (bTerm b)) nx′
                               × NextR (substE pc (withSplits pc (endOut s0 (keepAll pc (fst s0) (snd s0))))) nx nx′)
              → BlockOut asg b s0 σ₁′ σ₂ e nx
   block-fin″ {σ₂ = σ₂} {e = e} b s0 env0 S g J (nx′ , go′ , rel) =
     block-out (after g)
-      (subst (λ l → Exec σ₂ l (after g) e) (sym (out-rev s0 (keepAll pc (fst s0) (snd s0)) (zs S) (zs g) (shape S) (shape g)))
-             (subst (Exec σ₂ (reverse (zs S) ++ˡ reverse (zs g)) (after g)) (++-identityʳ e) (exec-++ (ran S) (ran g))))
+      (subst (λ l → O.Exec σ₂ l (after g) e) (sym (out-rev s0 (keepAll pc (fst s0) (snd s0)) (zs S) (zs g) (shape S) (shape g)))
+             (subst (O.Exec σ₂ (reverse (zs S) ++ˡ reverse (zs g)) (after g)) (++-identityʳ e) (exec-++ (ran S) (ran g))))
       nx′ go′ rel
       (endOut-keeps s0 (keepAll pc (fst s0) (snd s0)) g (kept S))
       (end-invf (kept g) J)
@@ -321,18 +323,18 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
   stop-fin : ∀ {asg σ₁′ σ₂ e} (b : Block) (s0 : State) (env0 : Env)
            → (S : Sim asg σ₁′ σ₂ e (HT._,_ [] env0) s0)
            → Σ (Grew asg σ₁′ (after S) s0 (keepAll pc (fst s0) (snd s0))) (λ _ → J2 (snd (keepAll pc (fst s0) (snd s0))) [])
-           → Σ St (λ st′ → Exec σ₂ (bStmts (fst (blockFrom pc b s0))) st′ e)
+           → Σ St (λ st′ → O.Exec σ₂ (bStmts (fst (blockFrom pc b s0))) st′ e)
   stop-fin {σ₂ = σ₂} {e = e} b s0 env0 S (g , J) =
     after g ,
-      subst (λ l → Exec σ₂ l (after g) e) (sym (out-rev s0 (keepAll pc (fst s0) (snd s0)) (zs S) (zs g) (shape S) (shape g)))
-            (subst (Exec σ₂ (reverse (zs S) ++ˡ reverse (zs g)) (after g)) (++-identityʳ e) (exec-++ (ran S) (ran g)))
+      subst (λ l → O.Exec σ₂ l (after g) e) (sym (out-rev s0 (keepAll pc (fst s0) (snd s0)) (zs S) (zs g) (shape S) (shape g)))
+            (subst (O.Exec σ₂ (reverse (zs S) ++ˡ reverse (zs g)) (after g)) (++-identityʳ e) (exec-++ (ran S) (ran g)))
 
   block-stop : ∀ (CO : CallOK) {asg σ₁ σ₁′ σ₂ e} (seed0 : Env) (b : Block)
              → Keeps asg seed0 σ₁ σ₂ → InvF σ₁ σ₂ → FlagsW b
              → (∀ s → In s (bStmts b) → StmtIn asg s)
              → OutOK asg (bStmts (fst (propagateBlock pc seed0 b)))
              → Exec σ₁ (bStmts b) σ₁′ e
-             → Σ St (λ st′ → Exec σ₂ (bStmts (fst (propagateBlock pc seed0 b))) st′ e)
+             → Σ St (λ st′ → O.Exec σ₂ (bStmts (fst (propagateBlock pc seed0 b))) st′ e)
   block-stop CO {asg} seed0 b K I W SI O x =
     stop-fin b (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b)) (entryEnv seed0 b)
       (steps-sim CO (HT._,_ [] (entryEnv seed0 b)) (bStmts b) (entry-keeps CO seed0 b K I W) SI x
@@ -341,3 +343,26 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
          (kept (steps-sim CO (HT._,_ [] (entryEnv seed0 b)) (bStmts b) (entry-keeps CO seed0 b K I W) SI x
                   (out-suf {asg} (keepAll-suf (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b))) (out-rr {asg} O))))
          (out-rr {asg} O))
+
+  -- Cut inside a call of the statements: the block propagated is cut alike.
+  open RunL cfg F RF using (cut-++ʳ)
+
+  cut-out : ∀ {σ₂ e} (b : Block) (s0 : State) → Suf (fst s0) (fst (keepAll pc (fst s0) (snd s0)))
+          → Σ (List Stmt) (λ zz → (fst s0 ≡ zz ++ˡ []) × O.ExecCut σ₂ (reverse zz) e)
+          → O.ExecCut σ₂ (bStmts (fst (blockFrom pc b s0))) e
+  cut-out {σ₂} {e} b s0 (zk , ek) (zz , ez , q) =
+    subst (λ l → O.ExecCut σ₂ l e)
+          (sym (trans (rev-same (fst (keepAll pc (fst s0) (snd s0)))) (trans (cong reverse ek) (reverse-++ zk (fst s0)))))
+          (cut-++ʳ (subst (λ l → O.ExecCut σ₂ (reverse l) e) (sym (trans ez (++-identityʳ zz))) q))
+
+  block-cut : ∀ (CO : CallOK) {asg σ₁ σ₂ e} (seed0 : Env) (b : Block)
+            → Keeps asg seed0 σ₁ σ₂ → InvF σ₁ σ₂ → FlagsW b
+            → (∀ s → In s (bStmts b) → StmtIn asg s)
+            → OutOK asg (bStmts (fst (propagateBlock pc seed0 b)))
+            → ExecCut σ₁ (bStmts b) e
+            → O.ExecCut σ₂ (bStmts (fst (propagateBlock pc seed0 b))) e
+  block-cut CO {asg} seed0 b K I W SI O x =
+    cut-out b (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b))
+      (keepAll-suf (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b)))
+      (steps-cut CO (HT._,_ [] (entryEnv seed0 b)) (bStmts b) (entry-keeps CO seed0 b K I W) SI x
+         (out-suf {asg} (keepAll-suf (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b))) (out-rr {asg} O)))

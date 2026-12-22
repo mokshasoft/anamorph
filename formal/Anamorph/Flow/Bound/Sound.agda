@@ -132,7 +132,7 @@ keys-trim g hg (x ∷ xs) = cong₂ (λ k r → (k HT., g x) ∷ r) (hg x) (keys
 module BoundSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
-  open Steps cfg F RF Wd
+  open Steps cfg F RF Wd Wd
   open Graph cfg F RF Wd
   open CEnv cfg F RF Wd FO
 
@@ -372,6 +372,7 @@ module BoundSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
       sim o g rCut = rCut
       sim {a} o g (rOut h) = rOut (missing a h)
       sim {a} o g (rStop {b = b} h x) = rStop (found a b h) x
+      sim {a} o g (rStopIn {b = b} h c) = rStopIn (found a b h) c
       sim {a} {σ} o g (rBlock {b = b} h x gb th) =
         sim-blk a b h x gb th (go-trim b (bTerm b) (λ e cs v eq ev → g b e cs v h x eq ev) gb)
           (knownAll-ok emptyNM (bStmts b) o (calls-at a b h) (empty-ok σ σ) x)

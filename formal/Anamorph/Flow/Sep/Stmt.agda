@@ -17,7 +17,7 @@ open import Haskell.Prim using (if_then_else_; magic)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
 open import Data.List.Base using (List; []; _∷_) renaming (_++_ to _++ˡ_; foldl to foldlˡ)
-open import Data.List.Properties using (++-identityʳ)
+open import Data.List.Properties using (++-identityʳ; ++-assoc)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
 open import Data.Nat.Base as ℕ using (ℕ)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂; ∃-syntax)
@@ -206,25 +206,65 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
         ; r-okO   = r-okO (p-rel P)
         ; r-okF   = r-okF (p-rel P) } }
 
+  exec-cut-h : ∀ {σ σ′ a b e e′} → RF.Exec σ a σ′ e → RF.ExecCut σ′ b e′ → RF.ExecCut σ (a HP.++ b) (e ++ˡ e′)
+  exec-cut-h RF.xNil ys = ys
+  exec-cut-h {σ} {σ′} {s ∷ a} {b} {e′ = e″} (RF.xCons {e = e₁} {e′ = e₂} x xs) ys =
+    subst (RF.ExecCut σ (s ∷ (a HP.++ b))) (sym (++-assoc e₁ e₂ e″)) (RF.cThere x (exec-cut-h xs ys))
+
+  cut-h : ∀ {σ a b e} → RF.ExecCut σ a e → RF.ExecCut σ (a HP.++ b) e
+  cut-h (RF.cHere k)     = RF.cHere k
+  cut-h (RF.cThere x xs) = RF.cThere x (cut-h xs)
+
+  -- Reading the arguments through the views keeps where each goes.
+  rdArg-regs : ∀ h (args : List Arg) → map argReg (map (rdArg h) args) ≡ map argReg args
+  rdArg-regs h []       = refl
+  rdArg-regs h (a ∷ as) = cong (argReg a ∷_) (rdArg-regs h as)
+
   -- A call: the relation after the clobbers (Calls.call-rel), then after
   -- the results, which both worlds give alike (the convention's premise).
-  st-call : ∀ {h σ τ t c args rs tv avs} → SRel h σ τ → StmtOK (Call t c args rs)
-          → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs
-          → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc c σ (p-τ P)
-          → StOK (call Wo tv avs c σ) τ (stmtS sc VS h (Call t c args rs)) (ECall tv avs ∷ [])
-  st-call {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} R (okt , oka , okr) et ea P sees = record
-    { t-τ   = call Wf tv avs c (p-τ P)
+  st-call2 : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
+           → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
+           → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs)))
+           → Σ St (λ τ′ → done Wf tv (map argReg args) avs c (p-τ P) τ′ ev × SepGives sc c σ′ τ′)
+           → StOK σ′ τ (stmtS sc VS h (Call t c args rs)) ev
+  st-call2 {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {σ′} {ev} R (okt , oka , okr) et ea d P (τ′ , dF , G) = record
+    { t-τ   = τ′
     ; t-ex  = fin-ex (p-ex P) (RF.xCall (rd-v (p-rel P) t okt (p-wh P t in-here) et)
-                                        (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea))
-    ; t-rel = subst (λ z → SRel z (call Wo tv avs c σ) (call Wf tv avs c (p-τ P)))
+                                        (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea)
+                                        (subst (λ z → done Wf tv z avs c (p-τ P) τ′ ev)
+                                               (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) dF))
+    ; t-rel = subst (λ z → SRel z σ′ τ′)
                 (sym (foldl-same (wrote VS) (clobbered VS (scClobbers sc c) (snd (syncsOf mi VS h (Call t c args rs))))
                                  (map (λ x → regName (resVar x)) rs)))
-                (res-all (K sc c) {call Wo tv avs c σ} {call Wf tv avs c (p-τ P)}
-                   (λ iu k → sym (c-give-whole tv avs c σ (p-τ P) sees iu k))
-                   (λ iu tp k → sym (c-give-part tv avs c σ (p-τ P) sees iu tp k))
+                (res-all (K sc c) {σ′} {τ′}
+                   (λ iu k → sym (sp-whole G iu k))
+                   (λ iu tp k → sym (sp-part G iu tp k))
                    (map (λ x → regName (resVar x)) rs)
-                   (call-rel (p-rel P) tv avs c sees)
+                   (call-rel (p-rel P) d dF G)
                    okr) }
+
+  st-call : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
+          → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
+          → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc c σ (p-τ P)
+          → StOK σ′ τ (stmtS sc VS h (Call t c args rs)) ev
+  st-call R ok et ea d P sees = st-call2 R ok et ea d P (c-step sees d)
+
+  -- A call cut inside: what Sep.stmtS gives for it is cut alike.
+  record CutOK (τ : St) (q : List Stmt HT.× Held) (ev : List Event) : Set where
+    field
+      c-ex : RF.ExecCut τ (fst q) ev
+  open CutOK public
+
+  st-cut : ∀ {h σ τ t c args rs tv avs ev} → SRel h σ τ → StmtOK (Call t c args rs)
+         → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → cut Wo tv (map argReg args) avs c σ ev
+         → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc c σ (p-τ P)
+         → CutOK τ (stmtS sc VS h (Call t c args rs)) ev
+  st-cut {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {ev} R (okt , oka , okr) et ea k P sees = record
+    { c-ex = exec-cut-h (p-ex P)
+               (RF.cHere (RF.xCallCut (rd-v (p-rel P) t okt (p-wh P t in-here) et)
+                                      (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea)
+                                      (subst (λ z → cut Wf tv z avs c (p-τ P) ev)
+                                             (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) (c-cut sees k)))) }
 
   -- A comment or an intrinsic: nothing runs, nothing changes.
   st-nop : ∀ {h σ τ s} → SRel h σ τ → (P : Pre σ τ [] (syncFor mi VS h [])) → RF.Exec1 (p-τ P) s (p-τ P) []
@@ -236,9 +276,16 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   stmt-ok : ∀ {h σ τ s σ′ ev} → SRel h σ τ → StmtOK s → RO.Exec1 σ s σ′ ev → StOK σ′ τ (stmtS sc VS h s) ev
   stmt-ok R ok (RO.xAssign {e = e} ev) = st-assign R ok ev (pre-for R (e ∷ []))
   stmt-ok R ok (RO.xStore {a = a} {e = e} ea ee) = st-store R ok ea ee (pre-for R (a ∷ e ∷ []))
-  stmt-ok R ok (RO.xCall {t = t} {c = Std ks} {args = args} et ea) =
-    st-call R ok et ea (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
-  stmt-ok R ok (RO.xCall {t = t} {c = Own ks} {args = args} et ea) =
-    st-call R ok et ea (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
+  stmt-ok R ok (RO.xCall {t = t} {c = Std ks} {args = args} et ea d) =
+    st-call R ok et ea d (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
+  stmt-ok R ok (RO.xCall {t = t} {c = Own ks} {args = args} et ea d) =
+    st-call R ok et ea d (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
   stmt-ok R ok RO.xComment   = st-nop R (pre-for R []) RF.xComment
   stmt-ok R ok RO.xIntrinsic = st-nop R (pre-for R []) RF.xIntrinsic
+
+  -- One statement cut inside a call: what Sep.stmtS gives for it is cut alike.
+  stmt-cut : ∀ {h σ τ s ev} → SRel h σ τ → StmtOK s → RO.Cut1 σ s ev → CutOK τ (stmtS sc VS h s) ev
+  stmt-cut R ok (RO.xCallCut {t = t} {c = Std ks} {args = args} et ea k) =
+    st-cut R ok et ea k (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
+  stmt-cut R ok (RO.xCallCut {t = t} {c = Own ks} {args = args} et ea k) =
+    st-cut R ok et ea k (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))

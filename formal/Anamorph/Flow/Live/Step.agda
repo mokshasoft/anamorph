@@ -17,6 +17,7 @@ open import Data.List.Base using (foldr) renaming (_++_ to _++ˡ_)
 open import Data.List.Properties using (++-identityʳ)
 open import Data.Maybe.Base using (_>>=_; just)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Product.Base using (Σ) renaming (_,_ to _,ᵖ_)
 open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst)
 open import Anamorph.IR.Typing using (bits; _∶_)
 
@@ -30,12 +31,13 @@ open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
 
-module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) where
   open RegFile RF
   open Run cfg F RF Wd
+  module O = Run cfg F RF Wd′
 
-  one : ∀ {σ s σ′ e} → Exec1 σ s σ′ e → Exec σ (s ∷ []) σ′ e
-  one {σ} {s} {σ′} {e} x = subst (Exec σ (s ∷ []) σ′) (++-identityʳ e) (xCons x xNil)
+  one : ∀ {σ s σ′ e} → O.Exec1 σ s σ′ e → O.Exec σ (s ∷ []) σ′ e
+  one {σ} {s} {σ′} {e} x = subst (O.Exec σ (s ∷ []) σ′) (++-identityʳ e) (xCons x xNil)
 
   -- What the second state does: a run of what was kept, seen as the first
   -- was, to a state that agrees on L.
@@ -43,7 +45,7 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     constructor out-ok
     field
       σ₂′ : St
-      run : Exec σ₂ out σ₂′ e
+      run : O.Exec σ₂ out σ₂′ e
       agr : Agree cfg RF L σ₁′ σ₂′
 
   Sim : List Stmt → Stmt → NameSet → NameSet → Set
@@ -160,20 +162,40 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   data CallKills : Conv → String → Set where
     kills-std : ∀ {ks n} → Killed cfg n (lcClobbers cfg (Std ks)) → CallKills (Std ks) n
 
-  -- The premise, of each call: what it gives (each register, and memory)
-  -- depends on what it reads, and of a register it does not change all of
-  -- (nor gives as a result) on that register. Of the function its target
-  -- names, where the target is read.
+  -- What a call done in the input's world from σ₁ gives, done in the
+  -- output's from σ₂.
+  record CallGives (c : Conv) (was : List Res) (σ₁ σ₂ σ₁′ σ₂′ : St) : Set where
+    constructor gives-ok
+    field
+      g-mem  : SameMem σ₁′ σ₂′
+      g-ok₁  : Ok (regs σ₁′)
+      g-ok₂  : Ok (regs σ₂′)
+      g-regs : ∀ n → n ∈N resNames was ⊎ CallKills c n ⊎ regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n
+  open CallGives public
+
+  -- The premise, of each call: from states that agree on what it reads (and
+  -- memory), a call done in the input's world is done in the output's, the
+  -- same seen, and what it gives (each register, and memory) agrees, but a
+  -- register it changes all of (or gives as a result) where it did not
+  -- before; a cut inside it is too. Of the function its target names, where
+  -- the target is read.
   record CallSpec (t : Expr) (c : Conv) (args : List Arg) (was : List Res) : Set where
     field
       sees  : ∀ n → n ∈N argNames t args → n ∈N callReads t c args
-      okC   : ∀ tv avs σ → Ok (regs σ) → Ok (regs (call Wd tv avs c σ))
-      memC  : ∀ tv avs σ₁ σ₂ → evalS σ₁ t ≡ just tv → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
-            → SameMem (call Wd tv avs c σ₁) (call Wd tv avs c σ₂)
-      gives : ∀ tv avs σ₁ σ₂ n → evalS σ₁ t ≡ just tv → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
-            → n ∈N resNames was ⊎ CallKills c n ⊎ regs σ₁ n ≡ regs σ₂ n
-            → regs (call Wd tv avs c σ₁) n ≡ regs (call Wd tv avs c σ₂) n
+      stepC : ∀ {tv avs σ₁ σ₂ σ₁′ ev} → evalS σ₁ t ≡ just tv → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
+            → Ok (regs σ₁) → Ok (regs σ₂) → done Wd tv (map argReg args) avs c σ₁ σ₁′ ev
+            → Σ St (λ σ₂′ → done Wd′ tv (map argReg args) avs c σ₂ σ₂′ ev × CallGives c was σ₁ σ₂ σ₁′ σ₂′)
+      cutC  : ∀ {tv avs σ₁ σ₂ ev} → evalS σ₁ t ≡ just tv → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
+            → Ok (regs σ₁) → Ok (regs σ₂) → cut Wd tv (map argReg args) avs c σ₁ ev → cut Wd′ tv (map argReg args) avs c σ₂ ev
   open CallSpec public
+
+  -- A call keeps the input's register file's states.
+  call-ok2 : ∀ {c was σ σ′ tv gs avs ev} → Σ St (λ σ₂′ → done Wd′ tv gs avs c σ σ₂′ ev × CallGives c was σ σ σ′ σ₂′) → Ok (regs σ′)
+  call-ok2 (σ₂′ ,ᵖ (d₂ , G)) = g-ok₁ G
+
+  call-ok : ∀ {t c args was tv avs σ σ′ ev} → CallSpec t c args was → evalS σ t ≡ just tv → Ok (regs σ)
+          → done Wd tv (map argReg args) avs c σ σ′ ev → Ok (regs σ′)
+  call-ok cs et o d = call-ok2 (stepC cs et (λ _ _ → refl) (λ _ → refl) o o d)
 
   -- By the convention, what it sees it reads.
   std-sees : ∀ (t : Expr) (ks : List Reg) (args : List Arg) (n : String) → n ∈N argNames t args → n ∈N callReads t (Std ks) args
@@ -195,12 +217,30 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   after-or was L n t = after-or′ was L n t (bool (memberN n (resNames was)))
 
   -- The target and arguments evaluate alike, so the call is seen alike.
-  call-exec : ∀ {σ₁ σ₂ tv avs} (t : Expr) (c : Conv) (args : List Arg) (was res : List Res) → SameOn (argNames t args) σ₁ σ₂ → SameMem σ₁ σ₂
-            → evalS σ₁ t ≡ just tv → evalAll σ₁ (map argVal args) ≡ just avs
-            → Exec1 σ₂ (Call t c args res) (call Wd tv avs c σ₂) (ECall tv avs ∷ [])
-  call-exec t c args was res h m et ea =
+  call-exec : ∀ {σ₁ σ₂ σ₂′ tv avs ev} (t : Expr) (c : Conv) (args : List Arg) (was res : List Res) → SameOn (argNames t args) σ₁ σ₂ → SameMem σ₁ σ₂
+            → evalS σ₁ t ≡ just tv → evalAll σ₁ (map argVal args) ≡ just avs → done Wd′ tv (map argReg args) avs c σ₂ σ₂′ ev
+            → O.Exec1 σ₂ (Call t c args res) σ₂′ ev
+  call-exec t c args was res h m et ea d =
     xCall (trans (sym (evalS-same t (λ n u → h n (∈-unionˡ n (namesE t) _ u)) m)) et)
-          (trans (sym (evalAll-same (map argVal args) (λ n u → h n (∈-unionʳ n (namesE t) _ u)) m)) ea)
+          (trans (sym (evalAll-same (map argVal args) (λ n u → h n (∈-unionʳ n (namesE t) _ u)) m)) ea) d
+
+  -- The call cut inside, seen alike.
+  call-cut : ∀ {σ₁ σ₂ tv avs ev} (t : Expr) (c : Conv) (args : List Arg) (res : List Res) → SameOn (argNames t args) σ₁ σ₂ → SameMem σ₁ σ₂
+           → evalS σ₁ t ≡ just tv → evalAll σ₁ (map argVal args) ≡ just avs → cut Wd′ tv (map argReg args) avs c σ₂ ev
+           → O.Cut1 σ₂ (Call t c args res) ev
+  call-cut t c args res h m et ea k =
+    xCallCut (trans (sym (evalS-same t (λ n u → h n (∈-unionˡ n (namesE t) _ u)) m)) et)
+             (trans (sym (evalAll-same (map argVal args) (λ n u → h n (∈-unionʳ n (namesE t) _ u)) m)) ea) k
+
+  -- A call's step, from what its premise gives.
+  call-out : ∀ {σ₁ σ₂ σ₁′ tv avs ev L} (t : Expr) (c : Conv) (args : List Arg) (was res : List Res)
+           → SameOn (argNames t args) σ₁ σ₂ → SameMem σ₁ σ₂ → evalS σ₁ t ≡ just tv → evalAll σ₁ (map argVal args) ≡ just avs
+           → (∀ n → n ∈N L → n ∈N resNames was ⊎ CallKills c n ⊎ regs σ₁ n ≡ regs σ₂ n)
+           → Σ St (λ σ₂′ → done Wd′ tv (map argReg args) avs c σ₂ σ₂′ ev × CallGives c was σ₁ σ₂ σ₁′ σ₂′)
+           → Out σ₂ (Call t c args res ∷ []) ev L σ₁′
+  call-out t c args was res h m et ea nm (σ₂′ ,ᵖ (d , g)) =
+    out-ok σ₂′ (one (call-exec t c args was res h m et ea d))
+      (agree (λ n u → g-regs g n (nm n u)) (g-mem g) (g-ok₁ g) (g-ok₂ g))
 
   -- By the convention
   module _ (t : Expr) (ks : List Reg) (args : List Arg) (was : List Res) (L : NameSet) where
@@ -242,12 +282,16 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
 
     std-call-sim : CallSpec t (Std ks) args was
                  → Sim (Call t (Std ks) args (newRes t was L) ∷ []) (Call t (Std ks) args was) L′ L
-    std-call-sim cs {σ₁} {σ₂} a (xCall {tv = tv} {avs = avs} et ea) =
-      out-ok (call Wd tv avs (Std ks) σ₂)
-        (one (call-exec t (Std ks) args was (newRes t was L) (λ n u → std-reads a n (sees cs n u)) (mem a) et ea))
-        (agree (λ n u → gives cs tv avs σ₁ σ₂ n et (std-reads a) (mem a) (std-name a n (after-or was L n u)))
-               (memC cs tv avs σ₁ σ₂ et (std-reads a) (mem a))
-               (okC cs tv avs σ₁ (ok₁ a)) (okC cs tv avs σ₂ (ok₂ a)))
+    std-call-sim cs {σ₁} {σ₂} a (xCall et ea d) =
+      call-out t (Std ks) args was (newRes t was L) (λ n u → std-reads a n (sees cs n u)) (mem a) et ea
+        (λ n u → std-name a n (after-or was L n u))
+        (stepC cs et (std-reads a) (mem a) (ok₁ a) (ok₂ a) d)
+
+    std-call-cut : CallSpec t (Std ks) args was → ∀ {σ₁ σ₂ e} → Agree cfg RF L′ σ₁ σ₂ → Cut1 σ₁ (Call t (Std ks) args was) e
+                 → O.Cut1 σ₂ (Call t (Std ks) args (newRes t was L)) e
+    std-call-cut cs a (xCallCut et ea k) =
+      call-cut t (Std ks) args (newRes t was L) (λ n u → std-reads a n (sees cs n u)) (mem a) et ea
+        (cutC cs et (std-reads a) (mem a) (ok₁ a) (ok₂ a) k)
 
   -- With a convention of its own
   module _ (t : Expr) (ks : List Reg) (args : List Arg) (was : List Res) (L : NameSet) where
@@ -266,12 +310,16 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
 
     own-call-sim : CallSpec t (Own ks) args was
                  → Sim (Call t (Own ks) args (newRes t was L) ∷ []) (Call t (Own ks) args was) L′ L
-    own-call-sim cs {σ₁} {σ₂} a (xCall {tv = tv} {avs = avs} et ea) =
-      out-ok (call Wd tv avs (Own ks) σ₂)
-        (one (call-exec t (Own ks) args was (newRes t was L) (λ n u → own-reads a n (sees cs n u)) (mem a) et ea))
-        (agree (λ n u → gives cs tv avs σ₁ σ₂ n et (own-reads a) (mem a) (own-name a n (after-or was L n u)))
-               (memC cs tv avs σ₁ σ₂ et (own-reads a) (mem a))
-               (okC cs tv avs σ₁ (ok₁ a)) (okC cs tv avs σ₂ (ok₂ a)))
+    own-call-sim cs {σ₁} {σ₂} a (xCall et ea d) =
+      call-out t (Own ks) args was (newRes t was L) (λ n u → own-reads a n (sees cs n u)) (mem a) et ea
+        (λ n u → own-name a n (after-or was L n u))
+        (stepC cs et (own-reads a) (mem a) (ok₁ a) (ok₂ a) d)
+
+    own-call-cut : CallSpec t (Own ks) args was → ∀ {σ₁ σ₂ e} → Agree cfg RF L′ σ₁ σ₂ → Cut1 σ₁ (Call t (Own ks) args was) e
+                 → O.Cut1 σ₂ (Call t (Own ks) args (newRes t was L)) e
+    own-call-cut cs a (xCallCut et ea k) =
+      call-cut t (Own ks) args (newRes t was L) (λ n u → own-reads a n (sees cs n u)) (mem a) et ea
+        (cutC cs et (own-reads a) (mem a) (ok₁ a) (ok₂ a) k)
 
   -- -------------------------------------------------------------------------
   -- Every statement, and a list of them

@@ -46,7 +46,7 @@ data Final : Set where
   fOut : Integer → St → Final
   fCut : Final
 
-module Graph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module GraphCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   open Run cfg F RF Wd
 
   data Go (σ : St) : Term → Next → Set where
@@ -68,6 +68,7 @@ module Graph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
       -- cut after a block's statements, before its end: the calls of a
       -- block whose end cannot be taken are seen too
       rStop  : ∀ {a b σ σ′ e} → lookupM a (byAddr bs) ≡ HM.Just b → Exec σ (bStmts b) σ′ e → Runs bs a σ e fCut
+      rStopIn : ∀ {a b σ e} → lookupM a (byAddr bs) ≡ HM.Just b → ExecCut σ (bStmts b) e → Runs bs a σ e fCut
       rOut   : ∀ {a σ} → lookupM a (byAddr bs) ≡ HM.Nothing → Runs bs a σ [] (fOut a σ)
       rBlock : ∀ {a b σ σ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b
              → Exec σ (bStmts b) σ′ e → Go σ′ (bTerm b) nx → Then bs nx σ′ e′ fin
@@ -78,3 +79,8 @@ module Graph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
       tTo  : ∀ {a σ e fin} → Runs bs a σ e fin → Then bs (goTo a) σ e fin
       tRet : ∀ {xs σ} → Then bs (goRet xs) σ [] (fRet xs σ)
       tEnd : ∀ {σ} → Then bs goEnd σ [] (fEnd σ)
+
+-- As Flow.Sem's Run: the constructors those of every world.
+module Graph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+  open GraphCore cfg F RF Wd public hiding (gRet; gEnd; gFall; gGoto; gIfT; gIfF; gSw; rCut; rStop; rStopIn; rOut; rBlock; tTo; tRet; tEnd)
+  open GraphCore cfg F RF public using (gRet; gEnd; gFall; gGoto; gIfT; gIfF; gSw; rCut; rStop; rStopIn; rOut; rBlock; tTo; tRet; tEnd)

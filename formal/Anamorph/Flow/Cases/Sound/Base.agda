@@ -180,10 +180,10 @@ in-map-inv f (x ∷ xs) y (in-there i) = proj₁ (in-map-inv f xs y i) , in-ther
 module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
-  open Steps cfg F RF Wd
+  open Steps cfg F RF Wd Wd
   open Graph cfg F RF Wd
-  open Dse cfg F RF Wd FO
-  open Back cfg F RF Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd FO σ₀)
+  open Dse cfg F RF Wd Wd FO
+  open Back cfg F RF Wd Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd Wd FO σ₀)
   open CEnv cfg F RF Wd FO
 
   module Inst (pe : PartsEquiv) (bs : List Block) (a0 : Integer) (x : Expr) (cs : Cases) (lv : AddrMap NameSet)

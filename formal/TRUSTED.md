@@ -159,12 +159,14 @@ on what every return keeps; else on `lcAll`; all of memory).
 - **Calls, of the world** (`FoldWorld`, `OwnWorld`): a call by the
   convention depends on memory, on the slots its target may read
   (`lcCallRd` of the target, read to that value) and on nothing else (its
-  arguments are passed by value): it changes the registers it kills from
-  that alone, and leaves the others (`fw-reg`, `fw-mem`); a helper with its
-  own convention depends on the machine's registers and memory, and leaves
-  a register or changes it from those (`ow-call`). From states that agree
-  everywhere, any call gives states that agree (`fw-ext`). The register
-  file stays one it can be in (`fw-ok`). These are what `CallSpec` asks of
+  arguments are passed by value): what the input's world gives from one
+  state, the output's gives from a state alike there, changing the
+  registers it kills from that alone and leaving the others (`fw-std`,
+  `StdGives`; cut alike, `fw-std-cut`); a helper with its own convention
+  depends on the machine's registers and memory, and leaves a register or
+  changes it from those (`ow-call`, `ow-cut`). From states that agree
+  everywhere, any call gives states that agree (`fw-ext`, `fw-ext-cut`).
+  The register file stays one it can be in (`fw-ok₁`, `fw-ok₂`). These are what `CallSpec` asks of
   each call, stated once for every call a round makes.
 - **The configuration** (`ResCfg`, `RetCfg`): the results `lcResults`
   gives a call by the convention are registers it kills, and those of a
@@ -212,9 +214,9 @@ a fixpoint, as every block's end syncs to what its successors start from.
 - **Calls, of the world**: a call keeps the register files' laws
   (`c-okO`, `c-okF`); changes only what its convention clobbers
   (`callClobbers`: `c-keepF`, `c-keepO`, `c-keepO-part`, `c-keepO-bits`); and
-  what it gives, memory and the registers it clobbers, the two worlds give
-  alike when they see alike (`c-mem`, `c-give`, `c-give-part`,
-  `c-give-whole`): the same memory, and for a helper with its own
+  what the input's world gives, memory and the registers it clobbers, the
+  output's gives alike when they see alike (`c-step`, `SepGives`: `sp-mem`,
+  `sp-give`, `sp-part`, `sp-whole`; cut alike, `c-cut`): the same memory, and for a helper with its own
   convention, which may read any register, every register alike (`Sees`).
 - **The statements** (`StmtOK`, `TermOK`): every expression typed; every
   register read or written at its view's width (`WOK`: a part at its own,
@@ -321,11 +323,12 @@ Agda checks that each block's offset is what its predecessors leave and
 that every register read is known or plain, else the function is left as
 it was. Premises:
 
-- **What a call does** (`CallFrame`, for each call): told its depth, it
-  does in the output what it does in the input, where the stack pointer
-  is sp0 plus that depth (`Told`); it keeps the registers its convention
-  does not clobber and that are not its results (`Keeps`); and it leaves
-  the registers in range (`OkC`).
+- **What a call does** (`CallFrame`, for each call): told its depth (the
+  argument `@sp`), what the input's world gives it the output's world gives
+  it too, where the stack pointer is sp0 plus that depth, with the same
+  events (`Told`), and a call cut inside is cut alike (`ToldCut`); it keeps
+  the registers its convention does not clobber and that are not its
+  results (`Keeps`); and it leaves the registers in range (`OkC`).
 - **The frame does not wrap** (`InFrame`): each offset the code reads
   through a widening (`spPoints`: a 16-bit sp widened to an address),
   added to s0, stays in the stack pointer's range. A frame that wrapped
@@ -358,6 +361,20 @@ A switch goes where its cases send the value (`caseFor`: the first arm
 that lists it, else the default); a value they do not list, with no
 default, goes nowhere (the run is cut). The statements' meaning is `core/Disasm/IR/Eval.hs`'s on the
 typed IR, with the register file a parameter.
+
+What a call does is a relation, the `World`: which end states and events a
+call may give (`done`), and which events it may give before it is cut
+inside (`cut`), from the value of its target, its arguments' registers and
+values, its convention and the caller's state. A run cut inside a call
+(`rStopIn`) is matched by a run cut alike. A theorem between two programs
+takes the input's world and the output's: the premises on calls listed
+above relate them (what one gives, the other can give). A pass that
+iterates (foldTemps) or only restructures (cases, control, bounds, webs)
+is proved in the output's world, plus one crossing from the input's
+(`SameWorld`: from states alike, what the input's world gives, the output's
+can give alike; `CallExt` for webs). These premises are to become theorems
+in the program's semantics (`Flow.Sem.Prog`), once its return is a
+relation (plan 0.16, section 3, item 2).
 
 ## Not proved yet
 

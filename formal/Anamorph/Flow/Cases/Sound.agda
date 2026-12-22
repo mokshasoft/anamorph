@@ -55,9 +55,10 @@ open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.Back
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; module PartsOK)
 open import Anamorph.Flow.Live.Dse
-open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem hiding (done)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Sem.Graph
+open import Anamorph.Flow.Sem.Same using (module SameW)
 open import Anamorph.Flow.Prop using (Env; hasMem)
 open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Prim.Names
@@ -75,10 +76,10 @@ import Anamorph.Flow.Cases.Sound.Base as B
 module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
-  open Steps cfg F RF Wd
+  open Steps cfg F RF Wd Wd
   open Graph cfg F RF Wd
-  open Dse cfg F RF Wd FO
-  open Back cfg F RF Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd FO σ₀)
+  open Dse cfg F RF Wd Wd FO
+  open Back cfg F RF Wd Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd Wd FO σ₀)
   open CEnv cfg F RF Wd FO
 
   module Inst (pe : PartsEquiv) (bs : List Block) (a0 : Integer) (x : Expr) (cs : Cases) (lv : AddrMap NameSet)
@@ -100,6 +101,9 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
     c-stop : ∀ {σ₂ σ₁′ e} a b → lookupM a byO ≡ HM.Just b → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endO b)) σ₁′
            → Done us a σ₂ e fCut
     c-stop a b ho (out-ok σ₂′ run agr) = done fCut (rStop (foundU a b ho) run) mCut
+
+    c-cut : ∀ {σ₂ e} a b → lookupM a byO ≡ HM.Just b → ExecCut σ₂ (bStmts (dseWith cfg lv b)) e → Done us a σ₂ e fCut
+    c-cut a b ho c = done fCut (rStopIn (foundU a b ho) c) mCut
 
     c-then-at : ∀ {σ₂ σ₂′ e e′ nx fin} a b → lookupM a byO ≡ HM.Just b → Exec σ₂ (bStmts (dseWith cfg lv b)) σ₂′ e
               → Go σ₂′ (bTerm b) nx → DoneT us nx σ₂′ e′ fin → Done us a σ₂ (e ++ˡ e′) fin
@@ -137,6 +141,12 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
                         (subst AllCalls (sym (set-stmts a0 tsw b)) (calls-at a b h))
                         (subst (λ M → Agree cfg RF M _ _) (startO a (setTermAt a0 tsw b) (o-at a b h)) ag)
                         (subst (λ ss → Exec _ ss _ _) (sym (set-stmts a0 tsw b)) xr))
+      c-runs {a} ag (rStopIn {b = b} h c) =
+        c-cut a (setTermAt a0 tsw b) (o-at a b h)
+          (backBlock-cut pe (endO (setTermAt a0 tsw b)) (bStmts (setTermAt a0 tsw b))
+                        (subst AllCalls (sym (set-stmts a0 tsw b)) (calls-at a b h))
+                        (subst (λ M → Agree cfg RF M _ _) (startO a (setTermAt a0 tsw b) (o-at a b h)) ag)
+                        (subst (λ ss → ExecCut _ ss _) (sym (set-stmts a0 tsw b)) c))
       c-runs {a} ag (rBlock {b = b} h xr g th) = c-block a b h xr g th ag (bool (bStart b == a0))
 
       c-block : ∀ {σ₁ σ₂ σ₁′ e e′ nx fin} a b → lookupM a byB ≡ HM.Just b → Exec σ₁ (bStmts b) σ₁′ e → Go σ₁′ (bTerm b) nx
@@ -289,6 +299,8 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
       walk-sets C n p env d a b W (rStop h xr) hb (HM.Just (env′ HT., d′)) hs hE D =
         inj₁ (refl , r-quiet (setsR-ok [] env d (bStmts b) hs (calls-at a b hb) (w-ok W) (w-env W) (w-clean W) (w-mem W)
                                        (λ _ _ _ ()) (exec-at h hb xr)))
+      walk-sets C n p env d a b W (rStopIn h c) hb (HM.Just (env′ HT., d′)) hs hE D =
+        sets-nocut env d (bStmts b) hs (subst (λ z → ExecCut _ (bStmts z) _) (hj-inj (trans (sym h) hb)) c)
       walk-sets C n p env d a b W r@(rBlock h xr g th) hb (HM.Just (env′ HT., d′)) hs hE D =
         walk-blk2 C n p env d a b env′ d′ W r (hj-inj (trans (sym h) hb)) hb hs xr g th hE D
 
@@ -386,7 +398,7 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
   -- casesStep
 
   PE : PartsEquiv
-  PE = PartsOK.partsEquiv cfg F RF Wd FO
+  PE = PartsOK.partsEquiv cfg F RF Wd Wd FO
 
   check-by : ∀ bs a0 x cs lv → (∀ b → In b bs → AllCalls (bStmts b)) → pureX x ≡ True
            → (mt : HM.Maybe Tree) → treeOf cfg bs a0 x cs (lookupM a0 (byAddr bs)) ≡ mt
@@ -417,3 +429,33 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
   cases-ok : ∀ bs a0 x cs us → casesStep cfg bs a0 x cs ≡ HM.Just us → (∀ b → In b bs → AllCalls (bStmts b))
            → ∀ {a σ e fin} → Ok (regs σ) → Runs bs a σ e fin → Done us a σ e fin
   cases-ok bs a0 x cs us h calls o r = step-by bs a0 x cs us calls _ refl h o r
+
+-- ---------------------------------------------------------------------------
+-- From the input's world to the output's
+
+-- The blocks run in the input's world are run in the output's from the same
+-- state (SameWorld); there casesStep is sound (the output's world respects
+-- the convention: AllCalls, of it).
+module CasesEntry (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
+  open RegFile RF
+  open SameW cfg F RF Wd Wd′ using (Sm; same-ok; FinSm; SameWorld; runs-world; module SG)
+  open Dse cfg F RF Wd′ Wd′ FO using (Done)
+  open Steps cfg F RF Wd′ Wd′ using (AllCalls)
+  open CasesSound cfg F RF Wd′ FO using (cases-ok)
+
+  record CasesTo (us : List Block) (a : Integer) (σ : St) (e : List Event) (fin : Final) : Set where
+    constructor cases-to
+    field
+      mid  : Final
+      same : FinSm fin mid
+      run  : Done us a σ e mid
+
+  module _ (X : SameWorld) where
+    cases-cont : ∀ bs a0 x cs us → casesStep cfg bs a0 x cs ≡ HM.Just us → (∀ b → In b bs → AllCalls (bStmts b))
+               → ∀ {a σ e fin} → Ok (regs σ) → Σ Final (λ f → Graph.Runs cfg F RF Wd′ bs a σ e f × FinSm fin f) → CasesTo us a σ e fin
+    cases-cont bs a0 x cs us h calls o (f , r , q) = cases-to f q (cases-ok bs a0 x cs us h calls o r)
+
+    -- casesFromTests's step is sound, from the input's world to the output's.
+    cases-sound : ∀ bs a0 x cs us → casesStep cfg bs a0 x cs ≡ HM.Just us → (∀ b → In b bs → AllCalls (bStmts b))
+                → ∀ {a σ e fin} → Ok (regs σ) → SG.Runs bs a σ e fin → CasesTo us a σ e fin
+    cases-sound bs a0 x cs us h calls o r = cases-cont bs a0 x cs us h calls o (runs-world X bs (same-ok (λ _ → refl) (λ _ → refl) o o) r)

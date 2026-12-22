@@ -240,11 +240,13 @@ entry-m (HM.Just (o HT., [])) h      = cong (λ q → HM.Just (q HT., [])) (equa
 entry-m (HM.Just (o HT., (p ∷ ps))) h = ff0 (b-&&-r (o == 0) False h)
 entry-m HM.Nothing ()
 
-module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO : FloatsOK cfg F)
+module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (FO : FloatsOK cfg F)
                (sc : SpCfg) (mi≡ : scMachine sc ≡ lcMachine cfg) (ov≡ : scOver sc ≡ lcOverlaps cfg (regName (scSp sc))) where
   open RegFile RF
   open Run cfg F RF Wld
   open Graph cfg F RF Wld
+  module O  = Run cfg F RF Wld′
+  module OG = Graph cfg F RF Wld′
   open CEnv cfg F RF Wld FO using (MI; CA)
 
   wsp : W
@@ -570,24 +572,32 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
       z-sp0  : regs τ sp0Name ≡ + s0
   open SpRel0 public
 
-  -- What a call is assumed to do. Told its depth, it does in the output
-  -- what it does in the input, where the stack pointer is sp0 plus that
-  -- depth; and it keeps the registers its convention does not clobber and
-  -- that are not its results.
+  -- The register the depth is passed in.
+  spArgR : Reg
+  spArgR = MkReg "@sp" W64
+
+  -- What a call is assumed to do. Told its depth, done in the output's
+  -- world it does what it does in the input's, where the stack pointer is
+  -- sp0 plus that depth, the same events; and cut alike. It keeps the
+  -- registers its convention does not clobber and that are not its results.
   -- (Not a record: Agda normalises a constructor's field types, and the
   -- proof in mod2 64 that 2^64 is not 0 is huge.)
   Told : Conv → Set
-  Told c = ∀ s0 o tv avs σ τ → SpRel0 s0 o σ τ
-         → SpRel0 s0 o (call Wld tv avs c σ) (call Wld tv (avs ++ˡ (depthV o ∷ [])) c τ)
+  Told c = ∀ {s0 o tv gs avs σ τ σ′ ev} → SpRel0 s0 o σ τ → done Wld tv gs avs c σ σ′ ev
+         → Σ St (λ τ′ → done Wld′ tv (gs ++ˡ (spArgR ∷ [])) (avs ++ˡ (depthV o ∷ [])) c τ τ′ ev × SpRel0 s0 o σ′ τ′)
+
+  ToldCut : Conv → Set
+  ToldCut c = ∀ {s0 o tv gs avs σ τ ev} → SpRel0 s0 o σ τ → cut Wld tv gs avs c σ ev
+            → cut Wld′ tv (gs ++ˡ (spArgR ∷ [])) (avs ++ˡ (depthV o ∷ [])) c τ ev
 
   Keeps : Conv → List Res → Set
-  Keeps c rs = ∀ tv avs σ n → elem n (callGone cfg c rs) ≡ False → regs (call Wld tv avs c σ) n ≡ regs σ n
+  Keeps c rs = ∀ {tv gs avs σ σ′ ev} → done Wld tv gs avs c σ σ′ ev → ∀ n → elem n (callGone cfg c rs) ≡ False → regs σ′ n ≡ regs σ n
 
   OkC : Conv → Set
-  OkC c = ∀ tv avs σ → Ok (regs σ) → Ok (regs (call Wld tv avs c σ))
+  OkC c = ∀ {tv gs avs σ σ′ ev} → done Wld tv gs avs c σ σ′ ev → Ok (regs σ) → Ok (regs σ′)
 
   CallFrame : Conv → List Res → Set
-  CallFrame c rs = Σ (Told c) (λ _ → Σ (Keeps c rs) (λ _ → OkC c))
+  CallFrame c rs = Σ (Told c) (λ _ → Σ (ToldCut c) (λ _ → Σ (Keeps c rs) (λ _ → OkC c)))
 
   AllFrame : List Stmt → Set
   AllFrame []                     = ⊤
@@ -603,13 +613,15 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
   AllFrame (Todo _ _ ∷ ss)        = AllFrame ss
 
   -- The calls the output makes: the input's, each with its depth too.
-  data EvSp : List Event → List Event → Set where
-    ev-[] : EvSp [] []
-    ev-∷  : ∀ {tv avs x es es′} → EvSp es es′ → EvSp (ECall tv avs ∷ es) (ECall tv (avs ++ˡ (x ∷ [])) ∷ es′)
+  -- The events, the same (a call's are the world's: the same, Told).
+  EvSp : List Event → List Event → Set
+  EvSp a b = a ≡ b
+
+  ev-[] : EvSp [] []
+  ev-[] = refl
 
   ev-++ : ∀ {a a′ b b′} → EvSp a a′ → EvSp b b′ → EvSp (a ++ˡ b) (a′ ++ˡ b′)
-  ev-++ ev-[]     q = q
-  ev-++ (ev-∷ p) q = ev-∷ (ev-++ p q)
+  ev-++ p q = cong₂ _++ˡ_ p q
 
   -- An expression at a point, with what is known put in, simplified.
   Sx : SpAt → Expr → Expr
@@ -897,19 +909,14 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
     rel-store {sa} {σ} {τ} R w x v =
       rel (r-regs R) (λ a → storeAt-same (bytes σ) (bytes τ) (r-mem R) w x v a) (r-sp R) (r-fr R) (r-frov R) (r-sp0 R)
 
-    rel-callZ : ∀ {sa σ τ τ′} → SpR sa σ τ → ∀ c rs → Keeps c rs → ∀ tv avs → SpRel0 s0 (HT.fst sa) (call Wld tv avs c σ) τ′
-              → SpR (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) (call Wld tv avs c σ) τ′
-    rel-callZ {sa} {σ} R c rs kp tv avs Z =
+    rel-callZ : ∀ {sa σ τ σ′ τ′ c rs tv gs avs ev} → SpR sa σ τ → Keeps c rs → done Wld tv gs avs c σ σ′ ev → SpRel0 s0 (HT.fst sa) σ′ τ′
+              → SpR (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) σ′ τ′
+    rel-callZ {sa} {σ} {c = c} {rs} R kp d Z =
       rel (z-regs Z) (z-mem Z) (z-sp Z)
-          (λ m k w hk hw → trans (cong (mod2 (bits w)) (kp tv avs σ m (proj₁ (lookup-drop (callGone cfg c rs) (HT.snd sa) m hk))))
+          (λ m k w hk hw → trans (cong (mod2 (bits w)) (kp d m (proj₁ (lookup-drop (callGone cfg c rs) (HT.snd sa) m hk))))
                                  (r-fr R m k w (proj₂ (lookup-drop (callGone cfg c rs) (HT.snd sa) m hk)) hw))
           (λ m k hk → r-frov R m k (proj₂ (lookup-drop (callGone cfg c rs) (HT.snd sa) m hk)))
           (z-sp0 Z)
-
-    rel-call : ∀ {sa σ τ} → SpR sa σ τ → ∀ c rs → CallFrame c rs → ∀ tv avs
-             → SpR (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) (call Wld tv avs c σ) (call Wld tv (avs ++ˡ (depthV (HT.fst sa) ∷ [])) c τ)
-    rel-call {sa} {σ} {τ} R c rs (tl , kp , _) tv avs =
-      rel-callZ R c rs kp tv avs (tl s0 (HT.fst sa) tv avs σ τ (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R)))
 
     -- -----------------------------------------------------------------------
     -- A statement
@@ -934,6 +941,10 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
 
     argS : SpAt → List Arg → List Arg
     argS sa args = HL.map (λ a → MkArg (argReg a) (spSubst sc sa (argVal a))) args
+
+    -- The depth's argument evaluates to the depth.
+    sp-eval : ∀ τ o → evalAll τ (HL.map argVal (atSpArg o ∷ [])) ≡ just (depthV o ∷ [])
+    sp-eval τ o = refl
 
     args-ok : ∀ {sa σ τ} → SpR sa σ τ → ∀ (args extra : List Arg) {avs ex} → all (λ a → exprOk sc ws sa (argVal a)) args ≡ True
             → Fz (ptsL sa (HL.map argVal args)) → evalAll σ (HL.map argVal args) ≡ just avs
@@ -962,7 +973,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
       field
         o-τ  : St
         o-ev : List Event
-        o-x  : Exec1 τ s′ o-τ o-ev
+        o-x  : O.Exec1 τ s′ o-τ o-ev
         o-e  : EvSp ev o-ev
         o-r  : SpR sa2 σ′ o-τ
     open Out1 public
@@ -983,6 +994,41 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
                   (sym (widthOf-sound (proj₂ SE)))
                   (rel-store R (bits (widthOf e)) x v))
 
+    -- Where each argument goes: the same, and the depth's.
+    argRegs-sp : ∀ sa (args : List Arg) x → HL.map argReg (argS sa args ++ (x ∷ [])) ≡ HL.map argReg args ++ˡ (argReg x ∷ [])
+    argRegs-sp sa []       x = refl
+    argRegs-sp sa (a ∷ as) x = cong (argReg a ∷_) (argRegs-sp sa as x)
+
+    -- A call, told its depth (any x: its value stays folded).
+    call-out : ∀ {sa σ τ σ′ t c args rs tv avs ev x} → SpR sa σ τ → Keeps c rs
+             → O.evalS τ (spSubst sc sa t) ≡ just tv
+             → O.evalAll τ (HL.map argVal (argS sa args ++ (atSpArg (HT.fst sa) ∷ []))) ≡ just (avs ++ˡ (x ∷ []))
+             → done Wld tv (HL.map argReg args) avs c σ σ′ ev
+             → Σ St (λ τ′ → done Wld′ tv (HL.map argReg args ++ˡ (spArgR ∷ [])) (avs ++ˡ (x ∷ [])) c τ τ′ ev × SpRel0 s0 (HT.fst sa) σ′ τ′)
+             → Out1 (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) σ′ τ (Call (spSubst sc sa t) c (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) rs) ev
+    call-out {sa} {τ = τ} {c = c} {args} {tv = tv} {avs} {ev} {x} R kp et ea d (τ′ , d₂ , Z) =
+      out1 τ′ ev (xCall et ea (subst (λ z → done Wld′ tv z (avs ++ˡ (x ∷ [])) c τ τ′ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) d₂))
+           refl (rel-callZ R kp d Z)
+
+    -- A call cut inside, told its depth: cut alike.
+    call-cut2 : ∀ {sa τ t c args tv avs ev x}
+              → O.evalS τ (spSubst sc sa t) ≡ just tv
+              → O.evalAll τ (HL.map argVal (argS sa args ++ (atSpArg (HT.fst sa) ∷ []))) ≡ just (avs ++ˡ (x ∷ []))
+              → cut Wld′ tv (HL.map argReg args ++ˡ (spArgR ∷ [])) (avs ++ˡ (x ∷ [])) c τ ev
+              → ∀ rs → O.Cut1 τ (Call (spSubst sc sa t) c (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) rs) ev
+    call-cut2 {sa} {τ} {t} {c} {args} {tv} {avs} {ev} {x} et ea k rs =
+      xCallCut et ea (subst (λ z → cut Wld′ tv z (avs ++ˡ (x ∷ [])) c τ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) k)
+
+    call-cut : ∀ {sa σ τ t c args rs ev} → SpR sa σ τ → stmtOk cfg sc ws sa (Call t c args rs) ≡ True → Fz (stmtPts sa (Call t c args rs))
+             → ToldCut c → Cut1 σ (Call t c args rs) ev
+             → O.Cut1 τ (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) (Call t c args rs))) ev
+    call-cut {sa} {σ} {τ} {t} {c} {args} {rs} {ev} R hok fz tc (xCallCut et ea k) =
+      call-cut2 {sa} {τ} {t} {c} {args} {x = depthV (HT.fst sa)}
+        (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
+        (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok)
+                 (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea (sp-eval τ (HT.fst sa)))
+        (tc {s0 = s0} {o = HT.fst sa} (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R)) k) rs
+
     sim-ns : ∀ {sa σ τ σ′ ev} s ss → SpR sa σ τ → Ok (regs σ) → isSpSet sc s ≡ False → stmtOk cfg sc ws sa s ≡ True
            → Fz (stmtPts sa s) → AllFrame (s ∷ ss) → Exec1 σ s σ′ ev
            → Out1 (fromMaybe sa (spStep cfg sc sa s)) σ′ τ (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) s)) ev
@@ -999,13 +1045,12 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
       sim-store R a e x v
         (spSubst-ok R a (b-&&-l (exprOk sc ws sa a) (exprOk sc ws sa e) hok) (fz-l (pointsM (Sx sa a)) _ (fz-l (ptsL sa (a ∷ e ∷ [])) [] fz)) ea)
         (spSubst-ok R e (b-&&-r (exprOk sc ws sa a) (exprOk sc ws sa e) hok) (fz-l (pointsM (Sx sa e)) [] (fz-r (pointsM (Sx sa a)) _ (fz-l (ptsL sa (a ∷ e ∷ [])) [] fz))) ee)
-    sim-ns {sa} {σ} {τ} (Call t c args rs) ss R ok nsp hok fz (cf , _) (xCall {tv = tv} {avs = avs} et ea) =
-      out1 (call Wld tv (avs ++ˡ (depthV (HT.fst sa) ∷ [])) c τ) (ECall tv (avs ++ˡ (depthV (HT.fst sa) ∷ [])) ∷ [])
-           (xCall (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
-                  (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok)
-                           (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea refl))
-           (ev-∷ ev-[])
-           (rel-call R c rs cf tv avs)
+    sim-ns {sa} {σ} {τ} (Call t c args rs) ss R ok nsp hok fz (cf , _) (xCall {tv = tv} {avs = avs} et ea d) =
+      call-out {sa} {σ} {τ} {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} {x = depthV (HT.fst sa)} R (proj₁ (proj₂ (proj₂ cf)))
+        (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
+        (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok)
+                 (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea (sp-eval τ (HT.fst sa)))
+        d (proj₁ cf {s0 = s0} {o = HT.fst sa} (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R)) d)
     sim-ns (Comment _) ss R ok nsp hok fz af xComment = out1 _ [] xComment ev-[] R
     sim-ns (Intrinsic _) ss R ok nsp hok fz af xIntrinsic = out1 _ [] xIntrinsic ev-[] R
 
@@ -1039,7 +1084,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
     ok-step : ∀ {σ σ′ ev} s ss → AllFrame (s ∷ ss) → Ok (regs σ) → Exec1 σ s σ′ ev → Ok (regs σ′)
     ok-step {σ} (Assign r e) ss af ok (xAssign {v = v} _) = write-ok r v (regs σ) ok
     ok-step (Store _ _) ss af ok (xStore _ _) = ok
-    ok-step {σ} (Call _ _ _ _) ss (cf , _) ok (xCall {tv = tv} {avs = avs} _ _) = proj₂ (proj₂ cf) tv avs σ ok
+    ok-step {σ} (Call _ _ _ _) ss (cf , _) ok (xCall _ _ d) = proj₂ (proj₂ (proj₂ cf)) d ok
     ok-step (Comment _) ss af ok xComment = ok
     ok-step (Intrinsic _) ss af ok xIntrinsic = ok
 
@@ -1063,7 +1108,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
       field
         s-τ   : St
         s-ev  : List Event
-        s-x   : Exec τ (HT.fst p) s-τ s-ev
+        s-x   : O.Exec τ (HT.fst p) s-τ s-ev
         s-e   : EvSp ev s-ev
         s-r   : SpR (HT.snd p) σ′ s-τ
         s-ok  : Ok (regs σ′)
@@ -1126,9 +1171,82 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
                      (ok-step s ss af ok x1) h2 f2 (af-tail s ss af) xs)
 
     -- -----------------------------------------------------------------------
+    -- A block's statements, cut inside a call
+
+    CutS : (List Stmt HT.× SpAt) → St → List Event → Set
+    CutS p τ ev = O.ExecCut τ (HT.fst p) ev
+
+    sp-call : ∀ {t c args rs} → isSpSet sc (Call t c args rs) ≡ True → ∀ {A : Set} → A
+    sp-call ()
+
+    sp-nocut : ∀ {σ s ev} → isSpSet sc s ≡ True → Cut1 σ s ev → ∀ {A : Set} → A
+    sp-nocut h (xCallCut {t = t} {c} {args} {rs} et ea k) = sp-call {t} {c} {args} {rs} h
+
+    ns-cut : ∀ {sa σ τ ev} s ss → SpR sa σ τ → stmtOk cfg sc ws sa s ≡ True → Fz (stmtPts sa s) → AllFrame (s ∷ ss) → Cut1 σ s ev
+           → O.Cut1 τ (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) s)) ev
+    ns-cut (Call t c args rs) ss R h f (cf , _) k = call-cut R h f (proj₁ (proj₂ cf)) k
+    ns-cut (Assign _ _) ss R h f af ()
+    ns-cut (Store _ _) ss R h f af ()
+    ns-cut (Comment _) ss R h f af ()
+    ns-cut (Intrinsic _) ss R h f af ()
+
+    here-c : ∀ {τ s′ ev} (p : List Stmt HT.× SpAt) → O.Cut1 τ s′ ev → CutS (consS s′ p) τ ev
+    here-c (ss′ HT., sa′) k = cHere k
+
+    cons-c : ∀ {sa2 σ′ τ s′ e e′} (p : List Stmt HT.× SpAt) (Q : Out1 sa2 σ′ τ s′ e) → CutS p (o-τ Q) e′ → CutS (consS s′ p) τ (e ++ˡ e′)
+    cons-c {τ = τ} {s′} {e′ = e′} (ss′ HT., sa′) Q c = subst (λ z → O.ExecCut τ (s′ ∷ ss′) (z ++ˡ e′)) (sym (o-e Q)) (cThere (o-x Q) c)
+
+    mutual
+      stmts-cut : ∀ ss t {sa σ τ ev} → SpR sa σ τ → Ok (regs σ) → stmtsOk cfg sc ws offs sa ss t ≡ True
+                → Fz (stmtsPts sa ss t) → AllFrame ss → ExecCut σ ss ev → CutS (rewriteStmts cfg sc sa ss) τ ev
+      stmts-cut (s ∷ ss) t {sa} R ok hok fz af c = stmts-mc s ss t (spStep cfg sc sa s) refl R ok hok fz af c
+
+      stmts-mc : ∀ s ss t {sa σ τ ev} (m : HM.Maybe SpAt) → spStep cfg sc sa s ≡ m → SpR sa σ τ → Ok (regs σ)
+               → (stmtOk cfg sc ws sa s && HM.maybe False (λ sa2 → stmtsOk cfg sc ws offs sa2 ss t) m) ≡ True
+               → Fz (stmtPts sa s ++ HM.maybe [] (λ sa2 → stmtsPts sa2 ss t) m) → AllFrame (s ∷ ss)
+               → ExecCut σ (s ∷ ss) ev → CutS (rewriteStmts cfg sc sa (s ∷ ss)) τ ev
+      stmts-mc s ss t HM.Nothing hm R ok hok fz af c = ff (b-&&-r (stmtOk cfg sc ws _ s) False hok)
+      stmts-mc s ss t {sa} (HM.Just sa2) hm R ok hok fz af c =
+        stmts-bc s ss t sa2 hm (isSpSet sc s) refl R ok
+                 (b-&&-l (stmtOk cfg sc ws sa s) (stmtsOk cfg sc ws offs sa2 ss t) hok)
+                 (b-&&-r (stmtOk cfg sc ws sa s) (stmtsOk cfg sc ws offs sa2 ss t) hok)
+                 (fz-l (stmtPts sa s) (stmtsPts sa2 ss t) fz) (fz-r (stmtPts sa s) (stmtsPts sa2 ss t) fz) af c
+
+      stmts-bc : ∀ s ss t {sa σ τ ev} sa2 → spStep cfg sc sa s ≡ HM.Just sa2 → (b : Bool) → isSpSet sc s ≡ b
+               → SpR sa σ τ → Ok (regs σ) → stmtOk cfg sc ws sa s ≡ True → stmtsOk cfg sc ws offs sa2 ss t ≡ True
+               → Fz (stmtPts sa s) → Fz (stmtsPts sa2 ss t) → AllFrame (s ∷ ss)
+               → ExecCut σ (s ∷ ss) ev → CutS (rewriteStmts cfg sc sa (s ∷ ss)) τ ev
+      stmts-bc s ss t sa2 hs True hb R ok h1 h2 f1 f2 af (cHere k) = sp-nocut hb k
+      stmts-bc s ss t {sa} {σ} {τ} {ev} sa2 hs True hb R ok h1 h2 f1 f2 af (cThere x1 xs) =
+        subst (λ p → CutS p τ ev)
+              (sym (trans (if-T (isSpSet sc s) hb) (cong (λ q → rewriteStmts cfg sc (fromMaybe sa q) ss) hs)))
+              (stmts-tc ss t sa2 (sim-sp s R ok hb h1 f1 hs x1) (ok-step s ss af ok x1) h2 f2 (af-tail s ss af) xs)
+      stmts-bc s ss t {sa} {σ} {τ} {ev} sa2 hs False hb R ok h1 h2 f1 f2 af (cHere k) =
+        subst (λ p → CutS p τ ev)
+              (sym (trans (if-F (isSpSet sc s) hb)
+                          (cong (λ q → consS (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) s)) (rewriteStmts cfg sc (fromMaybe sa q) ss)) hs)))
+              (here-c (rewriteStmts cfg sc sa2 ss) (ns-cut s ss R h1 f1 af k))
+      stmts-bc s ss t {sa} {σ} {τ} {ev} sa2 hs False hb R ok h1 h2 f1 f2 af (cThere {σ′ = σ′} {e = e} x1 xs) =
+        subst (λ p → CutS p τ ev)
+              (sym (trans (if-F (isSpSet sc s) hb)
+                          (cong (λ q → consS (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) s)) (rewriteStmts cfg sc (fromMaybe sa q) ss)) hs)))
+              (stmts-nc ss t sa2
+                        (subst (λ q → Out1 (fromMaybe sa q) σ′ τ (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) s)) e) hs
+                               (sim-ns s ss R ok hb h1 f1 af x1))
+                        (ok-step s ss af ok x1) h2 f2 (af-tail s ss af) xs)
+
+      stmts-tc : ∀ ss t {σ′ τ e e′} sa2 → SpR sa2 σ′ τ × (e ≡ []) → Ok (regs σ′) → stmtsOk cfg sc ws offs sa2 ss t ≡ True
+               → Fz (stmtsPts sa2 ss t) → AllFrame ss → ExecCut σ′ ss e′ → CutS (rewriteStmts cfg sc sa2 ss) τ (e ++ˡ e′)
+      stmts-tc ss t sa2 (R2 , refl) ok h2 f2 af xs = stmts-cut ss t R2 ok h2 f2 af xs
+
+      stmts-nc : ∀ ss t {σ′ τ e e′ s′} sa2 → (Q : Out1 sa2 σ′ τ s′ e) → Ok (regs σ′) → stmtsOk cfg sc ws offs sa2 ss t ≡ True
+               → Fz (stmtsPts sa2 ss t) → AllFrame ss → ExecCut σ′ ss e′ → CutS (consS s′ (rewriteStmts cfg sc sa2 ss)) τ (e ++ˡ e′)
+      stmts-nc ss t sa2 Q ok h2 f2 af xs = cons-c (rewriteStmts cfg sc sa2 ss) Q (stmts-cut ss t (o-r Q) ok h2 f2 af xs)
+
+    -- -----------------------------------------------------------------------
     -- A block's end
 
-    go-sim : ∀ {sa σ τ nx} t → SpR sa σ τ → termOk sc ws sa t ≡ True → Fz (termPts sa t) → Go σ t nx → Go τ (rewriteTerm sc sa t) nx
+    go-sim : ∀ {sa σ τ nx} t → SpR sa σ τ → termOk sc ws sa t ≡ True → Fz (termPts sa t) → Go σ t nx → OG.Go τ (rewriteTerm sc sa t) nx
     go-sim (TRet _) R h fz gRet          = gRet
     go-sim TEnd R h fz gEnd              = gEnd
     go-sim (TFall _) R h fz gFall        = gFall
@@ -1228,7 +1346,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
         field
           q-ev  : List Event
           q-fin : Final
-          q-run : Runs us a τ q-ev q-fin
+          q-run : OG.Runs us a τ q-ev q-fin
           q-evs : EvSp ev q-ev
           q-fs  : FinSp s0 fin q-fin
       open OutR public
@@ -1238,7 +1356,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
         field
           t-ev  : List Event
           t-fin : Final
-          t-th  : Then us nx τ t-ev t-fin
+          t-th  : OG.Then us nx τ t-ev t-fin
           t-evs : EvSp ev t-ev
           t-fs  : FinSp s0 fin t-fin
       open OutT public
@@ -1252,7 +1370,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
 
       sim-blk2 : ∀ {τ σ′ e e′ nx fin} a b sa → lookupM a byB ≡ HM.Just b → lookupM a offs ≡ HM.Just sa
                → (O : OutS (bTerm b) (rewriteStmts cfg sc sa (bStmts b)) σ′ τ e)
-               → Go (s-τ O) (rewriteTerm sc (HT.snd (rewriteStmts cfg sc sa (bStmts b))) (bTerm b)) nx
+               → OG.Go (s-τ O) (rewriteTerm sc (HT.snd (rewriteStmts cfg sc sa (bStmts b))) (bTerm b)) nx
                → OutT nx (s-τ O) e′ fin → OutR a τ (e ++ˡ e′) fin
       sim-blk2 a b sa h hs O G T =
         outr (s-ev O ++ˡ t-ev T) (t-fin T) (rBlock (found-at a b sa h hs) (s-x O) G (t-th T)) (ev-++ (s-e O) (t-evs T)) (t-fs T)
@@ -1263,6 +1381,8 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
         sim {a} {σ} {τ} (sa , hs , R) ok (rOut h) = outr [] (fOut a τ) (rOut (missing a h)) ev-[] (f-out (HT.fst sa) (to0 R))
         sim {a} (sa , hs , R) ok (rStop {b = b} h x) =
           sim-stop a b sa h hs (stmts-sim (bStmts b) (bTerm b) R ok (blk-ok a b sa h hs) (blk-fz a b sa h hs) (blk-af a b h) x)
+        sim {a} {τ = τ} {e} (sa , hs , R) ok (rStopIn {b = b} h c) =
+          outr e fCut (rStopIn (found-at a b sa h hs) (stmts-cut (bStmts b) (bTerm b) R ok (blk-ok a b sa h hs) (blk-fz a b sa h hs) (blk-af a b h) c)) refl f-cut
         sim {a} (sa , hs , R) ok (rBlock {b = b} h x gb th) =
           sim-blk a b sa h hs gb th (stmts-sim (bStmts b) (bTerm b) R ok (blk-ok a b sa h hs) (blk-fz a b sa h hs) (blk-af a b h) x)
 
@@ -1301,7 +1421,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
     open Blocks bs (b-&&-r (entryOk offs entry) (all (blockOk cfg sc (widthsOf (concatMap regsIn bs)) offs) bs) hok) afs fzs
 
     Ran : St → List Event → Final → Set
-    Ran τ e fin = Σ (List Event) (λ e′ → Σ Final (λ fin′ → Runs us entry τ e′ fin′ × (EvSp e e′ × FinSp s0 fin fin′)))
+    Ran τ e fin = Σ (List Event) (λ e′ → Σ Final (λ fin′ → OG.Runs us entry τ e′ fin′ × (EvSp e e′ × FinSp s0 fin fin′)))
 
     out : ∀ {τ e fin} → OutR entry τ e fin → Ran τ e fin
     out (outr e′ f′ r ev fs) = e′ , f′ , r , ev , fs
@@ -1324,11 +1444,11 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (FO
            → (∀ b → In b bs → AllFrame (bStmts b))
            → ∀ s0 (s0< : s0 < 2 ^ B) → (∀ x → In x (spPoints offs bs) → InFrame s0 x)
            → ∀ {σ τ e fin} → SpRel0 s0 (+ 0) σ τ → Ok (regs σ) → Runs bs entry σ e fin
-           → Σ (List Event) (λ e′ → Σ Final (λ fin′ → Runs us entry τ e′ fin′ × (EvSp e e′ × FinSp s0 fin fin′)))
+           → Σ (List Event) (λ e′ → Σ Final (λ fin′ → OG.Runs us entry τ e′ fin′ × (EvSp e e′ × FinSp s0 fin fin′)))
   sp-sound2 : ∀ entry offs bs us → (spOk cfg sc entry offs bs ≡ True) × (us ≡ HL.map (rewriteBlock cfg sc offs) bs)
             → (∀ b → In b bs → AllFrame (bStmts b))
             → ∀ s0 (s0< : s0 < 2 ^ B) → (∀ x → In x (spPoints offs bs) → InFrame s0 x)
             → ∀ {σ τ e fin} → SpRel0 s0 (+ 0) σ τ → Ok (regs σ) → Runs bs entry σ e fin
-            → Σ (List Event) (λ e′ → Σ Final (λ fin′ → Runs us entry τ e′ fin′ × (EvSp e e′ × FinSp s0 fin fin′)))
+            → Σ (List Event) (λ e′ → Σ Final (λ fin′ → OG.Runs us entry τ e′ fin′ × (EvSp e e′ × FinSp s0 fin fin′)))
   sp-sound entry offs bs us h = sp-sound2 entry offs bs us (rw-b (spOk cfg sc entry offs bs) h)
   sp-sound2 entry offs bs _ (hok , refl) afs s0 s0< fzs Z ok r = Top.top entry offs bs hok afs s0 s0< fzs Z ok r

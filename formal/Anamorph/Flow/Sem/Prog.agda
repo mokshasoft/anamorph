@@ -12,8 +12,14 @@
 -- what the call pushes (the return address written there, or the link
 -- register set to it), and sp0 its entry stack pointer: the caller's sp0
 -- plus the depth where the call says it (its `@sp` argument), else that
--- stack pointer. At the return the stack pointer is the callee's plus what
--- was pushed, and the caller's sp0 is put back.
+-- stack pointer.
+--
+-- The return is a relation, the convention's (`Leave`): the registers the
+-- callee returns (its signature's, `fRets`; for a call outside the program
+-- every register the convention clobbers) are the callee's; the others
+-- the convention clobbers are any value; every other register, the stack
+-- pointer and sp0 among them, is the caller's (a checked convention keeps
+-- them); memory is the callee's.
 --
 -- The calls are given by the depth of their nesting: `callsAt n` runs a
 -- function whose own calls are `callsAt (n - 1)`'s; a run of the program
@@ -29,8 +35,10 @@ open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing
 open import Haskell.Prim.List using (map; filter)
 open import Data.Maybe.Base using (Maybe; just; nothing)
 open import Data.Product.Base using (Σ; _,_; _×_)
+open import Relation.Binary.PropositionalEquality using (trans; subst; sym)
 open import Data.Sum.Base using (_⊎_)
 open import Data.Empty using (⊥)
+open import Data.Unit.Base using (⊤)
 open import Data.List.Base using () renaming (_++_ to _++ˡ_)
 open import Data.Nat.Base using (ℕ; zero; suc; _<ᵇ_; _^_)
 import Data.Nat.Base as ℕ
@@ -43,9 +51,8 @@ open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
-open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name)
-open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut)
-open import Anamorph.Flow.Sem.Calls
+open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name)
+open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
 open import Anamorph.Prim.Names.Maps using (keyed)
 
@@ -58,6 +65,7 @@ record Func : Set where
   field
     fEntry  : Integer
     fBlocks : List Block
+    fRets   : List Name    -- the registers its return gives its caller
 open Func public
 
 -- How the machine calls (from its register model).
@@ -83,13 +91,13 @@ sp0Name : Name
 sp0Name = "sp0"
 
 -- The `@sp` argument's value, and the arguments without it.
-depthOf : List Arg → List ℕ → HM.Maybe ℕ
-depthOf (a ∷ as) (v ∷ vs) = if regName (argReg a) == "@sp" then HM.Just v else depthOf as vs
+depthOf : List Reg → List ℕ → HM.Maybe ℕ
+depthOf (a ∷ as) (v ∷ vs) = if regName a == "@sp" then HM.Just v else depthOf as vs
 depthOf (a ∷ as) []       = HM.Nothing
 depthOf [] _              = HM.Nothing
 
-realArgs : List Arg → List ℕ → List ℕ
-realArgs (a ∷ as) (v ∷ vs) = if regName (argReg a) == "@sp" then realArgs as vs else v ∷ realArgs as vs
+realArgs : List Reg → List ℕ → List ℕ
+realArgs (a ∷ as) (v ∷ vs) = if regName a == "@sp" then realArgs as vs else v ∷ realArgs as vs
 realArgs (a ∷ as) []       = []
 realArgs [] _              = []
 
@@ -113,26 +121,60 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   spOf σ = regs σ (regName (pSp P))
 
   -- the callee's entry stack pointer
-  callerBase : St → List Arg → List ℕ → ℤ
+  callerBase : St → List Reg → List ℕ → ℤ
   callerBase σ args avs = HM.maybe (spOf σ) (λ d → regs σ sp0Name ℤ.+ s64 d) (depthOf args avs)
 
-  entrySp : St → List Arg → List ℕ → Conv → ℕ
+  entrySp : St → List Reg → List ℕ → Conv → ℕ
   entrySp σ args avs c =
     mod2 spW (DB.if pDown P then callerBase σ args avs ℤ.- + pPush P c else callerBase σ args avs ℤ.+ + pPush P c)
 
-  enterRegs : St → List Arg → List ℕ → Conv → Name → ℤ
-  enterRegs σ args avs c = write sp0R (entrySp σ args avs c) (write (pSp P) (entrySp σ args avs c) (regs σ))
+  -- each argument's value in its register (`@sp` is sp0's)
+  argWrites : List Reg → List ℕ → (Name → ℤ) → (Name → ℤ)
+  argWrites (g ∷ gs) (v ∷ vs) ρ = if regName g == "@sp" then argWrites gs vs ρ else argWrites gs vs (write g v ρ)
+  argWrites (g ∷ gs) []       ρ = ρ
+  argWrites []       _        ρ = ρ
 
-  enter : ℕ → St → List Arg → List ℕ → Conv → St
+  enterRegs : St → List Reg → List ℕ → Conv → Name → ℤ
+  enterRegs σ args avs c = write sp0R (entrySp σ args avs c) (write (pSp P) (entrySp σ args avs c) (argWrites args avs (regs σ)))
+
+  -- What the callee is given: its arguments, the stack pointer, sp0 and
+  -- the link register.
+  givenNames : List Reg → List Name
+  givenNames args = regName (pSp P) ∷ sp0Name ∷ HM.maybe [] (λ l → regName l ∷ []) (pLink P) ++ˡ map regName args
+
+  enter : ℕ → St → List Reg → List ℕ → Conv → St
   enter tv σ args avs c =
     st (HM.maybe (enterRegs σ args avs c) (λ l → write l (raOf E tv) (enterRegs σ args avs c)) (pLink P))
        (DB.if 0 <ᵇ pPush P c then storeAt (8 ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ)
 
-  leave : St → St → Conv → St
-  leave σc σe c =
-    st (write sp0R (mod2 spW (regs σc sp0Name))
-              (write (pSp P) (mod2 spW (DB.if pDown P then spOf σe ℤ.+ + pPush P c else spOf σe ℤ.- + pPush P c)) (regs σe)))
-       (bytes σe)
+  -- What a callee starts from: what it is given as the call rule says,
+  -- every other register any value; memory as the call rule says.
+  Enter : ℕ → St → List Reg → List ℕ → Conv → St → Set
+  Enter tv σ args avs c σ′ =
+    (bytes σ′ ≡ bytes (enter tv σ args avs c)) × (Ok (regs σ′)
+    × (∀ n → elem n (givenNames args) ≡ True → regs σ′ n ≡ regs (enter tv σ args avs c) n))
+
+  -- The caller's live stack: at and above its stack pointer (below, where
+  -- the stack grows up).
+  Above : St → ℕ → Set
+  Above σ a = DB.if pDown P then mod2 spW (spOf σ) ℕ.≤ a else a ℕ.< mod2 spW (spOf σ)
+
+  -- What a return gives the caller, at one register: returned (the
+  -- callee's), else clobbered (any), else the caller's.
+  LeaveB : Bool → Bool → St → St → St → Name → Set
+  LeaveB True  _     σc σe σ′ n = regs σ′ n ≡ regs σe n
+  LeaveB False True  σc σe σ′ n = ⊤
+  LeaveB False False σc σe σ′ n = regs σ′ n ≡ regs σc n
+
+  LeaveAt : Conv → List Name → St → St → St → Name → Set
+  LeaveAt c rs σc σe σ′ n = LeaveB (elem n rs) (elem n (lcClobbers cfg c)) σc σe σ′ n
+
+  Leave : Conv → List Name → St → St → St → Set
+  Leave c rs σc σe σ′ = (∀ a → Above σc a → bytes σ′ a ≡ bytes σe a) × (Ok (regs σ′) × (∀ n → LeaveAt c rs σc σe σ′ n))
+
+  -- The registers a call's target returns.
+  retsOf : ℕ → Conv → List Name
+  retsOf tv c = HM.maybe (lcClobbers cfg c) fRets (lookupM (+ tv) byEntry)
 
   -- An external call's effect, in the callee: what it sets of what its
   -- convention clobbers, and memory.
@@ -147,18 +189,18 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
        (HT.snd (ext E tv avs (mod2 spW (spOf σ)) (bytes σ)))
 
   -- A call outside the program.
-  ExtDone : ℕ → List Arg → List ℕ → Conv → St → St → List Event → Set
+  ExtDone : ℕ → List Reg → List ℕ → Conv → St → St → List Event → Set
   ExtDone tv args avs c σ σ′ ev =
     (lookupM (+ tv) byEntry ≡ HM.Nothing)
-    × (σ′ ≡ leave σ (extAt c tv (realArgs args avs) (enter tv σ args avs c)) c)
+    × Leave c (lcClobbers cfg c) σ (extAt c tv (realArgs args avs) (enter tv σ args avs c)) σ′
     × (ev ≡ ECall tv (realArgs args avs) ∷ [])
 
   -- Running a function from its entry, with calls as Cs gives them: to a
   -- return (Just its end state), or cut (Nothing). A jump out of it to
   -- another function is a tail call, to one outside the program an
   -- external call that returns where this function would have.
-  module Body (Cs : Callees) where
-    open RunC cfg F RF Cs
+  module Body (Cs : World) where
+    open Graph cfg F RF Cs
 
     data Body : ℕ → St → List Event → HM.Maybe St → Set where
       bRet  : ∀ {tv f σ e xs σe} → lookupM (+ tv) byEntry ≡ HM.Just f
@@ -172,16 +214,38 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
       bExt  : ∀ {tv σ} → lookupM (+ tv) byEntry ≡ HM.Nothing
             → Body tv σ (ECall tv [] ∷ []) (HM.Just (extAt (Std []) tv [] σ))
 
-  callsAt : ℕ → Callees
+  callsAt : ℕ → World
   callsAt zero = record
     { done = ExtDone
     ; cut  = λ _ _ _ _ _ _ → ⊥ }
   callsAt (suc n) = record
     { done = λ tv args avs c σ σ′ ev →
         ExtDone tv args avs c σ σ′ ev
-        ⊎ Σ St (λ σe → Body.Body (callsAt n) tv (enter tv σ args avs c) ev (HM.Just σe) × (σ′ ≡ leave σ σe c))
-    ; cut  = λ tv args avs c σ ev → Body.Body (callsAt n) tv (enter tv σ args avs c) ev HM.Nothing }
+        ⊎ Σ St (λ σi → Enter tv σ args avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (retsOf tv c) σ σe σ′))
+    ; cut  = λ tv args avs c σ ev → Σ St (λ σi → Enter tv σ args avs c σi × Body.Body (callsAt n) tv σi ev HM.Nothing) }
 
   -- A run of the program from a function, its calls nested at most n deep.
   RunsAt : ℕ → ℕ → St → List Event → HM.Maybe St → Set
   RunsAt n tv σ ev r = Body.Body (callsAt n) tv σ ev r
+
+-- From callers the same and callees that agree on what they return, and
+-- memory: what one return gives, the other can give, the same.
+module LeaveSame (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+  open RegFile RF
+  open Prog cfg F RF P E prog using (LeaveB; Leave; Above; spW)
+
+  leave-b : ∀ (b1 b2 : Bool) {σ τ σe τe σ′} n → (b1 ≡ True → regs σe n ≡ regs τe n) → regs σ n ≡ regs τ n
+          → LeaveB b1 b2 σ σe σ′ n → LeaveB b1 b2 τ τe σ′ n
+  leave-b True  _     n hr hc l = trans l (hr refl)
+  leave-b False True  n hr hc l = l
+  leave-b False False n hr hc l = trans l hc
+
+  above-same : ∀ {σ τ} a → (∀ n → regs σ n ≡ regs τ n) → Above τ a → Above σ a
+  above-same {σ} {τ} a hc h =
+    subst (λ x → DB.if pDown P then mod2 spW x ℕ.≤ a else a ℕ.< mod2 spW x) (sym (hc (regName (pSp P)))) h
+
+  leave-same : ∀ {c rs σ τ σe τe σ′} → (∀ n → regs σ n ≡ regs τ n) → (∀ n → elem n rs ≡ True → regs σe n ≡ regs τe n)
+             → (∀ a → bytes σe a ≡ bytes τe a) → Leave c rs σ σe σ′ → Leave c rs τ τe σ′
+  leave-same {c} {rs} {σ} {τ} hc hr hm (m , ok , at) =
+    (λ a h → trans (m a (above-same {σ} {τ} a hc h)) (hm a)) , ok ,
+    λ n → leave-b (elem n rs) (elem n (lcClobbers cfg c)) n (hr n) (hc n) (at n)

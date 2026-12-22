@@ -93,7 +93,7 @@ elem-++F n (x ∷ xs) ys h =
 module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
-  open Steps cfg F RF Wd using (CallsOK; AllCalls; calls-[]; calls-∷; CallSpec)
+  open Steps cfg F RF Wd Wd using (CallsOK; AllCalls; calls-[]; calls-∷; CallSpec; call-ok)
   open CallSpec using (okC)
 
   MI : MachineI
@@ -296,7 +296,7 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
   ok-step : ∀ {σ σ′ es} s → Ok (regs σ) → CallsOK s → Exec1 σ s σ′ es → Ok (regs σ′)
   ok-step (Assign r e)     o t (xAssign {v = u} _)            = write-ok r u _ o
   ok-step (Store a e)      o t (xStore _ _)                   = o
-  ok-step (Call t c as rs) o s (xCall {tv = tv} {avs = avs} _ _) = okC s tv avs _ o
+  ok-step (Call t c as rs) o s (xCall et _ d) = call-ok s et o d
   ok-step (Comment x)      o t xComment                       = o
   ok-step (Intrinsic x)    o t xIntrinsic                     = o
 
@@ -407,3 +407,29 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
                    (new-b σ r u e′ nv (&&-r (small e′) _ eb) o lt (trans (n-val nv) (sym (write-same σ r u o lt)))))
            (clean-set d r u c) hm nl xs)
 
+  -- What setsR takes are assignments alone: none is cut.
+  mutual
+    sets-nocut : ∀ env d ss {p σ e} → setsR cfg env d ss ≡ HM.Just p → ExecCut σ ss e → ∀ {A : Set} → A
+    sets-nocut env d (Assign r e ∷ ss) h (cHere ())
+    sets-nocut env d (Assign r e ∷ ss) h (cThere x xs) = set-nocut env d r ss (if pureV e then substR MI env d e else HM.Nothing) h xs
+    sets-nocut env d (Store _ _ ∷ _)     () c
+    sets-nocut env d (Ret ∷ _)           () c
+    sets-nocut env d (Call _ _ _ _ ∷ _)  () c
+    sets-nocut env d (Goto _ ∷ _)        () c
+    sets-nocut env d (IfGoto _ _ ∷ _)    () c
+    sets-nocut env d (Switch _ _ ∷ _)    () c
+    sets-nocut env d (Intrinsic _ ∷ _)   () c
+    sets-nocut env d (Comment _ ∷ _)     () c
+    sets-nocut env d (Todo _ _ ∷ _)      () c
+
+    set-nocut : ∀ env d r ss (m : HM.Maybe Expr) {p σ e} → setR cfg env d r ss m ≡ HM.Just p → ExecCut σ ss e → ∀ {A : Set} → A
+    set-nocut env d r ss HM.Nothing   () c
+    set-nocut env d r ss (HM.Just e′) h  c = set-by-nocut env d r ss e′ (small e′ && eqW (widthOf e′) (regW r)) h c
+
+    set-by-nocut : ∀ env d r ss e′ (b : Bool) {p σ e}
+                 → (if b then setsR cfg (insertNM (regName r) (MkBind r e′) (dropK (lcOverlaps cfg (regName r)) env)) (lcOverlaps cfg (regName r) ++ d) ss
+                         else HM.Nothing) ≡ HM.Just p
+                 → ExecCut σ ss e → ∀ {A : Set} → A
+    set-by-nocut env d r ss e′ False () c
+    set-by-nocut env d r ss e′ True  h  c =
+      sets-nocut (insertNM (regName r) (MkBind r e′) (dropK (lcOverlaps cfg (regName r)) env)) (lcOverlaps cfg (regName r) ++ d) ss h c

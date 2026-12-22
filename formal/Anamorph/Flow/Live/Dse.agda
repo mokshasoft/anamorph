@@ -31,7 +31,10 @@ open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.Back
 open import Anamorph.Flow.Live.Parts using (FloatsOK; module PartsOK)
-open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem hiding (done)
+import Anamorph.Flow.Sem as FS
+open import Anamorph.Flow.Sem.Same using (module SameW)
+import Data.Product.Base as P
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Prim.Names
@@ -75,30 +78,31 @@ nth-in (1+ v) (t ∷ ts) a h   = in-there (nth-in v ts a h)
 ∈-unions-map f (x ∷ xs) a n in-here      t = ∈-unionˡ n (f x) (unionsN (map f xs)) t
 ∈-unions-map f (x ∷ xs) a n (in-there i) t = ∈-unionʳ n (f x) (unionsN (map f xs)) (∈-unions-map f xs a n i t)
 
-module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
+module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
-  open Steps cfg F RF Wd
+  open Steps cfg F RF Wd Wd′
   -- (any state, for the typing of what the simplifier gives)
   σ₀ : St
   σ₀ = st (λ _ → Data.Integer.Base.+_ 0) (λ _ → Data.Integer.Base.+_ 0)
 
-  open Back cfg F RF Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd FO σ₀)
+  open Back cfg F RF Wd Wd′ (mach F σ₀) (PartsOK.CA cfg F RF Wd Wd′ FO σ₀)
   open Graph cfg F RF Wd
+  module OG = Graph cfg F RF Wd′
 
   -- The ending of a run of the blocks dse keeps.
   record Done (bs′ : List Block) (a : Integer) (σ₂ : St) (e : List Event) (fin : Final) : Set where
     constructor done
     field
       fin′  : Final
-      run′  : Runs bs′ a σ₂ e fin′
+      run′  : OG.Runs bs′ a σ₂ e fin′
       match : Match cfg fin fin′
 
   record DoneT (bs′ : List Block) (nx : Next) (σ₂ : St) (e : List Event) (fin : Final) : Set where
     constructor doneT
     field
       finT  : Final
-      thenT : Then bs′ nx σ₂ e finT
+      thenT : OG.Then bs′ nx σ₂ e finT
       matchT : Match cfg fin finT
 
   -- What the states agree on, where a block's end goes.
@@ -111,7 +115,7 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
     record GoOK (t : Term) (nx : Next) (σ₁ σ₂ : St) : Set where
       constructor go-ok
       field
-        go₂ : Go σ₂ t nx
+        go₂ : OG.Go σ₂ t nx
         nag : NextAgree nx σ₁ σ₂
 
     to-succ : ∀ {σ₁ σ₂} t a → In a (succsOf t) → Agree cfg RF (outGo cfg byA starts t) σ₁ σ₂ → Agree cfg RF (succNeeds cfg byA starts a) σ₁ σ₂
@@ -187,6 +191,10 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
         block-ok a b h (backBlock-ok pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
                           (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x) g th
 
+      runs-ok {a} ag (rStopIn {b = b} h x) =
+        done fCut (rStopIn (found′ a b h) (backBlock-cut pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+                                            (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x)) mCut
+
       runs-ok {a} ag (rStop {b = b} h x) =
         stop-ok a b h (backBlock-ok pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
                          (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x)
@@ -203,12 +211,12 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
         block-go a b h run (go-same byA starts (bTerm b) _ (at-end a b h agr) g) th
 
       block-go : ∀ {σ₂ σ₁′ σ₂′ e e′ nx fin} a b → lookupM a byA ≡ HM.Just b
-               → Exec σ₂ (bStmts (dseWith cfg lv b)) σ₂′ e → GoOK byA starts (bTerm b) nx σ₁′ σ₂′
+               → O.Exec σ₂ (bStmts (dseWith cfg lv b)) σ₂′ e → GoOK byA starts (bTerm b) nx σ₁′ σ₂′
                → Then bs nx σ₁′ e′ fin → Done bs′ a σ₂ (e ++ˡ e′) fin
       block-go a b h run (go-ok go₂ nag) th = block-then a b h run go₂ (then-ok nag th)
 
       block-then : ∀ {σ₂ σ₂′ e e′ nx fin} a b → lookupM a byA ≡ HM.Just b
-                 → Exec σ₂ (bStmts (dseWith cfg lv b)) σ₂′ e → Go σ₂′ (bTerm b) nx
+                 → O.Exec σ₂ (bStmts (dseWith cfg lv b)) σ₂′ e → OG.Go σ₂′ (bTerm b) nx
                  → DoneT bs′ nx σ₂′ e′ fin → Done bs′ a σ₂ (e ++ˡ e′) fin
       block-then a b h run go₂ (doneT finT thenT matchT) = done finT (rBlock (found′ a b h) run go₂ thenT) matchT
 
@@ -226,6 +234,44 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
   -- -------------------------------------------------------------------------
   -- dse
 
+  -- Where the check fails the blocks are kept: in the output's world, from
+  -- the same state, each call done as in the input's (its premise, from
+  -- states the same).
+  module SS = SameW cfg F RF Wd Wd′
+
+  gives-same : ∀ {c was σ₁ σ₂ σ₁′ tv args avs ev} → SS.Sm σ₁ σ₂
+             → P.Σ St (λ σ₂′ → FS.done Wd′ tv (map argReg args) avs c σ₂ σ₂′ ev × CallGives c was σ₁ σ₂ σ₁′ σ₂′)
+             → P.Σ St (λ τ′ → FS.done Wd′ tv (map argReg args) avs c σ₂ τ′ ev P.× SS.Sm σ₁′ τ′)
+  gives-same q (σ₂′ P., (d , g)) =
+    σ₂′ P., (d P., SS.same-ok (λ n → g-regs g n (inj₂ (inj₂ (SS.s-regs q n)))) (g-mem g) (g-ok₁ g) (g-ok₂ g))
+
+  call-same : ∀ s → CallsOK s → SS.SameS s
+  call-same (Call t c args was) cs = record
+    { c-step = λ q ht d → gives-same q (stepC cs ht (λ n _ → SS.s-regs q n) (SS.s-mem q) (SS.s-ok₁ q) (SS.s-ok₂ q) d)
+    ; c-cut  = λ q ht k → cutC cs ht (λ n _ → SS.s-regs q n) (SS.s-mem q) (SS.s-ok₁ q) (SS.s-ok₂ q) k }
+  call-same (Assign _ _) cs = tt
+  call-same (Store _ _) cs = tt
+  call-same Ret cs = tt
+  call-same (Goto _) cs = tt
+  call-same (IfGoto _ _) cs = tt
+  call-same (Switch _ _) cs = tt
+  call-same (Intrinsic _) cs = tt
+  call-same (Comment _) cs = tt
+  call-same (Todo _ _) cs = tt
+
+  calls-same : ∀ {ss} → AllCalls ss → ∀ s → In s ss → SS.SameS s
+  calls-same (calls-∷ c cs) s in-here      = call-same s c
+  calls-same (calls-∷ c cs) s (in-there i) = calls-same cs s i
+
+  fin-match : ∀ {fin fin′} → SS.FinSm fin fin′ → Match cfg fin fin′
+  fin-match (SS.fsRet q) = mRet (λ n _ → SS.s-regs q n) (SS.s-mem q)
+  fin-match (SS.fsEnd q) = mEnd (λ n _ → SS.s-regs q n) (SS.s-mem q)
+  fin-match (SS.fsOut q) = mOut (λ n _ → SS.s-regs q n) (SS.s-mem q)
+  fin-match SS.fsCut     = mCut
+
+  kept : ∀ {bs a σ e fin} → P.Σ Final (λ f → OG.Runs bs a σ e f P.× SS.FinSm fin f) → Done bs a σ e fin
+  kept (f P., (r P., w)) = done f r (fin-match w)
+
   agree-refl : ∀ L σ → Ok (regs σ) → Agree cfg RF L σ σ
   agree-refl L σ o = agree (λ _ _ → refl) (λ _ → refl) o o
 
@@ -234,14 +280,15 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
          → Done (if v then map (dseWith cfg lv) bs else bs) a σ e fin
   dse-by pe bs lv calls {a} {σ} o r True  h =
     runs-ok pe bs lv h calls (agree-refl (succNeeds cfg (byAddr bs) (startsOf cfg lv bs) a) σ o) r
-  dse-by pe bs lv calls {fin = fin} o r False h = done fin r (match-refl cfg fin)
+  dse-by pe bs lv calls {a} {σ} o r False h =
+    kept (SS.SRuns.runs-same bs (λ a b lk → calls-same (calls b (lookup-in bStart a bs b lk))) (SS.same-ok (λ _ → refl) (λ _ → refl) o o) r)
 
   -- dse is sound: what the blocks do from a state, what dse makes of them
   -- does from it, seen alike.
   dse-ok : ∀ bs → (∀ b → In b bs → AllCalls (bStmts b)) → ∀ {a σ e fin} → Ok (regs σ)
          → Runs bs a σ e fin → Done (dse cfg bs) a σ e fin
   dse-ok bs calls o r =
-    dse-by (PartsOK.partsEquiv cfg F RF Wd FO) bs (liveness cfg bs) calls o r (validLive cfg bs (liveness cfg bs)) refl
+    dse-by (PartsOK.partsEquiv cfg F RF Wd Wd′ FO) bs (liveness cfg bs) calls o r (validLive cfg bs (liveness cfg bs)) refl
 
   -- The parameters (what the decompiler takes from liveIns at the entry):
   -- where the liveness is a solution, what the blocks do from a state, what
@@ -263,4 +310,4 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
             → Done (dse cfg bs) a σ₂ e fin
   params-ok bs v calls h ag r =
     subst (λ bs′ → Done bs′ _ _ _ _) (sym (if-T {b = validLive cfg bs (liveness cfg bs)} v))
-      (params-by (PartsOK.partsEquiv cfg F RF Wd FO) bs (liveness cfg bs) v calls h ag r)
+      (params-by (PartsOK.partsEquiv cfg F RF Wd Wd′ FO) bs (liveness cfg bs) v calls h ag r)

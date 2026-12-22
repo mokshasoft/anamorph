@@ -15,9 +15,14 @@
 --    does not overlap, decides what it wholly covers, and changes the rest
 --    of each name from that name alone; where a register is exactly its
 --    parts, the parts decide it (in the states that can be, `Ok`).
---  * The world. What a call does is not known: `call` is a parameter, and
---    what a pass assumes of it (which registers it reads, which it may
---    change) is a premise of the theorem about the pass, said there.
+--  * The world: what a call may do, a relation (`done`: the end states and
+--    events a call may give; `cut`: the events it may give before a cut
+--    inside it). The program's semantics (Flow.Sem.Prog) gives it by
+--    running the callee or, outside the program, by the ABI; a pass's
+--    theorem takes the input's and the output's worlds and what it needs
+--    of them at a call, as a relation between them, which linking
+--    (Flow.Sem.Link) gives. A call gives no event of its own: an internal
+--    call gives its callee's, an external one the call.
 --
 -- A statement that has no meaning in a block (a jump, an unlifted
 -- instruction) has no step: the code has no behaviour there, and a pass may
@@ -118,11 +123,13 @@ record RegFile (cfg : LiveCfg) : Set₁ where
 data Event : Set where
   ECall : ℕ → List ℕ → Event
 
--- What calls do: a function of the target, the arguments' values, the
--- convention and the state. (What a pass may assume of it: a premise.)
-record World : Set where
+-- What calls may do: of the target, the arguments' registers (where each
+-- value goes; the `@sp` one says the callee's depth) and values, the
+-- convention and the state.
+record World : Set₁ where
   field
-    call : ℕ → List ℕ → Conv → St → St
+    done : ℕ → List Reg → List ℕ → Conv → St → St → List Event → Set
+    cut  : ℕ → List Reg → List ℕ → Conv → St → List Event → Set
 open World public
 
 -- A store of `w` bits at `a`: w/8 bytes (at least one), little-endian,
@@ -134,7 +141,7 @@ putByte a v i m x = if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + (((v / 2 ^ (8 ℕ
 storeAt : ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
 storeAt w a v μ = foldr (putByte a v) μ (upTo (ℕ._⊔_ 1 (w / 8)))
 
-module Run (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   open RegFile RF
 
   evalS : St → Expr → Maybe ℕ
@@ -151,14 +158,54 @@ module Run (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     xAssign : ∀ {σ r e v} → evalS σ e ≡ just v → Exec1 σ (Assign r e) (setReg r v σ) []
     xStore  : ∀ {σ a e x v} → evalS σ a ≡ just x → evalS σ e ≡ just v
             → Exec1 σ (Store a e) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) []
-    xCall   : ∀ {σ t c args rs tv avs} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
-            → Exec1 σ (Call t c args rs) (call Wd tv avs c σ) (ECall tv avs ∷ [])
+    xCall   : ∀ {σ σ′ t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
+            → done Wd tv (map argReg args) avs c σ σ′ ev → Exec1 σ (Call t c args rs) σ′ ev
     xComment   : ∀ {σ x} → Exec1 σ (Comment x) σ []
     xIntrinsic : ∀ {σ x} → Exec1 σ (Intrinsic x) σ []
 
   data Exec : St → List Stmt → St → List Event → Set where
     xNil  : ∀ {σ} → Exec σ [] σ []
     xCons : ∀ {σ σ′ σ″ s ss e e′} → Exec1 σ s σ′ e → Exec σ′ ss σ″ e′ → Exec σ (s ∷ ss) σ″ (e ++ e′)
+
+  -- A statement cut inside: a call whose callee's run is cut.
+  data Cut1 : St → Stmt → List Event → Set where
+    xCallCut : ∀ {σ t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
+             → cut Wd tv (map argReg args) avs c σ ev → Cut1 σ (Call t c args rs) ev
+
+  -- Statements run up to one that is cut.
+  data ExecCut : St → List Stmt → List Event → Set where
+    cHere  : ∀ {σ s ss e} → Cut1 σ s e → ExecCut σ (s ∷ ss) e
+    cThere : ∀ {σ σ′ s ss e e′} → Exec1 σ s σ′ e → ExecCut σ′ ss e′ → ExecCut σ (s ∷ ss) (e ++ e′)
+
+-- The runs in a world, their constructors those of every world (a proof
+-- about two worlds, the input's and the output's, builds runs in both with
+-- the same names).
+module Run (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+  open RunCore cfg F RF Wd public hiding (xAssign; xStore; xCall; xComment; xIntrinsic; xNil; xCons; xCallCut; cHere; cThere)
+  open RunCore cfg F RF public using (xAssign; xStore; xCall; xComment; xIntrinsic; xNil; xCons; xCallCut; cHere; cThere)
+
+-- Runs one after another, in any world.
+module RunL (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) where
+  open import Relation.Binary.PropositionalEquality using (subst; sym)
+  open import Data.List.Properties using (++-assoc)
+
+  exec-++ : ∀ {W σ σ′ σ″ a b e e′} → Run.Exec cfg F RF W σ a σ′ e → Run.Exec cfg F RF W σ′ b σ″ e′
+          → Run.Exec cfg F RF W σ (a ++ b) σ″ (e ++ e′)
+  exec-++ (RunCore.xNil) y = y
+  exec-++ {W} {σ″ = σ″} {e′ = e′} (RunCore.xCons {s = s} {ss = ss} {e = e₁} {e′ = e₂} x xs) y =
+    subst (Run.Exec cfg F RF W _ (s ∷ (ss ++ _)) σ″) (sym (++-assoc e₁ e₂ e′)) (RunCore.xCons x (exec-++ xs y))
+
+  -- A run cut inside statements is one cut inside more after them, and
+  -- after a run.
+  cut-++ʳ : ∀ {W σ a b e} → Run.ExecCut cfg F RF W σ a e → Run.ExecCut cfg F RF W σ (a ++ b) e
+  cut-++ʳ (RunCore.cHere k) = RunCore.cHere k
+  cut-++ʳ (RunCore.cThere x xs) = RunCore.cThere x (cut-++ʳ xs)
+
+  exec-cut-++ : ∀ {W σ σ′ a b e e′} → Run.Exec cfg F RF W σ a σ′ e → Run.ExecCut cfg F RF W σ′ b e′
+              → Run.ExecCut cfg F RF W σ (a ++ b) (e ++ e′)
+  exec-cut-++ (RunCore.xNil) y = y
+  exec-cut-++ {W} {e′ = e′} (RunCore.xCons {s = s} {ss = ss} {e = e₁} {e′ = e₂} x xs) y =
+    subst (Run.ExecCut cfg F RF W _ (s ∷ (ss ++ _))) (sym (++-assoc e₁ e₂ e′)) (RunCore.cThere x (exec-cut-++ xs y))
 
 -- A store on memories that agree gives memories that agree.
 putByte-cong : ∀ a v i (m₁ m₂ : ℕ → ℤ) x → m₁ x ≡ m₂ x → putByte a v i m₁ x ≡ putByte a v i m₂ x

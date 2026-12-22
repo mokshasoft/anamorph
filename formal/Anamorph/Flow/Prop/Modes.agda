@@ -33,15 +33,15 @@ open import Anamorph.Prim.Names using (AddrMap; emptyNM)
 open import Anamorph.Prim.Names.Laws using (if-T; if-F)
 open import Anamorph.Prim.Names.NameMaps using (Has)
 
-module Modes (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
+module Modes (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
              (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
              (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
              -- the model as it is
-             (FK : Copy.FreshOK cfg pc F RF Wd) (LK : Links cfg pc)
+             (FK : Copy.FreshOK cfg pc F RF Wd′) (LK : Links cfg pc)
              (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg pc F RF n → HP.⊥)
              (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n)
              -- the model with its modes real registers
-             (FK′ : Copy.FreshOK cfg (modesReal pc) F RF Wd) (LK′ : Links cfg (modesReal pc))
+             (FK′ : Copy.FreshOK cfg (modesReal pc) F RF Wd′) (LK′ : Links cfg (modesReal pc))
              (n-rnf′ : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg (modesReal pc) F RF n → HP.⊥)
              (n-rnr′ : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg (modesReal pc) F RF n) where
 
@@ -49,24 +49,25 @@ module Modes (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
     pc′ : PropCfg
     pc′ = modesReal pc
 
-  module T  = Theorem cfg pc F RF Wd FK FO pm LK n-reg n-rnf n-rnr
-  module T′ = Theorem cfg pc′ F RF Wd FK′ FO pm LK′ n-reg n-rnf′ n-rnr′
+  module T  = Theorem cfg pc F RF Wd Wd′ FK FO pm LK n-reg n-rnf n-rnr
+  module T′ = Theorem cfg pc′ F RF Wd Wd′ FK′ FO pm LK′ n-reg n-rnf′ n-rnr′
   module R  = Rels cfg pc F RF
   module R′ = Rels cfg pc′ F RF
-  module B  = BlockSim cfg pc F RF Wd FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr) LK
-  module B′ = BlockSim cfg pc′ F RF Wd FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′) LK′
-  module S  = Stmts cfg pc F RF Wd FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr) LK
-  module S′ = Stmts cfg pc′ F RF Wd FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′) LK′
+  module B  = BlockSim cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr) LK
+  module B′ = BlockSim cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′) LK′
+  module S  = Stmts cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr) LK
+  module S′ = Stmts cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′) LK′
   open Graph cfg F RF Wd using (Runs)
+  module OG = Graph cfg F RF Wd′
 
   -- Where the checks of the model as it is hold.
   modes-first : ∀ (CO : S.CallOK) (entry : Integer) (seeds : AddrMap Env) (bs : List Block) {σ₁ σ₂ e fin}
               → T.Fn.Checks CO entry seeds bs
               → (∀ k b → Has k b (modesAtCalls pc) → R.BindOK k b σ₁ σ₂)
               → R.Keeps (assigned pc bs) emptyNM σ₁ σ₂ → B.InvF σ₁ σ₂ → Runs bs entry σ₁ e fin
-              → Σ Final (λ fin₂ → Runs (propagateModes pc entry seeds bs) entry σ₂ e fin₂ × T.Fn.PMatch CO entry seeds bs fin fin₂)
+              → Σ Final (λ fin₂ → OG.Runs (propagateModes pc entry seeds bs) entry σ₂ e fin₂ × T.Fn.PMatch CO entry seeds bs fin fin₂)
   modes-first CO entry seeds bs {σ₂ = σ₂} {e} {fin} C MA K I r =
-    subst (λ z → Σ Final (λ f → Runs z entry σ₂ e f × T.Fn.PMatch CO entry seeds bs fin f))
+    subst (λ z → Σ Final (λ f → OG.Runs z entry σ₂ e f × T.Fn.PMatch CO entry seeds bs fin f))
           (sym (if-T (T.Fn.checked-true CO entry seeds bs C)))
           (T.Fn.propagate-all-sim CO entry seeds bs C MA K I r)
 
@@ -77,8 +78,8 @@ module Modes (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
               → T′.Fn.Checks CO′ entry seeds bs
               → (∀ k b → Has k b (modesAtCalls pc′) → R′.BindOK k b σ₁ σ₂)
               → R′.Keeps (assigned pc′ bs) emptyNM σ₁ σ₂ → B′.InvF σ₁ σ₂ → Runs bs entry σ₁ e fin
-              → Σ Final (λ fin₂ → Runs (propagateModes pc entry seeds bs) entry σ₂ e fin₂ × T′.Fn.PMatch CO′ entry seeds bs fin fin₂)
+              → Σ Final (λ fin₂ → OG.Runs (propagateModes pc entry seeds bs) entry σ₂ e fin₂ × T′.Fn.PMatch CO′ entry seeds bs fin fin₂)
   modes-retry CO′ entry seeds bs {σ₂ = σ₂} {e} {fin} f C MA K I r =
-    subst (λ z → Σ Final (λ g → Runs z entry σ₂ e g × T′.Fn.PMatch CO′ entry seeds bs fin g))
+    subst (λ z → Σ Final (λ g → OG.Runs z entry σ₂ e g × T′.Fn.PMatch CO′ entry seeds bs fin g))
           (sym (if-F f))
           (T′.Fn.propagate-checked-sim CO′ entry seeds bs C MA K I r)
