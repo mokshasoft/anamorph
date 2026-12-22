@@ -36,13 +36,14 @@ the library; there is none. Each entry says how it is tested.
 
 - **The rest of the decompiler.** Only what `formal/hs` holds is proved: the
   liveness and dead code (`Flow.Live`), propagation and the modes' pass
-  (`Flow.Prop`), the passes on the control flow (`Flow.Control`) and the
-  folding of temporaries (`Flow.Fold`). The
+  (`Flow.Prop`), the passes on the control flow (`Flow.Control`), the
+  folding of temporaries (`Flow.Fold`) and the separation of overlapping
+  registers (`Flow.Sep`). The
   other passes, the lifters, and the C printer are tested by the round
   trips and the property tests, not proved (plan 0.16, sections 3 to 5).
-- **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper
-  and `Flow.hs`'s `controlPass` build the configurations (`PropCfg`,
-  `LiveCfg`) from the register model, convert the typed statements to and
+- **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
+  `Flow.hs`'s `controlPass` and `Storage.hs`'s `separate` build the
+  configurations (`PropCfg`, `LiveCfg`, `SepCfg`) from the register model, convert the typed statements to and
   from the Agda's (`Bridge.hs`: a switch's cases follow its targets), and
   call the extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
   Hexagon 60) and the property tests.
@@ -170,6 +171,52 @@ on what every return keeps; else on `lcAll`; all of memory).
   semantics, so `fcInOrder` is not needed by the proof (a device read is
   outside it, as for every theorem here).
 
+## separate: premises of its theorem
+
+`Flow.Sep.Graph` (`Separate.separate-entry`). A run of the blocks on the
+machine, whose registers overlap (a part is bits of its whole), from the
+entry, and the run of what `separate` gives on variables, each name its
+own, from a state related to it (`SRel`: each part's variable or its
+whole's holds the part, as the holders say), make the same calls in the
+same order and end alike (`SMatch`: at a return the same registers with the
+same values and memory alike; else related). From any block whose holders
+hold, too (`separate-ok`): the holders the table gives a block need not be
+a fixpoint, as every block's end syncs to what its successors start from.
+
+- **The two register files** (`SepWorld`): the variables' write changes
+  its own name alone (`f-frame`); the machine's laws as liveness's, for the
+  views: a part reads as its whole's bits at its place (`view-read`, the
+  register file's part-read and low-read), the parts lie within the whole
+  (`fits`), a write to a whole changes it and its parts alone, a part's it
+  and its whole alone, another register's itself alone (`o-wframe`,
+  `o-pframe`, `o-oframe`), writing a part keeps the whole's other bits
+  (`part-set`), and a register no view names is written alike in both
+  (`own-write`). What the manuals say of the registers, as for the register
+  file above, not tested apart from the round trips (`low-read` is, in
+  `test/Regs.hs`).
+- **The names** (`whole-uniq`, `part-uniq`, `part-whole`): a whole is of
+  one view, a part is in one place of one view, no part is a whole. The
+  models' views (`views`, from `rmViews`) are made so: each model's are
+  not nested and not shared (x86's xmm halves and singles, the C28x's ACC,
+  P, XT and XARn, Hexagon's pairs and `p3_p0`). Read off the models, not
+  checked as it runs.
+- **Calls, of the world**: a call keeps the register files' laws
+  (`c-okO`, `c-okF`); changes only what its convention clobbers
+  (`callClobbers`: `c-keepF`, `c-keepO`, `c-keepO-part`, `c-keepO-bits`); and
+  what it gives, memory and the registers it clobbers, the two worlds give
+  alike when they see alike (`c-mem`, `c-give`, `c-give-part`,
+  `c-give-whole`): the same memory, and for a helper with its own
+  convention, which may read any register, every register alike (`Sees`).
+- **The statements** (`StmtOK`, `TermOK`): every expression typed; every
+  register read or written at its view's width (`WOK`: a part at its own,
+  a whole at the whole's; the lifters write each register at its width);
+  a call's results among the registers its convention clobbers
+  (`callClobbers` does not list them, and `afterStmt` writes them after the
+  clobbers; the configurations give a call's results from what it kills).
+- **The entry**: the parameters are in the variables the signature names
+  (`SRel` of `atEntry`).
+- **The floats** as for liveness (`FloatLaws`, `FloatsAgree`).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -186,7 +233,6 @@ typed IR, with the register file a parameter.
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
 - The frame (`Frame.hs`), the
-  storage of overlapping registers (`Storage.hs`), the
   switches made from tests (`Cases.hs`), the bounds of jump tables
   (`Tables.hs`) and the pointers (`Pointers.hs`).
 - The C semantics and the printer (section 4), the bytes to the IR

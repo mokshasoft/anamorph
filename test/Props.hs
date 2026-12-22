@@ -136,6 +136,8 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: a flag a call changes is not read stale in a later block" propCallFlagLater
   , testProperty "foldTemps: a frame slot an indirect call may read keeps its write" propFoldSlot
   , testProperty "constBranches: a constant condition by its value, not its literal" propConstLiteral
+  , testProperty "separate: a whole read after a call that clobbers its part alone" propSepClobberPart
+  , testProperty "separate: views synced before a helper with its own convention" propSepOwnCall
   , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
   , armTests
@@ -554,6 +556,36 @@ propFoldSlot = counterexample (intercalate "\n" (map show out)) (any writesSlot 
     cfg = (liveCfg rm bs) { lcCallRd = \(T.SomeExpr t) -> case t of { T.Const _ -> S.empty; _ -> S.fromList ["slot0"] } }
     out = concatMap (bStmts . lowerBlock) (foldTemps cfg bs)
     writesSlot s' = case s' of { Set "slot0" _ -> True; _ -> False }
+
+-- | A call that clobbers a part but not its whole leaves the whole's
+-- other bits as they were: a read of the whole after it merges the part's
+-- new bits in. 'separate' held such a part as both variables' (the rule for
+-- a part clobbered with its whole), so the whole's variable was read, its
+-- low bits from before the call. Found proving 'separate' (plan 0.16).
+propSepClobberPart :: Property
+propSepClobberPart = counterexample (intercalate "\n" (map show out)) (any setsR0 (dropWhile (not . isCall) out))
+  where
+    rm = testRm { rmCallerSave = ["r0l"] }
+    r0 = head tRegs
+    bs = [Block 0 [ T.Set r0 (T.cnst 5), T.Call (T.cnst 0x940 :: T.Expr 'T.W64) T.std [] [] ] (TTRet [T.Arg r0 (T.RegE r0)])]
+    out = concatMap (bStmts . lowerBlock) (separate rm paramNames M.empty 0 bs)
+
+-- | A helper with its own convention may read any register: before the
+-- call, each whole holds its parts' newest bits and each part its own.
+-- 'separate' merged only what the call's target and arguments read, so the
+-- helper saw r0 without the r0l written just before. Found proving
+-- 'separate' (plan 0.16).
+propSepOwnCall :: Property
+propSepOwnCall = counterexample (intercalate "\n" (map show out)) (any setsR0 (takeWhile (not . isCall) out))
+  where
+    bs = [Block 0 [ T.Set r0l (T.cnst 7), T.Call (T.cnst 0x900 :: T.Expr 'T.W64) (T.Own []) [] [] ] (TTRet [])]
+    out = concatMap (bStmts . lowerBlock) (separate testRm paramNames M.empty 0 bs)
+
+setsR0 :: Stmt -> Bool
+setsR0 s = case s of { Set "r0" _ -> True; _ -> False }
+
+isCall :: Stmt -> Bool
+isCall s = case s of { Call {} -> True; _ -> False }
 
 -- | A flag set in one block, changed by a call in the next, which does not
 -- otherwise look at it (a loop head: it starts from no bindings), read in
