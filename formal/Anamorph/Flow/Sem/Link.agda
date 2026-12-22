@@ -28,7 +28,7 @@ open import Data.Empty using (⊥)
 open import Data.List.Base using () renaming (_++_ to _++ˡ_)
 open import Data.Nat.Base using (ℕ; zero; suc)
 open import Data.Integer.Base using (+_)
-open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong)
+open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong; cong₂)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
@@ -37,7 +37,9 @@ open import Anamorph.Flow.Sem using (World; done; cut; St; bytes; Floats; RegFil
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Prim.Names using (lookupM)
+open import Anamorph.Prim.Names using (lookupM; fromListM)
+open import Anamorph.Prim.Names.Maps using (keyed; lookup-keyed; fmapM)
+import Haskell.Prim.Tuple as HT
 
 import Haskell.Prim.Maybe as HM
 open import Data.Maybe.Base using (just)
@@ -89,6 +91,25 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
       fd-sim  : FunSim f fd-g
       fd-rets : fRets fd-g ≡ fRets f
   open Found public
+
+  -- A pass that maps each function, keeping its entry: each function is
+  -- where it was.
+  module Mapped (h : Func → Func) (h-entry : ∀ f → fEntry (h f) ≡ fEntry f) (prog-eq : progQ ≡ map h progP) where
+
+    pairs-map : ∀ (xs : List Func) → map (λ x → (fEntry x HT., x)) (map h xs) ≡ map (λ x → (fEntry x HT., h x)) xs
+    pairs-map []       = refl
+    pairs-map (x ∷ xs) = cong₂ _∷_ (cong (HT._, h x) (h-entry x)) (pairs-map xs)
+
+    lookup-map : ∀ a → lookupM a PQ.byEntry ≡ fmapM h (lookupM a PP.byEntry)
+    lookup-map a =
+      trans (cong (λ ps → lookupM a (keyed fEntry (λ f → f) ps)) prog-eq)
+            (trans (cong (λ l → lookupM a (fromListM l)) (pairs-map progP)) (lookup-keyed fEntry h a progP))
+
+    found-at : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just (h f)
+    found-at tv f e = trans (lookup-map (+ tv)) (cong (fmapM h) e)
+
+    outside-map : ∀ tv → lookupM (+ tv) PP.byEntry ≡ HM.Nothing → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
+    outside-map tv e = trans (lookup-map (+ tv)) (cong (fmapM h) e)
 
   module Theorem
     (funs    : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → Found tv f)
