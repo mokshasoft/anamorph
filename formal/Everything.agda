@@ -65,6 +65,8 @@ import Anamorph.Flow.Sep.Held
 import Anamorph.Flow.Sep.Join
 import Anamorph.Flow.Sep.Step
 import Anamorph.Flow.Sep.Assign
+import Anamorph.Flow.Sep.Call
+import Anamorph.Flow.Sep.Sync
 import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits

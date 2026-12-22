@@ -11,7 +11,7 @@
 -- name is the same, and so is memory.
 module Anamorph.Flow.Sep.Rel where
 
-open import Haskell.Prelude using (Bool; True; False; _&&_; not; _==_; String; ⊥)
+open import Haskell.Prelude using (Bool; True; False; _&&_; not; _==_; String; ⊥; elem)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_)
@@ -33,6 +33,7 @@ open import Relation.Nullary using (Dec; yes; no)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
 
 open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt using (Conv; Std; Own)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Flow.Sep
 open import Anamorph.Flow.Live using (LiveCfg)
@@ -169,6 +170,28 @@ lookupWhole-in (v ∷ vs) n h = whole-by v vs n (regName (vWhole v) == n) refl h
 -- ---------------------------------------------------------------------------
 -- The two machines
 
+-- What a call is given: memory, and for a call to the function's own
+-- convention (which may read any register) every register's value.
+NonView : SepCfg → String → Set
+NonView sc n = lookupWhole (viewsOf sc) n ≡ HM.Nothing × lookupPart (viewsOf sc) n ≡ HM.Nothing
+
+record Full (sc : SepCfg) (σ τ : St) : Set where
+  field
+    f-oth   : ∀ n → NonView sc n → regs σ n ≡ regs τ n
+    f-part  : ∀ {u o p} → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → mod2 (bits (regW p)) (regs σ (regName p)) ≡ mod2 (bits (regW p)) (regs τ (regName p))
+    f-whole : ∀ {u} → u ∈V viewsOf sc → mod2 (WW u) (regs σ (wn u)) ≡ mod2 (WW u) (regs τ (wn u))
+
+isOwnC : Conv → Bool
+isOwnC (Own _) = True
+isOwnC (Std _) = False
+
+Sees : SepCfg → Conv → St → St → Set
+Sees sc c σ τ = SameMem σ τ × (isOwnC c ≡ True → Full sc σ τ)
+
+-- What a call may change: what its convention clobbers.
+K : SepCfg → Conv → String → Bool
+K sc c n = elem n (scClobbers sc c)
+
 -- The machine, whose views overlap, and the variables, each name its own,
 -- for one register model's views.
 record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
@@ -207,6 +230,26 @@ record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
     part-uniq  : ∀ {u u′ o o′ p p′} → u ∈V viewsOf sc → u′ ∈V viewsOf sc → In (+ o HT., p) (vParts u) → In (+ o′ HT., p′) (vParts u′)
                → regName p ≡ regName p′ → u ≡ u′ × o ≡ o′ × p ≡ p′
     part-whole : ∀ {u u′ o p} → u ∈V viewsOf sc → u′ ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ¬ (regName p ≡ wn u′)
+    -- calls (the world): a call keeps the register files' laws; changes
+    -- only what its convention clobbers; and what it gives, memory and
+    -- the registers it clobbers, the two worlds give alike when they see
+    -- alike
+    c-okO  : ∀ tv avs c σ → RegFile.Ok RFo (regs σ) → RegFile.Ok RFo (regs (call Wo tv avs c σ))
+    c-okF  : ∀ tv avs c τ → RegFile.Ok RFf (regs τ) → RegFile.Ok RFf (regs (call Wf tv avs c τ))
+    c-mem  : ∀ tv avs c σ τ → Sees sc c σ τ → SameMem (call Wo tv avs c σ) (call Wf tv avs c τ)
+    c-give : ∀ tv avs c σ τ → Sees sc c σ τ → ∀ n → NonView sc n → K sc c n ≡ True
+           → regs (call Wo tv avs c σ) n ≡ regs (call Wf tv avs c τ) n
+    c-give-part : ∀ tv avs c σ τ → Sees sc c σ τ → ∀ {u o p} → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → K sc c (regName p) ≡ True
+                → mod2 (bits (regW p)) (regs (call Wo tv avs c σ) (regName p)) ≡ mod2 (bits (regW p)) (regs (call Wf tv avs c τ) (regName p))
+    c-give-whole : ∀ tv avs c σ τ → Sees sc c σ τ → ∀ {u} → u ∈V viewsOf sc → K sc c (wn u) ≡ True
+                 → mod2 (WW u) (regs (call Wo tv avs c σ) (wn u)) ≡ mod2 (WW u) (regs (call Wf tv avs c τ) (wn u))
+    c-keepF : ∀ tv avs c τ n → K sc c n ≡ False → regs (call Wf tv avs c τ) n ≡ regs τ n
+    c-keepO : ∀ tv avs c σ n → NonView sc n → K sc c n ≡ False → regs (call Wo tv avs c σ) n ≡ regs σ n
+    c-keepO-part : ∀ tv avs c σ {u o p} → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → K sc c (wn u) ≡ False → K sc c (regName p) ≡ False
+                 → mod2 (bits (regW p)) (regs (call Wo tv avs c σ) (regName p)) ≡ mod2 (bits (regW p)) (regs σ (regName p))
+    c-keepO-bits : ∀ tv avs c σ {u} → u ∈V viewsOf sc → K sc c (wn u) ≡ False → ∀ i
+                 → (∀ {o p} → In (+ o HT., p) (vParts u) → K sc c (regName p) ≡ True → i < o ⊎ o + bits (regW p) ≤ i)
+                 → bitAt (mod2 (WW u) (regs (call Wo tv avs c σ) (wn u))) i ≡ bitAt (mod2 (WW u) (regs σ (wn u))) i
 
 -- A bit below k at o is the slice's.
 at-slice : ∀ o k X j → j < k → bitAt (slice o k X) j ≡ bitAt X (o + j)

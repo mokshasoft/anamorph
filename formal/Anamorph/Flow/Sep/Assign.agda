@@ -25,6 +25,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong;
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Flow.Sep
+open import Anamorph.Prim.Names using (insertNM)
 open import Anamorph.Flow.Sep.Rel
 open import Anamorph.Flow.Sep.Held
 open import Anamorph.Flow.Sep.Read using (module Reads)
@@ -126,3 +127,182 @@ module Assigns (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
       w-oth n nw np eq =
         trans (oframe n (nwu-of n nw) (λ t q → magic (lookupPart-some VS iu t (subst (λ z → lookupPart VS z ≡ HM.Nothing) q np))))
               (trans eq (sym (fr n (ne-r (nwu-of n nw)))))
+
+      w-prt : ∀ {u′ o p} → u′ ∈V VS → In (+ o HT., p) (vParts u′) → isWhole (heldAt hW (regName p)) ≡ False
+             → mod2 (bits (regW p)) (regs τ′ (regName p)) ≡ mod2 (bits (regW p)) (regs σ′ (regName p))
+      w-prt {u′} {o} {p} iu′ t nw =
+        trans (cong (mod2 (bits (regW p))) (fr (regName p) (λ q → part-whole iu′ iu t (trans q (sym nm)))))
+          (trans (r-part R iu′ t (trans (cong isWhole (sym (held-same {p} (not-in {p} (not-W {p} nw))))) nw))
+                 (cong (mod2 (bits (regW p))) (sym (oframe (regName p) (part-whole iu′ iu t) (not-in {p} (not-W {p} nw))))))
+
+      w-whole-same : ∀ {u′ o p} → u′ ≡ u → u′ ∈V VS → In (+ o HT., p) (vParts u′)
+                   → slice o (bits (regW p)) (mod2 (WW u′) (regs τ′ (wn u′))) ≡ mod2 (bits (regW p)) (regs σ′ (regName p))
+      w-whole-same {o = o} {p = p} refl iu′ t =
+        trans (cong (slice o (bits (regW p))) rdF-u)
+              (sym (trans (view-read (regs σ′) iu t okO′) (cong (slice o (bits (regW p))) rdO-u)))
+
+      w-np : ∀ {u′ o p} → u′ ∈V VS → In (+ o HT., p) (vParts u′) → ¬ (wn u′ ≡ wn u) → isPart (heldAt hW (regName p)) ≡ False
+           → isPart (heldAt h (regName p)) ≡ False
+      w-np {p = p} iu′ t ne np = trans (cong isPart (sym (held-same {p} (other-view iu′ t ne)))) np
+
+      w-whole-by : ∀ {u′ o p} → u′ ∈V VS → In (+ o HT., p) (vParts u′) → isPart (heldAt hW (regName p)) ≡ False → (b : Bool) → (wn u′ == wn u) ≡ b
+                 → slice o (bits (regW p)) (mod2 (WW u′) (regs τ′ (wn u′))) ≡ mod2 (bits (regW p)) (regs σ′ (regName p))
+      w-whole-by iu′ t np True  b = w-whole-same (whole-uniq iu′ iu (eqS _ _ b)) iu′ t
+      w-whole-by {u′} {o} {p} iu′ t np False b =
+        trans (cong (λ z → slice o (bits (regW p)) (mod2 (WW u′) z)) (fr (wn u′) (ne-r (ne-F (wn u′) (wn u) b))))
+          (trans (r-whole R iu′ t (w-np iu′ t (ne-F (wn u′) (wn u) b) np))
+                 (cong (mod2 (bits (regW p))) (sym (oframe (regName p) (part-whole iu′ iu t) (other-view iu′ t (ne-F (wn u′) (wn u) b))))))
+
+      w-rest-same : ∀ {u′} → u′ ≡ u → ∀ i → bitAt (mod2 (WW u′) (regs τ′ (wn u′))) i ≡ bitAt (mod2 (WW u′) (regs σ′ (wn u′))) i
+      w-rest-same refl i = cong (λ z → bitAt z i) (trans rdF-u (sym rdO-u))
+
+      w-rest-by : ∀ {u′} → u′ ∈V VS → ∀ i → i < WW u′ → Outside (vParts u′) i → (b : Bool) → (wn u′ == wn u) ≡ b
+                → bitAt (mod2 (WW u′) (regs τ′ (wn u′))) i ≡ bitAt (mod2 (WW u′) (regs σ′ (wn u′))) i
+      w-rest-by iu′ i lt′ f True  b = w-rest-same (whole-uniq iu′ iu (eqS _ _ b)) i
+      w-rest-by {u′} iu′ i lt′ f False b =
+        trans (cong (λ z → bitAt (mod2 (WW u′) z) i) (fr (wn u′) (ne-r (ne-F (wn u′) (wn u) b))))
+          (trans (r-rest R iu′ i lt′ f)
+                 (cong (λ z → bitAt (mod2 (WW u′) z) i) (sym (oframe (wn u′) (ne-F (wn u′) (wn u) b) (λ t q → part-whole iu iu′ t (sym q))))))
+
+      rel : SRel hW σ′ τ′
+      rel = record
+        { r-mem   = r-mem R
+        ; r-oth   = λ n nw np → w-oth n nw np (r-oth R n nw np)
+        ; r-part  = w-prt
+        ; r-whole = λ {u′} iu′ t np → w-whole-by iu′ t np (wn u′ == wn u) refl
+        ; r-rest  = λ {u′} iu′ i lt′ f → w-rest-by iu′ i lt′ f (wn u′ == wn u) refl
+        ; r-okO   = okO′
+        ; r-okF   = okF′ }
+
+    -- -------------------------------------------------------------------
+    -- A part written: held by itself
+
+    module AP {u : View} {o0 : ℕ} {p0 : Reg} (e0 : lookupWhole VS (regName r) ≡ HM.Nothing) (iu : u ∈V VS)
+              (t0 : In (+ o0 HT., p0) (vParts u)) (nm0 : regName p0 ≡ regName r) (wp : regW r ≡ regW p0) where
+
+      hP : Held
+      hP = insertNM (regName r) InPart h
+
+      rdO-p : mod2 (bits (regW p0)) (regs σ′ (regName p0)) ≡ x
+      rdO-p = trans (cong₂ (λ w n → mod2 (bits w) (regs σ′ n)) (sym wp) nm0) rdO
+
+      rdF-p : mod2 (bits (regW p0)) (regs τ′ (regName p0)) ≡ x
+      rdF-p = trans (cong₂ (λ w n → mod2 (bits w) (regs τ′ n)) (sym wp) nm0) rdF
+
+      oframe : ∀ n → ¬ (n ≡ regName p0) → ¬ (n ≡ wn u) → regs σ′ n ≡ regs σ n
+      oframe n a b = o-pframe r iu t0 (sym nm0) x (regs σ) n a b
+
+      ne-p : ∀ {n} → ¬ (n ≡ regName r) → ¬ (n ≡ regName p0)
+      ne-p a q = a (trans q nm0)
+
+      wn-r : ∀ {u′} → u′ ∈V VS → ¬ (wn u′ ≡ regName r)
+      wn-r iu′ q = part-whole iu iu′ t0 (trans nm0 (sym q))
+
+      nr-of : ∀ n → lookupPart VS n ≡ HM.Nothing → ¬ (n ≡ regName r)
+      nr-of n np q = magic (lookupPart-some VS iu t0 (subst (λ z → lookupPart VS z ≡ HM.Nothing) (trans q (sym nm0)) np))
+
+      p-oth : ∀ n → lookupWhole VS n ≡ HM.Nothing → lookupPart VS n ≡ HM.Nothing → regs σ n ≡ regs τ n → regs σ′ n ≡ regs τ′ n
+      p-oth n nw np eq =
+        trans (oframe n (ne-p (nr-of n np)) (λ q → magic (lookupWhole-some VS iu (subst (λ z → lookupWhole VS z ≡ HM.Nothing) q nw))))
+              (trans eq (sym (fr n (nr-of n np))))
+
+      p-prt-same : ∀ {p} → p ≡ p0 → mod2 (bits (regW p)) (regs τ′ (regName p)) ≡ mod2 (bits (regW p)) (regs σ′ (regName p))
+      p-prt-same refl = trans rdF-p (sym rdO-p)
+
+      p-prt-by : ∀ {u′ o p} → u′ ∈V VS → In (+ o HT., p) (vParts u′) → isWhole (heldAt hP (regName p)) ≡ False
+               → (b : Bool) → (regName p == regName r) ≡ b
+               → mod2 (bits (regW p)) (regs τ′ (regName p)) ≡ mod2 (bits (regW p)) (regs σ′ (regName p))
+      p-prt-by iu′ t nw True  b = p-prt-same (proj₂ (proj₂ (part-uniq iu′ iu t t0 (trans (eqS _ _ b) (sym nm0)))))
+      p-prt-by {u′} {o} {p} iu′ t nw False b =
+        trans (cong (mod2 (bits (regW p))) (fr (regName p) (ne-F _ _ b)))
+          (trans (r-part R iu′ t (trans (cong isWhole (sym (held-ins-other (regName p) (regName r) InPart h b))) nw))
+                 (cong (mod2 (bits (regW p))) (sym (oframe (regName p) (ne-p (ne-F _ _ b)) (part-whole iu′ iu t)))))
+
+      p-whl-by : ∀ {u′ o p} → u′ ∈V VS → In (+ o HT., p) (vParts u′) → isPart (heldAt hP (regName p)) ≡ False
+               → (b : Bool) → (regName p == regName r) ≡ b
+               → slice o (bits (regW p)) (mod2 (WW u′) (regs τ′ (wn u′))) ≡ mod2 (bits (regW p)) (regs σ′ (regName p))
+      p-whl-by {p = p} iu′ t np True  b =
+        magic (T≢F (cong isPart (trans (cong (heldAt hP) (eqS _ _ b)) (held-ins-same (regName r) InPart h))) np)
+      p-whl-by {u′} {o} {p} iu′ t np False b =
+        trans (cong (λ z → slice o (bits (regW p)) (mod2 (WW u′) z)) (fr (wn u′) (wn-r iu′)))
+          (trans (r-whole R iu′ t (trans (cong isPart (sym (held-ins-other (regName p) (regName r) InPart h b))) np))
+                 (cong (mod2 (bits (regW p))) (sym (oframe (regName p) (ne-p (ne-F _ _ b)) (part-whole iu′ iu t)))))
+
+      p-rst-same : ∀ {u′} → u′ ≡ u → u′ ∈V VS → ∀ i → i < WW u′ → Outside (vParts u′) i
+                 → bitAt (mod2 (WW u′) (regs τ′ (wn u′))) i ≡ bitAt (mod2 (WW u′) (regs σ′ (wn u′))) i
+      p-rst-same refl iu′ i lt′ f =
+        trans (cong (λ z → bitAt (mod2 (WW u) z) i) (fr (wn u) (wn-r iu)))
+          (trans (r-rest R iu i lt′ f) (sym (part-set r iu t0 (sym nm0) x (regs σ) (r-okO R) i (f t0))))
+
+      p-rst-by : ∀ {u′} → u′ ∈V VS → ∀ i → i < WW u′ → Outside (vParts u′) i → (b : Bool) → (wn u′ == wn u) ≡ b
+               → bitAt (mod2 (WW u′) (regs τ′ (wn u′))) i ≡ bitAt (mod2 (WW u′) (regs σ′ (wn u′))) i
+      p-rst-by iu′ i lt′ f True  b = p-rst-same (whole-uniq iu′ iu (eqS _ _ b)) iu′ i lt′ f
+      p-rst-by {u′} iu′ i lt′ f False b =
+        trans (cong (λ z → bitAt (mod2 (WW u′) z) i) (fr (wn u′) (wn-r iu′)))
+          (trans (r-rest R iu′ i lt′ f)
+                 (cong (λ z → bitAt (mod2 (WW u′) z) i) (sym (oframe (wn u′) (λ q → part-whole iu iu′ t0 (sym q)) (ne-F _ _ b)))))
+
+      rel : SRel hP σ′ τ′
+      rel = record
+        { r-mem   = r-mem R
+        ; r-oth   = λ n nw np → p-oth n nw np (r-oth R n nw np)
+        ; r-part  = λ {u′} {o} {p} iu′ t nw → p-prt-by iu′ t nw (regName p == regName r) refl
+        ; r-whole = λ {u′} {o} {p} iu′ t np → p-whl-by iu′ t np (regName p == regName r) refl
+        ; r-rest  = λ {u′} iu′ i lt′ f → p-rst-by iu′ i lt′ f (wn u′ == wn u) refl
+        ; r-okO   = okO′
+        ; r-okF   = okF′ }
+
+    -- -------------------------------------------------------------------
+    -- A register no view names
+
+    module AO (e0 : lookupWhole VS (regName r) ≡ HM.Nothing) (e1 : lookupPart VS (regName r) ≡ HM.Nothing) where
+
+      oframe : ∀ n → ¬ (n ≡ regName r) → regs σ′ n ≡ regs σ n
+      oframe n a = o-oframe r e0 e1 x (regs σ) n a
+
+      o-oth-same : ∀ n → n ≡ regName r → regs σ n ≡ regs τ n → regs σ′ n ≡ regs τ′ n
+      o-oth-same .(regName r) refl eq = trans (own-write r e0 e1 x (regs σ)) (RegFile.local RFf r x (regs σ) (regs τ) (regName r) eq)
+
+      o-oth-by : ∀ n → regs σ n ≡ regs τ n → (b : Bool) → (n == regName r) ≡ b → regs σ′ n ≡ regs τ′ n
+      o-oth-by n eq True  b = o-oth-same n (eqS _ _ b) eq
+      o-oth-by n eq False b = trans (oframe n (ne-F _ _ b)) (trans eq (sym (fr n (ne-F _ _ b))))
+
+      nr-part : ∀ {u′ o p} → u′ ∈V VS → In (+ o HT., p) (vParts u′) → ¬ (regName p ≡ regName r)
+      nr-part iu′ t q = magic (lookupPart-some VS iu′ t (subst (λ z → lookupPart VS z ≡ HM.Nothing) (sym q) e1))
+
+      nr-whole : ∀ {u′} → u′ ∈V VS → ¬ (wn u′ ≡ regName r)
+      nr-whole iu′ q = magic (lookupWhole-some VS iu′ (subst (λ z → lookupWhole VS z ≡ HM.Nothing) (sym q) e0))
+
+      rel : SRel h σ′ τ′
+      rel = record
+        { r-mem   = r-mem R
+        ; r-oth   = λ n nw np → o-oth-by n (r-oth R n nw np) (n == regName r) refl
+        ; r-part  = λ {u′} {o} {p} iu′ t nw →
+            trans (cong (mod2 (bits (regW p))) (fr (regName p) (nr-part iu′ t)))
+              (trans (r-part R iu′ t nw) (cong (mod2 (bits (regW p))) (sym (oframe (regName p) (nr-part iu′ t)))))
+        ; r-whole = λ {u′} {o} {p} iu′ t np →
+            trans (cong (λ z → slice o (bits (regW p)) (mod2 (WW u′) z)) (fr (wn u′) (nr-whole iu′)))
+              (trans (r-whole R iu′ t np) (cong (mod2 (bits (regW p))) (sym (oframe (regName p) (nr-part iu′ t)))))
+        ; r-rest  = λ {u′} iu′ i lt′ f →
+            trans (cong (λ z → bitAt (mod2 (WW u′) z) i) (fr (wn u′) (nr-whole iu′)))
+              (trans (r-rest R iu′ i lt′ f) (cong (λ z → bitAt (mod2 (WW u′) z) i) (sym (oframe (wn u′) (nr-whole iu′)))))
+        ; r-okO   = okO′
+        ; r-okF   = okF′ }
+
+    -- -------------------------------------------------------------------
+    -- Which of the three
+
+    p-nat : ∀ {u x0 p0} → lookupWhole VS (regName r) ≡ HM.Nothing → lookupPart VS (regName r) ≡ HM.Just (u HT., (x0 HT., p0))
+          → u ∈V VS × In (x0 HT., p0) (vParts u) × regName p0 ≡ regName r → ∃[ o0 ] (x0 ≡ + o0)
+          → SRel (insertNM (regName r) InPart h) σ′ τ′
+    p-nat ew ep (iu , t0 , nm0) (o0 , refl) = AP.rel ew iu t0 nm0 (w-part wk ep)
+
+    asg-by : ∀ mw → lookupWhole VS (regName r) ≡ mw → ∀ mp → lookupPart VS (regName r) ≡ mp → SRel (wroteBy mw mp (regName r) h) σ′ τ′
+    asg-by (HM.Just u) ew mp ep = AW.rel ew
+    asg-by HM.Nothing  ew (HM.Just (u HT., (x0 HT., p0))) ep =
+      p-nat ew ep (lookupPart-in VS (regName r) ep) (off-nat sc (proj₁ (lookupPart-in VS (regName r) ep)) (proj₁ (proj₂ (lookupPart-in VS (regName r) ep))))
+    asg-by HM.Nothing  ew HM.Nothing ep = AO.rel ew ep
+
+    -- A write keeps the relation, with the holders Sep.wrote gives.
+    asg-rel : SRel (wrote VS h (regName r)) σ′ τ′
+    asg-rel = asg-by _ refl _ refl
