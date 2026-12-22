@@ -30,6 +30,9 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.CallDep
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Prim.Names using (lookupM)
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.IR.Typing using (_∶_)
+open import Data.Unit.Base using (⊤)
 open import Anamorph.Prim.Names.Laws using (_∈N_; bool; eqS)
 
 import Haskell.Prim.Maybe as HM
@@ -76,7 +79,7 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
   open RegFile RF
   open Prog cfg F RF P E prog
   open CallDep cfg F RF P E prog okMix clobClosed retsClosed
-  open Steps cfg F RF (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; CallKills; kills-std)
+  open Steps cfg F RF (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
 
   kills-clob : ∀ c m → CallKills c m → clobB c m ≡ True
   kills-clob (Std ks) m (kills-std k) = killed-clob cfg F RF P E prog ks m k
@@ -107,3 +110,36 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
           (call-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) o₂ d)
     ; cutC  = λ {tv} {avs} {σ₁} {σ₂} {ev} et so sm o₁ o₂ k →
         cut-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) k }
+
+  -- What the configuration says of each statement of a block, for
+  -- liveness's premise of all of them: an assignment's types; a call's
+  -- facts, as callSpec takes them.
+  CallFacts : Stmt → Set
+  CallFacts (Call t c args was) = (∀ m → m ∈N argNames t args → m ∈N callReads t c args)
+                                × (regName (pSp P) ∈N callReads t c args) × (sp0Name ∈N callReads t c args)
+                                × (∀ m → m ∈N resNames was → clobB c m ≡ True)
+  CallFacts (Assign r e)        = e ∶ regW r
+  CallFacts (Store _ _)         = ⊤
+  CallFacts Ret                 = ⊤
+  CallFacts (Goto _)            = ⊤
+  CallFacts (IfGoto _ _)        = ⊤
+  CallFacts (Switch _ _)        = ⊤
+  CallFacts (Intrinsic _)       = ⊤
+  CallFacts (Comment _)         = ⊤
+  CallFacts (Todo _ _)          = ⊤
+
+  call-ok : ∀ s → CallFacts s → CallsOK s
+  call-ok (Call t c args was) (se , sp , sp0 , rc) = callSpec t c args was se sp sp0 rc
+  call-ok (Assign r e)        h = h
+  call-ok (Store _ _)         h = h
+  call-ok Ret                 h = h
+  call-ok (Goto _)            h = h
+  call-ok (IfGoto _ _)        h = h
+  call-ok (Switch _ _)        h = h
+  call-ok (Intrinsic _)       h = h
+  call-ok (Comment _)         h = h
+  call-ok (Todo _ _)          h = h
+
+  all-calls : ∀ ss → (∀ s → In s ss → CallFacts s) → AllCalls ss
+  all-calls []       h = calls-[]
+  all-calls (s ∷ ss) h = calls-∷ (call-ok s (h s in-here)) (all-calls ss (λ s′ i → h s′ (in-there i)))

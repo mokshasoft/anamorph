@@ -117,6 +117,7 @@ import Anamorph.Prim.Names.Maps
 import Anamorph.Flow.Sem.Graph
 import Anamorph.Flow.Sem.Same
 import Anamorph.Flow.Live.Dse
+import Anamorph.Flow.Live.Link
 import Anamorph.Word.Slice
 import Anamorph.IR.EvalI.Closed
 import Anamorph.Flow.Live.PartOf
