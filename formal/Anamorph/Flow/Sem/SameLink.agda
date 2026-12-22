@@ -25,9 +25,10 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
-open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same)
+open import Anamorph.Flow.Sem using (done; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
+open import Anamorph.Flow.Sem.Same using (module SameW)
 open import Anamorph.Flow.Sem.Graph using (module Graph; fOut)
 open import Anamorph.Prim.Names using (lookupM)
 
@@ -43,6 +44,10 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- The same state.
   Eqv : St → St → Set
   Eqv σ τ = (∀ n → regs σ n ≡ regs τ n) × (∀ a → bytes σ a ≡ bytes τ a)
+
+  -- The same, both states that can be (at an entry).
+  EqvOk : St → St → Set
+  EqvOk σ τ = Eqv σ τ × (Ok (regs σ) × Ok (regs τ))
 
   CallE : St → List Reg → List ℕ → St → List Reg → List ℕ → Set
   CallE σ args avs τ args′ avs′ = Eqv σ τ × ((args ≡ args′) × (avs ≡ avs′))
@@ -90,11 +95,11 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- The premises of the linking theorem
 
   enterR : ∀ {tv args avs args′ avs′ c σ τ σi} → CallE σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
-         → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × Eqv σi τi)
+         → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EqvOk σi τi)
   enterR {tv} {args} {avs} {c = c} {σ} {τ} {σi} ((hc , hm) , refl , refl) (eb , ok , ai , rs , r0 , li) =
     σi , ((λ a → trans (eb a) (enterMem-same tv args avs c (hc , hm) a)) , ok , ai ,
           subst (λ e → PQ.ReadsAs (pSp P) e σi) (entrySp-same {σ} {τ} args avs c hc) rs ,
-          subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li) , eqv-refl
+          subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li) , eqv-refl , ok , ok
 
   leaveR : ∀ {rs args avs args′ avs′ c σ τ σe τe σ′} → CallE σ args avs τ args′ avs′ → RetE rs σe τe
          → PP.Leave c rs σ σe σ′ → Σ St (λ τ′ → PQ.Leave c rs τ τe τ′ × AfterE σ τ σ′ τ′)
@@ -107,11 +112,11 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     σ′ , (hq , ext-same c tv (realArgs args avs) {PP.entrySp σ args avs c} {PP.entrySp τ args avs c}
                         {PP.enterMem tv σ args avs c} {PP.enterMem tv τ args avs c} {σ} {τ} {σ′} (entrySp-same {σ} {τ} args avs c hc) (enterMem-same tv args avs c {σ} {τ} (hc , hm)) hc X , ev) , eqv-refl
 
-  extTail : ∀ {tv σ τ σe} → Eqv σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
+  extTail : ∀ {tv σ τ σe} → EqvOk σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
           → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetE (lcClobbers cfg (Std [])) σe τe)
-  extTail {tv} {σ} {τ} {σe} q X = σe , ext-same (Std []) tv [] {μ = bytes σ} {bytes τ} {σ} {τ} {σe} (sp-same {σ} {τ} q) (λ a → proj₂ q a) (λ n → proj₁ q n) X , (λ n _ → refl) , (λ a → refl)
+  extTail {tv} {σ} {τ} {σe} (q , _) X = σe , ext-same (Std []) tv [] {μ = bytes σ} {bytes τ} {σ} {τ} {σe} (sp-same {σ} {τ} q) (λ a → proj₂ q a) (λ n → proj₁ q n) X , (λ n _ → refl) , (λ a → refl)
 
-  open Link cfg F RF P E progP progQ CallE Eqv RetE AfterE public hiding (module PP; module PQ)
+  open Link cfg F RF P E progP progQ CallE EqvOk RetE AfterE public hiding (module PP; module PQ)
 
   -- A pass that keeps calls as they are keeps the meaning of the whole
   -- program, given its theorem for each function, that it keeps the
@@ -127,3 +132,24 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       (λ {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} → leaveR {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′})
       extR extTail
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
+
+  -- -------------------------------------------------------------------------
+  -- The crossing a pass proved in one world needs: calls that keep the
+  -- relations, at depth n, take a run of the input's world to one of the
+  -- output's (Sem.Same).
+
+  module Crossing (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
+    open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (SameWorld; Sm; same-ok; s-regs; s-mem; s-ok₁; s-ok₂)
+    module OkP = ProgOk cfg F RF P E progP
+    module OkQ = ProgOk cfg F RF P E progQ
+
+    step-sm : ∀ {tv gs avs c σ τ σ′ ev} → done (PP.callsAt n) tv gs avs c σ σ′ ev
+            → Σ St (λ τ′ → done (PQ.callsAt n) tv gs avs c τ τ′ ev × AfterE σ τ σ′ τ′)
+            → Σ St (λ τ′ → done (PQ.callsAt n) tv gs avs c τ τ′ ev × Sm σ′ τ′)
+    step-sm d (τ′ , d′ , (hr , hm)) = τ′ , d′ , same-ok hr hm (OkP.done-ok n d) (OkQ.done-ok n d′)
+
+    same-world : SameWorld
+    same-world = record
+      { w-step = λ {tv} {gs} {avs} {c} {σ} {τ} {σ′} {ev} q d →
+          step-sm {tv} {gs} {avs} {c} {σ} {τ} {σ′} {ev} d (cs {tv} {gs} {avs} {gs} {avs} {c} {σ} {τ} {σ′} {ev} ((s-regs q , s-mem q) , refl , refl) d)
+      ; w-cut  = λ {tv} {gs} {avs} {c} {σ} {τ} {ev} q k → cc {tv} {gs} {avs} {gs} {avs} {c} {σ} {τ} {ev} ((s-regs q , s-mem q) , refl , refl) k }

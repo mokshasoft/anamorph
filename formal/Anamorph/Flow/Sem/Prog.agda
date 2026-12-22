@@ -36,7 +36,7 @@ open import Haskell.Prim.List using (map; filter)
 open import Data.Maybe.Base using (Maybe; just; nothing)
 open import Data.Product.Base using (Σ; _,_; _×_)
 open import Relation.Binary.PropositionalEquality using (trans; subst; sym)
-open import Data.Sum.Base using (_⊎_)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.Empty using (⊥)
 open import Data.Unit.Base using (⊤)
 open import Data.List.Base using () renaming (_++_ to _++ˡ_)
@@ -266,3 +266,13 @@ module LeaveSame (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
   leave-same {c} {rs} {σ} {τ} hc hr hm (m , ok , at) =
     (λ a h → trans (m a (above-same {σ} {τ} a hc h)) (hm a)) , ok ,
     λ n → leave-b (elem n rs) (clobB c n) n (hr n) (hc n) (at n)
+
+-- A call of the program leaves a state that can be.
+module ProgOk (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+  open RegFile RF
+  open Prog cfg F RF P E prog
+
+  done-ok : ∀ n {tv gs avs c σ σ′ ev} → done (callsAt n) tv gs avs c σ σ′ ev → Ok (regs σ′)
+  done-ok zero    (_ , (_ , ok , _) , _)             = ok
+  done-ok (suc n) (inj₁ (_ , (_ , ok , _) , _))      = ok
+  done-ok (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , ok , _))) = ok
