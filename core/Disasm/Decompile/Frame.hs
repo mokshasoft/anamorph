@@ -28,7 +28,15 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.Decompile.Flow (slotOff, someRegOf)
+import qualified Anamorph.Flow.Frame.Sp as A
+import qualified Anamorph.Flow.Live as A (lcMachine)
+import           Disasm.Decompile.Bridge (blockU, blocksFrom, regU)
+import           Disasm.Decompile.Flow
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  , liveCfgA
+  , slotOff
+  , someRegOf
+  )
 import           Disasm.IR
   ( RegModel
         ( rmCallerSave, rmCallPush, rmLinkReg, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown,
@@ -147,8 +155,16 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
    withSp sp =
     case spOffsets bs0 of
       Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0)
-      Right offs -> finish (spRange offs bs0) (deadAddrs (map (rewriteSP offs) bs0))
+      -- the rewrite is the Agda's, with the offsets checked
+      -- (formal/Anamorph/Flow/Frame/Sp.agda, proved in Sp/Sound.agda)
+      Right offs -> case A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (map blockU bs0) of
+        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0)
+        Just us -> finish (spRange offs bs0) (deadAddrs (blocksFrom bs0 us))
     where
+    cfgA = liveCfgA LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
+                            , lcResults = \_ _ -> [], lcUnit = unitBits }
+    scA = A.MkSpCfg (A.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
+    offsetsA offs = M.fromList [ (toInteger a, st) | (a, st) <- M.toList offs ]
     sp0 = Reg "sp0" (regW sp)
     -- sp0 + k, at the stack pointer's width
     at :: Integer -> Expr ws
@@ -226,26 +242,6 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
       let os = concat [ map fst (scanl (\st x -> fromMaybe st (spStep st x)) st0 (bStmts b))
                       | b <- bs, Just st0 <- [M.lookup (bStart b) offs] ]
       in (minimum (0 : os), maximum (0 : os))
-
-    rewriteSP offs b = case M.lookup (bStart b) offs of
-      Nothing -> b
-      Just st0 ->
-        let go st [] = ([], st)
-            go st@(o, _) (s : rest) =
-              let s'  = mapStmtExprs (spSubst st) s
-                  -- remember the stack depth at each call (for stack arguments)
-                  s'' = case s' of
-                    Call t ks args res -> Call t ks (args ++ [Arg atSp (cnst o)]) res
-                    _ -> s'
-                  st' = fromMaybe st (spStep st s)
-              in case s of
-                   Set r _ | isSp r -> go st' rest
-                   _ -> let (more, stEnd) = go st' rest in (s'' : more, stEnd)
-            (ss, stEnd') = go st0 (bStmts b)
-            t' = case bTerm b of
-                   TTRet _ -> bTerm b
-                   t       -> mapTTerm (spSubst stEnd') t
-        in b { bStmts = ss, bTerm = t' }
 
     -- Every use of a register that holds a frame address now says so itself.
     -- A write of one that nothing reads any more goes, or it would count as

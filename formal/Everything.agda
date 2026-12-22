@@ -80,6 +80,8 @@ import Anamorph.Flow.Cases.Env
 import Anamorph.Flow.Cases.Sound
 import Anamorph.Flow.Bound
 import Anamorph.Flow.Bound.Sound
+import Anamorph.Flow.Frame.Sp
+import Anamorph.Flow.Frame.Sp.Sound
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph

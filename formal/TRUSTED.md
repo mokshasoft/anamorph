@@ -40,14 +40,15 @@ the library; there is none. Each entry says how it is tested.
   folding of temporaries (`Flow.Fold`), the separation of overlapping
   registers (`Flow.Sep`), the renaming of the pointers' webs
   (`Flow.Webs`), the check of the switches made from tests
-  (`Flow.Cases`) and of the cases dropped from jump tables
-  (`Flow.Bound`). The
+  (`Flow.Cases`), of the cases dropped from jump tables
+  (`Flow.Bound`), and framePass's first step, the stack pointer as sp0 plus
+  an offset (`Flow.Frame.Sp`). The
   other passes, the lifters, and the C printer are tested by the round
   trips and the property tests, not proved (plan 0.16, sections 3 to 5).
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
   `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate`, `Webs.hs`'s
-  `splitPointers`, `Cases.hs`'s `casesFromTests` and `Tables.hs`'s
-  `boundSwitches` build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
+  `splitPointers`, `Cases.hs`'s `casesFromTests`, `Tables.hs`'s
+  `boundSwitches` and `Frame.hs`'s `framePass` (its first step) build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
   `WebCfg`) from the register model, convert the typed statements to and
   from the Agda's (`Bridge.hs`: back, a switch's arms of one target are
   made one, as `byTarget` does, which keeps where each value goes as no
@@ -305,6 +306,34 @@ The same trimming in `functionCode`, which decides where a function's
 code ends (a table read past its end), is not checked: it is part of
 the lifting, before the IR the passes are proved on (section 5).
 
+## framePass, the stack pointer: premises of its theorem
+
+`Flow.Frame.Sp.Sound` (`SpSound.sp-sound`). Where `spRewrite`'s check
+passes, a run of the blocks from the entry, the stack pointer at s0, is
+matched by a run of the rewritten blocks (each read of the stack pointer,
+or of a register known to hold sp plus k, made `sp0 + k`; its writes
+dropped; each call given its depth as one more argument) from a state
+where sp0 is s0: the same calls in the same order, each with its depth
+added, and the same end (the registers that are not the stack pointer's,
+and memory, equal; a return's values equal). The offsets come from the
+Haskell's analysis (`spOffsets` in `Frame.hs`) and are not trusted: the
+Agda checks that each block's offset is what its predecessors leave and
+that every register read is known or plain, else the function is left as
+it was. Premises:
+
+- **What a call does** (`CallFrame`, for each call): told its depth, it
+  does in the output what it does in the input, where the stack pointer
+  is sp0 plus that depth (`Told`); it keeps the registers its convention
+  does not clobber and that are not its results (`Keeps`); and it leaves
+  the registers in range (`OkC`).
+- **The frame does not wrap** (`InFrame`): each offset the code reads
+  through a widening (`spPoints`: a 16-bit sp widened to an address),
+  added to s0, stays in the stack pointer's range. A frame that wrapped
+  around address 0 would be a different address once widened.
+- As for dse, `FloatsOK`; the run starts with its registers in range
+  (`Ok`). The configuration's machine and the stack pointer's overlaps
+  are the liveness's (`mi≡`, `ov≡`: `Frame.hs` builds them so).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -320,7 +349,10 @@ typed IR, with the register file a parameter.
 
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
-- The frame (`Frame.hs`) and the pointers (`Pointers.hs`). Where a
+- The frame's steps after the stack pointer's (`Frame.hs`: the dead
+  writes to the frame, the slots as variables, the hidden saves, the stack
+  arguments and `got`), and the pointers (`Pointers.hs`, typing for the
+  printer: section 4). Where a
   function's code ends (`functionCode`, with its table bounds).
 - splitPointers on a function with framePass's results through a stack
   argument (`got`): its theorem is in `Flow.Sem.Res`'s meaning, the other
