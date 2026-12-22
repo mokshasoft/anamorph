@@ -30,6 +30,8 @@ import           Disasm.Decompile.CFG
   )
 import qualified Anamorph.Flow.Frame.Sp as A
 import qualified Anamorph.Flow.Live as A (lcMachine)
+import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop), dse)
+import qualified Anamorph.IR.Expr as AE (Expr(MemE))
 import           Disasm.Decompile.Bridge (blockU, blocksFrom, regU)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
@@ -43,15 +45,13 @@ import           Disasm.IR
           rmVirtual )
   , callClobbers
   , callPushes
-  , rmIO
   , rmOverlaps
-  , rmParts
   , unitsIn
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
   , BinOp(Add, And, Or)
-  , Conv(Std)
+  , Conv
   , Expr(Bin, Const, MemE, RegE, Shift)
   , Reg(Reg, regName, regW)
   , Res(Res)
@@ -159,11 +159,24 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
       -- (formal/Anamorph/Flow/Frame/Sp.agda, proved in Sp/Sound.agda)
       Right offs -> case A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (map blockU bs0) of
         Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0)
-        Just us -> finish (spRange offs bs0) (deadAddrs (blocksFrom bs0 us))
+        Just us -> finish (spRange offs bs0) (blocksFrom bs0 (L.dse cfgD us))
     where
     cfgA = liveCfgA LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                             , lcResults = \_ _ -> [], lcUnit = unitBits }
     scA = A.MkSpCfg (A.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
+    -- Every use of a register that holds a frame address now says so itself.
+    -- A write of one that nothing reads any more goes, or it would count as
+    -- the address escaping: setting up the frame pointer, and an epilogue
+    -- that takes the stack pointer back from it (@adds r7, #28; mov sp, r7;
+    -- pop {r7}@). Likewise a load from the frame: a @pop {r3, pc}@ that only
+    -- gives up the space is no read of the slot. The Agda's dse, proved,
+    -- with only such writes to drop: the caller may read the results, and
+    -- what it expects to be kept.
+    everything = M.keysSet (rmRegs rm)
+    atReturn = S.fromList (rmRetRegs rm ++ rmRareRets rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
+    cfgD = (liveCfgA LiveCfg { lcRm = rm, lcAll = everything, lcAtRet = const atReturn, lcCallRd = const S.empty
+                             , lcResults = \_ _ -> [], lcUnit = unitBits })
+             { L.lcDrop = \_ e -> isJust (A.slotOff scA e) || case e of { AE.MemE _ a -> isJust (A.slotOff scA a); _ -> False } }
     offsetsA offs = M.fromList [ (toInteger a, st) | (a, st) <- M.toList offs ]
     sp0 = Reg "sp0" (regW sp)
     -- sp0 + k, at the stack pointer's width
@@ -177,23 +190,12 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
               | otherwise -> Nothing
 
     -- the stack pointer, and each register that holds a frame address here
-    -- (a frame pointer), replaced by sp0 + its offset, and every address in the
-    -- frame written as sp0 + c (a 16-bit stack pointer widened to form an
-    -- address, then offset, reads zext(sp0) + c rather than
-    -- zext(sp0 + o) - k)
-    spSubst :: (Integer, M.Map String Integer) -> Expr v -> Expr v
-    spSubst st = mapExpr canon . simplifyT . substWith (held st)
+    -- (a frame pointer): sp0 + its offset
     held :: (Integer, M.Map String Integer) -> Reg v -> Maybe (Expr v)
     held (o, fr) r
       | isSp r = atW (regW r) o
       | Just k <- M.lookup (regName r) fr = atW (regW r) k
       | otherwise = Nothing
-    canon :: Expr v -> Expr v
-    canon e = case e of
-      RegE _ -> e
-      _ | Just c <- slotOff e, Just e' <- atW (widthOf e) c -> e'
-        | otherwise -> e
-
     -- One statement's effect on (stack pointer offset, frame registers).
     spStep :: (Integer, M.Map String Integer) -> Stmt -> Maybe (Integer, M.Map String Integer)
     spStep (o, fr) x = case x of
@@ -242,37 +244,6 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
       let os = concat [ map fst (scanl (\st x -> fromMaybe st (spStep st x)) st0 (bStmts b))
                       | b <- bs, Just st0 <- [M.lookup (bStart b) offs] ]
       in (minimum (0 : os), maximum (0 : os))
-
-    -- Every use of a register that holds a frame address now says so itself.
-    -- A write of one that nothing reads any more goes, or it would count as
-    -- the address escaping: setting up the frame pointer, and an epilogue
-    -- that takes the stack pointer back from it (@adds r7, #28; mov sp, r7;
-    -- pop {r7}@). Likewise a load from the frame: a @pop {r3, pc}@ that only
-    -- gives up the space is no read of the slot.
-    deadAddrs bs = [ b { bStmts = fst (back liveAt b) } | b <- bs ]
-      where
-        back m b = foldr step ([], foldr gen (liveOut m b) (termRegs (bTerm b))) (bStmts b)
-        step x (acc, live) = case x of
-          Set r e | isJust (slotOff e) || fromSlot e, not (rmIO rm (regName r)), not (any (`S.member` live) (rmOverlaps rm (regName r))) -> (acc, live)
-                  | otherwise -> (x : acc, foldr gen (foldr S.delete live (rmParts rm (regName r))) (map someName (stmtReads x)))
-          Call _ c _ _ -> (x : acc, case c of
-                             Std _ -> foldr gen (foldr S.delete live (callClobbers rm c)) (map someName (stmtReads x))
-                             _     -> everything)
-          Todo _ _ -> (x : acc, everything)
-          _ -> (x : acc, foldr gen live (map someName (stmtReads x)))
-        gen = S.insert
-        fromSlot :: Expr v -> Bool
-        fromSlot e = case e of { MemE a -> isJust (slotOff a); _ -> False }
-        everything = M.keysSet (rmRegs rm)
-        -- the caller may read the results, and what it expects to be kept
-        atReturn = S.fromList (rmRetRegs rm ++ rmRareRets rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
-        liveOut m b = case bTerm b of
-          TTRet _ -> atReturn
-          t | null (succsOf t) -> everything
-            | otherwise -> S.unions [ M.findWithDefault S.empty x m | x <- succsOf t ]
-        liveAt = settle (M.fromList [ (bStart b, S.empty) | b <- bs ])
-        settle m = if m' == m then m else settle m'
-          where m' = M.fromList [ (bStart b, snd (back m b)) | b <- bs ]
 
     calleeSlots = osTakes . onStack
 

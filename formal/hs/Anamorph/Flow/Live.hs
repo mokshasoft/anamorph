@@ -55,9 +55,10 @@ data LiveCfg = MkLiveCfg{lcOverlaps :: String -> [String],
                          lcParts :: String -> [String], lcSplit :: String -> [String],
                          lcRows :: [String], lcRegAt :: String -> Maybe Reg,
                          lcIO :: String -> Bool, lcIoRead :: Expr -> Bool,
-                         lcClobbers :: Conv -> [String], lcAll :: NameSet,
-                         lcAtRet :: [Arg] -> NameSet, lcCallRd :: Expr -> NameSet,
-                         lcResults :: Expr -> NameSet -> [Reg], lcMachine :: MachineI}
+                         lcDrop :: Reg -> Expr -> Bool, lcClobbers :: Conv -> [String],
+                         lcAll :: NameSet, lcAtRet :: [Arg] -> NameSet,
+                         lcCallRd :: Expr -> NameSet, lcResults :: Expr -> NameSet -> [Reg],
+                         lcMachine :: MachineI}
 
 countF :: [String] -> Fuel
 countF [] = Done
@@ -230,7 +231,8 @@ usedParts cfg r e live
 deadSet :: LiveCfg -> NameSet -> Reg -> Expr -> Bool
 deadSet cfg live r e
   = not (anyLive live (lcOverlaps cfg (regName r))) &&
-      not (lcIoRead cfg e) && not (lcIO cfg (regName r))
+      not (lcIoRead cfg e) &&
+        not (lcIO cfg (regName r)) && lcDrop cfg r e
 
 keptRes :: LiveCfg -> NameSet -> Res -> Bool
 keptRes cfg live x
@@ -273,6 +275,10 @@ stepKept cfg r e (acc, live)
   = (Assign r e : acc,
      unionN (readsE cfg [e]) (killAll cfg live [regName r]))
 
+usedIf :: LiveCfg -> Reg -> Expr -> NameSet -> Maybe [Stmt]
+usedIf cfg r e live
+  = if lcDrop cfg r e then usedParts cfg r e live else Nothing
+
 step ::
      LiveCfg -> Fuel -> Stmt -> ([Stmt], NameSet) -> ([Stmt], NameSet)
 step cfg n (Assign r e) al = stepSet cfg n r e al
@@ -303,7 +309,7 @@ stepParts ::
             Fuel -> Reg -> Expr -> ([Stmt], NameSet) -> ([Stmt], NameSet)
 stepParts cfg Done r e al = stepKept cfg r e al
 stepParts cfg (More n) r e (acc, live)
-  = stepUsed cfg n r e (usedParts cfg r e live) (acc, live)
+  = stepUsed cfg n r e (usedIf cfg r e live) (acc, live)
 
 stepUsed ::
          LiveCfg ->

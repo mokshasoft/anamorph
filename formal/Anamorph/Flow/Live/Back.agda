@@ -121,6 +121,10 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
     ress-ok (o₁ ++ˡ o₂) (trans sh₁ (trans (cong (o₁ ++ˡ_) sh₂) (sym (++-assoc o₁ o₂ acc))))
       (λ a x → steps-x sm₁ sm₂ a x)
 
+  usedIf-b : ∀ (b : Bool) {u : Maybe (List Stmt)} {ss} → (if b then u else Nothing) ≡ Just ss → u ≡ Just ss
+  usedIf-b True  h = h
+  usedIf-b False ()
+
   module _ (pe : PartsEquiv) where
     mutual
       step-ok : ∀ n s acc L → CallsOK s → ResOK s acc L (step cfg n s (acc , L))
@@ -144,11 +148,15 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
 
       parts-ok : ∀ n r e acc L → e ∶ regW r → ResOK (Assign r e) acc L (stepParts cfg n r e (acc , L))
       parts-ok Done     r e acc L te = kept-ok r e acc L
-      parts-ok (More n) r e acc L te = used-by n r e acc L te (usedParts cfg r e L) refl
+      parts-ok (More n) r e acc L te = used-by n r e acc L te (usedIf cfg r e L) refl
 
-      used-by : ∀ n r e acc L → e ∶ regW r → ∀ m → usedParts cfg r e L ≡ m → ResOK (Assign r e) acc L (stepUsed cfg n r e m (acc , L))
+      used-by : ∀ n r e acc L → e ∶ regW r → ∀ m → usedIf cfg r e L ≡ m → ResOK (Assign r e) acc L (stepUsed cfg n r e m (acc , L))
       used-by n r e acc L te Nothing   u = kept-ok r e acc L
-      used-by n r e acc L te (Just ss) u =
+      used-by n r e acc L te (Just ss) u = used-just n r e acc L te ss (usedIf-b (lcDrop cfg r e) u)
+
+      used-just : ∀ n r e acc L → e ∶ regW r → ∀ ss → usedParts cfg r e L ≡ Just ss
+                → ResOK (Assign r e) acc L (stepAll cfg n ss (acc , L))
+      used-just n r e acc L te ss u =
         res-ok (outs (steps-ok n ss acc L (used-calls r e L ss te u)))
                (shapes (steps-ok n ss acc L (used-calls r e L ss te u)))
                (parts-sim pe r e L ss te u (steps-ok n ss acc L (used-calls r e L ss te u)))

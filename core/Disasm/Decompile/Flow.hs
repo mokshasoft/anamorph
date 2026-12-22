@@ -268,6 +268,7 @@ liveCfgA cfg = A.MkLiveCfg
   , A.lcRegAt    = \n -> fmap (\(SomeReg r) -> regU r) (M.lookup n (rmRegs rm))
   , A.lcIO       = rmIO rm
   , A.lcIoRead   = \u -> case exprB u of SomeExpr e -> ioRead rm (lcUnit cfg) (Lo.exact e)
+  , A.lcDrop     = \_ _ -> True
   , A.lcClobbers = callClobbers rm . convB
   , A.lcAll      = lcAll cfg
   , A.lcAtRet    = lcAtRet cfg . map argB

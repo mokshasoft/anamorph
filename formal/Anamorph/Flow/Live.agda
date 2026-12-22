@@ -47,6 +47,7 @@ record LiveCfg : Set where
     lcRegAt    : String → Maybe Reg     -- ^ rmRegs
     lcIO       : String → Bool          -- ^ rmIO: a control register
     lcIoRead   : Expr → Bool            -- ^ ioRead of the expression lowered
+    lcDrop     : Reg → Expr → Bool      -- ^ a dead write the pass may drop (framePass: frame addresses only)
     lcClobbers : Conv → List String     -- ^ callClobbers
     lcAll      : NameSet                -- ^ "everything": unknown code reads this
     lcAtRet    : List Arg → NameSet     -- ^ live at a return
@@ -244,7 +245,7 @@ usedParts cfg r e live =
 -- A write nothing reads, of no control register, reading no device.
 deadSet : LiveCfg → NameSet → Reg → Expr → Bool
 deadSet cfg live r e =
-  not (anyLive live (lcOverlaps cfg (regName r))) && not (lcIoRead cfg e) && not (lcIO cfg (regName r))
+  not (anyLive live (lcOverlaps cfg (regName r))) && not (lcIoRead cfg e) && not (lcIO cfg (regName r)) && lcDrop cfg r e
 {-# COMPILE AGDA2HS deadSet #-}
 
 -- A result on the stack (its callee's register no machine register) is
@@ -280,6 +281,12 @@ stepKept : LiveCfg → Reg → Expr → List Stmt × NameSet → List Stmt × Na
 stepKept cfg r e (acc , live) = (Assign r e ∷ acc , unionN (readsE cfg (e ∷ [])) (killAll cfg live (regName r ∷ [])))
 {-# COMPILE AGDA2HS stepKept #-}
 
+-- A write split into its used parts drops the others: only where the
+-- pass may drop the write.
+usedIf : LiveCfg → Reg → Expr → NameSet → Maybe (List Stmt)
+usedIf cfg r e live = if lcDrop cfg r e then usedParts cfg r e live else Nothing
+{-# COMPILE AGDA2HS usedIf #-}
+
 mutual
   step : LiveCfg → Fuel → Stmt → List Stmt × NameSet → List Stmt × NameSet
   step cfg n (Assign r e)            al = stepSet cfg n r e al
@@ -302,7 +309,7 @@ mutual
 
   stepParts : LiveCfg → Fuel → Reg → Expr → List Stmt × NameSet → List Stmt × NameSet
   stepParts cfg Done    r e al           = stepKept cfg r e al
-  stepParts cfg (More n) r e (acc , live) = stepUsed cfg n r e (usedParts cfg r e live) (acc , live)
+  stepParts cfg (More n) r e (acc , live) = stepUsed cfg n r e (usedIf cfg r e live) (acc , live)
 
   stepUsed : LiveCfg → Fuel → Reg → Expr → Maybe (List Stmt) → List Stmt × NameSet → List Stmt × NameSet
   stepUsed cfg _ r e Nothing   al = stepKept cfg r e al

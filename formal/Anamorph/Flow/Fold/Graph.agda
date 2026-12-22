@@ -190,6 +190,10 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   parts-good e (q ∷ qs) (calls-∷ c cs) =
     cons-P ((typed-assign (HT.snd q) _ c , c) , tt) (parts-good e qs cs)
 
+  usedIf-g : ∀ (b : Bool) {u : HM.Maybe (List Stmt)} {ss} → (if b then u else HM.Nothing) ≡ HM.Just ss → u ≡ HM.Just ss
+  usedIf-g True  h = h
+  usedIf-g False ()
+
   parts-good-of : ∀ r e L ss → e ∶ regW r → usedParts cfg r e L ≡ HM.Just ss → AllP ss
   parts-good-of r e L ss te h =
     subst AllP (sym (u-ss (used-of cfg r e L ss h)))
@@ -284,12 +288,12 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
 
       good-parts : ∀ n r e acc L → Good (Assign r e) → AllP acc → AllP (HT.fst (stepParts cfg n r e (acc ,ʰ L)))
       good-parts Done     r e acc L g aa = cons-P g aa
-      good-parts (More n) r e acc L g aa = good-used n r e acc L g aa (usedParts cfg r e L) refl
+      good-parts (More n) r e acc L g aa = good-used n r e acc L g aa (usedIf cfg r e L) refl
 
-      good-used : ∀ n r e acc L → Good (Assign r e) → AllP acc → (m : HM.Maybe (List Stmt)) → usedParts cfg r e L ≡ m
+      good-used : ∀ n r e acc L → Good (Assign r e) → AllP acc → (m : HM.Maybe (List Stmt)) → usedIf cfg r e L ≡ m
                 → AllP (HT.fst (stepUsed cfg n r e m (acc ,ʰ L)))
       good-used n r e acc L g aa HM.Nothing   h = cons-P g aa
-      good-used n r e acc L g aa (HM.Just ss) h = good-all n ss acc L (parts-good-of r e L ss (proj₂ (proj₁ g)) h) aa
+      good-used n r e acc L g aa (HM.Just ss) h = good-all n ss acc L (parts-good-of r e L ss (proj₂ (proj₁ g)) (usedIf-g (lcDrop cfg r e) h)) aa
 
     -- What backBlock keeps of a block.
     good-back : ∀ E ss → AllP ss → AllP (HT.fst (backBlock cfg E ss))

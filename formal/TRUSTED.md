@@ -334,6 +334,20 @@ it was. Premises:
   (`Ok`). The configuration's machine and the stack pointer's overlaps
   are the liveness's (`mi≡`, `ov≡`: `Frame.hs` builds them so).
 
+## framePass, the frame addresses no longer read: premises
+
+The second step drops a write of a frame address (`sp0 + c`, or a load
+from the frame) to a register nothing reads any more: the frame
+pointer's setup, an epilogue's `mov sp, r7`, a `pop` that only frees
+space. It is the Agda's dse (`Flow.Live`, `Dse.dse-sound`), proved, with
+`lcDrop` letting it drop only such writes; the liveness is the
+function's: at a return the results and what the caller expects kept,
+everything at an end or unknown code. Its premises are dse's: what a
+call reads is its target and its arguments (here the parameters
+`annotateCalls` gave it) and memory, what it changes its convention's
+(`AllCalls`); `FloatsOK`; registers in range (`Ok`). What is seen at a
+return is the state on what is live there.
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -349,8 +363,8 @@ typed IR, with the register file a parameter.
 
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
-- The frame's steps after the stack pointer's (`Frame.hs`: the dead
-  writes to the frame, the slots as variables, the hidden saves, the stack
+- The frame's steps after the dead frame addresses (`Frame.hs`: the slots
+  as variables, the hidden saves, the stack
   arguments and `got`), and the pointers (`Pointers.hs`, typing for the
   printer: section 4). Where a
   function's code ends (`functionCode`, with its table bounds).
