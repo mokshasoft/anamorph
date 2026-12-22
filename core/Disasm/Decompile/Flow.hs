@@ -18,6 +18,7 @@ module Disasm.Decompile.Flow
   , annotateCalls
   , someRegOf
   , LiveCfg(..)
+  , liveCfgA
   , liveness
   , liveIn
   , liveIns

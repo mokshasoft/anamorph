@@ -37,7 +37,9 @@ import           Disasm.Decompile.CFG
   , caseFor
   , caseTargets
   )
-import           Disasm.Decompile.Flow (predMap, pruneUnreachable)
+import qualified Anamorph.Flow.Cases as A
+import           Disasm.Decompile.Bridge (blockU, blocksFrom, casesU)
+import           Disasm.Decompile.Flow (LiveCfg, liveCfgA, liveIns, predMap, pruneUnreachable)
 import           Disasm.Decompile.Propagate (exprSize)
 import           Disasm.IR.Eval (St(stRegs), initSt)
 import           Disasm.IR.Typed
@@ -57,19 +59,28 @@ import           Disasm.IR.Typed
   , widthOf
   )
 import           Disasm.IR.Typed.Eval (evalT)
-import           Disasm.IR.Typed.Simplify (simplifyT)
+import           Disasm.IR.Typed.Simplify (simplifyT, toU)
 
--- | The registers live at the start of each block, for these blocks; the
--- function's entry; its blocks.
-casesFromTests :: ([TBlock] -> M.Map Word64 (S.Set String)) -> Word64 -> [TBlock] -> [TBlock]
-casesFromTests liveAt entry bs0 = go (map bStart bs0) bs0 (look bs0)
+-- | The registers' model, as liveness takes it; the function's entry; its
+-- blocks.
+--
+-- What is found here is checked by Anamorph.Flow.Cases, extracted from the
+-- Agda where it is proved (formal/Anamorph/Flow/Cases.agda, plan 0.16): it
+-- works out the region's tests again, runs them at every value of x where
+-- one may change its answer, and gives the blocks with the root's end the
+-- switch, without what the region set (dse), where they agree and what the
+-- region set is dead where the switch goes. Where the check fails the root
+-- keeps its tests.
+casesFromTests :: LiveCfg -> Word64 -> [TBlock] -> [TBlock]
+casesFromTests cfg entry bs0 = go (map bStart bs0) bs0 (look bs0)
   where
     -- in order, so that the root of a search comes before its parts
     go [] bs _ = bs
     go (a : as) bs l@(byA, preds, live) = case switchAt live preds byA =<< M.lookup a byA of
-      Just t  -> let bs' = pruneUnreachable entry [ if bStart x == a then x { bTerm = t } else x | x <- bs ] in go as bs' (look bs')
-      Nothing -> go as bs l
-    look bs = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveAt bs))
+      Just (TTSwitch x cs) | Just us <- A.casesStep (liveCfgA cfg) (map blockU bs) (toInteger a) (toU x) (casesU cs) ->
+        let bs' = pruneUnreachable entry (blocksFrom bs us) in go as bs' (look bs')
+      _ -> go as bs l
+    look bs = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveIns cfg bs))
 
 -- | What a region does, from some block on: leave for an address, go on,
 -- or test.

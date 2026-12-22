@@ -35,6 +35,7 @@ library formal
   default-language: Haskell2010
   exposed-modules:
       Anamorph.Flow.Control
+      Anamorph.Flow.Cases
       Anamorph.Flow.Fold
       Anamorph.Flow.Live
       Anamorph.Flow.Prop

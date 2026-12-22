@@ -426,7 +426,7 @@ decompileWith isa sem img valid prog entry =
       bs3      = closed bsW
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (dse cfg (casesFromTests (liveIns cfg) entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
+      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (dse cfg (casesFromTests cfg entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
       -- what a call reads besides its arguments: an indirect one, any slot
       -- of the frame (as lcCallRd)
       callRd (T.SomeExpr t) = case t of

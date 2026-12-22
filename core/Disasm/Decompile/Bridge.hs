@@ -21,6 +21,7 @@ module Disasm.Decompile.Bridge
   , blocksBack
   , blocksFrom
   , controlBack
+  , casesU
   ) where
 
 import qualified Anamorph.IR.Expr as U

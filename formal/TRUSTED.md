@@ -38,13 +38,14 @@ the library; there is none. Each entry says how it is tested.
   liveness and dead code (`Flow.Live`), propagation and the modes' pass
   (`Flow.Prop`), the passes on the control flow (`Flow.Control`), the
   folding of temporaries (`Flow.Fold`), the separation of overlapping
-  registers (`Flow.Sep`) and the renaming of the pointers' webs
-  (`Flow.Webs`). The
+  registers (`Flow.Sep`), the renaming of the pointers' webs
+  (`Flow.Webs`) and the check of the switches made from tests
+  (`Flow.Cases`). The
   other passes, the lifters, and the C printer are tested by the round
   trips and the property tests, not proved (plan 0.16, sections 3 to 5).
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
-  `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate` and `Webs.hs`'s
-  `splitPointers` build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
+  `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate`, `Webs.hs`'s
+  `splitPointers` and `Cases.hs`'s `casesFromTests` build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
   `WebCfg`) from the register model, convert the typed statements to and
   from the Agda's (`Bridge.hs`: back, a switch's arms of one target are
   made one, as `byTarget` does, which keeps where each value goes as no
@@ -262,6 +263,29 @@ input. The table of what each block starts from need not be a fixpoint.
   `got` variable, are not so: for those functions the two meanings are not
   bridged.
 
+## casesFromTests: premises of its theorem
+
+`Flow.Cases.Sound` (`CasesSound.cases-ok`). Where `casesStep` gives blocks
+(its check passed), what a run of the input from a block does, a run of
+the output does from the same state: the same calls in the same order,
+ending alike on what is live there (Dse's `Done`). The switch, its root
+and its cases come from the Haskell's search (`Cases.hs`) and are not
+trusted: the theorem holds for any. The Agda builds the region's tree
+from the root (its tests with the root's and the region's assignments
+substituted, as tests on x), checks that at each point where a test or
+the cases may change their answer the tree leaves where the cases send
+that value, that what the region's blocks set is dead where the switch
+goes (by a liveness of the output, checked a solution), and that x reads
+no memory and is typed; where the check fails the glue keeps the input.
+
+- **The statements and the calls** (`AllCalls`), as for dse: an
+  assignment's expression has its register's width; what a call reads and
+  changes is its convention's.
+- **The floats** of the simplifier's evaluator, the model's (`FloatsOK`),
+  as for dse.
+- **The state**: the run starts in a state whose registers are in range
+  (`Ok`).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -277,9 +301,8 @@ typed IR, with the register file a parameter.
 
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
-- The frame (`Frame.hs`), the
-  switches made from tests (`Cases.hs`), the bounds of jump tables
-  (`Tables.hs`) and the pointers (`Pointers.hs`).
+- The frame (`Frame.hs`), the bounds of jump tables (`Tables.hs`) and
+  the pointers (`Pointers.hs`).
 - splitPointers on a function with framePass's results through a stack
   argument (`got`): its theorem is in `Flow.Sem.Res`'s meaning, the other
   passes' in `Flow.Sem`'s, and the bridge asks that every result give a

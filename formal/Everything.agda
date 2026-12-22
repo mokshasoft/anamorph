@@ -71,6 +71,13 @@ import Anamorph.Flow.Sep.Stmt
 import Anamorph.Flow.Sep.End
 import Anamorph.Flow.Sep.Graph
 import Anamorph.Flow.Webs
+import Anamorph.Flow.Cases
+import Anamorph.Flow.Cases.Points
+import Anamorph.Flow.Cases.Conds
+import Anamorph.Flow.Cases.Typed
+import Anamorph.Flow.Cases.XSem
+import Anamorph.Flow.Cases.Env
+import Anamorph.Flow.Cases.Sound
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph
