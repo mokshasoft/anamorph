@@ -426,7 +426,12 @@ decompileWith isa sem img valid prog entry =
       bs3      = closed bsW
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) entry (dse cfg (casesFromTests (liveIns cfg) entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
+      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (dse cfg (casesFromTests (liveIns cfg) entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
+      -- what a call reads besides its arguments: an indirect one, any slot
+      -- of the frame (as lcCallRd)
+      callRd (T.SomeExpr t) = case t of
+        T.Const _ -> []
+        _         -> [ T.SomeReg (T.Reg n w) | (n, b) <- M.toList locals, Just (T.SomeW w) <- [T.someW b] ]
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves
       ownName v = (M.lookup v locals `orElse` (T.someBits <$> M.lookup v (rmRegs rm))) == Just (rmAddrBits rm) && not (rmIO rm v || v == "sp0" || isStackArg v)

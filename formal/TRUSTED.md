@@ -37,13 +37,15 @@ the library; there is none. Each entry says how it is tested.
 - **The rest of the decompiler.** Only what `formal/hs` holds is proved: the
   liveness and dead code (`Flow.Live`), propagation and the modes' pass
   (`Flow.Prop`), the passes on the control flow (`Flow.Control`), the
-  folding of temporaries (`Flow.Fold`) and the separation of overlapping
-  registers (`Flow.Sep`). The
+  folding of temporaries (`Flow.Fold`), the separation of overlapping
+  registers (`Flow.Sep`) and the renaming of the pointers' webs
+  (`Flow.Webs`). The
   other passes, the lifters, and the C printer are tested by the round
   trips and the property tests, not proved (plan 0.16, sections 3 to 5).
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
-  `Flow.hs`'s `controlPass` and `Storage.hs`'s `separate` build the
-  configurations (`PropCfg`, `LiveCfg`, `SepCfg`) from the register model, convert the typed statements to and
+  `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate` and `Webs.hs`'s
+  `splitPointers` build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
+  `WebCfg`) from the register model, convert the typed statements to and
   from the Agda's (`Bridge.hs`: a switch's cases follow its targets), and
   call the extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
   Hexagon 60) and the property tests.
@@ -217,6 +219,40 @@ a fixpoint, as every block's end syncs to what its successors start from.
   (`SRel` of `atEntry`).
 - **The floats** as for liveness (`FloatLaws`, `FloatsAgree`).
 
+## splitPointers: premises of its theorem
+
+`Flow.Webs.Graph` (`WebsGraph.webs-ok`). Where `webs` gives blocks (its
+check passed), a run of the input from the entry, and the run of the
+output from the same state, make the same calls in the same order and end
+alike (`WMatch`: at a return the same registers with the same values and
+memory alike; at an end, and in a jump out of the function, the machine's
+registers at their widths and memory alike). The meaning is
+`Flow.Sem.Res`'s, with the calls' results: splitPointers gives a result a
+variable of its own, which `Flow.Sem` leaves out (see below).
+
+The names, which definition gets which, come from the Haskell's web
+analysis (`webs` in `Webs.hs`) and are not trusted: the theorem holds for
+any `wcDef`. The Agda renames each read by what is known of each name, and
+checks that every read resolves, that calls and ends see the registers
+they read, and that what is known at a block's end holds of what each of
+its successors starts from; where the check fails the glue keeps the
+input. The table of what each block starts from need not be a fixpoint.
+
+- **The variables' file and the world** (`WebWorld`): a write changes its
+  own name alone (`w-frame`, as `separate`'s `f-frame`: splitPointers runs
+  on its variables); a call keeps the file's laws (`w-ok`), changes only
+  what its convention clobbers (`callClobbers`, `w-keep`), and gives what it
+  clobbers, and memory, alike where it sees alike (`w-give`, `w-mem`): the
+  same memory, the registers its target reads (`wcCallRd`: none for a
+  constant target, for another every variable, at its width), and for a
+  helper with its own convention every register (`Sees`).
+- **The statements** (`STyped`): an assignment's expression has its
+  register's width.
+- **The entry**: the two runs start from the same state.
+- **Results**: before splitPointers each call's result gives a register to
+  itself. That `Flow.Sem`'s meaning, which leaves the results out, and
+  `Flow.Sem.Res`'s then agree is not proved.
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -235,5 +271,8 @@ typed IR, with the register file a parameter.
 - The frame (`Frame.hs`), the
   switches made from tests (`Cases.hs`), the bounds of jump tables
   (`Tables.hs`) and the pointers (`Pointers.hs`).
+- That `Flow.Sem` and `Flow.Sem.Res` agree where every result gives a
+  register to itself (splitPointers' theorem is in the second, the other
+  passes' in the first).
 - The C semantics and the printer (section 4), the bytes to the IR
   (section 5).

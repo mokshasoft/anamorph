@@ -39,6 +39,7 @@ library formal
       Anamorph.Flow.Live
       Anamorph.Flow.Prop
       Anamorph.Flow.Sep
+      Anamorph.Flow.Webs
       Anamorph.IR.Equal
       Anamorph.IR.EvalI
       Anamorph.IR.Expr

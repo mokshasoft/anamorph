@@ -427,7 +427,7 @@ stages bs1 =
       hops   = threadJumps entry consts
       conds  = foldConds entry hops
       cases  = dse cfg (casesFromTests (liveIns cfg) entry conds)
-      split  = fst (splitPointers testRm 8 (`elem` regNames) (\_ _ -> True) entry cases)
+      split  = fst (splitPointers testRm 8 (`elem` regNames) (\_ _ -> True) (const []) entry cases)
       cs     = structured split
       over   = map (lowered . onWholes)
   in ( [ (n, over b) | (n, b) <- zip overlapping [prop, bound, deadR] ]

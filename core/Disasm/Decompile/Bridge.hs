@@ -8,6 +8,7 @@
 -- each constructor goes to the one of the same meaning.
 module Disasm.Decompile.Bridge
   ( regU
+  , someRegU
   , regB
   , exprB
   , argU
