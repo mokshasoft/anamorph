@@ -25,6 +25,7 @@ module Disasm.Decompile.Flow
   , dse
   , expandLive
   , foldTemps
+  , foldTempsOld
   , foldConds
   , constBranches
   , pruneUnreachable
@@ -37,6 +38,7 @@ module Disasm.Decompile.Flow
   ) where
 
 import qualified Anamorph.Flow.Control as C
+import qualified Anamorph.Flow.Fold as FT
 import qualified Anamorph.Flow.Live as A
 import qualified Anamorph.IR.Stmt as U
 import           Data.List (nub)
@@ -45,7 +47,7 @@ import           Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Access (ioRead)
-import           Disasm.Decompile.Bridge (argB, blocksBack, blockU, controlBack, convB, exprB, regU, stmtB)
+import           Disasm.Decompile.Bridge (argB, blocksBack, blocksFrom, blockU, controlBack, convB, exprB, regU, stmtB)
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(bStart, bStmts, bTerm)
@@ -318,8 +320,21 @@ liveIns cfg bs = M.mapKeysMonotonic fromInteger (A.liveIns (liveCfgA cfg) (map b
 -- ('inOrder'); nothing in between may write r or anything e
 -- reads; the use may not read r twice (a load is never duplicated).
 foldTemps :: LiveCfg -> [TBlock] -> [TBlock]
-foldTemps cfg bs
-  | count next < count bs = foldTemps cfg next    -- a fold can leave another temporary with one use
+foldTemps cfg bs = blocksFrom bs (FT.foldTemps fc (map blockU bs))
+  where
+    rm = lcRm cfg
+    fc = FT.MkFoldCfg
+      { FT.fcLive    = liveCfgA cfg
+      , FT.fcVirtual = rmVirtual rm
+      , FT.fcInOrder = \u gs -> case exprB u of
+          SomeExpr e -> inOrder rm e [ map exprB g | g <- gs ]
+      }
+
+-- | Flow.hs's foldTemps as it was before it ran from the Agda (kept to
+-- compare: test/Props.hs).
+foldTempsOld :: LiveCfg -> [TBlock] -> [TBlock]
+foldTempsOld cfg bs
+  | count next < count bs = foldTempsOld cfg next    -- a fold can leave another temporary with one use
   | otherwise             = next
   where
     next = [ foldBlock b | b <- bs ]

@@ -51,6 +51,11 @@ import Anamorph.Flow.Prop.Block
 import Anamorph.Flow.Prop.BlockSim
 import Anamorph.Flow.Prop.Seeds
 import Anamorph.Flow.Control
+import Anamorph.Flow.Fold
+import Anamorph.Flow.Fold.Value
+import Anamorph.Flow.Fold.Sub
+import Anamorph.Flow.Fold.NoMem
+import Anamorph.Flow.Fold.Steps
 import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits

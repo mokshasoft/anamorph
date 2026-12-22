@@ -162,14 +162,15 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
 
   -- The premise, of each call: what it gives (each register, and memory)
   -- depends on what it reads, and of a register it does not change all of
-  -- (nor gives as a result) on that register.
+  -- (nor gives as a result) on that register. Of the function its target
+  -- names, where the target is read.
   record CallSpec (t : Expr) (c : Conv) (args : List Arg) (was : List Res) : Set where
     field
       sees  : ∀ n → n ∈N argNames t args → n ∈N callReads t c args
       okC   : ∀ tv avs σ → Ok (regs σ) → Ok (regs (call Wd tv avs c σ))
-      memC  : ∀ tv avs σ₁ σ₂ → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
+      memC  : ∀ tv avs σ₁ σ₂ → evalS σ₁ t ≡ just tv → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
             → SameMem (call Wd tv avs c σ₁) (call Wd tv avs c σ₂)
-      gives : ∀ tv avs σ₁ σ₂ n → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
+      gives : ∀ tv avs σ₁ σ₂ n → evalS σ₁ t ≡ just tv → SameOn (callReads t c args) σ₁ σ₂ → SameMem σ₁ σ₂
             → n ∈N resNames was ⊎ CallKills c n ⊎ regs σ₁ n ≡ regs σ₂ n
             → regs (call Wd tv avs c σ₁) n ≡ regs (call Wd tv avs c σ₂) n
   open CallSpec public
@@ -244,8 +245,8 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     std-call-sim cs {σ₁} {σ₂} a (xCall {tv = tv} {avs = avs} et ea) =
       out-ok (call Wd tv avs (Std ks) σ₂)
         (one (call-exec t (Std ks) args was (newRes t was L) (λ n u → std-reads a n (sees cs n u)) (mem a) et ea))
-        (agree (λ n u → gives cs tv avs σ₁ σ₂ n (std-reads a) (mem a) (std-name a n (after-or was L n u)))
-               (memC cs tv avs σ₁ σ₂ (std-reads a) (mem a))
+        (agree (λ n u → gives cs tv avs σ₁ σ₂ n et (std-reads a) (mem a) (std-name a n (after-or was L n u)))
+               (memC cs tv avs σ₁ σ₂ et (std-reads a) (mem a))
                (okC cs tv avs σ₁ (ok₁ a)) (okC cs tv avs σ₂ (ok₂ a)))
 
   -- With a convention of its own
@@ -268,8 +269,8 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     own-call-sim cs {σ₁} {σ₂} a (xCall {tv = tv} {avs = avs} et ea) =
       out-ok (call Wd tv avs (Own ks) σ₂)
         (one (call-exec t (Own ks) args was (newRes t was L) (λ n u → own-reads a n (sees cs n u)) (mem a) et ea))
-        (agree (λ n u → gives cs tv avs σ₁ σ₂ n (own-reads a) (mem a) (own-name a n (after-or was L n u)))
-               (memC cs tv avs σ₁ σ₂ (own-reads a) (mem a))
+        (agree (λ n u → gives cs tv avs σ₁ σ₂ n et (own-reads a) (mem a) (own-name a n (after-or was L n u)))
+               (memC cs tv avs σ₁ σ₂ et (own-reads a) (mem a))
                (okC cs tv avs σ₁ (ok₁ a)) (okC cs tv avs σ₂ (ok₂ a)))
 
   -- -------------------------------------------------------------------------
