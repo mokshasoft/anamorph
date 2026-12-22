@@ -23,6 +23,7 @@ open import Data.Product.Base using (Σ; _,_; _×_)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (sym; cong; trans; subst)
 import Haskell.Prim.Maybe as HM
+import Haskell.Prelude as HP
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
@@ -83,6 +84,22 @@ mutual
 -- ---------------------------------------------------------------------------
 -- The relation
 
+-- A string ends with what is appended to it.
+||-l′ : ∀ (a : Bool) {b : Bool} → a ≡ True → (a || b) ≡ True
+||-l′ True _ = refl
+
+||-r′ : ∀ (a : Bool) {b : Bool} → b ≡ True → (a || b) ≡ True
+||-r′ True  _ = refl
+||-r′ False h = h
+
+T≢F′ : True ≡ False → ⊥
+T≢F′ ()
+
+ends-++ : ∀ (x s : String) → endsWith s (x ++ s) ≡ True
+ends-++ []       []       = eqS-refl []
+ends-++ []       (c ∷ cs) = ||-l′ ((c ∷ cs) == (c ∷ cs)) (eqS-refl (c ∷ cs))
+ends-++ (c ∷ cs) s        = ||-r′ (s == (c ∷ cs ++ s)) (ends-++ cs s)
+
 module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
   open RegFile RF
 
@@ -93,6 +110,16 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
   -- its old value is saved.
   Fresh : String → Set
   Fresh n = Σ String (λ k → n ≡ flagVar k ⊎ (n ≡ flagVar k ++ "_was" ⊎ n ≡ retName k))
+
+  -- A name propagation makes has their shape: one that has not is the
+  -- program's own.
+  fresh-shaped : ∀ n → Fresh n → freshShaped n ≡ True
+  fresh-shaped n (k , inj₁ refl)        = ||-l′ (endsWith "_" (flagVar k)) (ends-++ (HP.map (λ c → if c == '.' then '_' else c) k) "_")
+  fresh-shaped n (k , inj₂ (inj₁ refl)) = ||-r′ (endsWith "_" (flagVar k ++ "_was")) (||-l′ (endsWith "_was" (flagVar k ++ "_was")) (ends-++ (flagVar k) "_was"))
+  fresh-shaped n (k , inj₂ (inj₂ refl)) = ||-r′ (endsWith "_" (retName k)) (||-r′ (endsWith "_was" (retName k)) (ends-++ (flagVar k) "_ret"))
+
+  not-shaped : ∀ n → freshShaped n ≡ False → Fresh n → ⊥
+  not-shaped n f h = T≢F′ (trans (sym (fresh-shaped n h)) f)
 
   -- A register's copies are not where a flag is copied after a call: what
   -- is asked of the names of the code's registers.

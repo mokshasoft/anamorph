@@ -193,7 +193,7 @@ instance Arbitrary RState where
 toSt :: RState -> St
 toSt (RState rs seed) = initSt regOf memOf
   where -- a flag read before any write has the value its copy variable
-        -- (cc.b -> cc_b, tf -> tf_) has, as on entry to a block the copy stands for it;
+        -- (cc.b -> cc_b_, tf -> tf_) has, as on entry to a block the copy stands for it;
         -- a flag is one bit
         regOf r = maybe (flagInit (filter (`notElem` "._") r)) id (lookup r named)
         -- a part's variable starts with the bits its whole has
@@ -541,8 +541,8 @@ propCallFlag = counterexample (intercalate "\n" (map show out)) (any readsRet af
     out = concatMap (bStmts . lowerBlock) (propagateAll rm 0 (modeDataflow rm 0 bs) bs)
     after = drop 1 (dropWhile (not . isCall) out)
     isCall s = case s of { Call {} -> True; _ -> False }
-    readsCopy s = case s of { Set "r2" x -> "cc_e" `isInfixOf` show x && not ("cc_e_ret" `isInfixOf` show x); _ -> False }
-    readsRet s = case s of { Set "r2" x -> "cc_e_ret" `isInfixOf` show x; _ -> False }
+    readsCopy s = case s of { Set "r2" x -> "cc_e_" `isInfixOf` show x && not ("cc_e__ret" `isInfixOf` show x); _ -> False }
+    readsRet s = case s of { Set "r2" x -> "cc_e__ret" `isInfixOf` show x; _ -> False }
 
 -- | A frame slot written before an indirect call, which may read any slot
 -- of the frame (Decompile.hs's lcCallRd), and passed to it: the write is
@@ -647,8 +647,8 @@ propCallFlagLater = counterexample (intercalate "\n" (map show out)) (not (any r
     out = concatMap bStmts outBs
     third = concatMap bStmts (filter ((== 0x20) . bStart) outBs)
     -- the variable the first block's copy is in, unless written after the call
-    written = [ () | b <- outBs, bStart b == 0x10, Set "cc_e" _ <- bStmts b ]
-    readsOld s = null written && case s of { Set "r2" x -> "cc_e" `isInfixOf` show x && not ("cc_e_ret" `isInfixOf` show x); _ -> False }
+    written = [ () | b <- outBs, bStart b == 0x10, Set "cc_e_" _ <- bStmts b ]
+    readsOld s = null written && case s of { Set "r2" x -> "cc_e_" `isInfixOf` show x && not ("cc_e__ret" `isInfixOf` show x); _ -> False }
 
 -- | Programs of flags that read each other while what they read changes:
 -- copies in a circle, values saved, and saved again (where a flag copied

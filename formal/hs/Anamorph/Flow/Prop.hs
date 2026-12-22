@@ -231,8 +231,15 @@ isConstE _ = False
 
 flagVar :: String -> String
 flagVar r
-  = if elem '.' r then
-      map (\ c -> if (Prelude.==) c '.' then '_' else c) r else r ++ "_"
+  = map (\ c -> if (Prelude.==) c '.' then '_' else c) r ++ "_"
+
+endsWith :: String -> String -> Bool
+endsWith s [] = (Prelude.==) s []
+endsWith s (c : cs) = (Prelude.==) s (c : cs) || endsWith s cs
+
+freshShaped :: String -> Bool
+freshShaped n
+  = endsWith "_" n || endsWith "_was" n || endsWith "_ret" n
 
 flagReg :: Reg -> Reg
 flagReg r = MkReg (flagVar (regName r)) (regW r)

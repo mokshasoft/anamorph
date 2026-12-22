@@ -267,9 +267,23 @@ isConstE _           = False
 {-# COMPILE AGDA2HS isConstE #-}
 
 -- The C variable holding a flag: cc.b is cc_b. Never the flag's own name.
+-- (Always ending in "_": a name with a dot, cc.eq, gets cc_eq_, so no
+-- name propagation makes is one of the program's own, a frame's local_10.)
 flagVar : String → String
-flagVar r = if elem '.' r then map (λ c → if c == '.' then '_' else c) r else r ++ "_"
+flagVar r = map (λ c → if c == '.' then '_' else c) r ++ "_"
 {-# COMPILE AGDA2HS flagVar #-}
+
+-- A name ends with s.
+endsWith : String → String → Bool
+endsWith s []       = s == []
+endsWith s (c ∷ cs) = s == (c ∷ cs) || endsWith s cs
+{-# COMPILE AGDA2HS endsWith #-}
+
+-- Of the shape of the names propagation makes (flagVar's, wasReg's and
+-- retName's): a name not of it is none of them.
+freshShaped : String → Bool
+freshShaped n = endsWith "_" n || (endsWith "_was" n || endsWith "_ret" n)
+{-# COMPILE AGDA2HS freshShaped #-}
 
 flagReg : Reg → Reg
 flagReg r = MkReg (flagVar (regName r)) (regW r)

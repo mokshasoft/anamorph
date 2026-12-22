@@ -73,7 +73,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
   open Run cfg F RF Wd
   open Graph cfg F RF Wd
   module OG = Graph cfg F RF Wd′
-  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK using (CallOK; StmtIn; Typed; t-w; t-ty; c-ok₁; c-ok₂; c-keep₁; c-keep₂; c-step; c-cut; c-reg; c-mode; Gives; g-mem; g-dep)
+  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK using (CallOK; StmtIn; ResOK; ArgsNF; Typed; t-w; t-ty; c-ok₁; c-ok₂; c-keep₁; c-keep₂; c-step; c-cut; c-reg; c-mode; Gives; g-mem; g-dep)
   open BlockSim cfg pc F RF Wd Wd′ FK FO pm SP LK using (TermIn; InvF)
   open GraphSim cfg pc F RF Wd Wd′ FK FO pm SP LK
   open PropValues cfg pc F RF FO pm using (CA)
@@ -358,9 +358,9 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
     -- A call, done from states that read the same: done in the output's
     -- world, to states that read the same.
-    same-call : ∀ {σ τ σ′ tv gs avs c e} (rs : List Res) → Same σ τ → done Wd tv gs avs c σ σ′ e
+    same-call : ∀ {σ τ σ′ tv gs avs c e} (rs : List Res) → ResOK rs → ArgsNF gs → Same σ τ → done Wd tv gs avs c σ σ′ e
               → Σ St (λ τ′ → done Wd′ tv gs avs c τ τ′ e × Same σ′ τ′)
-    same-call rs S d = same-fin rs S d (c-step CO rs (s-mem S) (λ n _ _ → s-regs S n) d)
+    same-call rs RO AN S d = same-fin rs S d (c-step CO rs RO AN (s-mem S) (λ n _ _ → s-regs S n) (s-ok₂ S) d)
 
     -- A mode the convention fixes.
     mode-q : String HT.× Integer → List (String HT.× Bind)
@@ -430,11 +430,11 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
                         (storeAt-same (bytes σ) (bytes (s-τ S)) (s-mem (s-same S)) (bits (widthOf (substE pc (snd s0) e))) x v n))
            (s-ok₁ (s-same S)) (s-ok₂ (s-same S)))
         (λ k b t → sb-move (s-env S k b t) refl)
-    sstep s0 .(Call t c args rs) S (tt′ , TY) (xCall {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha d) =
+    sstep s0 .(Call t c args rs) S (tt′ , TY , RO , AN) (xCall {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha d) =
       call-emit s0 S t c args rs
         (trans (sym (ev-same (s-same S) (substE pc (snd s0) t))) (SubM.sub-v (s-env S) t (t-ty tt′) ht))
         (trans (sym (evs-same (s-same S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)))) (SubM.args-v (s-env S) args TY ha))
-        d (same-call rs (s-same S) d)
+        d (same-call rs RO AN (s-same S) d)
     sstep s0 .(Comment _) S _ xComment = emit s0 S (Comment _) (snd s0) xComment (s-same S) (s-env S)
     sstep s0 .(Intrinsic _) S _ xIntrinsic = emit s0 S (Intrinsic _) (snd s0) xIntrinsic (s-same S) (s-env S)
 
@@ -482,12 +482,12 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
     scut-here : ∀ {asg σ τ0 e0 e} (s0 : State) (s : Stmt) (ss : List Stmt) → (S : SimS σ τ0 e0 s0) → StmtIn asg s → Cut1 σ s e
               → O.ExecCut τ0 (HP.reverse (fst (foldl (selStep pc) (selStep pc s0 s) ss))) (e0 ++ˡ e)
-    scut-here s0 .(Call t c args rs) ss S (tt′ , TY) (xCallCut {t = t} {c = c} {args = args} {rs = rs} ht ha k) =
+    scut-here s0 .(Call t c args rs) ss S (tt′ , TY , _ , AN) (xCallCut {t = t} {c = c} {args = args} {rs = rs} ht ha k) =
       cut-call s0 S t c args rs ss
         (xCallCut (trans (sym (ev-same (s-same S) (substE pc (snd s0) t))) (SubM.sub-v (s-env S) t (t-ty tt′) ht))
                   (trans (sym (evs-same (s-same S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)))) (SubM.args-v (s-env S) args TY ha))
                   (subst (λ z → cut Wd′ _ z _ c (s-τ S) _) (sym (sargs-regs (s-env S) args))
-                         (c-cut CO (s-mem (s-same S)) (λ n _ _ → s-regs (s-same S) n) k)))
+                         (c-cut CO AN (s-mem (s-same S)) (λ n _ _ → s-regs (s-same S) n) (s-ok₂ (s-same S)) k)))
         (foldl-suf (selStep pc) sel-suf (selStep pc s0 (Call t c args rs)) ss)
 
     -- Statements cut inside a call.
@@ -647,9 +647,9 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     same-sm (τ′ , d , q) = τ′ P., (d P., from-same q)
 
     same-stmt : ∀ {asg} s → StmtIn asg s → SS.SameS s
-    same-stmt (Call t c args rs) _ = record
-      { c-step = λ q ht d → same-sm (same-call rs (to-same q) d)
-      ; c-cut  = λ q ht k → c-cut CO (SS.s-mem q) (λ n _ _ → SS.s-regs q n) k }
+    same-stmt (Call t c args rs) (_ , _ , RO , AN) = record
+      { c-step = λ q ht d → same-sm (same-call rs RO AN (to-same q) d)
+      ; c-cut  = λ q ht k → c-cut CO AN (SS.s-mem q) (λ n _ _ → SS.s-regs q n) (SS.s-ok₂ q) k }
     same-stmt (Assign _ _) _ = tt
     same-stmt (Store _ _) _ = tt
     same-stmt Ret _ = tt

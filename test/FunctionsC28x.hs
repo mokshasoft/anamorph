@@ -72,7 +72,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- mpy acc,al,#100; mov al,t
   , check "MPY ACC,loc16,#16bit leaves the operand in T" [0x34A9, 100, 0x92AC] ["0xffff0000) | AL;"] ["TODO", "T"]
     -- add al,ah; movb ah,#0; movb al,#0; movb al,#1,his
-  , check "an addition sets the carry that HIS reads" [0x94A8, 0x9B00, 0x9A00, 0x56B7, 0x01A9] ["cmp_c = ((AL + AH) & 0xffff) < AL;"] ["TODO"]
+  , check "an addition sets the carry that HIS reads" [0x94A8, 0x9B00, 0x9A00, 0x56B7, 0x01A9] ["cmp_c_ = ((AL + AH) & 0xffff) < AL;"] ["TODO"]
     -- setc c (clrc c); movb acc,#k; and the instruction
   , check "ROL takes the carry from before it" [0x3B08, 0x0203, 0xFF53] ["return 7;"] ["TODO"]
   , check "ROR takes the carry from before it" [0x3B08, 0x0202, 0xFF52] ["return 0x80000001;"] ["TODO"]

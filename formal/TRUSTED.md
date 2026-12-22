@@ -393,9 +393,10 @@ clobbers (`modesClob`, a law of the model). What the callee returns is what its 
 says: each value written to its register by the register file's write,
 the rest of its registers as it left them (`retWrites`); a return with a
 value that has none gives no result. A function jumped to (a tail call) starts from the
-machine's registers (`lcAll`) and memory as they are, sp0 at the stack
-pointer, and any value for every other name: the code's own variables are
-not the machine's (`TailEnter`). That this is the machine's meaning for the code
+machine's registers (`lcAll`) that some interface has (not `pVirtual`:
+the flags, which no convention passes) and memory as they are, sp0 at the
+stack pointer, and any value for every other name: the code's own
+variables are not the machine's (`TailEnter`). That this is the machine's meaning for the code
 anamorph lifts is to be checked (plan 0.16, section 3, the checks (1) to
 (3)).
 

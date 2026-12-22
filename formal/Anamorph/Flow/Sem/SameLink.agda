@@ -75,12 +75,12 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- Where it goes starts from the same state.
   tailE : ∀ {σ τ σ′} → OutE σ τ → PP.TailEnter σ σ′ → Σ St (λ τ′ → PQ.TailEnter τ τ′ × EqvOk σ′ τ′)
   tailE {σ} {τ} {σ′} (hr , hm) (bm , ok , hl , s0 , mi) =
-    σ′ , ((λ a → trans (bm a) (hm a)) , ok , (λ n h → trans (hl n h) (hr n h))
+    σ′ , ((λ a → trans (bm a) (hm a)) , ok , (λ n h v → trans (hl n h v) (hr n h))
          , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach) s0 , mi)
     , ((λ _ → refl) , (λ _ → refl)) , ok , ok , mi
 
-  AfterE : St → St → St → St → Set
-  AfterE σ τ σ′ τ′ = Eqv σ′ τ′
+  AfterE : Conv → St → St → St → St → Set
+  AfterE _ σ τ σ′ τ′ = Eqv σ′ τ′
 
   eqv-refl : ∀ {σ} → Eqv σ σ
   eqv-refl = (λ n → refl) , (λ a → refl)
@@ -126,12 +126,12 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
           subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li , mi) , eqv-refl , ok , ok , mi
 
   leaveR : ∀ {rs args avs args′ avs′ c σ τ σe τe σ′} → CallE σ args avs τ args′ avs′ → RetE rs σe τe
-         → PP.Leave c rs σ σe σ′ → Σ St (λ τ′ → PQ.Leave c rs τ τe τ′ × AfterE σ τ σ′ τ′)
+         → PP.Leave c rs σ σe σ′ → Σ St (λ τ′ → PQ.Leave c rs τ τe τ′ × AfterE c σ τ σ′ τ′)
   leaveR {rs} {c = c} {σ} {τ} {σe} {τe} {σ′} ((hc , hm) , _) (hr , hme) L = σ′ , leave-same {c} {rs} {σ} {τ} {σe} {τe} {σ′} hc hr hme L , eqv-refl
 
   extR : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallE σ args avs τ args′ avs′
        → PP.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
-       → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterE σ τ σ′ τ′)
+       → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterE c σ τ σ′ τ′)
   extR {tv} {args} {avs} {c = c} {σ} {τ} {σ′} ((hc , hm) , refl , refl) (hn , X , ev) hq =
     σ′ , (hq , ext-same c tv (realArgs args avs) {PP.entrySp σ args avs c} {PP.entrySp τ args avs c}
                         {PP.enterMem tv σ args avs c} {PP.enterMem tv τ args avs c} {σ} {τ} {σ′} (entrySp-same {σ} {τ} args avs c hc) (enterMem-same tv args avs c {σ} {τ} (hc , hm)) hc X , ev) , eqv-refl
@@ -172,7 +172,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
              → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
              → RetE (PP.bodyRets a) σe τe → RetE (fRets f) σe τe) where
     open Theorem funs outside enterR
-      (λ {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} → leaveR {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′})
+      (λ {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} _ → leaveR {fRets f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′})
       extR extTail
       (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
@@ -188,7 +188,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     module OkQ = ProgOk cfg F RF P E progQ
 
     step-sm : ∀ {tv gs avs c σ τ σ′ ev} → done (PP.callsAt n) tv gs avs c σ σ′ ev
-            → Σ St (λ τ′ → done (PQ.callsAt n) tv gs avs c τ τ′ ev × AfterE σ τ σ′ τ′)
+            → Σ St (λ τ′ → done (PQ.callsAt n) tv gs avs c τ τ′ ev × AfterE c σ τ σ′ τ′)
             → Σ St (λ τ′ → done (PQ.callsAt n) tv gs avs c τ τ′ ev × Sm σ′ τ′)
     step-sm d (τ′ , d′ , (hr , hm)) = τ′ , d′ , same-ok hr hm (OkP.done-ok n d) (OkQ.done-ok n d′)
 

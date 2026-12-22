@@ -104,6 +104,9 @@ import Anamorph.Flow.Prop.Splits
 import Anamorph.Flow.Prop.Theorem
 import Anamorph.Flow.Prop.Select
 import Anamorph.Flow.Prop.Modes
+import Anamorph.Flow.Prop.Entry
+import Anamorph.Flow.Prop.Link
+import Anamorph.Flow.Sem.SameP
 import Anamorph.Word.Halves
 import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws

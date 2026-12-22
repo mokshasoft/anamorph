@@ -48,7 +48,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
             (OutR    : St → St → Set)
             (RetR    : List Name → St → St → Set)
             (RetFR   : List Name → List Arg → St → List Arg → St → Set)
-            (AfterR  : St → St → St → St → Set) where
+            (AfterR  : Conv → St → St → St → St → Set) where
   module PP = Prog cfg F RF P E progP
   module PQ = Prog cfg F RF P E progQ
 
@@ -56,7 +56,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   CallsSim : ℕ → Set
   CallsSim n = ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallR σ args avs τ args′ avs′
              → done (PP.callsAt n) tv args avs c σ σ′ ev
-             → Σ St (λ τ′ → done (PQ.callsAt n) tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
+             → Σ St (λ τ′ → done (PQ.callsAt n) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
 
   CallsCut : ℕ → Set
   CallsCut n = ∀ {tv args avs args′ avs′ c σ τ ev} → CallR σ args avs τ args′ avs′
@@ -95,12 +95,13 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     (outside : ∀ tv → lookupM (+ tv) PP.byEntry ≡ HM.Nothing → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing)
     (enterR  : ∀ {tv args avs args′ avs′ c σ τ σi} → CallR σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
              → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR σi τi))
-    (leaveR  : ∀ {rs args avs args′ avs′ c σ τ σe τe σ′} → CallR σ args avs τ args′ avs′ → RetR rs σe τe
-             → PP.Leave c rs σ σe σ′
-             → Σ St (λ τ′ → PQ.Leave c rs τ τe τ′ × AfterR σ τ σ′ τ′))
+    (leaveR  : ∀ {tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+             → CallR σ args avs τ args′ avs′ → RetR (fRets f) σe τe
+             → PP.Leave c (fRets f) σ σe σ′
+             → Σ St (λ τ′ → PQ.Leave c (fRets f) τ τe τ′ × AfterR c σ τ σ′ τ′))
     (extR    : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallR σ args avs τ args′ avs′
              → PP.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
-             → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′))
+             → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′))
     (extTail : ∀ {tv σ τ σe} → EntryR σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
              → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetR (lcClobbers cfg (Std [])) σe τe))
     -- what two related returns give, related
@@ -196,25 +197,25 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
 
     calls-int2 : ∀ n {tv g args′ avs′ c σ τ ev τi τe σ′} → lookupM (+ tv) PQ.byEntry ≡ HM.Just g → PQ.Enter tv τ args′ avs′ c τi
                → PQ.Body.Body (PQ.callsAt n) tv τi ev (HM.Just τe)
-               → Σ St (λ τ′ → PQ.Leave c (fRets g) τ τe τ′ × AfterR σ τ σ′ τ′)
-               → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
+               → Σ St (λ τ′ → PQ.Leave c (fRets g) τ τe τ′ × AfterR c σ τ σ′ τ′)
+               → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
     calls-int2 n {g = g} {τi = τi} {τe} hg Ei b (τ′ , L , A) = τ′ , inj₂ (g , hg , τi , Ei , τe , b , L) , A
 
     calls-int : ∀ n {tv f args avs args′ avs′ c σ τ ev τi σe σ′} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f) → CallR σ args avs τ args′ avs′
               → PQ.Enter tv τ args′ avs′ c τi
               → PP.Leave c (fRets f) σ σe σ′
               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τi ev r′ × ResR (PP.bodyRets tv) (HM.Just σe) r′)
-              → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
+              → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
     calls-int n {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe = σe} {σ′} h R Ei L (HM.Just τe , b , rr-just RR) =
       calls-int2 n {tv} {fd-g (funs tv f h)} {args′} {avs′} {c} (fd-at (funs tv f h)) Ei b
-        (subst (λ z → Σ St (λ τ′ → PQ.Leave c z τ τe τ′ × AfterR σ τ σ′ τ′)) (sym (fd-rets (funs tv f h)))
-               (leaveR {fRets f} {args} {avs} {args′} {avs′} {c} R (subst (λ z → RetR z σe τe) (rets-at h) RR) L))
+        (subst (λ z → Σ St (λ τ′ → PQ.Leave c z τ τe τ′ × AfterR c σ τ σ′ τ′)) (sym (fd-rets (funs tv f h)))
+               (leaveR {tv} {f} {args} {avs} {args′} {avs′} {c} h R (subst (λ z → RetR z σe τe) (rets-at h) RR) L))
 
     calls-in : ∀ n → CallsSim n × CallsCut n → ∀ {tv f args avs args′ avs′ c σ τ ev σi σe σ′} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f)
              → CallR σ args avs τ args′ avs′
              → PP.Leave c (fRets f) σ σe σ′ → PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)
              → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR σi τi)
-             → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
+             → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
     calls-in n (cs , ct) {tv} {f} {args} {avs} {args′} {avs′} {c} h R L b (τi , Ei , Ri) =
       calls-int n {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ei L (body n cs ct Ri b)
 
@@ -229,8 +230,8 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     calls-cut n (cs , ct) {tv} {τ} {args′ = args′} {avs′} {c} b (τi , Ei , Ri) = calls-cut2 n {tv} {τ} {args′ = args′} {avs′ = avs′} {c = c} Ei (body n cs ct Ri b)
 
     ext-up : ∀ n {tv args′ avs′ c σ τ σ′ ev}
-           → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
-           → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′)
+           → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
+           → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
     ext-up n (τ′ , d , A) = τ′ , inj₁ d , A
 
     calls zero = (λ {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R d → extR {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R d (outside tv (proj₁ d))) , (λ R ())

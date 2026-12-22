@@ -116,6 +116,25 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (FO : F
 -- results are among what a call to it clobbers; and a call reads the stack
 -- pointer and sp0 (`websCallRd`).
 
+-- A call leaves what its convention does not clobber, at any depth, of
+-- any program whose functions return only what they clobber.
+module ProgKeep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+  (retsClob : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True
+            → Prog.clobB cfg F RF P E prog c n ≡ True) where
+  open RegFile RF
+  open Prog cfg F RF P E prog
+
+  keep-b : ∀ (b1 b2 : Bool) {σc σe σ′ m} → b2 ≡ False → (b1 ≡ True → b2 ≡ True) → LeaveB b1 b2 σc σe σ′ m → regs σ′ m ≡ regs σc m
+  keep-b False False _  _ l = l
+  keep-b True  False _  h l = tf (sym (h refl))
+  keep-b b1    True  () h l
+
+  keep-done : ∀ k {tv gs avs c σ σ′ e} m → done (callsAt k) tv gs avs c σ σ′ e → clobB c m ≡ False → regs σ′ m ≡ regs σ m
+  keep-done zero    m (_ , (_ , _ , _ , ot , _) , _) h = ot m h
+  keep-done (suc k) m (inj₁ (_ , (_ , _ , _ , ot , _) , _)) h = ot m h
+  keep-done (suc k) {c = c} m (inj₂ (f , lk , _ , _ , _ , _ , (_ , _ , la , _))) h =
+    keep-b (elem m (fRets f)) (clobB c m) h (retsClob _ f c lk m) (la m)
+
 module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
   (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
          → RegFile.Ok RF ρ₁ → RegFile.Ok RF ρ₂ → RegFile.Ok RF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
@@ -137,6 +156,7 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) 
   open ProgOk cfg F RF P E prog using (done-ok)
   open CallDep cfg F RF P E prog okMix clobClosed retsClosed modesClob
   open WebsSim cfg F RF (callsAt n) wc using (WebWorld; WebGives; web-gives)
+  open ProgKeep cfg F RF P E prog retsClob using (keep-done)
 
   clob-of : ∀ c m → elem m (wcClob wc c) ≡ True → clobB c m ≡ True
   clob-of c m h = or-l {elem m (lcClobbers cfg c)} {partOfAny m (lcClobbers cfg c)} (subst (λ (l : List Name) → elem m l ≡ True) (clobEq c) h)
@@ -149,17 +169,6 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) 
   not-clob c m h = not-clob2 c m (clobB c m) refl h
 
   -- A return leaves what the call does not clobber.
-  keep-b : ∀ (b1 b2 : Bool) {σc σe σ′ m} → b2 ≡ False → (b1 ≡ True → b2 ≡ True) → LeaveB b1 b2 σc σe σ′ m → regs σ′ m ≡ regs σc m
-  keep-b False False _  _ l = l
-  keep-b True  False _  h l = tf (sym (h refl))
-  keep-b b1    True  () h l
-
-  keep-done : ∀ k {tv gs avs c σ σ′ e} m → done (callsAt k) tv gs avs c σ σ′ e → clobB c m ≡ False → regs σ′ m ≡ regs σ m
-  keep-done zero    m (_ , (_ , _ , _ , ot , _) , _) h = ot m h
-  keep-done (suc k) m (inj₁ (_ , (_ , _ , _ , ot , _) , _)) h = ot m h
-  keep-done (suc k) {c = c} m (inj₂ (f , lk , _ , _ , _ , _ , (_ , _ , la , _))) h =
-    keep-b (elem m (fRets f)) (clobB c m) h (retsClob _ f c lk m) (la m)
-
   web-of : ∀ {tv gs avs c σ₁ σ₂ σ₁′ e}
          → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ e × Dep c σ₁ σ₂ σ₁′ σ₂′)
          → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ e × WebGives c σ₁′ σ₂′)

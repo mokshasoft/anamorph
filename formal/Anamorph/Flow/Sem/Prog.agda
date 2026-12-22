@@ -80,6 +80,9 @@ record Proto : Set where
     -- the mode registers the convention fixes, and their values: on entry
     -- to a function and after a call (the C28x's pm and ovm)
     pModes : List (Reg HT.× ℕ)
+    -- registers no function's interface has (flags, addressing plumbing:
+    -- the model's rmVirtual), which a jump does not give its target
+    pVirtual : Name → Bool
 open Proto public
 
 -- What is outside the program: the return addresses, and what an external
@@ -248,12 +251,13 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     × (ev ≡ ECall tv (realArgs args avs) ∷ [])
 
   -- What a function jumped to starts from (a tail call): the machine's
-  -- registers (lcAll) and memory as they are, sp0 at the stack pointer;
-  -- every other name (the code's own variables) any value.
+  -- registers (lcAll) and memory as they are, sp0 at the stack pointer,
+  -- the modes as the convention fixes them; every other name (the code's
+  -- own variables, and the registers no interface has: flags) any value.
   TailEnter : St → St → Set
   TailEnter σ σ′ =
     (∀ a → bytes σ′ a ≡ bytes σ a) × (Ok (regs σ′)
-    × ((∀ n → n ∈N lcAll cfg → regs σ′ n ≡ regs σ n) × (ReadsAs sp0R (mod2 spW (spOf σ)) σ′ × ModesIn σ′)))
+    × ((∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → regs σ′ n ≡ regs σ n) × (ReadsAs sp0R (mod2 spW (spOf σ)) σ′ × ModesIn σ′)))
 
   -- Running a function from its entry, with calls as Cs gives them: to a
   -- return (Just its end state), or cut (Nothing). A jump out of it to
@@ -322,3 +326,9 @@ module ProgOk (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : E
   done-ok zero    (_ , (_ , ok , _) , _)             = ok
   done-ok (suc n) (inj₁ (_ , (_ , ok , _) , _))      = ok
   done-ok (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , ok , _))) = ok
+
+  -- After a call the convention's mode registers hold its modes.
+  done-modes : ∀ n {tv gs avs c σ σ′ ev} → done (callsAt n) tv gs avs c σ σ′ ev → ModesIn σ′
+  done-modes zero    (_ , (_ , _ , _ , _ , mi) , _)        = mi
+  done-modes (suc n) (inj₁ (_ , (_ , _ , _ , _ , mi) , _)) = mi
+  done-modes (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , _ , mi))) = mi
