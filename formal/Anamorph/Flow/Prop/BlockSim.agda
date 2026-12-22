@@ -315,3 +315,29 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
                   (out-suf {asg} (keepAll-suf (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b))) (out-rr {asg} O))))
          (out-rr {asg} O))
       T C gx
+
+  -- Cut after the statements: the block propagated runs its statements as
+  -- the block did, with the same calls.
+  stop-fin : ∀ {asg σ₁′ σ₂ e} (b : Block) (s0 : State) (env0 : Env)
+           → (S : Sim asg σ₁′ σ₂ e (HT._,_ [] env0) s0)
+           → Σ (Grew asg σ₁′ (after S) s0 (keepAll pc (fst s0) (snd s0))) (λ _ → J2 (snd (keepAll pc (fst s0) (snd s0))) [])
+           → Σ St (λ st′ → Exec σ₂ (bStmts (fst (blockFrom pc b s0))) st′ e)
+  stop-fin {σ₂ = σ₂} {e = e} b s0 env0 S (g , J) =
+    after g ,
+      subst (λ l → Exec σ₂ l (after g) e) (sym (out-rev s0 (keepAll pc (fst s0) (snd s0)) (zs S) (zs g) (shape S) (shape g)))
+            (subst (Exec σ₂ (reverse (zs S) ++ˡ reverse (zs g)) (after g)) (++-identityʳ e) (exec-++ (ran S) (ran g)))
+
+  block-stop : ∀ (CO : CallOK) {asg σ₁ σ₁′ σ₂ e} (seed0 : Env) (b : Block)
+             → Keeps asg seed0 σ₁ σ₂ → InvF σ₁ σ₂ → FlagsW b
+             → (∀ s → In s (bStmts b) → StmtIn asg s)
+             → OutOK asg (bStmts (fst (propagateBlock pc seed0 b)))
+             → Exec σ₁ (bStmts b) σ₁′ e
+             → Σ St (λ st′ → Exec σ₂ (bStmts (fst (propagateBlock pc seed0 b))) st′ e)
+  block-stop CO {asg} seed0 b K I W SI O x =
+    stop-fin b (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b)) (entryEnv seed0 b)
+      (steps-sim CO (HT._,_ [] (entryEnv seed0 b)) (bStmts b) (entry-keeps CO seed0 b K I W) SI x
+         (out-suf {asg} (keepAll-suf (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b))) (out-rr {asg} O)))
+      (keepAll-j2 (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b))
+         (kept (steps-sim CO (HT._,_ [] (entryEnv seed0 b)) (bStmts b) (entry-keeps CO seed0 b K I W) SI x
+                  (out-suf {asg} (keepAll-suf (foldl (step pc) (HT._,_ [] (entryEnv seed0 b)) (bStmts b))) (out-rr {asg} O))))
+         (out-rr {asg} O))

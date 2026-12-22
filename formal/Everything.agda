@@ -50,6 +50,8 @@ import Anamorph.Flow.Prop.Stmts
 import Anamorph.Flow.Prop.Block
 import Anamorph.Flow.Prop.BlockSim
 import Anamorph.Flow.Prop.Seeds
+import Anamorph.Flow.Control
+import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits
 import Anamorph.Flow.Prop.Theorem

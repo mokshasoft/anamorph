@@ -83,7 +83,7 @@ go-succ (TFall n)      (Graph.gFall)       = in-here
 go-succ (TGoto g)      (Graph.gGoto)       = in-here
 go-succ (TIf c g n)    (Graph.gIfT h)      = in-here
 go-succ (TIf c g n)    (Graph.gIfF h)      = in-there in-here
-go-succ (TSwitch e ts) (Graph.gSw h nth)   = nth-in _ ts _ nth
+go-succ (TSwitch e ts) (Graph.gSw h i)     = i
 
 -- ---------------------------------------------------------------------------
 -- A block found at its address is one of them, at that address.
@@ -372,6 +372,19 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
         ch-term   : ∀ b → In b bs → TermIn (bTerm b)
     open Checks public
 
+    -- What the modes along a run need (the modes' pass asks no more).
+    record MChecks : Set where
+      constructor mchecks
+      field
+        mc-widths : widthsOK pc bs ≡ True
+        mc-modes  : modesOK pc asg entry bs seeds ≡ True
+        mc-stmts  : ∀ b → In b bs → ∀ s → NM.In s (bStmts b) → StmtIn asg s
+        mc-term   : ∀ b → In b bs → TermIn (bTerm b)
+    open MChecks public
+
+    mch : Checks → MChecks
+    mch C = mchecks (ch-widths C) (ch-modes C) (ch-stmts C) (ch-term C)
+
     Modes : Integer → St → St → Set
     Modes a σ₁ σ₂ = ∀ k b → Has k b (insAt a) → BindOK k b σ₁ σ₂
 
@@ -395,8 +408,8 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     entry-m MA HM.Nothing  q h k b t = magic (no-has k b (subst (Has k b) (fwd-none emptyNM entry seeds q) t))
     entry-m MA (HM.Just x) q h k b t = sub-ok x (modesAtCalls pc) h MA k b (subst (Has k b) (findWithDefault-just emptyNM entry seeds x q) t)
 
-    entry-modes : ∀ {σ₁ σ₂} → Checks → (∀ k b → Has k b (modesAtCalls pc) → BindOK k b σ₁ σ₂) → Modes entry σ₁ σ₂
-    entry-modes C MA = entry-m MA (lookupM entry seeds) refl (HT.fst (&&-T (ch-modes C)))
+    entry-modes : ∀ {σ₁ σ₂} → MChecks → (∀ k b → Has k b (modesAtCalls pc) → BindOK k b σ₁ σ₂) → Modes entry σ₁ σ₂
+    entry-modes C MA = entry-m MA (lookupM entry seeds) refl (HT.fst (&&-T (mc-modes C)))
 
     entry-seed : ∀ (ends : AddrMap Env) (ps : List Integer) k u → Has k u (seedOf entry seeds ends entry ps) → Has k u (insAt entry)
     entry-seed ends []       k u h = h
@@ -406,11 +419,11 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     -- -----------------------------------------------------------------------
     -- A block, from its modes alone
 
-    mode-block : Checks → ∀ b → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → modeBlockOK pc asg bs seeds b (insAt (bStart b)) ≡ True
+    mode-block : MChecks → ∀ b → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → modeBlockOK pc asg bs seeds b (insAt (bStart b)) ≡ True
     mode-block C b ib lk =
       subst (λ m → modeAtOK pc asg bs seeds m ≡ True) lk
         (all-in (λ b′ → modeAtOK pc asg bs seeds (lookupM (bStart b′) (byAddr bs))) bs b
-                (HT.snd (&&-T {maybe True (λ e → subEnv e (modesAtCalls pc)) (lookupM entry seeds)} (ch-modes C))) (m→n ib))
+                (HT.snd (&&-T {maybe True (λ e → subEnv e (modesAtCalls pc)) (lookupM entry seeds)} (mc-modes C))) (m→n ib))
 
     mb-succ : ∀ (b : Block) → modeBlockOK pc asg bs seeds b (insAt (bStart b)) ≡ True
             → all (succOK bs seeds (modeOut pc seeds (bStart b) b)) (succsOf (bTerm b)) ≡ True
@@ -420,12 +433,12 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
              → cleanOut pc asg (fst (propagateBlock pc (insAt (bStart b)) b)) ≡ True
     mb-clean b h = HT.snd (&&-T {all (succOK bs seeds (modeOut pc seeds (bStart b) b)) (succsOf (bTerm b))} h)
 
-    hyp : Checks → ∀ {σ₁ σ₁′ σ₂ e nx} (b : Block) → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → Ent (bStart b) σ₁ σ₂
+    hyp : MChecks → ∀ {σ₁ σ₁′ σ₂ e nx} (b : Block) → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → Ent (bStart b) σ₁ σ₂
         → Exec σ₁ (bStmts b) σ₁′ e → Go σ₁′ (bTerm b) nx
         → BlockOut asg b (foldl (step pc) (HT._,_ [] (entryEnv (insAt (bStart b)) b)) (bStmts b)) σ₁′ σ₂ e nx
     hyp C b ib lk E x g =
-      block-sim CO {asg} (insAt (bStart b)) b (keeps-mk (e-base E) (e-invf E) (e-modes E b lk)) (e-invf E) (widths-flags bs b (ch-widths C) ib)
-        (ch-stmts C b ib) (ch-term C b ib)
+      block-sim CO {asg} (insAt (bStart b)) b (keeps-mk (e-base E) (e-invf E) (e-modes E b lk)) (e-invf E) (widths-flags bs b (mc-widths C) ib)
+        (mc-stmts C b ib) (mc-term C b ib)
         (clean-out asg (fst (propagateBlock pc (insAt (bStart b)) b)) (mb-clean b (mode-block C b ib lk)))
         (clean-term asg (fst (propagateBlock pc (insAt (bStart b)) b)) (mb-clean b (mode-block C b ib lk))) x g
 
@@ -447,7 +460,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     succ-at s out y ly h = subst (λ z → (not z || maybe True (λ es → subEnv es out) (lookupM s seeds)) ≡ True) (member-just s (byAddr bs) y ly) h
 
     -- The modes of a block after: the modes' check.
-    succ-modes : Checks → ∀ {σ₁ σ₁′ σ₂ e s} (b : Block) → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → Ent (bStart b) σ₁ σ₂
+    succ-modes : MChecks → ∀ {σ₁ σ₁′ σ₂ e s} (b : Block) → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → Ent (bStart b) σ₁ σ₂
                → Exec σ₁ (bStmts b) σ₁′ e → Go σ₁′ (bTerm b) (goTo s) → ∀ σ₂′ y → lookupM s (byAddr bs) ≡ HM.Just y → Modes s σ₁′ σ₂′
     succ-modes C {s = s} b ib lk E x g σ₂′ y ly =
       succ-m s (modeOut pc seeds (bStart b) b) (out-ok b (o-keeps (hyp C b ib lk E x g))) (lookupM s seeds) refl
@@ -494,11 +507,11 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     ent0-seed : ∀ {σ₁ σ₂} → Checks → (∀ k b → Has k b (modesAtCalls pc) → BindOK k b σ₁ σ₂) → Keeps asg emptyNM σ₁ σ₂ → InvF σ₁ σ₂
               → ∀ sb → LA entry ≡ HM.Just sb → SeedFrom ALL sb → Keeps asg (HT.fst sb) σ₁ σ₂
     ent0-seed C MA K I sb La (ends , EO , q) =
-      keeps-mk K I (λ k u h → entry-modes C MA k u
+      keeps-mk K I (λ k u h → entry-modes (mch C) MA k u
         (entry-seed ends (predsOf entry) k u (subst (λ a → Has k u (seedAt ends a)) (sb-at entry sb La) (subst (Has k u) q h))))
 
     ent0 : ∀ {σ₁ σ₂} → Checks → (∀ k b → Has k b (modesAtCalls pc) → BindOK k b σ₁ σ₂) → Keeps asg emptyNM σ₁ σ₂ → InvF σ₁ σ₂ → Ent entry σ₁ σ₂
-    ent0 C MA K I = ent K I (λ x lk → entry-modes C MA) (λ sb La → ent0-seed C MA K I sb La (seed-from bs sb (sb-in entry sb La)))
+    ent0 C MA K I = ent K I (λ x lk → entry-modes (mch C) MA) (λ sb La → ent0-seed C MA K I sb La (seed-from bs sb (sb-in entry sb La)))
 
     -- After a block: from its end, and the modes.
     ent-seed : ∀ {σ₁ σ₂} → Checks → ∀ (s : Integer) (sbp : SB) → In sbp ALL → In (KS sbp) (predsOf s)
@@ -517,10 +530,10 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
              → Keeps asg (endOf sb) σ₁′ σ₂′ → InvF σ₁′ σ₂′ → Ent s σ₁′ σ₂′
     ent-next C {a} {σ₂′ = σ₂′} {s = s} sb La E x g K′ I′ =
       ent (keeps-mk K′ I′ (λ k b ())) I′
-          (λ y ly → succ-modes C (HT.snd sb) (in-bs sb (sb-in a sb La)) (look-sb a sb La) (subst (λ z → Ent z _ _) (sym (sb-at a sb La)) E) x g σ₂′ y ly)
+          (λ y ly → succ-modes (mch C) (HT.snd sb) (in-bs sb (sb-in a sb La)) (look-sb a sb La) (subst (λ z → Ent z _ _) (sym (sb-at a sb La)) E) x g σ₂′ y ly)
           (λ sbs Ls → ent-seed C s sb (sb-in a sb La) (pred-in bs (HT.snd sb) s (in-bs sb (sb-in a sb La)) (go-succ (bTerm (HT.snd sb)) g))
                         (r-bind K′)
-                        (succ-modes C (HT.snd sb) (in-bs sb (sb-in a sb La)) (look-sb a sb La) (subst (λ z → Ent z _ _) (sym (sb-at a sb La)) E) x g σ₂′
+                        (succ-modes (mch C) (HT.snd sb) (in-bs sb (sb-in a sb La)) (look-sb a sb La) (subst (λ z → Ent z _ _) (sym (sb-at a sb La)) E) x g σ₂′
                            (HT.snd sbs) (trans (look-in s) (cong (fmapM HT.snd) Ls)))
                         (keeps-mk K′ I′ (λ k b ())) I′ sbs Ls (seed-from bs sbs (sb-in s sbs Ls)))
 
@@ -577,6 +590,22 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
       gsim C rCut E = fCut , rCut , pCut
       gsim C {a} {σ₁} {σ₂} (rOut nf) E = fOut a σ₂ , rOut (not-found a nf) , pOut (e-base E) (e-invf E)
       gsim C {a} (rBlock {b = b} lk x g th) E = gblock C a b x g th E (found a b lk)
+      gsim C {a} (rStop {b = b} lk x) E = gstop C a b x E (found a b lk)
+
+      gstop : Checks → ∀ (a : Integer) (b : Block) {σ₁ σ₁′ σ₂ e} → Exec σ₁ (bStmts b) σ₁′ e
+            → Ent a σ₁ σ₂ → Σ SB (λ sb → LA a ≡ HM.Just sb × HT.snd sb ≡ b)
+            → Σ Final (λ fin₂ → Runs bs′ a σ₂ e fin₂ × PMatch fCut fin₂)
+      gstop C a .(HT.snd sb) x E (sb , La , refl) =
+        gstop′ a sb La
+          (block-stop CO {asg} (HT.fst sb) (HT.snd sb) (e-seed E sb La) (e-invf E)
+             (widths-flags bs (HT.snd sb) (ch-widths C) (in-bs sb (sb-in a sb La)))
+             (ch-stmts C (HT.snd sb) (in-bs sb (sb-in a sb La)))
+             (clean-out asg (outOf sb) (clean-sb C a sb La)) x)
+
+      gstop′ : ∀ (a : Integer) (sb : SB) → LA a ≡ HM.Just sb → ∀ {σ₂ e}
+             → Σ St (λ st′ → Exec σ₂ (bStmts (outOf sb)) st′ e)
+             → Σ Final (λ fin₂ → Runs bs′ a σ₂ e fin₂ × PMatch fCut fin₂)
+      gstop′ a sb La (st′ , ran) = fCut , rStop (out-found a sb La) ran , pCut
 
       gblock : Checks → ∀ (a : Integer) (b : Block) {σ₁ σ₁′ σ₂ e e′ nx fin} → Exec σ₁ (bStmts b) σ₁′ e → Go σ₁′ (bTerm b) nx → Then bs nx σ₁′ e′ fin
              → Ent a σ₁ σ₂ → Σ SB (λ sb → LA a ≡ HM.Just sb × HT.snd sb ≡ b)

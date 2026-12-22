@@ -19,15 +19,18 @@ module Disasm.Decompile.Bridge
   , blockU
   , blocksBack
   , blocksFrom
+  , controlBack
   ) where
 
 import qualified Anamorph.IR.Expr as U
 import qualified Anamorph.IR.Stmt as U
+import qualified Data.Map.Strict as M
 import           Disasm.Decompile.CFG
   ( BlockOf(Block, bStart, bStmts, bTerm)
   , TBlock
   , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet, TTSwitch)
   , caseTargets
+  , mapCases
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
@@ -160,3 +163,20 @@ termBack orig u = case u of
 -- their statements and terminators as it gave them.
 blocksFrom :: [TBlock] -> [U.Block] -> [TBlock]
 blocksFrom = zipWith (\b u -> Block (bStart b) (map stmtB (U.bStmts u)) (termBack (bTerm b) (U.bTerm u)))
+
+-- | The blocks a pass on the control flow gave
+-- (formal/Anamorph/Flow/Control.agda), by the blocks it was given: each by
+-- its start (such a pass drops blocks), its statements as they were (no
+-- such pass changes them), its end as the pass gave it. A switch keeps its
+-- cases, each going where the pass sent its target.
+controlBack :: [TBlock] -> [U.Block] -> [TBlock]
+controlBack bs us = [ b { bTerm = endBack (bTerm b) (U.bTerm u) } | u <- us, Just b <- [M.lookup (fromInteger (U.bStart u)) byA] ]
+  where
+    byA = M.fromList [ (bStart b, b) | b <- bs ]
+    endBack orig u = case (orig, u) of
+      (TTSwitch e cs, U.TSwitch _ ts) -> TTSwitch e (retarget cs (map fromInteger ts))
+      _                               -> termBack orig u
+    retarget cs ts
+      | ts == old = cs
+      | otherwise = mapCases (\t -> M.findWithDefault t t (M.fromList (zip old ts))) cs
+      where old = caseTargets cs

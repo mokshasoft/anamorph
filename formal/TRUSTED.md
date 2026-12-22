@@ -35,13 +35,15 @@ the library; there is none. Each entry says how it is tested.
 ## The Haskell that is modelled, not extracted
 
 - **The rest of the decompiler.** Only what `formal/hs` holds is proved: the
-  liveness and dead code (`Flow.Live`) and propagation (`Flow.Prop`). The
-  passes after them, the lifters, and the C printer are tested by the round
-  trips and the property tests, not proved (plan 0.16, sections 3 to 5).
-- **The glue** `core/Disasm/Decompile/Propagate.hs` and the liveness's
-  wrapper build the configurations (`PropCfg`, `LiveCfg`) from the register
-  model, convert the typed statements to and from the Agda's, and call the
-  extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
+  liveness and dead code (`Flow.Live`), propagation (`Flow.Prop`) and the
+  passes on the control flow (`Flow.Control`). The other passes, the
+  lifters, and the C printer are tested by the round trips and the
+  property tests, not proved (plan 0.16, sections 3 to 5).
+- **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper
+  and `Flow.hs`'s `controlPass` build the configurations (`PropCfg`,
+  `LiveCfg`) from the register model, convert the typed statements to and
+  from the Agda's (`Bridge.hs`: a switch's cases follow its targets), and
+  call the extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
   Hexagon 60) and the property tests.
 
 ## The machine: premises of the theorems
@@ -102,10 +104,34 @@ calls and end alike.
   states agree but for the virtual registers the function sets, with every
   flag in its variable.
 
+## The control flow: premises of its passes' theorems
+
+`Flow.Control.Sim`. Where these hold, a run of the function from its entry
+is a run of what the pass gives, with the same calls and the same end.
+
+- **The conditions are of one bit** (`CondsT`): the GADT's `TTIf` takes an
+  `Expr W1`.
+- **For `foldConds`, one block per start** (`NoDupK`): the lifters make one
+  block per start.
+
+## What a run is
+
+`Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
+its statements run and its end picks where to go on. What is seen is the
+calls in order and how the run ends: at a return, at an end, in a jump out
+of the function, or cut, at the start of a block or after its statements.
+A switch goes to any of its targets: the cases pick one of them, so what is
+proved for any holds for the cases' (the cases themselves are not in the
+Agda's IR). The statements' meaning is `core/Disasm/IR/Eval.hs`'s on the
+typed IR, with the register file a parameter.
+
 ## Not proved yet
 
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
-- `selectChecked` (the modes' registers) and the passes after propagation.
+- `selectChecked` (the modes' registers), the frame (`Frame.hs`), the
+  storage of overlapping registers (`Storage.hs`), `foldTemps`, the
+  switches made from tests (`Cases.hs`), the bounds of jump tables
+  (`Tables.hs`) and the pointers (`Pointers.hs`).
 - The C semantics and the printer (section 4), the bytes to the IR
   (section 5).

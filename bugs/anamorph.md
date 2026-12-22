@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-210 root causes. A row with two finders counts for the first, which found
+211 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: lift 54, conv 52, pass 36, print 30, test 25, simp 6, build 5,
+By place: lift 54, conv 52, pass 37, print 30, test 25, simp 6, build 5,
 struct 2.
 
 By what found them: trip 65, random 30, cpu 21, prop 21, replace 20, read
-15, survey 11, use 11, image 6, proof 6, type 3, objdump 1.
+15, survey 11, use 11, proof 7, image 6, type 3, objdump 1.
 
-By kind: assume 50, missing 43, width 39, extent 23, name 16, order 12,
+By kind: assume 50, missing 43, width 40, extent 23, name 16, order 12,
 unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 6; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 7; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 71, all 59, Thumb-2 34, x86 32, Hexagon 21, ARMv7-A 5.
+By architecture: C28x 71, all 60, Thumb-2 34, x86 32, Hexagon 21, ARMv7-A 5.
 
 Place and what found them:
 
@@ -35,13 +35,13 @@ Place and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  |  | 52 |
-| pass | 15 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 4 | 36 |
+| pass | 15 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 5 | 37 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 8 | 6 | 2 |  | 9 |  |  |  |  |  |  |  | 25 |
-| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 6 | 210 |
+| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 7 | 211 |
 
 Kind and what found them:
 
@@ -49,7 +49,7 @@ Kind and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
 | assume | 12 | 7 | 9 | 2 | 7 | 4 | 2 |  | 3 |  |  | 4 | 50 |
-| width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 |  | 39 |
+| width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 40 |
 | extent | 10 | 4 |  | 1 |  | 1 | 3 | 4 |  |  |  |  | 23 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  |  | 16 |
 | order | 4 |  | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 12 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  |  | 5 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 6 | 210 |
+| all | 65 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 7 | 211 |
 
 What they say:
 
@@ -282,6 +282,7 @@ What they say:
 | pass | all | proof | assume | 0.16 | a flag bound to its copy was kept bound across a call that may change it (flags are caller-save on every target): read after the call, it was the value from before, not what the callee left (ARM's `__aeabi_cdcmple` returns in the flags). No output of the round trips read one; found proving the call. A flag the call may change is now copied right after it, from the register |
 | pass | all | proof | assume | 0.16 | a flag the code did not look at in a block (a loop head, which starts from no bindings) was left uncopied across a call there that may change it: a block after read it from its variable, the value from before the call (a test now). Found proving what holds between blocks. Every flag a call may change is now copied right after it |
 | pass | all | proof | assume | 0.16 | the modes' check passed a block the modes' dataflow had not reached (its fuel, `visits`, ran out first) without looking at it: the blocks it jumps to start from modes nobody checked it leaves, and what it gives was not checked to read only what it may. No output had one; found proving the whole function. Such a block is now checked as starting from no modes |
+| pass | all | proof | width | 0.16 | a branch on a constant took the side of its literal, not of its value: a literal not cut to the condition's one bit (2, or -2: both false) jumped as if true. No output had one; found proving `constBranches`, which now takes the value the evaluator gives |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |
 | test | C28x | replace | assume | 0.9 | the comparison took the library's division, linked in with a function put back, for a call the C does not make |

@@ -34,6 +34,7 @@ library formal
   hs-source-dirs:   formal/hs formal/ghc
   default-language: Haskell2010
   exposed-modules:
+      Anamorph.Flow.Control
       Anamorph.Flow.Live
       Anamorph.Flow.Prop
       Anamorph.IR.Equal

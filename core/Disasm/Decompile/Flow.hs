@@ -36,23 +36,24 @@ module Disasm.Decompile.Flow
   , predMap
   ) where
 
+import qualified Anamorph.Flow.Control as C
 import qualified Anamorph.Flow.Live as A
+import qualified Anamorph.IR.Stmt as U
 import           Data.List (nub)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Access (ioRead)
-import           Disasm.Decompile.Bridge (argB, blocksBack, blockU, convB, exprB, regU, stmtB)
+import           Disasm.Decompile.Bridge (argB, blocksBack, blockU, controlBack, convB, exprB, regU, stmtB)
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
   , TBlock
   , Term(TIf, TRet, TSwitch)
-  , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet)
+  , TTerm(TTEnd, TTRet)
   , lowerBlock
-  , mapTargets
   , mapTTerm
   , ttermExprs
   )
@@ -75,7 +76,6 @@ import           Disasm.IR.Typed
   , BinOp(Add, And, Mul, Or, Sub, Xor)
   , Conv(Std)
   , Expr(Bin, Const, Logic, MemE, RegE, Sel, ZExt)
-  , LogOp(LAnd, LOr)
   , Reg(regName, regW)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
@@ -95,7 +95,7 @@ import           Disasm.IR.Typed
   , substReg
   , withKnown
   )
-import           Disasm.IR.Typed.Simplify (logicE, machine, notE, simplifyT)
+import           Disasm.IR.Typed.Simplify (machine, simplifyT)
 
 -- | A typed block in the lowered IR, every expression simplified with
 -- 'L.simplifyE' (the printer reads that form).
@@ -455,6 +455,12 @@ inOrder rm e groups
 -- Short-circuit conditions
 -- ---------------------------------------------------------------------------
 
+-- The passes on the control flow run from the Agda, where they are proved
+-- to keep what a function does (formal/Anamorph/Flow/Control.agda and
+-- Control/Sim.agda).
+controlPass :: ([U.Block] -> [U.Block]) -> [TBlock] -> [TBlock]
+controlPass p bs = controlBack bs (p (map blockU bs))
+
 -- | Merge a conditional branch into the one before it when the second is
 -- reached only from the first and does nothing else:
 --
@@ -464,34 +470,12 @@ inOrder rm e groups
 -- c2 was computed from the state at the end of A (B is empty and its only
 -- predecessor is A), so evaluating it there is exact.
 foldConds :: Word64 -> [TBlock] -> [TBlock]
-foldConds entry = go
-  where
-    go bs = case merge (predMap bs) bs of
-      Just bs' -> go bs'
-      Nothing  -> bs
-    merge preds (a : b : rest)
-      | TTIf c1 t1 n1 <- bTerm a, n1 == bStart b, t1 /= n1
-      , null (bStmts b), bStart b /= entry
-      , M.lookup (bStart b) preds == Just [bStart a]
-      , TTIf c2 t2 n2 <- bTerm b
-      , Just t' <- combine c1 t1 c2 t2 n2
-      = Just (a { bTerm = t' } : rest)
-      | otherwise = (a :) <$> merge preds (b : rest)
-    merge _ _ = Nothing
-    combine c1 t1 c2 t2 n2
-      | t2 == t1  = Just (TTIf (logicE LOr c1 c2) t1 n2)
-      | n2 == t1  = Just (TTIf (logicE LAnd (notE c1) c2) t2 n2)
-      | otherwise = Nothing
+foldConds entry = controlPass (C.foldConds (toInteger entry))
 
 -- | A condition that became constant is no branch: what it never reaches
 -- goes away.
 constBranches :: Word64 -> [TBlock] -> [TBlock]
-constBranches entry = pruneUnreachable entry . map fixed
-  where
-    fixed b = case bTerm b of
-      TTIf (Const 0) _ n -> b { bTerm = TTFall n }
-      TTIf (Const _) t _ -> b { bTerm = TTGoto t }
-      _                  -> b
+constBranches entry = controlPass (C.constBranches (toInteger entry))
 
 -- ---------------------------------------------------------------------------
 -- Reachability
@@ -500,32 +484,13 @@ constBranches entry = pruneUnreachable entry . map fixed
 -- | A jump to a block that only jumps on goes where that one does (Thumb-2
 -- reaches a far target by hops; a shared return is then out of sight).
 threadJumps :: Word64 -> [TBlock] -> [TBlock]
-threadJumps entry bs = onward (pruneUnreachable entry [ b { bTerm = mapTargets (follow S.empty) (bTerm b) } | b <- bs ])
-  where
-    hops = M.fromList [ (bStart b, t) | b <- bs, null (bStmts b), TTGoto t <- [bTerm b] ]
-    follow seen a = case M.lookup a hops of
-      Just t | a `S.notMember` seen -> follow (S.insert a seen) t
-      _ -> a
+threadJumps entry = controlPass (C.threadJumps (toInteger entry))
 
 -- | For the order the blocks are in: what does not go on to the next block
 -- is a jump; of a condition, the side that does is the fallthrough.
 onward :: [TBlock] -> [TBlock]
-onward bs = zipWith go bs (map (Just . bStart) (drop 1 bs) ++ [Nothing])
-  where
-    go b next = b { bTerm = case bTerm b of
-      TTFall n | Just n /= next -> TTGoto n
-      TTIf c t n | Just n /= next, Just t == next -> TTIf (notE c) n t
-      t -> t }
+onward = controlPass C.onward
 
 -- | Drop blocks no path from the entry reaches.
-pruneUnreachable :: CfgStmt s => Word64 -> [BlockOf s] -> [BlockOf s]
-pruneUnreachable entry bs = [ b | b <- bs, bStart b `S.member` seen ]
-  where
-    byA  = M.fromList [ (bStart b, b) | b <- bs ]
-    seen = go S.empty [entry]
-    go acc [] = acc
-    go acc (a : w)
-      | a `S.member` acc = go acc w
-      | otherwise = case M.lookup a byA of
-          Nothing -> go acc w
-          Just b  -> go (S.insert a acc) (succsOf (bTerm b) ++ w)
+pruneUnreachable :: Word64 -> [TBlock] -> [TBlock]
+pruneUnreachable entry = controlPass (C.pruneUnreachable (toInteger entry))

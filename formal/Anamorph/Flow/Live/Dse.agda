@@ -131,7 +131,7 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
     go-same (TIf c g n) _ ag (gIfF h) =
       go-ok (gIfF (trans (sym (cond-same c (TIf c g n) (one-names c) ag)) h)) (to-succ (TIf c g n) n (in-there in-here) ag)
     go-same (TSwitch e ts) _ ag (gSw {v = v} {a = a} h k) =
-      go-ok (gSw (trans (sym (cond-same e (TSwitch e ts) (one-names e) ag)) h) k) (to-succ (TSwitch e ts) a (nth-in v ts a k) ag)
+      go-ok (gSw (trans (sym (cond-same e (TSwitch e ts) (one-names e) ag)) h) k) (to-succ (TSwitch e ts) a k ag)
 
   -- -------------------------------------------------------------------------
   -- The blocks dse keeps, where the liveness is a solution
@@ -184,6 +184,15 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
       runs-ok {a} ag (rBlock {b = b} h x g th) =
         block-ok a b h (backBlock-ok pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
                           (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x) g th
+
+      runs-ok {a} ag (rStop {b = b} h x) =
+        stop-ok a b h (backBlock-ok pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+                         (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x)
+
+      -- Cut after the statements: the same calls.
+      stop-ok : ∀ {σ₂ σ₁′ e} a b → lookupM a byA ≡ HM.Just b
+              → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endOf b)) σ₁′ → Done bs′ a σ₂ e fCut
+      stop-ok a b h (out-ok σ₂′ run agr) = done fCut (rStop (found′ a b h) run) mCut
 
       block-ok : ∀ {σ₂ σ₁′ e e′ nx fin} a b → (h : lookupM a byA ≡ HM.Just b)
                → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endOf b)) σ₁′

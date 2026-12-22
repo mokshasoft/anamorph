@@ -134,6 +134,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: a mode set before an instruction not lifted" propModeTodo
   , testProperty "propagation: a flag a call changes is not read from before it" propCallFlag
   , testProperty "propagation: a flag a call changes is not read stale in a later block" propCallFlagLater
+  , testProperty "constBranches: a constant condition by its value, not its literal" propConstLiteral
   , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
   , armTests
@@ -506,6 +507,17 @@ propModeTodo = counterexample (intercalate "\n" (map show out)) (not (any readsM
     isTodo s = case s of { Todo _ _ -> True; _ -> False }
     readsMode s = case s of { Set "r0" e -> "tf" `isInfixOf` show e; _ -> False }
     setsMode s = case s of { Set "tf" _ -> True; _ -> False }
+
+-- | A branch on a constant goes where the constant's value says: a literal
+-- not cut to the condition's one bit (2, -2) is false, as the evaluator
+-- has it (found proving constBranches, formal/Anamorph/Flow/Control).
+propConstLiteral :: Property
+propConstLiteral = conjoin
+  [ counterexample (show k) (map bStart (constBranches 0 (bs k)) === want)
+  | (k, want) <- [(2, [0, 0x10]), (-2, [0, 0x10]), (0, [0, 0x10]), (1, [0, 0x20]), (3, [0, 0x20])] ]
+  where
+    bs :: Integer -> [TBlock]
+    bs k = [Block 0 [] (TTIf (T.Const k) 0x20 0x10), Block 0x10 [] (TTRet []), Block 0x20 [] (TTRet [])]
 
 -- | A flag the call may change (flags are caller-save on every target):
 -- read after the call, it is what the callee left (ARM's __aeabi_cdcmple

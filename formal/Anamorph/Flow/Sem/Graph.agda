@@ -6,7 +6,9 @@
 -- What a function means (plan 0.16, section 3): from a block, its
 -- statements run and its end picks where to go on; a run ends at a return,
 -- at an end, in a jump out of the function, or (cut) at the start of any
--- block, so a run that does not end is seen by each of its beginnings.
+-- block or after its statements, so a run that does not end is seen by
+-- each of its beginnings, and so are the calls before an end that cannot
+-- be taken.
 -- What is seen of a run: its calls, in order, and how it ends.
 module Anamorph.Flow.Sem.Graph where
 
@@ -53,12 +55,21 @@ module Graph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     gGoto : ∀ {g} → Go σ (TGoto g) (goTo g)
     gIfT  : ∀ {c g n v} → evalS σ c ≡ just (1+ v) → Go σ (TIf c g n) (goTo g)
     gIfF  : ∀ {c g n} → evalS σ c ≡ just z → Go σ (TIf c g n) (goTo n)
-    gSw   : ∀ {e ts v a} → evalS σ e ≡ just v → nthT v ts ≡ just a → Go σ (TSwitch e ts) (goTo a)
+    -- A switch goes to one of its targets: which, the cases say
+    -- (core/Disasm/Decompile/CFG.hs's caseFor), and every target of the
+    -- cases is one of ts (caseTargets). Any of them, here: what is proved
+    -- holds whichever the cases pick. (It was the value-th of ts, which is
+    -- not the cases' choice where a table names a target twice: the runs
+    -- through such a switch were left out.)
+    gSw   : ∀ {e ts v a} → evalS σ e ≡ just v → In a ts → Go σ (TSwitch e ts) (goTo a)
 
   mutual
     -- A run of the blocks bs from the address a.
     data Runs (bs : List Block) : Integer → St → List Event → Final → Set where
       rCut   : ∀ {a σ} → Runs bs a σ [] fCut
+      -- cut after a block's statements, before its end: the calls of a
+      -- block whose end cannot be taken are seen too
+      rStop  : ∀ {a b σ σ′ e} → lookupM a (byAddr bs) ≡ HM.Just b → Exec σ (bStmts b) σ′ e → Runs bs a σ e fCut
       rOut   : ∀ {a σ} → lookupM a (byAddr bs) ≡ HM.Nothing → Runs bs a σ [] (fOut a σ)
       rBlock : ∀ {a b σ σ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b
              → Exec σ (bStmts b) σ′ e → Go σ′ (bTerm b) nx → Then bs nx σ′ e′ fin
