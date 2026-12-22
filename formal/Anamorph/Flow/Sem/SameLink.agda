@@ -24,7 +24,10 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
+open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcAtRet)
+open import Anamorph.Flow.Live.Dse using (Match; mRet; mEnd; mOut; mCut)
+open import Anamorph.Flow.Sem.Eval using (SameOn)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Sem using (done; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
@@ -35,7 +38,8 @@ open import Anamorph.Prim.Names using (lookupM)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func) where
+module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+                (spMach : regName (pSp P) ∈N lcAll cfg) where
   open RegFile RF
   module PP = Prog cfg F RF P E progP
   module PQ = Prog cfg F RF P E progQ
@@ -54,6 +58,18 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
 
   RetE : List Name → St → St → Set
   RetE rs σ τ = (∀ n → elem n rs ≡ True → regs σ n ≡ regs τ n) × (∀ a → bytes σ a ≡ bytes τ a)
+
+  -- How two runs end at a tail call: the same machine registers and
+  -- memory.
+  OutE : St → St → Set
+  OutE σ τ = SameOn (lcAll cfg) σ τ × (∀ a → bytes σ a ≡ bytes τ a)
+
+  -- Where it goes starts from the same state.
+  tailE : ∀ {σ τ σ′} → OutE σ τ → PP.TailEnter σ σ′ → Σ St (λ τ′ → PQ.TailEnter τ τ′ × EqvOk σ′ τ′)
+  tailE {σ} {τ} {σ′} (hr , hm) (bm , ok , hl , s0) =
+    σ′ , ((λ a → trans (bm a) (hm a)) , ok , (λ n h → trans (hl n h) (hr n h))
+         , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach) s0)
+    , ((λ _ → refl) , (λ _ → refl)) , ok , ok
 
   AfterE : St → St → St → St → Set
   AfterE σ τ σ′ τ′ = Eqv σ′ τ′
@@ -116,7 +132,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
           → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetE (lcClobbers cfg (Std [])) σe τe)
   extTail {tv} {σ} {τ} {σe} (q , _) X = σe , ext-same (Std []) tv [] {μ = bytes σ} {bytes τ} {σ} {τ} {σe} (sp-same {σ} {τ} q) (λ a → proj₂ q a) (λ n → proj₁ q n) X , (λ n _ → refl) , (λ a → refl)
 
-  open Link cfg F RF P E progP progQ CallE EqvOk RetE AfterE public hiding (module PP; module PQ)
+  open Link cfg F RF P E progP progQ CallE EqvOk OutE RetE AfterE public hiding (module PP; module PQ)
 
   -- A pass that keeps calls as they are keeps the meaning of the whole
   -- program, given its theorem for each function, that it keeps the
@@ -130,7 +146,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
              → RetE (PP.bodyRets a) σe τe → RetE (fRets f) σe τe) where
     open Theorem funs outside enterR
       (λ {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} → leaveR {rs} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′})
-      extR extTail
+      extR extTail tailE
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
   -- -------------------------------------------------------------------------
@@ -165,7 +181,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     fin-r : ∀ {rs fin fin′} → FinSm fin fin′ → FinR rs fin fin′
     fin-r (fsRet q) = fr-ret ((λ m _ → s-regs q m) , s-mem q)
     fin-r (fsEnd q) = fr-end
-    fin-r (fsOut q) = fr-out ((s-regs q , s-mem q) , s-ok₁ q , s-ok₂ q)
+    fin-r (fsOut q) = fr-out ((λ m _ → s-regs q m) , s-mem q)
     fin-r fsCut     = fr-cut
 
     ow-run : ∀ f bs′ {τ e fin} → Ok (regs τ)
@@ -181,5 +197,42 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
             → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
   one-world f bs′ thm n cs cc ((hr , hm) , o₁ , o₂) r =
     OneWorld.ow-run n cs cc f bs′ o₂ (thm n)
+      (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
+                        (SameW.same-ok hr hm o₁ o₂) r)
+
+  -- -------------------------------------------------------------------------
+  -- A pass proved in one world up to what is live (Live.Dse's Match), for
+  -- one function: given check (1), that its returns keep its results.
+
+  RetsKept : Func → Set
+  RetsKept f = ∀ xs n → elem n (fRets f) ≡ True → n ∈N lcAtRet cfg xs
+
+  module MatchWorld (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) (f : Func) (K : RetsKept f) where
+    open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; s-regs; s-mem; FinSm; fsRet; fsEnd; fsOut; fsCut)
+
+    fin-m : ∀ {fin mid fin′} → FinSm fin mid → Match cfg mid fin′ → FinR (fRets f) fin fin′
+    fin-m (fsRet {xs} q) (mRet hr hm) = fr-ret ((λ m h → trans (s-regs q m) (hr m (K xs m h))) , (λ a → trans (s-mem q a) (hm a)))
+    fin-m (fsEnd q)      (mEnd hr hm) = fr-end
+    fin-m (fsOut q)      (mOut hr hm) = fr-out ((λ m h → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
+    fin-m fsCut          mCut         = fr-cut
+
+    mw-fin : ∀ bs′ {τ e fin mid} → FinSm fin mid
+           → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg mid fin′)
+           → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e f′ × FinR (fRets f) fin f′)
+    mw-fin bs′ w (fin′ , r′ , m) = fin′ , r′ , fin-m w m
+
+    mw-run : ∀ bs′ {τ e fin} → Ok (regs τ)
+           → (∀ {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
+                                         → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
+           → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e f′ × FinSm fin f′)
+           → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e f′ × FinR (fRets f) fin f′)
+    mw-run bs′ o thm (mid , r , w) = mw-fin bs′ w (thm o r)
+
+  match-world : ∀ f bs′ → RetsKept f
+              → (∀ n {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
+                                             → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
+              → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
+  match-world f bs′ K thm n cs cc ((hr , hm) , o₁ , o₂) r =
+    MatchWorld.mw-run n cs cc f K bs′ o₂ (thm n)
       (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
                         (SameW.same-ok hr hm o₁ o₂) r)

@@ -16,8 +16,10 @@ open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing
 open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
 open import Data.Nat.Base using (ℕ)
 
+open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Sem using (St; regs; Floats; RegFile; module RegFile)
@@ -31,9 +33,10 @@ open import Anamorph.Prim.Names using (AddrMap)
 open import Anamorph.Prim.Names.Maps using (In)
 
 module BoundLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
-                 (progP progQ : List Func) where
+                 (progP progQ : List Func)
+                 (spMach : regName (pSp P) ∈N lcAll cfg) where
   open RegFile RF
-  open SameLink cfg F RF P E progP progQ
+  open SameLink cfg F RF P E progP progQ spMach
 
   -- The step, of a function: the same entry and returns.
   boundF : AddrMap (List Integer) → Func → Func

@@ -78,6 +78,7 @@ import Anamorph.Flow.Cases.Typed
 import Anamorph.Flow.Cases.XSem
 import Anamorph.Flow.Cases.Env
 import Anamorph.Flow.Cases.Sound
+import Anamorph.Flow.Cases.Link
 import Anamorph.Flow.Bound
 import Anamorph.Flow.Bound.Sound
 import Anamorph.Flow.Bound.Link

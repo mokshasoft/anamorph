@@ -50,7 +50,8 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcParts)
+open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcParts; lcAll)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
@@ -210,6 +211,14 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     × ExtLeave c (ext E tv (realArgs args avs) (entrySp σ args avs c) (enterMem tv σ args avs c)) σ σ′
     × (ev ≡ ECall tv (realArgs args avs) ∷ [])
 
+  -- What a function jumped to starts from (a tail call): the machine's
+  -- registers (lcAll) and memory as they are, sp0 at the stack pointer;
+  -- every other name (the code's own variables) any value.
+  TailEnter : St → St → Set
+  TailEnter σ σ′ =
+    (∀ a → bytes σ′ a ≡ bytes σ a) × (Ok (regs σ′)
+    × ((∀ n → n ∈N lcAll cfg → regs σ′ n ≡ regs σ n) × ReadsAs sp0R (mod2 spW (spOf σ)) σ′))
+
   -- Running a function from its entry, with calls as Cs gives them: to a
   -- return (Just its end state), or cut (Nothing). A jump out of it to
   -- another function is a tail call, to one outside the program an
@@ -224,8 +233,8 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
             → Runs (fBlocks f) (fEntry f) σ e fCut → Body tv σ e HM.Nothing
       bEnd  : ∀ {tv f σ e σe} → lookupM (+ tv) byEntry ≡ HM.Just f
             → Runs (fBlocks f) (fEntry f) σ e (fEnd σe) → Body tv σ e HM.Nothing
-      bTail : ∀ {tv f σ e a σ1 e′ r} → lookupM (+ tv) byEntry ≡ HM.Just f
-            → Runs (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1) → Body a σ1 e′ r → Body tv σ (e ++ˡ e′) r
+      bTail : ∀ {tv f σ e a σ1 σ1′ e′ r} → lookupM (+ tv) byEntry ≡ HM.Just f
+            → Runs (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1) → TailEnter σ1 σ1′ → Body a σ1′ e′ r → Body tv σ (e ++ˡ e′) r
       bExt  : ∀ {tv σ σe} → lookupM (+ tv) byEntry ≡ HM.Nothing
             → ExtLeave (Std []) (ext E tv [] (mod2 spW (spOf σ)) (bytes σ)) σ σe
             → Body tv σ (ECall tv [] ∷ []) (HM.Just σe)

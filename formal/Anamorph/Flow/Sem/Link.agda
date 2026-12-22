@@ -44,6 +44,7 @@ import Haskell.Prim.Maybe as HM
 module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
             (CallR   : St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
             (EntryR  : St → St → Set)
+            (OutR    : St → St → Set)
             (RetR    : List Name → St → St → Set)
             (AfterR  : St → St → St → St → Set) where
   module PP = Prog cfg F RF P E progP
@@ -62,7 +63,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   -- How two runs of a function end, related (it returns rs).
   data FinR (rs : List Name) : Final → Final → Set where
     fr-ret : ∀ {xs xs′ σ τ} → RetR rs σ τ → FinR rs (fRet xs σ) (fRet xs′ τ)
-    fr-out : ∀ {a σ τ} → EntryR σ τ → FinR rs (fOut a σ) (fOut a τ)
+    fr-out : ∀ {a σ τ} → OutR σ τ → FinR rs (fOut a σ) (fOut a τ)
     fr-end : ∀ {σ τ} → FinR rs (fEnd σ) (fEnd τ)
     fr-cut : FinR rs fCut fCut
 
@@ -100,6 +101,8 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
              → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR σ τ σ′ τ′))
     (extTail : ∀ {tv σ τ σe} → EntryR σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
              → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetR (lcClobbers cfg (Std [])) σe τe))
+    -- where a tail call goes starts from related states
+    (tailE   : ∀ {σ τ σ′} → OutR σ τ → PP.TailEnter σ σ′ → Σ St (λ τ′ → PQ.TailEnter τ τ′ × EntryR σ′ τ′))
     -- a tail call returns at least what its caller returns (checked)
     (tailR   : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
@@ -138,26 +141,36 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
              → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fEnd σe) fin′)
              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR (PP.bodyRets tv) HM.Nothing r′)
     body-end n hg (fEnd τe , r , fr-end) = HM.Nothing , PQ.Body.bEnd hg r , rr-none
-    body-tail2 : ∀ n {tv f σ σ0 g τ e e0 e′ a τ1 r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
+    body-tail2 : ∀ n {tv f σ σ0 g τ e e0 e′ a τ1 τ1′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
                → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ)
-               → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fOut (+ a) τ1)
-               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) a τ1 e′ r′ × ResR (PP.bodyRets a) r r′)
+               → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fOut (+ a) τ1) → PQ.TailEnter τ1 τ1′
+               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) a τ1′ e′ r′ × ResR (PP.bodyRets a) r r′)
                → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR (PP.bodyRets tv) r r′)
-    body-tail2 n {r = r} hf hg p q (r′ , b , rr) =
-      r′ , PQ.Body.bTail hg q b , subst (λ z → ResR z r r′) (sym (rets-at hf)) (res-tail {n} hf p rr)
+    body-tail2 n {r = r} hf hg p q te (r′ , b , rr) =
+      r′ , PQ.Body.bTail hg q te b , subst (λ z → ResR z r r′) (sym (rets-at hf)) (res-tail {n} hf p rr)
 
-    body-tail : ∀ n → CallsSim n → CallsCut n → ∀ {tv f σ0 e0 g τ e a σ1 e′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+    body-tail3 : ∀ n → CallsSim n → CallsCut n → ∀ {tv f σ0 e0 g τ e a σ1 σ1′ τ1 e′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+               → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
+               → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ1)
+               → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fOut (+ a) τ1)
+               → PP.Body.Body (PP.callsAt n) a σ1′ e′ r
+               → Σ St (λ τ1′ → PQ.TailEnter τ1 τ1′ × EntryR σ1′ τ1′)
+               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR (PP.bodyRets tv) r r′)
+
+    body-tail : ∀ n → CallsSim n → CallsCut n → ∀ {tv f σ0 e0 g τ e a σ1 σ1′ e′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
               → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
               → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ1)
               → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fOut (+ a) σ1) fin′)
-              → PP.Body.Body (PP.callsAt n) a σ1 e′ r
+              → PP.TailEnter σ1 σ1′ → PP.Body.Body (PP.callsAt n) a σ1′ e′ r
               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR (PP.bodyRets tv) r r′)
-    body-tail n cs cc hf hg p (fOut _ τ1 , q , fr-out R) b2 = body-tail2 n hf hg p q (body n cs cc R b2)
+    body-tail n cs cc hf hg p (fOut _ τ1 , q , fr-out R) te b2 = body-tail3 n cs cc hf hg p q b2 (tailE R te)
+
+    body-tail3 n cs cc hf hg p q b2 (τ1′ , te′ , R′) = body-tail2 n hf hg p q te′ (body n cs cc R′ b2)
 
     body n cs cc R (PP.Body.bRet {f = f} h r) = body-ret n h (fd-at (funs _ f h)) (fd-sim (funs _ f h) n cs cc R r)
     body n cs cc R (PP.Body.bCut {f = f} h r) = body-cut n {f = f} (fd-at (funs _ f h)) (fd-sim (funs _ f h) n cs cc R r)
     body n cs cc R (PP.Body.bEnd {f = f} h r) = body-end n {f = f} (fd-at (funs _ f h)) (fd-sim (funs _ f h) n cs cc R r)
-    body n cs cc R (PP.Body.bTail {f = f} h r b2) = body-tail n cs cc h (fd-at (funs _ f h)) r (fd-sim (funs _ f h) n cs cc R r) b2
+    body n cs cc R (PP.Body.bTail {f = f} h r te b2) = body-tail n cs cc h (fd-at (funs _ f h)) r (fd-sim (funs _ f h) n cs cc R r) te b2
     body n cs cc {σ = σ} {τ} R (PP.Body.bExt {tv} {σe = σe} h X) = body-ext n {tv} {σe = σe} h (extTail R X)
 
     -- Every call keeps the relations, at every depth.

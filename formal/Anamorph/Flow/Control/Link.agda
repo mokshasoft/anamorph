@@ -11,8 +11,10 @@ module Anamorph.Flow.Control.Link where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; ⊥)
 
+open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog
@@ -22,8 +24,9 @@ open import Anamorph.Flow.Control.Sim using (module Sim; CondsT)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 
 module ControlLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
-                   (progP progQ : List Func) where
-  open SameLink cfg F RF P E progP progQ
+                   (progP progQ : List Func)
+                 (spMach : regName (pSp P) ∈N lcAll cfg) where
+  open SameLink cfg F RF P E progP progQ spMach
 
   prune-fun : ∀ f → FunSim f (MkFunc (fEntry f) (pruneUnreachable (fEntry f) (fBlocks f)) (fRets f))
   prune-fun f = one-world f _ (λ n o r → Sim.prune-sim cfg F RF (PQ.callsAt n) FO r)
