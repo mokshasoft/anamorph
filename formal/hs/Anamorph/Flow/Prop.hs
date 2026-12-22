@@ -24,7 +24,6 @@ import           Anamorph.IR.Stmt
 import           Anamorph.Prim.Containers
   ( AddrMap
   , NameMap
-  , deleteNM
   , emptyM
   , emptyNM
   , filterNM
@@ -804,13 +803,15 @@ mapStmtE _ (Intrinsic t) = Intrinsic t
 mapStmtE _ (Comment t) = Comment t
 mapStmtE _ (Todo t rd) = Todo t rd
 
+forget :: [String] -> Env -> Env
+forget ns env = filterWithKeyNM (\ k _ -> not (elem k ns)) env
+
 selMode :: PropCfg -> State -> Reg -> Expr -> State
 selMode cfg st r e
-  = if elem (regName r) (pcModes cfg) then
-      (Assign r e : fst st,
-       if isConstE e then bind r e (snd st) else
-         deleteNM (regName r) (snd st))
-      else (Assign r e : fst st, snd st)
+  = (Assign r e : fst st,
+     if elem (regName r) (pcModes cfg) && isConstE e then
+       bind r e (forget (regName r : pcOverlaps cfg (regName r)) (snd st))
+       else forget (regName r : pcOverlaps cfg (regName r)) (snd st))
 
 selAssign :: PropCfg -> State -> Reg -> Expr -> Maybe Reg -> State
 selAssign cfg st r e Nothing = selMode cfg st r e
@@ -823,8 +824,7 @@ selWith :: PropCfg -> State -> Stmt -> State
 selWith cfg st (Assign r e) = selAssign cfg st r e (regNamed e)
 selWith cfg st (Call t c xs rs)
   = (Call t c xs rs : fst st,
-     unionNM (modesAtCalls cfg)
-       (foldr deleteNM (snd st) (callChanges cfg c rs)))
+     unionNM (modesAtCalls cfg) (forget (changedOf cfg c rs) (snd st)))
 selWith _ st (Todo t rd) = (Todo t rd : fst st, emptyNM)
 selWith _ st (Store a e) = (Store a e : fst st, snd st)
 selWith _ st Ret = (Ret : fst st, snd st)
@@ -845,7 +845,8 @@ selDone cfg b st
 selectBlock :: PropCfg -> AddrMap Env -> Block -> Block
 selectBlock cfg ins b
   = selDone cfg b
-      (foldl (selStep cfg) ([], findWithDefaultM emptyNM (bStart b) ins)
+      (foldl (selStep cfg)
+         ([], filterNM isConstB (findWithDefaultM emptyNM (bStart b) ins))
          (bStmts b))
 
 blockExprs :: Block -> [Expr]
@@ -961,6 +962,30 @@ propagateChecked cfg entry seeds bs
           all (cleanOut cfg (assigned cfg bs))
             (propagateAll cfg entry seeds bs)
       then propagateAll cfg entry seeds bs else bs
+
+modesReal :: PropCfg -> PropCfg
+modesReal cfg
+  = MkPropCfg (pcIO cfg)
+      (\ n -> pcVirtual cfg n && not (elem n (pcModes cfg)))
+      (pcModes cfg)
+      (pcModesAtCalls cfg)
+      (pcOverlaps cfg)
+      (pcParts cfg)
+      (pcSplit cfg)
+      (pcClobbers cfg)
+      (pcRegAt cfg)
+      (pcMachine cfg)
+
+propagateModes ::
+               PropCfg -> Integer -> AddrMap Env -> [Block] -> [Block]
+propagateModes cfg entry seeds bs
+  = if
+      widthsOK cfg bs &&
+        modesOK cfg (assigned cfg bs) entry bs seeds &&
+          all (cleanOut cfg (assigned cfg bs))
+            (propagateAll cfg entry seeds bs)
+      then propagateAll cfg entry seeds bs else
+      propagateChecked (modesReal cfg) entry seeds bs
 
 selectChecked :: PropCfg -> Integer -> [Block] -> [Block]
 selectChecked cfg entry bs

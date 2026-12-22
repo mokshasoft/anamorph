@@ -55,6 +55,8 @@ import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits
 import Anamorph.Flow.Prop.Theorem
+import Anamorph.Flow.Prop.Select
+import Anamorph.Flow.Prop.Modes
 import Anamorph.Word.Halves
 import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws

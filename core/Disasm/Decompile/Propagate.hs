@@ -47,9 +47,10 @@ propCfg rm = P.MkPropCfg
   , P.pcMachine      = machine
   }
 
--- | Propagate every block, in address order (Prop.agda's propagateAll).
+-- | Propagate every block, in address order (Prop.agda's propagateModes:
+-- where the checks refuse, again with the modes real registers).
 propagateAll :: RegModel -> Word64 -> M.Map Integer Env -> [TBlock] -> [TBlock]
-propagateAll rm entry seeds bs = blocksFrom bs (P.propagateChecked (propCfg rm) (toInteger entry) seeds (map blockU bs))
+propagateAll rm entry seeds bs = blocksFrom bs (P.propagateModes (propCfg rm) (toInteger entry) seeds (map blockU bs))
 
 -- | The constant each mode register holds on entry to every block, where
 -- all predecessors agree.

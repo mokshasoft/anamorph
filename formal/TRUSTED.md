@@ -35,10 +35,10 @@ the library; there is none. Each entry says how it is tested.
 ## The Haskell that is modelled, not extracted
 
 - **The rest of the decompiler.** Only what `formal/hs` holds is proved: the
-  liveness and dead code (`Flow.Live`), propagation (`Flow.Prop`) and the
-  passes on the control flow (`Flow.Control`). The other passes, the
-  lifters, and the C printer are tested by the round trips and the
-  property tests, not proved (plan 0.16, sections 3 to 5).
+  liveness and dead code (`Flow.Live`), propagation and the modes' pass
+  (`Flow.Prop`) and the passes on the control flow (`Flow.Control`). The
+  other passes, the lifters, and the C printer are tested by the round
+  trips and the property tests, not proved (plan 0.16, sections 3 to 5).
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper
   and `Flow.hs`'s `controlPass` build the configurations (`PropCfg`,
   `LiveCfg`) from the register model, convert the typed statements to and
@@ -103,6 +103,11 @@ calls and end alike.
 - **On entry**, the modes the convention fixes at calls hold, and the two
   states agree but for the virtual registers the function sets, with every
   flag in its variable.
+- **As it runs** (`Prop.Modes`, `propagateModes`): where the checks refuse,
+  propagation runs again on the model with its modes real registers
+  (`modesReal`), and the theorem is that model's. Its premises
+  (`FreshOK`, `Links`, `CallOK`, the registers' names) are asked of it as
+  of the model; each follows from the model's, not written down.
 
 ## The control flow: premises of its passes' theorems
 
@@ -113,6 +118,21 @@ is a run of what the pass gives, with the same calls and the same end.
   `Expr W1`.
 - **For `foldConds`, one block per start** (`NoDupK`): the lifters make one
   block per start.
+
+## The modes' pass: premises of its theorem
+
+`Flow.Prop.Select` (`Fun.select-checked-sim`). Where these hold, a run of
+the function from its entry is a run of what `selectChecked` gives, with
+the same calls and the same end, in a state that reads the same.
+
+- **Checked as it runs, not trusted:** `widthsOK` and `modesOK`, as for
+  propagation. Where they fail, the function is left as it was.
+- **The input is well typed** (`StmtIn`, `TermIn`), as for propagation.
+- **On entry**, the modes the convention fixes at calls hold, and there is
+  a state propagation's relation holds with (`Keeps`, `InvF`: the
+  registers but the virtual ones the function sets, every flag in its
+  variable). The pass does not run that state; what holds of the modes
+  along a run is proved through it.
 
 ## What a run is
 
@@ -129,7 +149,7 @@ typed IR, with the register file a parameter.
 
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
-- `selectChecked` (the modes' registers), the frame (`Frame.hs`), the
+- The frame (`Frame.hs`), the
   storage of overlapping registers (`Storage.hs`), `foldTemps`, the
   switches made from tests (`Cases.hs`), the bounds of jump tables
   (`Tables.hs`) and the pointers (`Pointers.hs`).

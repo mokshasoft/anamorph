@@ -850,11 +850,19 @@ mapStmtE _ (Comment t)       = Comment t
 mapStmtE _ (Todo t rd)       = Todo t rd
 {-# COMPILE AGDA2HS mapStmtE #-}
 
+forget : List String → Env → Env
+forget ns env = filterWithKeyNM (λ k _ → not (elem k ns)) env
+{-# COMPILE AGDA2HS forget #-}
+
+-- A write forgets what it overlaps (a mode is no part of another register
+-- in any model, but nothing here asks that); a mode written a constant
+-- holds it.
 selMode : PropCfg → State → Reg → Expr → State
 selMode cfg st r e =
-  if elem (regName r) (pcModes cfg)
-  then (Assign r e ∷ fst st , (if isConstE e then bind r e (snd st) else deleteNM (regName r) (snd st)))
-  else (Assign r e ∷ fst st , snd st)
+  (Assign r e ∷ fst st ,
+   (if elem (regName r) (pcModes cfg) && isConstE e
+    then bind r e (forget (regName r ∷ pcOverlaps cfg (regName r)) (snd st))
+    else forget (regName r ∷ pcOverlaps cfg (regName r)) (snd st)))
 {-# COMPILE AGDA2HS selMode #-}
 
 selAssign : PropCfg → State → Reg → Expr → Maybe Reg → State
@@ -866,7 +874,7 @@ selAssign cfg st r e (Just r2) =
 selWith : PropCfg → State → Stmt → State
 selWith cfg st (Assign r e)     = selAssign cfg st r e (regNamed e)
 selWith cfg st (Call t c xs rs) =
-  (Call t c xs rs ∷ fst st , unionNM (modesAtCalls cfg) (foldr deleteNM (snd st) (callChanges cfg c rs)))
+  (Call t c xs rs ∷ fst st , unionNM (modesAtCalls cfg) (forget (changedOf cfg c rs) (snd st)))
 selWith _ st (Todo t rd)      = (Todo t rd ∷ fst st , emptyNM)
 selWith _ st (Store a e)      = (Store a e ∷ fst st , snd st)
 selWith _ st Ret              = (Ret ∷ fst st , snd st)
@@ -886,7 +894,7 @@ selDone cfg b st = MkBlock (bStart b) (reverse (fst st)) (mapTerm (subst cfg (sn
 {-# COMPILE AGDA2HS selDone #-}
 
 selectBlock : PropCfg → AddrMap Env → Block → Block
-selectBlock cfg ins b = selDone cfg b (foldl (selStep cfg) ([] , findWithDefaultM emptyNM (bStart b) ins) (bStmts b))
+selectBlock cfg ins b = selDone cfg b (foldl (selStep cfg) ([] , filterNM isConstB (findWithDefaultM emptyNM (bStart b) ins)) (bStmts b))
 {-# COMPILE AGDA2HS selectBlock #-}
 
 blockExprs : Block → List Expr
@@ -1014,6 +1022,25 @@ propagateChecked cfg entry seeds bs =
   then propagateAll cfg entry seeds bs
   else bs
 {-# COMPILE AGDA2HS propagateChecked #-}
+
+-- The model with its modes real registers: written where they are set, not
+-- only bound. Where propagation's checks refuse a function that reads a
+-- mode it sets but not on every way there (the C28x's SXM, at one case of a
+-- switch, from the caller), it is tried again so: the writes a mode needs
+-- stay, the dead ones go with the other dead writes.
+modesReal : PropCfg → PropCfg
+modesReal cfg =
+  MkPropCfg (pcIO cfg) (λ n → pcVirtual cfg n && not (elem n (pcModes cfg))) (pcModes cfg) (pcModesAtCalls cfg)
+            (pcOverlaps cfg) (pcParts cfg) (pcSplit cfg) (pcClobbers cfg) (pcRegAt cfg) (pcMachine cfg)
+{-# COMPILE AGDA2HS modesReal #-}
+
+propagateModes : PropCfg → Integer → AddrMap Env → List Block → List Block
+propagateModes cfg entry seeds bs =
+  if widthsOK cfg bs && modesOK cfg (assigned cfg bs) entry bs seeds
+     && all (cleanOut cfg (assigned cfg bs)) (propagateAll cfg entry seeds bs)
+  then propagateAll cfg entry seeds bs
+  else propagateChecked (modesReal cfg) entry seeds bs
+{-# COMPILE AGDA2HS propagateModes #-}
 
 -- The registers a mode selects, where what it needs holds.
 selectChecked : PropCfg → Integer → List Block → List Block
