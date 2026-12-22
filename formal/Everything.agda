@@ -51,6 +51,9 @@ import Anamorph.Flow.Prop.Block
 import Anamorph.Flow.Prop.BlockSim
 import Anamorph.Flow.Prop.Seeds
 import Anamorph.Flow.Prop.GraphSim
+import Anamorph.Flow.Prop.Splits
+import Anamorph.Flow.Prop.Theorem
+import Anamorph.Word.Halves
 import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws
 import Anamorph.Flow.Sem

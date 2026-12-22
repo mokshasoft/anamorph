@@ -40,7 +40,9 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; partsAt)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; partsAt)
+open import Data.Empty using (⊥)
+import Haskell.Prim.Maybe as HMb
 open import Anamorph.Prim.Names.Maps using (In)
 import Haskell.Prim.Tuple as HT
 open import Anamorph.Word.Slice using (slice)
@@ -104,6 +106,11 @@ record RegFile (cfg : LiveCfg) : Set₁ where
     write-read : ∀ r v ρ → Ok ρ → v < 2 ^ bits (regW r) → mod2 (bits (regW r)) (write r v ρ (regName r)) ≡ v
     -- and written what it reads, nothing changes
     write-self : ∀ r ρ v n → Ok ρ → mod2 (bits (regW r)) (ρ (regName r)) ≡ v → write r v ρ n ≡ ρ n
+    -- a part of a register no parts exactly make up is its low bits (the
+    -- C28x's ARn of XARn: the views list a register's parts from the low
+    -- bits up, and one that is not a split has the one)
+    low-read : ∀ ρ w p r q → Ok ρ → lcSplit cfg w ≡ [] → p ∈N lcParts cfg w → (p ≡ w → ⊥) → lcRegAt cfg w ≡ HMb.Just r
+             → lcRegAt cfg p ≡ HMb.Just q → mod2 (bits (regW q)) (ρ p) ≡ mod2 (bits (regW q)) (+ mod2 (bits (regW r)) (ρ w))
 
 -- ---------------------------------------------------------------------------
 -- What is seen

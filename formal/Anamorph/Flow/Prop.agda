@@ -333,20 +333,32 @@ constVal k (Const _ v) = (k , v) ∷ []
 constVal _ _           = []
 {-# COMPILE AGDA2HS constVal #-}
 
-consts : Env → List (String × Integer)
-consts env = concatMap (λ kb → constVal (fst kb) (bVal (snd kb))) (toListNM env)
+-- A constant binding, of a register at the width the register model gives
+-- it: the parts are put together and taken apart at those widths.
+modelW : PropCfg → String → Bind → Bool
+modelW cfg k b = maybe False (λ q → eqW (regW (bReg b)) (regW q)) (pcRegAt cfg k)
+{-# COMPILE AGDA2HS modelW #-}
+
+constAt : PropCfg → String → Bind → List (String × Integer)
+constAt cfg k b = if modelW cfg k b then constVal k (bVal b) else []
+{-# COMPILE AGDA2HS constAt #-}
+
+consts : PropCfg → Env → List (String × Integer)
+consts cfg env = concatMap (λ kb → constAt cfg (fst kb) (snd kb)) (toListNM env)
 {-# COMPILE AGDA2HS consts #-}
 
--- 0, then the sum of the widths so far.
-offsets : List Integer → List Integer
-offsets ws = scanl addI 0 ws
-{-# COMPILE AGDA2HS offsets #-}
+-- The halves' values put together, the lowest first: the first, then the
+-- rest above its bits (nothing where one is not known).
+wholeStep : PropCfg → String → Maybe Integer → Maybe Integer → Maybe Integer
+wholeStep cfg h (Just v) (Just rest) = Just (addI (modI v (pow2 (bitsOf cfg h))) (mulI (pow2 (bitsOf cfg h)) rest))
+wholeStep _   _ (Just _) Nothing     = Nothing
+wholeStep _   _ Nothing  _           = Nothing
+{-# COMPILE AGDA2HS wholeStep #-}
 
-combine : PropCfg → List (String × Integer) → Integer
-combine cfg ps =
-  sum (zipWith (λ hv sh → mulI (modI (snd hv) (pow2 (bitsOf cfg (fst hv)))) (pow2 sh))
-               ps (offsets (map (λ hv → bitsOf cfg (fst hv)) ps)))
-{-# COMPILE AGDA2HS combine #-}
+wholeVal : PropCfg → List (String × Integer) → List String → Maybe Integer
+wholeVal _   _  []       = Just 0
+wholeVal cfg cs (h ∷ hs) = wholeStep cfg h (lookup h cs) (wholeVal cfg cs hs)
+{-# COMPILE AGDA2HS wholeVal #-}
 
 -- A part that is not one of a split pair is the low bits (C28x ARn of XARn).
 lows : PropCfg → Env → List (String × Bind)
@@ -356,14 +368,13 @@ lows cfg env =
                                             then constB cfg p (modI (snd wv) (pow2 (bitsOf cfg p))) else [])
                                     (pcParts cfg (fst wv))
                      else [])
-            (consts env)
+            (consts cfg env)
 {-# COMPILE AGDA2HS lows #-}
 
 wholeOf : PropCfg → Env → String → List (String × Bind)
 wholeOf cfg env w =
   if not (null (pcSplit cfg w)) && not (memberNM w env)
-  then maybe [] (λ vs → constB cfg w (combine cfg (zip (pcSplit cfg w) vs)))
-             (allJust (map (λ h → lookup h (consts env)) (pcSplit cfg w)))
+  then maybe [] (constB cfg w) (wholeVal cfg (consts cfg env) (pcSplit cfg w))
   else []
 {-# COMPILE AGDA2HS wholeOf #-}
 
@@ -372,18 +383,20 @@ wholes cfg env =
   concatMap (λ h → concatMap (λ w → if not (w == h) then wholeOf cfg env w else []) (pcOverlaps cfg h)) (keysNM env)
 {-# COMPILE AGDA2HS wholes #-}
 
-halfOf : PropCfg → Env → Integer → String → Integer → List (String × Bind)
-halfOf cfg env v h sh =
-  if not (memberNM h env) then constB cfg h (modI (divI v (pow2 sh)) (pow2 (bitsOf cfg h))) else []
+halfOf : PropCfg → Env → Integer → String → List (String × Bind)
+halfOf cfg env v h =
+  if not (memberNM h env) then constB cfg h (modI v (pow2 (bitsOf cfg h))) else []
 {-# COMPILE AGDA2HS halfOf #-}
 
+-- A whole's value taken apart: the lowest half its low bits, the rest from
+-- what is above them.
+halvesFrom : PropCfg → Env → Integer → List String → List (String × Bind)
+halvesFrom _   _   _ []       = []
+halvesFrom cfg env v (h ∷ hs) = halfOf cfg env v h ++ halvesFrom cfg env (divI v (pow2 (bitsOf cfg h))) hs
+{-# COMPILE AGDA2HS halvesFrom #-}
+
 halves : PropCfg → Env → List (String × Bind)
-halves cfg env =
-  concatMap (λ wv → if not (null (pcSplit cfg (fst wv)))
-                     then concat (zipWith (halfOf cfg env (snd wv)) (pcSplit cfg (fst wv))
-                                          (offsets (map (bitsOf cfg) (pcSplit cfg (fst wv)))))
-                     else [])
-            (consts env)
+halves cfg env = concatMap (λ wv → halvesFrom cfg env (snd wv) (pcSplit cfg (fst wv))) (consts cfg env)
 {-# COMPILE AGDA2HS halves #-}
 
 withSplits : PropCfg → Env → Env

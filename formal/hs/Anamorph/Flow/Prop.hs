@@ -282,22 +282,33 @@ constVal :: String -> Expr -> [(String, Integer)]
 constVal k (Const _ v) = [(k, v)]
 constVal _ _ = []
 
-consts :: Env -> [(String, Integer)]
-consts env
-  = concatMap (\ kb -> constVal (fst kb) (bVal (snd kb)))
-      (toListNM env)
+modelW :: PropCfg -> String -> Bind -> Bool
+modelW cfg k b
+  = maybe False (\ q -> eqW (regW (bReg b)) (regW q)) (pcRegAt cfg k)
 
-offsets :: [Integer] -> [Integer]
-offsets ws = scanl (+) 0 ws
+constAt :: PropCfg -> String -> Bind -> [(String, Integer)]
+constAt cfg k b
+  = if modelW cfg k b then constVal k (bVal b) else []
 
-combine :: PropCfg -> [(String, Integer)] -> Integer
-combine cfg ps
-  = sum
-      (zipWith
-         (\ hv sh ->
-            (*) (modI (snd hv) (pow2 (bitsOf cfg (fst hv)))) (pow2 sh))
-         ps
-         (offsets (map (\ hv -> bitsOf cfg (fst hv)) ps)))
+consts :: PropCfg -> Env -> [(String, Integer)]
+consts cfg env
+  = concatMap (\ kb -> constAt cfg (fst kb) (snd kb)) (toListNM env)
+
+wholeStep ::
+          PropCfg ->
+            String -> Maybe Integer -> Maybe Integer -> Maybe Integer
+wholeStep cfg h (Just v) (Just rest)
+  = Just
+      ((+) (modI v (pow2 (bitsOf cfg h)))
+         ((*) (pow2 (bitsOf cfg h)) rest))
+wholeStep _ _ (Just _) Nothing = Nothing
+wholeStep _ _ Nothing _ = Nothing
+
+wholeVal ::
+         PropCfg -> [(String, Integer)] -> [String] -> Maybe Integer
+wholeVal _ _ [] = Just 0
+wholeVal cfg cs (h : hs)
+  = wholeStep cfg h (lookup h cs) (wholeVal cfg cs hs)
 
 lows :: PropCfg -> Env -> [(String, Bind)]
 lows cfg env
@@ -310,14 +321,13 @@ lows cfg env
                   constB cfg p (modI (snd wv) (pow2 (bitsOf cfg p))) else [])
              (pcParts cfg (fst wv))
            else [])
-      (consts env)
+      (consts cfg env)
 
 wholeOf :: PropCfg -> Env -> String -> [(String, Bind)]
 wholeOf cfg env w
   = if not (null (pcSplit cfg w)) && not (memberNM w env) then
-      maybe []
-        (\ vs -> constB cfg w (combine cfg (zip (pcSplit cfg w) vs)))
-        (allJust (map (\ h -> lookup h (consts env)) (pcSplit cfg w)))
+      maybe [] (constB cfg w)
+        (wholeVal cfg (consts cfg env) (pcSplit cfg w))
       else []
 
 wholes :: PropCfg -> Env -> [(String, Bind)]
@@ -329,23 +339,23 @@ wholes cfg env
            (pcOverlaps cfg h))
       (keysNM env)
 
-halfOf ::
-       PropCfg -> Env -> Integer -> String -> Integer -> [(String, Bind)]
-halfOf cfg env v h sh
+halfOf :: PropCfg -> Env -> Integer -> String -> [(String, Bind)]
+halfOf cfg env v h
   = if not (memberNM h env) then
-      constB cfg h (modI (divI v (pow2 sh)) (pow2 (bitsOf cfg h))) else
-      []
+      constB cfg h (modI v (pow2 (bitsOf cfg h))) else []
+
+halvesFrom ::
+           PropCfg -> Env -> Integer -> [String] -> [(String, Bind)]
+halvesFrom _ _ _ [] = []
+halvesFrom cfg env v (h : hs)
+  = halfOf cfg env v h ++
+      halvesFrom cfg env (divI v (pow2 (bitsOf cfg h))) hs
 
 halves :: PropCfg -> Env -> [(String, Bind)]
 halves cfg env
   = concatMap
-      (\ wv ->
-         if not (null (pcSplit cfg (fst wv))) then
-           concat
-             (zipWith (halfOf cfg env (snd wv)) (pcSplit cfg (fst wv))
-                (offsets (map (bitsOf cfg) (pcSplit cfg (fst wv)))))
-           else [])
-      (consts env)
+      (\ wv -> halvesFrom cfg env (snd wv) (pcSplit cfg (fst wv)))
+      (consts cfg env)
 
 withSplits :: PropCfg -> Env -> Env
 withSplits cfg env

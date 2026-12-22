@@ -11,7 +11,7 @@ module Anamorph.Flow.Prop.Assign where
 open import Haskell.Prelude hiding (Eq; _>>=_; map; Maybe; Just; Nothing; _,_; _×_; _,_,_; _<_; reverse)
 open import Haskell.Prim using (magic)
 open import Data.Maybe.Base using (Maybe; just; nothing)
-open import Data.Nat.Base using (ℕ; _<_; _^_)
+open import Data.Nat.Base as ℕ using (ℕ; _<_; _^_)
 open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.List.Base using (reverse) renaming (_++_ to _++ˡ_)
@@ -27,7 +27,7 @@ open import Anamorph.IR.Typing using (bits; _∶_; tReg)
 open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcMachine)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcMachine; lcRegAt; lcSplit; lcParts)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
@@ -81,12 +81,25 @@ mutual
   elem-++-T′ x y xs ys (inj₁ e) = ||-l (elem x (xs ++ ys)) e
   elem-++-T′ x y xs ys (inj₂ t) = ||-r (x == y) (elem-++-T x xs ys t)
 
+-- The widths of registers so named, added up.
+sumW : LiveCfg → List String → ℕ
+sumW cfg []       = 0
+sumW cfg (h ∷ hs) = HP.maybe 0 (λ q → bits (regW q)) (lcRegAt cfg h) ℕ.+ sumW cfg hs
+
 -- What the register model and the liveness's configuration share.
 record Links (cfg : LiveCfg) (pc : PropCfg) : Set where
   field
     l-overlaps : ∀ n → pcOverlaps pc n ≡ lcOverlaps cfg n
     -- a virtual register's write changes it alone
     l-virtual  : ∀ n m → pcVirtual pc m ≡ True → n ∈N lcOverlaps cfg m → n ≡ m
+    -- the registers, their parts and splits, as the liveness has them
+    l-regAt    : ∀ n → pcRegAt pc n ≡ lcRegAt cfg n
+    l-split    : ∀ n → pcSplit pc n ≡ lcSplit cfg n
+    l-parts    : ∀ n → pcParts pc n ≡ lcParts cfg n
+    -- a split's parts are registers of the model
+    l-split-reg : ∀ w h → h ∈N lcSplit cfg w → Σ Reg (λ q → lcRegAt cfg h ≡ HM.Just q)
+    -- and make it up exactly (rmSplit)
+    l-split-w  : ∀ w r h hs → lcRegAt cfg w ≡ HM.Just r → lcSplit cfg w ≡ h ∷ hs → sumW cfg (h ∷ hs) ≡ bits (regW r)
 open Links public
 
 module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
