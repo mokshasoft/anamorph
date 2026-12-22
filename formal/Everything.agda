@@ -82,6 +82,9 @@ import Anamorph.Flow.Bound
 import Anamorph.Flow.Bound.Sound
 import Anamorph.Flow.Frame.Sp
 import Anamorph.Flow.Frame.Sp.Sound
+import Anamorph.Flow.Sem.Calls
+import Anamorph.Flow.Sem.Prog
+import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph
