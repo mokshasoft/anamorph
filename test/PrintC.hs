@@ -315,8 +315,10 @@ instance Arbitrary Accesses where
       pure (a, n)
     -- fields of the structs the notes give, at fixed addresses
     fixed <- vectorOf 10 ((\i (o, n) -> (Const (0x8000 + 12 * i + o), n)) <$> choose (0, 3) <*> elements [(0, 32), (4, 16), (6, 8), (7, 8), (8, 32)])
+    -- whole elements of the notes' array, so that it is accessed in every case
+    elems <- vectorOf 3 ((\j v -> (Bin Add (Bin Shl (Bin And (RegE v) (Const 0xF)) (Const 1)) (Const (0x9000 + 2 * j)), 16)) <$> choose (0, 4) <*> elements ["v8", "v16", "v32"])
     vss <- vectorOf 6 (mapM (\(_, b) -> choose (1, 2 ^ min 20 b - 1)) vars)
-    pure (Accesses (as ++ fixed, vss))
+    pure (Accesses (as ++ fixed ++ elems, vss))
     where
       term = do
         v <- RegE <$> elements ["v8", "v16", "v32"]

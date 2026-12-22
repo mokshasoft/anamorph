@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-217 root causes. A row with two finders counts for the first, which found
+218 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: lift 54, conv 54, pass 40, print 30, test 26, simp 6, build 5,
+By place: lift 54, conv 54, pass 40, print 30, test 27, simp 6, build 5,
 struct 2.
 
-By what found them: trip 66, random 30, cpu 22, prop 21, replace 20, read
+By what found them: trip 66, random 30, cpu 22, prop 22, replace 20, read
 15, survey 11, use 11, proof 11, image 6, type 3, objdump 1.
 
-By kind: assume 55, missing 43, width 40, extent 24, name 16, order 12,
+By kind: assume 56, missing 43, width 40, extent 24, name 16, order 12,
 unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 13; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 14; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 73, all 63, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
+By architecture: C28x 73, all 64, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
 
 Place and what found them:
 
@@ -40,15 +40,15 @@ Place and what found them:
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
-| test | 8 | 6 | 3 |  | 9 |  |  |  |  |  |  |  | 26 |
-| all | 66 | 30 | 22 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 11 | 217 |
+| test | 8 | 6 | 3 | 1 | 9 |  |  |  |  |  |  |  | 27 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 11 | 218 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 13 | 7 | 9 | 2 | 7 | 4 | 2 |  | 3 |  |  | 8 | 55 |
+| assume | 13 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 8 | 56 |
 | width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 40 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  |  | 16 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  |  | 5 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 66 | 30 | 22 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 11 | 217 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 11 | 218 |
 
 What they say:
 
@@ -294,6 +294,7 @@ What they say:
 | test | x86 | trip | assume | 0.1 | code pointers led to the original code |
 | test | C28x | trip | undefined | 0.7 | program read bytes it never set |
 | test | all | random | undefined | 0.8 | random programs read the padding of a struct they never set |
+| test | all | prop | assume | 0.16 | the printer's property of arrays and records at fixed addresses asked that some access be printed as the notes' array, but its random addresses could make no access of a whole element there (about one case in a hundred, all of them bytes, words or off an element): the printer was right. Three whole elements of that array are now among the accesses |
 | test | Thumb-2 | random | extent | 0.8 | the image given to the decompiler had no constants |
 | test | C28x | random | undefined | 0.8 | random programs stored a call's result at an index the call changes |
 | test | C28x | random | width | 0.8 | random programs shifted an `unsigned int`, which has 16 bits there |
