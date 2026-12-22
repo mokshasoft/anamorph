@@ -58,6 +58,13 @@ import Anamorph.Flow.Fold.NoMem
 import Anamorph.Flow.Fold.Steps
 import Anamorph.Flow.Fold.Block
 import Anamorph.Flow.Fold.Graph
+import Anamorph.Flow.Sep
+import Anamorph.Flow.Sep.Rel
+import Anamorph.Flow.Sep.Read
+import Anamorph.Flow.Sep.Held
+import Anamorph.Flow.Sep.Join
+import Anamorph.Flow.Sep.Step
+import Anamorph.Flow.Sep.Assign
 import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits
