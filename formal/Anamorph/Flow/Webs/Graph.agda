@@ -40,8 +40,9 @@ open import Anamorph.Flow.Live using (LiveCfg; byAddr)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem)
-open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut)
+open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Sem.Res using (module RunR)
+open import Anamorph.Flow.Sem.Bridge using (module Bridge; AllSelf)
 open import Anamorph.Flow.Prop.GraphSim using (go-succ)
 open import Anamorph.Flow.Prop.Seeds using (lookup-key; pairs-keyed; lookup-at; pair-inj)
 open import Anamorph.Prim.Names
@@ -293,3 +294,18 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
     subst (λ z → Σ Final (λ f → Runs z (wcEntry wc) _ _ f × WMatch _ f))
           (proj₂ (ww-by bs (tableOf wc bs) (checked wc bs (tableOf wc bs)) refl h))
           (Ends.WRuns.webs-runs WW bs (tableOf wc bs) (proj₁ (ww-by bs (tableOf wc bs) (checked wc bs (tableOf wc bs)) refl h)) ty sm eq o₁ o₂ r)
+
+  webs-by : WebWorld → ∀ (bs out : List Block) → (∀ b → In b bs → AllTyped (bStmts b)) → webs wc bs ≡ HM.Just out → ∀ {σ e fin} → Ok (regs σ)
+          → Σ Final (λ f₁ → Runs bs (wcEntry wc) σ e f₁ × Bridge.FinSame cfg F RF Wd fin f₁)
+          → Σ Final (λ f₁ → Bridge.FinSame cfg F RF Wd fin f₁ × Σ Final (λ f₂ → Runs out (wcEntry wc) σ e f₂ × WMatch f₁ f₂))
+  webs-by WW bs out ty h ok (f₁ , r₁ , q) = f₁ , q , webs-ok WW bs out ty h (λ _ → refl) (λ _ → refl) ok ok r₁
+
+  -- From Flow.Sem's meaning, which every pass before is proved in: where
+  -- every result of the input gives a register to itself, a run of the
+  -- input from the entry is, from the same state, a run of the output in
+  -- Flow.Sem.Res's, the same calls in the same order, ending alike.
+  webs-entry : WebWorld → Bridge.CallExt cfg F RF Wd → ∀ (bs out : List Block) → (∀ b → In b bs → AllTyped (bStmts b)) → AllSelf bs
+             → webs wc bs ≡ HM.Just out → ∀ {σ e fin} → Ok (regs σ) → Graph.Runs cfg F RF Wd bs (wcEntry wc) σ e fin
+             → Σ Final (λ f₁ → Bridge.FinSame cfg F RF Wd fin f₁ × Σ Final (λ f₂ → Runs out (wcEntry wc) σ e f₂ × WMatch f₁ f₂))
+  webs-entry WW CE bs out ty sr h ok r = webs-by WW bs out ty h ok (Bridge.bridge cfg F RF Wd CE bs sr ok r)
+

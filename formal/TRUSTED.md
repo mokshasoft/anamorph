@@ -249,9 +249,15 @@ input. The table of what each block starts from need not be a fixpoint.
 - **The statements** (`STyped`): an assignment's expression has its
   register's width.
 - **The entry**: the two runs start from the same state.
-- **Results**: before splitPointers each call's result gives a register to
-  itself. That `Flow.Sem`'s meaning, which leaves the results out, and
-  `Flow.Sem.Res`'s then agree is not proved.
+- **From the passes before** (`webs-entry`, with `Flow.Sem.Bridge`): every
+  pass before is proved in `Flow.Sem`'s meaning, where a call's results
+  are the world's to set. Where each of the input's results gives a
+  register to itself (`AllSelf`), a run there is a run in
+  `Flow.Sem.Res`'s, given that a call from states the same at every name
+  gives states the same (`CallExt`; liveness's `CallSpec` gives it). The
+  results framePass makes, a stack argument the callee wrote given to a
+  `got` variable, are not so: for those functions the two meanings are not
+  bridged.
 
 ## What a run is
 
@@ -271,8 +277,9 @@ typed IR, with the register file a parameter.
 - The frame (`Frame.hs`), the
   switches made from tests (`Cases.hs`), the bounds of jump tables
   (`Tables.hs`) and the pointers (`Pointers.hs`).
-- That `Flow.Sem` and `Flow.Sem.Res` agree where every result gives a
-  register to itself (splitPointers' theorem is in the second, the other
-  passes' in the first).
+- splitPointers on a function with framePass's results through a stack
+  argument (`got`): its theorem is in `Flow.Sem.Res`'s meaning, the other
+  passes' in `Flow.Sem`'s, and the bridge asks that every result give a
+  register to itself.
 - The C semantics and the printer (section 4), the bytes to the IR
   (section 5).

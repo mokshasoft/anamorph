@@ -9,9 +9,9 @@
 -- given to) are the caller's: after the callee returns, each variable is
 -- set to its register's value, read at the register's width, as wide as
 -- the variable. Flow.Sem leaves them out: before splitPointers each result
--- gives a register to itself (that the two meanings then agree is not
--- proved: formal/TRUSTED.md); splitPointers gives a result a variable of
--- its own.
+-- gives a register to itself but framePass's through a stack argument,
+-- and where all do the two meanings agree (Flow.Sem.Bridge);
+-- splitPointers gives a result a variable of its own.
 module Anamorph.Flow.Sem.Res where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing)
