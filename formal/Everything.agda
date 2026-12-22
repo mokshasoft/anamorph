@@ -94,6 +94,7 @@ import Anamorph.Flow.Webs.Graph
 import Anamorph.Flow.Sem.Res
 import Anamorph.Flow.Sem.Bridge
 import Anamorph.Flow.Control.Sim
+import Anamorph.Flow.Control.Link
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits
 import Anamorph.Flow.Prop.Theorem

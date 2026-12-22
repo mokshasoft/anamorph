@@ -39,30 +39,11 @@ module BoundLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
   boundF : AddrMap (List Integer) → Func → Func
   boundF kept f = MkFunc (fEntry f) (boundStep cfg (fEntry f) kept (fBlocks f)) (fRets f)
 
-  module _ (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
-    open Crossing n cs cc using (same-world)
-    open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; same-ok; s-regs; s-mem; s-ok₁; s-ok₂; FinSm; fsRet; fsEnd; fsOut; fsCut; runs-world)
-
-    fin-r : ∀ {rs fin fin′} → FinSm fin fin′ → FinR rs fin fin′
-    fin-r (fsRet q) = fr-ret ((λ m _ → s-regs q m) , s-mem q)
-    fin-r (fsEnd q) = fr-end
-    fin-r (fsOut q) = fr-out ((s-regs q , s-mem q) , s-ok₁ q , s-ok₂ q)
-    fin-r fsCut     = fr-cut
-
-    module SQ = Steps cfg F RF (PQ.callsAt n) (PQ.callsAt n)
-
-    bound-run : ∀ kept f {τ e fin} → Ok (regs τ) → (∀ b → In b (fBlocks f) → SQ.AllCalls (bStmts b))
-              → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e f′ × FinSm fin f′)
-              → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks (boundF kept f)) (fEntry f) τ e f′ × FinR (fRets f) fin f′)
-    bound-run kept f o calls (f′ , r , w) =
-      f′ , BoundSound.bound-sound cfg F RF (PQ.callsAt n) FO (fBlocks f) (fEntry f) kept calls o r , fin-r w
-
   -- The step's theorem, of one function: given that its calls meet
   -- liveness's premise in the output program (Sem.CallSpecs proves it of
   -- each call from the configuration's facts).
   bound-fun : ∀ kept f → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F RF (PQ.callsAt n) (PQ.callsAt n) (bStmts b))
             → FunSim f (boundF kept f)
-  bound-fun kept f calls n cs cc ((hr , hm) , o₁ , o₂) r =
-    bound-run n cs cc kept f o₂ (calls n)
-      (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
-                        (SameW.same-ok hr hm o₁ o₂) r)
+  bound-fun kept f calls =
+    one-world f (boundStep cfg (fEntry f) kept (fBlocks f))
+      (λ n o r → BoundSound.bound-sound cfg F RF (PQ.callsAt n) FO (fBlocks f) (fEntry f) kept (calls n) o r)

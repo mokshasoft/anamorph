@@ -29,7 +29,7 @@ open import Anamorph.Flow.Sem using (done; St; st; regs; bytes; Floats; RegFile;
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
 open import Anamorph.Flow.Sem.Same using (module SameW)
-open import Anamorph.Flow.Sem.Graph using (module Graph; fOut)
+open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fOut)
 open import Anamorph.Prim.Names using (lookupM)
 
 import Haskell.Prim.Maybe as HM
@@ -153,3 +153,33 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       { w-step = λ {tv} {gs} {avs} {c} {σ} {τ} {σ′} {ev} q d →
           step-sm {tv} {gs} {avs} {c} {σ} {τ} {σ′} {ev} d (cs {tv} {gs} {avs} {gs} {avs} {c} {σ} {τ} {σ′} {ev} ((s-regs q , s-mem q) , refl , refl) d)
       ; w-cut  = λ {tv} {gs} {avs} {c} {σ} {τ} {ev} q k → cc {tv} {gs} {avs} {gs} {avs} {c} {σ} {τ} {ev} ((s-regs q , s-mem q) , refl , refl) k }
+
+  -- -------------------------------------------------------------------------
+  -- A pass proved in one world, for one function: a theorem that takes a
+  -- run of the function's blocks to one of its output's, in any program's
+  -- calls, gives linking's theorem (the same entry and returns).
+
+  module OneWorld (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
+    open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; same-ok; s-regs; s-mem; s-ok₁; s-ok₂; FinSm; fsRet; fsEnd; fsOut; fsCut; runs-world)
+
+    fin-r : ∀ {rs fin fin′} → FinSm fin fin′ → FinR rs fin fin′
+    fin-r (fsRet q) = fr-ret ((λ m _ → s-regs q m) , s-mem q)
+    fin-r (fsEnd q) = fr-end
+    fin-r (fsOut q) = fr-out ((s-regs q , s-mem q) , s-ok₁ q , s-ok₂ q)
+    fin-r fsCut     = fr-cut
+
+    ow-run : ∀ f bs′ {τ e fin} → Ok (regs τ)
+           → (∀ {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
+                                         → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin)
+           → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e f′ × FinSm fin f′)
+           → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e f′ × FinR (fRets f) fin f′)
+    ow-run f bs′ o thm (f′ , r , w) = f′ , thm o r , fin-r w
+
+  one-world : ∀ f bs′
+            → (∀ n {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
+                                           → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin)
+            → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
+  one-world f bs′ thm n cs cc ((hr , hm) , o₁ , o₂) r =
+    OneWorld.ow-run n cs cc f bs′ o₂ (thm n)
+      (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
+                        (SameW.same-ok hr hm o₁ o₂) r)
