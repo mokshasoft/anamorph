@@ -172,9 +172,10 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   Leave : Conv → List Name → St → St → St → Set
   Leave c rs σc σe σ′ = (∀ a → Above σc a → bytes σ′ a ≡ bytes σe a) × (Ok (regs σ′) × (∀ n → LeaveAt c rs σc σe σ′ n))
 
-  -- The registers a call's target returns.
-  retsOf : ℕ → Conv → List Name
-  retsOf tv c = HM.maybe (lcClobbers cfg c) fRets (lookupM (+ tv) byEntry)
+  -- The registers a body from tv returns: its function's, or, run out of
+  -- the program (a tail call outside it), all those an external call sets.
+  bodyRets : ℕ → List Name
+  bodyRets tv = HM.maybe (lcClobbers cfg (Std [])) fRets (lookupM (+ tv) byEntry)
 
   -- An external call's effect, in the callee: what it sets of what its
   -- convention clobbers, and memory.
@@ -221,7 +222,8 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   callsAt (suc n) = record
     { done = λ tv args avs c σ σ′ ev →
         ExtDone tv args avs c σ σ′ ev
-        ⊎ Σ St (λ σi → Enter tv σ args avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (retsOf tv c) σ σe σ′))
+        ⊎ Σ Func (λ f → (lookupM (+ tv) byEntry ≡ HM.Just f)
+            × Σ St (λ σi → Enter tv σ args avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (fRets f) σ σe σ′)))
     ; cut  = λ tv args avs c σ ev → Σ St (λ σi → Enter tv σ args avs c σi × Body.Body (callsAt n) tv σi ev HM.Nothing) }
 
   -- A run of the program from a function, its calls nested at most n deep.
