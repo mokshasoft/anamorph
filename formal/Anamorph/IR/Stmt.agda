@@ -67,12 +67,52 @@ data Stmt : Set where
   Todo      : String → Reads → Stmt
 {-# COMPILE AGDA2HS Stmt #-}
 
+-- Where each value of a switch goes (CFG.hs's Cases): the first arm that
+-- lists the value, else the default (none: there is no other value).
+data Cases : Set where
+  MkCases : List (List Integer × Integer) → Maybe Integer → Cases
+{-# COMPILE AGDA2HS Cases #-}
+
+armFor : List (List Integer × Integer) → Integer → Maybe Integer
+armFor []                _ = Nothing
+armFor ((ks , t) ∷ arms) k = if elem k ks then Just t else armFor arms k
+{-# COMPILE AGDA2HS armFor #-}
+
+orElse : Maybe Integer → Maybe Integer → Maybe Integer
+orElse (Just t) _ = Just t
+orElse Nothing  o = o
+{-# COMPILE AGDA2HS orElse #-}
+
+caseFor : Cases → Integer → Maybe Integer
+caseFor (MkCases arms other) k = orElse (armFor arms k) other
+{-# COMPILE AGDA2HS caseFor #-}
+
+-- Each once, the first of each kept (Data.List's nub).
+targetsOnce : List Integer → List Integer
+targetsOnce []       = []
+targetsOnce (x ∷ xs) = x ∷ filter (λ y → not (y == x)) (targetsOnce xs)
+{-# COMPILE AGDA2HS targetsOnce #-}
+
+maybeL : Maybe Integer → List Integer
+maybeL Nothing  = []
+maybeL (Just t) = t ∷ []
+{-# COMPILE AGDA2HS maybeL #-}
+
+-- The targets, each once, the arms' then the default.
+caseTargets : Cases → List Integer
+caseTargets (MkCases arms other) = targetsOnce (map snd arms ++ maybeL other)
+{-# COMPILE AGDA2HS caseTargets #-}
+
+mapCases : (Integer → Integer) → Cases → Cases
+mapCases h (MkCases arms other) = MkCases (map (λ a → (fst a , h (snd a))) arms) (fmap h other)
+{-# COMPILE AGDA2HS mapCases #-}
+
 data Term : Set where
   TRet    : List Arg → Term
   TFall   : Integer → Term
   TGoto   : Integer → Term
   TIf     : Expr → Integer → Integer → Term
-  TSwitch : Expr → List Integer → Term
+  TSwitch : Expr → Cases → Term
   TEnd    : Term
 {-# COMPILE AGDA2HS Term #-}
 
@@ -147,7 +187,7 @@ succsOf : Term → List Integer
 succsOf (TFall n)      = n ∷ []
 succsOf (TGoto g)      = g ∷ []
 succsOf (TIf _ g n)    = g ∷ n ∷ []
-succsOf (TSwitch _ ts) = ts
+succsOf (TSwitch _ cs) = caseTargets cs
 succsOf (TRet _)       = []
 succsOf TEnd           = []
 {-# COMPILE AGDA2HS succsOf #-}

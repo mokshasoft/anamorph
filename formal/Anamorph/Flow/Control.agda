@@ -177,7 +177,7 @@ mapTargets : (Integer → Integer) → Term → Term
 mapTargets h (TFall n)      = TFall (h n)
 mapTargets h (TGoto g)      = TGoto (h g)
 mapTargets h (TIf c g n)    = TIf c (h g) (h n)
-mapTargets h (TSwitch e ts) = TSwitch e (map h ts)
+mapTargets h (TSwitch e cs) = TSwitch e (mapCases h cs)
 mapTargets _ (TRet xs)      = TRet xs
 mapTargets _ TEnd           = TEnd
 {-# COMPILE AGDA2HS mapTargets #-}

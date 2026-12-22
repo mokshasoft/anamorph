@@ -25,6 +25,7 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; trans; subst
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
+open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.Flow.Live
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
@@ -39,6 +40,7 @@ open import Anamorph.Prim.Names.Maps
 
 import Haskell.Prim.Maybe as HM
 import Data.Integer.Base
+open import Data.Integer.Base using (+_)
 open import Haskell.Data.Maybe using (isJust)
 
 -- How a run ends, seen alike.
@@ -131,7 +133,7 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
     go-same (TIf c g n) _ ag (gIfF h) =
       go-ok (gIfF (trans (sym (cond-same c (TIf c g n) (one-names c) ag)) h)) (to-succ (TIf c g n) n (in-there in-here) ag)
     go-same (TSwitch e ts) _ ag (gSw {v = v} {a = a} h k) =
-      go-ok (gSw (trans (sym (cond-same e (TSwitch e ts) (one-names e) ag)) h) k) (to-succ (TSwitch e ts) a k ag)
+      go-ok (gSw (trans (sym (cond-same e (TSwitch e ts) (one-names e) ag)) h) k) (to-succ (TSwitch e ts) a (case-in ts (+ v) a k) ag)
 
   -- -------------------------------------------------------------------------
   -- The blocks dse keeps, where the liveness is a solution

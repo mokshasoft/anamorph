@@ -26,6 +26,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
+open import Anamorph.IR.Cases using (case-map)
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.EvalI using (bitsI; mod2I)
 open import Anamorph.Prim using (eqI)
@@ -627,7 +628,7 @@ module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : Fl
   map-go h gGoto        = gGoto
   map-go h (gIfT e)     = gIfT e
   map-go h (gIfF e)     = gIfF e
-  map-go {t = TSwitch e ts} h (gSw {a = a} v i) = gSw v (in-map′ h a ts i)
+  map-go {t = TSwitch e cs} h (gSw {v = x} {a = a} v i) = gSw v (trans (case-map h cs (+ x)) (cong (fmap h) i))
 
   term-map : ∀ (h : Integer → Integer) t → TermT t → TermT (mapTargets h t)
   term-map h (TIf c g n)    T = T

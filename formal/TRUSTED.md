@@ -46,7 +46,10 @@ the library; there is none. Each entry says how it is tested.
   `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate` and `Webs.hs`'s
   `splitPointers` build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
   `WebCfg`) from the register model, convert the typed statements to and
-  from the Agda's (`Bridge.hs`: a switch's cases follow its targets), and
+  from the Agda's (`Bridge.hs`: back, a switch's arms of one target are
+  made one, as `byTarget` does, which keeps where each value goes as no
+  value is listed twice: the jump tables and `casesFromTests` list each
+  once), and
   call the extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
   Hexagon 60) and the property tests.
 
@@ -265,9 +268,9 @@ input. The table of what each block starts from need not be a fixpoint.
 its statements run and its end picks where to go on. What is seen is the
 calls in order and how the run ends: at a return, at an end, in a jump out
 of the function, or cut, at the start of a block or after its statements.
-A switch goes to any of its targets: the cases pick one of them, so what is
-proved for any holds for the cases' (the cases themselves are not in the
-Agda's IR). The statements' meaning is `core/Disasm/IR/Eval.hs`'s on the
+A switch goes where its cases send the value (`caseFor`: the first arm
+that lists it, else the default); a value they do not list, with no
+default, goes nowhere (the run is cut). The statements' meaning is `core/Disasm/IR/Eval.hs`'s on the
 typed IR, with the register file a parameter.
 
 ## Not proved yet

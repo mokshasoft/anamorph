@@ -29,6 +29,8 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.Stmt
+open import Data.Integer.Base using (+_)
+open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.IR.Equal.Views using (eqE-v)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
@@ -83,7 +85,7 @@ go-succ (TFall n)      (Graph.gFall)       = in-here
 go-succ (TGoto g)      (Graph.gGoto)       = in-here
 go-succ (TIf c g n)    (Graph.gIfT h)      = in-here
 go-succ (TIf c g n)    (Graph.gIfF h)      = in-there in-here
-go-succ (TSwitch e ts) (Graph.gSw h i)     = i
+go-succ (TSwitch e cs) (Graph.gSw {v = v} {a = a} h i) = case-in cs (+ v) a i
 
 -- ---------------------------------------------------------------------------
 -- A block found at its address is one of them, at that address.

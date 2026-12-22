@@ -16,6 +16,7 @@ open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing
 open import Data.Maybe.Base using (Maybe; just; nothing)
 open import Data.List.Base using () renaming (_++_ to _++ˡ_)
 open import Data.Nat.Base using (ℕ) renaming (zero to z; suc to 1+)
+open import Data.Integer.Base using (+_)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
@@ -55,13 +56,10 @@ module Graph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     gGoto : ∀ {g} → Go σ (TGoto g) (goTo g)
     gIfT  : ∀ {c g n v} → evalS σ c ≡ just (1+ v) → Go σ (TIf c g n) (goTo g)
     gIfF  : ∀ {c g n} → evalS σ c ≡ just z → Go σ (TIf c g n) (goTo n)
-    -- A switch goes to one of its targets: which, the cases say
-    -- (core/Disasm/Decompile/CFG.hs's caseFor), and every target of the
-    -- cases is one of ts (caseTargets). Any of them, here: what is proved
-    -- holds whichever the cases pick. (It was the value-th of ts, which is
-    -- not the cases' choice where a table names a target twice: the runs
-    -- through such a switch were left out.)
-    gSw   : ∀ {e ts v a} → evalS σ e ≡ just v → In a ts → Go σ (TSwitch e ts) (goTo a)
+    -- A switch goes where its cases send the value (CFG.hs's caseFor); a
+    -- value they do not have goes nowhere: what happens is not known, and
+    -- the run is cut before the end.
+    gSw   : ∀ {e cs v a} → evalS σ e ≡ just v → caseFor cs (+ v) ≡ HM.Just a → Go σ (TSwitch e cs) (goTo a)
 
   mutual
     -- A run of the blocks bs from the address a.

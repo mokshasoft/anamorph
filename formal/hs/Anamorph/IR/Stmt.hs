@@ -26,11 +26,42 @@ data Stmt = Assign Reg Expr
           | Comment String
           | Todo String Reads
 
+data Cases = MkCases [([Integer], Integer)] (Maybe Integer)
+
+armFor :: [([Integer], Integer)] -> Integer -> Maybe Integer
+armFor [] _ = Nothing
+armFor ((ks, t) : arms) k
+  = if elem k ks then Just t else armFor arms k
+
+orElse :: Maybe Integer -> Maybe Integer -> Maybe Integer
+orElse (Just t) _ = Just t
+orElse Nothing o = o
+
+caseFor :: Cases -> Integer -> Maybe Integer
+caseFor (MkCases arms other) k = orElse (armFor arms k) other
+
+targetsOnce :: [Integer] -> [Integer]
+targetsOnce [] = []
+targetsOnce (x : xs)
+  = x : filter (\ y -> not ((Prelude.==) y x)) (targetsOnce xs)
+
+maybeL :: Maybe Integer -> [Integer]
+maybeL Nothing = []
+maybeL (Just t) = [t]
+
+caseTargets :: Cases -> [Integer]
+caseTargets (MkCases arms other)
+  = targetsOnce (map (\ r -> snd r) arms ++ maybeL other)
+
+mapCases :: (Integer -> Integer) -> Cases -> Cases
+mapCases h (MkCases arms other)
+  = MkCases (map (\ a -> (fst a, h (snd a))) arms) (fmap h other)
+
 data Term = TRet [Arg]
           | TFall Integer
           | TGoto Integer
           | TIf Expr Integer Integer
-          | TSwitch Expr [Integer]
+          | TSwitch Expr Cases
           | TEnd
 
 data Block = MkBlock{bStart :: Integer, bStmts :: [Stmt],
@@ -82,7 +113,7 @@ succsOf :: Term -> [Integer]
 succsOf (TFall n) = [n]
 succsOf (TGoto g) = [g]
 succsOf (TIf _ g n) = [g, n]
-succsOf (TSwitch _ ts) = ts
+succsOf (TSwitch _ cs) = caseTargets cs
 succsOf (TRet _) = []
 succsOf TEnd = []
 

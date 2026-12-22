@@ -10,6 +10,7 @@ import           Anamorph.IR.Simplify (Fuel(Done, More), deep, logicE, notE)
 import           Anamorph.IR.Stmt
   ( Block(MkBlock, bStart, bStmts, bTerm)
   , Term(TEnd, TFall, TGoto, TIf, TRet, TSwitch)
+  , mapCases
   , succsOf
   )
 import           Anamorph.Prim.Containers (AddrMap, emptyM, insertM, lookupM, memberM)
@@ -136,7 +137,7 @@ mapTargets :: (Integer -> Integer) -> Term -> Term
 mapTargets h (TFall n) = TFall (h n)
 mapTargets h (TGoto g) = TGoto (h g)
 mapTargets h (TIf c g n) = TIf c (h g) (h n)
-mapTargets h (TSwitch e ts) = TSwitch e (map h ts)
+mapTargets h (TSwitch e cs) = TSwitch e (mapCases h cs)
 mapTargets _ (TRet xs) = TRet xs
 mapTargets _ TEnd = TEnd
 

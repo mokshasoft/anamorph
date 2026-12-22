@@ -34,6 +34,8 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; tra
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
+open import Data.Integer.Base using (+_)
+open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.IR.Simplify using (Fuel; Done; More)
 open import Anamorph.Flow.Live hiding (goEnd)
@@ -373,7 +375,7 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   go-in gGoto    = in-here
   go-in (gIfT h) = in-here
   go-in (gIfF h) = in-there in-here
-  go-in (gSw h k) = k
+  go-in {t = TSwitch e cs} (gSw {v = v} {a = a} h k) = case-in cs (+ v) a k
 
   go-ret : ∀ {σ t xs} → Go σ t (goRet xs) → t ≡ TRet xs
   go-ret gRet = refl
