@@ -36,7 +36,8 @@ the library; there is none. Each entry says how it is tested.
 
 - **The rest of the decompiler.** Only what `formal/hs` holds is proved: the
   liveness and dead code (`Flow.Live`), propagation and the modes' pass
-  (`Flow.Prop`) and the passes on the control flow (`Flow.Control`). The
+  (`Flow.Prop`), the passes on the control flow (`Flow.Control`) and the
+  folding of temporaries (`Flow.Fold`). The
   other passes, the lifters, and the C printer are tested by the round
   trips and the property tests, not proved (plan 0.16, sections 3 to 5).
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper
@@ -69,7 +70,8 @@ parameter of the module whose theorem needs it.
   for a model with two such parts: it gives each the low bits.
 - **Floats** (`FloatsOK`): the evaluator's float operations are the model's.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which
-  registers it may change, by its convention. For propagation (`CallOK`): a
+  registers it may change, by its convention; of the function its target
+  names where the target is read. For propagation (`CallOK`): a
   call changes only what its convention says it may (`c-keep`), it depends
   only on memory and real registers (`c-mem`, `c-dep`), it leaves the modes
   the convention fixes (`c-mode`), and it changes no name propagation makes
@@ -134,6 +136,40 @@ the same calls and the same end, in a state that reads the same.
   variable). The pass does not run that state; what holds of the modes
   along a run is proved through it.
 
+## foldTemps: premises of its theorem
+
+`Flow.Fold.Graph` (`Theorem.foldTemps-ok`). Where these hold, what the
+blocks do from a state, what `foldTemps` makes of them does from it: the
+same calls in the same order, ending alike (`FMatch`: at a return, the same
+registers with the same values where the original's are defined, agreeing
+on what every return keeps; else on `lcAll`; all of memory).
+
+- **Checked as it runs, not trusted:** `validLive`, each round: where the
+  liveness is no solution, the round leaves the blocks as they are.
+- **Calls, of the world** (`FoldWorld`, `OwnWorld`): a call by the
+  convention depends on memory, on the slots its target may read
+  (`lcCallRd` of the target, read to that value) and on nothing else (its
+  arguments are passed by value): it changes the registers it kills from
+  that alone, and leaves the others (`fw-reg`, `fw-mem`); a helper with its
+  own convention depends on the machine's registers and memory, and leaves
+  a register or changes it from those (`ow-call`). From states that agree
+  everywhere, any call gives states that agree (`fw-ext`). The register
+  file stays one it can be in (`fw-ok`). These are what `CallSpec` asks of
+  each call, stated once for every call a round makes.
+- **The configuration** (`ResCfg`, `RetCfg`): the results `lcResults`
+  gives a call by the convention are registers it kills, and those of a
+  helper with its own convention are machine registers (`lcAll`). What a
+  return keeps is what every return keeps and the registers its values read
+  (`Decompile.hs`'s `lcAtRet`: `keptAtRet` and `returned`).
+- **The statements** (`ProgOK`, `Good`): every expression typed and every
+  register written at its width (the typed IR gives this); a call's results
+  as the configuration's; a helper with its own convention passed only
+  machine registers. Each round keeps these (dse's statements, and the
+  folds).
+- **The memory reads** need no order: reading memory changes nothing in the
+  semantics, so `fcInOrder` is not needed by the proof (a device read is
+  outside it, as for every theorem here).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -150,7 +186,7 @@ typed IR, with the register file a parameter.
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
 - The frame (`Frame.hs`), the
-  storage of overlapping registers (`Storage.hs`), `foldTemps`, the
+  storage of overlapping registers (`Storage.hs`), the
   switches made from tests (`Cases.hs`), the bounds of jump tables
   (`Tables.hs`) and the pointers (`Pointers.hs`).
 - The C semantics and the printer (section 4), the bytes to the IR

@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-212 root causes. A row with two finders counts for the first, which found
+214 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: lift 54, conv 52, pass 38, print 30, test 25, simp 6, build 5,
+By place: lift 54, conv 52, pass 39, print 30, test 26, simp 6, build 5,
 struct 2.
 
-By what found them: trip 66, random 30, cpu 21, prop 21, replace 20, read
-15, survey 11, use 11, proof 7, image 6, type 3, objdump 1.
+By what found them: trip 66, random 30, cpu 22, prop 21, replace 20, read
+15, survey 11, use 11, proof 8, image 6, type 3, objdump 1.
 
-By kind: assume 51, missing 43, width 40, extent 23, name 16, order 12,
+By kind: assume 52, missing 43, width 40, extent 24, name 16, order 12,
 unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 8; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 10; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 72, all 60, Thumb-2 34, x86 32, Hexagon 21, ARMv7-A 5.
+By architecture: C28x 73, all 60, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
 
 Place and what found them:
 
@@ -35,29 +35,29 @@ Place and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  |  | 52 |
-| pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 5 | 38 |
+| pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 6 | 39 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
-| test | 8 | 6 | 2 |  | 9 |  |  |  |  |  |  |  | 25 |
-| all | 66 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 7 | 212 |
+| test | 8 | 6 | 3 |  | 9 |  |  |  |  |  |  |  | 26 |
+| all | 66 | 30 | 22 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 8 | 214 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 13 | 7 | 9 | 2 | 7 | 4 | 2 |  | 3 |  |  | 4 | 51 |
+| assume | 13 | 7 | 9 | 2 | 7 | 4 | 2 |  | 3 |  |  | 5 | 52 |
 | width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 40 |
-| extent | 10 | 4 |  | 1 |  | 1 | 3 | 4 |  |  |  |  | 23 |
+| extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  |  | 16 |
 | order | 4 |  | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 12 |
 | unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  |  | 10 |
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  |  | 5 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 66 | 30 | 21 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 7 | 212 |
+| all | 66 | 30 | 22 | 21 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 8 | 214 |
 
 What they say:
 
@@ -71,8 +71,8 @@ What they say:
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found most of the widths
   and signs (17 of 39), and those are 17 of the 42 they found. The CPU
-  found lifter bugs (18 of 21; the others a rewrite loop and two in the
-  tests' own random packets). The round trips found most cases not
+  found lifter bugs (18 of 22; the others a rewrite loop and three in the
+  tests' own random cases). The round trips found most cases not
   handled (31 of 43). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
 - A guess taken as a fact (`unknown`, 10) is mostly in what crosses a call
@@ -90,7 +90,7 @@ What they say:
   in the generic part. A new architecture now finds mostly its own bugs:
   the core is close to general, though A32 and Hexagon have had no random
   programs yet.
-- The test programs and the harness are 25: a round trip is code too, and
+- The test programs and the harness are 26: a round trip is code too, and
   wrong in the same ways (a width, a name, an unspecified order), and in
   assuming where an interrupt can come (three of plan 0.10's eight).
 
@@ -284,6 +284,7 @@ What they say:
 | pass | all | proof | assume | 0.16 | a flag the code did not look at in a block (a loop head, which starts from no bindings) was left uncopied across a call there that may change it: a block after read it from its variable, the value from before the call (a test now). Found proving what holds between blocks. Every flag a call may change is now copied right after it |
 | pass | all | proof | assume | 0.16 | the modes' check passed a block the modes' dataflow had not reached (its fuel, `visits`, ran out first) without looking at it: the blocks it jumps to start from modes nobody checked it leaves, and what it gives was not checked to read only what it may. No output had one; found proving the whole function. Such a block is now checked as starting from no modes |
 | pass | all | proof | width | 0.16 | a branch on a constant took the side of its literal, not of its value: a literal not cut to the condition's one bit (2, or -2: both false) jumped as if true. No output had one; found proving `constBranches`, which now takes the value the evaluator gives |
+| pass | C28x | proof | assume | 0.16 | foldTemps folded a frame slot written once and read once into its use, dropping the write, though an indirect call at the use or after it may read any slot of the frame (`lcCallRd`, by which dse keeps such a write): the callee would read what the slot held before. Found proving foldTemps: 5 outputs of the C28x round trip had one (`local_N = AL` before a call through a pointer). The fold is now refused there (a property test) |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |
 | test | C28x | replace | assume | 0.9 | the comparison took the library's division, linked in with a function put back, for a call the C does not make |
@@ -310,3 +311,4 @@ What they say:
 | test | Hexagon | trip | extent | 0.10 | sqrt was linked after the harness, which blanks it: musl's libm.a is empty, its functions are in libc.a |
 | test | Hexagon | cpu | assume | 0.10 | the random packets took `dfmpyhh` alone, which has a value only after the partial products it rounds |
 | test | x86 | trip | assume | 0.10 | an interrupt program's loop ended only when the timer came between two reads six loads apart; x86-64 takes interrupts where it likes, so a run often waited seconds and the reference ran out of its 20 (60_interrupt_shared, `t_twice`, 4 runs of 10 at gcc -Os); the earlier gates passed by luck |
+| test | Thumb-2 | cpu | extent | 0.16 | the random instructions put a scaled index's address past the data area (a base at up to 188 bytes in, plus an index up to 15 shifted by 3): the IR read 0 there and the CPU what was beyond, a failure about one run in many (`ldrh.w [r0, r2, lsl #3]`). The index is now kept under 16 once shifted |

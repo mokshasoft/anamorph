@@ -25,7 +25,6 @@ module Disasm.Decompile.Flow
   , dse
   , expandLive
   , foldTemps
-  , foldTempsOld
   , foldConds
   , constBranches
   , pruneUnreachable
@@ -54,9 +53,8 @@ import           Disasm.Decompile.CFG
   , CfgStmt(succsOf)
   , TBlock
   , Term(TIf, TRet, TSwitch)
-  , TTerm(TTEnd, TTRet)
+  , TTerm
   , lowerBlock
-  , mapTTerm
   , ttermExprs
   )
 import           Disasm.IR
@@ -75,29 +73,24 @@ import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
 import           Disasm.IR.Typed
   ( Arg(Arg)
-  , BinOp(Add, And, Mul, Or, Sub, Xor)
+  , BinOp(Add, Sub)
   , Conv(Std)
   , Expr(Bin, Const, Logic, MemE, RegE, Sel, ZExt)
   , Reg(regName, regW)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
-  , Stmt(Call, Comment, Set, Store, Todo)
+  , Stmt(Call, Set)
   , children
   , cnst
   , eqE
-  , hasMem
-  , mapExpr
-  , mapStmtExprs
   , regsOf
   , signedAt
   , someName
-  , stmtExprs
   , stmtReads
   , subExprs
-  , substReg
   , withKnown
   )
-import           Disasm.IR.Typed.Simplify (machine, simplifyT)
+import           Disasm.IR.Typed.Simplify (machine)
 
 -- | A typed block in the lowered IR, every expression simplified with
 -- 'L.simplifyE' (the printer reads that form).
@@ -240,9 +233,6 @@ termRegs t = concat [ map someName (regsOf e) | SomeExpr e <- ttermExprs t ]
 stmtNames :: Stmt -> [String]
 stmtNames = map someName . stmtReads
 
-namesOf :: Expr w -> [String]
-namesOf = map someName . regsOf
-
 predMap :: CfgStmt s => [BlockOf s] -> M.Map Word64 [Word64]
 predMap bs = M.map nub (M.fromListWith (++) [ (s, [bStart b]) | b <- bs, s <- succsOf (bTerm b) ])
 
@@ -330,76 +320,6 @@ foldTemps cfg bs = blocksFrom bs (FT.foldTemps fc (map blockU bs))
           SomeExpr e -> inOrder rm e [ map exprB g | g <- gs ]
       }
 
--- | Flow.hs's foldTemps as it was before it ran from the Agda (kept to
--- compare: test/Props.hs).
-foldTempsOld :: LiveCfg -> [TBlock] -> [TBlock]
-foldTempsOld cfg bs
-  | count next < count bs = foldTempsOld cfg next    -- a fold can leave another temporary with one use
-  | otherwise             = next
-  where
-    next = [ foldBlock b | b <- bs ]
-    count = sum . map (length . bStmts)
-    rm   = lcRm cfg
-    ins  = liveIns cfg bs
-    ov r = rmOverlaps rm r
-    readsR r s = any (`elem` ov r) (stmtNames s)
-    foldBlock b =
-      let succIn = S.unions [ M.findWithDefault (lcAll cfg) x ins | x <- succsOf (bTerm b) ]
-          outLive = case bTerm b of
-            TTRet _ -> lcAtRet cfg []
-            TTEnd   -> lcAll cfg
-            _       -> succIn
-          (ss, t) = go outLive (bStmts b) (bTerm b)
-      in b { bStmts = ss, bTerm = t }
-    go _ [] t = ([], t)
-    go out (s@(Set r e) : rest) t
-      | not (rmVirtual rm (regName r)), Just (rest', t') <- tryFold out r e rest t = go out rest' t'
-      | otherwise = let (more, t') = go out rest t in (s : more, t')
-    go out (s : rest) t = let (more, t') = go out rest t in (s : more, t')
-
-    tryFold :: S.Set String -> Reg w -> Expr w -> [Stmt] -> TTerm -> Maybe ([Stmt], TTerm)
-    tryFold out r e rest t =
-      let rn = regName r
-          (between, after) = break (readsR rn) rest
-          okBetween = all okMid between
-          okMid s = case s of
-            Set w e' -> not (any (`elem` ov (regName w)) (rn : namesOf e))
-                        && not (any (`elem` ov (regName w)) (concatMap ov (namesOf e)))
-                        && not (hasMem e && hasMem e')
-            Store{}  -> not (hasMem e)
-            Comment _ -> True
-            _        -> False
-          once s = length (filter (`elem` ov rn) (stmtNames s)) == 1 && rn `elem` stmtNames s
-          sub :: Expr v -> Expr v
-          sub = (if hasMem e then firstRead e else id) . simplifyT . substReg r e
-      in if not okBetween then Nothing else case after of
-           (u : rest2)
-             | once u, deadAfter out rn u rest2 t, let u' = mapStmtExprs sub u, inOrder rm e (apart u') ->
-                 Just (between ++ [u'] ++ rest2, t)
-             | otherwise -> Nothing
-           [] | termUses rn t == 1, not (any (`elem` ov rn) (S.toList out)), let t' = mapTTerm sub t, inOrder rm e [ [x] | x <- ttermExprs t' ] ->
-                 Just (between, t')
-              | otherwise -> Nothing
-
-    termUses r t = length (filter (== r) (termRegs t)) + length (filter (\x -> x /= r && x `elem` ov r) (termRegs t)) * 100
-    -- r is dead after statement u (followed by rest, then the terminator)
-    deadAfter out r u rest t
-      | writesAll u = True
-      | otherwise = walk rest
-      where
-        writesAll (Set w _) = r `elem` rmParts rm (regName w)
-        writesAll _         = False
-        walk [] = not (any (`elem` ov r) (termRegs t)) && not (any (`elem` ov r) (S.toList out))
-        walk (s : more)
-          | readsR r s = False
-          | writesAll s = True
-          | Call _ c@(Std _) _ _ <- s, r `elem` callClobbers rm c = True
-          | Todo _ _ <- s = False
-          | otherwise = walk more
-
-    -- the expressions of a statement, which C evaluates in any order
-    apart s = [ [x] | x <- stmtExprs s ]
-
 -- | An address @sp0 + k@ (at any width: a 16-bit stack pointer is widened
 -- to form a 32-bit address) as k.
 slotOff :: Expr w -> Maybe Integer
@@ -409,16 +329,6 @@ slotOff e = case e of
   Bin Sub a k@(Const v) -> subtract (signedAt k v) <$> slotOff a
   ZExt a -> slotOff a
   _ -> Nothing
-
--- | Put the operand that has the reads of @e@ first, where the order of the
--- operands makes no difference to the value.
-firstRead :: Expr v -> Expr w -> Expr w
-firstRead e = mapExpr (\x -> case x of
-  Bin op a b | op `elem` [Add, And, Mul, Or, Xor], hasMem a, not (has a), has b -> Bin op b a
-  _ -> x)
-  where
-    has :: Expr u -> Bool
-    has x = or [ eqE a b | SomeExpr (MemE a) <- subExprs e, SomeExpr (MemE b) <- subExprs x ]
 
 -- | Does a statement, given as the expressions C evaluates in any order,
 -- read memory in the order the machine does, when the reads of @e@ come

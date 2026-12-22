@@ -56,6 +56,8 @@ import Anamorph.Flow.Fold.Value
 import Anamorph.Flow.Fold.Sub
 import Anamorph.Flow.Fold.NoMem
 import Anamorph.Flow.Fold.Steps
+import Anamorph.Flow.Fold.Block
+import Anamorph.Flow.Fold.Graph
 import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits

@@ -134,6 +134,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: a mode set before an instruction not lifted" propModeTodo
   , testProperty "propagation: a flag a call changes is not read from before it" propCallFlag
   , testProperty "propagation: a flag a call changes is not read stale in a later block" propCallFlagLater
+  , testProperty "foldTemps: a frame slot an indirect call may read keeps its write" propFoldSlot
   , testProperty "constBranches: a constant condition by its value, not its literal" propConstLiteral
   , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
@@ -537,6 +538,22 @@ propCallFlag = counterexample (intercalate "\n" (map show out)) (any readsRet af
     isCall s = case s of { Call {} -> True; _ -> False }
     readsCopy s = case s of { Set "r2" x -> "cc_e" `isInfixOf` show x && not ("cc_e_ret" `isInfixOf` show x); _ -> False }
     readsRet s = case s of { Set "r2" x -> "cc_e_ret" `isInfixOf` show x; _ -> False }
+
+-- | A frame slot written before an indirect call, which may read any slot
+-- of the frame (Decompile.hs's lcCallRd), and passed to it: the write is
+-- not folded into the argument. foldTemps did fold it, though dse kept the
+-- write for that call (found by its proof, plan 0.16).
+propFoldSlot :: Property
+propFoldSlot = counterexample (intercalate "\n" (map show out)) (any writesSlot out)
+  where
+    slot = T.Reg "slot0" T.SW64
+    rm = testRm { rmRegs = T.regFile (T.SomeReg slot : [ T.SomeReg (T.Reg n T.SW64) | n <- regNames ] ++ concatMap snd tViews) }
+    (r0, r1, r2) = case tRegs of { (a : b : c : _) -> (a, b, c); _ -> error "tRegs" }
+    bs = [Block 0 [ T.Set slot (T.RegE r1)
+                  , T.Call (T.RegE r2) T.std [T.Arg r0 (T.RegE slot)] [] ] (TTRet [])]
+    cfg = (liveCfg rm bs) { lcCallRd = \(T.SomeExpr t) -> case t of { T.Const _ -> S.empty; _ -> S.fromList ["slot0"] } }
+    out = concatMap (bStmts . lowerBlock) (foldTemps cfg bs)
+    writesSlot s' = case s' of { Set "slot0" _ -> True; _ -> False }
 
 -- | A flag set in one block, changed by a call in the next, which does not
 -- otherwise look at it (a loop head: it starts from no bindings), read in
