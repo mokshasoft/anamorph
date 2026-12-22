@@ -21,14 +21,16 @@ import           Disasm.Core (Image, Isa, Semantics(semLift, semRegs))
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(bStart, bStmts, bTerm)
-  , Cases(Cases)
+  , Cases(Cases, caseArms)
   , TBlock
   , Term(TFall, TGoto, TIf, TSwitch)
   , TTerm(TTSwitch)
   , functionBlocks
   , lowerBlock
   )
-import           Disasm.Decompile.Flow (predMap, pruneUnreachable)
+import qualified Anamorph.Flow.Bound as A
+import           Disasm.Decompile.Bridge (blockU, blocksFrom)
+import           Disasm.Decompile.Flow (LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit), liveCfgA, predMap, pruneUnreachable)
 import           Disasm.Decompile.Propagate (selectRegisters)
 import           Disasm.IR
   ( BinOp(Add, And, Or, Sub, Xor)
@@ -49,17 +51,34 @@ functionCode isa sem funcs img entry =
   where
     rm = semRegs sem
     -- (what is cut off may have jumped to a switch that is left)
-    cut bs = let bs' = pruneUnreachable entry (boundSwitches rm entry bs)
+    -- (where the function's code ends: part of the lifting, as the decoder
+    -- is, before the IR the passes are proved on; not checked)
+    cut bs = let bs' = pruneUnreachable entry (proposed rm entry bs)
              in if length bs' == length bs then bs' else cut bs'
 
--- | Drop the cases of a jump table that the index can never have (a switch
+-- | Drop the cases of a jump table that the index can never have, as
+-- 'proposed' finds them, where Anamorph.Flow.Bound, extracted from the Agda
+-- where it is proved (formal/Anamorph/Flow/Bound.agda, plan 0.16), checks
+-- that the index cannot have them there: too wide for its bits, or every
+-- way in tests it, with what the blocks set substituted, to go elsewhere.
+-- A key the check does not see so is kept.
+boundSwitches :: RegModel -> Word64 -> [TBlock] -> [TBlock]
+boundSwitches rm entry bs =
+  blocksFrom bs (A.boundStep (liveCfgA plain) (toInteger entry) kept (map blockU bs))
+  where
+    kept = M.fromList [ (toInteger (bStart b), concatMap fst (caseArms cs)) | b <- proposed rm entry bs, TTSwitch _ cs <- [bTerm b] ]
+    -- (the check reads only the registers' overlaps and the machine)
+    plain = LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
+                    , lcResults = \_ _ -> [], lcUnit = 8 }
+
+-- | The cases of a jump table that the index can never have (a switch
 -- on @x & 7@ needs no bounds check), and those that no path into the switch
 -- lets through. A path is the block before it, which ends in a condition, and
 -- jumps from there. Both blocks are run on symbols, so that it does not
 -- matter where the index is kept or how it is compared; then the condition
 -- is asked about each case.
-boundSwitches :: RegModel -> Word64 -> [TBlock] -> [TBlock]
-boundSwitches rm entry bs = map trim bs
+proposed :: RegModel -> Word64 -> [TBlock] -> [TBlock]
+proposed rm entry bs = map trim bs
   where
     preds = predMap bs
     byA   = M.fromList [ (bStart b, lowerBlock b) | b <- bs ]

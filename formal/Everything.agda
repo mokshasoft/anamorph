@@ -78,6 +78,8 @@ import Anamorph.Flow.Cases.Typed
 import Anamorph.Flow.Cases.XSem
 import Anamorph.Flow.Cases.Env
 import Anamorph.Flow.Cases.Sound
+import Anamorph.Flow.Bound
+import Anamorph.Flow.Bound.Sound
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph

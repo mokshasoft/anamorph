@@ -39,13 +39,15 @@ the library; there is none. Each entry says how it is tested.
   (`Flow.Prop`), the passes on the control flow (`Flow.Control`), the
   folding of temporaries (`Flow.Fold`), the separation of overlapping
   registers (`Flow.Sep`), the renaming of the pointers' webs
-  (`Flow.Webs`) and the check of the switches made from tests
-  (`Flow.Cases`). The
+  (`Flow.Webs`), the check of the switches made from tests
+  (`Flow.Cases`) and of the cases dropped from jump tables
+  (`Flow.Bound`). The
   other passes, the lifters, and the C printer are tested by the round
   trips and the property tests, not proved (plan 0.16, sections 3 to 5).
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
   `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate`, `Webs.hs`'s
-  `splitPointers` and `Cases.hs`'s `casesFromTests` build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
+  `splitPointers`, `Cases.hs`'s `casesFromTests` and `Tables.hs`'s
+  `boundSwitches` build the configurations (`PropCfg`, `LiveCfg`, `SepCfg`,
   `WebCfg`) from the register model, convert the typed statements to and
   from the Agda's (`Bridge.hs`: back, a switch's arms of one target are
   made one, as `byTarget` does, which keeps where each value goes as no
@@ -286,6 +288,23 @@ no memory and is typed; where the check fails the glue keeps the input.
 - **The state**: the run starts in a state whose registers are in range
   (`Ok`).
 
+## boundSwitches: premises of its theorem
+
+`Flow.Bound.Sound` (`BoundSound.bound-sound`). Run from the entry, the
+blocks `boundStep` gives (the jump tables without the keys dropped) run
+as the input does: the same run, the same calls, the same end and state.
+The keys come from the Haskell's symbolic run (`proposed` in
+`Tables.hs`) and are not trusted: the Agda drops one only where the
+index's width cannot hold it, or, at a block not the entry, where every
+block that may go there ends in a test that, with what it and the block
+set substituted and the index's register the key, is a constant going
+elsewhere. Premises: as for dse (`AllCalls`, `FloatsOK`); the run starts
+in a state whose registers are in range (`Ok`).
+
+The same trimming in `functionCode`, which decides where a function's
+code ends (a table read past its end), is not checked: it is part of
+the lifting, before the IR the passes are proved on (section 5).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -301,8 +320,8 @@ typed IR, with the register file a parameter.
 
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
-- The frame (`Frame.hs`), the bounds of jump tables (`Tables.hs`) and
-  the pointers (`Pointers.hs`).
+- The frame (`Frame.hs`) and the pointers (`Pointers.hs`). Where a
+  function's code ends (`functionCode`, with its table bounds).
 - splitPointers on a function with framePass's results through a stack
   argument (`got`): its theorem is in `Flow.Sem.Res`'s meaning, the other
   passes' in `Flow.Sem`'s, and the bridge asks that every result give a
