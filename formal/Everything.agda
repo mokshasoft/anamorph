@@ -85,6 +85,8 @@ import Anamorph.Flow.Frame.Sp.Sound
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.SameLink
+import Anamorph.Flow.Sem.CallDep
+import Anamorph.Flow.Sem.CallSpecs
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph

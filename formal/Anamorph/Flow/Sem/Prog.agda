@@ -50,7 +50,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
+open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcParts)
 open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
@@ -162,6 +162,15 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   Above : St → ℕ → Set
   Above σ a = DB.if pDown P then mod2 spW (spOf σ) ℕ.≤ a else a ℕ.< mod2 spW (spOf σ)
 
+  -- What a call clobbers: what its convention lists, and their parts
+  -- (what writing them wholly overwrites).
+  partOfAny : Name → List Name → Bool
+  partOfAny n []       = False
+  partOfAny n (r ∷ rs) = elem n (lcParts cfg r) || partOfAny n rs
+
+  clobB : Conv → Name → Bool
+  clobB c n = elem n (lcClobbers cfg c) || partOfAny n (lcClobbers cfg c)
+
   -- What a return gives the caller, at one register: returned (the
   -- callee's), else clobbered (any), else the caller's.
   LeaveB : Bool → Bool → St → St → St → Name → Set
@@ -170,7 +179,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   LeaveB False False σc σe σ′ n = regs σ′ n ≡ regs σc n
 
   LeaveAt : Conv → List Name → St → St → St → Name → Set
-  LeaveAt c rs σc σe σ′ n = LeaveB (elem n rs) (elem n (lcClobbers cfg c)) σc σe σ′ n
+  LeaveAt c rs σc σe σ′ n = LeaveB (elem n rs) (clobB c n) σc σe σ′ n
 
   Leave : Conv → List Name → St → St → St → Set
   Leave c rs σc σe σ′ = (∀ a → Above σc a → bytes σ′ a ≡ bytes σe a) × (Ok (regs σ′) × (∀ n → LeaveAt c rs σc σe σ′ n))
@@ -186,12 +195,12 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   -- above the caller's stack pointer its.
   SetsIn : Conv → List (Reg HT.× ℕ) → St → Set
   SetsIn c []                  σ = ⊤
-  SetsIn c ((r HT., v) ∷ rest) σ = (DB.if elem (regName r) (lcClobbers cfg c) then ReadsAs r v σ else ⊤) × SetsIn c rest σ
+  SetsIn c ((r HT., v) ∷ rest) σ = (DB.if clobB c (regName r) then ReadsAs r v σ else ⊤) × SetsIn c rest σ
 
   ExtLeave : Conv → List (Reg HT.× ℕ) HT.× (ℕ → ℤ) → St → St → Set
   ExtLeave c r σc σ′ =
     (∀ a → Above σc a → bytes σ′ a ≡ HT.snd r a) × (Ok (regs σ′) × (SetsIn c (HT.fst r) σ′
-    × (∀ n → elem n (lcClobbers cfg c) ≡ False → regs σ′ n ≡ regs σc n)))
+    × (∀ n → clobB c n ≡ False → regs σ′ n ≡ regs σc n)))
 
   -- A call outside the program: it is given its arguments' values, its
   -- entry stack pointer and memory.
@@ -240,7 +249,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
 -- memory: what one return gives, the other can give, the same.
 module LeaveSame (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
   open RegFile RF
-  open Prog cfg F RF P E prog using (LeaveB; Leave; Above; spW)
+  open Prog cfg F RF P E prog using (LeaveB; Leave; Above; spW; clobB)
 
   leave-b : ∀ (b1 b2 : Bool) {σ τ σe τe σ′} n → (b1 ≡ True → regs σe n ≡ regs τe n) → regs σ n ≡ regs τ n
           → LeaveB b1 b2 σ σe σ′ n → LeaveB b1 b2 τ τe σ′ n
@@ -256,4 +265,4 @@ module LeaveSame (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
              → (∀ a → bytes σe a ≡ bytes τe a) → Leave c rs σ σe σ′ → Leave c rs τ τe σ′
   leave-same {c} {rs} {σ} {τ} hc hr hm (m , ok , at) =
     (λ a h → trans (m a (above-same {σ} {τ} a hc h)) (hm a)) , ok ,
-    λ n → leave-b (elem n rs) (elem n (lcClobbers cfg c)) n (hr n) (hc n) (at n)
+    λ n → leave-b (elem n rs) (clobB c n) n (hr n) (hc n) (at n)

@@ -389,6 +389,16 @@ pointer (`Leave`). That this is the machine's meaning for the code
 anamorph lifts is to be checked (plan 0.16, section 3, the checks (1) to
 (3)).
 
+Of the program's calls, liveness's premise (`CallSpec`) is proved
+(`Sem.CallSpecs`, from `Sem.CallDep`). What it still needs is the
+register model's and the convention's laws, for plan 0.16, section 3,
+item 6 and check (1). A state that can be stays one when it is mixed from
+two along a set of names that the overlaps do not cross (`okMix`). What a
+convention clobbers is such a set (`clobClosed`), and so is what a
+function returns together with it (`retsClosed`). For each call it also
+needs: it reads the stack pointer and sp0 (`callReadsOf`), it sees what it
+reads, and its results are registers it clobbers.
+
 ## Not proved yet
 
 - What propagation gives where its checks fail: the function as it was,

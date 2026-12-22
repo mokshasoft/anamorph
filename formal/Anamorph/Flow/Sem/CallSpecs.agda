@@ -1,0 +1,108 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
+--
+-- Liveness's premise on a call (`CallSpec`), proved of the program's calls
+-- (plan 0.16, section 3, the whole program, item 2): from states that agree
+-- on what the call reads and on memory, a call gives states that agree
+-- where it was so before, and on what it changes all of and its results.
+-- What is left of the premise is of the configuration, for each call: the
+-- call reads the stack pointer and sp0 (`callReadsOf`), sees what it
+-- reads, and its results are registers it clobbers.
+module Anamorph.Flow.Sem.CallSpecs where
+
+open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; ⊥)
+open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Nat.Base using (ℕ)
+open import Data.Integer.Base using (+_)
+import Data.Bool.Base as DB
+open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong)
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt
+open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcOverlaps; lcParts)
+open import Anamorph.Flow.Live.Sets using (Killed; killedBy)
+open import Anamorph.Flow.Sem using (World; done; cut; St; regs; Floats; RegFile; module RegFile; Name)
+open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Flow.Sem.CallDep
+open import Anamorph.Flow.Live.Step using (module Steps)
+open import Anamorph.Prim.Names using (lookupM)
+open import Anamorph.Prim.Names.Laws using (_∈N_; bool; eqS)
+
+import Haskell.Prim.Maybe as HM
+import Haskell.Prim.Tuple as HT
+
+-- `||`, and two booleans.
+or-l : ∀ {a b : Bool} → a ≡ True → (a || b) ≡ True
+or-l refl = refl
+
+or-r : ∀ (a : Bool) {b : Bool} → b ≡ True → (a || b) ≡ True
+or-r True  _ = refl
+or-r False h = h
+
+or-cases : ∀ (a : Bool) {b : Bool} → (a || b) ≡ True → b ≡ True ⊎ a ≡ True
+or-cases True  _ = inj₂ refl
+or-cases False q = inj₁ q
+
+tf : True ≡ False → ∀ {A : Set} → A
+tf ()
+
+module _ (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+  open Prog cfg F RF P E prog using (partOfAny; clobB)
+
+  -- A part of a register among rs is a part of one of them.
+  part-any2 : ∀ n r x xs → (r == x) ≡ True ⊎ (r == x) ≡ False → elem r xs ≡ True ⊎ (r == x) ≡ True
+            → elem n (lcParts cfg r) ≡ True → (elem n (lcParts cfg x) || partOfAny n xs) ≡ True
+  part-any : ∀ n r xs → elem r xs ≡ True → elem n (lcParts cfg r) ≡ True → partOfAny n xs ≡ True
+  part-any n r []       () p
+  part-any n r (x ∷ xs) h  p = part-any2 n r x xs (bool (r == x)) (or-cases (r == x) h) p
+  part-any2 n r x xs (inj₁ e) _         p = or-l (subst (λ z → elem n (lcParts cfg z) ≡ True) (eqS r x e) p)
+  part-any2 n r x xs (inj₂ e) (inj₁ q)  p = or-r (elem n (lcParts cfg x)) (part-any n r xs q p)
+  part-any2 n r x xs (inj₂ e) (inj₂ e′) p = tf (trans (sym e′) e)
+
+  killed-clob : ∀ ks n → Killed cfg n (lcClobbers cfg (Std ks)) → clobB (Std ks) n ≡ True
+  killed-clob ks n (killedBy r hr hp) = or-r (elem n (lcClobbers cfg (Std ks))) (part-any n r (lcClobbers cfg (Std ks)) hr hp)
+
+module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+  (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
+         → RegFile.Ok RF ρ₁ → RegFile.Ok RF ρ₂ → RegFile.Ok RF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+  (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RF P E prog c n ≡ Prog.clobB cfg F RF P E prog c m)
+  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
+              → (elem n (fRets f) || Prog.clobB cfg F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E prog c m))
+  (n : ℕ) where
+  open RegFile RF
+  open Prog cfg F RF P E prog
+  open CallDep cfg F RF P E prog okMix clobClosed retsClosed
+  open Steps cfg F RF (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; CallKills; kills-std)
+
+  kills-clob : ∀ c m → CallKills c m → clobB c m ≡ True
+  kills-clob (Std ks) m (kills-std k) = killed-clob cfg F RF P E prog ks m k
+
+  gives-reg : ∀ {c was σ₁ σ₂} m → (∀ m → m ∈N resNames was → clobB c m ≡ True)
+            → m ∈N resNames was ⊎ CallKills c m ⊎ regs σ₁ m ≡ regs σ₂ m → clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
+  gives-reg m rc (inj₁ r)        = inj₁ (rc m r)
+  gives-reg {c} m rc (inj₂ (inj₁ k)) = inj₁ (kills-clob c m k)
+  gives-reg m rc (inj₂ (inj₂ e)) = inj₂ e
+
+  gives-of : ∀ {c was σ₁ σ₂ σ₁′ σ₂′} → (∀ m → m ∈N resNames was → clobB c m ≡ True) → Dep c σ₁ σ₂ σ₁′ σ₂′
+           → CallGives c was σ₁ σ₂ σ₁′ σ₂′
+  gives-of {c} {was} {σ₁} {σ₂} rc D = gives-ok (d-mem D) (d-ok₁ D) (d-ok₂ D) (λ m h → d-regs D m (gives-reg {c} {was} {σ₁} {σ₂} m rc h))
+
+  step-of : ∀ {tv gs avs c was σ₁ σ₂ σ₁′ ev} → (∀ m → m ∈N resNames was → clobB c m ≡ True)
+          → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
+          → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ ev HT.× CallGives c was σ₁ σ₂ σ₁′ σ₂′)
+  step-of {c = c} {was} rc (σ₂′ , d , D) = σ₂′ , (d HT., gives-of {c} {was} rc D)
+
+  -- Liveness's premise, of one call of the program.
+  callSpec : ∀ t c args was → (∀ m → m ∈N argNames t args → m ∈N callReads t c args)
+           → regName (pSp P) ∈N callReads t c args → sp0Name ∈N callReads t c args
+           → (∀ m → m ∈N resNames was → clobB c m ≡ True) → CallSpec t c args was
+  callSpec t c args was se sp sp0 rc = record
+    { sees  = se
+    ; stepC = λ {tv} {avs} {σ₁} {σ₂} {σ₁′} {ev} et so sm o₁ o₂ d →
+        step-of {tv} {map argReg args} {avs} {c} {was} {σ₁} {σ₂} {σ₁′} {ev} rc
+          (call-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (so _ sp) (so _ sp0) sm) o₂ d)
+    ; cutC  = λ {tv} {avs} {σ₁} {σ₂} {ev} et so sm o₁ o₂ k →
+        cut-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {ev} (agree (so _ sp) (so _ sp0) sm) k }

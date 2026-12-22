@@ -1,0 +1,200 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
+--
+-- What a call of the program depends on (plan 0.16, section 3, the whole
+-- program, item 2): its arguments' values, the stack pointer and sp0 where
+-- the callee's frame starts, and memory. From two callers that agree on
+-- the stack pointer, sp0 and memory, what a call gives the one it gives
+-- the other: the same memory, and every register the same where the
+-- callers were, or where the call clobbers it. The callee is started from
+-- the same state (`Enter` reads nothing else of the caller), runs the same
+-- body, and the return keeps each caller's own registers.
+--
+-- The premises are laws of the register model and of the convention,
+-- for section 3's item 6 and check (1): a state that can be stays one
+-- mixed from two along a set the overlaps do not cross (`okMix`); what a
+-- convention clobbers (`clobClosed`) and what a function returns with it
+-- (`retsClosed`) are such sets.
+module Anamorph.Flow.Sem.CallDep where
+
+open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; ⊥)
+open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Empty using (⊥)
+open import Data.Unit.Base using (⊤; tt)
+open import Data.Nat.Base using (ℕ; zero; suc; _<ᵇ_)
+import Data.Nat.Base as ℕ
+open import Data.Integer.Base using (ℤ; +_)
+import Data.Integer.Base as ℤ
+import Data.Bool.Base as DB
+open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong; cong₂)
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt
+open import Anamorph.IR.Typing using (bits)
+open import Anamorph.Word using (mod2)
+open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcOverlaps)
+open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; Event; storeAt; storeAt-same)
+open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Prim.Names using (lookupM)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
+
+import Haskell.Prim.Maybe as HM
+import Haskell.Prim.Tuple as HT
+
+module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+  (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
+         → RegFile.Ok RF ρ₁ → RegFile.Ok RF ρ₂ → RegFile.Ok RF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+  (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RF P E prog c n ≡ Prog.clobB cfg F RF P E prog c m)
+  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
+              → (elem n (fRets f) || Prog.clobB cfg F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E prog c m)) where
+  open RegFile RF
+  open Prog cfg F RF P E prog
+
+  -- Two callers alike where a call reads them.
+  record Agree (σ₁ σ₂ : St) : Set where
+    constructor agree
+    field
+      a-sp  : regs σ₁ (regName (pSp P)) ≡ regs σ₂ (regName (pSp P))
+      a-sp0 : regs σ₁ sp0Name ≡ regs σ₂ sp0Name
+      a-mem : SameMem σ₁ σ₂
+  open Agree public
+
+  -- What the call gives them.
+  record Dep (c : Conv) (σ₁ σ₂ σ₁′ σ₂′ : St) : Set where
+    constructor dep
+    field
+      d-mem  : SameMem σ₁′ σ₂′
+      d-ok₁  : Ok (regs σ₁′)
+      d-ok₂  : Ok (regs σ₂′)
+      d-regs : ∀ n → clobB c n ≡ True ⊎ regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n
+  open Dep public
+
+  -- The second caller's state after the call: the first's where S holds,
+  -- else its own; memory the first's.
+  mix : (Name → Bool) → St → St → St
+  mix S σ₁′ σ₂ = st (λ m → DB.if S m then regs σ₁′ m else regs σ₂ m) (bytes σ₁′)
+
+  -- -------------------------------------------------------------------------
+  -- The entry
+
+  entrySp-agree : ∀ {σ₁ σ₂} args avs c → Agree σ₁ σ₂ → entrySp σ₁ args avs c ≡ entrySp σ₂ args avs c
+  entrySp-agree args avs c A =
+    cong (λ b → mod2 spW (DB.if pDown P then b ℤ.- + pPush P c else b ℤ.+ + pPush P c))
+         (cong₂ (λ x y → HM.maybe x (λ d → y ℤ.+ s64 d) (depthOf args avs)) (a-sp A) (a-sp0 A))
+
+  store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
+          → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
+  store-b True  w {e} v refl hm a = storeAt-same _ _ hm w e v a
+  store-b False w v refl hm a = hm a
+
+  enterMem-agree : ∀ tv args avs c {σ₁ σ₂} → Agree σ₁ σ₂ → ∀ a → enterMem tv σ₁ args avs c a ≡ enterMem tv σ₂ args avs c a
+  enterMem-agree tv args avs c A a =
+    store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-agree args avs c A) (a-mem A) a
+
+  enter-agree : ∀ {tv args avs c σ₁ σ₂ σi} → Agree σ₁ σ₂ → Enter tv σ₁ args avs c σi → Enter tv σ₂ args avs c σi
+  enter-agree {tv} {args} {avs} {c} {σi = σi} A (eb , ok , ai , rs , r0 , li) =
+    (λ a → trans (eb a) (enterMem-agree tv args avs c A a)) , ok , ai ,
+    subst (λ e → ReadsAs (pSp P) e σi) (entrySp-agree args avs c A) rs ,
+    subst (λ e → ReadsAs sp0R e σi) (entrySp-agree args avs c A) r0 , li
+
+  above-agree : ∀ {σ₁ σ₂} a → regs σ₁ (regName (pSp P)) ≡ regs σ₂ (regName (pSp P)) → Above σ₂ a → Above σ₁ a
+  above-agree a h q = subst (λ x → DB.if pDown P then mod2 spW x ℕ.≤ a else a ℕ.< mod2 spW x) (sym h) q
+
+  -- -------------------------------------------------------------------------
+  -- The return of a function of the program
+
+  lb : ∀ (b1 b2 : Bool) {σ₁ σ₂ σe σ₁′ σ₂′} n → regs σ₂′ n ≡ (DB.if (b1 || b2) then regs σ₁′ n else regs σ₂ n)
+     → LeaveB b1 b2 σ₁ σe σ₁′ n → LeaveB b1 b2 σ₂ σe σ₂′ n
+  lb True  b2    n eq l = trans eq l
+  lb False True  n eq l = tt
+  lb False False n eq l = eq
+
+  db : ∀ (b1 b2 : Bool) {σ₁ σ₂ σe σ₁′ σ₂′} n → regs σ₂′ n ≡ (DB.if (b1 || b2) then regs σ₁′ n else regs σ₂ n)
+     → LeaveB b1 b2 σ₁ σe σ₁′ n → b2 ≡ True ⊎ regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n
+  db True  b2    n eq l h = sym eq
+  db False True  n eq l h = sym eq
+  db False False n eq l (inj₁ ())
+  db False False n eq l (inj₂ e) = trans l (trans e (sym eq))
+
+  leave-dep : ∀ {tv f c σ₁ σ₂ σe σ₁′} → lookupM (+ tv) byEntry ≡ HM.Just f → Agree σ₁ σ₂ → Ok (regs σ₂)
+            → Leave c (fRets f) σ₁ σe σ₁′
+            → Leave c (fRets f) σ₂ σe (mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂)
+              × Dep c σ₁ σ₂ σ₁′ (mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂)
+  leave-dep {tv} {f} {c} {σ₁} {σ₂} {σe} {σ₁′} h A ok₂ (mem , ok₁ , at) =
+    ((λ a q → mem a (above-agree {σ₁} {σ₂} a (a-sp A) q)) , okMix (λ m → elem m (fRets f) || clobB c m) (regs σ₁′) (regs σ₂) (retsClosed tv f c h) ok₁ ok₂ ,
+     (λ n → lb (elem n (fRets f)) (clobB c n) {σ₁} {σ₂} {σe} {σ₁′} {mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂} n refl (at n))) ,
+    dep (λ a → refl) ok₁ (okMix (λ m → elem m (fRets f) || clobB c m) (regs σ₁′) (regs σ₂) (retsClosed tv f c h) ok₁ ok₂)
+        (λ n q → db (elem n (fRets f)) (clobB c n) {σ₁} {σ₂} {σe} {σ₁′} {mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂} n refl (at n) q)
+
+  -- -------------------------------------------------------------------------
+  -- An external call
+
+  sm-b : ∀ (b : Bool) {σ₁′ σ₂′} r v (y : ℤ) → regs σ₂′ (regName r) ≡ (DB.if b then regs σ₁′ (regName r) else y)
+       → (DB.if b then ReadsAs r v σ₁′ else ⊤) → (DB.if b then ReadsAs r v σ₂′ else ⊤)
+  sm-b True  r v y eq h = trans (cong (mod2 (bits (regW r))) eq) h
+  sm-b False r v y eq h = tt
+
+  sets-mix : ∀ c xs {σ₁′ σ₂} → SetsIn c xs σ₁′ → SetsIn c xs (mix (clobB c) σ₁′ σ₂)
+  sets-mix c []                  h       = tt
+  sets-mix c ((r HT., v) ∷ rest) {σ₁′} {σ₂} (h , t) =
+    sm-b (clobB c (regName r)) {σ₁′} {mix (clobB c) σ₁′ σ₂} r v (regs σ₂ (regName r)) refl h , sets-mix c rest {σ₁′} {σ₂} t
+
+  ot-b : ∀ (b : Bool) (x y z : ℤ) → z ≡ (DB.if b then x else y) → b ≡ False → z ≡ y
+  ot-b False x y z eq refl = eq
+
+  od-b : ∀ (b : Bool) (x y z w u : ℤ) → z ≡ (DB.if b then x else y) → (b ≡ False → x ≡ w) → b ≡ True ⊎ w ≡ y → x ≡ z
+  od-b True  x y z w u eq o h = sym eq
+  od-b False x y z w u eq o (inj₁ ())
+  od-b False x y z w u eq o (inj₂ e) = trans (o refl) (trans e (sym eq))
+
+  ext-dep : ∀ {c tv avs s s′ μ μ′ σ₁ σ₂ σ₁′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → Agree σ₁ σ₂ → Ok (regs σ₂)
+          → ExtLeave c (ext E tv avs s μ) σ₁ σ₁′
+          → ExtLeave c (ext E tv avs s′ μ′) σ₂ (mix (clobB c) σ₁′ σ₂) × Dep c σ₁ σ₂ σ₁′ (mix (clobB c) σ₁′ σ₂)
+  ext-dep {c} {tv} {avs} {s} {μ = μ} {μ′} {σ₁} {σ₂} {σ₁′} refl hm A ok₂ (mem , ok₁ , si , ot) =
+    ((λ a q → trans (mem a (above-agree {σ₁} {σ₂} a (a-sp A) q)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) ,
+     okMix (clobB c) (regs σ₁′) (regs σ₂) (clobClosed c) ok₁ ok₂ ,
+     sets-mix c (HT.fst (ext E tv avs s μ′)) {σ₁′} {σ₂} (subst (λ xs → SetsIn c xs σ₁′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si) ,
+     (λ n h → ot-b (clobB c n) (regs σ₁′ n) (regs σ₂ n) _ refl h)) ,
+    dep (λ a → refl) ok₁ (okMix (clobB c) (regs σ₁′) (regs σ₂) (clobClosed c) ok₁ ok₂)
+        (λ n q → od-b (clobB c n) (regs σ₁′ n) (regs σ₂ n) _ (regs σ₁ n) (regs σ₂ n) refl (ot n) q)
+
+  -- -------------------------------------------------------------------------
+  -- Every call of the program, at every depth
+
+  extDone-dep : ∀ {tv gs avs c σ₁ σ₂ σ₁′ ev} → Agree σ₁ σ₂ → Ok (regs σ₂) → ExtDone tv gs avs c σ₁ σ₁′ ev
+              → Σ St (λ σ₂′ → ExtDone tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
+  extDone-dep {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} A ok₂ (hn , X , ev) =
+    mix (clobB c) σ₁′ σ₂ ,
+    (hn , proj₁ (ext-dep {c} {tv} {realArgs gs avs} {entrySp σ₁ gs avs c} {entrySp σ₂ gs avs c}
+                         {enterMem tv σ₁ gs avs c} {enterMem tv σ₂ gs avs c} {σ₁} {σ₂} {σ₁′}
+                         (entrySp-agree gs avs c A) (enterMem-agree tv gs avs c A) A ok₂ X) , ev) ,
+    proj₂ (ext-dep {c} {tv} {realArgs gs avs} {entrySp σ₁ gs avs c} {entrySp σ₂ gs avs c}
+                   {enterMem tv σ₁ gs avs c} {enterMem tv σ₂ gs avs c} {σ₁} {σ₂} {σ₁′}
+                   (entrySp-agree gs avs c A) (enterMem-agree tv gs avs c A) A ok₂ X)
+
+  int-dep : ∀ n {tv gs avs c σ₁ σ₂ σ₁′ ev} → Agree σ₁ σ₂ → Ok (regs σ₂)
+          → Σ Func (λ f → (lookupM (+ tv) byEntry ≡ HM.Just f)
+              × Σ St (λ σi → Enter tv σ₁ gs avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (fRets f) σ₁ σe σ₁′)))
+          → Σ St (λ σ₂′ → done (callsAt (suc n)) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
+  int-dep n {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} A ok₂ (f , h , σi , Ei , σe , b , L) =
+    mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂ ,
+    inj₂ (f , h , σi , enter-agree {tv} {gs} {avs} {c} A Ei , σe , b , proj₁ (leave-dep h A ok₂ L)) , proj₂ (leave-dep h A ok₂ L)
+
+  ext-up : ∀ n {tv gs avs c σ₁ σ₂ σ₁′ ev} → Σ St (λ σ₂′ → ExtDone tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
+         → Σ St (λ σ₂′ → done (callsAt (suc n)) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
+  ext-up n (σ₂′ , d₂ , D) = σ₂′ , inj₁ d₂ , D
+
+  call-dep : ∀ n {tv gs avs c σ₁ σ₂ σ₁′ ev} → Agree σ₁ σ₂ → Ok (regs σ₂) → done (callsAt n) tv gs avs c σ₁ σ₁′ ev
+           → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
+  call-dep zero    {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} A ok₂ d        = extDone-dep {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} A ok₂ d
+  call-dep (suc n) {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} A ok₂ (inj₁ d) =
+    ext-up n {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (extDone-dep {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} A ok₂ d)
+  call-dep (suc n) {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} A ok₂ (inj₂ x) = int-dep n {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} A ok₂ x
+
+  cut-dep : ∀ n {tv gs avs c σ₁ σ₂ ev} → Agree σ₁ σ₂ → cut (callsAt n) tv gs avs c σ₁ ev → cut (callsAt n) tv gs avs c σ₂ ev
+  cut-dep zero    A ()
+  cut-dep (suc n) {tv} {gs} {avs} {c} A (σi , Ei , b) = σi , enter-agree {tv} {gs} {avs} {c} A Ei , b
