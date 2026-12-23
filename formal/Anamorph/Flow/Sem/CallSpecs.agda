@@ -76,14 +76,20 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
   (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
               → (elem n (fRets f) || Prog.clobB cfg F RF P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E prog c m))
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RF P E prog c (regName r) ≡ True)
+  -- the liveness's own configuration (the program's, or framePass's
+  -- second step's), naming what calls clobber as the program's does
+  (cfgA : LiveCfg) (rfA : RegFile cfgA)
+  (okTo : ∀ ρ → RegFile.Ok rfA ρ → RegFile.Ok RF ρ) (okFrom : ∀ ρ → RegFile.Ok RF ρ → RegFile.Ok rfA ρ)
+  (clobA : ∀ c → lcClobbers cfgA c ≡ lcClobbers cfg c) (partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x)
   (n : ℕ) where
   open RegFile RF
   open Prog cfg F RF P E prog
   open CallDep cfg F RF P E prog okMix clobClosed retsClosed modesClob
-  open Steps cfg F RF (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; resRegs; ResFacts; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
+  open Steps cfgA F rfA (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; resRegs; ResFacts; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
 
   kills-clob : ∀ c m → CallKills c m → clobB c m ≡ True
-  kills-clob (Std ks) m (kills-std k) = killed-clob cfg F RF P E prog ks m k
+  kills-clob (Std ks) m (kills-std (killedBy r hr hp)) =
+    killed-clob cfg F RF P E prog ks m (killedBy r (subst (λ l → r ∈N l) (clobA (Std ks)) hr) (subst (λ l → m ∈N l) (partsA r) hp))
 
   gives-reg : ∀ {c was σ₁ σ₂} m → (∀ m → m ∈N resRegs was → clobB c m ≡ True)
             → m ∈N resRegs was ⊎ CallKills c m ⊎ regs σ₁ m ≡ regs σ₂ m → clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
@@ -93,7 +99,7 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
 
   gives-of : ∀ {c was σ₁ σ₂ σ₁′ σ₂′} → (∀ m → m ∈N resRegs was → clobB c m ≡ True) → Dep c σ₁ σ₂ σ₁′ σ₂′
            → CallGives c was σ₁ σ₂ σ₁′ σ₂′
-  gives-of {c} {was} {σ₁} {σ₂} rc D = gives-ok (d-mem D) (d-ok₁ D) (d-ok₂ D) (λ m h → d-regs D m (gives-reg {c} {was} {σ₁} {σ₂} m rc h))
+  gives-of {c} {was} {σ₁} {σ₂} rc D = gives-ok (d-mem D) (okFrom _ (d-ok₁ D)) (okFrom _ (d-ok₂ D)) (λ m h → d-regs D m (gives-reg {c} {was} {σ₁} {σ₂} m rc h))
 
   step-of : ∀ {tv gs avs c was σ₁ σ₂ σ₁′ ev} → (∀ m → m ∈N resRegs was → clobB c m ≡ True)
           → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
@@ -109,7 +115,7 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
     ; resFacts = rf
     ; stepC = λ {tv} {avs} {σ₁} {σ₂} {σ₁′} {ev} et so sm o₁ o₂ d →
         step-of {tv} {map argReg args} {avs} {c} {was} {σ₁} {σ₂} {σ₁′} {ev} rc
-          (call-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) o₂ d)
+          (call-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) (okTo _ o₂) d)
     ; cutC  = λ {tv} {avs} {σ₁} {σ₂} {ev} et so sm o₁ o₂ k →
         cut-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) k }
 

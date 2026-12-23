@@ -427,6 +427,29 @@ call reads is its target and its arguments (here the parameters
 (`AllCalls`); `FloatsOK`; registers in range (`Ok`). What is seen at a
 return is the state on what is live there.
 
+### dse, the whole program (`Flow.Live.Link`, `ByCfg.Whole`)
+
+Both dse runs, the program's (the analysis's configuration is the
+program's) and framePass's second step (its own: `cfgD`), are linked by
+one theorem: the program's runs and the output's make the same calls in
+the same order and end alike. The analysis's configuration need not be
+the program's; it must name the registers as the program's does: the
+same overlaps, parts, splits, registers, simplifier's machine and call
+clobbers (`ovA`, `partsA`, `splitA`, `regAtA`, `miA`, `clobA`), and keep at
+a jump out at least the program's machine registers (`allA`). Then the
+program's register file is one of it (`Sem.CfgTr`: the same writes) and
+a function's runs are the same in both. `Frame.hs` builds `cfgD` from the
+register model as the program's configuration is built (the
+configurations are trusted, above). `AllCalls` is proved of the
+program's calls (`Sem.CallSpecs`) but for what the configuration says of
+each call (`facts`: it reads its target, arguments, the stack pointer and
+sp0, its results are registers it clobbers; an assignment's types).
+Further premises: the register file's `okMix` and the convention's
+`clobClosed`, `retsClosed`, `modesClob`, as for the other links; check
+(1), every return writes the function's results (`kept`); what a return
+reads the configuration keeps (`RN`); a tail call returns at least its
+caller's (`tailSub`).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,

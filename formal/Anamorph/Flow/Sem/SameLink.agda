@@ -260,45 +260,58 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   kept-fin n f {fin = fCut}       K r = tt
 
   -- (the configuration's: what a return's values read it keeps)
-  RetNames : Set
-  RetNames = ∀ xs n → n ∈N concatMap namesE (map argVal xs) → n ∈N lcAtRet cfg xs
+  RetNamesOf : LiveCfg → Set
+  RetNamesOf cfgM = ∀ xs n → n ∈N concatMap namesE (map argVal xs) → n ∈N lcAtRet cfgM xs
 
-  module MatchWorld (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) (f : Func) (RN : RetNames) where
+  RetNames : Set
+  RetNames = RetNamesOf cfg
+
+  -- Match of an analysis's own configuration (cfgM): what it keeps at a
+  -- return is what the return reads, and at a jump out at least the
+  -- program's machine registers.
+  module MatchWorld (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) (f : Func) (cfgM : LiveCfg) (RN : RetNamesOf cfgM)
+                    (allM : ∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgM) where
     open SameW cfg F RF (PP.callsAt n) (PQ.callsAt n) using (Sm; s-regs; s-mem; FinSm; fsRet; fsEnd; fsOut; fsCut; evs-same)
     open Steps cfg F RF (PQ.callsAt n) (PQ.callsAt n) using (evalAll-same)
 
     evR : ∀ {σ τ} → Sm σ τ → ∀ es → evalR σ es ≡ evalR τ es
     evR {σ} {τ} q es = trans (sym (eval-world cfg F RF (PP.callsAt n) σ es)) (trans (evs-same q es) (eval-world cfg F RF (PP.callsAt n) τ es))
 
-    evM : ∀ {xs σ τ} → SameOn (lcAtRet cfg xs) σ τ → (∀ a → bytes σ a ≡ bytes τ a) → evalR σ (map argVal xs) ≡ evalR τ (map argVal xs)
+    evM : ∀ {xs σ τ} → SameOn (lcAtRet cfgM xs) σ τ → (∀ a → bytes σ a ≡ bytes τ a) → evalR σ (map argVal xs) ≡ evalR τ (map argVal xs)
     evM {xs} {σ} {τ} hr hm =
       trans (sym (eval-world cfg F RF (PQ.callsAt n) σ (map argVal xs)))
             (trans (evalAll-same (map argVal xs) (λ m h → hr m (RN xs m h)) hm) (eval-world cfg F RF (PQ.callsAt n) τ (map argVal xs)))
 
-    fin-m : ∀ {fin mid fin′} → FinCov (fRets f) fin → FinSm fin mid → Match cfg mid fin′ → FinR (fRets f) fin fin′
+    fin-m : ∀ {fin mid fin′} → FinCov (fRets f) fin → FinSm fin mid → Match cfgM mid fin′ → FinR (fRets f) fin fin′
     fin-m c (fsRet {xs} q) (mRet hr hm) =
       fr-ret (refl , (λ vs h → trans (sym (evM {xs} hr hm)) (trans (sym (evR q (map argVal xs))) h)) , (λ m h → inj₁ (c m h)) , (λ a → trans (s-mem q a) (hm a)))
     fin-m c (fsEnd q)      (mEnd hr hm) = fr-end
-    fin-m c (fsOut q)      (mOut hr hm) = fr-out ((λ m h _ → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
+    fin-m c (fsOut q)      (mOut hr hm) = fr-out ((λ m h _ → trans (s-regs q m) (hr m (allM m h))) , (λ a → trans (s-mem q a) (hm a)))
     fin-m c fsCut          mCut         = fr-cut
 
     mw-fin : ∀ bs′ {τ e fin mid} → FinCov (fRets f) fin → FinSm fin mid
-           → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg mid fin′)
+           → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfgM mid fin′)
            → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e f′ × FinR (fRets f) fin f′)
     mw-fin bs′ c w (fin′ , r′ , m) = fin′ , r′ , fin-m c w m
 
     mw-run : ∀ bs′ {τ e fin} → Ok (regs τ) → FinCov (fRets f) fin
            → (∀ {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
-                                         → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
+                                         → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfgM fin fin′))
            → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e f′ × FinSm fin f′)
            → Σ Final (λ f′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e f′ × FinR (fRets f) fin f′)
     mw-run bs′ o c thm (mid , r , w) = mw-fin bs′ c w (thm o r)
+
+  match-worldOf : ∀ f bs′ (cfgM : LiveCfg) → RetsKept f → RetNamesOf cfgM → (∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgM)
+                → (∀ n {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
+                                               → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfgM fin fin′))
+                → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
+  match-worldOf f bs′ cfgM K RN allM thm n cs cc ((hr , hm) , o₁ , o₂ , _) r =
+    MatchWorld.mw-run n cs cc f cfgM RN allM bs′ o₂ (kept-fin n f K r) (thm n)
+      (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
+                        (SameW.same-ok hr hm o₁ o₂) r)
 
   match-world : ∀ f bs′ → RetsKept f → RetNames
               → (∀ n {τ e fin} → Ok (regs τ) → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) (fEntry f) τ e fin
                                              → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
               → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
-  match-world f bs′ K RN thm n cs cc ((hr , hm) , o₁ , o₂ , _) r =
-    MatchWorld.mw-run n cs cc f RN bs′ o₂ (kept-fin n f K r) (thm n)
-      (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f)
-                        (SameW.same-ok hr hm o₁ o₂) r)
+  match-world f bs′ K RN thm = match-worldOf f bs′ cfg K RN (λ m h → h) thm
