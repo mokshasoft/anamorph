@@ -203,7 +203,7 @@ same values and memory alike; else related). From any block whose holders
 hold, too (`separate-ok`): the holders the table gives a block need not be
 a fixpoint, as every block's end syncs to what its successors start from.
 
-- **The two register files** (`SepWorld`): the variables' write changes
+- **The two register files** (`SepModel`, a field of `SepWorld`): the variables' write changes
   its own name alone (`f-frame`); the machine's laws as liveness's, for the
   views: a part reads as its whole's bits at its place (`view-read`, the
   register file's part-read and low-read), the parts lie within the whole
@@ -226,17 +226,50 @@ a fixpoint, as every block's end syncs to what its successors start from.
   what the input's world gives, memory and the registers it clobbers, the
   output's gives alike when they see alike (`c-step`, `SepGives`: `sp-mem`,
   `sp-give`, `sp-part`, `sp-whole`; cut alike, `c-cut`): the same memory, and for a helper with its own
-  convention, which may read any register, every register alike (`Sees`).
+  convention, which may read any register, every register alike (`Sees`);
+  each call sees the stack pointer and sp0 alike (`callNames`, no view's:
+  `call-nv`), and is given a state the variables' file can be in. In the
+  whole program (below) these are proved of the program's calls.
 - **The statements** (`StmtOK`, `TermOK`): every expression typed; every
   register read or written at its view's width (`WOK`: a part at its own,
   a whole at the whole's; the lifters write each register at its width);
   a call's results (`ResOKs`) each read from a register its convention
   clobbers, the register and its variable read and written at their views'
   widths (`WOK`), which a call sets after the clobbers (`afterStmt`; the
-  configurations give a call's results from what it kills).
+  configurations give a call's results from what it kills); a return's
+  registers each typed and read at its view's width, and none of them the
+  whole of a view another of them is a part of (`RetOK`, `RetApart`: so
+  writing them all in turn leaves each as written).
 - **The entry**: the parameters are in the variables the signature names
   (`SRel` of `atEntry`).
 - **The floats** as for liveness (`FloatLaws`, `FloatsAgree`).
+
+### The whole program (`Flow.Sep.Link`, `Linked.Whole`)
+
+Each function separated with its own configuration (`scOf`), the
+program's runs and the output's make the same calls in the same order and
+end alike (linking's `Theorem`, `Sem.Link`'s `Link2` over the two
+register files). Separation's world premises are proved of the program's
+calls at each depth; a callee starts from the very state, and what a call
+gives back is put together name by name. Premises, besides each
+function's above (`SepFn`: its model, entry, blocks, `RetsIn`):
+
+- **The register files**: a state of the machine's file is one of the
+  variables' (`okOF`); the variables' file takes any names from one state
+  and the rest from another (`okMixF`); a state holds a view's registers'
+  bits and no more, in both (`rangeOp`, `rangeOw`, `rangeFp`, `rangeFw`,
+  item 6's `inRangeW`); the registers a jump hands on in the variables'
+  are among the machine's (`allSub`).
+- **What a call clobbers**: the convention lists the same names in both
+  (`clobOF`, `clob`), the variables' call clobbers only what it lists
+  (`listedF`), and the machine's what it lists and their parts
+  (`listed`); a function's returns and the modes the model fixes are
+  clobbered (`retsClobO`, `retsClobF`, `modesClobF`), as for the other
+  passes' links.
+- **Every return covers the function's returns** (`RetsIn`), and **a tail
+  call returns at least its caller's** (`tailSub`): the convention
+  checker's, as for propagation.
+- **The stack pointer and sp0 are no view's** (`spNV`, `sp0NV`).
 
 ## splitPointers: premises of its theorem
 
