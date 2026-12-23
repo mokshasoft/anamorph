@@ -94,6 +94,7 @@ import Anamorph.Flow.Sem.SameLink
 import Anamorph.Flow.Sem.CallDep
 import Anamorph.Flow.Sem.CallSpecs
 import Anamorph.Flow.Sem.CfgTr
+import Anamorph.Flow.Sem.Compose
 import Anamorph.Flow.Sem.Worlds
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim

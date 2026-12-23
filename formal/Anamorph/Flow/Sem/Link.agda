@@ -44,6 +44,8 @@ import Haskell.Prim.Tuple as HT
 import Haskell.Prim.Maybe as HM
 open import Data.Maybe.Base using (just)
 
+open import Anamorph.Flow.Sem.Compose using (Keeps)
+
 module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (RFQ : RegFile cfgQ) (P : Proto) (E : Env)
              (progP progQ : List Func)
             (CallR   : St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
@@ -273,6 +275,10 @@ module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (R
     prog-sim : ∀ n {tv σ τ e r} → EntryR σ τ → PP.RunsAt n tv σ e r
              → Σ (HM.Maybe St) (λ r′ → PQ.RunsAt n tv τ e r′ × ResR (PP.bodyRets tv) r r′)
     prog-sim n R b = body n (proj₁ (calls n)) (proj₂ (calls n)) R b
+
+    -- as the passes compose it (Sem.Compose)
+    keeps : Keeps PP.RunsAt PQ.RunsAt EntryR (λ tv → ResR (PP.bodyRets tv))
+    keeps n tv R b = prog-sim n R b
 
 -- A pass that keeps the register file: both programs over one.
 module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
