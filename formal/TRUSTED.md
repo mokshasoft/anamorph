@@ -115,9 +115,17 @@ parameter of the module whose theorem needs it.
   `test/Functions.hs` (the check refuses two widths, a machine register
   not at its own, a web's name not at its own's; a result on the stack
   reads `sp0` at the function's width: it was read at 64 bits on 32-bit
-  machines, found by the check). Until each function's file is set to the
-  model's with these widths in the theorem, the laws, and these, are
-  premises of the theorems.
+  machines, found by the check). The model's file is a value of the
+  semantics' `RegFile` (`Proved.regFile`), and a function's is it with
+  the table's widths (`Widths.FileOf`). Of the laws the passes take of
+  the file, proved of the model: `okMix` (`ok-mix`), `wFrame` in the
+  flat model (`flat-frame`), and `spCanon` (`sp-canon`) where the stack
+  pointer, if a part of a register, is of one its parts make exactly
+  (`PartOK`: Hexagon's `r29` of `r29:28`), which `Flow.hs`'s `spPartOk`,
+  through the extracted `splitOf`, asks of every model (`test/Regs.hs`;
+  the model is fixed, so a test, not a gate). Until each function's
+  file is set to the model's with these widths in the theorem, the laws,
+  and these, are premises of the theorems.
 - **Floats** (`FloatsOK`): the evaluator's float operations are the model's.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which
   registers it may change, by its convention; of the function its target

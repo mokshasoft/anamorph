@@ -1193,3 +1193,91 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
       ; write-self = write-self
       ; low-read   = low-read }
 
+    -- -----------------------------------------------------------------------
+    -- spCanon: what overlaps a stack pointer at its width, no part of
+    -- another register, is fixed by its bits (itself by its range, its
+    -- parts as slices of it)
+
+    wp-no : ∀ {ps} → rWhole ps ≡ rPlain → ⊥
+    wp-no ()
+
+    canon-B : ∀ s B ps → role s ≡ rWhole ps → nameW s ≡ just B → B ≡ mw s
+    canon-B s B ps hr hw = just-inj (trans (sym hw) (wf-mach s (λ e → wp-no (trans (sym hr) e))))
+
+    canon-self : ∀ s B ρ ρ′ → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s) → ρ s ≡ ρ′ s
+    canon-self s B ρ ρ′ hw ok ok′ h = trans (ok-range ok s B hw) (trans (cong +_ h) (sym (ok-range ok′ s B hw)))
+
+    canon-part : ∀ s B ps ρ ρ′ n o → role s ≡ rWhole ps → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s)
+               → offIn ps n 0 ≡ just o → ρ n ≡ ρ′ n
+    canon-part s B ps ρ ρ′ n o hr hw ok ok′ h off =
+      trans (ok-part ok n s o (wf-wp s ps n o hr off))
+        (trans (cong (λ z → + slice o (mw n) z)
+                     (trans (cong (λ k → mod2 k (ρ s)) (sym (canon-B s B ps hr hw)))
+                            (trans h (cong (λ k → mod2 k (ρ′ s)) (canon-B s B ps hr hw)))))
+               (sym (ok-part ok′ n s o (wf-wp s ps n o hr off))))
+
+    canon-one : ∀ s B ρ ρ′ n → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s) → n ≡ s ⊎ memberN n [] ≡ True → ρ n ≡ ρ′ n
+    canon-one s B ρ ρ′ .s hw ok ok′ h (inj₁ refl) = canon-self s B ρ ρ′ hw ok ok′ h
+    canon-one s B ρ ρ′ n  hw ok ok′ h (inj₂ ())
+
+    canon-w : ∀ s B ps ρ ρ′ n → role s ≡ rWhole ps → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s)
+            → n ≡ s ⊎ memberN n ps ≡ True → ρ n ≡ ρ′ n
+    canon-w s B ps ρ ρ′ .s hr hw ok ok′ h (inj₁ refl) = canon-self s B ρ ρ′ hw ok ok′ h
+    canon-w s B ps ρ ρ′ n  hr hw ok ok′ h (inj₂ m) =
+      canon-part s B ps ρ ρ′ n (proj₁ (off-found ps n 0 m)) hr hw ok ok′ h (proj₂ (off-found ps n 0 m))
+
+    -- (where the stack pointer is a part: its whole, exactly its parts,
+    -- none of them the whole or the name z, is what they are)
+    PartOK : String → String → Set
+    PartOK z w = Σ String (λ h → Σ (List String) (λ hs → lcSplit cfg w ≡ h ∷ hs))
+                 × ((memberN w (lcSplit cfg w) ≡ False) × (memberN z (lcSplit cfg w) ≡ False))
+
+    two-b : ∀ p s w (b : Bool) → (p == s) ≡ b → (p ≡ s → ⊥) → memberN p (w ∷ []) ≡ False → memberN p (s ∷ w ∷ []) ≡ False
+    two-b p s w True  e ns h = ⊥-elim (ns (eqS p s e))
+    two-b p s w False e ns h = trans (cong (λ b → b || memberN p (w ∷ [])) e) h
+
+    two-mem : ∀ p s w → (p ≡ s → ⊥) → (p ≡ w → ⊥) → memberN p (s ∷ w ∷ []) ≡ False
+    two-mem p s w ns nw = two-b p s w (p == s) refl ns (one-mem p w (p == w) refl nw)
+
+    not-in : ∀ p x l → memberN x l ≡ False → memberN p l ≡ True → p ≡ x → ⊥
+    not-in p .p l f t refl = tf (trans (sym t) f)
+
+    canon-sp : ∀ z s B w ρ ρ′ p → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s)
+             → (∀ n → memberN n (overlapsOf rows s) ≡ False → (n ≡ z → ⊥) → ρ n ≡ ρ′ n)
+             → overlapsOf rows s ≡ s ∷ w ∷ [] → PartOK z w → memberN p (lcSplit cfg w) ≡ True → (p ≡ s) ⊎ (p ≡ s → ⊥) → ρ p ≡ ρ′ p
+    canon-sp z s B w ρ ρ′ .s hw ok ok′ h pl ov po mp (inj₁ refl) = canon-self s B ρ ρ′ hw ok ok′ h
+    canon-sp z s B w ρ ρ′ p  hw ok ok′ h pl ov (_ , nw , nz) mp (inj₂ ne) =
+      pl p (trans (cong (memberN p) ov) (two-mem p s w ne (not-in p w (lcSplit cfg w) nw mp))) (not-in p z (lcSplit cfg w) nz mp)
+
+    canon-pw : ∀ z s B w ρ ρ′ → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s)
+             → (∀ n → memberN n (overlapsOf rows s) ≡ False → (n ≡ z → ⊥) → ρ n ≡ ρ′ n)
+             → overlapsOf rows s ≡ s ∷ w ∷ [] → PartOK z w → ρ w ≡ ρ′ w
+    canon-pw z s B w ρ ρ′ hw ok ok′ h pl ov po@((x , xs , e) , _) =
+      halves ρ ρ′ w x xs ok ok′ e (λ p mp → canon-sp z s B w ρ ρ′ p hw ok ok′ h pl ov po (subst (λ l → memberN p l ≡ True) (sym e) mp) (dec p s))
+
+    canon-p1 : ∀ z s B w ρ ρ′ n → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s)
+             → (∀ n → memberN n (overlapsOf rows s) ≡ False → (n ≡ z → ⊥) → ρ n ≡ ρ′ n)
+             → overlapsOf rows s ≡ s ∷ w ∷ [] → PartOK z w → n ≡ w ⊎ memberN n [] ≡ True → ρ n ≡ ρ′ n
+    canon-p1 z s B w ρ ρ′ .w hw ok ok′ h pl ov po (inj₁ refl) = canon-pw z s B w ρ ρ′ hw ok ok′ h pl ov po
+    canon-p1 z s B w ρ ρ′ n  hw ok ok′ h pl ov po (inj₂ ())
+
+    canon-p2 : ∀ z s B w ρ ρ′ n → nameW s ≡ just B → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s)
+             → (∀ n → memberN n (overlapsOf rows s) ≡ False → (n ≡ z → ⊥) → ρ n ≡ ρ′ n)
+             → overlapsOf rows s ≡ s ∷ w ∷ [] → PartOK z w → n ≡ s ⊎ memberN n (w ∷ []) ≡ True → ρ n ≡ ρ′ n
+    canon-p2 z s B w ρ ρ′ .s hw ok ok′ h pl ov po (inj₁ refl) = canon-self s B ρ ρ′ hw ok ok′ h
+    canon-p2 z s B w ρ ρ′ n  hw ok ok′ h pl ov po (inj₂ m) = canon-p1 z s B w ρ ρ′ n hw ok ok′ h pl ov po (∈-∷ n w [] m)
+
+    canon-v : ∀ z s B R V → VR s R V → viewOf rows s ≡ V → role s ≡ R → (∀ w o → role s ≡ rPart w o → PartOK z w) → ∀ ρ ρ′ → nameW s ≡ just B → Ok ρ → Ok ρ′
+            → mod2 B (ρ s) ≡ mod2 B (ρ′ s) → (∀ n → memberN n (overlapsOf rows s) ≡ False → (n ≡ z → ⊥) → ρ n ≡ ρ′ n)
+            → ∀ n → memberN n (HM.maybe (s ∷ []) HT.fst V) ≡ True → ρ n ≡ ρ′ n
+    canon-v z s B .(rWhole ps) _ (vr-w ps) ev hr np ρ ρ′ hw ok ok′ h pl n m = canon-w s B ps ρ ρ′ n hr hw ok ok′ h (∈-∷ n s ps m)
+    canon-v z s B .(rPart w o) _ (vr-p w o) ev hr np ρ ρ′ hw ok ok′ h pl n m =
+      canon-p2 z s B w ρ ρ′ n hw ok ok′ h pl (cong (HM.maybe (s ∷ []) HT.fst) ev) (np w o hr) (∈-∷ n s (w ∷ []) m)
+    canon-v z s B .rPlain      _ vr-n       ev hr np ρ ρ′ hw ok ok′ h pl n m = canon-one s B ρ ρ′ n hw ok ok′ h (∈-∷ n s [] m)
+
+    -- The frame's spCanon: z is sp0, which no register is.
+    sp-canon : ∀ z s B → nameW s ≡ just B → (∀ w o → role s ≡ rPart w o → PartOK z w) → ∀ ρ ρ′ → Ok ρ → Ok ρ′ → mod2 B (ρ s) ≡ mod2 B (ρ′ s)
+             → (∀ n → memberN n (overlapsOf rows s) ≡ False → (n ≡ z → ⊥) → ρ n ≡ ρ′ n)
+             → ∀ n → memberN n (overlapsOf rows s) ≡ True → ρ n ≡ ρ′ n
+    sp-canon z s B hw np ρ ρ′ ok ok′ h pl n m = canon-v z s B (role s) (viewOf rows s) (role-view rows s) refl refl np ρ ρ′ hw ok ok′ h pl n m
+

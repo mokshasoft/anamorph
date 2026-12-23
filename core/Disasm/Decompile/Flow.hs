@@ -21,6 +21,7 @@ module Disasm.Decompile.Flow
   , liveCfgA
   , rowsOkA
   , rowsOkOf
+  , spPartOk
   , widthsOneOf
   , liveness
   , liveIn
@@ -308,6 +309,16 @@ rowsOkA cfg = rowsOkOf (lcRm cfg) (viewRows (rmViews (lcRm cfg)))
 -- | Rows well formed, of the register model's machine registers.
 rowsOkOf :: RegModel -> [(String, [String])] -> Bool
 rowsOkOf rm = AM.rowsOk (regAtA rm)
+
+-- | The stack pointer, if a part of a register, is of one its parts make
+-- exactly, neither it nor sp0 among them: the frame pass's spCanon
+-- (formal/Anamorph/Flow/Model/RegFile.agda, sp-canon's PartOK) holds of
+-- the model so.
+spPartOk :: RegModel -> Bool
+spPartOk rm = and [ not (null sp') && w `notElem` sp' && "sp0" `notElem` sp'
+                  | Just sp <- [L.rmSP rm], (w, ps) <- rows, sp `elem` ps, w /= sp
+                  , let sp' = AM.splitOf rows (regAtA rm) w ]
+  where rows = viewRows (rmViews rm)
 
 -- | One width per name over a function's versions and the names propagation
 -- may make of their registers and the machine's, the machine's registers
