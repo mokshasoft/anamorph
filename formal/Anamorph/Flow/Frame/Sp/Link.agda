@@ -50,6 +50,7 @@ open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcOverlaps; lc
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; mach; Event; ECall)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
@@ -109,6 +110,14 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : E
     × (SameMem σ′ τ′ × (Ok (regs σ′) × Ok (regs τ′))))))
 
   open Link cfg F RF P E progP progQ CallR EntryR SL.OutE SL.RetE SL.RetFE AfterR public hiding (module PP; module PQ)
+
+  -- as the passes compose (Sem.Compose): a caller related to itself
+  -- (the program calling itself as it was); memory after a call the same
+  callR-refl : ∀ σ gs avs → Ok (regs σ) → CallR σ gs avs σ gs avs
+  callR-refl σ gs avs o = inj₂ (SL.callE-refl σ gs avs , o)
+
+  memR : MemKept AfterR
+  memR a = proj₁ (proj₂ (proj₂ (proj₂ (proj₂ a))))
 
   -- -------------------------------------------------------------------------
   -- Lemmas of no premise
@@ -549,3 +558,9 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : E
       open Theorem funs outside-map enterR leaveR extR extTail
         (λ {rs} {xs} {xs′} {σ} {τ} {vs} → SL.retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
+
+      -- one pass of the pipeline (Sem.Compose): its callers' states can be
+      asPass : ∀ (G : Good) → (∀ σ (args : List Reg) (avs : List ℕ) → G σ args avs → Ok (regs σ)) → Pass G _ _ _ _
+      asPass G g = record { p-call = CallR ; p-after = AfterR ; p-keeps = callKeeps
+                          ; p-mem = λ {c} {σ} {τ} {σ′} {τ′} → memR {c} {σ} {τ} {σ′} {τ′}
+                          ; p-refl = λ σ (args : List Reg) (avs : List ℕ) h → callR-refl σ args avs (g σ args avs h) }

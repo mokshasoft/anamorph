@@ -39,6 +39,7 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcOverlaps)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Name; done)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
 open import Anamorph.Flow.Sem.CallDep using (module CallDep)
@@ -155,6 +156,13 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   AfterP c σ τ σ′ τ′ = Dep c σ τ σ′ τ′
 
   open Link cfg F RF P E progP progQ CallP EntryP OutP RetP RetFP AfterP public
+
+  -- as the passes compose (Sem.Compose)
+  callP-refl : ∀ σ args avs → Ok (regs σ) → ArgsNF args → CallP σ args avs σ args avs
+  callP-refl σ args avs o an = agree refl refl (λ a → refl) , o , an , refl , refl
+
+  memP : MemKept AfterP
+  memP d = d-mem d
 
   -- -------------------------------------------------------------------------
   -- What is read at an entry reads alike where the copies are written.
@@ -762,3 +770,10 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       open Theorem funs outside-map enterR leaveR extR extTail
         (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
+
+      -- one pass of the pipeline (Sem.Compose): its callers' states can
+      -- be, their arguments machine registers
+      asPass : ∀ (G : Good) → (∀ σ (args : List Reg) (avs : List ℕ) → G σ args avs → Ok (regs σ) × ArgsNF args) → Pass G _ _ _ _
+      asPass G g = record { p-call = CallP ; p-after = AfterP ; p-keeps = callKeeps
+                          ; p-mem = λ {c} {σ} {τ} {σ′} {τ′} → memP {c} {σ} {τ} {σ′} {τ′}
+                          ; p-refl = λ σ (args : List Reg) (avs : List ℕ) h → callP-refl σ args avs (proj₁ (g σ args avs h)) (proj₂ (g σ args avs h)) }

@@ -464,6 +464,22 @@ that use liveness's premise, what the configuration says of each call
 (`facts`, as for dse) and the convention's `okMix`, `clobClosed`,
 `retsClosed`, `modesClob`.
 
+### The passes in sequence (`Flow.Sem.Compose`)
+
+Each pass's linking theorem is also stated as its callers see the program
+(`callKeeps`): from caller states and arguments related, a call into the
+output makes the same events, and after its return the states are related.
+Two such in sequence are one (`calls-trans`). Every pass's relation after
+a call keeps memory the same (`MemKept`), and relates a caller to itself
+where the caller's state can be and its arguments are machine registers
+(`asPass`). So a chain of passes (`Chain`) gives the end-to-end
+statement: called from the same state as the first program, the last one
+makes the same events (the same calls, in the same order, the same device
+accesses) and leaves the same memory (`chain-done`); a cut run stays a cut
+run (`chain-cut`). Registers are not in that conclusion, because separate
+renames them. What a chain keeps of them is the composition of its
+relations. Nothing is assumed here beyond each pass's own premises.
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,

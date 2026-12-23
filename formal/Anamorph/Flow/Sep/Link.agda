@@ -39,6 +39,7 @@ open import Anamorph.Word.Bits using (bitAt)
 open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; byAddr)
 open import Anamorph.Flow.Sem using (World; done; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same; mach)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link using (module Link2)
 open import Anamorph.Flow.Sem.Worlds using (module ProgKeep)
@@ -125,6 +126,13 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
   AfterR c σ τ σ′ τ′ = SameMem σ′ τ′ × (∀ m → PF.clobB c m ≡ True → regs σ′ m ≡ regs τ′ m)
 
   open Link2 cfgO F RFo cfgF RFf P E progP progQ CallR Same Same RetR RetFR AfterR public
+
+  -- as the passes compose (Sem.Compose)
+  callR-refl : ∀ σ args avs → OkF (regs σ) → CallR σ args avs σ args avs
+  callR-refl σ args avs o = (λ a → refl) , (λ n i → refl) , refl , refl , o
+
+  memR : MemKept AfterR
+  memR a = proj₁ a
 
   -- -------------------------------------------------------------------------
   -- The register files' premises
@@ -762,3 +770,10 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       open Theorem funs outside-map enterR leaveR extR extTail
         (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
+
+      -- one pass of the pipeline (Sem.Compose): its callers' states can
+      -- be, in the variables' file
+      asPass : ∀ (G : Good) → (∀ σ (args : List Reg) (avs : List ℕ) → G σ args avs → OkF (regs σ)) → Pass G _ _ _ _
+      asPass G g = record { p-call = CallR ; p-after = AfterR ; p-keeps = callKeeps
+                          ; p-mem = λ {c} {σ} {τ} {σ′} {τ′} → memR {c} {σ} {τ} {σ′} {τ′}
+                          ; p-refl = λ σ (args : List Reg) (avs : List ℕ) h → callR-refl σ args avs (g σ args avs h) }

@@ -27,7 +27,7 @@ open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim using (addI)
 open import Anamorph.IR.EvalI.Closed using (FloatsAgree)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; partRegs; partsAt)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; lcClobbers; lcAll; partRegs; partsAt)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
@@ -89,6 +89,25 @@ module Dir (cfg₁ cfg₂ : LiveCfg) (F : Floats) (RF₁ : RegFile cfg₁) (RF�
     thn G₁.tRet    = G₂.tRet
     thn G₁.tEnd    = G₂.tEnd
 
+-- An analysis's configuration naming the registers as the program's: the
+-- same overlaps, parts, splits, registers, simplifier's machine and call
+-- clobbers, and at least the program's machine registers where unknown
+-- code reads (`Frame.hs` and `Decompile.hs` build both from the register
+-- model).
+record Names (cfg cfgA : LiveCfg) : Set where
+  field
+    ovA    : ∀ x → lcOverlaps cfgA x ≡ lcOverlaps cfg x
+    partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x
+    splitA : ∀ x → lcSplit cfgA x ≡ lcSplit cfg x
+    regAtA : ∀ x → lcRegAt cfgA x ≡ lcRegAt cfg x
+    miA    : lcMachine cfgA ≡ lcMachine cfg
+    clobA  : ∀ c → lcClobbers cfgA c ≡ lcClobbers cfg c
+    allA   : ∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgA
+
+names-refl : ∀ cfg → Names cfg cfg
+names-refl cfg = record { ovA = λ _ → refl ; partsA = λ _ → refl ; splitA = λ _ → refl ; regAtA = λ _ → refl
+                        ; miA = refl ; clobA = λ _ → refl ; allA = λ _ h → h }
+
 -- The analysis's configuration, naming the registers as the program's.
 module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
              (ovA : ∀ x → lcOverlaps cfgA x ≡ lcOverlaps cfg x) (partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x)
@@ -136,3 +155,8 @@ module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
   module T (Wd : World) where
     module To   = Dir cfg cfgA F RF rfA Wd (λ r v σ → refl) put-A
     module From = Dir cfgA cfg F rfA RF Wd (λ r v σ → refl) (λ σc rs σ → sym (put-A σc rs σ))
+
+-- The same, of a Names.
+module CfgN (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg) (N : Names cfg cfgA) where
+  open Names N public
+  open CfgTr cfg cfgA F RF ovA partsA splitA regAtA miA public

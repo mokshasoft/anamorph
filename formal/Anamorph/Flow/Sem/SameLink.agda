@@ -29,9 +29,10 @@ open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Prim.Names.Maps using (fmapM)
 open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Live.Dse using (Match; mRet; mEnd; mOut; mCut)
+open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
 open import Anamorph.Flow.Sem.Eval using (SameOn)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Flow.Sem using (done; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same)
+open import Anamorph.Flow.Sem using (done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
 open import Anamorph.Flow.Sem.Same using (module SameW)
@@ -167,6 +168,14 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
 
   open Link cfg F RF P E progP progQ CallE EqvOk OutE RetE RetFE AfterE public hiding (module PP; module PQ)
 
+  -- as the passes compose (Sem.Compose): a caller related to itself;
+  -- memory after a call the same
+  callE-refl : ∀ σ args avs → CallE σ args avs σ args avs
+  callE-refl σ args avs = eqv-refl , refl , refl
+
+  memE : MemKept AfterE
+  memE e = proj₂ e
+
   -- A pass that keeps calls as they are keeps the meaning of the whole
   -- program, given its theorem for each function, that it keeps the
   -- program's functions where they are, and that a tail call returns at
@@ -182,6 +191,10 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       extR extTail
       (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
+
+    -- one pass of the pipeline (Sem.Compose), whatever its callers
+    asPass : ∀ (G : Good) → Pass G (λ n → done (PP.callsAt n)) (λ n → cut (PP.callsAt n)) (λ n → done (PQ.callsAt n)) (λ n → cut (PQ.callsAt n))
+    asPass G = record { p-call = CallE ; p-after = AfterE ; p-keeps = callKeeps ; p-mem = λ {c} {σ} {τ} {σ′} {τ′} → memE {c} {σ} {τ} {σ′} {τ′} ; p-refl = λ σ (args : List Reg) (avs : List ℕ) _ → callE-refl σ args avs }
 
   -- -------------------------------------------------------------------------
   -- The crossing a pass proved in one world needs: calls that keep the

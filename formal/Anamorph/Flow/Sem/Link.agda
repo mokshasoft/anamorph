@@ -44,7 +44,7 @@ import Haskell.Prim.Tuple as HT
 import Haskell.Prim.Maybe as HM
 open import Data.Maybe.Base using (just)
 
-open import Anamorph.Flow.Sem.Compose using (Keeps)
+open import Anamorph.Flow.Sem.Compose using (Keeps; CallKeeps)
 
 module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (RFQ : RegFile cfgQ) (P : Proto) (E : Env)
              (progP progQ : List Func)
@@ -279,6 +279,11 @@ module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (R
     -- as the passes compose it (Sem.Compose)
     keeps : Keeps PP.RunsAt PQ.RunsAt EntryR (λ tv → ResR (PP.bodyRets tv))
     keeps n tv R b = prog-sim n R b
+
+    -- as callers see the program: from related callers, the same events,
+    -- related after the return
+    callKeeps : CallKeeps (λ n → done (PP.callsAt n)) (λ n → done (PQ.callsAt n)) (λ n → cut (PP.callsAt n)) (λ n → cut (PQ.callsAt n)) CallR AfterR
+    callKeeps = record { ck-done = λ n → proj₁ (calls n) ; ck-cut = λ n → proj₂ (calls n) }
 
 -- A pass that keeps the register file: both programs over one.
 module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
