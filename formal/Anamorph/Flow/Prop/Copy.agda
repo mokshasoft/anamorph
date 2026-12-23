@@ -62,6 +62,10 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
       touched-fresh : ∀ m n → Fresh m → elem m (touched pc n) ≡ True → m ≡ n
       -- no kept flag is the empty name (keep passes it)
       kept-name : keptFlag pc "" ≡ False
+      -- the names it makes fit as the register they are made of does, and
+      -- a register it looks up by name fits (the function's widths)
+      fresh-fit : ∀ r → Fits r → Fits (wasReg r) × (Fits (flagReg r) × Fits (retReg r))
+      reg-fit   : ∀ n r → pcRegAt pc n ≡ HM.Just r → Fits r
   open FreshOK public
 
   -- Not equal, by the comparison.
@@ -137,7 +141,7 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
     module WriteVar {P : String → Set} {asg : List String} {env : Env} {σ₁ σ₂ : St} (K : Keeps′ P asg env σ₁ σ₂) (x r : Reg) (e : Expr)
              (fx : Fresh (regName x)) (wx : regW x ≡ regW r) (se : ev σ₂ e ≡ ev (hyb σ₁ σ₂) e)
              (hv : ev (hyb σ₁ σ₂) e ≡ ev σ₁ (RegE r))
-             (nr : Fresh (regName r) → ⊥) (nr′ : NoRet (regName r)) (VI : VarIn env x r) where
+             (nr : Fresh (regName r) → ⊥) (nr′ : NoRet (regName r)) (VI : VarIn env x r) (fit : Fits x) (fr : Fits r) where
       open VarIn VI
 
       v : ℕ
@@ -157,15 +161,15 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
 
       new-val : ev (hyb σ₁ σ₂′) (RegE x) ≡ ev σ₁ (RegE r)
       new-val = cong just (trans (cong (mod2 (bits (regW x))) (if-F (fresh-virtual FK (regName x) fx)))
-                                 (write-read x v (regs σ₂) (r-ok₂ K) lt))
+                                 (write-read x v (regs σ₂) (r-ok₂ K) fit lt))
 
       new-bind : ∀ k b → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (RegE x)) → BindOK k b σ₁ σ₂′
-      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr nr′ (subst (RegE x ∶_) wx tReg) rw new-val
+      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr nr′ (subst (RegE x ∶_) wx tReg) rw new-val fr
 
       old-bind′ : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂ → BindOK k b σ₁ σ₂′
       old-bind′ k b h B =
         bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
-                (trans (keeps-value x v σ₁ σ₂ (bVal b) fx (not-T (in-filter-pass q (HT._,_ k b) env h))) (b-val B))
+                (trans (keeps-value x v σ₁ σ₂ (bVal b) fx (not-T (in-filter-pass q (HT._,_ k b) env h))) (b-val B)) (b-fit B)
 
       old-bind : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂′
       old-bind k b h = old-bind′ k b h (r-bind K k b (in-filter q (HT._,_ k b) env h))
@@ -199,7 +203,7 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
         flag-at k qr kf pq (k == regName r) refl (trans (sym (lookup-insert k (regName r) (MkBind r (RegE x)) (fenv x env))) n)
 
       ok : VarOK P asg σ₁ σ₂ x e env′
-      ok = var-ok σ₂′ (xCons (xAssign (trans se hv)) xNil)
+      ok = var-ok σ₂′ (xCons (xAssign (trans se hv) fit) xNil)
              (keeps (r-mem K) (r-ok₁ K) (write-ok x v (regs σ₂) (r-ok₂ K))
                     (λ n nv nf → trans (r-real K n nv nf) (sym (other x v σ₂ n fx (fresh-not-real n (regName x) nf fx))))
                     (λ n vt na → trans (r-unas K n vt na) (sym (other x v σ₂ n fx (fresh-not-virtual n (regName x) vt fx))))

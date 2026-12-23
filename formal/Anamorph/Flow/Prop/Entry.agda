@@ -44,7 +44,9 @@ module EntryCopies (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg
   (flagsAll : ∀ k → keptFlag pc k ≡ True → In k flags)
   -- FreshOK's laws of the names propagation makes
   (freshOwn : ∀ n m → Rels.Fresh cfg pc F RF m → n ∈N lcOverlaps cfg m → n ≡ m)
-  (flagInj  : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ flagVar b → a ≡ b) where
+  (flagInj  : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ flagVar b → a ≡ b)
+  -- a flag's copy fits, as its register does
+  (flagFit  : ∀ k q → pcRegAt pc k ≡ HM.Just q → RegFile.Fits RF (MkReg (flagVar k) (regW q))) where
   open RegFile RF
   open Rels cfg pc F RF using (Fresh; InVar)
 
@@ -106,7 +108,7 @@ module EntryCopies (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg
               → mod2 (bits (regW q)) (copyAt ρ0 ρ k (pcRegAt pc k) (flagVar k)) ≡ mod2 (bits (regW q)) (ρ0 k)
   copyAt-here ρ0 ρ k q o e =
     subst (λ m → mod2 (bits (regW q)) (copyAt ρ0 ρ k m (flagVar k)) ≡ mod2 (bits (regW q)) (ρ0 k)) (sym e)
-          (write-read (MkReg (flagVar k) (regW q)) (mod2 (bits (regW q)) (ρ0 k)) ρ o (mod2-< (bits (regW q)) (ρ0 k)))
+          (write-read (MkReg (flagVar k) (regW q)) (mod2 (bits (regW q)) (ρ0 k)) ρ o (flagFit k q e) (mod2-< (bits (regW q)) (ρ0 k)))
 
   -- (another flag's copy is not k's: no two kept flags share one)
   other-copy : ∀ k j → keptFlag pc k ≡ True → (j ≡ k → ⊥) → flagVar k ≡ flagVar j → ⊥

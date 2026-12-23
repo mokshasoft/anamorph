@@ -35,7 +35,7 @@ open import Anamorph.Flow.Sem.Same using (module SameW)
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Flow.Sem.Ret using (eval-world)
 open import Anamorph.Flow.Sem.Worlds using (module ProgWebWorld)
-open import Anamorph.Flow.Webs using (WebCfg; wcRegs; wcClob; wcCallRd; wcEntry; webs)
+open import Anamorph.Flow.Webs using (WebCfg; wcRegs; wcClob; wcCallRd; wcEntry; wcDef; webs)
 open import Anamorph.Flow.Webs.Sim using (module WebsSim; AtW)
 open import Anamorph.Flow.Webs.Graph using (module WebsGraph)
 open import Anamorph.Prim.Names using (lookupM)
@@ -70,7 +70,9 @@ module WebsLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     -- a state that can be holds a register's bits and no more
     (inRangeW : ∀ ρ r → Ok ρ → In r (wcRegs wc) → ρ (regName r) ≡ + mod2 (bits (regW r)) (ρ (regName r)))
     -- what a function jumped to is given is such registers
-    (outCov : ∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → Σ Reg (λ r → In r (wcRegs wc) × regName r ≡ n)) where
+    (outCov : ∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → Σ Reg (λ r → In r (wcRegs wc) × regName r ≡ n))
+    -- a web's name fits as its register does (one width per name)
+    (defFit : ∀ a i r → Fits r → Fits (MkReg (wcDef wc a i (regName r)) (regW r))) where
 
     -- Alike at their widths, both states that can be: the same.
     out-by : ∀ {σ τ} → AtW (wcRegs wc) σ τ → Ok (regs σ) → Ok (regs τ) → ∀ m → Σ Reg (λ r → In r (wcRegs wc) × regName r ≡ m)
@@ -110,7 +112,7 @@ module WebsLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
                → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) out (fEntry f) τ e fin′ × FinR (fRets f) fin fin′)
       webs-mid f out {τ} {e} ew ty h o c (mid , r , fs) =
         webs-two f out c fs
-          (webs-ok (ProgWebWorld.webWorld cfg F RF P E progQ okMix clobClosed retsClosed modesClob wc wFrame clobEq listed retsClob spRdW sp0RdW n)
+          (webs-ok (ProgWebWorld.webWorld cfg F RF P E progQ okMix clobClosed retsClosed modesClob wc wFrame clobEq listed retsClob spRdW sp0RdW n) defFit
                    (fBlocks f) out ty h (λ a → refl) (λ _ → refl) o o
                    (subst (λ a → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks f) a τ e mid) (sym ew) r))
           ew
@@ -138,6 +140,7 @@ module WebsLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       wf-entry   : wcEntry wc ≡ fEntry f
       wf-kept    : RetsKept f
       wf-typed   : ∀ n b → In b (fBlocks f) → WebsSim.AllTyped cfg F RF (PQ.callsAt n) wc (bStmts b)
+      wf-defFit  : ∀ a i r → Fits r → Fits (MkReg (wcDef wc a i (regName r)) (regW r))
 
   websF : (Func → WebCfg) → Func → Func
   websF wcOf f = HM.maybe f (λ out → MkFunc (fEntry f) out (fRets f)) (webs (wcOf f) (fBlocks f))
@@ -154,7 +157,7 @@ module WebsLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
         → FunSim f (HM.maybe f (λ out → MkFunc (fEntry f) out (fRets f)) m)
   web-m wc f W HM.Nothing    h = one-world f (fBlocks f) (λ n o r → r)
   web-m wc f W (HM.Just out) h =
-    Fun.webs-fun wc (WebFn.wf-clob W) (WebFn.wf-spRd W) (WebFn.wf-sp0Rd W) (WebFn.wf-inRange W) (WebFn.wf-outCov W)
+    Fun.webs-fun wc (WebFn.wf-clob W) (WebFn.wf-spRd W) (WebFn.wf-sp0Rd W) (WebFn.wf-inRange W) (WebFn.wf-outCov W) (WebFn.wf-defFit W)
       f out (WebFn.wf-entry W) (WebFn.wf-kept W) (WebFn.wf-typed W) h
 
   module Whole (wcOf : Func → WebCfg) (pe : progQ ≡ map (websF wcOf) progP) (ts : TailSub)

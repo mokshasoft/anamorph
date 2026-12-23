@@ -38,7 +38,8 @@ open import Anamorph.Prim.Names.Maps using (In)
 -- where the two write alike and a call's results are set alike.
 module Dir (cfg₁ cfg₂ : LiveCfg) (F : Floats) (RF₁ : RegFile cfg₁) (RF₂ : RegFile cfg₂) (Wd : World)
            (set-eq : ∀ r v σ → Run.setReg cfg₂ F RF₂ Wd r v σ ≡ Run.setReg cfg₁ F RF₁ Wd r v σ)
-           (put-eq : ∀ σc rs σ → Results.putRes cfg₂ RF₂ σc rs σ ≡ Results.putRes cfg₁ RF₁ σc rs σ) where
+           (put-eq : ∀ σc rs σ → Results.putRes cfg₂ RF₂ σc rs σ ≡ Results.putRes cfg₁ RF₁ σc rs σ)
+           (fit-eq : ∀ r → RegFile.Fits RF₁ r → RegFile.Fits RF₂ r) where
   module R₁ = Run cfg₁ F RF₁ Wd
   module R₂ = Run cfg₂ F RF₂ Wd
   module G₁ = Graph cfg₁ F RF₁ Wd
@@ -49,10 +50,10 @@ module Dir (cfg₁ cfg₂ : LiveCfg) (F : Floats) (RF₁ : RegFile cfg₁) (RF�
   evs σ (e ∷ es) = cong (λ r → R₁.evalS σ e >>= λ v → r >>= λ vs → just (v ∷ vs)) (evs σ es)
 
   x1 : ∀ {σ s σ′ e} → R₁.Exec1 σ s σ′ e → R₂.Exec1 σ s σ′ e
-  x1 {σ} (R₁.xAssign {r = r} {v = v} ev) = subst (λ z → R₂.Exec1 σ (Assign r _) z []) (set-eq r v σ) (R₂.xAssign ev)
+  x1 {σ} (R₁.xAssign {r = r} {v = v} ev f) = subst (λ z → R₂.Exec1 σ (Assign r _) z []) (set-eq r v σ) (R₂.xAssign ev (fit-eq r f))
   x1 (R₁.xStore a b) = R₂.xStore a b
-  x1 {σ} (R₁.xCall {σ′ = σ′} {t} {c} {args} {rs} {ev = ev} et ea d) =
-    subst (λ z → R₂.Exec1 σ (Call t c args rs) z ev) (put-eq σ′ rs σ′) (R₂.xCall et (trans (sym (evs σ (map argVal args))) ea) d)
+  x1 {σ} (R₁.xCall {σ′ = σ′} {t} {c} {args} {rs} {ev = ev} et ea d fr) =
+    subst (λ z → R₂.Exec1 σ (Call t c args rs) z ev) (put-eq σ′ rs σ′) (R₂.xCall et (trans (sym (evs σ (map argVal args))) ea) d (λ x i → fit-eq (resVar x) (fr x i)))
   x1 R₁.xComment   = R₂.xComment
   x1 R₁.xIntrinsic = R₂.xIntrinsic
 
@@ -129,13 +130,18 @@ module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
   rfA : RegFile cfgA
   rfA = record
     { Ok         = Ok
+    ; Fits       = Fits
+    ; fits-part  = λ r o p i → fits-part r o p (subst (λ l → In (+ o HT., p) l) (partsAtA r) i)
+    ; fits-reg   = λ p e → fits-reg p (trans (sym (regAtA (regName p))) e)
+    ; fits-same  = fits-same
+    ; part-fit   = λ r o p i f → part-fit r o p (subst (λ l → In (+ o HT., p) l) (partsAtA r) i) f
     ; write      = write
     ; write-ok   = write-ok
     ; frame      = λ r v ρ n h → frame r v ρ n (subst (λ l → n ∉N l) (ovA (regName r)) h)
     ; local      = local
     ; covers     = λ r v ρ ρ′ n h → covers r v ρ ρ′ n (subst (λ l → n ∈N l) (partsA (regName r)) h)
     ; halves     = λ ρ ρ′ r h hs o o′ e → halves ρ ρ′ r h hs o o′ (trans (sym (splitA r)) e)
-    ; part-read  = λ ρ r o p ok i → part-read ρ r o p ok (subst (λ l → In (+ o HT., p) l) (partsAtA r) i)
+    ; part-read  = λ ρ r o p ok i le → part-read ρ r o p ok (subst (λ l → In (+ o HT., p) l) (partsAtA r) i) le
     ; part-write = λ ρ ρ′ r o p v ok ok′ i lt → part-write ρ ρ′ r o p v ok ok′ (subst (λ l → In (+ o HT., p) l) (partsAtA r) i) lt
     ; write-read = write-read
     ; write-self = write-self
@@ -153,8 +159,8 @@ module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
 
   -- runs, both ways
   module T (Wd : World) where
-    module To   = Dir cfg cfgA F RF rfA Wd (λ r v σ → refl) put-A
-    module From = Dir cfgA cfg F rfA RF Wd (λ r v σ → refl) (λ σc rs σ → sym (put-A σc rs σ))
+    module To   = Dir cfg cfgA F RF rfA Wd (λ r v σ → refl) put-A (λ r f → f)
+    module From = Dir cfgA cfg F rfA RF Wd (λ r v σ → refl) (λ σc rs σ → sym (put-A σc rs σ)) (λ r f → f)
 
 -- The same, of a Names.
 module CfgN (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg) (N : Names cfg cfgA) where

@@ -20,6 +20,7 @@ open import Anamorph.Flow.Sem.CfgTr using (module CfgTr)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Live.Dse using (module Dse; Match)
+open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Sem using (Floats; RegFile; module RegFile; Name)
 open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Data.Integer.Base using (+_)
@@ -38,7 +39,9 @@ open import Anamorph.Prim.Names.Maps using (In)
 module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                (progP progQ : List Func)
                (spMach : regName (pSp P) ∈N lcAll cfg)
-                 (spNV : pVirtual P (regName (pSp P)) ≡ False) where
+                 (spNV : pVirtual P (regName (pSp P)) ≡ False)
+                 -- a call's results, by the convention: machine registers
+                 (ra : ResRegsOf cfg) where
   open SameLink cfg F RF P E progP progQ spMach spNV
 
   done-sim : ∀ n {bs′ a τ e fin} → Dse.Done cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO bs′ a τ e fin
@@ -50,7 +53,7 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
           → FunSim f (MkFunc (fEntry f) (dse cfg (fBlocks f)) (fRets f))
   dse-fun f K RN calls =
     match-world f (dse cfg (fBlocks f)) K RN
-      (λ n o r → done-sim n (Dse.dse-ok cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO (fBlocks f) (calls n) o r))
+      (λ n o r → done-sim n (Dse.dse-ok cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO ra (fBlocks f) (calls n) o r))
 
   -- dse with a configuration of its own (framePass's second step: only
   -- frame addresses to drop, its own reads at a return), naming the
@@ -60,7 +63,8 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
                (splitA : ∀ x → lcSplit cfgA x ≡ lcSplit cfg x) (regAtA : ∀ x → lcRegAt cfgA x ≡ lcRegAt cfg x)
                (miA : lcMachine cfgA ≡ lcMachine cfg) (clobA : ∀ c → lcClobbers cfgA c ≡ lcClobbers cfg c)
                -- at a jump out it keeps at least the program's machine registers
-               (allA : ∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgA) where
+               (allA : ∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgA)
+               (raA : ResRegsOf cfgA) where
     open CfgTr cfg cfgA F RF ovA partsA splitA regAtA miA
 
     back : ∀ n {bs′ a τ e fin} → Dse.Done cfgA F rfA (PQ.callsAt n) (PQ.callsAt n) (foA FO) bs′ a τ e fin
@@ -72,7 +76,7 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
              → FunSim f (MkFunc (fEntry f) (dse cfgA (fBlocks f)) (fRets f))
     dseA-fun f K RN calls =
       match-worldOf f (dse cfgA (fBlocks f)) cfgA K RN allA
-        (λ n o r → back n (Dse.dse-ok cfgA F rfA (PQ.callsAt n) (PQ.callsAt n) (foA FO) (fBlocks f) (calls n) o (T.To.runs (PQ.callsAt n) r)))
+        (λ n o r → back n (Dse.dse-ok cfgA F rfA (PQ.callsAt n) (PQ.callsAt n) (foA FO) raA (fBlocks f) (calls n) o (T.To.runs (PQ.callsAt n) r)))
 
     -- dse, of every function: the whole program
     dseFn : Func → Func

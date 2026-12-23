@@ -129,8 +129,8 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
     nRet : ∀ {xs} → okArgs m xs ≡ True → NM m (goRet xs) (goRet (HP.map (renArg m) xs))
     nEnd : sees m (wcRegs wc) ≡ True → NM m goEnd goEnd
 
-  module Ends (WW : WebWorld) where
-    open Steps WW
+  module Ends (WW : WebWorld) (WF : WebFits) where
+    open Steps WW WF
 
     go-sim : ∀ {m σ τ nx} (t : Term) → WR m σ τ → okT wc m t ≡ True → Go σ t nx
            → Σ Next (λ nx′ → Go τ (renT m t) nx′ × NM m nx nx′)
@@ -299,15 +299,15 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
   ww-by bs t False c ()
 
   -- Where webs gives blocks, they refine the input's, from its entry.
-  webs-ok : WebWorld → ∀ (bs out : List Block) → (∀ b → In b bs → AllTyped (bStmts b)) → webs wc bs ≡ HM.Just out
+  webs-ok : WebWorld → WebFits → ∀ (bs out : List Block) → (∀ b → In b bs → AllTyped (bStmts b)) → webs wc bs ≡ HM.Just out
           → ∀ {σ τ e fin} → SameMem σ τ → (∀ n → regs τ n ≡ regs σ n) → Ok (regs σ) → Ok (regs τ)
           → Runs bs (wcEntry wc) σ e fin → Σ Final (λ f → Runs out (wcEntry wc) τ e f × WMatch fin f)
-  webs-ok WW bs out ty h sm eq o₁ o₂ r =
+  webs-ok WW WF bs out ty h sm eq o₁ o₂ r =
     subst (λ z → Σ Final (λ f → Runs z (wcEntry wc) _ _ f × WMatch _ f))
           (proj₂ (ww-by bs (tableOf wc bs) (checked wc bs (tableOf wc bs)) refl h))
-          (Ends.WRuns.webs-runs WW bs (tableOf wc bs) (proj₁ (ww-by bs (tableOf wc bs) (checked wc bs (tableOf wc bs)) refl h)) ty sm eq o₁ o₂ r)
+          (Ends.WRuns.webs-runs WW WF bs (tableOf wc bs) (proj₁ (ww-by bs (tableOf wc bs) (checked wc bs (tableOf wc bs)) refl h)) ty sm eq o₁ o₂ r)
 
-  webs-by : WebWorld → ∀ {FS : Final → Final → Set} (bs out : List Block) → (∀ b → In b bs → AllTyped (bStmts b)) → webs wc bs ≡ HM.Just out → ∀ {σ e fin} → Ok (regs σ)
+  webs-by : WebWorld → WebFits → ∀ {FS : Final → Final → Set} (bs out : List Block) → (∀ b → In b bs → AllTyped (bStmts b)) → webs wc bs ≡ HM.Just out → ∀ {σ e fin} → Ok (regs σ)
           → Σ Final (λ f₁ → Runs bs (wcEntry wc) σ e f₁ × FS fin f₁)
           → Σ Final (λ f₁ → FS fin f₁ × Σ Final (λ f₂ → Runs out (wcEntry wc) σ e f₂ × WMatch f₁ f₂))
-  webs-by WW bs out ty h ok (f₁ , r₁ , q) = f₁ , q , webs-ok WW bs out ty h (λ _ → refl) (λ _ → refl) ok ok r₁
+  webs-by WW WF bs out ty h ok (f₁ , r₁ , q) = f₁ , q , webs-ok WW WF bs out ty h (λ _ → refl) (λ _ → refl) ok ok r₁

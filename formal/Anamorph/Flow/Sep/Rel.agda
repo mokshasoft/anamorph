@@ -215,6 +215,11 @@ record SepModel (sc : SepCfg) (F : Floats) (cfgO cfgF : LiveCfg) (RFo : RegFile 
               → mod2 (bits (regW p)) (ρ (regName p)) ≡ slice o (bits (regW p)) (mod2 (WW v) (ρ (wn v)))
     -- the parts lie within the whole
     fits : ∀ {v o p} → v ∈V viewsOf sc → In (+ o HT., p) (vParts v) → o + bits (regW p) ≤ WW v
+    -- the variables a view gives fit (the function's widths), and a
+    -- register that fits the machine's file fits the variables'
+    f-fit-w : ∀ {v} → v ∈V viewsOf sc → RegFile.Fits RFf (vWhole v)
+    f-fit-p : ∀ {v o p} → v ∈V viewsOf sc → In (+ o HT., p) (vParts v) → RegFile.Fits RFf p
+    f-fit   : ∀ r → RegFile.Fits RFo r → RegFile.Fits RFf r
     -- the variables: a write changes its own name alone
     f-frame : ∀ r x ρ n → ¬ (n ≡ regName r) → RegFile.write RFf r x ρ n ≡ ρ n
     -- the machine: a whole's write changes it and its parts alone

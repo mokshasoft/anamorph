@@ -125,7 +125,7 @@ module Ends (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
 
   exec-frame : ∀ {n τ ss τ′ ev} → RF.Exec τ ss τ′ ev → Fr n ss → regs τ′ n ≡ regs τ n
   exec-frame RF.xNil fr-nil = refl
-  exec-frame {n} {τ} (RF.xCons (RF.xAssign {r = r} {v = v} _) xs) (fr-asg ne fr) = trans (exec-frame xs fr) (f-frame r v (regs τ) n ne)
+  exec-frame {n} {τ} (RF.xCons (RF.xAssign {r = r} {v = v} _ _) xs) (fr-asg ne fr) = trans (exec-frame xs fr) (f-frame r v (regs τ) n ne)
 
   fr-++ : ∀ {n a b} → Fr n a → Fr n b → Fr n (a HP.++ b)
   fr-++ fr-nil        fb = fb

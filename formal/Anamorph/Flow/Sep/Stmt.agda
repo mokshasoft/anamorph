@@ -185,13 +185,13 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
               h3
 
   -- An assignment.
-  st-assign : ∀ {h σ τ r e v} → SRel h σ τ → StmtOK (Assign r e) → RO.evalS σ e ≡ just v
+  st-assign : ∀ {h σ τ r e v} → SRel h σ τ → StmtOK (Assign r e) → RO.evalS σ e ≡ just v → RegFile.Fits RFo r
             → (P : Pre σ τ (e ∷ []) (syncFor mi VS h (e ∷ [])))
             → StOK (RO.setReg r v σ) τ (stmtS sc VS h (Assign r e)) []
-  st-assign {h} {σ} {τ} {r} {e} {v} R (te , wk , wkr) ev P = record
+  st-assign {h} {σ} {τ} {r} {e} {v} R (te , wk , wkr) ev fo P = record
     { t-τ   = RF.setReg r v (p-τ P)
-    ; t-ex  = fin-ex (p-ex P) (RF.xAssign (readsIn-v (p-rel P) e te wk (p-wh P e in-here) ev))
-    ; t-rel = asg-rel (p-rel P) r v (range (mach F σ) te ev) wkr }
+    ; t-ex  = fin-ex (p-ex P) (RF.xAssign (readsIn-v (p-rel P) e te wk (p-wh P e in-here) ev) (f-fit r fo))
+    ; t-rel = asg-rel (p-rel P) r v (range (mach F σ) te ev) wkr fo }
 
   wq : ∀ σ h e {w} → e ∶ w → widthOf (readsIn mi VS h e) ≡ widthOf e
   wq σ h e te = trans (widthOf-sound (readsIn-t σ h e te)) (sym (widthOf-sound te))
@@ -255,39 +255,43 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   -- The results set, in both worlds the same values: each a write of
   -- both (Assigns.asg-rel).
   res-sets : ∀ {c σc τc} → SepGives sc c σc τc → ∀ {h} (rs : List Res) (σ τ : St) → SRel h σ τ → ResOKs c rs
+           → (∀ y → In y rs → RegFile.Fits RFo (resVar y))
            → SRel (foldlˡ (wrote VS) h (map (λ x → regName (resVar x)) rs)) (RO.putRes σc rs σ) (RF.putRes τc rs τ)
-  res-sets G []       σ τ R ok = R
-  res-sets {c} {σc} {τc} G (x ∷ xs) σ τ R ok =
+  res-sets G []       σ τ R ok F = R
+  res-sets {c} {σc} {τc} G (x ∷ xs) σ τ R ok F =
     res-sets G xs _ _
       (subst (λ v → SRel (wrote VS _ (regName (resVar x))) (RO.setReg (resVar x) (RO.resVal σc x) σ) (RF.setReg (resVar x) v τ))
              (cong (λ (z : ℕ) → mod2 (bits (regW (resVar x))) (+ z))
                    (reg-same-by G (resReg x) (proj₁ (proj₂ (ok x in-here))) (proj₂ (proj₂ (ok x in-here))) _ refl _ refl))
-             (asg-rel R (resVar x) (RO.resVal σc x) (mod2-< (bits (regW (resVar x))) (+ mod2 (bits (regW (resReg x))) (regs σc (regName (resReg x))))) (proj₁ (ok x in-here))))
-      (λ y i → ok y (in-there i))
+             (asg-rel R (resVar x) (RO.resVal σc x) (mod2-< (bits (regW (resVar x))) (+ mod2 (bits (regW (resReg x))) (regs σc (regName (resReg x))))) (proj₁ (ok x in-here)) (F x in-here)))
+      (λ y i → ok y (in-there i)) (λ y i → F y (in-there i))
 
   -- A call: the relation after the clobbers (Calls.call-rel), then after
   -- the results, set alike in both (res-sets).
   st-call2 : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
            → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
+           → (∀ y → In y rs → RegFile.Fits RFo (resVar y))
            → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs)))
            → Σ St (λ τ′ → done Wf tv (map argReg args) avs c (p-τ P) τ′ ev × SepGives sc c σ′ τ′)
            → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
-  st-call2 {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {σ′} {ev} R (okt , oka , okr) et ea d P (τ′ , dF , G) = record
+  st-call2 {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {σ′} {ev} R (okt , oka , okr) et ea d F P (τ′ , dF , G) = record
     { t-τ   = RF.afterCall rs τ′
     ; t-ex  = fin-ex (p-ex P) (RF.xCall (rd-v (p-rel P) t okt (p-wh P t in-here) et)
                                         (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea)
                                         (subst (λ z → done Wf tv z avs c (p-τ P) τ′ ev)
-                                               (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) dF))
+                                               (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) dF)
+                                        (λ y i → f-fit (resVar y) (F y i)))
     ; t-rel = subst (λ z → SRel z (RO.afterCall rs σ′) (RF.afterCall rs τ′))
                 (sym (foldl-same (wrote VS) (clobbered VS (scClobbers sc c) (snd (syncsOf mi VS h (Call t c args rs))))
                                  (map (λ x → regName (resVar x)) rs)))
-                (res-sets G rs σ′ τ′ (call-rel (p-rel P) d dF G) okr) }
+                (res-sets G rs σ′ τ′ (call-rel (p-rel P) d dF G) okr F) }
 
   st-call : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
           → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
+          → (∀ y → In y rs → RegFile.Fits RFo (resVar y))
           → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc callNames c σ (p-τ P)
           → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
-  st-call R ok et ea d P sees = st-call2 R ok et ea d P (c-step sees (r-okF (p-rel P)) d)
+  st-call R ok et ea d F P sees = st-call2 R ok et ea d F P (c-step sees (r-okF (p-rel P)) d)
 
   -- A call cut inside: what Sep.stmtS gives for it is cut alike.
   record CutOK (τ : St) (q : List Stmt HT.× Held) (ev : List Event) : Set where
@@ -318,12 +322,12 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   -- One statement: as the machine runs it, so runs what Sep.stmtS gives
   -- for it, with the same events, and the relation holds after.
   stmt-ok : ∀ {h σ τ s σ′ ev} → SRel h σ τ → StmtOK s → RO.Exec1 σ s σ′ ev → StOK σ′ τ (stmtS sc VS h s) ev
-  stmt-ok R ok (RO.xAssign {e = e} ev) = st-assign R ok ev (pre-for R (e ∷ []))
+  stmt-ok R ok (RO.xAssign {e = e} ev fo) = st-assign R ok ev fo (pre-for R (e ∷ []))
   stmt-ok R ok (RO.xStore {a = a} {e = e} ea ee) = st-store R ok ea ee (pre-for R (a ∷ e ∷ []))
-  stmt-ok R ok (RO.xCall {t = t} {c = Std ks} {args = args} et ea d) =
-    st-call R ok et ea d (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , call-eq (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
-  stmt-ok R ok (RO.xCall {t = t} {c = Own ks} {args = args} et ea d) =
-    st-call R ok et ea d (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , call-eq (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
+  stmt-ok R ok (RO.xCall {t = t} {c = Std ks} {args = args} et ea d F) =
+    st-call R ok et ea d F (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , call-eq (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
+  stmt-ok R ok (RO.xCall {t = t} {c = Own ks} {args = args} et ea d F) =
+    st-call R ok et ea d F (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , call-eq (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
   stmt-ok R ok RO.xComment   = st-nop R (pre-for R []) RF.xComment
   stmt-ok R ok RO.xIntrinsic = st-nop R (pre-for R []) RF.xIntrinsic
 

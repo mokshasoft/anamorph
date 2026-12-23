@@ -89,16 +89,16 @@ module SameW (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
             (S.put-ok σ rs σ (s-ok₁ q)) (S.put-ok τ rs τ (s-ok₂ q))
 
   call-fin : ∀ {τ t c args rs tv avs σ′ ev} → T.evalS τ t ≡ just tv → T.evalAll τ (map argVal args) ≡ just avs
-           → Σ St (λ τ′ → done Wd′ tv (map argReg args) avs c τ τ′ ev × Sm σ′ τ′)
+           → Σ St (λ τ′ → done Wd′ tv (map argReg args) avs c τ τ′ ev × Sm σ′ τ′) → (∀ x → In x rs → Fits (resVar x))
            → Σ St (λ τ′ → T.Exec1 τ (Call t c args rs) τ′ ev × Sm (S.afterCall rs σ′) τ′)
-  call-fin {rs = rs} ht ha (τ′ , d , q′) = T.afterCall rs τ′ , T.xCall ht ha d , after-same rs q′
+  call-fin {rs = rs} ht ha (τ′ , d , q′) fr = T.afterCall rs τ′ , T.xCall ht ha d fr , after-same rs q′
 
   stmt-same : ∀ {σ τ s σ′ e} → Sm σ τ → SameS s → S.Exec1 σ s σ′ e → Σ St (λ τ′ → T.Exec1 τ s τ′ e × Sm σ′ τ′)
-  stmt-same q sc (S.xAssign {r = r} {e} {v} h) = _ , T.xAssign (trans (sym (ev-same q e)) h) , set-same r v q
+  stmt-same q sc (S.xAssign {r = r} {e} {v} h f) = _ , T.xAssign (trans (sym (ev-same q e)) h) f , set-same r v q
   stmt-same q sc (S.xStore {a = a} {e} {x} {v} ha he) =
     _ , T.xStore (trans (sym (ev-same q a)) ha) (trans (sym (ev-same q e)) he) , store-same (bits (widthOf e)) x v q
-  stmt-same q sc (S.xCall {t = t} {args = args} ht ha d) =
-    call-fin (trans (sym (ev-same q t)) ht) (trans (sym (evs-same q (map argVal args))) ha) (c-step sc q ht d)
+  stmt-same q sc (S.xCall {t = t} {args = args} ht ha d fr) =
+    call-fin (trans (sym (ev-same q t)) ht) (trans (sym (evs-same q (map argVal args))) ha) (c-step sc q ht d) fr
   stmt-same q sc S.xComment   = _ , T.xComment , q
   stmt-same q sc S.xIntrinsic = _ , T.xIntrinsic , q
 

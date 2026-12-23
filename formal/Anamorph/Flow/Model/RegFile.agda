@@ -21,8 +21,9 @@ open import Data.Nat.Base using (ℕ; zero; suc; _+_; _∸_; _<_; _≤_; _^_; z�
 import Data.Nat.Properties as NP
 import Data.Bool.Base as Bo
 import Data.Bool.Properties as Bo
-open import Data.Bool.Base using (_∧_; false)
-open import Anamorph.Word.Bits using (bitAt; bit-ext; below-bit)
+open import Data.Bool.Base using (_∧_; false; true)
+open import Data.Nat.Base using (_<ᵇ_)
+open import Anamorph.Word.Bits using (bitAt; bit-ext; below-bit; mod-bit)
 open import Anamorph.Word.Halves using (shift-0)
 open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
@@ -38,7 +39,7 @@ open import Anamorph.Word.Laws using (mod2-<)
 open import Anamorph.Word.Arith using (mod2-mod2)
 open import Data.Nat.DivMod using (m<n⇒m%n≡m)
 open import Data.Nat.Properties using (m^n≢0)
-open import Anamorph.Word.Slice using (slice; slice-<; slice-bit)
+open import Anamorph.Word.Slice using (slice; slice-<; slice-bit; lt-at)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.IR.EvalI.Model using (bitsI-ok)
 open import Haskell.Data.Maybe using (mapMaybe; isJust)
@@ -79,6 +80,23 @@ dec′ x y (inj₂ f) = inj₂ (ne-f x y f)
 
 dec : (x y : String) → (x ≡ y) ⊎ (x ≡ y → ⊥)
 dec x y = dec′ x y (bool (x == y))
+
+sm-at : ∀ o w W x i → o + w ≤ W → (i <ᵇ w) ≡ true ⊎ (i <ᵇ w) ≡ false
+      → (bitAt (mod2 W (+ x)) (o + i) ∧ (i <ᵇ w)) ≡ (bitAt x (o + i) ∧ (i <ᵇ w))
+sm-at o w W x i le (inj₁ t) =
+  cong (λ z → z ∧ (i <ᵇ w)) (trans (mod-bit W x (o + i)) (trans (cong (bitAt x (o + i) ∧_) (lt-at o w W i le t)) (Bo.∧-identityʳ (bitAt x (o + i)))))
+sm-at o w W x i le (inj₂ f) =
+  trans (cong (λ b → bitAt (mod2 W (+ x)) (o + i) ∧ b) f)
+        (trans (Bo.∧-zeroʳ (bitAt (mod2 W (+ x)) (o + i))) (sym (trans (cong (λ b → bitAt x (o + i) ∧ b) f) (Bo.∧-zeroʳ (bitAt x (o + i))))))
+
+bt : (b : Bool) → b ≡ true ⊎ b ≡ false
+bt true  = inj₁ refl
+bt false = inj₂ refl
+
+-- bits within W are the same of a value and of it reduced to W bits
+slice-mod2 : ∀ o w W x → o + w ≤ W → slice o w (mod2 W (+ x)) ≡ slice o w x
+slice-mod2 o w W x le =
+  bit-ext _ _ (λ i → trans (slice-bit o w (mod2 W (+ x)) i) (trans (sm-at o w W x i le (bt (i <ᵇ w))) (sym (slice-bit o w x i))))
 
 mod2-small : ∀ w v → v < 2 ^ w → mod2 w (+ v) ≡ v
 mod2-small w v lt = m<n⇒m%n≡m ⦃ m^n≢0 2 w ⦄ lt
@@ -322,6 +340,9 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
 
   -- -------------------------------------------------------------------------
   -- write-read: a register that fits, written, reads as what was written
+
+  fits-same : ∀ r q → regName r ≡ regName q → regW r ≡ regW q → Fits q → Fits r
+  fits-same r q en ew f = trans (cong nameW en) (trans f (cong (λ w → just (bits w)) (sym ew)))
 
   wd-fits : ∀ r → Fits r → wd r ≡ bits (regW r)
   wd-fits r h = cong (λ m → wPl m (bits (regW r))) h
@@ -672,33 +693,47 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
     -- -----------------------------------------------------------------------
     -- part-read
 
-    part-read-by : ∀ ρ r o p → Ok ρ → Fits r → Σ (List String) (λ ps → (role (regName r) ≡ rWhole ps) × ZO ps 0 o p)
+    part-read-by : ∀ ρ r o p → Ok ρ → o + bits (regW p) ≤ bits (regW r) → Σ (List String) (λ ps → (role (regName r) ≡ rWhole ps) × ZO ps 0 o p)
                  → mod2 (bits (regW p)) (ρ (regName p)) ≡ slice o (bits (regW p)) (mod2 (bits (regW r)) (ρ (regName r)))
-    part-read-by ρ r o p ok f (ps , e , off , ra) =
+    part-read-by ρ r o p ok le (ps , e , off , ra) =
       trans (cong (mod2 (bits (regW p))) (ok-part ok (regName p) (regName r) o (wf-wp (regName r) ps (regName p) o e off)))
         (trans (cong (λ k → mod2 (bits (regW p)) (+ slice o k (mod2 (mw (regName r)) (ρ (regName r))))) (ra-mw p ra))
           (trans (mod2-small (bits (regW p)) _ (slice-< o (bits (regW p)) _))
-                 (cong (λ k → slice o (bits (regW p)) (mod2 k (ρ (regName r)))) (sym (fits-mw r (rWhole ps) e (λ ()) f)))))
+                 (sym (trans (cong (λ z → slice o (bits (regW p)) (mod2 (bits (regW r)) z))
+                                   (ok-range ok (regName r) (mw (regName r)) (wf-mach (regName r) (λ h → rn-rw (trans (sym h) e)))))
+                             (slice-mod2 o (bits (regW p)) (bits (regW r)) (mod2 (mw (regName r)) (ρ (regName r))) le)))))
 
-    part-read : ∀ ρ r o p → Ok ρ → Fits r → In (+ o HT., p) (partsAt cfg r)
+    -- a part of a register that fits lies within it
+    part-fit-by : ∀ r o p → Fits r → Σ (List String) (λ ps → (role (regName r) ≡ rWhole ps) × ZO ps 0 o p)
+                → o + bits (regW p) ≤ bits (regW r)
+    part-fit-by r o p f (ps , e , off , ra) =
+      subst₂ (λ a b → o + a ≤ b) (ra-mw p ra) (sym (fits-mw r (rWhole ps) e (λ ()) f))
+             (wf-fit (regName p) (regName r) o (wf-wp (regName r) ps (regName p) o e off))
+
+    part-fit : ∀ r o p → In (+ o HT., p) (partsAt cfg r) → Fits r → o + bits (regW p) ≤ bits (regW r)
+    part-fit r o p i f = part-fit-by r o p f (pa-at r o p i)
+
+    part-read : ∀ ρ r o p → Ok ρ → In (+ o HT., p) (partsAt cfg r) → o + bits (regW p) ≤ bits (regW r)
               → mod2 (bits (regW p)) (ρ (regName p)) ≡ slice o (bits (regW p)) (mod2 (bits (regW r)) (ρ (regName r)))
-    part-read ρ r o p ok f i = part-read-by ρ r o p ok f (pa-at r o p i)
+    part-read ρ r o p ok i le = part-read-by ρ r o p ok le (pa-at r o p i)
 
     -- -----------------------------------------------------------------------
     -- part-write
 
-    part-write-by : ∀ ρ ρ′ r o p v → Fits r → v < 2 ^ bits (regW r) → Σ (List String) (λ ps → (role (regName r) ≡ rWhole ps) × ZO ps 0 o p)
+    part-write-by : ∀ ρ ρ′ r o p v → Σ (List String) (λ ps → (role (regName r) ≡ rWhole ps) × ZO ps 0 o p)
                   → write r v ρ (regName p) ≡ write p (slice o (bits (regW p)) v) ρ′ (regName p)
-    part-write-by ρ ρ′ r o p v f lt (ps , e , off , ra) =
+    part-write-by ρ ρ′ r o p v (ps , e , off , ra) =
       trans (part-of (at r v ρ (regName p)) e off)
-        (trans (cong₂ (λ k z → + slice o k z) (ra-mw p ra) (trans (cong (λ k → mod2 k (+ v)) (wd-fits r f)) (mod2-small (bits (regW r)) v lt)))
+        (trans (cong (λ k → + slice o (mw (regName p)) (mod2 k (+ v))) (wd-row r (rWhole ps) e (λ ())))
+          (trans (cong +_ (slice-mod2 o (mw (regName p)) (mw (regName r)) v (wf-fit (regName p) (regName r) o (wf-wp (regName r) ps (regName p) o e off))))
+            (trans (cong (λ k → + slice o k v) (ra-mw p ra))
                (sym (trans (self-by (role (regName p)) p (slice o (bits (regW p)) v) ρ′)
                            (trans (cong (λ k → + mod2 k (+ slice o (bits (regW p)) v)) (wd-fits p (ra-fits p ra)))
-                                  (cong +_ (mod2-small (bits (regW p)) _ (slice-< o (bits (regW p)) v)))))))
+                                  (cong +_ (mod2-small (bits (regW p)) _ (slice-< o (bits (regW p)) v)))))))))
 
-    part-write : ∀ ρ ρ′ r o p v → Ok ρ → Ok ρ′ → Fits r → In (+ o HT., p) (partsAt cfg r) → v < 2 ^ bits (regW r)
+    part-write : ∀ ρ ρ′ r o p v → Ok ρ → Ok ρ′ → In (+ o HT., p) (partsAt cfg r) → v < 2 ^ bits (regW r)
                → write r v ρ (regName p) ≡ write p (slice o (bits (regW p)) v) ρ′ (regName p)
-    part-write ρ ρ′ r o p v _ _ f i lt = part-write-by ρ ρ′ r o p v f lt (pa-at r o p i)
+    part-write ρ ρ′ r o p v _ _ i lt = part-write-by ρ ρ′ r o p v (pa-at r o p i)
 
     -- -----------------------------------------------------------------------
     -- low-read: of a register no parts exactly make up, its one part is its

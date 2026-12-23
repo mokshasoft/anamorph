@@ -201,7 +201,8 @@ module PartsOK (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World
     run-at k p qs τ sub ord okτ mσ sm (run-res τ″ rx rok rmem rframe rparts) =
       run-res τ″
         (xCons (xAssign (trans (sym (evalS-same (pexp e (+ k , p)) (λ n t → sm (+ k , p) in-here n (one-names (pexp e (+ k , p)) n t)) mσ))
-                               (val-σ σ r e v k p bw te (fits-at r N k p fits (sub (+ k , p) in-here)) okσ ev)))
+                               (val-σ σ r e v k p bw te (fits-at r N k p fits (sub (+ k , p) in-here)) okσ ev))
+                        (fits-part r k p (inN (+ k , p) (sub (+ k , p) in-here))))
                rx)
         rok rmem
         (λ n h → trans (rframe n (λ q i → h q (in-there i))) (frame p (slice k (bits (regW p)) v) (regs τ) n (h (+ k , p) in-here)))

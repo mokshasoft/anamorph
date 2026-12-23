@@ -61,7 +61,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
   open RegFile RF
   open Rels cfg pc F RF
   open Run cfg F RF Wd
-  open Copy cfg pc F RF Wd′ using (fresh-virtual)
+  open Copy cfg pc F RF Wd′ using (fresh-virtual; reg-fit)
   open Flags cfg pc F RF Wd′
   open Keep cfg pc F RF Wd′ FK FO pm
   open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK
@@ -129,7 +129,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
     bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
       (trans (eval-same F (hyb σ₁ σb) (hyb σ₁ σa) mem (bVal b)
                 (λ n t → hyb-fr′ σ₁ σa σb n (fr n (unread S k b n q (regs-in (bVal b) n t))) (bool (pcVirtual pc n))))
-             (b-val B))
+             (b-val B)) (b-fit B)
 
   -- What endOut reads of the copies: the names they set.
   endS : State → State → List String
@@ -181,6 +181,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (
       (cong just (trans (cong (mod2 (bits (regW r))) (if-F (fresh-virtual FK (flagVar (regName r)) (regName r , inj₁ refl))))
                         (subst (λ x → mod2 (bits x) (regs σ₂ (flagVar (regName r))) ≡ mod2 (bits x) (regs σ₁ (regName r)))
                                (sym w) (I (regName r) q kf pq))))
+      (fits-same r q (sym (c-reg CO (regName r) q pq)) w (reg-fit FK (regName r) q pq))
 
   flag-kept : ∀ (b : Block) (r : Reg) → In r (blockFlags pc b) → keptFlag pc (regName r) ≡ True
   flag-kept b r t = in-filterP (λ r′ → keptFlag pc (regName r′)) (concatMap (λ s → concatMap regsOf (stmtExprs s)) (bStmts b)

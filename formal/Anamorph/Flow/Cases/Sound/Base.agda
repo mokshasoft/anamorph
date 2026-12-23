@@ -186,7 +186,7 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
   open Back cfg F RF Wd Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd Wd FO σ₀)
   open CEnv cfg F RF Wd FO
 
-  module Inst (pe : PartsEquiv) (bs : List Block) (a0 : Integer) (x : Expr) (cs : Cases) (lv : AddrMap NameSet)
+  module Inst (pe : PartsEquiv) (ra : ResRegs) (bs : List Block) (a0 : Integer) (x : Expr) (cs : Cases) (lv : AddrMap NameSet)
               (calls : ∀ b → In b bs → AllCalls (bStmts b)) (px : pureX x ≡ True) (T : Tree)
               (hT : treeOf cfg bs a0 x cs (lookupM a0 (byAddr bs)) ≡ HM.Just T)
               (agT : agreesAt x cs T (pointsT T ++ keyPoints cs) ≡ True)
@@ -256,20 +256,20 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
     gen-at a b h f = trans (o-at a b h) (cong HM.Just (if-F f))
 
     startO : ∀ a b → lookupM a byO ≡ HM.Just b → L a ≡ startOf cfg lv b
-    startO = start-at pe out lv valid calls-o
+    startO = start-at pe ra out lv valid calls-o
 
     foundU : ∀ a b → lookupM a byO ≡ HM.Just b → lookupM a (byAddr us) ≡ HM.Just (dseWith cfg lv b)
-    foundU = found′ pe out lv valid calls-o
+    foundU = found′ pe ra out lv valid calls-o
 
     missU : ∀ a → lookupM a byO ≡ HM.Nothing → lookupM a (byAddr us) ≡ HM.Nothing
-    missU = missing′ pe out lv valid calls-o
+    missU = missing′ pe ra out lv valid calls-o
 
     atEnd : ∀ {σ₁ σ₂} a b → lookupM a byO ≡ HM.Just b → Agree cfg RF (expandLive cfg (endO b)) σ₁ σ₂
           → Agree cfg RF (outRaw cfg byO stO (bTerm b)) σ₁ σ₂
-    atEnd = at-end pe out lv valid calls-o
+    atEnd = at-end pe ra out lv valid calls-o
 
     outAt : ∀ a → lookupM a byO ≡ HM.Nothing → L a ≡ lcAll cfg
-    outAt = out-at pe out lv valid calls-o
+    outAt = out-at pe ra out lv valid calls-o
 
     -- -----------------------------------------------------------------------
     -- The region's tests and values, substituted

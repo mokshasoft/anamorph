@@ -132,7 +132,8 @@ look-in h (HT._,_ k v ∷ xs) e = look-c h k v xs (look-in h xs) (h == k) refl e
 module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK : Links cfg pc)
               (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
               (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg pc F RF n → HP.⊥)
-              (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n) where
+              (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n)
+              (n-fit : ∀ n r → pcRegAt pc n ≡ HM.Just r → RegFile.Fits RF r) where
   open RegFile RF renaming (halves to halves-law)
   open Rels cfg pc F RF
 
@@ -150,7 +151,7 @@ module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK
             → ∀ k b → In (HT._,_ k b) (HT._,_ n (MkBind r (cnst (regW r) c)) ∷ []) → BindOK k b σ₁ σ₂
   const-one {σ₁} {σ₂} n c r e V .n .(MkBind r (cnst (regW r) c)) in-here =
     bind-ok (n-reg n r e) (n-rnf n r e) (n-rnr n r e) (cnst-t (regW r) c)
-            (λ q kf pq → cong regW (hjust-inj (trans (sym e) pq))) (const-val {σ₁} {σ₂} n c r (n-reg n r e) V)
+            (λ q kf pq → cong regW (hjust-inj (trans (sym e) pq))) (const-val {σ₁} {σ₂} n c r (n-reg n r e) V) (n-fit n r e)
   const-one n c r e V k b (in-there ())
 
   const-m : ∀ {σ₁ σ₂} (n : String) (c : Integer) → (∀ r → pcRegAt pc n ≡ HM.Just r → mod2 (bits (regW r)) c ≡ mod2 (bits (regW r)) (regs σ₁ n))
@@ -216,11 +217,11 @@ module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK
           (cong (λ z → HT._,_ (+ base) q ∷ PF z (mapMaybe (lcRegAt cfg) hs)) (cong (λ z → addI (+ base) z) (bitsI-ok (regW q))))
 
   -- A half's value: its slice of the whole.
-  half-val : ∀ {σ₁} (r : Reg) (n : ℕ) → mod2 (bits (regW r)) (regs σ₁ (regName r)) ≡ n → Ok (regs σ₁)
+  half-val : ∀ {σ₁} (r : Reg) (n : ℕ) → mod2 (bits (regW r)) (regs σ₁ (regName r)) ≡ n → Ok (regs σ₁) → Fits r
            → (base m : ℕ) → (∀ k b′ → slice k b′ m ≡ slice (base + k) b′ n)
            → (h : String) (q : Reg) → lcRegAt cfg h ≡ HM.Just q → MP.In (HT._,_ (+ base) q) (partsAt cfg r)
            → ∀ r′ → pcRegAt pc h ≡ HM.Just r′ → mod2 (bits (regW r′)) (modI (+ m) (pow2 (bitsOf pc h))) ≡ mod2 (bits (regW r′)) (regs σ₁ h)
-  half-val {σ₁} r n mw ok base m inv h q lq iq r′ pr =
+  half-val {σ₁} r n mw ok fr base m inv h q lq iq r′ pr =
     subst (λ x → mod2 (bits (regW x)) (modI (+ m) (pow2 (bitsOf pc h))) ≡ mod2 (bits (regW x)) (regs σ₁ h)) (sym (reg-same h q r′ lq pr))
       (trans (cong (λ z → mod2 (bits (regW q)) (modI (+ m) (pow2 z))) (bits-of h q (trans (l-regAt LK h) lq)))
       (trans (cong (mod2 (bits (regW q))) (mod-nat m (bits (regW q))))
@@ -229,30 +230,30 @@ module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK
       (trans (inv 0 (bits (regW q)))
       (trans (cong (λ z → slice z (bits (regW q)) n) (+-identityʳ base))
       (trans (cong (slice base (bits (regW q))) (sym mw))
-      (trans (sym (part-read (regs σ₁) r base q ok iq))
+      (trans (sym (part-read (regs σ₁) r base q ok iq (part-fit r base q iq fr)))
              (cong (λ z → mod2 (bits (regW q)) (regs σ₁ z)) (n-reg h q (trans (l-regAt LK h) lq)))))))))))
 
   mutual
-    halves-go : ∀ {σ₁ σ₂} (env : Env) (r : Reg) (n : ℕ) → mod2 (bits (regW r)) (regs σ₁ (regName r)) ≡ n → Ok (regs σ₁)
+    halves-go : ∀ {σ₁ σ₂} (env : Env) (r : Reg) (n : ℕ) → mod2 (bits (regW r)) (regs σ₁ (regName r)) ≡ n → Ok (regs σ₁) → Fits r
               → (base m : ℕ) → (∀ k b′ → slice k b′ m ≡ slice (base + k) b′ n) → (hs : List String)
               → (∀ o q → MP.In (HT._,_ o q) (PF (+ base) (mapMaybe (lcRegAt cfg) hs)) → MP.In (HT._,_ o q) (partsAt cfg r))
               → (∀ h → In h hs → Σ Reg (λ q → lcRegAt cfg h ≡ HM.Just q))
               → ∀ k b → In (HT._,_ k b) (halvesFrom pc env (+ m) hs) → BindOK k b σ₁ σ₂
-    halves-go env r n mw ok base m inv (h ∷ hs) S R k b t =
-      halves-h env r n mw ok base m inv h hs S R (R h in-here) k b (FL.in-++-inv (halfOf pc env (+ m) h) _ t)
+    halves-go env r n mw ok fr base m inv (h ∷ hs) S R k b t =
+      halves-h env r n mw ok fr base m inv h hs S R (R h in-here) k b (FL.in-++-inv (halfOf pc env (+ m) h) _ t)
 
-    halves-h : ∀ {σ₁ σ₂} (env : Env) (r : Reg) (n : ℕ) → mod2 (bits (regW r)) (regs σ₁ (regName r)) ≡ n → Ok (regs σ₁)
+    halves-h : ∀ {σ₁ σ₂} (env : Env) (r : Reg) (n : ℕ) → mod2 (bits (regW r)) (regs σ₁ (regName r)) ≡ n → Ok (regs σ₁) → Fits r
              → (base m : ℕ) → (∀ k b′ → slice k b′ m ≡ slice (base + k) b′ n) → (h : String) (hs : List String)
              → (∀ o q → MP.In (HT._,_ o q) (PF (+ base) (mapMaybe (lcRegAt cfg) (h ∷ hs))) → MP.In (HT._,_ o q) (partsAt cfg r))
              → (∀ h′ → In h′ (h ∷ hs) → Σ Reg (λ q → lcRegAt cfg h′ ≡ HM.Just q)) → Σ Reg (λ q → lcRegAt cfg h ≡ HM.Just q)
              → ∀ k b → In (HT._,_ k b) (halfOf pc env (+ m) h) ⊎ In (HT._,_ k b) (halvesFrom pc env (divI (+ m) (pow2 (bitsOf pc h))) hs)
              → BindOK k b σ₁ σ₂
-    halves-h {σ₁} {σ₂} env r n mw ok base m inv h hs S R (q , lq) k b (inj₁ t) =
+    halves-h {σ₁} {σ₂} env r n mw ok fr base m inv h hs S R (q , lq) k b (inj₁ t) =
       const-ok {σ₁} {σ₂} h (modI (+ m) (pow2 (bitsOf pc h)))
-        (half-val {σ₁} r n mw ok base m inv h q lq (S (+ base) q (subst (MP.In (HT._,_ (+ base) q)) (sym (pf-cons base h hs q lq)) MP.in-here)))
+        (half-val {σ₁} r n mw ok fr base m inv h q lq (S (+ base) q (subst (MP.In (HT._,_ (+ base) q)) (sym (pf-cons base h hs q lq)) MP.in-here)))
         k b (in-if (not (memberNM h env)) _ t)
-    halves-h env r n mw ok base m inv h hs S R (q , lq) k b (inj₂ t) =
-      halves-go env r n mw ok (base + bits (regW q)) (shiftRℕ m (bits (regW q)))
+    halves-h env r n mw ok fr base m inv h hs S R (q , lq) k b (inj₂ t) =
+      halves-go env r n mw ok fr (base + bits (regW q)) (shiftRℕ m (bits (regW q)))
         (λ k′ b′ → trans (slice-shift k′ b′ m (bits (regW q))) (trans (inv (bits (regW q) + k′) b′) (cong (λ z → slice z b′ n) (sym (+-assoc base (bits (regW q)) k′)))))
         hs (λ o q′ i → S o q′ (subst (MP.In (HT._,_ o q′)) (sym (pf-cons base h hs q lq)) (MP.in-there i)))
         (λ h′ i → R h′ (in-there i)) k b
@@ -262,7 +263,7 @@ module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK
   halves-cf : ∀ {asg env σ₁ σ₂} → Keeps asg env σ₁ σ₂ → ∀ (w : String) (v : Integer) k b → CF σ₁ w v
             → In (HT._,_ k b) (halvesFrom pc env v (pcSplit pc w)) → BindOK k b σ₁ σ₂
   halves-cf {env = env} {σ₁} K w .(+ n) k b (r , pr , n , refl , lt , mw) t =
-    halves-go env r n (subst (λ z → mod2 (bits (regW r)) (regs σ₁ z) ≡ n) (sym (n-reg w r pr)) mw) (r-ok₁ K) 0 n (λ k′ b′ → refl)
+    halves-go env r n (subst (λ z → mod2 (bits (regW r)) (regs σ₁ z) ≡ n) (sym (n-reg w r pr)) mw) (r-ok₁ K) (n-fit w r pr) 0 n (λ k′ b′ → refl)
       (pcSplit pc w)
       (λ o q i → subst (λ z → MP.In (HT._,_ o q) (PF (+ 0) (mapMaybe (lcRegAt cfg) z)))
                        (trans (l-split LK w) (cong (lcSplit cfg) (sym (n-reg w r pr)))) i)
@@ -411,7 +412,7 @@ module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK
             → slice o (bits (regW q)) C ≡ mod2 (bits (regW q)) (regs σ₁ (regName q))
             → regs σ₁ (regName q) ≡ write r C (regs σ₁) (regName q)
   part-same {σ₁} r C ok lt o q io sl =
-    trans (sym (write-self q (regs σ₁) (slice o (bits (regW q)) C) (regName q) ok (sym sl)))
+    trans (sym (write-self q (regs σ₁) (slice o (bits (regW q)) C) (regName q) ok (fits-part r o q io) (sym sl)))
           (sym (part-write (regs σ₁) (regs σ₁) r o q C ok ok io lt))
 
   whole-o : ∀ {σ₁} (w : String) (r : Reg) (C : ℕ) → pcRegAt pc w ≡ HM.Just r → Ok (regs σ₁) → C < 2 ^ bits (regW r)
@@ -448,7 +449,7 @@ module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK
              → mod2 (bits (regW r)) (+ C) ≡ mod2 (bits (regW r)) (regs σ₁ w)
   whole-fin′ {σ₁} w h0 hs0 r C pr ok ls lt P =
     trans (mod2-id (bits (regW r)) lt)
-    (trans (sym (write-read r C (regs σ₁) ok lt))
+    (trans (sym (write-read r C (regs σ₁) ok (n-fit w r pr) lt))
     (trans (cong (λ z → mod2 (bits (regW r)) (write r C (regs σ₁) z)) (n-reg w r pr))
            (cong (mod2 (bits (regW r)))
                  (sym (halves-law (regs σ₁) (write r C (regs σ₁)) w h0 hs0 ok (write-ok r C (regs σ₁) ok) ls

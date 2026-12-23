@@ -83,8 +83,17 @@ parameter of the module whose theorem needs it.
   the configuration's views are the rows' (`cfg-split`, `cfg-parts`, and
   `lcOverlaps` as `overlapsOf`): `liveCfgA` (`core/Disasm/Decompile/Flow.hs`)
   sets them to the extracted `overlapsOf`, `partsOf` and `splitOf` of the
-  rows, an assignment read, not proved. Until the semantics takes this
-  file (`Fits` in its writes, a file per function), the laws are still
+  rows, an assignment read, not proved. The semantics now has `Fits`: an
+  assignment, and a call's results, write a register only where it fits
+  its name's width (a premise of the run rule, as CompCert's `Val.has_type`
+  on a register write), and `Sem.RegFile`'s laws ask for it where the
+  concrete file does. The passes take it from the source run, or from
+  premises that say where new names fit: propagation's copies and the
+  model's registers (`FreshOK.fresh-fit`, `reg-fit`), webs' names
+  (`defFit`), separation's variables (`f-fit-w`, `f-fit-p`, `f-fit`, and
+  the return registers in `RetOK`), a call's results machine registers
+  (`ResRegsOf`). They are discharged with a file per function and its
+  width check (item 6, steps 2 and 4). Until then the laws, and these, are
   premises of the theorems.
 - **Floats** (`FloatsOK`): the evaluator's float operations are the model's.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which

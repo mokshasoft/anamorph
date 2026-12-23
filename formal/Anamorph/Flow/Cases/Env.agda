@@ -224,8 +224,8 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
   write-other σ r u n h = frame r u (regs σ) n h
 
   -- Written a value of its width, a register reads as it.
-  write-same : ∀ σ r u → Ok (regs σ) → u < 2 ^ bits (regW r) → evalS (setReg r u σ) (RegE r) ≡ just u
-  write-same σ r u o lt = cong just (write-read r u (regs σ) o lt)
+  write-same : ∀ σ r u → Ok (regs σ) → (Fits r × u < 2 ^ bits (regW r)) → evalS (setReg r u σ) (RegE r) ≡ just u
+  write-same σ r u o lt = cong just (write-read r u (regs σ) o (proj₁ lt) (proj₂ lt))
 
   -- An expression that reads none of what is written has its value.
   write-eval : ∀ σ r u e → anyIn (map regName (regsOf e)) (lcOverlaps cfg (regName r)) ≡ False
@@ -266,11 +266,11 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
   ins-ok env k b K B k′ b′ i = ins-case env k b k′ b′ K B (in-insert (k′ HT., b′) k b env i)
 
   -- The register written, bound to what it was given.
-  new-b : ∀ {σ₀} σ r u e′ → NewV σ₀ e′ u → eqW (widthOf e′) (regW r) ≡ True → Ok (regs σ) → u < 2 ^ bits (regW r)
+  new-b : ∀ {σ₀} σ r u e′ → NewV σ₀ e′ u → eqW (widthOf e′) (regW r) ≡ True → Ok (regs σ) → (Fits r × u < 2 ^ bits (regW r))
         → evalS σ₀ e′ ≡ evalS (setReg r u σ) (RegE r) → BOK σ₀ (setReg r u σ) (regName r) (MkBind r e′)
   new-b σ r u e′ nv w o lt ev = bok refl (subst (e′ ∶_) (eqW-sound (widthOf e′) (regW r) w) (n-ty nv)) ev
 
-  set-by : ∀ {σ} env r u e′ → EnvOK env (setReg r u σ) (setReg r u σ) → NewV σ e′ u → Ok (regs σ) → u < 2 ^ bits (regW r)
+  set-by : ∀ {σ} env r u e′ → EnvOK env (setReg r u σ) (setReg r u σ) → NewV σ e′ u → Ok (regs σ) → (Fits r × u < 2 ^ bits (regW r))
          → (c : Bool) → (small e′ && eqW (widthOf e′) (regW r) && not (anyIn (map regName (regsOf e′)) (lcOverlaps cfg (regName r)))) ≡ c
          → EnvOK (if c then insertNM (regName r) (MkBind r e′) env else env) (setReg r u σ) (setReg r u σ)
   set-by env r u e′ K nv o lt False h = K
@@ -281,7 +281,7 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
              (trans (write-eval σ r u e′ (not-T (&&-r (eqW (widthOf e′) (regW r)) _ (&&-r (small e′) _ h))))
                     (trans (n-val nv) (sym (write-same σ r u o lt)))))
 
-  known-m : ∀ {σ} env r u → EnvOK env σ σ → Ok (regs σ) → u < 2 ^ bits (regW r) → (m : HM.Maybe Expr) → (∀ e′ → m ≡ HM.Just e′ → NewV σ e′ u)
+  known-m : ∀ {σ} env r u → EnvOK env σ σ → Ok (regs σ) → (Fits r × u < 2 ^ bits (regW r)) → (m : HM.Maybe Expr) → (∀ e′ → m ≡ HM.Just e′ → NewV σ e′ u)
           → EnvOK (knownSet r (lcOverlaps cfg (regName r)) (forgetK (lcOverlaps cfg (regName r)) env) m) (setReg r u σ) (setReg r u σ)
   known-m env r u K o lt HM.Nothing   nv = forget-ok env r u K
   known-m env r u K o lt (HM.Just e′) nv =
@@ -294,15 +294,15 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
 
   -- A statement keeps the register file's states.
   ok-step : ∀ {σ σ′ es} s → Ok (regs σ) → CallsOK s → Exec1 σ s σ′ es → Ok (regs σ′)
-  ok-step (Assign r e)     o t (xAssign {v = u} _)            = write-ok r u _ o
+  ok-step (Assign r e)     o t (xAssign {v = u} _ _)            = write-ok r u _ o
   ok-step (Store a e)      o t (xStore _ _)                   = o
-  ok-step (Call t c as rs) o s (xCall {σ′ = σc} et _ d) = put-ok σc rs σc (call-ok s et o d)
+  ok-step (Call t c as rs) o s (xCall {σ′ = σc} et _ d _) = put-ok σc rs σc (call-ok s et o d)
   ok-step (Comment x)      o t xComment                       = o
   ok-step (Intrinsic x)    o t xIntrinsic                     = o
 
   knownS-ok : ∀ {σ σ′ es} env s → Ok (regs σ) → CallsOK s → EnvOK env σ σ → Exec1 σ s σ′ es → EnvOK (knownS cfg env s) σ′ σ′
-  knownS-ok {σ} env (Assign r e) o te K (xAssign {v = u} eu) =
-    known-m env r u K o (range (mach F σ) te eu) (if pureV e then substR MI env [] e else HM.Nothing)
+  knownS-ok {σ} env (Assign r e) o te K (xAssign {v = u} eu f) =
+    known-m env r u K o (f , range (mach F σ) te eu) (if pureV e then substR MI env [] e else HM.Nothing)
             (pure-new env [] e K (clean-refl σ) (λ _ → refl) eu (pureV e) refl)
   knownS-ok env (Store _ _)      o t K x = empty-ok _ _
   knownS-ok env Ret              o t K x = empty-ok _ _
@@ -368,8 +368,8 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
     setsR-ok : ∀ L {σ₀ σ σ′ es} env d ss {env′ d′} → setsR cfg env d ss ≡ HM.Just (env′ HT., d′) → AllCalls ss → Ok (regs σ)
              → EnvOK env σ₀ σ → Clean d σ₀ σ → SameMem σ σ₀ → NoLive L ss → Exec σ ss σ′ es → RegRes L σ₀ σ env′ d′ σ′ es
     setsR-ok L env d [] refl _ o K c hm nl xNil = reg-res K c hm o refl (λ _ _ → refl)
-    setsR-ok L {σ = σ} env d (Assign r e ∷ ss) h (calls-∷ te cs) o K c hm nl (xCons (xAssign {v = u} eu) xs) =
-      setR-ok L env d r ss u o (range (mach F σ) te eu) K c hm (λ q i → nl q (in-there i)) (λ n t → nl r in-here n t)
+    setsR-ok L {σ = σ} env d (Assign r e ∷ ss) h (calls-∷ te cs) o K c hm nl (xCons (xAssign {v = u} eu f) xs) =
+      setR-ok L env d r ss u o (f , range (mach F σ) te eu) K c hm (λ q i → nl q (in-there i)) (λ n t → nl r in-here n t)
               (if pureV e then substR MI env d e else HM.Nothing) (pure-new env d e K c hm eu (pureV e) refl) h cs xs
     setsR-ok L env d (Store _ _ ∷ _)     () _ _ _ _ _ _ _
     setsR-ok L env d (Ret ∷ _)           () _ _ _ _ _ _ _
@@ -381,7 +381,7 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
     setsR-ok L env d (Comment _ ∷ _)     () _ _ _ _ _ _ _
     setsR-ok L env d (Todo _ _ ∷ _)      () _ _ _ _ _ _ _
 
-    setR-ok : ∀ L {σ₀ σ σ′ es} env d r ss u {env′ d′} → Ok (regs σ) → u < 2 ^ bits (regW r)
+    setR-ok : ∀ L {σ₀ σ σ′ es} env d r ss u {env′ d′} → Ok (regs σ) → (Fits r × u < 2 ^ bits (regW r))
             → EnvOK env σ₀ σ → Clean d σ₀ σ → SameMem σ σ₀ → NoLive L ss
             → (∀ n → n ∈N L → n ∉N lcOverlaps cfg (regName r))
             → (m : HM.Maybe Expr) → (∀ e′ → m ≡ HM.Just e′ → NewV σ₀ e′ u)
@@ -391,7 +391,7 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
     setR-ok L env d r ss u o lt K c hm nl nr (HM.Just e′) nv h  cs xs =
       setR-by L env d r ss u e′ o lt K c hm nl nr (nv e′ refl) (small e′ && eqW (widthOf e′) (regW r)) refl h cs xs
 
-    setR-by : ∀ L {σ₀ σ σ′ es} env d r ss u e′ {env′ d′} → Ok (regs σ) → u < 2 ^ bits (regW r)
+    setR-by : ∀ L {σ₀ σ σ′ es} env d r ss u e′ {env′ d′} → Ok (regs σ) → (Fits r × u < 2 ^ bits (regW r))
             → EnvOK env σ₀ σ → Clean d σ₀ σ → SameMem σ σ₀ → NoLive L ss
             → (∀ n → n ∈N L → n ∉N lcOverlaps cfg (regName r)) → NewV σ₀ e′ u
             → (b : Bool) → (small e′ && eqW (widthOf e′) (regW r)) ≡ b

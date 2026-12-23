@@ -73,7 +73,7 @@ open import Anamorph.Flow.Cases.Env using (module CEnv)
 open import Anamorph.Flow.Cases.Sound.Base hiding (module CasesSound)
 import Anamorph.Flow.Cases.Sound.Base as B
 
-module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
+module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) (RA : ResRegsOf cfg) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd Wd
@@ -82,7 +82,7 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
   open Back cfg F RF Wd Wd (mach F σ₀) (PartsOK.CA cfg F RF Wd Wd FO σ₀)
   open CEnv cfg F RF Wd FO
 
-  module Inst (pe : PartsEquiv) (bs : List Block) (a0 : Integer) (x : Expr) (cs : Cases) (lv : AddrMap NameSet)
+  module Inst (pe : PartsEquiv) (ra : ResRegs) (bs : List Block) (a0 : Integer) (x : Expr) (cs : Cases) (lv : AddrMap NameSet)
               (calls : ∀ b → In b bs → AllCalls (bStmts b)) (px : pureX x ≡ True) (T : Tree)
               (hT : treeOf cfg bs a0 x cs (lookupM a0 (byAddr bs)) ≡ HM.Just T)
               (agT : agreesAt x cs T (pointsT T ++ keyPoints cs) ≡ True)
@@ -90,7 +90,7 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
                                       (startsOf cfg lv (casesOut a0 x cs bs)) (caseTargets cs))
                            (innerKids T) ≡ True)
               (valid : validLive cfg (casesOut a0 x cs bs) lv ≡ True) where
-    open B.CasesSound.Inst cfg F RF Wd FO pe bs a0 x cs lv calls px T hT agT deadT valid
+    open B.CasesSound.Inst cfg F RF Wd FO pe ra bs a0 x cs lv calls px T hT agT deadT valid
 
     -- -----------------------------------------------------------------------
     -- The runs
@@ -137,13 +137,13 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
       c-runs {a} ag (rOut h) = c-out (missU a (o-miss a h)) (subst (λ M → Agree cfg RF M _ _) (outAt a (o-miss a h)) ag)
       c-runs {a} ag (rStop {b = b} h xr) =
         c-stop a (setTermAt a0 tsw b) (o-at a b h)
-          (backBlock-ok pe (endO (setTermAt a0 tsw b)) (bStmts (setTermAt a0 tsw b))
+          (backBlock-ok pe ra (endO (setTermAt a0 tsw b)) (bStmts (setTermAt a0 tsw b))
                         (subst AllCalls (sym (set-stmts a0 tsw b)) (calls-at a b h))
                         (subst (λ M → Agree cfg RF M _ _) (startO a (setTermAt a0 tsw b) (o-at a b h)) ag)
                         (subst (λ ss → Exec _ ss _ _) (sym (set-stmts a0 tsw b)) xr))
       c-runs {a} ag (rStopIn {b = b} h c) =
         c-cut a (setTermAt a0 tsw b) (o-at a b h)
-          (backBlock-cut pe (endO (setTermAt a0 tsw b)) (bStmts (setTermAt a0 tsw b))
+          (backBlock-cut pe ra (endO (setTermAt a0 tsw b)) (bStmts (setTermAt a0 tsw b))
                         (subst AllCalls (sym (set-stmts a0 tsw b)) (calls-at a b h))
                         (subst (λ M → Agree cfg RF M _ _) (startO a (setTermAt a0 tsw b) (o-at a b h)) ag)
                         (subst (λ ss → ExecCut _ ss _) (sym (set-stmts a0 tsw b)) c))
@@ -155,14 +155,14 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
       c-block a b h xr g th ag (inj₂ f) = c-gen a b h (gen-at a b h f) xr g th ag
       c-block a b h xr g th ag (inj₁ t) =
         c-root a b h t xr g th ag
-          (backBlock-ok pe (endO (rootB b)) (bStmts b) (calls-at a b h)
+          (backBlock-ok pe ra (endO (rootB b)) (bStmts b) (calls-at a b h)
                         (subst (λ M → Agree cfg RF M _ _) (startO a (rootB b) (root-at a b h t)) ag) xr)
 
       -- A block of the others: as dse.
       c-gen : ∀ {σ₁ σ₂ σ₁′ e e′ nx fin} a b → lookupM a byB ≡ HM.Just b → lookupM a byO ≡ HM.Just b → Exec σ₁ (bStmts b) σ₁′ e
             → Go σ₁′ (bTerm b) nx → Then bs nx σ₁′ e′ fin → Agree cfg RF (L a) σ₁ σ₂ → Done us a σ₂ (e ++ˡ e′) fin
       c-gen a b h ho xr g th ag =
-        c-gen-out a b ho (backBlock-ok pe (endO b) (bStmts b) (calls-at a b h) (subst (λ M → Agree cfg RF M _ _) (startO a b ho) ag) xr) g th
+        c-gen-out a b ho (backBlock-ok pe ra (endO b) (bStmts b) (calls-at a b h) (subst (λ M → Agree cfg RF M _ _) (startO a b ho) ag) xr) g th
 
       c-gen-out : ∀ {σ₂ σ₁′ e e′ nx fin} a b → lookupM a byO ≡ HM.Just b → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endO b)) σ₁′
                 → Go σ₁′ (bTerm b) nx → Then bs nx σ₁′ e′ fin → Done us a σ₂ (e ++ˡ e′) fin
@@ -407,7 +407,7 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
            → Done (map (dseWith cfg lv) (casesOut a0 x cs bs)) a σ e fin
   check-by bs a0 x cs lv calls px HM.Nothing  ht ()
   check-by bs a0 x cs lv calls px (HM.Just T) ht hc o r =
-    Inst.cases-run PE bs a0 x cs lv calls px T ht
+    Inst.cases-run PE RA bs a0 x cs lv calls px T ht
       (b-&&-l (agreesAt x cs T (pointsT T ++ keyPoints cs)) _ hc)
       (b-&&-l _ _ (b-&&-r (agreesAt x cs T (pointsT T ++ keyPoints cs)) _ hc))
       (b-&&-r _ _ (b-&&-r (agreesAt x cs T (pointsT T ++ keyPoints cs)) _ hc))
@@ -436,12 +436,12 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
 -- The blocks run in the input's world are run in the output's from the same
 -- state (SameWorld); there casesStep is sound (the output's world respects
 -- the convention: AllCalls, of it).
-module CasesEntry (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
+module CasesEntry (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) (RA : ResRegsOf cfg) where
   open RegFile RF
   open SameW cfg F RF Wd Wd′ using (Sm; same-ok; FinSm; SameWorld; runs-world; module SG)
   open Dse cfg F RF Wd′ Wd′ FO using (Done)
   open Steps cfg F RF Wd′ Wd′ using (AllCalls)
-  open CasesSound cfg F RF Wd′ FO using (cases-ok)
+  open CasesSound cfg F RF Wd′ FO RA using (cases-ok)
 
   record CasesTo (us : List Block) (a : Integer) (σ : St) (e : List Event) (fin : Final) : Set where
     constructor cases-to

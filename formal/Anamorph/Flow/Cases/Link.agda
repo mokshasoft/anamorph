@@ -25,6 +25,7 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Cases.Sound using (module CasesSound)
+open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Prim.Names using (lookupM)
@@ -39,7 +40,7 @@ import Haskell.Prim.Maybe as HM
 module CasesLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                  (progP progQ : List Func)
                  (spMach : regName (pSp P) ∈N lcAll cfg)
-                 (spNV : pVirtual P (regName (pSp P)) ≡ False) where
+                 (spNV : pVirtual P (regName (pSp P)) ≡ False) (RA : ResRegsOf cfg) where
   open SameLink cfg F RF P E progP progQ spMach spNV
 
   done-sim : ∀ n {bs′ a τ e fin} → Dse.Done cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO bs′ a τ e fin
@@ -50,7 +51,7 @@ module CasesLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
             → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F RF (PQ.callsAt n) (PQ.callsAt n) (bStmts b))
             → FunSim f (MkFunc (fEntry f) us (fRets f))
   cases-fun f a0 x cs us h K RN calls =
-    match-world f us K RN (λ n o r → done-sim n (CasesSound.cases-ok cfg F RF (PQ.callsAt n) FO (fBlocks f) a0 x cs us h (calls n) o r))
+    match-world f us K RN (λ n o r → done-sim n (CasesSound.cases-ok cfg F RF (PQ.callsAt n) FO RA (fBlocks f) a0 x cs us h (calls n) o r))
 
   -- One step, of every function (where to look, the analysis's): its
   -- cases where the step finds them, else as it was. The whole program.

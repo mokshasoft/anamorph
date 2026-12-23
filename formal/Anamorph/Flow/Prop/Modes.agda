@@ -53,10 +53,10 @@ module Modes (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
   module T′ = Theorem cfg pc′ F RF Wd Wd′ FK′ FO pm LK′ n-reg n-rnf′ n-rnr′
   module R  = Rels cfg pc F RF
   module R′ = Rels cfg pc′ F RF
-  module B  = BlockSim cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr) LK
-  module B′ = BlockSim cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′) LK′
-  module S  = Stmts cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr) LK
-  module S′ = Stmts cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′) LK′
+  module B  = BlockSim cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr (Copy.reg-fit FK)) LK
+  module B′ = BlockSim cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′ (Copy.reg-fit FK′)) LK′
+  module S  = Stmts cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr (Copy.reg-fit FK)) LK
+  module S′ = Stmts cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′ (Copy.reg-fit FK′)) LK′
   open Graph cfg F RF Wd using (Runs)
   module OG = Graph cfg F RF Wd′
 

@@ -280,12 +280,12 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- From the write to the use
 
   -- The write left out, from states that agree.
-  drop-mid-S : ∀ {σ τ} r e v → e ∶ regW r → evalS σ e ≡ just v → Same σ τ → Mid r e v (setReg r v σ) τ
-  drop-mid-S {σ} {τ} r e v te h S =
+  drop-mid-S : ∀ {σ τ} r e v → e ∶ regW r → evalS σ e ≡ just v → Fits r → Same σ τ → Mid r e v (setReg r v σ) τ
+  drop-mid-S {σ} {τ} r e v te h f S =
     mid (off (λ n no → trans (frame r v (regs σ) n (¬∈→∉ n (lcOverlaps cfg (regName r)) no)) (s-regs S n))
              (s-mem S) (write-ok r v (regs σ) (s-ok₁ S)) (s-ok₂ S))
         (trans (sym (same-ev S e)) h)
-        (write-read r v (regs σ) (s-ok₁ S) (range (mach F σ) te h))
+        (write-read r v (regs σ) (s-ok₁ S) f (range (mach F σ) te h))
 
   record MidR (r : Reg) (e : Expr) (v : ℕ) (τ : St) (b a : List Stmt) (σ′ : St) (ev : List Event) : Set where
     constructor mid-r
@@ -404,22 +404,22 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                (HM.Just ((b ++ (mapStmtE (subF fc r e) u ∷ rest′)) ,ʰ t)) af)
 
   fold-cut2 : FoldWorld → ∀ out r e rest t b a → CutR (readsR fc (regName r)) rest b a → {p : List Stmt HT.× Term} → ∀ {v σ τ σ′ ev}
-            → e ∶ regW r → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → Exec (setReg r v σ) rest σ′ ev
+            → e ∶ regW r → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → Fits r → Exec (setReg r v σ) rest σ′ ev
             → (all (okMid fc r e) b ≡ True) × (afterFold fc out r e b a t ≡ HM.Just p) → FoldR out τ ev σ′ t p
-  fold-cut2 W out r e rest t b a c {v = v} te ar ty S hv xs (okb , af) =
-    fold-after W out r e b a t af te (λ s i → ar s (cut-ina c i)) ty (mid-walk rest b a c okb (drop-mid-S r e v te hv S) xs)
+  fold-cut2 W out r e rest t b a c {v = v} te ar ty S hv f xs (okb , af) =
+    fold-after W out r e b a t af te (λ s i → ar s (cut-ina c i)) ty (mid-walk rest b a c okb (drop-mid-S r e v te hv f S) xs)
 
   fold-cut : FoldWorld → ∀ out r e rest t {p v σ τ σ′ ev} → tryFold fc out r e rest t ≡ HM.Just p → e ∶ regW r
-           → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → Exec (setReg r v σ) rest σ′ ev
+           → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → Fits r → Exec (setReg r v σ) rest σ′ ev
            → CutOf (readsR fc (regName r)) rest → FoldR out τ ev σ′ t p
-  fold-cut W out r e rest t {v = v} h te ar ty S hv xs (b , a , eq , c) =
-    fold-cut2 W out r e rest t b a c te ar ty S hv xs
+  fold-cut W out r e rest t {v = v} h te ar ty S hv f xs (b , a , eq , c) =
+    fold-cut2 W out r e rest t b a c te ar ty S hv f xs
       (if-just (all (okMid fc r e) b) (afterFold fc out r e b a t) (trans (cong (λ q → foldCut fc out r e q t) (sym eq)) h))
 
   fold-sim : FoldWorld → ∀ out r e rest t {p} → tryFold fc out r e rest t ≡ HM.Just p → e ∶ regW r
            → AllOK rest → TermOK t → ∀ {σ τ σ′ ev} → Same σ τ → Exec σ (Assign r e ∷ rest) σ′ ev → FoldR out τ ev σ′ t p
-  fold-sim W out r e rest t h te ar ty S (xCons (xAssign hv) xs) =
-    fold-cut W out r e rest t h te ar ty S hv xs (cut-ok (readsR fc (regName r)) rest)
+  fold-sim W out r e rest t h te ar ty S (xCons (xAssign hv f) xs) =
+    fold-cut W out r e rest t h te ar ty S hv f xs (cut-ok (readsR fc (regName r)) rest)
 
   -- -------------------------------------------------------------------------
   -- One fold, the run cut inside a call
@@ -533,22 +533,22 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                (HM.Just ((b ++ (mapStmtE (subF fc r e) u ∷ rest′)) ,ʰ t)) af)
 
   fold-cut2-c : FoldWorld → ∀ out r e rest t b a → CutR (readsR fc (regName r)) rest b a → {p : List Stmt HT.× Term} → ∀ {v σ τ ev}
-              → e ∶ regW r → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → ExecCut (setReg r v σ) rest ev
+              → e ∶ regW r → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → Fits r → ExecCut (setReg r v σ) rest ev
               → (all (okMid fc r e) b ≡ True) × (afterFold fc out r e b a t ≡ HM.Just p) → FoldC τ ev p
-  fold-cut2-c W out r e rest t b a c {v = v} te ar ty S hv xs (okb , af) =
-    fold-after-cut W out r e b a t af te (λ s i → ar s (cut-ina c i)) ty (mid-walk-cut rest b a c okb (drop-mid-S r e v te hv S) xs)
+  fold-cut2-c W out r e rest t b a c {v = v} te ar ty S hv f xs (okb , af) =
+    fold-after-cut W out r e b a t af te (λ s i → ar s (cut-ina c i)) ty (mid-walk-cut rest b a c okb (drop-mid-S r e v te hv f S) xs)
 
   fold-cut-c : FoldWorld → ∀ out r e rest t {p v σ τ ev} → tryFold fc out r e rest t ≡ HM.Just p → e ∶ regW r
-             → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → ExecCut (setReg r v σ) rest ev
+             → AllOK rest → TermOK t → Same σ τ → evalS σ e ≡ just v → Fits r → ExecCut (setReg r v σ) rest ev
              → CutOf (readsR fc (regName r)) rest → FoldC τ ev p
-  fold-cut-c W out r e rest t {v = v} h te ar ty S hv xs (b , a , eq , c) =
-    fold-cut2-c W out r e rest t b a c te ar ty S hv xs
+  fold-cut-c W out r e rest t {v = v} h te ar ty S hv f xs (b , a , eq , c) =
+    fold-cut2-c W out r e rest t b a c te ar ty S hv f xs
       (if-just (all (okMid fc r e) b) (afterFold fc out r e b a t) (trans (cong (λ q → foldCut fc out r e q t) (sym eq)) h))
 
   fold-sim-cut : FoldWorld → ∀ out r e rest t {p} → tryFold fc out r e rest t ≡ HM.Just p → e ∶ regW r
                → AllOK rest → TermOK t → ∀ {σ τ ev} → Same σ τ → ExecCut σ (Assign r e ∷ rest) ev → FoldC τ ev p
-  fold-sim-cut W out r e rest t h te ar ty S (cThere (xAssign hv) xs) =
-    fold-cut-c W out r e rest t h te ar ty S hv xs (cut-ok (readsR fc (regName r)) rest)
+  fold-sim-cut W out r e rest t h te ar ty S (cThere (xAssign hv f) xs) =
+    fold-cut-c W out r e rest t h te ar ty S hv f xs (cut-ok (readsR fc (regName r)) rest)
   fold-sim-cut W out r e rest t h te ar ty S (cHere ())
 
   -- -------------------------------------------------------------------------
@@ -753,9 +753,9 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
              → FoldR out τ (e₁ ++ˡ ev) σ′ t (goTry fc out n (Assign r e) rest t m)
       go-try W out n r e rest t ao ty S x xs HM.Nothing h =
         cons-R (goF fc out n rest t) (exec1-same W S x) (λ S′ → go-sim W out n rest t (λ s i → ao s (in-there i)) ty S′ xs)
-      go-try W out n r e rest t ao ty S (xAssign hv) xs (HM.Just (ss₂ ,ʰ t₂)) h =
+      go-try W out n r e rest t ao ty S (xAssign hv f) xs (HM.Just (ss₂ ,ʰ t₂)) h =
         go-fold W out n ss₂ t₂ (fold-ok out r e rest t h (proj₂ (toSt (Assign r e) (ao (Assign r e) in-here))) (λ s i → ao s (in-there i)) ty) (s-ok₂ S)
-          (fold-sim W out r e rest t h (proj₂ (toSt (Assign r e) (ao (Assign r e) in-here))) (λ s i → toSt s (ao s (in-there i))) ty S (xCons (xAssign hv) xs))
+          (fold-sim W out r e rest t h (proj₂ (toSt (Assign r e) (ao (Assign r e) in-here))) (λ s i → toSt s (ao s (in-there i))) ty S (xCons (xAssign hv f) xs))
 
       go-fold : FoldWorld → ∀ out (n : Fuel) ss₂ t₂ → OKs (ss₂ ,ʰ t₂) → ∀ {τ σ′ ev t} → Ok (regs τ) → FoldR out τ ev σ′ t (ss₂ ,ʰ t₂)
               → FoldR out τ ev σ′ t (goF fc out n ss₂ t₂)
@@ -823,11 +823,11 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                  → FoldC τ (e₁ ++ˡ ev) (goTry fc out n (Assign r e) rest t m)
       go-try-cut W out n r e rest t ao ty S x xs HM.Nothing h =
         cons-C (goF fc out n rest t) (exec1-same W S x) (λ S′ → go-cut W out n rest t (λ s i → ao s (in-there i)) ty S′ xs)
-      go-try-cut W out n r e rest t ao ty S (xAssign hv) xs (HM.Just (ss₂ ,ʰ t₂)) h =
+      go-try-cut W out n r e rest t ao ty S (xAssign hv f) xs (HM.Just (ss₂ ,ʰ t₂)) h =
         go-cut W out n ss₂ t₂ (proj₁ (fold-ok out r e rest t h (proj₂ (toSt (Assign r e) (ao (Assign r e) in-here))) (λ s i → ao s (in-there i)) ty))
                (proj₂ (fold-ok out r e rest t h (proj₂ (toSt (Assign r e) (ao (Assign r e) in-here))) (λ s i → ao s (in-there i)) ty))
                (same-refl (s-ok₂ S))
-               (fold-sim-cut W out r e rest t h (proj₂ (toSt (Assign r e) (ao (Assign r e) in-here))) (λ s i → toSt s (ao s (in-there i))) ty S (cThere (xAssign hv) xs))
+               (fold-sim-cut W out r e rest t h (proj₂ (toSt (Assign r e) (ao (Assign r e) in-here))) (λ s i → toSt s (ao s (in-there i))) ty S (cThere (xAssign hv f) xs))
 
     -- What goF gives keeps P too.
     cons-oks : ∀ s (p : List Stmt HT.× Term) → P s → OKs p → OKs (consS s p)

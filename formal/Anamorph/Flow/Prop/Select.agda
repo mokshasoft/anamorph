@@ -255,36 +255,36 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
             (HT.snd (||-F {k == regName r} (proj₂ (forget-in (regName r ∷ pcOverlaps pc (regName r)) env h)))))))
 
   -- A mode written a constant: holds it.
-  new-set : ∀ {σ v} (r : Reg) (e′ : Expr) → Ok (regs σ) → e′ ∶ regW r → isConstE e′ ≡ True → ev σ e′ ≡ just v
+  new-set : ∀ {σ v} (r : Reg) (e′ : Expr) → Ok (regs σ) → Fits r → e′ ∶ regW r → isConstE e′ ≡ True → ev σ e′ ≡ just v
           → SB (regName r) (MkBind r e′) (setReg r v σ)
-  new-set {σ} {v} r e′ ok te c h =
-    sb-ok refl te c (trans (const-ev (setReg r v σ) σ e′ c) (trans h (cong just (sym (write-read r v (regs σ) ok (range (mach F σ) te h))))))
+  new-set {σ} {v} r e′ ok f te c h =
+    sb-ok refl te c (trans (const-ev (setReg r v σ) σ e′ c) (trans h (cong just (sym (write-read r v (regs σ) ok f (range (mach F σ) te h))))))
 
-  new-eq : ∀ {σ v} (r : Reg) (e′ : Expr) → Ok (regs σ) → e′ ∶ regW r → isConstE e′ ≡ True → ev σ e′ ≡ just v
+  new-eq : ∀ {σ v} (r : Reg) (e′ : Expr) → Ok (regs σ) → Fits r → e′ ∶ regW r → isConstE e′ ≡ True → ev σ e′ ≡ just v
          → ∀ k b → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r e′) → SB k b (setReg r v σ)
-  new-eq r e′ ok te c h .(regName r) .(MkBind r e′) refl = new-set r e′ ok te c h
+  new-eq r e′ ok f te c h .(regName r) .(MkBind r e′) refl = new-set r e′ ok f te c h
 
-  new-or : ∀ {σ v} (r : Reg) (e′ : Expr) (env : Env) → Ok (regs σ) → e′ ∶ regW r → isConstE e′ ≡ True → ev σ e′ ≡ just v → SOK env σ
+  new-or : ∀ {σ v} (r : Reg) (e′ : Expr) (env : Env) → Ok (regs σ) → Fits r → e′ ∶ regW r → isConstE e′ ≡ True → ev σ e′ ≡ just v → SOK env σ
          → ∀ k b → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r e′) ⊎ Has k b (forget (regName r ∷ pcOverlaps pc (regName r)) env)
          → SB k b (setReg r v σ)
-  new-or r e′ env ok te c h E k b (inj₁ q) = new-eq r e′ ok te c h k b q
-  new-or {v = v} r e′ env ok te c h E k b (inj₂ t) = kept-set r v env E k b t
+  new-or r e′ env ok f te c h E k b (inj₁ q) = new-eq r e′ ok f te c h k b q
+  new-or {v = v} r e′ env ok f te c h E k b (inj₂ t) = kept-set r v env E k b t
 
   -- What the pass knows after a write.
-  sel-env : ∀ {σ v} (r : Reg) (e′ : Expr) (env : Env) → Ok (regs σ) → e′ ∶ regW r → ev σ e′ ≡ just v → SOK env σ
+  sel-env : ∀ {σ v} (r : Reg) (e′ : Expr) (env : Env) → Ok (regs σ) → Fits r → e′ ∶ regW r → ev σ e′ ≡ just v → SOK env σ
           → (m c : Bool) → isConstE e′ ≡ c
           → SOK (if m && c then bind r e′ (forget (regName r ∷ pcOverlaps pc (regName r)) env)
                  else forget (regName r ∷ pcOverlaps pc (regName r)) env) (setReg r v σ)
-  sel-env r e′ env ok te h E True  True  q k b t =
-    new-or r e′ env ok te q h E k b (in-insert (HT._,_ k b) (regName r) (MkBind r e′) (forget (regName r ∷ pcOverlaps pc (regName r)) env) t)
-  sel-env {v = v} r e′ env ok te h E True  False q k b t = kept-set r v env E k b t
-  sel-env {v = v} r e′ env ok te h E False c     q k b t = kept-set r v env E k b t
+  sel-env r e′ env ok f te h E True  True  q k b t =
+    new-or r e′ env ok f te q h E k b (in-insert (HT._,_ k b) (regName r) (MkBind r e′) (forget (regName r ∷ pcOverlaps pc (regName r)) env) t)
+  sel-env {v = v} r e′ env ok f te h E True  False q k b t = kept-set r v env E k b t
+  sel-env {v = v} r e′ env ok f te h E False c     q k b t = kept-set r v env E k b t
 
-  sel-mode : ∀ {σ τ0 e0 v} (s0 : State) (S : SimS σ τ0 e0 s0) (r : Reg) (e′ : Expr) → e′ ∶ regW r → ev σ e′ ≡ just v
+  sel-mode : ∀ {σ τ0 e0 v} (s0 : State) (S : SimS σ τ0 e0 s0) (r : Reg) (e′ : Expr) → e′ ∶ regW r → ev σ e′ ≡ just v → Fits r
            → SimS (setReg r v σ) τ0 (e0 ++ˡ []) (selMode pc s0 r e′)
-  sel-mode s0 S r e′ te h =
-    emit s0 S (Assign r e′) _ (xAssign (trans (sym (ev-same (s-same S) e′)) h)) (same-set r _ (s-same S))
-      (sel-env r e′ (snd s0) (s-ok₁ (s-same S)) te h (s-env S) (elem (regName r) (pcModes pc)) (isConstE e′) refl)
+  sel-mode s0 S r e′ te h f =
+    emit s0 S (Assign r e′) _ (xAssign (trans (sym (ev-same (s-same S) e′)) h) f) (same-set r _ (s-same S))
+      (sel-env r e′ (snd s0) (s-ok₁ (s-same S)) f te h (s-env S) (elem (regName r) (pcModes pc)) (isConstE e′) refl)
 
   -- A register written what it reads: dropped.
   named-eq : ∀ (e : Expr) (r2 : Reg) → regNamed e ≡ HM.Just r2 → e ≡ RegE r2
@@ -314,31 +314,31 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
          → mod2 (bits (regW r)) (regs σ (regName r)) ≡ v
   self-v {σ} r r2 nm w h = trans (cong₂ (λ u n → mod2 (bits u) (regs σ n)) (sym w) nm) (just-inj′ h)
 
-  self-same : ∀ {σ τ v} (r : Reg) → Same σ τ → mod2 (bits (regW r)) (regs σ (regName r)) ≡ v → Same (setReg r v σ) τ
-  self-same {σ} {τ} {v} r S wv =
-    mkSame (λ n → trans (write-self r (regs σ) v n (s-ok₁ S) wv) (s-regs S n)) (s-mem S) (write-ok r v (regs σ) (s-ok₁ S)) (s-ok₂ S)
+  self-same : ∀ {σ τ v} (r : Reg) → Fits r → Same σ τ → mod2 (bits (regW r)) (regs σ (regName r)) ≡ v → Same (setReg r v σ) τ
+  self-same {σ} {τ} {v} r f S wv =
+    mkSame (λ n → trans (write-self r (regs σ) v n (s-ok₁ S) f wv) (s-regs S n)) (s-mem S) (write-ok r v (regs σ) (s-ok₁ S)) (s-ok₂ S)
 
-  self-env : ∀ {σ v} (r : Reg) (env : Env) → Ok (regs σ) → mod2 (bits (regW r)) (regs σ (regName r)) ≡ v → SOK env σ → SOK env (setReg r v σ)
-  self-env {σ} {v} r env ok wv E k b t = sb-move (E k b t) (write-self r (regs σ) v (regName (bReg b)) ok wv)
+  self-env : ∀ {σ v} (r : Reg) (env : Env) → Ok (regs σ) → Fits r → mod2 (bits (regW r)) (regs σ (regName r)) ≡ v → SOK env σ → SOK env (setReg r v σ)
+  self-env {σ} {v} r env ok f wv E k b t = sb-move (E k b t) (write-self r (regs σ) v (regName (bReg b)) ok f wv)
 
   self-sim : ∀ {σ τ0 e0 v} (s0 : State) (S : SimS σ τ0 e0 s0) (r r2 : Reg) (e′ : Expr) → e′ ≡ RegE r2 → e′ ∶ regW r → ev σ e′ ≡ just v
-           → regName r ≡ regName r2 → SimS (setReg r v σ) τ0 (e0 ++ˡ []) s0
-  self-sim {σ} s0 S r r2 .(RegE r2) refl te h nm =
-    skip s0 S (snd s0) (self-same r (s-same S) (self-v {σ} r r2 nm (reg-w te) h))
-      (self-env r (snd s0) (s-ok₁ (s-same S)) (self-v {σ} r r2 nm (reg-w te) h) (s-env S))
+           → regName r ≡ regName r2 → Fits r → SimS (setReg r v σ) τ0 (e0 ++ˡ []) s0
+  self-sim {σ} s0 S r r2 .(RegE r2) refl te h nm f =
+    skip s0 S (snd s0) (self-same r f (s-same S) (self-v {σ} r r2 nm (reg-w te) h))
+      (self-env r (snd s0) (s-ok₁ (s-same S)) f (self-v {σ} r r2 nm (reg-w te) h) (s-env S))
 
   sel-just : ∀ {σ τ0 e0 v} (s0 : State) (S : SimS σ τ0 e0 s0) (r r2 : Reg) (e′ : Expr) → e′ ≡ RegE r2 → e′ ∶ regW r → ev σ e′ ≡ just v
-           → (c : Bool) → (regName r == regName r2 && not (pcIO pc (regName r))) ≡ c
+           → Fits r → (c : Bool) → (regName r == regName r2 && not (pcIO pc (regName r))) ≡ c
            → SimS (setReg r v σ) τ0 (e0 ++ˡ []) (if c then s0 else selMode pc s0 r e′)
-  sel-just s0 S r r2 e′ q te h True  t = self-sim s0 S r r2 e′ q te h (eqS (regName r) (regName r2) (HT.fst (&&-T t)))
-  sel-just s0 S r r2 e′ q te h False t = sel-mode s0 S r e′ te h
+  sel-just s0 S r r2 e′ q te h f True  t = self-sim s0 S r r2 e′ q te h (eqS (regName r) (regName r2) (HT.fst (&&-T t))) f
+  sel-just s0 S r r2 e′ q te h f False t = sel-mode s0 S r e′ te h f
 
-  sel-assign : ∀ {asg σ τ0 e0 v} (s0 : State) (S : SimS σ τ0 e0 s0) (r : Reg) (e : Expr) → InAssign asg r e → ev σ e ≡ just v
+  sel-assign : ∀ {asg σ τ0 e0 v} (s0 : State) (S : SimS σ τ0 e0 s0) (r : Reg) (e : Expr) → InAssign asg r e → ev σ e ≡ just v → Fits r
              → (m : HM.Maybe Reg) → regNamed (substE pc (snd s0) e) ≡ m
              → SimS (setReg r v σ) τ0 (e0 ++ˡ []) (selAssign pc s0 r (substE pc (snd s0) e) m)
-  sel-assign s0 S r e A h HM.Nothing  q = sel-mode s0 S r (substE pc (snd s0) e) (SubM.sub-t (s-env S) e (a-ty A)) (SubM.sub-v (s-env S) e (a-ty A) h)
-  sel-assign s0 S r e A h (HM.Just r2) q =
-    sel-just s0 S r r2 (substE pc (snd s0) e) (named-eq (substE pc (snd s0) e) r2 q) (SubM.sub-t (s-env S) e (a-ty A)) (SubM.sub-v (s-env S) e (a-ty A) h)
+  sel-assign s0 S r e A h f HM.Nothing  q = sel-mode s0 S r (substE pc (snd s0) e) (SubM.sub-t (s-env S) e (a-ty A)) (SubM.sub-v (s-env S) e (a-ty A) h) f
+  sel-assign s0 S r e A h f (HM.Just r2) q =
+    sel-just s0 S r r2 (substE pc (snd s0) e) (named-eq (substE pc (snd s0) e) r2 q) (SubM.sub-t (s-env S) e (a-ty A)) (SubM.sub-v (s-env S) e (a-ty A) h) f
       (regName r == regName r2 && not (pcIO pc (regName r))) refl
 
   -- -------------------------------------------------------------------------
@@ -419,12 +419,12 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     -- The call substituted, run from the state of the pass.
     call-emit : ∀ {σ σ′ τ0 e0 e} (s0 : State) (S : SimS σ τ0 e0 s0) (t : Expr) (c : Conv) (args : List Arg) (rs : List Res) {tv avs}
               → O.evalS (s-τ S) (substE pc (snd s0) t) ≡ just tv → O.evalAll (s-τ S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)) ≡ just avs
-              → done Wd tv (HP.map argReg args) avs c σ σ′ e → ResAfter c rs
+              → done Wd tv (HP.map argReg args) avs c σ σ′ e → ResAfter c rs → (∀ y → MP.In y rs → Fits (resVar y))
               → Σ St (λ τ′ → done Wd′ tv (HP.map argReg args) avs c (s-τ S) τ′ e × Same σ′ τ′)
               → SimS (afterCall rs σ′) τ0 (e0 ++ˡ e) (selStep pc s0 (Call t c args rs))
-    call-emit s0 S t c args rs ht′ ha′ d RA (τ′ , d₂ , Sm) =
+    call-emit s0 S t c args rs ht′ ha′ d RA fr (τ′ , d₂ , Sm) =
       emit s0 S (Call (substE pc (snd s0) t) c (HP.map (SubM.sArg (s-env S)) args) rs) _
-        (xCall ht′ ha′ (subst (λ z → done Wd′ _ z _ c (s-τ S) τ′ _) (sym (sargs-regs (s-env S) args)) d₂))
+        (xCall ht′ ha′ (subst (λ z → done Wd′ _ z _ c (s-τ S) τ′ _) (sym (sargs-regs (s-env S) args)) d₂) fr)
         (same-after rs Sm) (call-env rs (snd s0) RA d (s-env S))
 
     -- -----------------------------------------------------------------------
@@ -432,8 +432,8 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
     sstep : ∀ {asg σ σ′ τ0 e0 e} (s0 : State) (s : Stmt) → SimS σ τ0 e0 s0 → StmtIn asg s → Exec1 σ s σ′ e
           → SimS σ′ τ0 (e0 ++ˡ e) (selStep pc s0 s)
-    sstep s0 .(Assign r e) S A (xAssign {r = r} {e = e} h) =
-      sel-assign s0 S r e A h (regNamed (substE pc (snd s0) e)) refl
+    sstep s0 .(Assign r e) S A (xAssign {r = r} {e = e} h f) =
+      sel-assign s0 S r e A h f (regNamed (substE pc (snd s0) e)) refl
     sstep {σ = σ} s0 .(Store a e) S (ta , te) (xStore {a = a} {e = e} {x = x} {v = v} ha he) =
       emit s0 S (Store (substE pc (snd s0) a) (substE pc (snd s0) e)) (snd s0)
         (xStore (trans (sym (ev-same (s-same S) (substE pc (snd s0) a))) (SubM.sub-v (s-env S) a (t-ty ta) ha))
@@ -443,11 +443,11 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
                         (storeAt-same (bytes σ) (bytes (s-τ S)) (s-mem (s-same S)) (bits (widthOf (substE pc (snd s0) e))) x v n))
            (s-ok₁ (s-same S)) (s-ok₂ (s-same S)))
         (λ k b t → sb-move (s-env S k b t) refl)
-    sstep s0 .(Call t c args rs) S (tt′ , TY , RO , AN , RA) (xCall {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha d) =
+    sstep s0 .(Call t c args rs) S (tt′ , TY , RO , AN , RA) (xCall {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha d fr) =
       call-emit s0 S t c args rs
         (trans (sym (ev-same (s-same S) (substE pc (snd s0) t))) (SubM.sub-v (s-env S) t (t-ty tt′) ht))
         (trans (sym (evs-same (s-same S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)))) (SubM.args-v (s-env S) args TY ha))
-        d RA (same-call rs RO AN (s-same S) d)
+        d RA fr (same-call rs RO AN (s-same S) d)
     sstep s0 .(Comment _) S _ xComment = emit s0 S (Comment _) (snd s0) xComment (s-same S) (s-env S)
     sstep s0 .(Intrinsic _) S _ xIntrinsic = emit s0 S (Intrinsic _) (snd s0) xIntrinsic (s-same S) (s-env S)
 

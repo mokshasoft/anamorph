@@ -142,7 +142,7 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (F
   -- -------------------------------------------------------------------------
   -- The blocks dse keeps, where the liveness is a solution
 
-  module _ (pe : PartsEquiv) (bs : List Block) (lv : AddrMap NameSet)
+  module _ (pe : PartsEquiv) (ra : ResRegs) (bs : List Block) (lv : AddrMap NameSet)
            (valid : validLive cfg bs lv ≡ True)
            (calls : ∀ b → In b bs → AllCalls (bStmts b)) where
     private
@@ -188,15 +188,15 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (F
       runs-ok {a} ag (rOut h) =
         done _ (rOut (missing′ a h)) (out-match (subst (λ L → Agree cfg RF L _ _) (out-at a h) ag))
       runs-ok {a} ag (rBlock {b = b} h x g th) =
-        block-ok a b h (backBlock-ok pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+        block-ok a b h (backBlock-ok pe ra (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
                           (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x) g th
 
       runs-ok {a} ag (rStopIn {b = b} h x) =
-        done fCut (rStopIn (found′ a b h) (backBlock-cut pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+        done fCut (rStopIn (found′ a b h) (backBlock-cut pe ra (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
                                             (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x)) mCut
 
       runs-ok {a} ag (rStop {b = b} h x) =
-        stop-ok a b h (backBlock-ok pe (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+        stop-ok a b h (backBlock-ok pe ra (endOf b) (bStmts b) (calls b (lookup-in bStart a bs b h))
                          (subst (λ L → Agree cfg RF L _ _) (start-at a b h) ag) x)
 
       -- Cut after the statements: the same calls.
@@ -275,39 +275,39 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (F
   agree-refl : ∀ L σ → Ok (regs σ) → Agree cfg RF L σ σ
   agree-refl L σ o = agree (λ _ _ → refl) (λ _ → refl) o o
 
-  dse-by : PartsEquiv → ∀ bs lv → (∀ b → In b bs → AllCalls (bStmts b)) → ∀ {a σ e fin} → Ok (regs σ)
+  dse-by : PartsEquiv → ResRegs → ∀ bs lv → (∀ b → In b bs → AllCalls (bStmts b)) → ∀ {a σ e fin} → Ok (regs σ)
          → Runs bs a σ e fin → (v : Bool) → validLive cfg bs lv ≡ v
          → Done (if v then map (dseWith cfg lv) bs else bs) a σ e fin
-  dse-by pe bs lv calls {a} {σ} o r True  h =
-    runs-ok pe bs lv h calls (agree-refl (succNeeds cfg (byAddr bs) (startsOf cfg lv bs) a) σ o) r
-  dse-by pe bs lv calls {a} {σ} o r False h =
+  dse-by pe ra bs lv calls {a} {σ} o r True  h =
+    runs-ok pe ra bs lv h calls (agree-refl (succNeeds cfg (byAddr bs) (startsOf cfg lv bs) a) σ o) r
+  dse-by pe ra bs lv calls {a} {σ} o r False h =
     kept (SS.SRuns.runs-same bs (λ a b lk → calls-same (calls b (lookup-in bStart a bs b lk))) (SS.same-ok (λ _ → refl) (λ _ → refl) o o) r)
 
   -- dse is sound: what the blocks do from a state, what dse makes of them
   -- does from it, seen alike.
-  dse-ok : ∀ bs → (∀ b → In b bs → AllCalls (bStmts b)) → ∀ {a σ e fin} → Ok (regs σ)
+  dse-ok : ResRegs → ∀ bs → (∀ b → In b bs → AllCalls (bStmts b)) → ∀ {a σ e fin} → Ok (regs σ)
          → Runs bs a σ e fin → Done (dse cfg bs) a σ e fin
-  dse-ok bs calls o r =
-    dse-by (PartsOK.partsEquiv cfg F RF Wd Wd′ FO) bs (liveness cfg bs) calls o r (validLive cfg bs (liveness cfg bs)) refl
+  dse-ok ra bs calls o r =
+    dse-by (PartsOK.partsEquiv cfg F RF Wd Wd′ FO) ra bs (liveness cfg bs) calls o r (validLive cfg bs (liveness cfg bs)) refl
 
   -- The parameters (what the decompiler takes from liveIns at the entry):
   -- where the liveness is a solution, what the blocks do from a state, what
   -- dse makes of them does from any state that agrees with it on them.
-  params-by : PartsEquiv → ∀ bs lv → validLive cfg bs lv ≡ True → (∀ b → In b bs → AllCalls (bStmts b))
+  params-by : PartsEquiv → ResRegs → ∀ bs lv → validLive cfg bs lv ≡ True → (∀ b → In b bs → AllCalls (bStmts b))
             → ∀ {a b σ₁ σ₂ e fin} → lookupM a (byAddr bs) ≡ HM.Just b
             → Agree cfg RF (findWithDefaultM emptyN a (startsOf cfg lv bs)) σ₁ σ₂ → Runs bs a σ₁ e fin
             → Done (map (dseWith cfg lv) bs) a σ₂ e fin
-  params-by pe bs lv v calls {a} {b} h ag r =
-    runs-ok pe bs lv v calls
+  params-by pe ra bs lv v calls {a} {b} h ag r =
+    runs-ok pe ra bs lv v calls
       (subst (λ L → Agree cfg RF L _ _)
              (trans (findWithDefault-just emptyN a (startsOf cfg lv bs) (startOf cfg lv b) (lookup-keyed-just bStart (startOf cfg lv) a bs b h))
-                    (sym (start-at pe bs lv v calls a b h)))
+                    (sym (start-at pe ra bs lv v calls a b h)))
              ag) r
 
-  params-ok : ∀ bs → validLive cfg bs (liveness cfg bs) ≡ True → (∀ b → In b bs → AllCalls (bStmts b))
+  params-ok : ResRegs → ∀ bs → validLive cfg bs (liveness cfg bs) ≡ True → (∀ b → In b bs → AllCalls (bStmts b))
             → ∀ {a b σ₁ σ₂ e fin} → lookupM a (byAddr bs) ≡ HM.Just b
             → Agree cfg RF (findWithDefaultM emptyN a (liveIns cfg bs)) σ₁ σ₂ → Runs bs a σ₁ e fin
             → Done (dse cfg bs) a σ₂ e fin
-  params-ok bs v calls h ag r =
+  params-ok ra bs v calls h ag r =
     subst (λ bs′ → Done bs′ _ _ _ _) (sym (if-T {b = validLive cfg bs (liveness cfg bs)} v))
-      (params-by (PartsOK.partsEquiv cfg F RF Wd Wd′ FO) bs (liveness cfg bs) v calls h ag r)
+      (params-by (PartsOK.partsEquiv cfg F RF Wd Wd′ FO) ra bs (liveness cfg bs) v calls h ag r)

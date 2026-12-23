@@ -98,6 +98,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   (flagsAll : ∀ k → keptFlag pc k ≡ True → In k flags)
   (freshOwn : ∀ n m → Rels.Fresh cfg pc F RF m → n ∈N lcOverlaps cfg m → n ≡ m)
   (flagInj  : ∀ a b → keptFlag pc a ≡ True → Anamorph.Flow.Prop.flagVar a ≡ Anamorph.Flow.Prop.flagVar b → a ≡ b)
+  (flagFit  : ∀ k q → pcRegAt pc k ≡ HM.Just q → RegFile.Fits RF (MkReg (Anamorph.Flow.Prop.flagVar k) (regW q)))
   -- the interface's names, and the machine's: not propagation's
   (spNF   : Rels.Fresh cfg pc F RF (regName (pSp P)) → ⊥)
   (linkNF : ∀ l → pLink P ≡ HM.Just l → Rels.Fresh cfg pc F RF (regName l) → ⊥)
@@ -112,7 +113,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   open CallDep cfg F RF P E progP okMix clobClosed retsClosed modesClob
     using (Agree; agree; Dep; d-mem; d-regs; d-ok₁; d-ok₂; enter-agree; base-agree; leave-dep; extDone-dep; ext-dep; mix)
   open LeaveSame cfg F RF P E progP using (leave-same)
-  open EntryCopies cfg pc F RF flags flagsAll freshOwn flagInj using (copies; copies-ok; copies-nf; copies-inv)
+  open EntryCopies cfg pc F RF flags flagsAll freshOwn flagInj flagFit using (copies; copies-ok; copies-nf; copies-inv)
   module P₀ = Prog cfg F RF P E progP
   module Q₀ = Prog cfg F RF P E progQ
 
@@ -365,10 +366,12 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       ; flag-ret      = Copy.flag-ret FK0
       ; touched-flag  = Copy.touched-flag FK0
       ; touched-fresh = Copy.touched-fresh FK0
-      ; kept-name     = Copy.kept-name FK0 }
+      ; kept-name     = Copy.kept-name FK0
+      ; fresh-fit     = Copy.fresh-fit FK0
+      ; reg-fit       = Copy.reg-fit FK0 }
 
     module Rq = Rels cfg pq F RF
-    module S = Stmts cfg pq F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pq F RF LKq n-reg n-rnf n-rnr) LKq
+    module S = Stmts cfg pq F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pq F RF LKq n-reg n-rnf n-rnr (Copy.reg-fit FK)) LKq
     module T = PT.Theorem cfg pq F RF Wd Wd′ FK FO pm LKq n-reg n-rnf n-rnr
     open Typing pq FO pm
 
@@ -511,7 +514,8 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       ; b-nr  = subst (Rq.NoRet) (sym (n-reg n r eq)) (n-rnr n r eq)
       ; b-ty  = cnst-t (regW r) v
       ; b-w   = λ q _ rq → cong regW (hjust-inj (trans (sym (trans (cong (pcRegAt pq) (n-reg n r eq)) eq)) rq))
-      ; b-val = trans (cnst-ev (Rq.hyb σ τ) (regW r) v) (sym (cong just (mi r _ (modesAt n v r i eq)))) }
+      ; b-val = trans (cnst-ev (Rq.hyb σ τ) (regW r) v) (sym (cong just (mi r _ (modesAt n v r i eq))))
+      ; b-fit = Copy.reg-fit FK0 n r eq }
 
     bind-from : ∀ {k b σ τ} n v (m : HM.Maybe Reg) → pcRegAt pq n ≡ m → NM.In (n HT., v) (pcModesAtCalls pq) → P₀.ModesIn σ
               → NM.In (k HT., b) (HP.maybe [] (λ r → (regName r HT., MkBind r (cnst (regW r) v)) ∷ []) m) → Rq.BindOK k b σ τ

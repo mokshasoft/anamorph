@@ -39,6 +39,7 @@ open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.IR.Simplify using (Fuel; Done; More)
 open import Anamorph.Flow.Live hiding (goEnd)
+open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Sets using (Killed)
 open import Anamorph.Flow.Live.Agree using (Agree; agree; ok₁; ok₂) renaming (same to agS; mem to agM)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; module PartsOK)
@@ -275,6 +276,8 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
       -- (of the register model: each register among its own overlaps and parts)
       rs-ov  : ∀ n → n ∈N lcOverlaps cfg n
       rs-pt  : ∀ n → n ∈N lcParts cfg n
+      -- (and a call's results, by the convention, machine registers)
+      rs-reg : ResRegsOf cfg
   open ResCfg public
 
   module _ (RC : ResCfg) where
@@ -293,10 +296,10 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     good-call t (Std ks) args was L ((ty , _) , (rk , rf)) =
       (ty , (λ n i → std-new t ks L was rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))) ,
       ((λ n i → std-new t ks L was rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))
-       , facts-new t was L (rs-ov RC) (rs-pt RC) rf)
+       , facts-new t was L (rs-ov RC) (rs-pt RC) (λ r i → fits-reg r (rs-reg RC t L r i)) rf)
     good-call t (Own ks) args was L (so , (sa , (ra , rf))) =
       so , (sa , ((λ n i → own-new t L was ra n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))
-                 , facts-new t was L (rs-ov RC) (rs-pt RC) rf))
+                 , facts-new t was L (rs-ov RC) (rs-pt RC) (λ r i → fits-reg r (rs-reg RC t L r i)) rf))
 
     mutual
       good-all : ∀ n ss acc L → AllP ss → AllP acc → AllP (HT.fst (stepAll cfg n ss (acc ,ʰ L)))
@@ -467,19 +470,19 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
       fruns : ∀ {a σ₁ σ₂ e fin} → Agree cfg RF (succNeeds cfg byA starts a) σ₁ σ₂ → Runs bs a σ₁ e fin → FDone bs″ a σ₂ e fin
       fruns ag rCut = fdone fCut rCut fmCut
       fruns {a} ag (rOut h) =
-        fdone _ (rOut (missing″ a h)) (out-fm (subst (λ L → Agree cfg RF L _ _) (out-at pe bs lv valid calls a h) ag))
+        fdone _ (rOut (missing″ a h)) (out-fm (subst (λ L → Agree cfg RF L _ _) (out-at pe (rs-reg RC) bs lv valid calls a h) ag))
       fruns {a} ag (rBlock {b = b} h x g th) =
         fblock a b h (lookup-in bStart a bs b h) (ok₂ ag)
-          (backBlock-ok pe (endOf pe bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
-             (subst (λ L → Agree cfg RF L _ _) (start-at pe bs lv valid calls a b h) ag) x) g th
+          (backBlock-ok pe (rs-reg RC) (endOf pe (rs-reg RC) bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+             (subst (λ L → Agree cfg RF L _ _) (start-at pe (rs-reg RC) bs lv valid calls a b h) ag) x) g th
       fruns {a} ag (rStopIn {b = b} h c) =
         fcut a b h (lookup-in bStart a bs b h) (ok₂ ag)
-          (backBlock-cut pe (endOf pe bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
-             (subst (λ L → Agree cfg RF L _ _) (start-at pe bs lv valid calls a b h) ag) c)
+          (backBlock-cut pe (rs-reg RC) (endOf pe (rs-reg RC) bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+             (subst (λ L → Agree cfg RF L _ _) (start-at pe (rs-reg RC) bs lv valid calls a b h) ag) c)
       fruns {a} ag (rStop {b = b} h x) =
         fstop a b h (lookup-in bStart a bs b h) (ok₂ ag)
-          (backBlock-ok pe (endOf pe bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
-             (subst (λ L → Agree cfg RF L _ _) (start-at pe bs lv valid calls a b h) ag) x)
+          (backBlock-ok pe (rs-reg RC) (endOf pe (rs-reg RC) bs lv valid calls b) (bStmts b) (calls b (lookup-in bStart a bs b h))
+             (subst (λ L → Agree cfg RF L _ _) (start-at pe (rs-reg RC) bs lv valid calls a b h) ag) x)
 
       out-fm : ∀ {a σ₁ σ₂} → Agree cfg RF (lcAll cfg) σ₁ σ₂ → FMatch (fOut a σ₁) (fOut a σ₂)
       out-fm ag = fmOut (agS ag) (agM ag)
@@ -490,7 +493,7 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                (goF fc (outFor cfg byA starts (bTerm b)) (fuelL (bStmts (dseWith cfg lv b)) (More Done)) (bStmts (dseWith cfg lv b)) (bTerm b))
       fsim b i o run =
         go-sim W (outFor cfg byA starts (bTerm b)) (fuelL (bStmts (dseWith cfg lv b)) (More Done)) (bStmts (dseWith cfg lv b)) (bTerm b)
-          (good-back RC (endOf pe bs lv valid calls b) (bStmts b) (proj₁ (P b i))) (proj₂ (P b i)) (same-refl o) run
+          (good-back RC (endOf pe (rs-reg RC) bs lv valid calls b) (bStmts b) (proj₁ (P b i))) (proj₂ (P b i)) (same-refl o) run
 
       -- Cut inside a call: cut alike.
       fcut : ∀ {σ₂ e} a b → lookupM a byA ≡ HM.Just b → In b bs → Ok (regs σ₂)
@@ -500,11 +503,11 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
           (rStopIn (found″ a b h)
             (subst (λ ss → ExecCut _ ss _) (sym (mk-stmts (bStart b) (gb b)))
               (go-cut W (outFor cfg byA starts (bTerm b)) (fuelL (bStmts (dseWith cfg lv b)) (More Done)) (bStmts (dseWith cfg lv b)) (bTerm b)
-                (good-back RC (endOf pe bs lv valid calls b) (bStmts b) (proj₁ (P b i))) (proj₂ (P b i)) (same-refl o) c)))
+                (good-back RC (endOf pe (rs-reg RC) bs lv valid calls b) (bStmts b) (proj₁ (P b i))) (proj₂ (P b i)) (same-refl o) c)))
           fmCut
 
       fstop : ∀ {σ₂ σ₁′ e} a b → lookupM a byA ≡ HM.Just b → In b bs → Ok (regs σ₂)
-            → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endOf pe bs lv valid calls b)) σ₁′ → FDone bs″ a σ₂ e fCut
+            → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endOf pe (rs-reg RC) bs lv valid calls b)) σ₁′ → FDone bs″ a σ₂ e fCut
       fstop a b h i o (out-ok σ₂′ run agr) = fstop2 a b h (fsim b i o run)
 
       fstop2 : ∀ {σ₂ σ₂′ e} a b → lookupM a byA ≡ HM.Just b → FoldR (outFor cfg byA starts (bTerm b)) σ₂ e σ₂′ (bTerm b) (gb b) → FDone bs″ a σ₂ e fCut
@@ -512,10 +515,10 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
         fdone fCut (rStop (found″ a b h) (subst (λ ss → Exec _ ss τ′ _) (sym (mk-stmts (bStart b) (gb b))) x′)) fmCut
 
       fblock : ∀ {σ₂ σ₁′ e e′ nx fin} a b → lookupM a byA ≡ HM.Just b → In b bs → Ok (regs σ₂)
-             → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endOf pe bs lv valid calls b)) σ₁′
+             → Out σ₂ (bStmts (dseWith cfg lv b)) e (expandLive cfg (endOf pe (rs-reg RC) bs lv valid calls b)) σ₁′
              → Go σ₁′ (bTerm b) nx → Then bs nx σ₁′ e′ fin → FDone bs″ a σ₂ (e ++ˡ e′) fin
       fblock a b h i o (out-ok σ₂′ run agr) g th =
-        fblock2 a b h (go-same byA starts (bTerm b) _ (at-end pe bs lv valid calls a b h agr) g) (fsim b i o run) th
+        fblock2 a b h (go-same byA starts (bTerm b) _ (at-end pe (rs-reg RC) bs lv valid calls a b h agr) g) (fsim b i o run) th
 
       fblock2 : ∀ {σ₂ σ₁′ σ₂′ e e′ nx fin} a b → lookupM a byA ≡ HM.Just b → GoOK byA starts (bTerm b) nx σ₁′ σ₂′
               → FoldR (outFor cfg byA starts (bTerm b)) σ₂ e σ₂′ (bTerm b) (gb b) → Then bs nx σ₁′ e′ fin → FDone bs″ a σ₂ (e ++ˡ e′) fin

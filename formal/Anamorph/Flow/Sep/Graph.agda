@@ -158,7 +158,8 @@ module RetOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cf
   RetApart gs = ∀ {g g′ u o p} → In g gs → In g′ gs → u ∈V VS → In (+ o HT., p) (vParts u) → regName g ≡ regName p → ¬ (regName g′ ≡ wn u)
 
   RetOK : Term → Set
-  RetOK (TRet xs)     = (∀ x → In x xs → (argVal x ∶ regW (argReg x)) × WOK (argReg x)) × RetApart (map argReg xs)
+  RetOK (TRet xs)     = (∀ x → In x xs → (argVal x ∶ regW (argReg x)) × WOK (argReg x)) × (RetApart (map argReg xs)
+                        × (∀ g → In g (map argReg xs) → RegFile.Fits RFo g))
   RetOK (TFall _)     = ⊤
   RetOK (TGoto _)     = ⊤
   RetOK (TIf _ _ _)   = ⊤

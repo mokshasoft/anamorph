@@ -431,11 +431,11 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       Fits (g ∷ gs) []       = ⊤
       Fits []       _        = ⊤
 
-      rets-rel : ∀ gs vs {h σ τ} → SRel h σ τ → Fits gs vs → (∀ g → In g gs → WOK g)
+      rets-rel : ∀ gs vs {h σ τ} → SRel h σ τ → Fits gs vs → (∀ g → In g gs → WOK g) → (∀ g → In g gs → RegFile.Fits RFo g)
                → SRel (hw gs vs h) (PO.retSt gs vs σ) (PF.retSt gs vs τ)
-      rets-rel (g ∷ gs) (v ∷ vs) R (lt , fs) wk = asg-rel (rets-rel gs vs R fs (λ g′ i → wk g′ (in-there i))) g v lt (wk g in-here)
-      rets-rel (g ∷ gs) []       R _ _ = R
-      rets-rel []       _        R _ _ = R
+      rets-rel (g ∷ gs) (v ∷ vs) R (lt , fs) wk gf = asg-rel (rets-rel gs vs R fs (λ g′ i → wk g′ (in-there i)) (λ g′ i → gf g′ (in-there i))) g v lt (wk g in-here) (gf g in-here)
+      rets-rel (g ∷ gs) []       R _ _ _ = R
+      rets-rel []       _        R _ _ _ = R
 
       bind-cons′ : ∀ (m : Maybe ℕ) (ms : Maybe (List ℕ)) vs → (m >>= λ v → ms >>= λ ws → just (v ∷ ws)) ≡ just vs
                  → Σ ℕ (λ v → Σ (List ℕ) (λ ws → (vs ≡ v ∷ ws) × ((m ≡ just v) × (ms ≡ just ws))))
@@ -587,10 +587,10 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
              → (∀ {vs} → PO.evalR σ (map argVal xs) ≡ just vs → PF.evalR τ (map argVal xs′) ≡ just vs)
              → map argReg xs′ ≡ map argReg xs → (∀ n → elem n rs ≡ True → In n (map (λ x → regName (argReg x)) xs))
              → RetFR rs xs σ xs′ τ
-      ret-of {rs} {xs} {xs′} {σ} {τ} {h} R (tw , ap) evs hg cov {vs} ev =
+      ret-of {rs} {xs} {xs′} {σ} {τ} {h} R (tw , ap , gf) evs hg cov {vs} ev =
         evs ev ,
         subst (λ gs → RetR rs (PO.retSt (map argReg xs) vs σ) (PF.retSt gs vs τ)) (sym hg)
-          (ret-fin2 rs xs {h} (rets-rel (map argReg xs) vs R (vfits σ xs vs (λ x i → proj₁ (tw x i)) ev) (wok-of xs tw)) ap cov
+          (ret-fin2 rs xs {h} (rets-rel (map argReg xs) vs R (vfits σ xs vs (λ x i → proj₁ (tw x i)) ev) (wok-of xs tw) gf) ap cov
                     (retR-len cfgO F RFo σ xs vs ev))
 
       -- -----------------------------------------------------------------------

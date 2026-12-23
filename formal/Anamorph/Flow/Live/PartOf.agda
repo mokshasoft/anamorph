@@ -175,7 +175,7 @@ module Value (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (σ : St) (FL : Flo
            → o + bits w ≤ bits (regW r) → Ok (regs σ)
            → eval (if b then RegE p else partRest w (+ o) (RegE r)) ≡ just (slice o (bits w) (mod2 (bits (regW r)) (regs σ (regName r))))
   reg-just r w o p true  e i le ok =
-    trans (cong just (part-read (regs σ) r o p ok i))
+    trans (cong just (part-read (regs σ) r o p ok i (subst (λ u → o + bits u ≤ bits (regW r)) (sym (eqW-sound (regW p) w e)) le)))
           (cong (λ u → just (slice o (bits u) (mod2 (bits (regW r)) (regs σ (regName r))))) (eqW-sound (regW p) w e))
   reg-just r w o p false e i le ok = rest-ok (RegE r) w o _ tReg refl le
 

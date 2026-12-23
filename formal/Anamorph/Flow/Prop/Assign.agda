@@ -175,7 +175,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
           (λ n v na → trans (eq n) (r-unas K n v na))
           (λ k b h → bind-ok (b-key (r-bind K k b h)) (b-nf (r-bind K k b h)) (b-nr (r-bind K k b h)) (b-ty (r-bind K k b h)) (b-w (r-bind K k b h))
              (trans (eval-same F (hyb σ₁′ σ₂) (hyb σ₁ σ₂) (λ a → refl) (bVal b) (λ n t → hyb-pt σ₁ σ₁′ σ₂ eq n))
-                    (trans (b-val (r-bind K k b h)) (cong (λ z → just (mod2 (bits (regW (bReg b))) z)) (sym (eq (regName (bReg b))))))))
+                    (trans (b-val (r-bind K k b h)) (cong (λ z → just (mod2 (bits (regW (bReg b))) z)) (sym (eq (regName (bReg b))))))) (b-fit (r-bind K k b h)))
           (λ k q kf pq n → flag-σ₁ σ₁ σ₁′ σ₂ k q eq (r-flag K k q kf pq n))
 
   -- -------------------------------------------------------------------------
@@ -229,7 +229,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
   invQ rn kv = notElem (HT.fst kv) (touched pc rn) && not (any (λ o → bindMentions o (HT.snd kv)) (touched pc rn))
 
   module SetM {asg : List String} {st0 : State} {σ₁ σ₂ : St} {r : Reg} {e : Expr} {v : ℕ}
-              (K : Keeps asg (snd st0) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v)
+              (K : Keeps asg (snd st0) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v) (fit : Fits r)
               -- the copies before: every other flag bound to a name they make, or kept
               (KBs : ∀ k b → keptFlag pc k ≡ True → (k ≡ regName r → HP.⊥) → lookupNM k (snd st0) ≡ HM.Just b
                      → FreshRef b ⊎ invQ (regName r) (HT._,_ k b) ≡ True) where
@@ -292,7 +292,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
                (trans (b-val B)
                       (cong (λ z → just (mod2 (bits (regW (bReg b))) z))
                             (sym (frame r v (regs σ₁) (regName (bReg b))
-                                   (subst (λ z → z ∉N ov) (sym (b-key B)) (inv-key k b hb)))))))
+                                   (subst (λ z → z ∉N ov) (sym (b-key B)) (inv-key k b hb))))))) (b-fit B)
 
     old-bind : ∀ (σ₂′ : St) → (∀ n → n ∉N ov → regs σ₂′ n ≡ regs σ₂ n) → SameMem σ₂′ σ₂
              → ∀ k b → Has k b env1 → BindOK k b σ₁′ σ₂′
@@ -314,7 +314,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
         (trans (trans (eval-same F (hyb σ₁′ σ₂′) (hyb σ₁ σ₂) mem e′
                          (λ n t → hyb-frame σ₂′ fr n (ok-names okb n t) (bool (pcVirtual pc n))))
                       he′)
-               (cong just (sym (write-read r v (regs σ₁) (r-ok₁ K) v-lt))))
+               (cong just (sym (write-read r v (regs σ₁) (r-ok₁ K) fit v-lt)))) fit
 
     -- Every binding after.
     env′ : Env
@@ -405,7 +405,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
             → Sim asg σ₁′ σ₂ [] st0 (HT._,_ (outSet pc r e′ (fst st0)) env′)
     written c O =
       sim (Assign r e′ ∷ []) (if-F c) (setReg r v σ₂)
-          (xCons (xAssign (trans (hyb-same K e′ (proj₁ (ok-stmt {asg} (Assign r e′) (O (Assign r e′) (subst (In (Assign r e′)) (sym (if-F c)) in-here)) (λ t → a-nf A (ret-fresh r e′ t))) e′ in-here)) he′)) xNil)
+          (xCons (xAssign (trans (hyb-same K e′ (proj₁ (ok-stmt {asg} (Assign r e′) (O (Assign r e′) (subst (In (Assign r e′)) (sym (if-F c)) in-here)) (λ t → a-nf A (ret-fresh r e′ t))) e′ in-here)) he′) fit) xNil)
           (keeps (r-mem K) (write-ok r v (regs σ₁) (r-ok₁ K)) (write-ok r v (regs σ₂) (r-ok₂ K))
                  (λ n nv nf → local r v (regs σ₁) (regs σ₂) n (r-real K n nv nf))
                  (λ n nv na → local r v (regs σ₁) (regs σ₂) n (r-unas K n nv na))
@@ -462,34 +462,34 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
   setWith-suf st0 r e True  = suf-trans (outSet-suf r (substE pc (withSplits pc (snd st0)) e) (fst st0)) (copyFlag-suf pc (pset st0 r e) (regName r))
   setWith-suf st0 r e False = outSet-suf r (substE pc (withSplits pc (snd st0)) e) (fst st0)
 
-  setWith-c : ∀ {asg st0 σ₁ σ₂ r e v} (K0 : Keeps asg (snd st0) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v)
+  setWith-c : ∀ {asg st0 σ₁ σ₂ r e v} (K0 : Keeps asg (snd st0) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v) (fit : Fits r)
             → (KBs : ∀ k b → keptFlag pc k ≡ True → (k ≡ regName r → HP.⊥) → lookupNM k (snd st0) ≡ HM.Just b → FreshRef b ⊎ invQ (regName r) (HT._,_ k b) ≡ True) → (c : Bool)
             → OutOK asg (fst (if c then copyFlag pc (pset st0 r e) (regName r) else pset st0 r e))
             → Sim asg (setReg r v σ₁) σ₂ [] st0 (if c then copyFlag pc (pset st0 r e) (regName r) else pset st0 r e)
-  setWith-c {asg = asg} K0 A h KBs False O = SetM.set-sim {asg} K0 A h KBs O
-  setWith-c {asg = asg} {st0 = st0} {r = r} {e = e} K0 A h KBs True O =
-    sim-grew (SetM.set-sim {asg} K0 A h KBs (out-suf {asg} (copyFlag-suf pc (pset st0 r e) (regName r)) O))
-             (copyFlag-step (pset st0 r e) (regName r) (kept (SetM.set-sim {asg} K0 A h KBs (out-suf {asg} (copyFlag-suf pc (pset st0 r e) (regName r)) O))) O)
+  setWith-c {asg = asg} K0 A h fit KBs False O = SetM.set-sim {asg} K0 A h fit KBs O
+  setWith-c {asg = asg} {st0 = st0} {r = r} {e = e} K0 A h fit KBs True O =
+    sim-grew (SetM.set-sim {asg} K0 A h fit KBs (out-suf {asg} (copyFlag-suf pc (pset st0 r e) (regName r)) O))
+             (copyFlag-step (pset st0 r e) (regName r) (kept (SetM.set-sim {asg} K0 A h fit KBs (out-suf {asg} (copyFlag-suf pc (pset st0 r e) (regName r)) O))) O)
 
   -- The value a flag would be bound to: once the copies before are done.
   keptBig : Reg → Expr → Bool
   keptBig r e′ = keptFlag pc (regName r) && (not (small e′) || hasMem e′)
 
-  setAfter-sim : ∀ {asg σ₁ σ₂ r e v} (st0 : State) (K0 : Keeps asg (snd st0) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v)
+  setAfter-sim : ∀ {asg σ₁ σ₂ r e v} (st0 : State) (K0 : Keeps asg (snd st0) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v) (fit : Fits r)
                → (KBs : ∀ k b → keptFlag pc k ≡ True → (k ≡ regName r → HP.⊥) → lookupNM k (snd st0) ≡ HM.Just b → FreshRef b ⊎ invQ (regName r) (HT._,_ k b) ≡ True)
                → OutOK asg (fst (setAfter pc r e st0)) → Sim asg (setReg r v σ₁) σ₂ [] st0 (setAfter pc r e st0)
-  setAfter-sim {asg = asg} {r = r} {e = e} st0 K0 A h KBs O = setWith-c {asg = asg} K0 A h KBs (keptBig r (substE pc (withSplits pc (snd st0)) e)) O
+  setAfter-sim {asg = asg} {r = r} {e = e} st0 K0 A h fit KBs O = setWith-c {asg = asg} K0 A h fit KBs (keptBig r (substE pc (withSplits pc (snd st0)) e)) O
 
   setAfter-suf : ∀ (st0 : State) (r : Reg) (e : Expr) → Suf (fst st0) (fst (setAfter pc r e st0))
   setAfter-suf st0 r e = setWith-suf st0 r e (keptBig r (substE pc (withSplits pc (snd st0)) e))
 
   -- The flags it would lose copied, then the set.
-  copies-then : ∀ {asg σ₁ σ₂ r e v} (sa : State) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v)
+  copies-then : ∀ {asg σ₁ σ₂ r e v} (sa : State) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v) (fit : Fits r)
               → Σ (Grew asg σ₁ σ₂ sa (keepBut pc (regName r) (fst sa) (snd sa) (invalidate pc (regName r) (snd sa))))
                   (λ _ → KB (regName r) (snd sa) (invQ (regName r)) (keepBut pc (regName r) (fst sa) (snd sa) (invalidate pc (regName r) (snd sa))))
               → OutOK asg (fst (setAfter pc r e (keepBut pc (regName r) (fst sa) (snd sa) (invalidate pc (regName r) (snd sa)))))
               → Sim asg (setReg r v σ₁) σ₂ [] sa (setAfter pc r e (keepBut pc (regName r) (fst sa) (snd sa) (invalidate pc (regName r) (snd sa))))
-  copies-then {asg = asg} sa A h (g , kb) O = grew-sim g (setAfter-sim {asg = asg} _ (Grew′.kept g) A h kb O)
+  copies-then {asg = asg} sa A h fit (g , kb) O = grew-sim g (setAfter-sim {asg = asg} _ (Grew′.kept g) A h fit kb O)
 
   -- What invalidate keeps, it keeps of what reads alike.
   inv-resp : ∀ (rn : String) k b b′ → Alike (bVal b′) (bVal b) → invQ rn (HT._,_ k b′) ≡ True → invQ rn (HT._,_ k b) ≡ True
@@ -497,29 +497,29 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     trans (cong (λ L → notElem k (touched pc rn) && not (any (λ o → elem o L) (touched pc rn))) (sym (proj₁ al))) t
 
   -- Set to itself: nothing.
-  self-sim : ∀ {asg σ₁ σ₂ r e v} (sa : State) (K : Keeps asg (snd sa) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v)
+  self-sim : ∀ {asg σ₁ σ₂ r e v} (sa : State) (K : Keeps asg (snd sa) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v) (fit : Fits r)
            → (m : HM.Maybe Reg) → regNamed (substE pc (withSplits pc (snd sa)) e) ≡ m → selfSet pc r m ≡ True
            → Sim asg (setReg r v σ₁) σ₂ [] sa sa
-  self-sim sa K A h HM.Nothing  eq ()
-  self-sim {asg = asg} {σ₁ = σ₁} {σ₂ = σ₂} {r = r} {e = e} {v = v} sa K A h (HM.Just r₂) eq t =
+  self-sim sa K A h fit HM.Nothing  eq ()
+  self-sim {asg = asg} {σ₁ = σ₁} {σ₂ = σ₂} {r = r} {e = e} {v = v} sa K A h fit (HM.Just r₂) eq t =
     sim [] refl σ₂ xNil
       (keeps-σ₁ K (setReg r v σ₁)
-         (λ n → write-self r (regs σ₁) v n (r-ok₁ K)
+         (λ n → write-self r (regs σ₁) v n (r-ok₁ K) fit
                   (Self.held {asg} {sa} K A h r₂ (regNamed-just _ r₂ eq) (proj₁ (selfSetJ r r₂ t)) (proj₂ (selfSetJ r r₂ t))))
          (λ a → refl) (write-ok r v (regs σ₁) (r-ok₁ K)))
 
-  assign-c : ∀ {asg σ₁ σ₂ r e v} (sa : State) (K : Keeps asg (snd sa) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v)
+  assign-c : ∀ {asg σ₁ σ₂ r e v} (sa : State) (K : Keeps asg (snd sa) σ₁ σ₂) (A : InAssign asg r e) (h : ev σ₁ e ≡ just v) (fit : Fits r)
            → (c : Bool) → selfSet pc r (regNamed (substE pc (withSplits pc (snd sa)) e)) ≡ c
            → OutOK asg (fst (if c then sa else setAfter pc r e (keepBut pc (regName r) (fst sa) (snd sa) (invalidate pc (regName r) (snd sa)))))
            → Sim asg (setReg r v σ₁) σ₂ [] sa (if c then sa else setAfter pc r e (keepBut pc (regName r) (fst sa) (snd sa) (invalidate pc (regName r) (snd sa))))
-  assign-c {asg = asg} {r = r} {e = e} sa K A h True  c O = self-sim {asg = asg} sa K A h (regNamed (substE pc (withSplits pc (snd sa)) e)) refl c
-  assign-c {asg = asg} {r = r} {e = e} sa K A h False c O =
-    copies-then {asg = asg} sa A h
+  assign-c {asg = asg} {r = r} {e = e} sa K A h fit True  c O = self-sim {asg = asg} sa K A h fit (regNamed (substE pc (withSplits pc (snd sa)) e)) refl c
+  assign-c {asg = asg} {r = r} {e = e} sa K A h fit False c O =
+    copies-then {asg = asg} sa A h fit
       (keepBut-kb (regName r) sa (invQ (regName r)) (inv-resp (regName r)) K
          (out-suf {asg} (setAfter-suf (keepBut pc (regName r) (fst sa) (snd sa) (invalidate pc (regName r) (snd sa))) r e) O))
       O
 
   -- An assignment of the input, propagated.
-  assign-sim : ∀ {asg σ₁ σ₂ r e v} (sa : State) → Keeps asg (snd sa) σ₁ σ₂ → InAssign asg r e → ev σ₁ e ≡ just v
+  assign-sim : ∀ {asg σ₁ σ₂ r e v} (sa : State) → Keeps asg (snd sa) σ₁ σ₂ → InAssign asg r e → ev σ₁ e ≡ just v → Fits r
              → OutOK asg (fst (stepSet pc sa r e)) → Sim asg (setReg r v σ₁) σ₂ [] sa (stepSet pc sa r e)
-  assign-sim {asg = asg} {r = r} {e = e} sa K A h O = assign-c {asg = asg} sa K A h (selfSet pc r (regNamed (substE pc (withSplits pc (snd sa)) e))) refl O
+  assign-sim {asg = asg} {r = r} {e = e} sa K A h fit O = assign-c {asg = asg} sa K A h fit (selfSet pc r (regNamed (substE pc (withSplits pc (snd sa)) e))) refl O

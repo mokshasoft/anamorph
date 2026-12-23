@@ -29,5 +29,5 @@ module Theorem (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (W
                (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
                (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg pc F RF n → HP.⊥)
                (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n) where
-  open Splits cfg pc F RF LK n-reg n-rnf n-rnr using (splits-ok)
+  open Splits cfg pc F RF LK n-reg n-rnf n-rnr (Copy.reg-fit FK) using (splits-ok)
   open GraphSim cfg pc F RF Wd Wd′ FK FO pm splits-ok LK public

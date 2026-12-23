@@ -45,7 +45,7 @@ module Assigns (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   module RO = Run cfgO F RFo Wo
   module RF = Run cfgF F RFf Wf
 
-  module _ {h : Held} {σ τ : St} (R : SRel h σ τ) (r : Reg) (x : ℕ) (lt : x < 2 ^ bits (regW r)) (wk : WOK r) where
+  module _ {h : Held} {σ τ : St} (R : SRel h σ τ) (r : Reg) (x : ℕ) (lt : x < 2 ^ bits (regW r)) (wk : WOK r) (fo : RegFile.Fits RFo r) where
 
     σ′ : St
     σ′ = RO.setReg r x σ
@@ -63,10 +63,10 @@ module Assigns (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
     fr n ne = f-frame r x (regs τ) n ne
 
     rdO : mod2 (bits (regW r)) (regs σ′ (regName r)) ≡ x
-    rdO = RegFile.write-read RFo r x (regs σ) (r-okO R) lt
+    rdO = RegFile.write-read RFo r x (regs σ) (r-okO R) fo lt
 
     rdF : mod2 (bits (regW r)) (regs τ′ (regName r)) ≡ x
-    rdF = RegFile.write-read RFf r x (regs τ) (r-okF R) lt
+    rdF = RegFile.write-read RFf r x (regs τ) (r-okF R) (f-fit r fo) lt
 
     -- -------------------------------------------------------------------
     -- A whole written: its parts held by it

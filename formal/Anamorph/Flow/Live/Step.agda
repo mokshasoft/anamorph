@@ -94,9 +94,9 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     covers r v (regs σ₁) (regs σ₂) n (subst (λ z → n ∈N lcParts cfg z) (in-one q (regName r) hq) hp)
 
   kept-sim : ∀ (r : Reg) (e : Expr) (L : NameSet) → Sim (Assign r e ∷ []) (Assign r e) (unionN (readsE cfg (e ∷ [])) (killAll cfg L (regName r ∷ []))) L
-  kept-sim r e L {σ₁} {σ₂} a (xAssign {v = v} ev) =
+  kept-sim r e L {σ₁} {σ₂} a (xAssign {v = v} ev f) =
     out-ok (setReg r v σ₂)
-      (one (xAssign (trans (sym (evalS-same e (λ n t → reads-same (e ∷ []) (agree-sub cfg RF (λ x u → ∈-unionˡ x (readsE cfg (e ∷ [])) (killAll cfg L (regName r ∷ [])) u) a) n (one-names e n t)) (mem a))) ev)))
+      (one (xAssign (trans (sym (evalS-same e (λ n t → reads-same (e ∷ []) (agree-sub cfg RF (λ x u → ∈-unionˡ x (readsE cfg (e ∷ [])) (killAll cfg L (regName r ∷ [])) u) a) n (one-names e n t)) (mem a))) ev) f))
       (agree (λ n t → kept-name {σ₁} {σ₂} r v L (unionN (readsE cfg (e ∷ [])) (killAll cfg L (regName r ∷ []))) n (same a) (killAll-or cfg n L (regName r ∷ []) t) (λ x u → ∈-unionʳ x (readsE cfg (e ∷ [])) (killAll cfg L (regName r ∷ [])) u))
              (mem a) (write-ok r v (regs σ₁) (ok₁ a)) (write-ok r v (regs σ₂) (ok₂ a)))
 
@@ -104,7 +104,7 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   dead-live L r e d = not-T (fst (&&-T d))
 
   dead-sim : ∀ (r : Reg) (e : Expr) (L : NameSet) → deadSet cfg L r e ≡ True → Sim [] (Assign r e) L L
-  dead-sim r e L d {σ₁} {σ₂} a (xAssign {v = v} ev) =
+  dead-sim r e L d {σ₁} {σ₂} a (xAssign {v = v} ev _) =
     out-ok σ₂ xNil
       (agree (λ n t → trans (frame r v (regs σ₁) n (anyLive-F L (lcOverlaps cfg (regName r)) n (dead-live L r e d) t)) (same a n t))
              (mem a) (write-ok r v (regs σ₁) (ok₁ a)) (ok₂ a))
@@ -171,6 +171,7 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
       rf-ov    : ∀ x → In x was → regName (resVar x) ∈N lcOverlaps cfg (regName (resVar x))
       rf-part  : ∀ x → In x was → regName (resVar x) ∈N lcParts cfg (regName (resVar x))
       rf-order : SelfFirst was
+      rf-fit   : ∀ x → In x was → Fits (resVar x)
   open ResFacts public
 
   argNames : Expr → List Arg → List String
@@ -301,26 +302,26 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
                (mod2-mod2 (bits (regW (resVar x))) (regs σc (regName (resVar x)))))
 
   -- Set after the callee left σ: the register given to itself, as it was.
-  self-nop : ∀ σc σ x n → Ok (regs σ) → mod2 (bits (regW (resVar x))) (regs σ (regName (resVar x))) ≡ resVal σc x
+  self-nop : ∀ σc σ x n → Ok (regs σ) → Fits (resVar x) → mod2 (bits (regW (resVar x))) (regs σ (regName (resVar x))) ≡ resVal σc x
            → write (resVar x) (resVal σc x) (regs σ) n ≡ regs σ n
-  self-nop σc σ x n o p = write-self (resVar x) (regs σ) (resVal σc x) n o p
+  self-nop σc σ x n o f p = write-self (resVar x) (regs σ) (resVal σc x) n o f p
 
   ap-tail : ∀ x xs → Apart (x ∷ xs) → Apart xs
   ap-tail x xs (_ , t) = t
 
-  inv-step′ : ∀ σc x xs σ → Ok (regs σ) → SelfInv σc (x ∷ xs) σ → Apart (x ∷ xs) → selfRes x ≡ True ⊎ selfRes x ≡ False
+  inv-step′ : ∀ σc x xs σ → Ok (regs σ) → Fits (resVar x) → SelfInv σc (x ∷ xs) σ → Apart (x ∷ xs) → selfRes x ≡ True ⊎ selfRes x ≡ False
             → SelfInv σc xs (st (write (resVar x) (resVal σc x) (regs σ)) (bytes σ))
-  inv-step′ σc x xs σ o inv ap (inj₁ sx) z i ez =
-    trans (cong (mod2 (bits (regW (resVar z)))) (self-nop σc σ x (regName (resVar z)) o (inv x in-here sx))) (inv z (in-there i) ez)
-  inv-step′ σc x xs σ o inv ap (inj₂ sx) z i ez =
+  inv-step′ σc x xs σ o f inv ap (inj₁ sx) z i ez =
+    trans (cong (mod2 (bits (regW (resVar z)))) (self-nop σc σ x (regName (resVar z)) o f (inv x in-here sx))) (inv z (in-there i) ez)
+  inv-step′ σc x xs σ o f inv ap (inj₂ sx) z i ez =
     trans (cong (mod2 (bits (regW (resVar z))))
                 (frame (resVar x) (resVal σc x) (regs σ) (regName (resVar z))
                        (subst (λ m → m ∉N lcOverlaps cfg (regName (resVar x))) (self-name z ez) (ap-head x xs ap sx z i ez))))
           (inv z (in-there i) ez)
 
-  inv-step : ∀ σc x xs σ → Ok (regs σ) → SelfInv σc (x ∷ xs) σ → Apart (x ∷ xs)
+  inv-step : ∀ σc x xs σ → Ok (regs σ) → Fits (resVar x) → SelfInv σc (x ∷ xs) σ → Apart (x ∷ xs)
            → SelfInv σc xs (st (write (resVar x) (resVal σc x) (regs σ)) (bytes σ))
-  inv-step σc x xs σ o inv ap = inv-step′ σc x xs σ o inv ap (bool (selfRes x))
+  inv-step σc x xs σ o f inv ap = inv-step′ σc x xs σ o f inv ap (bool (selfRes x))
 
   -- Of one name live after the call.
   module ResAt (L : NameSet) (σc₁ σc₂ : St) (n : String) (nL : n ∈N L) where
@@ -363,10 +364,10 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     kept-start x xs σ τ hr hp (inj₂ m) = kept-start2 x xs σ τ hr hp (∈-∷ n (regName (resVar x)) (resNames (filter (keptRes cfg L) xs)) m)
 
     -- not kept: the name as it was
-    gone-n : ∀ x xs σ → Ok (regs σ) → SelfInv σc₁ (x ∷ xs) σ → keptRes cfg L x ≡ False → selfRes x ≡ True ⊎ selfRes x ≡ False
+    gone-n : ∀ x xs σ → Ok (regs σ) → Fits (resVar x) → SelfInv σc₁ (x ∷ xs) σ → keptRes cfg L x ≡ False → selfRes x ≡ True ⊎ selfRes x ≡ False
            → write (resVar x) (resVal σc₁ x) (regs σ) n ≡ regs σ n
-    gone-n x xs σ o inv ek (inj₁ sx) = self-nop σc₁ σ x n o (inv x in-here sx)
-    gone-n x xs σ o inv ek (inj₂ sx) =
+    gone-n x xs σ o f inv ek (inj₁ sx) = self-nop σc₁ σ x n o f (inv x in-here sx)
+    gone-n x xs σ o f inv ek (inj₂ sx) =
       frame (resVar x) (resVal σc₁ x) (regs σ) n (anyLive-F L (lcOverlaps cfg (regName (resVar x))) n (dead-of L x sx ek) nL)
 
     gone-start : ∀ x xs σ τ → write (resVar x) (resVal σc₁ x) (regs σ) n ≡ regs σ n
@@ -388,23 +389,23 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     hp-head x xs hp y in-here = hp y in-here
 
     mutual
-      core : ∀ rs σ τ → HR rs → Parts rs → Apart rs → Ok (regs σ) → SelfInv σc₁ rs σ → Start rs σ τ → Goal rs σ τ
-      core []       σ τ hr hp ap o inv (inj₁ h) = h
-      core (x ∷ xs) σ τ hr hp ap o inv s₀       = core-k x xs σ τ hr hp ap o inv s₀ (bool (keptRes cfg L x))
+      core : ∀ rs σ τ → HR rs → Parts rs → Apart rs → (∀ y → In y rs → Fits (resVar y)) → Ok (regs σ) → SelfInv σc₁ rs σ → Start rs σ τ → Goal rs σ τ
+      core []       σ τ hr hp ap fs o inv (inj₁ h) = h
+      core (x ∷ xs) σ τ hr hp ap fs o inv s₀       = core-k x xs σ τ hr hp ap fs o inv s₀ (bool (keptRes cfg L x))
 
-      core-k : ∀ x xs σ τ → HR (x ∷ xs) → Parts (x ∷ xs) → Apart (x ∷ xs) → Ok (regs σ) → SelfInv σc₁ (x ∷ xs) σ
+      core-k : ∀ x xs σ τ → HR (x ∷ xs) → Parts (x ∷ xs) → Apart (x ∷ xs) → (∀ y → In y (x ∷ xs) → Fits (resVar y)) → Ok (regs σ) → SelfInv σc₁ (x ∷ xs) σ
              → Start (x ∷ xs) σ τ → keptRes cfg L x ≡ True ⊎ keptRes cfg L x ≡ False → Goal (x ∷ xs) σ τ
-      core-k x xs σ τ hr hp ap o inv s₀ (inj₁ ek) =
+      core-k x xs σ τ hr hp ap fs o inv s₀ (inj₁ ek) =
         subst (λ l → regs (putRes σc₁ (x ∷ xs) σ) n ≡ regs (putRes σc₂ l τ) n) (sym (filter-T (keptRes cfg L) x xs ek))
-          (core xs _ _ (hr-tail x xs hr) (hp-tail x xs hp) (ap-tail x xs ap) (write-ok (resVar x) (resVal σc₁ x) (regs σ) o)
-                (inv-step σc₁ x xs σ o inv ap)
+          (core xs _ _ (hr-tail x xs hr) (hp-tail x xs hp) (ap-tail x xs ap) (λ y i → fs y (in-there i)) (write-ok (resVar x) (resVal σc₁ x) (regs σ) o)
+                (inv-step σc₁ x xs σ o (fs x in-here) inv ap)
                 (kept-start x xs σ τ (hr-head x xs hr) (hp-head x xs hp)
                    (subst (λ l → regs σ n ≡ regs τ n ⊎ n ∈N resNames l) (filter-T (keptRes cfg L) x xs ek) s₀)))
-      core-k x xs σ τ hr hp ap o inv s₀ (inj₂ ek) =
+      core-k x xs σ τ hr hp ap fs o inv s₀ (inj₂ ek) =
         subst (λ l → regs (putRes σc₁ (x ∷ xs) σ) n ≡ regs (putRes σc₂ l τ) n) (sym (filter-F (keptRes cfg L) x xs ek))
-          (core xs _ τ (hr-tail x xs hr) (hp-tail x xs hp) (ap-tail x xs ap) (write-ok (resVar x) (resVal σc₁ x) (regs σ) o)
-                (inv-step σc₁ x xs σ o inv ap)
-                (gone-start x xs σ τ (gone-n x xs σ o inv ek (bool (selfRes x)))
+          (core xs _ τ (hr-tail x xs hr) (hp-tail x xs hp) (ap-tail x xs ap) (λ y i → fs y (in-there i)) (write-ok (resVar x) (resVal σc₁ x) (regs σ) o)
+                (inv-step σc₁ x xs σ o (fs x in-here) inv ap)
+                (gone-start x xs σ τ (gone-n x xs σ o (fs x in-here) inv ek (bool (selfRes x)))
                    (subst (λ l → regs σ n ≡ regs τ n ⊎ n ∈N resNames l) (filter-F (keptRes cfg L) x xs ek) s₀)))
 
   -- A result's variable, live: it is kept, or a register given to itself.
@@ -429,7 +430,7 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   rf-tail : ∀ x xs → ResFacts (x ∷ xs) → ResFacts xs
   rf-tail x xs rf = record
     { rf-ov = λ y i → rf-ov rf y (in-there i) ; rf-part = λ y i → rf-part rf y (in-there i)
-    ; rf-order = ap-tail x xs (rf-order rf) }
+    ; rf-order = ap-tail x xs (rf-order rf) ; rf-fit = λ y i → rf-fit rf y (in-there i) }
 
   -- What backBlock keeps of a call's results, with its own first, keeps
   -- their laws (of a register model whose every register is among its own
@@ -471,11 +472,35 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   first-++ []       ys f = f
   first-++ (r ∷ rs) ys f = (λ sy → magic (T≢F (self-refl r) sy)) , first-++ rs ys f
 
+  -- the results kept fit, and the registers given to themselves
+  res-++r′ : ∀ (x y : Res) xs ys → In x xs ⊎ In x ys → In x (y ∷ xs) ⊎ In x ys
+  res-++r : ∀ (x : Res) xs ys → In x (xs ++ʰ ys) → In x xs ⊎ In x ys
+  res-++r x []       ys i            = inj₂ i
+  res-++r x (y ∷ xs) ys in-here      = inj₁ in-here
+  res-++r x (y ∷ xs) ys (in-there i) = res-++r′ x y xs ys (res-++r x xs ys i)
+
+  res-++r′ x y xs ys (inj₁ i) = inj₁ (in-there i)
+  res-++r′ x y xs ys (inj₂ i) = inj₂ i
+
+  res-self : ∀ x (rs : List Reg) → In x (map (λ r → MkRes r r) rs) → (∀ r → In r rs → Fits r) → Fits (resVar x)
+  res-self x (r ∷ rs) in-here      fs = fs r in-here
+  res-self x (r ∷ rs) (in-there i) fs = res-self x rs i (λ q j → fs q (in-there j))
+
+  new-fit′ : ∀ t was L x → (∀ r → In r (lcResults cfg t L) → Fits r) → (∀ y → In y was → Fits (resVar y))
+           → In x (map (λ r → MkRes r r) (lcResults cfg t L)) ⊎ In x (filter (keptRes cfg L) was) → Fits (resVar x)
+  new-fit′ t was L x fr fw (inj₁ i) = res-self x (lcResults cfg t L) i fr
+  new-fit′ t was L x fr fw (inj₂ i) = fw x (in-filter (keptRes cfg L) x was i)
+
+  new-fit : ∀ t was L → (∀ r → In r (lcResults cfg t L) → Fits r) → (∀ y → In y was → Fits (resVar y))
+          → ∀ x → In x (newRes t was L) → Fits (resVar x)
+  new-fit t was L fr fw x i = new-fit′ t was L x fr fw (res-++r x (map (λ r → MkRes r r) (lcResults cfg t L)) (filter (keptRes cfg L) was) i)
+
   facts-new : ∀ (t : Expr) (was : List Res) (L : NameSet) → (∀ n → n ∈N lcOverlaps cfg n) → (∀ n → n ∈N lcParts cfg n)
-            → ResFacts was → ResFacts (newRes t was L)
-  facts-new t was L ov pt rf = record
+            → (∀ r → In r (lcResults cfg t L) → Fits r) → ResFacts was → ResFacts (newRes t was L)
+  facts-new t was L ov pt fr rf = record
     { rf-ov = λ x _ → ov (regName (resVar x)) ; rf-part = λ x _ → pt (regName (resVar x))
-    ; rf-order = first-++ (lcResults cfg t L) (filter (keptRes cfg L) was) (first-filter (keptRes cfg L) was (rf-order rf)) }
+    ; rf-order = first-++ (lcResults cfg t L) (filter (keptRes cfg L) was) (first-filter (keptRes cfg L) was (rf-order rf))
+    ; rf-fit = new-fit t was L fr (rf-fit rf) }
 
   mutual
     res-split : ∀ (L : NameSet) n → n ∈N L → (was : List Res) → ResFacts was → n ∈N resNames was
@@ -494,12 +519,12 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     res-split3 L n x xs k (inj₂ m) = inj₂ (∈-there n (regName (resReg x)) (resRegs xs) m)
 
   -- The configuration's results, each a register given to itself: as it was.
-  sels : ∀ σc (rs : List Reg) σ → Ok (regs σ) → (∀ m → regs σ m ≡ regs σc m)
+  sels : ∀ σc (rs : List Reg) σ → Ok (regs σ) → (∀ r → In r rs → Fits r) → (∀ m → regs σ m ≡ regs σc m)
        → ∀ m → regs (putRes σc (map (λ r → MkRes r r) rs) σ) m ≡ regs σc m
-  sels σc []       σ o h = h
-  sels σc (r ∷ rs) σ o h =
-    sels σc rs _ (write-ok r _ (regs σ) o)
-      (λ m → trans (write-self r (regs σ) _ m o (trans (cong (mod2 (bits (regW r))) (h (regName r)))
+  sels σc []       σ o fs h = h
+  sels σc (r ∷ rs) σ o fs h =
+    sels σc rs _ (write-ok r _ (regs σ) o) (λ q i → fs q (in-there i))
+      (λ m → trans (write-self r (regs σ) _ m o (fs r in-here) (trans (cong (mod2 (bits (regW r))) (h (regName r)))
                                                         (sym (mod2-mod2 (bits (regW r)) (regs σc (regName r))))))
                    (h m))
 
@@ -513,10 +538,12 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   -- The target and arguments evaluate alike, so the call is seen alike.
   call-exec : ∀ {σ₁ σ₂ σ₂′ tv avs ev} (t : Expr) (c : Conv) (args : List Arg) (was res : List Res) → SameOn (argNames t args) σ₁ σ₂ → SameMem σ₁ σ₂
             → evalS σ₁ t ≡ just tv → evalAll σ₁ (map argVal args) ≡ just avs → done Wd′ tv (map argReg args) avs c σ₂ σ₂′ ev
+            → (∀ x → In x res → Fits (resVar x))
             → O.Exec1 σ₂ (Call t c args res) (afterCall res σ₂′) ev
-  call-exec t c args was res h m et ea d =
+  call-exec t c args was res h m et ea d fs =
     xCall (trans (sym (evalS-same t (λ n u → h n (∈-unionˡ n (namesE t) _ u)) m)) et)
-          (trans (sym (evalAll-same (map argVal args) (λ n u → h n (∈-unionʳ n (namesE t) _ u)) m)) ea) d
+          (trans (sym (evalAll-same (map argVal args) (λ n u → h n (∈-unionʳ n (namesE t) _ u)) m)) ea) d fs
+
 
   -- The call cut inside, seen alike.
   call-cut : ∀ {σ₁ σ₂ tv avs ev} (t : Expr) (c : Conv) (args : List Arg) (res : List Res) → SameOn (argNames t args) σ₁ σ₂ → SameMem σ₁ σ₂
@@ -541,26 +568,27 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
 
   -- The results set: of a name live after it, the input's and what
   -- backBlock keeps alike.
-  after-same : ∀ {c σ₁ σ₂ σ₁′ σ₂′} (t : Expr) (L : NameSet) (was : List Res) → ResFacts was → CallGives c was σ₁ σ₂ σ₁′ σ₂′
+  after-same : ∀ {c σ₁ σ₂ σ₁′ σ₂′} (t : Expr) (L : NameSet) (was : List Res) → ResFacts was → (∀ r → In r (lcResults cfg t L) → Fits r)
+             → CallGives c was σ₁ σ₂ σ₁′ σ₂′
              → (∀ n → n ∈N L → n ∈N resNames was ⊎ CallKills c n ⊎ regs σ₁ n ≡ regs σ₂ n)
              → ∀ n → n ∈N L → regs (afterCall was σ₁′) n ≡ regs (afterCall (newRes t was L) σ₂′) n
-  after-same {σ₁′ = σ₁′} {σ₂′} t L was rf g nm n u =
+  after-same {σ₁′ = σ₁′} {σ₂′} t L was rf fr g nm n u =
     trans (ResAt.core L σ₁′ σ₂′ n u was σ₁′ σ₂′
-             (λ x i → g-regs g (regName (resReg x)) (inj₁ (in-resRegs x was i))) (rf-part rf) (rf-order rf) (g-ok₁ g)
+             (λ x i → g-regs g (regName (resReg x)) (inj₁ (in-resRegs x was i))) (rf-part rf) (rf-order rf) (rf-fit rf) (g-ok₁ g)
              (self-init σ₁′ was) (start-of L was n u rf g (nm n u)))
           (sym (trans (cong (λ σ → regs σ n) (put-++ σ₂′ (map (λ r → MkRes r r) (lcResults cfg t L)) (filter (keptRes cfg L) was) σ₂′))
                       (put-same (λ _ → ⊤) σ₂′ σ₂′ (filter (keptRes cfg L) was) _ σ₂′ (λ r i → refl)
-                                (λ m _ → sels σ₂′ (lcResults cfg t L) σ₂′ (g-ok₂ g) (λ _ → refl) m) n tt)))
+                                (λ m _ → sels σ₂′ (lcResults cfg t L) σ₂′ (g-ok₂ g) fr (λ _ → refl) m) n tt)))
 
   -- A call's step, from what its premise gives.
-  call-out : ∀ {σ₁ σ₂ σ₁′ tv avs ev L} (t : Expr) (c : Conv) (args : List Arg) (was : List Res) → ResFacts was
+  call-out : ∀ {σ₁ σ₂ σ₁′ tv avs ev L} (t : Expr) (c : Conv) (args : List Arg) (was : List Res) → ResFacts was → (∀ r → In r (lcResults cfg t L) → Fits r)
            → SameOn (argNames t args) σ₁ σ₂ → SameMem σ₁ σ₂ → evalS σ₁ t ≡ just tv → evalAll σ₁ (map argVal args) ≡ just avs
            → (∀ n → n ∈N L → n ∈N resNames was ⊎ CallKills c n ⊎ regs σ₁ n ≡ regs σ₂ n)
            → Σ St (λ σ₂′ → done Wd′ tv (map argReg args) avs c σ₂ σ₂′ ev × CallGives c was σ₁ σ₂ σ₁′ σ₂′)
            → Out σ₂ (Call t c args (newRes t was L) ∷ []) ev L (afterCall was σ₁′)
-  call-out {σ₁′ = σ₁′} {L = L} t c args was rf h m et ea nm (σ₂′ ,ᵖ (d , g)) =
-    out-ok (afterCall (newRes t was L) σ₂′) (one (call-exec t c args was (newRes t was L) h m et ea d))
-      (agree (after-same t L was rf g nm)
+  call-out {σ₁′ = σ₁′} {L = L} t c args was rf fr h m et ea nm (σ₂′ ,ᵖ (d , g)) =
+    out-ok (afterCall (newRes t was L) σ₂′) (one (call-exec t c args was (newRes t was L) h m et ea d (new-fit t was L fr (rf-fit rf))))
+      (agree (after-same t L was rf fr g nm)
              (λ a → trans (bytes-at σ₁′ was σ₁′ a) (trans (g-mem g a) (sym (bytes-at σ₂′ (newRes t was L) σ₂′ a))))
              (put-ok σ₁′ was σ₁′ (g-ok₁ g)) (put-ok σ₂′ (newRes t was L) σ₂′ (g-ok₂ g)))
 
@@ -602,10 +630,10 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     std-name a n (inj₁ r)  = inj₁ r
     std-name a n (inj₂ af) = std-name′ a n (killAll-or cfg n (liveAfter was L) (lcClobbers cfg (Std ks)) af)
 
-    std-call-sim : CallSpec t (Std ks) args was
+    std-call-sim : CallSpec t (Std ks) args was → (∀ r → In r (lcResults cfg t L) → Fits r)
                  → Sim (Call t (Std ks) args (newRes t was L) ∷ []) (Call t (Std ks) args was) L′ L
-    std-call-sim cs {σ₁} {σ₂} a (xCall et ea d) =
-      call-out t (Std ks) args was (resFacts cs) (λ n u → std-reads a n (sees cs n u)) (mem a) et ea
+    std-call-sim cs fr {σ₁} {σ₂} a (xCall et ea d _) =
+      call-out t (Std ks) args was (resFacts cs) fr (λ n u → std-reads a n (sees cs n u)) (mem a) et ea
         (λ n u → std-name a n (after-or was L n u))
         (stepC cs et (std-reads a) (mem a) (ok₁ a) (ok₂ a) d)
 
@@ -630,10 +658,10 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     own-name a n (inj₁ r)  = inj₁ r
     own-name a n (inj₂ af) = inj₂ (inj₂ (same a n (∈-unionˡ n (liveAfter was L) _ af)))
 
-    own-call-sim : CallSpec t (Own ks) args was
+    own-call-sim : CallSpec t (Own ks) args was → (∀ r → In r (lcResults cfg t L) → Fits r)
                  → Sim (Call t (Own ks) args (newRes t was L) ∷ []) (Call t (Own ks) args was) L′ L
-    own-call-sim cs {σ₁} {σ₂} a (xCall et ea d) =
-      call-out t (Own ks) args was (resFacts cs) (λ n u → own-reads a n (sees cs n u)) (mem a) et ea
+    own-call-sim cs fr {σ₁} {σ₂} a (xCall et ea d _) =
+      call-out t (Own ks) args was (resFacts cs) fr (λ n u → own-reads a n (sees cs n u)) (mem a) et ea
         (λ n u → own-name a n (after-or was L n u))
         (stepC cs et (own-reads a) (mem a) (ok₁ a) (ok₂ a) d)
 

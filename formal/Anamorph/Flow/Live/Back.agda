@@ -27,6 +27,8 @@ open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Maps using (In)
+import Haskell.Prim.Maybe as HM
 open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.IR.Eval using (Machine)
 open import Anamorph.IR.EvalI.Closed using (ClosedAgree)
@@ -36,6 +38,10 @@ open UsedFacts
 
 -- (M₀, C₀: an evaluator's agreement on closed expressions, for the typing of
 -- what the simplifier gives; any machine will do.)
+-- A call's results, by the convention: the machine's registers.
+ResRegsOf : LiveCfg → Set
+ResRegsOf cfg = ∀ t L r → In r (lcResults cfg t L) → lcRegAt cfg (regName r) ≡ HM.Just r
+
 module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
             (M₀ : Machine) (C₀ : ClosedAgree M₀ (lcMachine cfg)) where
   open RegFile RF
@@ -126,7 +132,7 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
 
   parts-sim : PartsEquiv → ∀ r e L ss → e ∶ regW r → usedParts cfg r e L ≡ Just ss
             → ∀ {acc res} (so : ResOKs ss acc L res) → Sim (outs so) (Assign r e) (snd res) L
-  parts-sim pe r e L ss te u so {σ₁} {σ₂} a (xAssign {v = v} ev) = parts-out r e L ss v (pe r e L ss σ₁ v te u (ok₁ a) ev) so a
+  parts-sim pe r e L ss te u so {σ₁} {σ₂} a (xAssign {v = v} ev _) = parts-out r e L ss v (pe r e L ss σ₁ v te u (ok₁ a) ev) so a
 
   -- -------------------------------------------------------------------------
   -- Each statement, and the statements after it
@@ -163,14 +169,18 @@ module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
   usedIf-b True  h = h
   usedIf-b False ()
 
-  module _ (pe : PartsEquiv) where
+  -- (a call's results kept by the convention: the machine's registers)
+  ResRegs : Set
+  ResRegs = ResRegsOf cfg
+
+  module _ (pe : PartsEquiv) (ra : ResRegs) where
     mutual
       step-ok : ∀ n s acc L → CallsOK s → ResOK s acc L (step cfg n s (acc , L))
       step-ok n (Assign r e) acc L cs = assign-by n r e acc L cs (deadSet cfg L r e) refl
       step-ok n (Call t (Std ks) args was) acc L cs =
-        res-ok _ refl (std-call-sim t ks args was L cs) (λ a k → cHere (std-call-cut t ks args was L cs a k))
+        res-ok _ refl (std-call-sim t ks args was L cs (λ r i → fits-reg r (ra t L r i))) (λ a k → cHere (std-call-cut t ks args was L cs a k))
       step-ok n (Call t (Own ks) args was) acc L cs =
-        res-ok _ refl (own-call-sim t ks args was L cs) (λ a k → cHere (own-call-cut t ks args was L cs a k))
+        res-ok _ refl (own-call-sim t ks args was L cs (λ r i → fits-reg r (ra t L r i))) (λ a k → cHere (own-call-cut t ks args was L cs a k))
       step-ok n (Todo x (ReadsRegs rs)) acc L cs = res-ok _ refl (todo-sim x (ReadsRegs rs) _ _ L) (nc (λ _ _ _ _ ()))
       step-ok n (Todo x ReadsAny) acc L cs = res-ok _ refl (todo-sim x ReadsAny _ _ L) (nc (λ _ _ _ _ ()))
       step-ok n (Store a e) acc L cs = res-ok _ refl (store-sim a e L) (nc (λ _ _ _ _ ()))

@@ -110,13 +110,13 @@ module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
     τp = RF.setReg p xv τc
 
     cp-exec : RF.Exec1 τc (Assign p (narrow (scMachine sc) u (+ o) p)) τp []
-    cp-exec = RF.xAssign (narrow-v R u o p p iu t refl refl np)
+    cp-exec = RF.xAssign (narrow-v R u o p p iu t refl refl np) (f-fit-p iu t)
 
     cp-fr : ∀ n → ¬ (n ≡ regName p) → regs τp n ≡ regs τc n
     cp-fr n ne = f-frame p xv (regs τc) n ne
 
     cp-same : ∀ {p′} → p′ ≡ p → mod2 (bits (regW p′)) (regs τp (regName p′)) ≡ mod2 (bits (regW p′)) (regs σ (regName p′))
-    cp-same refl = RegFile.write-read RFf p xv (regs τc) (r-okF R) (mod2-< (bits (regW p)) (regs σ (regName p)))
+    cp-same refl = RegFile.write-read RFf p xv (regs τc) (r-okF R) (f-fit-p iu t) (mod2-< (bits (regW p)) (regs σ (regName p)))
 
     cp-part-by : ∀ {u′ o′ p′} → u′ ∈V VS → In (+ o′ HT., p′) (vParts u′) → isWhole (heldAt (deleteNM (regName p) hc) (regName p′)) ≡ False
                → (b : Bool) → (regName p′ == regName p) ≡ b

@@ -34,7 +34,7 @@ open import Data.Integer.Base as ℤ using (ℤ; +_)
 open import Data.List.Base using (List; []; _∷_; _++_; upTo; foldr)
 open import Haskell.Prim.List using (map)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
-open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _<_; _^_; _≡ᵇ_)
+open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _<_; _≤_; _^_; _≡ᵇ_)
 open import Data.Nat.DivMod using (_/_; _%_)
 open import Data.Nat.Properties using (m^n≢0)
 open import Data.Char.Base using (Char)
@@ -90,6 +90,18 @@ mach F σ = record
 record RegFile (cfg : LiveCfg) : Set₁ where
   field
     Ok     : (Name → ℤ) → Set
+    -- a register at its name's width (every register of a function the
+    -- passes run on: Model.RegFile builds the file from the function's
+    -- widths, and the width check holds each register to it)
+    Fits   : Reg → Set
+    -- a register's part fits
+    fits-part : ∀ r o p → In (+ o HT., p) (partsAt cfg r) → Fits p
+    -- the machine's register of a name fits
+    fits-reg  : ∀ p → lcRegAt cfg (regName p) ≡ HMb.Just p → Fits p
+    -- a part of a register that fits lies within it
+    part-fit  : ∀ r o p → In (+ o HT., p) (partsAt cfg r) → Fits r → o ℕ.+ bits (regW p) ≤ bits (regW r)
+    -- of the name and width alone
+    fits-same : ∀ r q → regName r ≡ regName q → regW r ≡ regW q → Fits q → Fits r
     write  : Reg → ℕ → (Name → ℤ) → (Name → ℤ)
     write-ok : ∀ r v ρ → Ok ρ → Ok (write r v ρ)
     -- a write leaves what it does not overlap
@@ -102,15 +114,15 @@ record RegFile (cfg : LiveCfg) : Set₁ where
     halves : ∀ ρ ρ′ r h hs → Ok ρ → Ok ρ′ → lcSplit cfg r ≡ h ∷ hs
            → (∀ p → p ∈N (h ∷ hs) → ρ p ≡ ρ′ p) → ρ r ≡ ρ′ r
     -- a part, at its offset in the register, reads as those bits of it
-    part-read : ∀ ρ r o p → Ok ρ → In (+ o HT., p) (partsAt cfg r)
+    part-read : ∀ ρ r o p → Ok ρ → In (+ o HT., p) (partsAt cfg r) → o ℕ.+ bits (regW p) ≤ bits (regW r)
               → mod2 (bits (regW p)) (ρ (regName p)) ≡ slice o (bits (regW p)) (mod2 (bits (regW r)) (ρ (regName r)))
     -- writing the register gives a part what writing it those bits gives it
     part-write : ∀ ρ ρ′ r o p v → Ok ρ → Ok ρ′ → In (+ o HT., p) (partsAt cfg r) → v < 2 ^ bits (regW r)
                → write r v ρ (regName p) ≡ write p (slice o (bits (regW p)) v) ρ′ (regName p)
     -- a register written reads as what was written
-    write-read : ∀ r v ρ → Ok ρ → v < 2 ^ bits (regW r) → mod2 (bits (regW r)) (write r v ρ (regName r)) ≡ v
+    write-read : ∀ r v ρ → Ok ρ → Fits r → v < 2 ^ bits (regW r) → mod2 (bits (regW r)) (write r v ρ (regName r)) ≡ v
     -- and written what it reads, nothing changes
-    write-self : ∀ r ρ v n → Ok ρ → mod2 (bits (regW r)) (ρ (regName r)) ≡ v → write r v ρ n ≡ ρ n
+    write-self : ∀ r ρ v n → Ok ρ → Fits r → mod2 (bits (regW r)) (ρ (regName r)) ≡ v → write r v ρ n ≡ ρ n
     -- a part of a register no parts exactly make up is its low bits (the
     -- C28x's ARn of XARn: the views list a register's parts from the low
     -- bits up, and one that is not a split has the one)
@@ -205,11 +217,11 @@ module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wher
   setReg r v σ = st (write r v (regs σ)) (bytes σ)
 
   data Exec1 : St → Stmt → St → List Event → Set where
-    xAssign : ∀ {σ r e v} → evalS σ e ≡ just v → Exec1 σ (Assign r e) (setReg r v σ) []
+    xAssign : ∀ {σ r e v} → evalS σ e ≡ just v → Fits r → Exec1 σ (Assign r e) (setReg r v σ) []
     xStore  : ∀ {σ a e x v} → evalS σ a ≡ just x → evalS σ e ≡ just v
             → Exec1 σ (Store a e) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) []
     xCall   : ∀ {σ σ′ t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
-            → done Wd tv (map argReg args) avs c σ σ′ ev → Exec1 σ (Call t c args rs) (afterCall rs σ′) ev
+            → done Wd tv (map argReg args) avs c σ σ′ ev → (∀ x → In x rs → Fits (resVar x)) → Exec1 σ (Call t c args rs) (afterCall rs σ′) ev
     xComment   : ∀ {σ x} → Exec1 σ (Comment x) σ []
     xIntrinsic : ∀ {σ x} → Exec1 σ (Intrinsic x) σ []
 

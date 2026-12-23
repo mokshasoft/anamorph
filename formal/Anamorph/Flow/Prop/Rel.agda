@@ -149,6 +149,7 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
       b-ty  : bVal b ∶ regW (bReg b)
       b-w   : FlagW k (bReg b)
       b-val : ev (hyb σ₁ σ₂) (bVal b) ≡ ev σ₁ (RegE (bReg b))
+      b-fit : Fits (bReg b)
   open BindOK public
 
   -- asg: the virtual registers the function assigns. A flag not bound is

@@ -99,10 +99,10 @@ module Merges (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
     hm = setAll InWhole (partNames v) h
 
     m-exec : RF.Exec1 τ (Assign (vWhole v) (joined (scMachine sc) h v)) τm []
-    m-exec = RF.xAssign (joined-v R iv)
+    m-exec = RF.xAssign (joined-v R iv) (f-fit-w iv)
 
     wv-read : mod2 (WW v) (regs τm (wn v)) ≡ Vv R iv
-    wv-read = RegFile.write-read RFf (vWhole v) (Vv R iv) (regs τ) (r-okF R) (mod2-< (WW v) (regs σ (wn v)))
+    wv-read = RegFile.write-read RFf (vWhole v) (Vv R iv) (regs τ) (r-okF R) (f-fit-w iv) (mod2-< (WW v) (regs σ (wn v)))
 
     other : ∀ n → ¬ (n ≡ wn v) → regs τm n ≡ regs τ n
     other n ne = f-frame (vWhole v) (Vv R iv) (regs τ) n ne

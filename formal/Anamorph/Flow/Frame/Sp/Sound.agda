@@ -857,14 +857,14 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
     rel-spset : ∀ {sa σ τ} → SpR sa σ τ → Ok (regs σ) → ∀ r e {v o} → isSpR sc r ≡ True → writeOk cfg sc ws r ≡ True
               → eqW (widthOf e) (regW r) ≡ True → exprOk sc ws sa e ≡ True → valAt sc sa e ≡ HM.Just o
-              → (∀ x → In x (chainZ (Sx sa e)) → InFrame s0 x) → evalS σ e ≡ just v
+              → (∀ x → In x (chainZ (Sx sa e)) → InFrame s0 x) → evalS σ e ≡ just v → Fits r
               → SpR (o HT., HT.snd sa) (setReg r v σ) τ
-    rel-spset {sa} {σ} {τ} R ok r e {v} {o} isp wok hwe hok hc fz ev =
+    rel-spset {sa} {σ} {τ} R ok r e {v} {o} isp wok hwe hok hc fz ev fit =
       rel (λ n p → trans (r-regs R n p) (sym (frame r v (regs σ) n (sp-ov r n (equality (regName r) spN isp) (plain-ov n p)))))
           (r-mem R)
           (trans (cong (λ q → mod2 B (write r v (regs σ) q)) (sym (equality (regName r) spN isp)))
             (trans (cong (λ u → mod2 (bits u) (write r v (regs σ) (regName r))) (sym (eqW-sound _ _ (if-c (isSpR sc r) isp (b-&&-l _ _ wok)))))
-              (trans (write-read r v (regs σ) ok (subst (λ (u : W) → v < 2 ^ bits u) (eqW-sound _ _ hwe) (range (mach F σ) (typedE-ok e (b-&&-l _ _ hok)) ev)))
+              (trans (write-read r v (regs σ) ok fit (subst (λ (u : W) → v < 2 ^ bits u) (eqW-sound _ _ hwe) (range (mach F σ) (typedE-ok e (b-&&-l _ _ hok)) ev)))
                 (trans (valAt-ok R e hok hc fz ev)
                   (cong (λ u → mod2 (bits u) (+ s0 ℤ.+ o)) (trans (eqW-sound _ _ hwe) (eqW-sound _ _ (if-c (isSpR sc r) isp (b-&&-l _ _ wok)))))))))
           (λ n k w hk hw2 → trans (cong (mod2 (bits w)) (frame r v (regs σ) n (sp-ov r n (equality (regName r) spN isp) (r-frov R n k hk))))
@@ -917,21 +917,21 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
     -- the register itself, now sp0 + k
     fr-new : ∀ {σ} r e {v k w m} → m ≡ regName r → lookupNM m ws ≡ HM.Just w → NonSp r → Ok (regs σ)
-           → eqW (widthOf e) (regW r) ≡ True → e ∶ widthOf e → evalS σ e ≡ just v
+           → eqW (widthOf e) (regW r) ≡ True → e ∶ widthOf e → evalS σ e ≡ just v → Fits r
            → v ≡ mod2 (bits (widthOf e)) (+ s0 ℤ.+ k) → mod2 (bits w) (write r v (regs σ) m) ≡ mod2 (bits w) (+ s0 ℤ.+ k)
-    fr-new {σ} r e {v} {k} {w} {m} refl hw2 X ok hwe te ev vk =
+    fr-new {σ} r e {v} {k} {w} {m} refl hw2 X ok hwe te ev fit vk =
       subst (λ u → mod2 (bits u) (write r v (regs σ) (regName r)) ≡ mod2 (bits u) (+ s0 ℤ.+ k))
             (w-of r w (subst (λ q → HM.maybe False (eqW (regW r)) q ≡ True) hw2 (x-w X)))
-            (trans (write-read r v (regs σ) ok (subst (λ (u : W) → v < 2 ^ bits u) (eqW-sound _ _ hwe) (range (mach F σ) te ev)))
+            (trans (write-read r v (regs σ) ok fit (subst (λ (u : W) → v < 2 ^ bits u) (eqW-sound _ _ hwe) (range (mach F σ) te ev)))
                    (trans vk (cong (λ u → mod2 (bits u) (+ s0 ℤ.+ k)) (eqW-sound _ _ hwe))))
 
     fr-set : ∀ {sa σ τ} → SpR sa σ τ → Ok (regs σ) → ∀ r e {v} → NonSp r → eqW (widthOf e) (regW r) ≡ True
-           → exprOk sc ws sa e ≡ True → (∀ x → In x (chainZ (Sx sa e)) → InFrame s0 x) → evalS σ e ≡ just v
+           → exprOk sc ws sa e ≡ True → (∀ x → In x (chainZ (Sx sa e)) → InFrame s0 x) → evalS σ e ≡ just v → Fits r
            → ∀ m k w → ((m ≡ regName r) × (valAt sc sa e ≡ HM.Just k)) ⊎ (lookupNM m (dropAll (lcOverlaps cfg (regName r)) (HT.snd sa)) ≡ HM.Just k)
            → lookupNM m ws ≡ HM.Just w → mod2 (bits w) (write r v (regs σ) m) ≡ mod2 (bits w) (+ s0 ℤ.+ k)
-    fr-set R ok r e X hwe hok fz ev m k w (inj₁ (hm , hc)) hw2 =
-      fr-new r e {k = k} {w = w} hm hw2 X ok hwe (typedE-ok e (b-&&-l _ _ hok)) ev (valAt-ok R e {c = k} hok hc fz ev)
-    fr-set {sa} {σ} R ok r e {v} X hwe hok fz ev m k w (inj₂ hd) hw2 =
+    fr-set R ok r e X hwe hok fz ev fit m k w (inj₁ (hm , hc)) hw2 =
+      fr-new r e {k = k} {w = w} hm hw2 X ok hwe (typedE-ok e (b-&&-l _ _ hok)) ev fit (valAt-ok R e {c = k} hok hc fz ev)
+    fr-set {sa} {σ} R ok r e {v} X hwe hok fz ev fit m k w (inj₂ hd) hw2 =
       trans (cong (mod2 (bits w)) (frame r v (regs σ) m (proj₁ (lookup-drop (lcOverlaps cfg (regName r)) (HT.snd sa) m hd))))
             (r-fr R m k w (proj₂ (lookup-drop (lcOverlaps cfg (regName r)) (HT.snd sa) m hd)) hw2)
 
@@ -943,13 +943,13 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
     rel-set : ∀ {sa σ τ} → SpR sa σ τ → Ok (regs σ) → ∀ r e {v} → isSpR sc r ≡ False → writeOk cfg sc ws r ≡ True
             → eqW (widthOf e) (regW r) ≡ True → exprOk sc ws sa e ≡ True
-            → (∀ x → In x (chainZ (Sx sa e)) → InFrame s0 x) → evalS σ e ≡ just v
+            → (∀ x → In x (chainZ (Sx sa e)) → InFrame s0 x) → evalS σ e ≡ just v → Fits r
             → SpR (HT.fst sa HT., setFr (regName r) (valAt sc sa e) (dropAll (lcOverlaps cfg (regName r)) (HT.snd sa))) (setReg r v σ) (setReg r v τ)
-    rel-set {sa} {σ} {τ} R ok r e {v} nsp wok hwe hok fz ev =
+    rel-set {sa} {σ} {τ} R ok r e {v} nsp wok hwe hok fz ev fit =
       rel (λ m p → local r v (regs τ) (regs σ) m (r-regs R m p))
           (r-mem R)
           (trans (cong (mod2 B) (frame r v (regs σ) spN (x-sp (non-sp r nsp wok)))) (r-sp R))
-          (λ m k w hk hw2 → fr-set R ok r e (non-sp r nsp wok) hwe hok fz ev m k w
+          (λ m k w hk hw2 → fr-set R ok r e (non-sp r nsp wok) hwe hok fz ev fit m k w
                                    (lookup-set m (regName r) (valAt sc sa e) (dropAll (lcOverlaps cfg (regName r)) (HT.snd sa)) hk) hw2)
           (λ m k hk → frov-set R r (non-sp r nsp wok) m k
                                    (lookup-set m (regName r) (valAt sc sa e) (dropAll (lcOverlaps cfg (regName r)) (HT.snd sa)) hk))
@@ -1083,11 +1083,11 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     call-out : ∀ {sa σ τ σ′ t c args rs tv avs ev x} → SpR sa σ τ → Keeps c rs → ResOKs rs
              → O.evalS τ (spSubst sc sa t) ≡ just tv
              → O.evalAll τ (HL.map argVal (argS sa args ++ (atSpArg (HT.fst sa) ∷ []))) ≡ just (avs ++ˡ (x ∷ []))
-             → done Wld tv (HL.map argReg args) avs c σ σ′ ev
+             → done Wld tv (HL.map argReg args) avs c σ σ′ ev → (∀ y → In y rs → Fits (resVar y))
              → Σ St (λ τ′ → done Wld′ tv (HL.map argReg args ++ˡ (spArgR ∷ [])) (avs ++ˡ (x ∷ [])) c τ τ′ ev × SpRel0 s0 (HT.fst sa) σ′ τ′)
              → Out1 (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) (afterCall rs σ′) τ (Call (spSubst sc sa t) c (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) rs) ev
-    call-out {sa} {τ = τ} {c = c} {args} {rs} {tv = tv} {avs} {ev} {x} R kp ok et ea d (τ′ , d₂ , Z) =
-      out1 (afterCall rs τ′) ev (xCall et ea (subst (λ z → done Wld′ tv z (avs ++ˡ (x ∷ [])) c τ τ′ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) d₂))
+    call-out {sa} {τ = τ} {c = c} {args} {rs} {tv = tv} {avs} {ev} {x} R kp ok et ea d fr (τ′ , d₂ , Z) =
+      out1 (afterCall rs τ′) ev (xCall et ea (subst (λ z → done Wld′ tv z (avs ++ˡ (x ∷ [])) c τ τ′ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) d₂) fr)
            refl (rel-after c rs ok (rel-callZ R kp d Z))
 
     -- A call cut inside, told its depth: cut alike.
@@ -1113,25 +1113,25 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     sim-ns : ∀ {sa σ τ σ′ ev} s ss → SpR sa σ τ → Ok (regs σ) → isSpSet sc s ≡ False → stmtOk cfg sc ws sa s ≡ True
            → Fz (stmtPts sa s) → AllFrame (s ∷ ss) → Exec1 σ s σ′ ev
            → Out1 (fromMaybe sa (spStep cfg sc sa s)) σ′ τ (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) s)) ev
-    sim-ns {sa} {σ} {τ} (Assign r e) ss R ok nsp hok fz af (xAssign {v = v} ev) =
+    sim-ns {sa} {σ} {τ} (Assign r e) ss R ok nsp hok fz af (xAssign {v = v} ev fit) =
       subst (λ q → Out1 (fromMaybe sa q) (setReg r v σ) τ (Assign r (spSubst sc sa e)) [])
             (sym (step-ns sa r e nsp))
             (out1 (setReg r v τ) []
                   (xAssign (proj₁ (spSubst-ok R e (b-&&-l (exprOk sc ws sa e) (eqW (widthOf e) (regW r)) (b-&&-r (writeOk cfg sc ws r) _ hok))
-                                     (fz-l (pointsM (Sx sa e)) [] (fz-l (ptsL sa (e ∷ [])) (chainZ (Sx sa e)) fz)) ev)))
+                                     (fz-l (pointsM (Sx sa e)) [] (fz-l (ptsL sa (e ∷ [])) (chainZ (Sx sa e)) fz)) ev)) fit)
                   ev-[]
                   (rel-set R ok r e nsp (b-&&-l (writeOk cfg sc ws r) _ hok) (b-&&-r (exprOk sc ws sa e) (eqW (widthOf e) (regW r)) (b-&&-r (writeOk cfg sc ws r) _ hok)) (b-&&-l (exprOk sc ws sa e) (eqW (widthOf e) (regW r)) (b-&&-r (writeOk cfg sc ws r) _ hok))
-                           (fz-r (ptsL sa (e ∷ [])) (chainZ (Sx sa e)) fz) ev))
+                           (fz-r (ptsL sa (e ∷ [])) (chainZ (Sx sa e)) fz) ev fit))
     sim-ns {sa} {σ} {τ} (Store a e) ss R ok nsp hok fz af (xStore {x = x} {v = v} ea ee) =
       sim-store R a e x v
         (spSubst-ok R a (b-&&-l (exprOk sc ws sa a) (exprOk sc ws sa e) hok) (fz-l (pointsM (Sx sa a)) _ (fz-l (ptsL sa (a ∷ e ∷ [])) [] fz)) ea)
         (spSubst-ok R e (b-&&-r (exprOk sc ws sa a) (exprOk sc ws sa e) hok) (fz-l (pointsM (Sx sa e)) [] (fz-r (pointsM (Sx sa a)) _ (fz-l (ptsL sa (a ∷ e ∷ [])) [] fz))) ee)
-    sim-ns {sa} {σ} {τ} (Call t c args rs) ss R ok nsp hok′ fz ((nsa , cf) , _) (xCall {tv = tv} {avs = avs} et ea d) =
+    sim-ns {sa} {σ} {τ} (Call t c args rs) ss R ok nsp hok′ fz ((nsa , cf) , _) (xCall {tv = tv} {avs = avs} et ea d fr) =
       call-out {sa} {σ} {τ} {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} {x = depthV (HT.fst sa)} R (proj₁ (proj₂ (proj₂ cf))) (allB-in (resOk cfg sc) rs (b-&&-r (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′))
         (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′)) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
         (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′))
                  (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea (sp-eval τ (HT.fst sa)))
-        d (proj₁ cf {s0 = s0} {o = HT.fst sa} nsa (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea))
+        d fr (proj₁ cf {s0 = s0} {o = HT.fst sa} nsa (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea))
              (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R) (r-spq R) ok (r-okq R)) d)
     sim-ns (Comment _) ss R ok nsp hok fz af xComment = out1 _ [] xComment ev-[] R
     sim-ns (Intrinsic _) ss R ok nsp hok fz af xIntrinsic = out1 _ [] xIntrinsic ev-[] R
@@ -1144,19 +1144,19 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     sim-sp2 : ∀ {sa σ τ sa2} → SpR sa σ τ → Ok (regs σ) → ∀ r e {v} → isSpR sc r ≡ True
             → (writeOk cfg sc ws r && exprOk sc ws sa e && eqW (widthOf e) (regW r)) ≡ True
             → Fz (stmtPts sa (Assign r e)) → Σ ℤ (λ o → (valAt sc sa e ≡ HM.Just o) × (sa2 ≡ (o HT., HT.snd sa)))
-            → evalS σ e ≡ just v → SpR sa2 (setReg r v σ) τ × (_≡_ {A = List Event} [] [])
-    sim-sp2 {sa} R ok r e isp hok fz (o , hc , refl) ev =
+            → evalS σ e ≡ just v → Fits r → SpR sa2 (setReg r v σ) τ × (_≡_ {A = List Event} [] [])
+    sim-sp2 {sa} R ok r e isp hok fz (o , hc , refl) ev fit =
       rel-spset R ok r e isp (b-&&-l (writeOk cfg sc ws r) _ hok)
                 (b-&&-r (exprOk sc ws sa e) (eqW (widthOf e) (regW r)) (b-&&-r (writeOk cfg sc ws r) _ hok))
                 (b-&&-l (exprOk sc ws sa e) (eqW (widthOf e) (regW r)) (b-&&-r (writeOk cfg sc ws r) _ hok))
-                hc (fz-r (ptsL sa (e ∷ [])) (chainZ (Sx sa e)) fz) ev ,
+                hc (fz-r (ptsL sa (e ∷ [])) (chainZ (Sx sa e)) fz) ev fit ,
       refl
 
     sim-sp : ∀ {sa σ τ σ′ ev sa2} s → SpR sa σ τ → Ok (regs σ) → isSpSet sc s ≡ True → stmtOk cfg sc ws sa s ≡ True
            → Fz (stmtPts sa s) → spStep cfg sc sa s ≡ HM.Just sa2 → Exec1 σ s σ′ ev
            → SpR sa2 σ′ τ × (ev ≡ [])
-    sim-sp {sa} {σ} {τ} (Assign r e) R ok isp hok fz hs (xAssign ev) =
-      sim-sp2 R ok r e isp hok fz (fmap-j sa (valAt sc sa e) (trans (sym (if-T (isSpR sc r) isp)) hs)) ev
+    sim-sp {sa} {σ} {τ} (Assign r e) R ok isp hok fz hs (xAssign ev fit) =
+      sim-sp2 R ok r e isp hok fz (fmap-j sa (valAt sc sa e) (trans (sym (if-T (isSpR sc r) isp)) hs)) ev fit
     sim-sp (Store _ _) R ok () hok fz hs x
     sim-sp (Call _ _ _ _) R ok () hok fz hs x
     sim-sp (Comment _) R ok () hok fz hs x
@@ -1164,9 +1164,9 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
     -- the registers stay a register file's
     ok-step : ∀ {σ σ′ ev} s ss → AllFrame (s ∷ ss) → Ok (regs σ) → Exec1 σ s σ′ ev → Ok (regs σ′)
-    ok-step {σ} (Assign r e) ss af ok (xAssign {v = v} _) = write-ok r v (regs σ) ok
+    ok-step {σ} (Assign r e) ss af ok (xAssign {v = v} _ _) = write-ok r v (regs σ) ok
     ok-step (Store _ _) ss af ok (xStore _ _) = ok
-    ok-step {σ} (Call _ _ _ rs) ss ((_ , cf) , _) ok (xCall {σ′ = σc} _ _ d) = put-ok σc rs σc (proj₂ (proj₂ (proj₂ cf)) d ok)
+    ok-step {σ} (Call _ _ _ rs) ss ((_ , cf) , _) ok (xCall {σ′ = σc} _ _ d _) = put-ok σc rs σc (proj₂ (proj₂ (proj₂ cf)) d ok)
     ok-step (Comment _) ss af ok xComment = ok
     ok-step (Intrinsic _) ss af ok xIntrinsic = ok
 

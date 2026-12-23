@@ -236,90 +236,94 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
   AllTyped : List Stmt → Set
   AllTyped ss = ∀ s → In s ss → STyped s
 
-  module Steps (WW : WebWorld) where
+  -- A web's name fits as its register does: the same width.
+  WebFits : Set
+  WebFits = ∀ a i r → Fits r → Fits (MkReg (wcDef wc a i (regName r)) (regW r))
+
+  module Steps (WW : WebWorld) (WF : WebFits) where
     open WebWorld WW
 
     ne-name : ∀ (k x : String) → (k == x) ≡ False → k ≡ x → ⊥
     ne-name k x f e = magic (eqS-F k x f e)
 
     -- A definition of r, held by n.
-    asg-k : ∀ {m σ τ} (r : Reg) (n : String) (v : ℕ) → WR m σ τ → v < 2 ^ bits (regW r) → (k : String)
+    asg-k : ∀ {m σ τ} (r : Reg) (n : String) (v : ℕ) → WR m σ τ → v < 2 ^ bits (regW r) → Fits r → Fits (MkReg n (regW r)) → (k : String)
           → AS (regName r) n (regW r) m k
           → Holds k (factOf (assignF (regName r) n (regW r) m) k) (setReg r v σ) (setReg (MkReg n (regW r)) v τ)
-    asg-k {m} {σ} {τ} r n v R lt k (inj₁ (e HT., q)) =
+    asg-k {m} {σ} {τ} r n v R lt f fn k (inj₁ (e HT., q)) =
       subst (λ f → Holds k f (setReg r v σ) (setReg (MkReg n (regW r)) v τ)) (sym q)
-        (trans (write-read (MkReg n (regW r)) v (regs τ) (r-ok₂ R) lt)
+        (trans (write-read (MkReg n (regW r)) v (regs τ) (r-ok₂ R) fn lt)
                (sym (trans (cong (λ z → mod2 (bits (regW r)) (write r v (regs σ) z)) (eqS k (regName r) e))
-                           (write-read r v (regs σ) (r-ok₁ R) lt))))
-    asg-k {m} {σ} {τ} r n v R lt k (inj₂ (ne HT., inj₁ g)) =
+                           (write-read r v (regs σ) (r-ok₁ R) f lt))))
+    asg-k {m} {σ} {τ} r n v R lt f fn k (inj₂ (ne HT., inj₁ g)) =
       subst (λ f → Holds k f (setReg r v σ) (setReg (MkReg n (regW r)) v τ)) (sym g) tt
-    asg-k {m} {σ} {τ} r n v R lt k (inj₂ (ne HT., inj₂ (q HT., tf))) =
+    asg-k {m} {σ} {τ} r n v R lt f fn k (inj₂ (ne HT., inj₂ (q HT., tf))) =
       subst (λ f → Holds k f (setReg r v σ) (setReg (MkReg n (regW r)) v τ)) (sym q)
         (hm-n k n (factOf m k) tf (λ t tn → w-frame (MkReg n (regW r)) v (regs τ) t (ne-name t n tn))
               (w-frame r v (regs σ) k (ne-name k (regName r) ne)) (r-fact R k))
 
-    asg-rel : ∀ {m σ τ} (r : Reg) (n : String) (v : ℕ) → WR m σ τ → v < 2 ^ bits (regW r)
+    asg-rel : ∀ {m σ τ} (r : Reg) (n : String) (v : ℕ) → WR m σ τ → v < 2 ^ bits (regW r) → Fits r → Fits (MkReg n (regW r))
             → WR (assignF (regName r) n (regW r) m) (setReg r v σ) (setReg (MkReg n (regW r)) v τ)
-    asg-rel {m} r n v R lt = record
+    asg-rel {m} r n v R lt f fn = record
       { r-mem  = r-mem R
       ; r-ok₁  = write-ok r v _ (r-ok₁ R)
       ; r-ok₂  = write-ok (MkReg n (regW r)) v _ (r-ok₂ R)
-      ; r-fact = λ k → asg-k r n v R lt k (assign-fact (regName r) n (regW r) m k) }
+      ; r-fact = λ k → asg-k r n v R lt f fn k (assign-fact (regName r) n (regW r) m k) }
 
     -- A copy of a variable to itself.
-    self-w : ∀ {σ} (r x : Reg) (v : ℕ) → Ok (regs σ) → (regName r == regName x) ≡ True → regW r ≡ regW x
+    self-w : ∀ {σ} (r x : Reg) (v : ℕ) → Ok (regs σ) → Fits r → (regName r == regName x) ≡ True → regW r ≡ regW x
            → v ≡ mod2 (bits (regW x)) (regs σ (regName x))
            → mod2 (bits (regW r)) (write r v (regs σ) (regName r)) ≡ mod2 (bits (regW r)) (regs σ (regName r))
-    self-w {σ} r x v ok en ew ev =
-      trans (write-read r v (regs σ) ok (subst (λ u → v < 2 ^ bits u) (sym ew) (subst (λ z → z < 2 ^ bits (regW x)) (sym ev) (mod2-< (bits (regW x)) (regs σ (regName x))))))
+    self-w {σ} r x v ok fit en ew ev =
+      trans (write-read r v (regs σ) ok fit (subst (λ u → v < 2 ^ bits u) (sym ew) (subst (λ z → z < 2 ^ bits (regW x)) (sym ev) (mod2-< (bits (regW x)) (regs σ (regName x))))))
             (trans ev (cong₂ (λ u z → mod2 (bits u) (regs σ z)) (sym ew) (sym (eqS (regName r) (regName x) en))))
 
-    down-part : ∀ {σ τ} (r x : Reg) (v : ℕ) (k : String) → (k == regName r) ≡ True → Ok (regs σ) → (regName r == regName x) ≡ True
+    down-part : ∀ {σ τ} (r x : Reg) (v : ℕ) (k : String) → (k == regName r) ≡ True → Ok (regs σ) → Fits r → (regName r == regName x) ≡ True
               → v ≡ mod2 (bits (regW x)) (regs σ (regName x)) → eqW (regW r) (regW x) ≡ True → (t : String) (u : W)
               → Holds k (Part t u) σ τ → (c : Bool) → eqW u (regW r) ≡ c → Holds k (HP.if c then Part t (regW r) else Gone) (setReg r v σ) τ
-    down-part r x v k ek ok en ev eb t u h False _ = tt
-    down-part {σ} {τ} r x v k ek ok en ev eb t u h True c =
+    down-part r x v k ek ok fit en ev eb t u h False _ = tt
+    down-part {σ} {τ} r x v k ek ok fit en ev eb t u h True c =
       trans (subst (λ z → mod2 (bits z) (regs τ t) ≡ mod2 (bits z) (regs σ k)) (eqW-sound u (regW r) c) h)
             (sym (subst (λ z → mod2 (bits (regW r)) (write r v (regs σ) z) ≡ mod2 (bits (regW r)) (regs σ z)) (sym (eqS k (regName r) ek))
-                        (self-w {σ} r x v ok en (eqW-sound (regW r) (regW x) eb) ev)))
+                        (self-w {σ} r x v ok fit en (eqW-sound (regW r) (regW x) eb) ev)))
 
-    down-k : ∀ {σ τ} (r x : Reg) (v : ℕ) (k : String) → (k == regName r) ≡ True → Ok (regs σ) → (regName r == regName x) ≡ True
+    down-k : ∀ {σ τ} (r x : Reg) (v : ℕ) (k : String) → (k == regName r) ≡ True → Ok (regs σ) → Fits r → (regName r == regName x) ≡ True
            → v ≡ mod2 (bits (regW x)) (regs σ (regName x)) → (b : Bool) → eqW (regW r) (regW x) ≡ b → (f : Fact) → Holds k f σ τ
            → Holds k (HP.if b then downW (regW r) f else Gone) (setReg r v σ) τ
-    down-k r x v k ek ok en ev False eb f h = tt
-    down-k {σ} {τ} r x v k ek ok en ev True eb (Full t) h =
+    down-k r x v k ek ok fit en ev False eb f h = tt
+    down-k {σ} {τ} r x v k ek ok fit en ev True eb (Full t) h =
       trans (cong (mod2 (bits (regW r))) h)
             (sym (subst (λ z → mod2 (bits (regW r)) (write r v (regs σ) z) ≡ mod2 (bits (regW r)) (regs σ z)) (sym (eqS k (regName r) ek))
-                        (self-w {σ} r x v ok en (eqW-sound (regW r) (regW x) eb) ev)))
-    down-k {σ} {τ} r x v k ek ok en ev True eb (Part t u) h = down-part r x v k ek ok en ev eb t u h (eqW u (regW r)) refl
-    down-k r x v k ek ok en ev True eb Gone h = tt
+                        (self-w {σ} r x v ok fit en (eqW-sound (regW r) (regW x) eb) ev)))
+    down-k {σ} {τ} r x v k ek ok fit en ev True eb (Part t u) h = down-part r x v k ek ok fit en ev eb t u h (eqW u (regW r)) refl
+    down-k r x v k ek ok fit en ev True eb Gone h = tt
 
     hold-σ : ∀ {σ τ σ′} (k : String) (f : Fact) → regs σ′ k ≡ regs σ k → Holds k f σ τ → Holds k f σ′ τ
     hold-σ k (Full t)   e h = trans h (sym e)
     hold-σ k (Part t w) e h = trans h (sym (cong (mod2 (bits w)) e))
     hold-σ k Gone       e h = tt
 
-    self-k : ∀ {m σ τ} (r x : Reg) (v : ℕ) → WR m σ τ → (regName r == regName x) ≡ True
+    self-k : ∀ {m σ τ} (r x : Reg) (v : ℕ) → WR m σ τ → Fits r → (regName r == regName x) ≡ True
            → v ≡ mod2 (bits (regW x)) (regs σ (regName x)) → (k : String) → (k == regName r) ≡ True ⊎ (k == regName r) ≡ False
            → Holds k (factOf (selfE r (RegE x) m) k) (setReg r v σ) τ
-    self-k {m} {σ} {τ} r x v R en ev k (inj₁ ek) =
+    self-k {m} {σ} {τ} r x v R fit en ev k (inj₁ ek) =
       subst (λ f → Holds k f (setReg r v σ) τ)
             (sym (fo-eq k (regName r) (HP.if eqW (regW r) (regW x) then downW (regW r) (factOf m (regName r)) else Gone) m ek))
             (subst (λ z → Holds k (HP.if eqW (regW r) (regW x) then downW (regW r) (factOf m z) else Gone) (setReg r v σ) τ)
                    (eqS k (regName r) ek)
-                   (down-k r x v k ek (r-ok₁ R) en ev (eqW (regW r) (regW x)) refl (factOf m k) (r-fact R k)))
-    self-k {m} {σ} {τ} r x v R en ev k (inj₂ nk) =
+                   (down-k r x v k ek (r-ok₁ R) fit en ev (eqW (regW r) (regW x)) refl (factOf m k) (r-fact R k)))
+    self-k {m} {σ} {τ} r x v R fit en ev k (inj₂ nk) =
       subst (λ f → Holds k f (setReg r v σ) τ)
             (sym (fo-other k (regName r) (HP.if eqW (regW r) (regW x) then downW (regW r) (factOf m (regName r)) else Gone) m nk))
             (hold-σ k (factOf m k) (w-frame r v (regs σ) k (ne-name k (regName r) nk)) (r-fact R k))
 
-    self-rel : ∀ {m σ τ} (r x : Reg) (v : ℕ) → WR m σ τ → (regName r == regName x) ≡ True
+    self-rel : ∀ {m σ τ} (r x : Reg) (v : ℕ) → WR m σ τ → Fits r → (regName r == regName x) ≡ True
              → v ≡ mod2 (bits (regW x)) (regs σ (regName x)) → WR (selfE r (RegE x) m) (setReg r v σ) τ
-    self-rel r x v R en ev = record
+    self-rel r x v R fit en ev = record
       { r-mem  = r-mem R
       ; r-ok₁  = write-ok r v _ (r-ok₁ R)
       ; r-ok₂  = r-ok₂ R
-      ; r-fact = λ k → self-k r x v R en ev k (bool (k == regName r)) }
+      ; r-fact = λ k → self-k r x v R fit en ev k (bool (k == regName r)) }
 
     hold-st : ∀ {σ τ} (k : String) (f : Fact) (b₁ b₂ : ℕ → ℤ) → Holds k f σ τ → Holds k f (st (regs σ) b₁) (st (regs τ) b₂)
     hold-st k (Full t)   b₁ b₂ h = h
@@ -367,15 +371,16 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       res-eq rs R (&&-r {sameAt (regName (resReg r)) (regW (resReg r)) (factOf m (regName (resReg r)))} ok) q i
 
     res-rel : ∀ (a i : Integer) (σc τc : St) (rs : List Res) {m₀ σ₀ τ₀} → WR m₀ σ₀ τ₀ → ResEq σc τc rs
-            → WR (resFacts wc a i rs m₀) (putRes σc rs σ₀) (putRes τc (HP.map (renRes wc a i) rs) τ₀)
-    res-rel a i σc τc []       R E = R
-    res-rel a i σc τc (r ∷ rs) {m₀} {σ₀} {τ₀} R E =
+            → (∀ y → In y rs → Fits (resVar y)) → WR (resFacts wc a i rs m₀) (putRes σc rs σ₀) (putRes τc (HP.map (renRes wc a i) rs) τ₀)
+    res-rel a i σc τc []       R E F = R
+    res-rel a i σc τc (r ∷ rs) {m₀} {σ₀} {τ₀} R E F =
       res-rel a i σc τc rs
         (subst (λ z → WR (assignF (regName (resVar r)) (wcDef wc a i (regName (resVar r))) (regW (resVar r)) m₀)
                          (setReg (resVar r) (resVal σc r) σ₀) (setReg (MkReg (wcDef wc a i (regName (resVar r))) (regW (resVar r))) z τ₀))
                (cong (λ z → mod2 (bits (regW (resVar r))) (+ z)) (E r in-here))
-               (asg-rel (resVar r) (wcDef wc a i (regName (resVar r))) (resVal σc r) R (mod2-< (bits (regW (resVar r))) (+ mod2 (bits (regW (resReg r))) (regs σc (regName (resReg r)))))))
-        (λ q iq → E q (in-there iq))
+               (asg-rel (resVar r) (wcDef wc a i (regName (resVar r))) (resVal σc r) R (mod2-< (bits (regW (resVar r))) (+ mod2 (bits (regW (resReg r))) (regs σc (regName (resReg r)))))
+                        (F r in-here) (WF a i (resVar r) (F r in-here))))
+        (λ q iq → E q (in-there iq)) (λ q iq → F q (in-there iq))
 
     -- -----------------------------------------------------------------------
     -- A statement
@@ -395,9 +400,9 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
     sees-call {m} t (Own ks) R s =
       r-mem R , sees-at (wcCallRd wc t) R (&&-l {sees m (wcCallRd wc t)} s) , λ _ → sees-at (wcRegs wc) R (&&-r {sees m (wcCallRd wc t)} s)
 
-    asg-self : ∀ {m σ τ v} (r : Reg) (e : Expr) → WR m σ τ → isSelfE r e ≡ True → evalS σ e ≡ just v
+    asg-self : ∀ {m σ τ v} (r : Reg) (e : Expr) → WR m σ τ → isSelfE r e ≡ True → evalS σ e ≡ just v → Fits r
              → Σ St (λ τ′ → Exec τ [] τ′ [] × WR (selfE r e m) (setReg r v σ) τ′)
-    asg-self r (RegE x)      R en h = _ , xNil , self-rel r x _ R en (sym (just-inj′ h))
+    asg-self r (RegE x)      R en h fit = _ , xNil , self-rel r x _ R fit en (sym (just-inj′ h))
     asg-self r (Const _ _)   R () h
     asg-self r (MemE _ _)    R () h
     asg-self r (Bin _ _ _)   R () h
@@ -413,42 +418,46 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
     asg-self r (Unk _ _)     R () h
 
     asg-by : ∀ {m σ τ v} (ba i : Integer) (r : Reg) (e : Expr) → WR m σ τ → (isSelfE r e || okE m e) ≡ True → e ∶ regW r
-           → evalS σ e ≡ just v → (b : Bool) → isSelfE r e ≡ b
+           → evalS σ e ≡ just v → Fits r → (b : Bool) → isSelfE r e ≡ b
            → Σ St (λ τ′ → Exec τ (HP.if b then [] else (Assign (MkReg (wcDef wc ba i (regName r)) (regW r)) (renE m e) ∷ [])) τ′ []
                          × WR (HP.if b then selfE r e m else assignF (regName r) (wcDef wc ba i (regName r)) (regW r) m) (setReg r v σ) τ′)
-    asg-by ba i r e R ok te h True  sb = asg-self r e R sb h
-    asg-by {m} {σ} {τ} {v} ba i r e R ok te h False sb =
-      _ , xCons (xAssign (trans (sym (Ev.ev R e (subst (λ z → (z || okE m e) ≡ True) sb ok))) h)) xNil ,
-      asg-rel r (wcDef wc ba i (regName r)) v R (range (mach F σ) te h)
+    asg-by ba i r e R ok te h fit True  sb = asg-self r e R sb h fit
+    asg-by {m} {σ} {τ} {v} ba i r e R ok te h fit False sb =
+      _ , xCons (xAssign (trans (sym (Ev.ev R e (subst (λ z → (z || okE m e) ≡ True) sb ok))) h) (WF ba i r fit)) xNil ,
+      asg-rel r (wcDef wc ba i (regName r)) v R (range (mach F σ) te h) fit (WF ba i r fit)
 
     regs-ren : ∀ (m : Facts) (xs : List Arg) → HP.map argReg (HP.map (renArg m) xs) ≡ HP.map argReg xs
     regs-ren m []       = refl
     regs-ren m (x ∷ xs) = cong (argReg x ∷_) (regs-ren m xs)
 
+    ren-fits : ∀ (ba i : Integer) rs → (∀ y → In y rs → Fits (resVar y)) → ∀ y → In y (HP.map (renRes wc ba i) rs) → Fits (resVar y)
+    ren-fits ba i (r ∷ rs) F y in-here      = WF ba i (resVar r) (F r in-here)
+    ren-fits ba i (r ∷ rs) F y (in-there j) = ren-fits ba i rs (λ q iq → F q (in-there iq)) y j
+
     call-sim : ∀ (ba i : Integer) {m σ τ σc ev tv avs} → WR m σ τ → ∀ t c args rs → okE m t ≡ True → okArgs m args ≡ True
              → okRes (clobFacts (wcClob wc c) m) rs ≡ True → evalS σ t ≡ just tv → evalAll σ (HP.map argVal args) ≡ just avs
-             → done Wd tv (HP.map argReg args) avs c σ σc ev
+             → done Wd tv (HP.map argReg args) avs c σ σc ev → (∀ y → In y rs → Fits (resVar y))
              → Σ St (λ τc → done Wd tv (HP.map argReg args) avs c τ τc ev × WebGives c σc τc)
              → Σ St (λ τ′ → Exec τ (Call (renE m t) c (HP.map (renArg m) args) (HP.map (renRes wc ba i) rs) ∷ []) τ′ ev
                             × WR (resFacts wc ba i rs (clobFacts (wcClob wc c) m)) (afterCall rs σc) τ′)
-    call-sim ba i {m} {σ} {τ} {σc} {ev} {tv} {avs} R t c args rs okt oka okr ht ha d (τc , d₂ , G) =
+    call-sim ba i {m} {σ} {τ} {σc} {ev} {tv} {avs} R t c args rs okt oka okr ht ha d F (τc , d₂ , G) =
       afterCall (HP.map (renRes wc ba i) rs) τc ,
       subst (Exec τ _ _) (++-identityʳ ev)
         (xCons (xCall (trans (sym (Ev.ev R t okt)) ht) (trans (sym (args-ev R args oka)) ha)
-                      (subst (λ z → done Wd tv z avs c τ τc ev) (sym (regs-ren m args)) d₂)) xNil) ,
-      res-rel ba i σc τc rs (clob-rel R d d₂ G) (res-eq rs (clob-rel R d d₂ G) okr)
+                      (subst (λ z → done Wd tv z avs c τ τc ev) (sym (regs-ren m args)) d₂) (ren-fits ba i rs F)) xNil) ,
+      res-rel ba i σc τc rs (clob-rel R d d₂ G) (res-eq rs (clob-rel R d d₂ G) okr) F
 
     stmt-sim : ∀ (ba i : Integer) {m σ τ s σ′ ev} → WR m σ τ → okS wc m s ≡ True → STyped s → Exec1 σ s σ′ ev
              → Σ St (λ τ′ → Exec τ (renS wc ba i m s) τ′ ev × WR (factsS wc ba i m s) σ′ τ′)
-    stmt-sim ba i R ok te (xAssign {r = r} {e} h) = asg-by ba i r e R ok te h (isSelfE r e) refl
+    stmt-sim ba i R ok te (xAssign {r = r} {e} h fit) = asg-by ba i r e R ok te h fit (isSelfE r e) refl
     stmt-sim ba i {m} R ok _ (xStore {a = x} {e} {xv} {vv} ha he) =
       _ , xCons (xStore (trans (sym (Ev.ev R x (&&-l {okE m x} ok))) ha) (trans (sym (Ev.ev R e (&&-r {okE m x} ok))) he)) xNil ,
       st-rel R (bits (widthOf e)) (bits (widthOf (renE m e))) xv vv (cong bits (sym (wid-ren m e)))
-    stmt-sim ba i {m} {σ} {τ} R ok _ (xCall {t = t} {c} {args} {rs} {tv} {avs} ht ha d) =
+    stmt-sim ba i {m} {σ} {τ} R ok _ (xCall {t = t} {c} {args} {rs} {tv} {avs} ht ha d F) =
       call-sim ba i R t c args rs (&&-l {okE m t} ok)
         (&&-l {okArgs m args} (&&-r {okE m t} ok))
         (&&-r {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))
-        ht ha d (w-step (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) d)
+        ht ha d F (w-step (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) d)
     stmt-sim ba i R ok _ xComment   = _ , xCons xComment xNil , R
     stmt-sim ba i R ok _ xIntrinsic = _ , xCons xIntrinsic xNil , R
 
