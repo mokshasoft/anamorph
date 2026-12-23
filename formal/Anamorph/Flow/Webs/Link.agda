@@ -124,3 +124,41 @@ module WebsLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     webs-fun f out ew K ty h n cs cc ((hr , hm) , o₁ , o₂ , _) r =
       webs-mid n cs cc f out ew (ty n) h o₂ (kept-fin n f K r)
         (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f) (SameW.same-ok hr hm o₁ o₂) r)
+
+  -- Of every function, each with its configuration (`wcOf`, the
+  -- analysis's) and the model's premises for it: its webs where they are
+  -- found, else as it was. The whole program.
+  record WebFn (wc : WebCfg) (f : Func) : Set where
+    field
+      wf-clob    : ∀ c → wcClob wc c ≡ lcClobbers cfg c
+      wf-spRd    : ∀ t → In (pSp P) (wcCallRd wc t)
+      wf-sp0Rd   : ∀ t → In (MkReg sp0Name (regW (pSp P))) (wcCallRd wc t)
+      wf-inRange : ∀ ρ r → Ok ρ → In r (wcRegs wc) → ρ (regName r) ≡ + mod2 (bits (regW r)) (ρ (regName r))
+      wf-outCov  : ∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → Σ Reg (λ r → In r (wcRegs wc) × regName r ≡ n)
+      wf-entry   : wcEntry wc ≡ fEntry f
+      wf-kept    : RetsKept f
+      wf-typed   : ∀ n b → In b (fBlocks f) → WebsSim.AllTyped cfg F RF (PQ.callsAt n) wc (bStmts b)
+
+  websF : (Func → WebCfg) → Func → Func
+  websF wcOf f = HM.maybe f (λ out → MkFunc (fEntry f) out (fRets f)) (webs (wcOf f) (fBlocks f))
+
+  wents : ∀ f (m : HM.Maybe (List Block)) → fEntry (HM.maybe f (λ out → MkFunc (fEntry f) out (fRets f)) m) ≡ fEntry f
+  wents f HM.Nothing    = refl
+  wents f (HM.Just out) = refl
+
+  wrets : ∀ f (m : HM.Maybe (List Block)) → fRets (HM.maybe f (λ out → MkFunc (fEntry f) out (fRets f)) m) ≡ fRets f
+  wrets f HM.Nothing    = refl
+  wrets f (HM.Just out) = refl
+
+  web-m : ∀ wc f → WebFn wc f → (m : HM.Maybe (List Block)) → webs wc (fBlocks f) ≡ m
+        → FunSim f (HM.maybe f (λ out → MkFunc (fEntry f) out (fRets f)) m)
+  web-m wc f W HM.Nothing    h = one-world f (fBlocks f) (λ n o r → r)
+  web-m wc f W (HM.Just out) h =
+    Fun.webs-fun wc (WebFn.wf-clob W) (WebFn.wf-spRd W) (WebFn.wf-sp0Rd W) (WebFn.wf-inRange W) (WebFn.wf-outCov W)
+      f out (WebFn.wf-entry W) (WebFn.wf-kept W) (WebFn.wf-typed W) h
+
+  module Whole (wcOf : Func → WebCfg) (pe : progQ ≡ map (websF wcOf) progP) (ts : TailSub)
+               (fnOK : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → WebFn (wcOf f) f) where
+    open MappedWhole (websF wcOf) (λ f → wents f (webs (wcOf f) (fBlocks f))) (λ f → wrets f (webs (wcOf f) (fBlocks f))) pe
+      (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
+    open Whole (λ tv f e → web-m (wcOf f) f (fnOK tv f e) (webs (wcOf f) (fBlocks f)) refl) public

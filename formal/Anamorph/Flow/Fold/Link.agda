@@ -95,3 +95,14 @@ module FoldLink (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (P : Prot
          (ProgWorlds.ownWorld fc F RF FO P E progQ okMix clobClosed retsClosed modesClob spRd sp0Rd spAll sp0All n)
          (RC n) (RT n) (fBlocks f) (PO n) o₂
          (SameW.runs-world cfg F RF (PP.callsAt n) (PQ.callsAt n) (Crossing.same-world n cs cc) (fBlocks f) (SameW.same-ok hr hm o₁ o₂) r))
+
+  -- Of every function: the whole program.
+  foldF : Func → Func
+  foldF f = MkFunc (fEntry f) (foldTemps fc (fBlocks f)) (fRets f)
+
+  module Whole (pe : progQ ≡ map foldF progP) (ts : TailSub)
+    (kept : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → RetsKept f)
+    (progOK : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ n → FoldGraph.ProgOK fc F RF (PQ.callsAt n) FO (fBlocks f))
+    (resCfg : ∀ n → FoldGraph.ResCfg fc F RF (PQ.callsAt n) FO) (retCfg : ∀ n → FoldGraph.RetCfg fc F RF (PQ.callsAt n) FO) where
+    open MappedWhole foldF (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
+    open Whole (λ tv f e → fold-fun f (kept tv f e) (progOK tv f e) resCfg retCfg) public

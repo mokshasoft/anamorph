@@ -22,6 +22,9 @@ open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Flow.Control using (pruneUnreachable; constBranches; threadJumps; foldConds)
 open import Anamorph.Flow.Control.Sim using (module Sim; CondsT)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK)
+open import Anamorph.Prim.Names using (lookupM)
+open import Data.Integer.Base using (+_)
+import Haskell.Prim.Maybe as HM
 
 module ControlLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                    (progP progQ : List Func)
@@ -40,3 +43,29 @@ module ControlLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (
 
   fold-fun : ∀ f → NoDupK bStart (fBlocks f) → CondsT (fBlocks f) → FunSim f (MkFunc (fEntry f) (foldConds (fEntry f) (fBlocks f)) (fRets f))
   fold-fun f ND T = one-world f _ (λ n o r → Sim.fold-sim cfg F RF (PQ.callsAt n) FO ND T r)
+
+  -- Each, of every function: the whole program.
+  pruneF constF threadF foldF : Func → Func
+  pruneF f  = MkFunc (fEntry f) (pruneUnreachable (fEntry f) (fBlocks f)) (fRets f)
+  constF f  = MkFunc (fEntry f) (constBranches (fEntry f) (fBlocks f)) (fRets f)
+  threadF f = MkFunc (fEntry f) (threadJumps (fEntry f) (fBlocks f)) (fRets f)
+  foldF f   = MkFunc (fEntry f) (foldConds (fEntry f) (fBlocks f)) (fRets f)
+
+  module PruneWhole (pe : progQ ≡ map pruneF progP) (ts : TailSub) where
+    open MappedWhole pruneF (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
+    open Whole (λ tv f e → prune-fun f) public
+
+  module ConstWhole (pe : progQ ≡ map constF progP) (ts : TailSub) where
+    open MappedWhole constF (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
+    open Whole (λ tv f e → const-fun f) public
+
+  module ThreadWhole (pe : progQ ≡ map threadF progP) (ts : TailSub)
+                     (conds : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → CondsT (fBlocks f)) where
+    open MappedWhole threadF (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
+    open Whole (λ tv f e → thread-fun f (conds tv f e)) public
+
+  module FoldWhole (pe : progQ ≡ map foldF progP) (ts : TailSub)
+                   (nodup : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → NoDupK bStart (fBlocks f))
+                   (conds : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → CondsT (fBlocks f)) where
+    open MappedWhole foldF (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
+    open Whole (λ tv f e → fold-fun f (nodup tv f e) (conds tv f e)) public

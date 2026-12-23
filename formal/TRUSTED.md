@@ -450,6 +450,20 @@ Further premises: the register file's `okMix` and the convention's
 reads the configuration keeps (`RN`); a tail call returns at least its
 caller's (`tailSub`).
 
+### The passes of each function, the whole program (`SameLink.MappedWhole`)
+
+The passes that keep a function's calls as they are (the control
+passes', `boundSwitches`, `casesFromTests`, `foldTemps`, `splitPointers`)
+are linked by one module: given each function's theorem, the whole
+program's runs and the output's make the same calls in the same order and
+end alike. Its premises: each function's (as in that pass's section; an
+analysis's choices, such as where `casesFromTests` looks or each
+function's `WebCfg`, are inputs, not trusted, as the pass is checked), a
+tail call returns at least its caller's (`TailSub`), and for the passes
+that use liveness's premise, what the configuration says of each call
+(`facts`, as for dse) and the convention's `okMix`, `clobClosed`,
+`retsClosed`, `modesClob`.
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,

@@ -24,7 +24,10 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcAtRet)
+open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcAtRet; lcOverlaps)
+open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
+open import Anamorph.Prim.Names.Maps using (fmapM)
+open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Live.Dse using (Match; mRet; mEnd; mOut; mCut)
 open import Anamorph.Flow.Sem.Eval using (SameOn)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
@@ -315,3 +318,62 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
                                              → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ (fEntry f) τ e fin′ × Match cfg fin fin′))
               → FunSim f (MkFunc (fEntry f) bs′ (fRets f))
   match-world f bs′ K RN thm = match-worldOf f bs′ cfg K RN (λ m h → h) thm
+
+  -- -------------------------------------------------------------------------
+  -- A pass of each function, keeping its entry and returns, for the whole
+  -- program: its theorem of each function, and what a tail call returns.
+
+  -- a tail call returns at least what its caller returns (checked)
+  TailSub : Set
+  TailSub = ∀ {n tv f σ e a σ1} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+          → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+          → ∀ (m : Name) → elem m (fRets f) ≡ True → elem m (PP.bodyRets a) ≡ True
+
+  module MappedWhole (h : Func → Func) (h-entry : ∀ f → fEntry (h f) ≡ fEntry f) (h-rets : ∀ f → fRets (h f) ≡ fRets f)
+                     (prog-eq : progQ ≡ map h progP) (tailSub : TailSub) where
+    open Mapped h h-entry prog-eq public
+
+    -- what calls give a function's returns, of the output's functions: the input's
+    inv-rets : ∀ (m : HM.Maybe Func) {g} → fmapM h m ≡ HM.Just g → Σ Func (λ f → (m ≡ HM.Just f) × (fRets g ≡ fRets f))
+    inv-rets (HM.Just f) refl = f , refl , h-rets f
+    inv-rets HM.Nothing ()
+
+    RetsClosed : List Func → Set
+    RetsClosed prog = ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
+                    → (elem n (fRets f) || PQ.clobB c n) ≡ (elem m (fRets f) || PQ.clobB c m)
+
+    rq2 : ∀ (rc : RetsClosed progP) tv g c n m → m ∈N lcOverlaps cfg n
+        → Σ Func (λ f → (lookupM (+ tv) PP.byEntry ≡ HM.Just f) × (fRets g ≡ fRets f))
+        → (elem n (fRets g) || PQ.clobB c n) ≡ (elem m (fRets g) || PQ.clobB c m)
+    rq2 rc tv g c n m o (f , e , r) = subst (λ (rs : List Name) → (elem n rs || PQ.clobB c n) ≡ (elem m rs || PQ.clobB c m)) (sym r) (rc tv f c e n m o)
+
+    retsQ : RetsClosed progP → RetsClosed progQ
+    retsQ rc tv g c e n m o = rq2 rc tv g c n m o (inv-rets (lookupM (+ tv) PP.byEntry) (trans (sym (lookup-map (+ tv))) e))
+
+    -- liveness's premise of a function's calls, in the output program, from
+    -- the configuration's facts (Sem.CallSpecs)
+    module Calls
+      (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
+             → Ok ρ₁ → Ok ρ₂ → Ok (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+      (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → PQ.clobB c n ≡ PQ.clobB c m)
+      (retsClosed : RetsClosed progP)
+      (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True) where
+      CallFactsAt : ℕ → Stmt → Set
+      CallFactsAt n s = CallSpecOf.CallFacts cfg F RF P E progQ okMix clobClosed (retsQ retsClosed) modesClob
+                          cfg RF (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n s
+
+      allCalls : ∀ n ss → (∀ s → In s ss → CallFactsAt n s) → Steps.AllCalls cfg F RF (PQ.callsAt n) (PQ.callsAt n) ss
+      allCalls n ss fs = CallSpecOf.all-calls cfg F RF P E progQ okMix clobClosed (retsQ retsClosed) modesClob
+                           cfg RF (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n ss fs
+
+    module Whole (sim : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → FunSim f (h f)) where
+      funs : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → Found tv f
+      funs tv f e = found (h f) (found-at tv f e) (sim tv f e) (h-rets f)
+
+      tailR : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+            → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+            → RetE (PP.bodyRets a) σe τe → RetE (fRets f) σe τe
+      tailR {n} e r (hr , hm) = (λ m i → hr m (tailSub {n} e r m i)) , hm
+
+      open SameTheorem funs outside-map
+        (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
