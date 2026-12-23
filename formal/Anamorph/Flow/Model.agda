@@ -16,7 +16,8 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (bitsI)
-open import Anamorph.Prim using (addI; eqI)
+open import Anamorph.Prim using (addI; eqI; leI)
+open import Haskell.Data.Maybe using (isJust)
 
 Rows : Set
 Rows = List (String × List String)
@@ -63,3 +64,40 @@ splitBy regAt r (p ∷ ps) = if eqI (sumWidths regAt (p ∷ ps)) (widthAt regAt 
 splitOf : Rows → (String → Maybe Reg) → String → List String
 splitOf rs regAt r = splitBy regAt r (viewParts rs r)
 {-# COMPILE AGDA2HS splitOf #-}
+
+-- ---------------------------------------------------------------------------
+-- The rows well formed (Model/RegFile.agda's laws hold of a model whose
+-- rows pass): no name twice in all the rows, each whole and each part a
+-- machine register (each part named as itself), a row's parts no wider
+-- together than its whole, and a whole no parts exactly make up with
+-- just the one part (its low bits).
+
+namesOf : Rows → List String
+namesOf []              = []
+namesOf ((w , ps) ∷ rs) = w ∷ (ps ++ namesOf rs)
+{-# COMPILE AGDA2HS namesOf #-}
+
+distinct : List String → Bool
+distinct []       = True
+distinct (x ∷ xs) = not (elem x xs) && distinct xs
+{-# COMPILE AGDA2HS distinct #-}
+
+namedAt : (String → Maybe Reg) → String → Bool
+namedAt regAt q = maybe False (λ r → regName r == q) (regAt q)
+{-# COMPILE AGDA2HS namedAt #-}
+
+single : List String → Bool
+single []           = False
+single (_ ∷ [])     = True
+single (_ ∷ _ ∷ _)  = False
+{-# COMPILE AGDA2HS single #-}
+
+rowOk : (String → Maybe Reg) → String × List String → Bool
+rowOk regAt (w , ps) =
+  isJust (regAt w) && (all (namedAt regAt) ps && (leI (sumWidths regAt ps) (widthAt regAt w)
+                                                 && (not (null (splitBy regAt w ps)) || single ps)))
+{-# COMPILE AGDA2HS rowOk #-}
+
+rowsOk : (String → Maybe Reg) → Rows → Bool
+rowsOk regAt rs = distinct (namesOf rs) && all (rowOk regAt) rs
+{-# COMPILE AGDA2HS rowsOk #-}

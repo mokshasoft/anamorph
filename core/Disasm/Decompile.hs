@@ -69,6 +69,7 @@ import           Disasm.Decompile.Flow
   , liveIn
   , liveIns
   , pruneUnreachable
+  , rowsOkA
   , someRegOf
   , stmtNames
   , threadJumps
@@ -457,7 +458,7 @@ decompileWith isa sem img valid prog entry =
       -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): each is
       -- run where its input passes the check, else the blocks stay as they
       -- are (casesFromTests, at each of its steps).
-      retsKept c bs = AR.retsKept (liveCfgA c) rets (map blockU bs)
+      retsKept c bs = rowsOkA c && AR.retsKept (liveCfgA c) rets (map blockU bs)
       kept c pass bs = if retsKept c bs then pass bs else bs
       callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control

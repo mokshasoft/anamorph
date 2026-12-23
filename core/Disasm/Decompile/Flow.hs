@@ -19,6 +19,8 @@ module Disasm.Decompile.Flow
   , someRegOf
   , LiveCfg(..)
   , liveCfgA
+  , rowsOkA
+  , rowsOkOf
   , liveness
   , liveIn
   , liveIns
@@ -40,6 +42,8 @@ module Disasm.Decompile.Flow
 import qualified Anamorph.Flow.Control as C
 import qualified Anamorph.Flow.Fold as FT
 import qualified Anamorph.Flow.Live as A
+import qualified Anamorph.Flow.Model as AM
+import qualified Anamorph.IR.Expr as UE
 import qualified Anamorph.IR.Stmt as U
 import           Data.List (nub)
 import qualified Data.Map.Strict as M
@@ -271,11 +275,11 @@ data LiveCfg = LiveCfg
 -- 0.16, section 3). Each field is the function of the same name here.
 liveCfgA :: LiveCfg -> A.LiveCfg
 liveCfgA cfg = A.MkLiveCfg
-  { A.lcOverlaps = rmOverlaps rm
-  , A.lcParts    = rmParts rm
-  , A.lcSplit    = rmSplit rm
-  , A.lcRows     = [ r | (r, _) <- viewRows (rmViews rm) ]
-  , A.lcRegAt    = \n -> fmap (\(SomeReg r) -> regU r) (M.lookup n (rmRegs rm))
+  { A.lcOverlaps = AM.overlapsOf rows
+  , A.lcParts    = AM.partsOf rows
+  , A.lcSplit    = AM.splitOf rows (regAtA rm)
+  , A.lcRows     = [ r | (r, _) <- rows ]
+  , A.lcRegAt    = regAtA rm
   , A.lcIO       = rmIO rm
   , A.lcIoRead   = \u -> case exprB u of SomeExpr e -> ioRead rm (lcUnit cfg) (Lo.exact e)
   , A.lcDrop     = \_ _ -> True
@@ -286,7 +290,23 @@ liveCfgA cfg = A.MkLiveCfg
   , A.lcResults  = \u live -> [ regU r | SomeReg r <- lcResults cfg (exprB u) live ]
   , A.lcMachine  = machine
   }
-  where rm = lcRm cfg
+  where rm   = lcRm cfg
+        rows = viewRows (rmViews rm)
+
+-- | A machine register by name, as the compiled code takes it.
+regAtA :: RegModel -> String -> Maybe UE.Reg
+regAtA rm n = fmap (\(SomeReg r) -> regU r) (M.lookup n (rmRegs rm))
+
+-- | The register model's rows well formed (Anamorph.Flow.Model.rowsOk): the
+-- register file the passes are proved against is built from them
+-- (formal/Anamorph/Flow/Model/RegFile.agda), so the passes run only where
+-- they pass.
+rowsOkA :: LiveCfg -> Bool
+rowsOkA cfg = rowsOkOf (lcRm cfg) (viewRows (rmViews (lcRm cfg)))
+
+-- | Rows well formed, of the register model's machine registers.
+rowsOkOf :: RegModel -> [(String, [String])] -> Bool
+rowsOkOf rm = AM.rowsOk (regAtA rm)
 
 -- | Live registers at the end of each block's statements.
 liveness :: LiveCfg -> [TBlock] -> M.Map Word64 (S.Set String)

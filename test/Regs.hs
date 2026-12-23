@@ -29,8 +29,11 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
+import           Disasm.Decompile.Flow (rowsOkOf)
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP, rmVirtual)
+  ( RegModel
+        ( rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP, rmViews, rmVirtual )
+  , Views(viewRows)
   , rmOverlaps
   , rmParts
   , rmSplit
@@ -54,6 +57,10 @@ regTests = testGroup "register files"
   (concat [ [ testProperty (isaName isa ++ " register file closed") (once (propClosed rm))
             , testProperty (isaName isa ++ " lifter registers have the file's widths") (propWidths isa sem)
             , testProperty (isaName isa ++ " a register parts do not make up has one part, its low bits") (once (propLow rm))
+            , testProperty (isaName isa ++ " register model rows well formed (the proved register file's)")
+                (once (rowsOkOf rm (viewRows (rmViews rm))))
+            , testProperty (isaName isa ++ " rows with a name twice are not well formed")
+                (once (all (\r -> not (rowsOkOf rm (r : viewRows (rmViews rm)))) (take 1 (viewRows (rmViews rm)))))
             , testProperty (isaName isa ++ " register names are C identifiers")
                 (once (filter (\n -> not (identifier n || rmVirtual rm n)) (M.keys (rmRegs rm)) === []))
             ]

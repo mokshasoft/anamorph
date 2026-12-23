@@ -1,7 +1,8 @@
 module Anamorph.Flow.Model where
 
 import           Anamorph.IR.EvalI (bitsI)
-import           Anamorph.IR.Expr (Reg(regW))
+import           Anamorph.IR.Expr (Reg(regName, regW))
+import           Data.Maybe (isJust)
 
 type Rows = [(String, [String])]
 
@@ -36,4 +37,31 @@ splitBy regAt r (p : ps)
 
 splitOf :: Rows -> (String -> Maybe Reg) -> String -> [String]
 splitOf rs regAt r = splitBy regAt r (viewParts rs r)
+
+namesOf :: Rows -> [String]
+namesOf [] = []
+namesOf ((w, ps) : rs) = w : (ps ++ namesOf rs)
+
+distinct :: [String] -> Bool
+distinct [] = True
+distinct (x : xs) = not (elem x xs) && distinct xs
+
+namedAt :: (String -> Maybe Reg) -> String -> Bool
+namedAt regAt q
+  = maybe False (\ r -> (Prelude.==) (regName r) q) (regAt q)
+
+single :: [String] -> Bool
+single [] = False
+single [_] = True
+single (_ : (_ : _)) = False
+
+rowOk :: (String -> Maybe Reg) -> (String, [String]) -> Bool
+rowOk regAt (w, ps)
+  = isJust (regAt w) &&
+      all (namedAt regAt) ps &&
+        (<=) (sumWidths regAt ps) (widthAt regAt w) &&
+          (not (null (splitBy regAt w ps)) || single ps)
+
+rowsOk :: (String -> Maybe Reg) -> Rows -> Bool
+rowsOk regAt rs = distinct (namesOf rs) && all (rowOk regAt) rs
 

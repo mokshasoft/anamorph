@@ -72,12 +72,20 @@ parameter of the module whose theorem needs it.
   it reads is unchanged (`write-self`). A part of a register no parts exactly
   make up is its low bits (`low-read`: the C28x's ARn of XARn). The register
   file is a parameter of `Flow.Sem` because `core/Disasm/IR/Eval.hs` leaves
-  overlapping names out; the laws are what the machine manuals say of the
-  registers, not tested apart from the round trips. That
-  every register no parts make up has at most one part, narrower than it,
-  which `low-read` needs, is tested on every model (`test/Regs.hs`, "a
-  register parts do not make up has one part"). Propagation would be wrong
-  for a model with two such parts: it gives each the low bits.
+  overlapping names out. The laws are no longer premises of the machine
+  (plan 0.16, item 6, in progress): `Flow.Model.RegFile` builds a register
+  file from the model's rows and each name's width and proves every law of
+  it (`write-self` and the part laws for a register that fits its name's
+  width; `Proved`). Its premises are two. The rows pass `Flow.Model.rowsOk`,
+  extracted, run before the passes (`Decompile.hs`'s gate with check (1):
+  where they fail, no pass runs) and tested on every model (`test/Regs.hs`,
+  "register model rows well formed", with a row given twice refused). And
+  the configuration's views are the rows' (`cfg-split`, `cfg-parts`, and
+  `lcOverlaps` as `overlapsOf`): `liveCfgA` (`core/Disasm/Decompile/Flow.hs`)
+  sets them to the extracted `overlapsOf`, `partsOf` and `splitOf` of the
+  rows, an assignment read, not proved. Until the semantics takes this
+  file (`Fits` in its writes, a file per function), the laws are still
+  premises of the theorems.
 - **Floats** (`FloatsOK`): the evaluator's float operations are the model's.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which
   registers it may change, by its convention; of the function its target

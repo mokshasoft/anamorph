@@ -41,14 +41,15 @@ open import Data.Nat.Properties using (m^n≢0)
 open import Anamorph.Word.Slice using (slice; slice-<; slice-bit)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.IR.EvalI.Model using (bitsI-ok)
-open import Haskell.Data.Maybe using (mapMaybe)
-open import Anamorph.Prim using (addI; eqI)
+open import Haskell.Data.Maybe using (mapMaybe; isJust)
+open import Anamorph.Prim using (addI; eqI; leI)
 open import Anamorph.Word.Insert hiding (if-T; if-F)
 open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcSplit; lcParts; partsAt)
 open import Anamorph.Flow.Model
-open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool; if-T; if-F; ∈-here; ∈-there; ∈-∷; ∉→¬∈; _∈N_; _∉N_)
+open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool; if-T; if-F; ||-T; ∈-here; ∈-there; ∈-∷; ∉→¬∈; _∈N_; _∉N_)
 open import Anamorph.Prim.Names using (memberN)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Haskell.Prim.List using () renaming (_++_ to _⧺_)
 
 -- ---------------------------------------------------------------------------
 -- Names, decided
@@ -400,6 +401,19 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
     nd-[] : Nodup []
     nd-∷  : ∀ {x xs} → memberN x xs ≡ False → Nodup xs → Nodup (x ∷ xs)
 
+  sumMW : List String → ℕ
+  sumMW []       = 0
+  sumMW (p ∷ ps) = mw p + sumMW ps
+
+  -- (the split, as the views give it)
+  wa : ∀ m → HM.maybe 0 (λ q → bitsI (regW q)) m ≡ + mwOf m
+  wa HM.Nothing  = refl
+  wa (HM.Just q) = bitsI-ok (regW q)
+
+  sw : ∀ ps → sumWidths (lcRegAt cfg) ps ≡ + sumMW ps
+  sw []       = refl
+  sw (p ∷ ps) = cong₂ addI (wa (lcRegAt cfg p)) (sw ps)
+
   module Laws
     (wf-mach  : ∀ n → (role n ≡ rPlain → ⊥) → nameW n ≡ just (mw n))
     (wf-wp    : ∀ x ps p o → role x ≡ rWhole ps → offIn ps p 0 ≡ just o → role p ≡ rPart x o)
@@ -725,10 +739,6 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
     -- -----------------------------------------------------------------------
     -- halves: a register its parts exactly make up is what its parts are
 
-    sumMW : List String → ℕ
-    sumMW []       = 0
-    sumMW (p ∷ ps) = mw p + sumMW ps
-
     Cov : List String → ℕ → ℕ → Set
     Cov ps b i = Σ String (λ p → Σ ℕ (λ o → (offIn ps p b ≡ just o) × (o ≤ i) × (i < o + mw p)))
 
@@ -770,15 +780,6 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
     hv-i ρ ρ′ r ps i ok ok′ e nd sm eqs (inj₂ ge) =
       trans (hi-bit (mw r) _ i (mod2-< (mw r) (ρ r)) ge) (sym (hi-bit (mw r) _ i (mod2-< (mw r) (ρ′ r)) ge))
 
-    -- (the split, as the views give it)
-    wa : ∀ m → HM.maybe 0 (λ q → bitsI (regW q)) m ≡ + mwOf m
-    wa HM.Nothing  = refl
-    wa (HM.Just q) = bitsI-ok (regW q)
-
-    sw : ∀ ps → sumWidths (lcRegAt cfg) ps ≡ + sumMW ps
-    sw []       = refl
-    sw (p ∷ ps) = cong₂ addI (wa (lcRegAt cfg p)) (sw ps)
-
     eqI-nat : ∀ a b → eqI (+ a) (+ b) ≡ True → a ≡ b
     eqI-nat a b h = NP.≡ᵇ⇒≡ a b (subst Bo.T (sym h) _)
 
@@ -812,3 +813,278 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
     halves ρ ρ′ r h hs ok ok′ sp eqs =
       halves-by ρ ρ′ r h hs ok ok′ eqs
         (hl-view r h hs (role r) (viewOf rows r) (role-view rows r) refl (trans (sym (cfg-split r)) sp))
+
+  -- -------------------------------------------------------------------------
+  -- Rows that pass Model.rowsOk are well formed
+
+  &&-l : ∀ {a b : Bool} → (a && b) ≡ True → a ≡ True
+  &&-l {True} h = refl
+  &&-l {False} ()
+
+  &&-r : ∀ {a b : Bool} → (a && b) ≡ True → b ≡ True
+  &&-r {True} h = h
+  &&-r {False} ()
+
+  all-In : ∀ {A : Set} (f : A → Bool) (xs : List A) x → all f xs ≡ True → In x xs → f x ≡ True
+  all-In f (y ∷ ys) .y h in-here     = &&-l {f y} h
+  all-In f (y ∷ ys) x  h (in-there i) = all-In f ys x (&&-r {f y} h) i
+
+  mem-++l′ : ∀ x y xs ys → x ≡ y ⊎ memberN x xs ≡ True → memberN x (y ∷ (xs ⧺ ys)) ≡ True
+  mem-++l : ∀ x xs ys → memberN x xs ≡ True → memberN x (xs ⧺ ys) ≡ True
+  mem-++l x []       ys ()
+  mem-++l x (y ∷ xs) ys h = mem-++l′ x y xs ys (∈-∷ x y xs h)
+
+  mem-++l′ x .x xs ys (inj₁ refl) = ∈-here x (xs ⧺ ys)
+  mem-++l′ x y  xs ys (inj₂ m)    = ∈-there x y (xs ⧺ ys) (mem-++l x xs ys m)
+
+  mem-++r : ∀ x xs ys → memberN x ys ≡ True → memberN x (xs ⧺ ys) ≡ True
+  mem-++r x []       ys h = h
+  mem-++r x (y ∷ xs) ys h = ∈-there x y (xs ⧺ ys) (mem-++r x xs ys h)
+
+  nf-of′ : ∀ x l L → (memberN x l ≡ True → memberN x L ≡ True) → memberN x L ≡ False → memberN x l ≡ True ⊎ memberN x l ≡ False → memberN x l ≡ False
+  nf-of′ x l L f h (inj₁ t) = ⊥-elim (tf (trans (sym (f t)) h))
+  nf-of′ x l L f h (inj₂ g) = g
+
+  nf-of : ∀ x l L → (memberN x l ≡ True → memberN x L ≡ True) → memberN x L ≡ False → memberN x l ≡ False
+  nf-of x l L f h = nf-of′ x l L f h (bool (memberN x l))
+
+  not-T′ : ∀ {a : Bool} → not a ≡ True → a ≡ False
+  not-T′ {False} _ = refl
+  not-T′ {True} ()
+
+  dist-cons : ∀ x xs → distinct (x ∷ xs) ≡ True → (memberN x xs ≡ False) × (distinct xs ≡ True)
+  dist-cons x xs h = not-T′ (&&-l {not (elem x xs)} h) , &&-r {not (elem x xs)} h
+
+  &&-I′ : ∀ {a b : Bool} → a ≡ True → b ≡ True → (a && b) ≡ True
+  dist-app : ∀ xs ys → distinct (xs ⧺ ys) ≡ True
+           → (distinct xs ≡ True) × (distinct ys ≡ True) × (∀ n → memberN n ys ≡ True → memberN n xs ≡ False)
+  dist-app []       ys h = refl , h , (λ n _ → refl)
+  dist-app (x ∷ xs) ys h =
+    &&-I′ (cong not (nf-of x xs (xs ⧺ ys) (λ m → mem-++l x xs ys m) (proj₁ (dist-cons x (xs ⧺ ys) h)))) (proj₁ (dist-app xs ys (proj₂ (dist-cons x (xs ⧺ ys) h)))) ,
+    proj₁ (proj₂ (dist-app xs ys (proj₂ (dist-cons x (xs ⧺ ys) h)))) ,
+    (λ n m → mem-cons-f n x xs
+               (λ e → tf (trans (sym (mem-++r x xs ys (subst (λ z → memberN z ys ≡ True) e m))) (proj₁ (dist-cons x (xs ⧺ ys) h))))
+               (proj₂ (proj₂ (dist-app xs ys (proj₂ (dist-cons x (xs ⧺ ys) h)))) n m))
+
+  &&-I′ refl refl = refl
+
+  nodup-of : ∀ ps → distinct ps ≡ True → Nodup ps
+  nodup-of []       h = nd-[]
+  nodup-of (p ∷ ps) h = nd-∷ (proj₁ (dist-cons p ps h)) (nodup-of ps (proj₂ (dist-cons p ps h)))
+
+  off-nothing : ∀ ps x b → memberN x ps ≡ False → offIn ps x b ≡ nothing
+  off-nothing ps x b h = off-none′ ps x b (λ p i e → notin-In x ps h (subst (λ z → In z ps) (sym e) i))
+
+  -- a row's names are among the rows' names
+  row-whole : ∀ rs w ps → In (w HT., ps) rs → memberN w (namesOf rs) ≡ True
+  row-whole ((w′ HT., ps′) ∷ rs) .w′ .ps′ in-here = ∈-here w′ (ps′ ⧺ namesOf rs)
+  row-whole ((w′ HT., ps′) ∷ rs) w ps (in-there i) = ∈-there w w′ (ps′ ⧺ namesOf rs) (mem-++r w ps′ (namesOf rs) (row-whole rs w ps i))
+
+  row-part : ∀ rs w ps p → In (w HT., ps) rs → memberN p ps ≡ True → memberN p (namesOf rs) ≡ True
+  row-part ((w′ HT., ps′) ∷ rs) .w′ .ps′ p in-here m = ∈-there p w′ (ps′ ⧺ namesOf rs) (mem-++l p ps′ (namesOf rs) m)
+  row-part ((w′ HT., ps′) ∷ rs) w ps p (in-there i) m = ∈-there p w′ (ps′ ⧺ namesOf rs) (mem-++r p ps′ (namesOf rs) (row-part rs w ps p i m))
+
+  -- (of the head row: its whole is nowhere else, the others' names not in it)
+  hd-w : ∀ w′ ps′ rs → distinct (namesOf ((w′ HT., ps′) ∷ rs)) ≡ True → memberN w′ (ps′ ⧺ namesOf rs) ≡ False
+  hd-w w′ ps′ rs d = proj₁ (dist-cons w′ (ps′ ⧺ namesOf rs) d)
+
+  hd-d : ∀ w′ ps′ rs → distinct (namesOf ((w′ HT., ps′) ∷ rs)) ≡ True
+       → (distinct ps′ ≡ True) × (distinct (namesOf rs) ≡ True) × (∀ n → memberN n (namesOf rs) ≡ True → memberN n ps′ ≡ False)
+  hd-d w′ ps′ rs d = dist-app ps′ (namesOf rs) (proj₂ (dist-cons w′ (ps′ ⧺ namesOf rs) d))
+
+  ne-of : ∀ x w′ L → memberN x L ≡ True → memberN w′ L ≡ False → x ≡ w′ → ⊥
+  ne-of x .x L t f refl = tf (trans (sym t) f)
+
+  -- the rows' roles, as each row says
+  whole-role : ∀ rs w ps → distinct (namesOf rs) ≡ True → In (w HT., ps) rs → roleIn rs w ≡ rWhole ps
+  whole-role ((w′ HT., ps′) ∷ rs) .w′ .ps′ d in-here = ifeq-t w′ w′ refl
+  whole-role ((w′ HT., ps′) ∷ rs) w ps d (in-there i) =
+    trans (ifeq-f w w′ (ne-of w w′ (ps′ ⧺ namesOf rs) (mem-++r w ps′ (namesOf rs) (row-whole rs w ps i)) (hd-w w′ ps′ rs d)))
+      (trans (cong (λ m → roleOff w′ m rs w) (off-nothing ps′ w 0 (proj₂ (proj₂ (hd-d w′ ps′ rs d)) w (row-whole rs w ps i))))
+             (whole-role rs w ps (proj₁ (proj₂ (hd-d w′ ps′ rs d))) i))
+
+  part-role : ∀ rs w ps p o → distinct (namesOf rs) ≡ True → In (w HT., ps) rs → offIn ps p 0 ≡ just o → roleIn rs p ≡ rPart w o
+  part-role ((w′ HT., ps′) ∷ rs) .w′ .ps′ p o d in-here off =
+    trans (ifeq-f p w′ (ne-of p w′ (ps′ ⧺ namesOf rs) (mem-++l p ps′ (namesOf rs) (in-mem p ps′ (off-in ps′ p 0 o off))) (hd-w w′ ps′ rs d)))
+          (cong (λ m → roleOff w′ m rs p) off)
+  part-role ((w′ HT., ps′) ∷ rs) w ps p o d (in-there i) off =
+    trans (ifeq-f p w′ (ne-of p w′ (ps′ ⧺ namesOf rs) (mem-++r p ps′ (namesOf rs) (row-part rs w ps p i (in-mem p ps (off-in ps p 0 o off)))) (hd-w w′ ps′ rs d)))
+      (trans (cong (λ m → roleOff w′ m rs p) (off-nothing ps′ p 0 (proj₂ (proj₂ (hd-d w′ ps′ rs d)) p (row-part rs w ps p i (in-mem p ps (off-in ps p 0 o off))))))
+             (part-role rs w ps p o (proj₁ (proj₂ (hd-d w′ ps′ rs d))) i off))
+
+  -- and each role from a row
+  wi-off : ∀ w′ rs x ps (m : Maybe ℕ) → roleOff w′ m rs x ≡ rWhole ps → (roleIn rs x ≡ rWhole ps → In (x HT., ps) rs) → In (x HT., ps) rs
+  wi-off w′ rs x ps (just o) h ih = ⊥-elim (rp-rw h)
+  wi-off w′ rs x ps nothing  h ih = ih h
+
+  whole-in-by : ∀ w′ ps′ rs x ps → roleIn ((w′ HT., ps′) ∷ rs) x ≡ rWhole ps → (x ≡ w′) ⊎ (x ≡ w′ → ⊥) → In (x HT., ps) ((w′ HT., ps′) ∷ rs)
+  whole-in : ∀ rs x ps → roleIn rs x ≡ rWhole ps → In (x HT., ps) rs
+  whole-in [] x ps ()
+  whole-in ((w′ HT., ps′) ∷ rs) x ps h = whole-in-by w′ ps′ rs x ps h (dec x w′)
+
+  whole-in-by w′ ps′ rs .w′ ps h (inj₁ refl) = subst (λ l → In (w′ HT., l) ((w′ HT., ps′) ∷ rs)) (rw-inj (trans (sym (ifeq-t w′ w′ refl)) h)) in-here
+  whole-in-by w′ ps′ rs x ps h (inj₂ ne) =
+    in-there (wi-off w′ rs x ps (offIn ps′ x 0) (trans (sym (ifeq-f x w′ ne)) h) (whole-in rs x ps))
+
+  PI : Rows → String → String → ℕ → Set
+  PI rs p w o = Σ (List String) (λ ps → In (w HT., ps) rs × (offIn ps p 0 ≡ just o))
+
+  pi-off : ∀ w′ ps′ rs p w o (m : Maybe ℕ) → offIn ps′ p 0 ≡ m → roleOff w′ m rs p ≡ rPart w o
+         → (roleIn rs p ≡ rPart w o → PI rs p w o) → PI ((w′ HT., ps′) ∷ rs) p w o
+  pi-off w′ ps′ rs p w o (just o′) e h ih =
+    ps′ , subst (λ z → In (z HT., ps′) ((w′ HT., ps′) ∷ rs)) (rp-inj₁ h) in-here , trans e (cong just (rp-inj₂ h))
+  pi-off w′ ps′ rs p w o nothing e h ih = proj₁ (ih h) , in-there (proj₁ (proj₂ (ih h))) , proj₂ (proj₂ (ih h))
+
+  part-in-by : ∀ w′ ps′ rs p w o → roleIn ((w′ HT., ps′) ∷ rs) p ≡ rPart w o → (p ≡ w′) ⊎ (p ≡ w′ → ⊥) → PI ((w′ HT., ps′) ∷ rs) p w o
+  part-in : ∀ rs p w o → roleIn rs p ≡ rPart w o → PI rs p w o
+  part-in [] p w o ()
+  part-in ((w′ HT., ps′) ∷ rs) p w o h = part-in-by w′ ps′ rs p w o h (dec p w′)
+
+  part-in-by w′ ps′ rs .w′ w o h (inj₁ refl) = ⊥-elim (rw-rp (trans (sym (ifeq-t w′ w′ refl)) h))
+  part-in-by w′ ps′ rs p w o h (inj₂ ne) =
+    pi-off w′ ps′ rs p w o (offIn ps′ p 0) refl (trans (sym (ifeq-f p w′ ne)) h) (part-in rs p w o)
+
+  row-distinct : ∀ rs w ps → distinct (namesOf rs) ≡ True → In (w HT., ps) rs → distinct ps ≡ True
+  row-distinct ((w′ HT., ps′) ∷ rs) .w′ .ps′ d in-here = proj₁ (hd-d w′ ps′ rs d)
+  row-distinct ((w′ HT., ps′) ∷ rs) w ps d (in-there i) = row-distinct rs w ps (proj₁ (proj₂ (hd-d w′ ps′ rs d))) i
+
+  -- offsets: from the base up, within the parts, two names' apart
+  off-ge-by : ∀ r ps q b o → offIn (r ∷ ps) q b ≡ just o → (q ≡ r) ⊎ (q ≡ r → ⊥) → b ≤ o
+  off-ge : ∀ ps q b o → offIn ps q b ≡ just o → b ≤ o
+  off-ge []       q b o ()
+  off-ge (r ∷ ps) q b o h = off-ge-by r ps q b o h (dec q r)
+
+  off-ge-by r ps .r b o h (inj₁ refl) = subst (λ k → b ≤ k) (just-inj (trans (sym (ifeq-t r r refl)) h)) NP.≤-refl
+  off-ge-by r ps q b o h (inj₂ ne) = NP.m+n≤o⇒m≤o b (off-ge ps q (b + mw r) o (trans (sym (ifeq-f q r ne)) h))
+
+  off-fit-by : ∀ r ps p b o → offIn (r ∷ ps) p b ≡ just o → (p ≡ r) ⊎ (p ≡ r → ⊥) → o + mw p ≤ b + sumMW (r ∷ ps)
+  off-fit : ∀ ps p b o → offIn ps p b ≡ just o → o + mw p ≤ b + sumMW ps
+  off-fit []       p b o ()
+  off-fit (r ∷ ps) p b o h = off-fit-by r ps p b o h (dec p r)
+
+  off-fit-by r ps .r b o h (inj₁ refl) =
+    subst (λ k → k + mw r ≤ b + (mw r + sumMW ps)) (just-inj (trans (sym (ifeq-t r r refl)) h)) (NP.+-monoʳ-≤ b (NP.m≤m+n (mw r) (sumMW ps)))
+  off-fit-by r ps p b o h (inj₂ ne) =
+    subst (λ k → o + mw p ≤ k) (NP.+-assoc b (mw r) (sumMW ps)) (off-fit ps p (b + mw r) o (trans (sym (ifeq-f p r ne)) h))
+
+  off-apart-by : ∀ r ps p q b op oq → offIn (r ∷ ps) p b ≡ just op → offIn (r ∷ ps) q b ≡ just oq → (p ≡ q → ⊥)
+               → (p ≡ r) ⊎ (p ≡ r → ⊥) → (q ≡ r) ⊎ (q ≡ r → ⊥) → Apart op (mw p) oq (mw q)
+  off-apart : ∀ ps p q b op oq → offIn ps p b ≡ just op → offIn ps q b ≡ just oq → (p ≡ q → ⊥) → Apart op (mw p) oq (mw q)
+  off-apart []       p q b op oq () hq ne
+  off-apart (r ∷ ps) p q b op oq hp hq ne = off-apart-by r ps p q b op oq hp hq ne (dec p r) (dec q r)
+
+  off-apart-by r ps .r .r b op oq hp hq ne (inj₁ refl) (inj₁ refl) = ⊥-elim (ne refl)
+  off-apart-by r ps .r q b op oq hp hq ne (inj₁ refl) (inj₂ nq) =
+    inj₂ (subst (λ k → k + mw r ≤ oq) (just-inj (trans (sym (ifeq-t r r refl)) hp)) (off-ge ps q (b + mw r) oq (trans (sym (ifeq-f q r nq)) hq)))
+  off-apart-by r ps p .r b op oq hp hq ne (inj₂ np) (inj₁ refl) =
+    inj₁ (subst (λ k → k + mw r ≤ op) (just-inj (trans (sym (ifeq-t r r refl)) hq)) (off-ge ps p (b + mw r) op (trans (sym (ifeq-f p r np)) hp)))
+  off-apart-by r ps p q b op oq hp hq ne (inj₂ np) (inj₂ nq) =
+    off-apart ps p q (b + mw r) op oq (trans (sym (ifeq-f p r np)) hp) (trans (sym (ifeq-f q r nq)) hq) ne
+
+  just-w : ∀ (m : HM.Maybe Reg) k → isJust m ≡ True → wOf m k ≡ just (mwOf m)
+  just-w (HM.Just q) k _ = refl
+  just-w HM.Nothing  k ()
+
+  named-just : ∀ q (m : HM.Maybe Reg) → HM.maybe False (λ r → regName r == q) m ≡ True → isJust m ≡ True
+  named-just q (HM.Just q′) _ = refl
+  named-just q HM.Nothing   ()
+
+  named-reg : ∀ q (m : HM.Maybe Reg) → HM.maybe False (λ r → regName r == q) m ≡ True → Σ Reg (λ q′ → (m ≡ HM.Just q′) × (regName q′ ≡ q))
+  named-reg q (HM.Just q′) h = q′ , refl , eqS (regName q′) q h
+  named-reg q HM.Nothing   ()
+
+  vp : ∀ x ps R V → VR x R V → R ≡ rWhole ps → HM.maybe [] HT.snd V ≡ ps
+  vp x ps .rPlain .HM.Nothing vr-n ()
+  vp x ps .(rPart w o) _ (vr-p w o) ()
+  vp x ps .(rWhole qs) _ (vr-w qs) e = rw-inj e
+
+  sing-eq : ∀ p q → p ≡ q ⊎ memberN p [] ≡ True → p ≡ q
+  sing-eq p q (inj₁ e) = e
+  sing-eq p q (inj₂ ())
+
+  single-off : ∀ ps p → single ps ≡ True → memberN p ps ≡ True → offIn ps p 0 ≡ just 0
+  single-off []           p () m
+  single-off (q ∷ [])     p s m = ifeq-t p q (sing-eq p q (∈-∷ p q [] m))
+  single-off (q ∷ r ∷ rs) p () m
+
+  le-nat : ∀ a b → leI (+ a) (+ b) ≡ True → a ≡ a × a ≤ b
+  le-nat a b h = refl , NP.≤ᵇ⇒≤ a b (subst Bo.T (sym h) _)
+
+  module Proved
+    (rok       : rowsOk (lcRegAt cfg) rows ≡ True)
+    (cfg-split : ∀ n → lcSplit cfg n ≡ splitOf rows (lcRegAt cfg) n)
+    (cfg-parts : ∀ n → lcParts cfg n ≡ partsOf rows n) where
+
+    D : distinct (namesOf rows) ≡ True
+    D = &&-l {distinct (namesOf rows)} rok
+
+    rowok : ∀ x ps → In (x HT., ps) rows → rowOk (lcRegAt cfg) (x HT., ps) ≡ True
+    rowok x ps i = all-In (rowOk (lcRegAt cfg)) rows (x HT., ps) (&&-r {distinct (namesOf rows)} rok) i
+
+    r-just : ∀ x ps → In (x HT., ps) rows → isJust (lcRegAt cfg x) ≡ True
+    r-just x ps i = &&-l {isJust (lcRegAt cfg x)} (rowok x ps i)
+
+    r-named : ∀ x ps → In (x HT., ps) rows → all (namedAt (lcRegAt cfg)) ps ≡ True
+    r-named x ps i = &&-l {all (namedAt (lcRegAt cfg)) ps} (&&-r {isJust (lcRegAt cfg x)} (rowok x ps i))
+
+    r-le : ∀ x ps → In (x HT., ps) rows → leI (sumWidths (lcRegAt cfg) ps) (widthAt (lcRegAt cfg) x) ≡ True
+    r-le x ps i = &&-l {leI (sumWidths (lcRegAt cfg) ps) (widthAt (lcRegAt cfg) x)}
+                    (&&-r {all (namedAt (lcRegAt cfg)) ps} (&&-r {isJust (lcRegAt cfg x)} (rowok x ps i)))
+
+    r-low : ∀ x ps → In (x HT., ps) rows → (not (null (splitBy (lcRegAt cfg) x ps)) || single ps) ≡ True
+    r-low x ps i = &&-r {leI (sumWidths (lcRegAt cfg) ps) (widthAt (lcRegAt cfg) x)}
+                     (&&-r {all (namedAt (lcRegAt cfg)) ps} (&&-r {isJust (lcRegAt cfg x)} (rowok x ps i)))
+
+    p-named : ∀ p w o → role p ≡ rPart w o → namedAt (lcRegAt cfg) p ≡ True
+    p-named p w o h =
+      all-In (namedAt (lcRegAt cfg)) (proj₁ (part-in rows p w o h)) p (r-named w _ (proj₁ (proj₂ (part-in rows p w o h))))
+        (off-in _ p 0 o (proj₂ (proj₂ (part-in rows p w o h))))
+
+    wm-by : ∀ n R → role n ≡ R → (role n ≡ rPlain → ⊥) → nameW n ≡ just (mw n)
+    wm-by n rPlain      e nr = ⊥-elim (nr e)
+    wm-by n (rWhole ps) e nr = just-w (lcRegAt cfg n) (W n) (r-just n ps (whole-in rows n ps e))
+    wm-by n (rPart w o) e nr = just-w (lcRegAt cfg n) (W n) (named-just n (lcRegAt cfg n) (p-named n w o e))
+
+    wf-mach : ∀ n → (role n ≡ rPlain → ⊥) → nameW n ≡ just (mw n)
+    wf-mach n nr = wm-by n (role n) refl nr
+
+    wf-wp : ∀ x ps p o → role x ≡ rWhole ps → offIn ps p 0 ≡ just o → role p ≡ rPart x o
+    wf-wp x ps p o h off = part-role rows x ps p o D (whole-in rows x ps h) off
+
+    wf-pw : ∀ p w o → role p ≡ rPart w o → Σ (List String) (λ ps → (role w ≡ rWhole ps) × (offIn ps p 0 ≡ just o))
+    wf-pw p w o h = proj₁ (part-in rows p w o h) , whole-role rows w _ D (proj₁ (proj₂ (part-in rows p w o h))) , proj₂ (proj₂ (part-in rows p w o h))
+
+    wf-fit : ∀ p w o → role p ≡ rPart w o → o + mw p ≤ mw w
+    wf-fit p w o h =
+      NP.≤-trans (off-fit (proj₁ (part-in rows p w o h)) p 0 o (proj₂ (proj₂ (part-in rows p w o h))))
+        (proj₂ (le-nat (sumMW (proj₁ (part-in rows p w o h))) (mw w)
+                 (subst₂ (λ a b → leI a b ≡ True) (sw (proj₁ (part-in rows p w o h))) (wa (lcRegAt cfg w))
+                         (r-le w _ (proj₁ (proj₂ (part-in rows p w o h)))))))
+
+    wf-apart : ∀ p q w op oq → role p ≡ rPart w op → role q ≡ rPart w oq → (p ≡ q → ⊥) → Apart op (mw p) oq (mw q)
+    wf-apart p q w op oq hp hq ne =
+      off-apart (proj₁ (part-in rows p w op hp)) p q 0 op oq (proj₂ (proj₂ (part-in rows p w op hp)))
+        (subst (λ l → offIn l q 0 ≡ just oq)
+               (sym (rw-inj (trans (sym (whole-role rows w _ D (proj₁ (proj₂ (part-in rows p w op hp)))))
+                                   (whole-role rows w _ D (proj₁ (proj₂ (part-in rows q w oq hq)))))))
+               (proj₂ (proj₂ (part-in rows q w oq hq))))
+        ne
+
+    wf-reg : ∀ x ps → role x ≡ rWhole ps → ∀ q → In q ps → Σ Reg (λ q′ → (lcRegAt cfg q ≡ HM.Just q′) × (regName q′ ≡ q))
+    wf-reg x ps h q i = named-reg q (lcRegAt cfg q) (all-In (namedAt (lcRegAt cfg)) ps q (r-named x ps (whole-in rows x ps h)) i)
+
+    wf-nodup : ∀ x ps → role x ≡ rWhole ps → Nodup ps
+    wf-nodup x ps h = nodup-of ps (row-distinct rows x ps D (whole-in rows x ps h))
+
+    low-or : ∀ x ps → splitBy (lcRegAt cfg) x ps ≡ [] → (not (null (splitBy (lcRegAt cfg) x ps)) ≡ True) ⊎ (single ps ≡ True) → single ps ≡ True
+    low-or x ps sp (inj₁ t) = ⊥-elim (tf (trans (sym t) (cong (λ l → not (null l)) sp)))
+    low-or x ps sp (inj₂ s) = s
+
+    wf-low : ∀ x ps p → role x ≡ rWhole ps → splitOf rows (lcRegAt cfg) x ≡ [] → memberN p ps ≡ True → offIn ps p 0 ≡ just 0
+    wf-low x ps p h sp m =
+      single-off ps p
+        (low-or x ps (trans (cong (splitBy (lcRegAt cfg) x) (sym (vp x ps (role x) (viewOf rows x) (role-view rows x) h))) sp)
+                (||-T (r-low x ps (whole-in rows x ps h))))
+        m
+
+    open Laws wf-mach wf-wp wf-pw wf-fit wf-apart wf-reg wf-nodup wf-low cfg-split cfg-parts public
