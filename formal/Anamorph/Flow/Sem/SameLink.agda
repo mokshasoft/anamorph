@@ -110,10 +110,10 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   sp-same (hc , hm) = cong (mod2 PP.spW) (hc (regName (pSp P)))
 
   -- What an external call gives, from the same as it is given, to callers the same.
-  ext-same : ∀ c tv avs {s s′ μ μ′ σc τc σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → (∀ n → regs σc n ≡ regs τc n)
-           → PP.ExtLeave c (ext E tv avs s μ) σc σ′ → PQ.ExtLeave c (ext E tv avs s′ μ′) τc σ′
-  ext-same c tv avs {s} {μ = μ} {μ′} {σc} {τc} {σ′} refl hm hc (m , ok , si , ot , mi) =
-    (λ a h → trans (m a (above-same {σc} {τc} a hc h)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) , ok ,
+  ext-same : ∀ c tv avs {s s′ μ μ′ b b′ σc τc σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → b ≡ b′ → (∀ n → regs σc n ≡ regs τc n)
+           → PP.ExtLeave c (ext E tv avs s μ) b σc σ′ → PQ.ExtLeave c (ext E tv avs s′ μ′) b′ τc σ′
+  ext-same c tv avs {s} {μ = μ} {μ′} {b} {b′} {σc} {τc} {σ′} refl hm hb hc (m , ok , si , ot , mi) =
+    (λ a h → trans (m a (above-same {b} {b′} a (cong (mod2 PP.spW) hb) h)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) , ok ,
     subst (λ xs → PP.SetsIn c xs σ′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si , (λ n h → trans (ot n h) (hc n)) , mi
 
   -- -------------------------------------------------------------------------
@@ -127,19 +127,21 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
           subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li , mi) , eqv-refl , ok , ok , mi
 
   leaveR : ∀ {rs args avs args′ avs′ c σ τ σe τe σ′} → CallE σ args avs τ args′ avs′ → RetE rs σe τe
-         → PP.Leave c rs σ σe σ′ → Σ St (λ τ′ → PQ.Leave c rs τ τe τ′ × AfterE c σ τ σ′ τ′)
-  leaveR {rs} {c = c} {σ} {τ} {σe} {τe} {σ′} ((hc , hm) , _) (hr , hme) L = σ′ , leave-same {c} {rs} {σ} {τ} {σe} {τe} {σ′} hc hr hme L , eqv-refl
+         → PP.Leave c rs (PP.callerBase σ args avs) σ σe σ′ → Σ St (λ τ′ → PQ.Leave c rs (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterE c σ τ σ′ τ′)
+  leaveR {rs} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} ((hc , hm) , refl , refl) (hr , hme) L =
+    σ′ , leave-same {c} {rs} {PP.callerBase σ args avs} {PQ.callerBase τ args avs} {σ} {τ} {σe} {τe} {σ′}
+                    (cong (mod2 PP.spW) (callerBase-same {σ} {τ} args avs hc)) hc hr hme L , eqv-refl
 
   extR : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallE σ args avs τ args′ avs′
        → PP.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
        → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterE c σ τ σ′ τ′)
   extR {tv} {args} {avs} {c = c} {σ} {τ} {σ′} ((hc , hm) , refl , refl) (hn , X , ev) hq =
     σ′ , (hq , ext-same c tv (realArgs args avs) {PP.entrySp σ args avs c} {PP.entrySp τ args avs c}
-                        {PP.enterMem tv σ args avs c} {PP.enterMem tv τ args avs c} {σ} {τ} {σ′} (entrySp-same {σ} {τ} args avs c hc) (enterMem-same tv args avs c {σ} {τ} (hc , hm)) hc X , ev) , eqv-refl
+                        {PP.enterMem tv σ args avs c} {PP.enterMem tv τ args avs c} {PP.callerBase σ args avs} {PQ.callerBase τ args avs} {σ} {τ} {σ′} (entrySp-same {σ} {τ} args avs c hc) (enterMem-same tv args avs c {σ} {τ} (hc , hm)) (callerBase-same {σ} {τ} args avs hc) hc X , ev) , eqv-refl
 
-  extTail : ∀ {tv σ τ σe} → EqvOk σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
-          → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetE (lcClobbers cfg (Std [])) σe τe)
-  extTail {tv} {σ} {τ} {σe} (q , _) X = σe , ext-same (Std []) tv [] {μ = bytes σ} {bytes τ} {σ} {τ} {σe} (sp-same {σ} {τ} q) (λ a → proj₂ q a) (λ n → proj₁ q n) X , (λ n _ → refl) , (λ a → refl)
+  extTail : ∀ {tv σ τ σe} → EqvOk σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) (PP.spOf σ) σ σe
+          → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetE (lcClobbers cfg (Std [])) σe τe)
+  extTail {tv} {σ} {τ} {σe} (q , _) X = σe , ext-same (Std []) tv [] {μ = bytes σ} {bytes τ} {PP.spOf σ} {PQ.spOf τ} {σ} {τ} {σe} (sp-same {σ} {τ} q) (λ a → proj₂ q a) (proj₁ q (regName (pSp P))) (λ n → proj₁ q n) X , (λ n _ → refl) , (λ a → refl)
 
   -- How two returns end: the same registers, the values the first has the
   -- second's, and at each result a register returned or the same value;

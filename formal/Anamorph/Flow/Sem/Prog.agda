@@ -197,10 +197,12 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     (∀ a → bytes σ′ a ≡ enterMem tv σ args avs c a) × (Ok (regs σ′) × (ArgsIn args avs σ′
     × (ReadsAs (pSp P) (entrySp σ args avs c) σ′ × (ReadsAs sp0R (entrySp σ args avs c) σ′ × (LinkIn tv σ′ × ModesIn σ′)))))
 
-  -- The caller's live stack: at and above its stack pointer (below, where
-  -- the stack grows up).
-  Above : St → ℕ → Set
-  Above σ a = DB.if pDown P then mod2 spW (spOf σ) ℕ.≤ a else a ℕ.< mod2 spW (spOf σ)
+  -- The caller's live stack: at and above its stack pointer at the call
+  -- (below, where the stack grows up), the base it gives the callee
+  -- (`callerBase`: after framePass the stack pointer register is no longer
+  -- kept, and the call says its depth).
+  Above : ℤ → ℕ → Set
+  Above b a = DB.if pDown P then mod2 spW b ℕ.≤ a else a ℕ.< mod2 spW b
 
   -- What a call clobbers: what its convention lists, and their parts
   -- (what writing them wholly overwrites).
@@ -221,8 +223,8 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   LeaveAt : Conv → List Name → St → St → St → Name → Set
   LeaveAt c rs σc σe σ′ n = LeaveB (elem n rs) (clobB c n) σc σe σ′ n
 
-  Leave : Conv → List Name → St → St → St → Set
-  Leave c rs σc σe σ′ = (∀ a → Above σc a → bytes σ′ a ≡ bytes σe a) × (Ok (regs σ′) × ((∀ n → LeaveAt c rs σc σe σ′ n) × ModesIn σ′))
+  Leave : Conv → List Name → ℤ → St → St → St → Set
+  Leave c rs b σc σe σ′ = (∀ a → Above b a → bytes σ′ a ≡ bytes σe a) × (Ok (regs σ′) × ((∀ n → LeaveAt c rs σc σe σ′ n) × ModesIn σ′))
 
   -- The registers a body from tv returns: its function's, or, run out of
   -- the program (a tail call outside it), all those an external call sets.
@@ -237,9 +239,9 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   SetsIn c []                  σ = ⊤
   SetsIn c ((r HT., v) ∷ rest) σ = (DB.if clobB c (regName r) then ReadsAs r v σ else ⊤) × SetsIn c rest σ
 
-  ExtLeave : Conv → List (Reg HT.× ℕ) HT.× (ℕ → ℤ) → St → St → Set
-  ExtLeave c r σc σ′ =
-    (∀ a → Above σc a → bytes σ′ a ≡ HT.snd r a) × (Ok (regs σ′) × (SetsIn c (HT.fst r) σ′
+  ExtLeave : Conv → List (Reg HT.× ℕ) HT.× (ℕ → ℤ) → ℤ → St → St → Set
+  ExtLeave c r b σc σ′ =
+    (∀ a → Above b a → bytes σ′ a ≡ HT.snd r a) × (Ok (regs σ′) × (SetsIn c (HT.fst r) σ′
     × ((∀ n → clobB c n ≡ False → regs σ′ n ≡ regs σc n) × ModesIn σ′)))
 
   -- A call outside the program: it is given its arguments' values, its
@@ -247,7 +249,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   ExtDone : ℕ → List Reg → List ℕ → Conv → St → St → List Event → Set
   ExtDone tv args avs c σ σ′ ev =
     (lookupM (+ tv) byEntry ≡ HM.Nothing)
-    × ExtLeave c (ext E tv (realArgs args avs) (entrySp σ args avs c) (enterMem tv σ args avs c)) σ σ′
+    × ExtLeave c (ext E tv (realArgs args avs) (entrySp σ args avs c) (enterMem tv σ args avs c)) (callerBase σ args avs) σ σ′
     × (ev ≡ ECall tv (realArgs args avs) ∷ [])
 
   -- What a function jumped to starts from (a tail call): the machine's
@@ -277,7 +279,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
       bTail : ∀ {tv f σ e a σ1 σ1′ e′ r} → lookupM (+ tv) byEntry ≡ HM.Just f
             → Runs (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1) → TailEnter σ1 σ1′ → Body a σ1′ e′ r → Body tv σ (e ++ˡ e′) r
       bExt  : ∀ {tv σ σe} → lookupM (+ tv) byEntry ≡ HM.Nothing
-            → ExtLeave (Std []) (ext E tv [] (mod2 spW (spOf σ)) (bytes σ)) σ σe
+            → ExtLeave (Std []) (ext E tv [] (mod2 spW (spOf σ)) (bytes σ)) (spOf σ) σ σe
             → Body tv σ (ECall tv [] ∷ []) (HM.Just σe)
 
   callsAt : ℕ → World
@@ -288,7 +290,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     { done = λ tv args avs c σ σ′ ev →
         ExtDone tv args avs c σ σ′ ev
         ⊎ Σ Func (λ f → (lookupM (+ tv) byEntry ≡ HM.Just f)
-            × Σ St (λ σi → Enter tv σ args avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (fRets f) σ σe σ′)))
+            × Σ St (λ σi → Enter tv σ args avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (fRets f) (callerBase σ args avs) σ σe σ′)))
     ; cut  = λ tv args avs c σ ev → Σ St (λ σi → Enter tv σ args avs c σi × Body.Body (callsAt n) tv σi ev HM.Nothing) }
 
   -- A run of the program from a function, its calls nested at most n deep.
@@ -307,14 +309,14 @@ module LeaveSame (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
   leave-b False True  n hr hc l = l
   leave-b False False n hr hc l = trans l hc
 
-  above-same : ∀ {σ τ} a → (∀ n → regs σ n ≡ regs τ n) → Above τ a → Above σ a
-  above-same {σ} {τ} a hc h =
-    subst (λ x → DB.if pDown P then mod2 spW x ℕ.≤ a else a ℕ.< mod2 spW x) (sym (hc (regName (pSp P)))) h
+  above-same : ∀ {b b′} a → mod2 spW b ≡ mod2 spW b′ → Above b′ a → Above b a
+  above-same {b} {b′} a hb h =
+    subst (λ x → DB.if pDown P then x ℕ.≤ a else a ℕ.< x) (sym hb) h
 
-  leave-same : ∀ {c rs σ τ σe τe σ′} → (∀ n → regs σ n ≡ regs τ n) → (∀ n → elem n rs ≡ True → regs σe n ≡ regs τe n)
-             → (∀ a → bytes σe a ≡ bytes τe a) → Leave c rs σ σe σ′ → Leave c rs τ τe σ′
-  leave-same {c} {rs} {σ} {τ} hc hr hm (m , ok , at , mi) =
-    (λ a h → trans (m a (above-same {σ} {τ} a hc h)) (hm a)) , ok ,
+  leave-same : ∀ {c rs b b′ σ τ σe τe σ′} → mod2 spW b ≡ mod2 spW b′ → (∀ n → regs σ n ≡ regs τ n) → (∀ n → elem n rs ≡ True → regs σe n ≡ regs τe n)
+             → (∀ a → bytes σe a ≡ bytes τe a) → Leave c rs b σ σe σ′ → Leave c rs b′ τ τe σ′
+  leave-same {c} {rs} {b} {b′} {σ} {τ} hb hc hr hm (m , ok , at , mi) =
+    (λ a h → trans (m a (above-same {b} {b′} a hb h)) (hm a)) , ok ,
     (λ n → leave-b (elem n rs) (clobB c n) n (hr n) (hc n) (at n)) , mi
 
 -- A call of the program leaves a state that can be.

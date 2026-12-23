@@ -109,7 +109,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   open ProgRet cfg F RF using (evalR; retSt; coveredB)
   open Rels cfg pc F RF using (Fresh; InVar; not-shaped)
   open CallDep cfg F RF P E progP okMix clobClosed retsClosed modesClob
-    using (Agree; agree; Dep; d-mem; d-regs; d-ok₁; d-ok₂; enter-agree; leave-dep; extDone-dep; ext-dep; mix)
+    using (Agree; agree; Dep; d-mem; d-regs; d-ok₁; d-ok₂; enter-agree; base-agree; leave-dep; extDone-dep; ext-dep; mix)
   open LeaveSame cfg F RF P E progP using (leave-same)
   open EntryCopies cfg pc F RF flags flagsAll freshOwn flagInj using (copies; copies-ok; copies-nf; copies-inv)
   module P₀ = Prog cfg F RF P E progP
@@ -204,11 +204,12 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     entry-copies σi (proj₁ (proj₂ Ei)) (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ Ei))))))
 
   leaveR : ∀ {tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) P₀.byEntry ≡ HM.Just f
-         → CallP σ args avs τ args′ avs′ → RetP (fRets f) σe τe → P₀.Leave c (fRets f) σ σe σ′
-         → Σ St (λ τ′ → Q₀.Leave c (fRets f) τ τe τ′ × AfterP c σ τ σ′ τ′)
-  leaveR {tv} {f} {c = c} {σ} {τ} {σe} {τe} {σ′} h (A , ok₂ , _ , refl , refl) (hr , hm) L =
+         → CallP σ args avs τ args′ avs′ → RetP (fRets f) σe τe → P₀.Leave c (fRets f) (P₀.callerBase σ args avs) σ σe σ′
+         → Σ St (λ τ′ → Q₀.Leave c (fRets f) (Q₀.callerBase τ args′ avs′) τ τe τ′ × AfterP c σ τ σ′ τ′)
+  leaveR {tv} {f} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} h (A , ok₂ , _ , refl , refl) (hr , hm) L =
     mix (λ m → elem m (fRets f) || P₀.clobB c m) σ′ τ ,
-    leave-dep {tv} {f} {c} {σ} {τ} {τe} {σ′} h A ok₂ (leave-same {c} {fRets f} {σ} {σ} {σe} {τe} {σ′} (λ n → refl) hr hm L)
+    leave-dep {tv} {f} {c} {P₀.callerBase σ args avs} {P₀.callerBase τ args avs} {σ} {τ} {τe} {σ′} h (base-agree args avs A) A ok₂
+      (leave-same {c} {fRets f} {P₀.callerBase σ args avs} {P₀.callerBase σ args avs} {σ} {σ} {σe} {τe} {σ′} refl (λ n → refl) hr hm L)
 
   ext-fin : ∀ {tv args avs c σ τ σ′ ev} → lookupM (+ tv) Q₀.byEntry ≡ HM.Nothing
           → Σ St (λ τ′ → P₀.ExtDone tv args avs c τ τ′ ev × Dep c σ τ σ′ τ′)
@@ -226,12 +227,13 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   mix-T : ∀ (S : Name → Bool) σ₁ σ₂ n → S n ≡ True → regs σ₁ n ≡ regs (mix S σ₁ σ₂) n
   mix-T S σ₁ σ₂ n h = sym (cong (λ b → DB.if b then regs σ₁ n else regs σ₂ n) h)
 
-  extTail : ∀ {tv σ τ σe} → EntryP σ τ → P₀.ExtLeave (Std []) (ext E tv [] (mod2 P₀.spW (P₀.spOf σ)) (bytes σ)) σ σe
-          → Σ St (λ τe → Q₀.ExtLeave (Std []) (ext E tv [] (mod2 Q₀.spW (Q₀.spOf τ)) (bytes τ)) τ τe × RetP (lcClobbers cfg (Std [])) σe τe)
+  extTail : ∀ {tv σ τ σe} → EntryP σ τ → P₀.ExtLeave (Std []) (ext E tv [] (mod2 P₀.spW (P₀.spOf σ)) (bytes σ)) (P₀.spOf σ) σ σe
+          → Σ St (λ τe → Q₀.ExtLeave (Std []) (ext E tv [] (mod2 Q₀.spW (Q₀.spOf τ)) (bytes τ)) (Q₀.spOf τ) τ τe × RetP (lcClobbers cfg (Std [])) σe τe)
   extTail {tv} {σ} {τ} {σe} R X =
     mix (P₀.clobB (Std [])) σe τ ,
-    proj₁ (ext-dep {Std []} {tv} {[]} {mod2 P₀.spW (P₀.spOf σ)} {mod2 P₀.spW (P₀.spOf τ)} {bytes σ} {bytes τ} {σ} {τ} {σe}
-                   (cong (mod2 P₀.spW) (proj₁ (proj₂ (proj₂ (proj₂ R))) _ spNF)) (proj₁ (proj₂ (proj₂ R))) (entry-agree R) (proj₁ (proj₂ R)) X) ,
+    proj₁ (ext-dep {Std []} {tv} {[]} {mod2 P₀.spW (P₀.spOf σ)} {mod2 P₀.spW (P₀.spOf τ)} {bytes σ} {bytes τ} {P₀.spOf σ} {P₀.spOf τ} {σ} {τ} {σe}
+                   (cong (mod2 P₀.spW) (proj₁ (proj₂ (proj₂ (proj₂ R))) _ spNF)) (proj₁ (proj₂ (proj₂ R)))
+                   (cong (mod2 P₀.spW) (proj₁ (proj₂ (proj₂ (proj₂ R))) _ spNF)) (entry-agree R) (proj₁ (proj₂ R)) X) ,
     (λ n h → mix-T (P₀.clobB (Std [])) σe τ n (or-l {elem n (lcClobbers cfg (Std []))} {P₀.partOfAny n (lcClobbers cfg (Std []))} h)) ,
     (λ a → refl)
 

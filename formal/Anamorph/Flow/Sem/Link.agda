@@ -119,13 +119,13 @@ module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (R
              → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR σi τi))
     (leaveR  : ∀ {tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → CallR σ args avs τ args′ avs′ → RetR (fRets f) σe τe
-             → PP.Leave c (fRets f) σ σe σ′
-             → Σ St (λ τ′ → PQ.Leave c (fRets f) τ τe τ′ × AfterR c σ τ σ′ τ′))
+             → PP.Leave c (fRets f) (PP.callerBase σ args avs) σ σe σ′
+             → Σ St (λ τ′ → PQ.Leave c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR c σ τ σ′ τ′))
     (extR    : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallR σ args avs τ args′ avs′
              → PP.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
              → Σ St (λ τ′ → PQ.ExtDone tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′))
-    (extTail : ∀ {tv σ τ σe} → EntryR σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) σ σe
-             → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetR (lcClobbers cfg (Std [])) σe τe))
+    (extTail : ∀ {tv σ τ σe} → EntryR σ τ → PP.ExtLeave (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) (PP.spOf σ) σ σe
+             → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR (lcClobbers cfg (Std [])) σe τe))
     -- what two related returns give, related
     (retR    : ∀ {rs xs xs′ σ τ vs} → RetFR rs xs σ xs′ τ → PP.evalR σ (map argVal xs) ≡ just vs
              → Σ (List ℕ) (λ vs′ → PQ.evalR τ (map argVal xs′) ≡ just vs′
@@ -150,7 +150,7 @@ module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (R
     res-tail h q rr-none = rr-none
 
     body-ext : ∀ n {tv τ σe} → lookupM (+ tv) PP.byEntry ≡ HM.Nothing
-             → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) τ τe × RetR (lcClobbers cfg (Std [])) σe τe)
+             → Σ St (λ τe → PQ.ExtLeave (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR (lcClobbers cfg (Std [])) σe τe)
              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (ECall tv [] ∷ []) r′ × ResR (PP.bodyRets tv) (HM.Just σe) r′)
     body-ext n {tv} {σe = σe} h (τe , X , RR) = HM.Just τe , PQ.Body.bExt (outside _ h) X , rr-just (subst (λ z → RetR z σe τe) (sym (rets-out h)) RR)
 
@@ -219,23 +219,23 @@ module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (R
 
     calls-int2 : ∀ n {tv g args′ avs′ c σ τ ev τi τe σ′} → lookupM (+ tv) PQ.byEntry ≡ HM.Just g → PQ.Enter tv τ args′ avs′ c τi
                → PQ.Body.Body (PQ.callsAt n) tv τi ev (HM.Just τe)
-               → Σ St (λ τ′ → PQ.Leave c (fRets g) τ τe τ′ × AfterR c σ τ σ′ τ′)
+               → Σ St (λ τ′ → PQ.Leave c (fRets g) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR c σ τ σ′ τ′)
                → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
     calls-int2 n {g = g} {τi = τi} {τe} hg Ei b (τ′ , L , A) = τ′ , inj₂ (g , hg , τi , Ei , τe , b , L) , A
 
     calls-int : ∀ n {tv f args avs args′ avs′ c σ τ ev τi σe σ′} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f) → CallR σ args avs τ args′ avs′
               → PQ.Enter tv τ args′ avs′ c τi
-              → PP.Leave c (fRets f) σ σe σ′
+              → PP.Leave c (fRets f) (PP.callerBase σ args avs) σ σe σ′
               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τi ev r′ × ResR (PP.bodyRets tv) (HM.Just σe) r′)
               → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
     calls-int n {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe = σe} {σ′} h R Ei L (HM.Just τe , b , rr-just RR) =
       calls-int2 n {tv} {fd-g (funs tv f h)} {args′} {avs′} {c} (fd-at (funs tv f h)) Ei b
-        (subst (λ z → Σ St (λ τ′ → PQ.Leave c z τ τe τ′ × AfterR c σ τ σ′ τ′)) (sym (fd-rets (funs tv f h)))
+        (subst (λ z → Σ St (λ τ′ → PQ.Leave c z (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR c σ τ σ′ τ′)) (sym (fd-rets (funs tv f h)))
                (leaveR {tv} {f} {args} {avs} {args′} {avs′} {c} h R (subst (λ z → RetR z σe τe) (rets-at h) RR) L))
 
     calls-in : ∀ n → CallsSim n × CallsCut n → ∀ {tv f args avs args′ avs′ c σ τ ev σi σe σ′} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f)
              → CallR σ args avs τ args′ avs′
-             → PP.Leave c (fRets f) σ σe σ′ → PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)
+             → PP.Leave c (fRets f) (PP.callerBase σ args avs) σ σe σ′ → PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)
              → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR σi τi)
              → Σ St (λ τ′ → done (PQ.callsAt (suc n)) tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
     calls-in n (cs , ct) {tv} {f} {args} {avs} {args′} {avs′} {c} h R L b (τi , Ei , Ri) =

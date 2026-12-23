@@ -106,6 +106,10 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
     es-b (pDown P) {callerBase σ₁ args avs} {callerBase σ₂ args avs} (+ pPush P c)
       (cb-m (depthOf args avs) {spOf σ₁} {spOf σ₂} {regs σ₁ sp0Name} {regs σ₂ sp0Name} (a-sp A) (a-sp0 A))
 
+  base-agree : ∀ {σ₁ σ₂} args avs → Agree σ₁ σ₂ → mod2 spW (callerBase σ₁ args avs) ≡ mod2 spW (callerBase σ₂ args avs)
+  base-agree {σ₁} {σ₂} args avs A =
+    cb-m (depthOf args avs) {spOf σ₁} {spOf σ₂} {regs σ₁ sp0Name} {regs σ₂ sp0Name} (a-sp A) (a-sp0 A)
+
   store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
           → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
   store-b True  w {e} v refl hm a = storeAt-same _ _ hm w e v a
@@ -134,7 +138,7 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
             → ModesIn σ₁′ → ModesIn (mix S σ₁′ σ₂)
   modes-mix S {σ₁′} {σ₂} hs mi r v i = mb (S (regName r)) {σ₁′} {σ₂} r v (hs r v i) (mi r v i)
 
-  above-agree : ∀ {σ₁ σ₂} a → mod2 spW (regs σ₁ (regName (pSp P))) ≡ mod2 spW (regs σ₂ (regName (pSp P))) → Above σ₂ a → Above σ₁ a
+  above-agree : ∀ {b₁ b₂} a → mod2 spW b₁ ≡ mod2 spW b₂ → Above b₂ a → Above b₁ a
   above-agree a h q = subst (λ x → DB.if pDown P then x ℕ.≤ a else a ℕ.< x) (sym h) q
 
   -- -------------------------------------------------------------------------
@@ -153,12 +157,12 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
   db False False n eq l (inj₁ ())
   db False False n eq l (inj₂ e) = trans l (trans e (sym eq))
 
-  leave-dep : ∀ {tv f c σ₁ σ₂ σe σ₁′} → lookupM (+ tv) byEntry ≡ HM.Just f → Agree σ₁ σ₂ → Ok (regs σ₂)
-            → Leave c (fRets f) σ₁ σe σ₁′
-            → Leave c (fRets f) σ₂ σe (mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂)
+  leave-dep : ∀ {tv f c b₁ b₂ σ₁ σ₂ σe σ₁′} → lookupM (+ tv) byEntry ≡ HM.Just f → mod2 spW b₁ ≡ mod2 spW b₂ → Agree σ₁ σ₂ → Ok (regs σ₂)
+            → Leave c (fRets f) b₁ σ₁ σe σ₁′
+            → Leave c (fRets f) b₂ σ₂ σe (mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂)
               × Dep c σ₁ σ₂ σ₁′ (mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂)
-  leave-dep {tv} {f} {c} {σ₁} {σ₂} {σe} {σ₁′} h A ok₂ (mem , ok₁ , at , mi) =
-    ((λ a q → mem a (above-agree {σ₁} {σ₂} a (a-sp A) q)) , okMix (λ m → elem m (fRets f) || clobB c m) (regs σ₁′) (regs σ₂) (retsClosed tv f c h) ok₁ ok₂ ,
+  leave-dep {tv} {f} {c} {b₁} {b₂} {σ₁} {σ₂} {σe} {σ₁′} h hb A ok₂ (mem , ok₁ , at , mi) =
+    ((λ a q → mem a (above-agree {b₁} {b₂} a hb q)) , okMix (λ m → elem m (fRets f) || clobB c m) (regs σ₁′) (regs σ₂) (retsClosed tv f c h) ok₁ ok₂ ,
      (λ n → lb (elem n (fRets f)) (clobB c n) {σ₁} {σ₂} {σe} {σ₁′} {mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂} n refl (at n)) ,
      modes-mix (λ m → elem m (fRets f) || clobB c m) {σ₁′} {σ₂} (λ r v i → or-r (elem (regName r) (fRets f)) (modesClob c r v i)) mi) ,
     dep (λ a → refl) ok₁ (okMix (λ m → elem m (fRets f) || clobB c m) (regs σ₁′) (regs σ₂) (retsClosed tv f c h) ok₁ ok₂)
@@ -185,11 +189,11 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
   od-b False x y z w u eq o (inj₁ ())
   od-b False x y z w u eq o (inj₂ e) = trans (o refl) (trans e (sym eq))
 
-  ext-dep : ∀ {c tv avs s s′ μ μ′ σ₁ σ₂ σ₁′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → Agree σ₁ σ₂ → Ok (regs σ₂)
-          → ExtLeave c (ext E tv avs s μ) σ₁ σ₁′
-          → ExtLeave c (ext E tv avs s′ μ′) σ₂ (mix (clobB c) σ₁′ σ₂) × Dep c σ₁ σ₂ σ₁′ (mix (clobB c) σ₁′ σ₂)
-  ext-dep {c} {tv} {avs} {s} {μ = μ} {μ′} {σ₁} {σ₂} {σ₁′} refl hm A ok₂ (mem , ok₁ , si , ot , mi) =
-    ((λ a q → trans (mem a (above-agree {σ₁} {σ₂} a (a-sp A) q)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) ,
+  ext-dep : ∀ {c tv avs s s′ μ μ′ b₁ b₂ σ₁ σ₂ σ₁′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → mod2 spW b₁ ≡ mod2 spW b₂ → Agree σ₁ σ₂ → Ok (regs σ₂)
+          → ExtLeave c (ext E tv avs s μ) b₁ σ₁ σ₁′
+          → ExtLeave c (ext E tv avs s′ μ′) b₂ σ₂ (mix (clobB c) σ₁′ σ₂) × Dep c σ₁ σ₂ σ₁′ (mix (clobB c) σ₁′ σ₂)
+  ext-dep {c} {tv} {avs} {s} {μ = μ} {μ′} {b₁} {b₂} {σ₁} {σ₂} {σ₁′} refl hm hb A ok₂ (mem , ok₁ , si , ot , mi) =
+    ((λ a q → trans (mem a (above-agree {b₁} {b₂} a hb q)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) ,
      okMix (clobB c) (regs σ₁′) (regs σ₂) (clobClosed c) ok₁ ok₂ ,
      sets-mix c (HT.fst (ext E tv avs s μ′)) {σ₁′} {σ₂} (subst (λ xs → SetsIn c xs σ₁′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si) ,
      (λ n h → ot-b (clobB c n) (regs σ₁′ n) (regs σ₂ n) _ refl h) ,
@@ -205,19 +209,19 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
   extDone-dep {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} A ok₂ (hn , X , ev) =
     mix (clobB c) σ₁′ σ₂ ,
     (hn , proj₁ (ext-dep {c} {tv} {realArgs gs avs} {entrySp σ₁ gs avs c} {entrySp σ₂ gs avs c}
-                         {enterMem tv σ₁ gs avs c} {enterMem tv σ₂ gs avs c} {σ₁} {σ₂} {σ₁′}
-                         (entrySp-agree gs avs c A) (enterMem-agree tv gs avs c A) A ok₂ X) , ev) ,
+                         {enterMem tv σ₁ gs avs c} {enterMem tv σ₂ gs avs c} {callerBase σ₁ gs avs} {callerBase σ₂ gs avs} {σ₁} {σ₂} {σ₁′}
+                         (entrySp-agree gs avs c A) (enterMem-agree tv gs avs c A) (base-agree gs avs A) A ok₂ X) , ev) ,
     proj₂ (ext-dep {c} {tv} {realArgs gs avs} {entrySp σ₁ gs avs c} {entrySp σ₂ gs avs c}
-                   {enterMem tv σ₁ gs avs c} {enterMem tv σ₂ gs avs c} {σ₁} {σ₂} {σ₁′}
-                   (entrySp-agree gs avs c A) (enterMem-agree tv gs avs c A) A ok₂ X)
+                   {enterMem tv σ₁ gs avs c} {enterMem tv σ₂ gs avs c} {callerBase σ₁ gs avs} {callerBase σ₂ gs avs} {σ₁} {σ₂} {σ₁′}
+                   (entrySp-agree gs avs c A) (enterMem-agree tv gs avs c A) (base-agree gs avs A) A ok₂ X)
 
   int-dep : ∀ n {tv gs avs c σ₁ σ₂ σ₁′ ev} → Agree σ₁ σ₂ → Ok (regs σ₂)
           → Σ Func (λ f → (lookupM (+ tv) byEntry ≡ HM.Just f)
-              × Σ St (λ σi → Enter tv σ₁ gs avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (fRets f) σ₁ σe σ₁′)))
+              × Σ St (λ σi → Enter tv σ₁ gs avs c σi × Σ St (λ σe → Body.Body (callsAt n) tv σi ev (HM.Just σe) × Leave c (fRets f) (callerBase σ₁ gs avs) σ₁ σe σ₁′)))
           → Σ St (λ σ₂′ → done (callsAt (suc n)) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
   int-dep n {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} A ok₂ (f , h , σi , Ei , σe , b , L) =
     mix (λ m → elem m (fRets f) || clobB c m) σ₁′ σ₂ ,
-    inj₂ (f , h , σi , enter-agree {tv} {gs} {avs} {c} A Ei , σe , b , proj₁ (leave-dep h A ok₂ L)) , proj₂ (leave-dep h A ok₂ L)
+    inj₂ (f , h , σi , enter-agree {tv} {gs} {avs} {c} A Ei , σe , b , proj₁ (leave-dep {b₁ = callerBase σ₁ gs avs} {callerBase σ₂ gs avs} h (base-agree gs avs A) A ok₂ L)) , proj₂ (leave-dep {b₁ = callerBase σ₁ gs avs} {callerBase σ₂ gs avs} h (base-agree gs avs A) A ok₂ L)
 
   ext-up : ∀ n {tv gs avs c σ₁ σ₂ σ₁′ ev} → Σ St (λ σ₂′ → ExtDone tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
          → Σ St (λ σ₂′ → done (callsAt (suc n)) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
