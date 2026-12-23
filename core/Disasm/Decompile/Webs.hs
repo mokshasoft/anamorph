@@ -41,7 +41,7 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.IR (RegModel(rmRegs), callClobbers)
+import           Disasm.IR (RegModel(rmRegs, rmSP), callClobbers)
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
 import           Disasm.IR.Typed
@@ -51,7 +51,7 @@ import           Disasm.IR.Typed
   , Reg(Reg, regName, regW)
   , Res(Res)
   , SomeExpr(SomeExpr)
-  , SomeReg
+  , SomeReg(SomeReg)
   , Stmt(Call, Set, Store)
   , mapExpr
   , mapStmtExprs
@@ -82,10 +82,13 @@ splitPointers rm unitBits may callee callRd entry bs = case W.webs cfg (map bloc
     cfg = W.MkWebCfg
       { W.wcDef    = \a i v -> defName (fromInteger a) (fromInteger i) v
       , W.wcClob   = callClobbers rm . convB
-      , W.wcRegs   = map someRegU (M.elems (rmRegs rm))
+      , W.wcRegs   = map someRegU (M.elems (rmRegs rm) ++ sp0Of)
       , W.wcCallRd = map someRegU . callRd . exprB
       , W.wcEntry  = toInteger entry
       }
+    -- and sp0, which a function jumped to is given too (plan 0.16: what
+    -- leaves the function is seen at every name it is given)
+    sp0Of = [ SomeReg (Reg "sp0" (regW r)) | Just n <- [rmSP rm], Just (SomeReg r) <- [M.lookup n (rmRegs rm)] ]
 
 -- | The registers a function takes pointers in, as far as it shows itself;
 -- and those it hands on, each with the function and register it goes to.

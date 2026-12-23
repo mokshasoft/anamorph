@@ -267,6 +267,13 @@ input. The table of what each block starts from need not be a fixpoint.
 - **The statements** (`STyped`): an assignment's expression has its
   register's width.
 - **The entry**: the two runs start from the same state.
+- **Linked** (`Webs.Link`, `WebsLink.Fun.webs-fun`), besides the world's
+  premises (`Sem.Worlds`) and check (1): a state that can be holds no more
+  of a register than its width (`inRangeW`, of webs's registers, a law of
+  the register file as the machine has it); what a function jumped to is
+  given (the machine's registers some interface has) is among webs's
+  registers (`outCov`: Decompile gives it the model's registers and sp0);
+  the stack pointer is real (`spNV`, as for every link).
 
 ## casesFromTests: premises of its theorem
 

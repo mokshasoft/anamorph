@@ -32,8 +32,9 @@ import Haskell.Prim.Maybe as HM
 
 module CasesLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                  (progP progQ : List Func)
-                 (spMach : regName (pSp P) ∈N lcAll cfg) where
-  open SameLink cfg F RF P E progP progQ spMach
+                 (spMach : regName (pSp P) ∈N lcAll cfg)
+                 (spNV : pVirtual P (regName (pSp P)) ≡ False) where
+  open SameLink cfg F RF P E progP progQ spMach spNV
 
   done-sim : ∀ n {bs′ a τ e fin} → Dse.Done cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO bs′ a τ e fin
            → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ a τ e fin′ × Match cfg fin fin′)

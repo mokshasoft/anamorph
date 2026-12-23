@@ -95,6 +95,7 @@ import Anamorph.Flow.Sem.Worlds
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph
+import Anamorph.Flow.Webs.Link
 import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Control.Link
 import Anamorph.Flow.Prop.GraphSim

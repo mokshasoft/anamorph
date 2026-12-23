@@ -50,13 +50,13 @@ module FoldLink (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (P : Prot
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB (fcLive fc) F RF P E progQ c (regName r) ≡ True)
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)
   (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fc) t)
-  (spAll  : regName (pSp P) ∈N lcAll (fcLive fc))
+  (spAll  : regName (pSp P) ∈N lcAll (fcLive fc)) (spNV : pVirtual P (regName (pSp P)) ≡ False)
   (sp0All : sp0Name ∈N lcAll (fcLive fc)) where
   private
     cfg : LiveCfg
     cfg = fcLive fc
   open RegFile RF
-  open SameLink cfg F RF P E progP progQ spAll
+  open SameLink cfg F RF P E progP progQ spAll spNV
   open ProgRet cfg F RF using (evalR)
 
   module _ (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
@@ -75,7 +75,7 @@ module FoldLink (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (P : Prot
                               (proj₂ rr vs (trans (eval-world cfg F RF (PQ.callsAt n) τ (map argVal xs)) (trans (sym (evR q (map argVal xs))) h))))
              , (λ m h → inj₁ (c m h)) , (λ a → trans (s-mem q a) (hm a)))
     fin-f f c (fsEnd q) (fmEnd hr hm) = fr-end
-    fin-f f c (fsOut q) (fmOut hr hm) = fr-out ((λ m h → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
+    fin-f f c (fsOut q) (fmOut hr hm) = fr-out ((λ m h _ → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
     fin-f f c fsCut     fmCut         = fr-cut
 
     fold-fin : ∀ f {τ e fin} → FinCov (fRets f) fin → FoldsTo (foldTemps fc (fBlocks f)) (fEntry f) τ e fin

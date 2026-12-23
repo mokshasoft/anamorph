@@ -25,8 +25,9 @@ open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 
 module ControlLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                    (progP progQ : List Func)
-                 (spMach : regName (pSp P) ∈N lcAll cfg) where
-  open SameLink cfg F RF P E progP progQ spMach
+                 (spMach : regName (pSp P) ∈N lcAll cfg)
+                 (spNV : pVirtual P (regName (pSp P)) ≡ False) where
+  open SameLink cfg F RF P E progP progQ spMach spNV
 
   prune-fun : ∀ f → FunSim f (MkFunc (fEntry f) (pruneUnreachable (fEntry f) (fBlocks f)) (fRets f))
   prune-fun f = one-world f _ (λ n o r → Sim.prune-sim cfg F RF (PQ.callsAt n) FO r)

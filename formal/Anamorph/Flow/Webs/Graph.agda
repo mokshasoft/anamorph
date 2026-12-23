@@ -101,8 +101,8 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
   data WMatch : Final → Final → Set where
     wRet : ∀ {xs ys σ τ} → HP.map argReg ys ≡ HP.map argReg xs → evalAll σ (HP.map argVal xs) ≡ evalAll τ (HP.map argVal ys)
          → SameMem σ τ → WMatch (fRet xs σ) (fRet ys τ)
-    wEnd : ∀ {σ τ} → SameMem σ τ → AtW (wcRegs wc) σ τ → WMatch (fEnd σ) (fEnd τ)
-    wOut : ∀ {a σ τ} → SameMem σ τ → AtW (wcRegs wc) σ τ → WMatch (fOut a σ) (fOut a τ)
+    wEnd : ∀ {σ τ} → SameMem σ τ → AtW (wcRegs wc) σ τ → Ok (regs σ) → Ok (regs τ) → WMatch (fEnd σ) (fEnd τ)
+    wOut : ∀ {a σ τ} → SameMem σ τ → AtW (wcRegs wc) σ τ → Ok (regs σ) → Ok (regs τ) → WMatch (fOut a σ) (fOut a τ)
     wCut : WMatch fCut fCut
 
   wr-imp : ∀ {σ τ} (m₁ m₂ : Facts) → impM m₁ m₂ ≡ True → WR m₁ σ τ → WR m₂ σ τ
@@ -183,7 +183,7 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
 
       -- What holds at the start of the run from an address.
       WInv : Integer → St → St → Set
-      WInv a σ τ = (lookupM a (byAddr bs) ≡ HM.Nothing → SameMem σ τ × AtW (wcRegs wc) σ τ)
+      WInv a σ τ = (lookupM a (byAddr bs) ≡ HM.Nothing → SameMem σ τ × (AtW (wcRegs wc) σ τ × (Ok (regs σ) × Ok (regs τ))))
                 × (∀ {b} → lookupM a (byAddr bs) ≡ HM.Just b → Σ Facts (λ m → lookupT tbl a ≡ HM.Just m × WR m σ τ))
 
       si-by : ∀ {mE σ τ} (s : Integer) → WR mE σ τ → (r : HM.Maybe Facts) → lookupT tbl s ≡ r → succIn mE r ≡ True
@@ -197,7 +197,7 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
 
       succ-inv : ∀ {mE σ τ} (s : Integer) → WR mE σ τ → succAt wc tbl mE s (lookupM s (byAddr bs)) ≡ True → WInv s σ τ
       succ-inv {mE} s R h =
-        (λ lk → r-mem R , sees-at (wcRegs wc) R (subst (λ z → succAt wc tbl mE s z ≡ True) lk h)) ,
+        (λ lk → r-mem R , sees-at (wcRegs wc) R (subst (λ z → succAt wc tbl mE s z ≡ True) lk h) , r-ok₁ R , r-ok₂ R) ,
         (λ {b} lk → si-by s R (lookupT tbl s) refl (subst (λ z → succAt wc tbl mE s z ≡ True) lk h))
 
       th-to : ∀ {a τ e fin} → Σ Final (λ f → Runs bs′ a τ e f × WMatch fin f) → Σ Final (λ f → Then bs′ (goTo a) τ e f × WMatch fin f)
@@ -218,7 +218,9 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
       mutual
         wruns : ∀ {a σ τ e fin} → WInv a σ τ → Runs bs a σ e fin → Σ Final (λ f → Runs bs′ a τ e f × WMatch fin f)
         wruns I rCut      = fCut , rCut , wCut
-        wruns I (rOut lk) = fOut _ _ , rOut (look-none lk) , wOut (proj₁ (proj₁ I lk)) (proj₂ (proj₁ I lk))
+        wruns I (rOut lk) =
+          fOut _ _ , rOut (look-none lk) ,
+          wOut (proj₁ (proj₁ I lk)) (proj₁ (proj₂ (proj₁ I lk))) (proj₁ (proj₂ (proj₂ (proj₁ I lk)))) (proj₂ (proj₂ (proj₂ (proj₁ I lk))))
         wruns I (rStop {b = b} lk x) = stop-at lk (proj₂ I lk) x
         wruns I (rStopIn {b = b} lk c) = cut-at lk (proj₂ I lk) c
         wruns I (rBlock {b = b} lk x g th) = run-at lk (proj₂ I lk) x g th
@@ -271,7 +273,7 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
               → Go σ t nx → Then bs nx σ e fin → Σ Final (λ f → Then bs′ nx′ τ e f × WMatch fin f)
         wthen t (nTo {a}) R sk g (tTo r) = th-to (wruns (succ-inv a R (succs-in (succsOf t) sk a (go-succ t g))) r)
         wthen {mE} t (nRet {xs} okr) R sk g tRet = _ , tRet , wRet (regs-renArg mE xs) (args-ev R xs okr) (r-mem R)
-        wthen t (nEnd s) R sk g tEnd = _ , tEnd , wEnd (r-mem R) (sees-at (wcRegs wc) R s)
+        wthen t (nEnd s) R sk g tEnd = _ , tEnd , wEnd (r-mem R) (sees-at (wcRegs wc) R s) (r-ok₁ R) (r-ok₂ R)
 
       -- From the entry, both from the same state.
       entry-wr : ∀ {σ τ} → SameMem σ τ → (∀ n → regs τ n ≡ regs σ n) → Ok (regs σ) → Ok (regs τ) → WR emptyNM σ τ
@@ -279,7 +281,7 @@ module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (w
 
       entry-inv : ∀ {σ τ} → WR emptyNM σ τ → (∀ n → regs τ n ≡ regs σ n) → WInv (wcEntry wc) σ τ
       entry-inv R eq =
-        (λ lk → r-mem R , λ r i → cong (mod2 (bits (regW r))) (sym (eq (regName r)))) ,
+        (λ lk → r-mem R , (λ r i → cong (mod2 (bits (regW r))) (sym (eq (regName r)))) , r-ok₁ R , r-ok₂ R) ,
         (λ {b} lk → si-by (wcEntry wc) R (lookupT tbl (wcEntry wc)) refl
                       (subst (λ z → entryAt tbl (wcEntry wc) z ≡ True) lk (HT.fst (&&-T ok))))
 

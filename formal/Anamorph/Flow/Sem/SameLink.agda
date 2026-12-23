@@ -45,7 +45,7 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
 module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
-                (spMach : regName (pSp P) ∈N lcAll cfg) where
+                (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False) where
   open RegFile RF
   module PP = Prog cfg F RF P E progP
   module PQ = Prog cfg F RF P E progQ
@@ -67,16 +67,17 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   RetE : List Name → St → St → Set
   RetE rs σ τ = (∀ n → elem n rs ≡ True → regs σ n ≡ regs τ n) × (∀ a → bytes σ a ≡ bytes τ a)
 
-  -- How two runs end at a tail call: the same machine registers and
-  -- memory.
+  -- How two runs end at a tail call: the same machine registers that
+  -- some interface has (what a function jumped to is given: TailEnter),
+  -- and memory.
   OutE : St → St → Set
-  OutE σ τ = SameOn (lcAll cfg) σ τ × (∀ a → bytes σ a ≡ bytes τ a)
+  OutE σ τ = (∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → regs σ n ≡ regs τ n) × (∀ a → bytes σ a ≡ bytes τ a)
 
   -- Where it goes starts from the same state.
   tailE : ∀ {σ τ σ′} → OutE σ τ → PP.TailEnter σ σ′ → Σ St (λ τ′ → PQ.TailEnter τ τ′ × EqvOk σ′ τ′)
   tailE {σ} {τ} {σ′} (hr , hm) (bm , ok , hl , s0 , mi) =
-    σ′ , ((λ a → trans (bm a) (hm a)) , ok , (λ n h v → trans (hl n h v) (hr n h))
-         , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach) s0 , mi)
+    σ′ , ((λ a → trans (bm a) (hm a)) , ok , (λ n h v → trans (hl n h v) (hr n h v))
+         , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach spNV) s0 , mi)
     , ((λ _ → refl) , (λ _ → refl)) , ok , ok , mi
 
   AfterE : Conv → St → St → St → St → Set
@@ -212,7 +213,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     fin-r : ∀ {rs fin fin′} → FinSm fin fin′ → FinR rs fin fin′
     fin-r (fsRet {xs} q) = fr-ret (refl , (λ vs h → trans (sym (evR q (map argVal xs))) h) , (λ m _ → inj₂ (s-regs q m)) , s-mem q)
     fin-r (fsEnd q) = fr-end
-    fin-r (fsOut q) = fr-out ((λ m _ → s-regs q m) , s-mem q)
+    fin-r (fsOut q) = fr-out ((λ m _ _ → s-regs q m) , s-mem q)
     fin-r fsCut     = fr-cut
 
     ow-run : ∀ f bs′ {τ e fin} → Ok (regs τ)
@@ -276,7 +277,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     fin-m c (fsRet {xs} q) (mRet hr hm) =
       fr-ret (refl , (λ vs h → trans (sym (evM {xs} hr hm)) (trans (sym (evR q (map argVal xs))) h)) , (λ m h → inj₁ (c m h)) , (λ a → trans (s-mem q a) (hm a)))
     fin-m c (fsEnd q)      (mEnd hr hm) = fr-end
-    fin-m c (fsOut q)      (mOut hr hm) = fr-out ((λ m h → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
+    fin-m c (fsOut q)      (mOut hr hm) = fr-out ((λ m h _ → trans (s-regs q m) (hr m h)) , (λ a → trans (s-mem q a) (hm a)))
     fin-m c fsCut          mCut         = fr-cut
 
     mw-fin : ∀ bs′ {τ e fin mid} → FinCov (fRets f) fin → FinSm fin mid

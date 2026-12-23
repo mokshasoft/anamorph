@@ -34,9 +34,10 @@ open import Anamorph.Prim.Names.Maps using (In)
 
 module BoundLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                  (progP progQ : List Func)
-                 (spMach : regName (pSp P) ∈N lcAll cfg) where
+                 (spMach : regName (pSp P) ∈N lcAll cfg)
+                 (spNV : pVirtual P (regName (pSp P)) ≡ False) where
   open RegFile RF
-  open SameLink cfg F RF P E progP progQ spMach
+  open SameLink cfg F RF P E progP progQ spMach spNV
 
   -- The step, of a function: the same entry and returns.
   boundF : AddrMap (List Integer) → Func → Func
