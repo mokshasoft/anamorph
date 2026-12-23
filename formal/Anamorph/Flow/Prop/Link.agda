@@ -198,10 +198,10 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   copies-at t σ n nf = copies-nf t σ n nf
 
   enter-copies : ∀ {tv τ args avs c σi} → ArgsNF args → P₀.Enter tv τ args avs c σi → Q₀.Enter tv τ args avs c (copies tv σi)
-  enter-copies {tv} {τ} {args} {avs} {c} {σi} an (eb , ok , ai , rs , r0 , li , mi) =
+  enter-copies {tv} {τ} {args} {avs} {c} {σi} an (eb , ok , ai , rs , r0 , li , mi , ps) =
     eb , copies-ok tv σi ok , args-nf args avs σi (copies tv σi) an (copies-at tv σi) ai ,
     reads-nf (pSp P) _ σi (copies tv σi) spNF (copies-at tv σi) rs , reads-nf P₀.sp0R _ σi (copies tv σi) sp0NF (copies-at tv σi) r0 ,
-    link-nf tv (pLink P) σi (copies tv σi) refl (copies-at tv σi) li , modes-nf σi (copies tv σi) (copies-at tv σi) mi
+    link-nf tv (pLink P) σi (copies tv σi) refl (copies-at tv σi) li , modes-nf σi (copies tv σi) (copies-at tv σi) mi , ps
 
   entry-copies : ∀ t σ → OkAt t (regs σ) → P₀.ModesIn σ → EntryP t σ (copies t σ)
   entry-copies t σ ok mi = ok , copies-ok t σ ok , (λ a → refl) , (λ n nf → sym (copies-nf t σ n nf)) , copies-inv t σ ok , mi
@@ -214,7 +214,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   enterR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σi} (A , ok₂ , an , refl , refl) Ei =
     copies tv σi ,
     enter-copies {tv} {τ} {args} {avs} {c} {σi} an (enter-agree {tv} {args} {avs} {c} {σ} {τ} {σi} A Ei) ,
-    entry-copies tv σi (proj₁ (proj₂ Ei)) (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ Ei))))))
+    entry-copies tv σi (proj₁ (proj₂ Ei)) (proj₁ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ Ei)))))))
 
   leaveR : ∀ {k tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) P₀.byEntry ≡ HM.Just f
          → CallP k σ args avs τ args′ avs′ → RetP tv (fRets f) σe τe → P₀.Leave k c (fRets f) (P₀.callerBase σ args avs) σ σe σ′
@@ -261,12 +261,13 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     vs , hv vs ev , ret-regs t rs (map argReg xs) (map argReg xs′) vs {σ} {τ} hg (retR-len cfg F (RFof t) σ xs vs ev) hc , hm
 
   tailE : ∀ {tv a σ τ σ′} → OutP tv σ τ → P₀.TailEnter a σ σ′ → Σ St (λ τ′ → Q₀.TailEnter a τ τ′ × EntryP a σ′ τ′)
-  tailE {tv} {a0} {σ} {τ} {σ′} (hm , hr) (bm , ok , hl , s0 , mi) =
+  tailE {tv} {a0} {σ} {τ} {σ′} (hm , hr) (bm , ok , hl , s0 , mi , ps) =
     copies a0 σ′ ,
     ((λ a → trans (bm a) (hm a)) , copies-ok a0 σ′ ok ,
      (λ n i v → trans (copies-nf a0 σ′ n (allNF n i)) (trans (hl n i v) (hr n i v))) ,
      trans (cong (mod2 (bits (regW P₀.sp0R))) (copies-nf a0 σ′ sp0Name sp0NF)) (trans s0 (cong (mod2 P₀.spW) (hr (regName (pSp P)) spAll spNV))) ,
-     modes-nf σ′ (copies a0 σ′) (copies-at a0 σ′) mi) ,
+     modes-nf σ′ (copies a0 σ′) (copies-at a0 σ′) mi ,
+     subst (λ v → pStack P (mod2 P₀.spW v) ≡ True) (hr (regName (pSp P)) spAll spNV) ps) ,
     entry-copies a0 σ′ ok mi
 
   -- -------------------------------------------------------------------------

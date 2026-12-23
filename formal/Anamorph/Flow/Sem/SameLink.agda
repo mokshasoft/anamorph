@@ -78,9 +78,10 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
 
   -- Where it goes starts from the same state.
   tailE : ∀ {k a σ τ σ′} → OutE k σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EqvOk a σ′ τ′)
-  tailE {σ = σ} {τ} {σ′} (hr , hm) (bm , ok , hl , s0 , mi) =
+  tailE {σ = σ} {τ} {σ′} (hr , hm) (bm , ok , hl , s0 , mi , ps) =
     σ′ , ((λ a → trans (bm a) (hm a)) , ok , (λ n h v → trans (hl n h v) (hr n h v))
-         , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach spNV) s0 , mi)
+         , subst (λ v → PP.ReadsAs PP.sp0R (mod2 PP.spW v) σ′) (hr _ spMach spNV) s0 , mi
+         , subst (λ v → pStack P (mod2 PP.spW v) ≡ True) (hr _ spMach spNV) ps)
     , ((λ _ → refl) , (λ _ → refl)) , ok , ok , mi
 
   AfterE : ℕ → Conv → St → St → St → St → Set
@@ -124,10 +125,11 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
 
   enterR : ∀ {k tv args avs args′ avs′ c σ τ σi} → CallE k σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
          → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EqvOk tv σi τi)
-  enterR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σi} ((hc , hm) , refl , refl) (eb , ok , ai , rs , r0 , li , mi) =
+  enterR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σi} ((hc , hm) , refl , refl) (eb , ok , ai , rs , r0 , li , mi , ps) =
     σi , ((λ a → trans (eb a) (enterMem-same tv args avs c (hc , hm) a)) , ok , ai ,
           subst (λ e → PQ.ReadsAs (pSp P) e σi) (entrySp-same {σ} {τ} args avs c hc) rs ,
-          subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li , mi) , eqv-refl , ok , ok , mi
+          subst (λ e → PQ.ReadsAs PQ.sp0R e σi) (entrySp-same {σ} {τ} args avs c hc) r0 , li , mi ,
+          subst (λ e → pStack P e ≡ True) (entrySp-same {σ} {τ} args avs c hc) ps) , eqv-refl , ok , ok , mi
 
   leaveR : ∀ {k tv rs args avs args′ avs′ c σ τ σe τe σ′} → CallE k σ args avs τ args′ avs′ → RetE tv rs σe τe
          → PP.Leave k c rs (PP.callerBase σ args avs) σ σe σ′ → Σ St (λ τ′ → PQ.Leave k c rs (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterE k c σ τ σ′ τ′)

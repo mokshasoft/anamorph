@@ -88,6 +88,11 @@ record Proto : Set where
     -- registers no function's interface has (flags, addressing plumbing:
     -- the model's rmVirtual), which a jump does not give its target
     pVirtual : Name → Bool
+    -- the stack: the stack pointers a function may be entered with (the
+    -- world's, unknown, as the target's memory is). A run that would
+    -- enter one elsewhere (the stack overflowed) is no run, as a C
+    -- program that exhausts its stack has no defined behaviour.
+    pStack : ℕ → Bool
 open Proto public
 
 -- What is outside the program: the return addresses, and what an external
@@ -207,11 +212,12 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
 
   -- What a callee starts from: its arguments, the stack pointer and sp0 at
   -- its entry stack pointer, the link register at the return address;
-  -- every other register any value; memory with the return address pushed.
+  -- every other register any value; memory with the return address pushed;
+  -- the entry stack pointer in the stack.
   Enter : ℕ → St → List Reg → List ℕ → Conv → St → Set
   Enter tv σ args avs c σ′ =
     (∀ a → bytes σ′ a ≡ enterMem tv σ args avs c a) × (OkAt tv (regs σ′) × (ArgsIn args avs σ′
-    × (ReadsAs (pSp P) (entrySp σ args avs c) σ′ × (ReadsAs sp0R (entrySp σ args avs c) σ′ × (LinkIn tv σ′ × ModesIn σ′)))))
+    × (ReadsAs (pSp P) (entrySp σ args avs c) σ′ × (ReadsAs sp0R (entrySp σ args avs c) σ′ × (LinkIn tv σ′ × (ModesIn σ′ × (pStack P (entrySp σ args avs c) ≡ True)))))))
 
   -- The caller's live stack: at and above its stack pointer at the call
   -- (below, where the stack grows up), the base it gives the callee
@@ -275,7 +281,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   TailEnter : ℕ → St → St → Set
   TailEnter a0 σ σ′ =
     (∀ a → bytes σ′ a ≡ bytes σ a) × (OkAt a0 (regs σ′)
-    × ((∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → regs σ′ n ≡ regs σ n) × (ReadsAs sp0R (mod2 spW (spOf σ)) σ′ × ModesIn σ′)))
+    × ((∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → regs σ′ n ≡ regs σ n) × (ReadsAs sp0R (mod2 spW (spOf σ)) σ′ × (ModesIn σ′ × (pStack P (mod2 spW (spOf σ)) ≡ True)))))
 
   -- Running a function from its entry, with calls as Cs gives them: to a
   -- return (Just its end state), or cut (Nothing). A jump out of it to

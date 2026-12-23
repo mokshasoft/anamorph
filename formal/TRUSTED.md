@@ -428,7 +428,8 @@ be (`Ok`), which the link needs at each call. Premises:
 - **The frame does not wrap** (`InFrame`): each offset the code reads
   through a widening (`spPoints`: a 16-bit sp widened to an address),
   added to s0, stays in the stack pointer's range. A frame that wrapped
-  around address 0 would be a different address once widened.
+  around address 0 would be a different address once widened. (Of the
+  s0 a run gives: the link's `frameIn` below.)
 - As for dse, `FloatsOK`; the run starts with its registers in range
   (`Ok`). The configuration's machine and the stack pointer's overlaps
   are the liveness's (`mi≡`, `ov≡`: `Frame.hs` builds them so).
@@ -456,9 +457,17 @@ each depth, so they are no longer premises. Premises:
   returns overlaps neither (`retsPlain`), and sp0 is no machine register
   (`sp0Out`): the convention checker's.
 - **The stack pointer is at most 64 bits** (`B64`), the depth's width.
-- **The frame does not wrap** (`frameIn`, the `InFrame` above, for every
-  function and every s0 in the stack pointer's range). Open: as stated it
-  holds only where every offset is 0, so it is to be replaced (plan 0.16).
+- **The stack keeps every frame inside the address space** (`frameIn`:
+  the `InFrame` above, for every function entered at an s0 in the
+  stack). The stack is the world's (`Proto`'s `pStack`, the stack
+  pointers a function may be entered with: unknown, as the target's
+  memory is), and the semantics enters a function only with its entry
+  stack pointer in it (`Enter`, `TailEnter`): a run that overflows the
+  stack is no run, as a C program that exhausts its stack has no defined
+  behaviour. Chosen with the user (2026-12-23) over folding a frame
+  address only where the fold is exact, which needs nothing but prints
+  the C28x's frame as `((sp0 + 4) & 0xffff) - 4` (its compiler adds to
+  the widened 16-bit stack pointer: 13 of 244 round trips lost).
 - **A tail call returns at least its caller's** (`tailSub`).
 
 ## framePass, the frame addresses no longer read: premises

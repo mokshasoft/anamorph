@@ -213,10 +213,11 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
 
     enterR : ∀ {k tv args avs args′ avs′ c σ τ σi} → CallR k σ args avs τ args′ avs′ → PO.Enter tv σ args avs c σi
            → Σ St (λ τi → PF.Enter tv τ args′ avs′ c τi × Same tv σi τi)
-    enterR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σi} (hm , ns , refl , refl , _) (eb , ok , ai , rs , r0 , li , mi) =
+    enterR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σi} (hm , ns , refl , refl , _) (eb , ok , ai , rs , r0 , li , mi , ps) =
       σi , ((λ a → trans (eb a) (mem-eq tv args avs c {σ} {τ} hm (ns _ in-here) (ns _ (in-there in-here)) a)) , okOF tv _ ok , args-eq args avs σi ai ,
             subst (λ e → PF.ReadsAs (pSp P) e σi) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) rs ,
-            subst (λ e → PF.ReadsAs PF.sp0R e σi) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) r0 , li , mi) ,
+            subst (λ e → PF.ReadsAs PF.sp0R e σi) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) r0 , li , mi ,
+            subst (λ e → pStack P e ≡ True) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) ps) ,
       (λ _ → refl) , (λ _ → refl) , ok , okOF tv _ ok
 
     -- what an external call sets: where the variables' call clobbers, the
@@ -303,9 +304,10 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       (λ a → refl) , (λ n h → LV.lc-by c (fRets f) σ τ σe τe σ′ n (elem n (fRets f)) refl h)
 
     tailE : ∀ {tv a σ τ σ′} → Same tv σ τ → PO.TailEnter a σ σ′ → Σ St (λ τ′ → PF.TailEnter a τ τ′ × Same a σ′ τ′)
-    tailE {tv} {a0} {σ} {τ} {σ′} (hr , hm , _ , _) (mb , ok , rg , r0 , mi) =
+    tailE {tv} {a0} {σ} {τ} {σ′} (hr , hm , _ , _) (mb , ok , rg , r0 , mi , ps) =
       σ′ , ((λ a → trans (mb a) (hm a)) , okOF a0 _ ok , (λ n h v → trans (rg n (allSub n h) v) (hr n)) ,
-            subst (λ x → PF.ReadsAs PF.sp0R (mod2 PO.spW x) σ′) (hr (regName (pSp P))) r0 , mi) ,
+            subst (λ x → PF.ReadsAs PF.sp0R (mod2 PO.spW x) σ′) (hr (regName (pSp P))) r0 , mi ,
+            subst (λ x → pStack P (mod2 PO.spW x) ≡ True) (hr (regName (pSp P))) ps) ,
       (λ _ → refl) , (λ _ → refl) , ok , okOF a0 _ ok
 
     retR : ∀ {tv rs xs xs′ σ τ vs} → RetFR tv rs xs σ xs′ τ → PO.evalR σ (map argVal xs) ≡ just vs

@@ -119,10 +119,11 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
     store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-agree args avs c A) (a-mem A) a
 
   enter-agree : ∀ {tv args avs c σ₁ σ₂ σi} → Agree σ₁ σ₂ → Enter tv σ₁ args avs c σi → Enter tv σ₂ args avs c σi
-  enter-agree {tv} {args} {avs} {c} {σi = σi} A (eb , ok , ai , rs , r0 , li , mi) =
+  enter-agree {tv} {args} {avs} {c} {σi = σi} A (eb , ok , ai , rs , r0 , li , mi , ps) =
     (λ a → trans (eb a) (enterMem-agree tv args avs c A a)) , ok , ai ,
     subst (λ e → ReadsAs (pSp P) e σi) (entrySp-agree args avs c A) rs ,
-    subst (λ e → ReadsAs sp0R e σi) (entrySp-agree args avs c A) r0 , li , mi
+    subst (λ e → ReadsAs sp0R e σi) (entrySp-agree args avs c A) r0 , li , mi ,
+    subst (λ e → pStack P e ≡ True) (entrySp-agree args avs c A) ps
 
   -- (the mode registers, taken from the first state)
   or-r : ∀ (a : Bool) {b : Bool} → b ≡ True → (a || b) ≡ True

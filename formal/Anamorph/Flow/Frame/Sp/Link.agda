@@ -89,7 +89,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
 
   -- at a function's entry: the same state (SameLink's), sp0 at the stack pointer
   EntryR : ℕ → St → St → Set
-  EntryR k σ τ = SL.EqvOk k σ τ × (mod2 B (regs σ sp0Name) ≡ mod2 B (regs σ spN))
+  EntryR k σ τ = SL.EqvOk k σ τ × ((mod2 B (regs σ sp0Name) ≡ mod2 B (regs σ spN)) × (pStack P (mod2 B (regs σ spN)) ≡ True))
 
   -- a call from a rewritten function: alike but for the stack pointer, and
   -- told its depth; from one as it was: the same
@@ -229,8 +229,11 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
              → ∀ n → elem n (scOver sc) ≡ True → ρ n ≡ ρ′ n)
     -- the depth's argument holds the stack pointer
     (B64 : B ≤ 64)
-    -- the frame does not wrap (plan 0.16: InFrame, open)
-    (frameIn : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ s0 → s0 < 2 ^ B
+    -- the stack keeps each frame inside the address space: entered with
+    -- its stack pointer in the stack (the world's, pStack), a function's
+    -- frame does not wrap (each offset its code reads through a widening,
+    -- added to s0, stays in the stack pointer's range)
+    (frameIn : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ s0 → s0 < 2 ^ B → pStack P s0 ≡ True
              → ∀ x → In x (spPoints (offsOf f) (fBlocks f)) → InFrame s0 x) where
     open ProgOk cfg F RFof P E progP using () renaming (done-ok to done-okP)
     open ProgKeep cfg F RFof P E progP retsClob using () renaming (keep-done to keepP)
@@ -334,13 +337,18 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
     sp0-at : ∀ {σi e} → PP.ReadsAs (pSp P) e σi → PP.ReadsAs PP.sp0R e σi → mod2 B (regs σi sp0Name) ≡ mod2 B (regs σi spN)
     sp0-at {σi} rs r0 = subst (λ m → mod2 B (regs σi sp0Name) ≡ mod2 B (regs σi m)) (sym nw) (fromP {regs σi sp0Name} {regs σi (regName (pSp P))} (trans r0 (sym rs)))
 
+    -- the entry stack pointer in the stack
+    stk-at : ∀ {σi e} → PP.ReadsAs (pSp P) e σi → pStack P e ≡ True → pStack P (mod2 B (regs σi spN)) ≡ True
+    stk-at {σi} rs ps = subst (λ x → pStack P x ≡ True) (sym (trans (cong₂ mod2 bw (spOfN σi)) rs)) ps
+
     enterR : ∀ {k tv args avs args′ avs′ c σ τ σi} → CallR k σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
            → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR tv σi τi)
-    enterR {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} R (eb , ok , ai , rs , r0 , li , mi) =
+    enterR {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} R (eb , ok , ai , rs , r0 , li , mi , ps) =
       σi , ((λ a → trans (eb a) (em-of {k} tv c R a)) , ok , args-of {k} {σi = σi} R ai ,
             subst (λ x → PQ.ReadsAs (pSp P) x σi) (es-of {k} c R) rs ,
-            subst (λ x → PQ.ReadsAs PQ.sp0R x σi) (es-of {k} c R) r0 , li , mi) ,
-      ((((λ _ → refl) , (λ _ → refl)) , ok , ok , mi) , sp0-at {σi} rs r0)
+            subst (λ x → PQ.ReadsAs PQ.sp0R x σi) (es-of {k} c R) r0 , li , mi ,
+            subst (λ x → pStack P x ≡ True) (es-of {k} c R) ps) ,
+      ((((λ _ → refl) , (λ _ → refl)) , ok , ok , mi) , sp0-at {σi} rs r0 , stk-at {σi} rs ps)
 
     -- a callee's end, the output's: returned registers and memory alike
     lb-e : ∀ {tv rs τ σe τe τ′} → SL.RetE tv rs σe τe → ∀ n (b1 b2 : Bool) → elem n rs ≡ b1
@@ -395,16 +403,20 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
     extTail {tv} {σ} {τ} {σe} R X = SL.extTail {tv} {σ} {τ} {σe} (proj₁ R) X
 
     sp0-tail : ∀ {a σ σ′} → PP.TailEnter a σ σ′ → mod2 B (regs σ′ sp0Name) ≡ mod2 B (regs σ′ spN)
-    sp0-tail {a} {σ} {σ′} (mb , ok , rg , r0 , mi) =
+    sp0-tail {a} {σ} {σ′} (mb , ok , rg , r0 , mi , _) =
       subst (λ m → mod2 B (regs σ′ sp0Name) ≡ mod2 B (regs σ′ m)) (sym nw)
         (fromP {regs σ′ sp0Name} {regs σ′ (regName (pSp P))} (trans r0 (cong (mod2 PP.spW) (sym (rg (regName (pSp P)) spMachP spNVP)))))
 
+    stk-tail : ∀ {a σ σ′} → PP.TailEnter a σ σ′ → pStack P (mod2 B (regs σ′ spN)) ≡ True
+    stk-tail {a} {σ} {σ′} (mb , ok , rg , r0 , mi , ps) =
+      subst (λ x → pStack P x ≡ True) (sym (trans (cong₂ mod2 bw (spOfN σ′)) (cong (mod2 PP.spW) (rg (regName (pSp P)) spMachP spNVP)))) ps
+
     tl : ∀ {a τ σ′} → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × SL.EqvOk a σ′ τ′) → mod2 B (regs σ′ sp0Name) ≡ mod2 B (regs σ′ spN)
-       → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a σ′ τ′)
-    tl (τ′ , t , q) s = τ′ , t , q , s
+       → pStack P (mod2 B (regs σ′ spN)) ≡ True → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a σ′ τ′)
+    tl (τ′ , t , q) s k = τ′ , t , q , s , k
 
     tailE : ∀ {tv a σ τ σ′} → SL.OutE tv σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a σ′ τ′)
-    tailE {tv} {a} {σ} {τ} {σ′} R T = tl {a} {τ} {σ′} (SL.tailE {tv} {a} {σ} {τ} {σ′} R T) (sp0-tail {a} {σ} {σ′} T)
+    tailE {tv} {a} {σ} {τ} {σ′} R T = tl {a} {τ} {σ′} (SL.tailE {tv} {a} {σ} {τ} {σ′} R T) (sp0-tail {a} {σ} {σ′} T) (stk-tail {a} {σ} {σ′} T)
 
     -- -----------------------------------------------------------------------
     -- After a call, as the two callers were
@@ -476,7 +488,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
 
       -- the entry: the stack pointer s0, sp0 at it in the output
       Z : ∀ {σ τ} → EntryR tv σ τ → SpRel0 {tv} (mod2 B (regs σ spN)) (+ 0) σ τ
-      Z {σ} {τ} (((hr , hm) , o₁ , o₂ , mi) , s0f) =
+      Z {σ} {τ} (((hr , hm) , o₁ , o₂ , mi) , s0f , _) =
         rel0 (λ m _ → sym (hr m)) hm
              (sym (trans (cong (mod2 B) (ℤP.+-identityʳ (+ mod2 B (regs σ spN)))) (mod2-idem B (regs σ spN))))
              (trans (cong (mod2 B) (sym (hr sp0Name))) s0f) (cong (mod2 B) (sym (hr spN))) o₁ o₂
@@ -495,7 +507,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
           (SW.sp-sound (fEntry f) (offsOf f) (fBlocks f) us e
             (λ b i → allF (bStmts b) (all-in (λ (b′ : Block) → all noSpArgs (bStmts b′)) (fBlocks f)
                                         (args-ok (fEntry f) (offsOf f) (fBlocks f) (proj₁ (SW.rw-b (spOk cfg sc (fEntry f) (offsOf f) (fBlocks f)) e))) b i))
-            (mod2 B (regs σ spN)) (mod2-< B (regs σ spN)) (frameIn tv f h (mod2 B (regs σ spN)) (mod2-< B (regs σ spN)))
+            (mod2 B (regs σ spN)) (mod2-< B (regs σ spN)) (frameIn tv f h (mod2 B (regs σ spN)) (mod2-< B (regs σ spN)) (proj₂ (proj₂ R)))
             (Z R) (proj₁ (proj₂ (proj₁ R))) r)
 
       -- a function as it was: calls with the same states give the same
