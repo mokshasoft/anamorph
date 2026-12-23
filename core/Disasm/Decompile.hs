@@ -31,6 +31,7 @@ module Disasm.Decompile
   , websCallRd
   ) where
 
+import qualified Anamorph.Flow.Rets as AR
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map.Strict as M
@@ -49,13 +50,14 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
+import           Disasm.Decompile.Bridge (blockU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
   , TTerm(TTIf, TTRet, TTSwitch)
   , checkFunction
   , liftInsns
   )
-import           Disasm.Decompile.Cases (casesFromTests)
+import           Disasm.Decompile.Cases (casesFromTestsBy)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , annotateCalls
@@ -63,6 +65,7 @@ import           Disasm.Decompile.Flow
   , dse
   , foldConds
   , foldTemps
+  , liveCfgA
   , liveIn
   , liveIns
   , pruneUnreachable
@@ -447,7 +450,15 @@ decompileWith isa sem img valid prog entry =
       bs3      = closed bsW
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (dse cfg (casesFromTests cfg entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
+      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (retsKept cfg bsD) bsD
+      bsD      = kept cfg (dse cfg) (casesFromTestsBy (retsKept cfg) cfg entry (foldConds entry (threadJumps entry (constBranches entry (kept cfg (foldTemps cfg) (kept cfg (dse cfg) bsC))))))
+      -- The passes that read a return through what is live are proved given
+      -- that every return gives the function's results (check (1),
+      -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): each is
+      -- run where its input passes the check, else the blocks stay as they
+      -- are (casesFromTests, at each of its steps).
+      retsKept c bs = AR.retsKept (liveCfgA c) rets (map blockU bs)
+      kept c pass bs = if retsKept c bs then pass bs else bs
       callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves
@@ -456,7 +467,7 @@ decompileWith isa sem img valid prog entry =
       -- From here on a register name is a C variable: no two overlap. The
       -- calls' results are known first ('dse' records them), and dead
       -- writes are gone, so they ask for no merging.
-      bsR      = dse cfgR bs2
+      bsR      = kept cfgR (dse cfgR) bs2
       cfgR     = liveCfg rm bs2
       bsC      = separate rm params (liveIns cfgR { lcAtRet = returned } bsR) entry bsR
       cfg      = liveCfg (flatModel rm) bsC

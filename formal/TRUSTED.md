@@ -464,6 +464,16 @@ that use liveness's premise, what the configuration says of each call
 (`facts`, as for dse) and the convention's `okMix`, `clobClosed`,
 `retsClosed`, `modesClob`.
 
+### Check (1): the returns give the results (`Flow.Rets`)
+
+`retsKept`, extracted, says every return of a function writes each of
+its results. `Rets.Sound.rets-kept` proves that this is the premise
+`RetsKept` of dse, foldTemps, casesFromTests and splitPointers.
+Decompile.hs runs it on each of those passes' inputs, and on each step of
+casesFromTests. Where it fails, the pass leaves the blocks as they are,
+which is the identity and so trivially sound. On the corpus it never
+fails (2026-12-23, every target). That premise is no longer assumed.
+
 ### The passes in sequence (`Flow.Sem.Compose`)
 
 Each pass's linking theorem is also stated as its callers see the program

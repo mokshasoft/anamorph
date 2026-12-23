@@ -37,6 +37,7 @@ library formal
       Anamorph.Flow.Control
       Anamorph.Flow.Bound
       Anamorph.Flow.Frame.Sp
+      Anamorph.Flow.Rets
       Anamorph.Flow.Cases
       Anamorph.Flow.Fold
       Anamorph.Flow.Live

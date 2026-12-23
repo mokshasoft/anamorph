@@ -159,7 +159,7 @@ functionTests = testGroup "whole functions"
       let r3 = r32 "r3"
           at k = MemE (Bin Add (RegE r3) (cnst k)) :: Expr 'W32
           b = Block 0 [ Store (cnst ram :: Expr 'W32) (at 4), Call (cnst 0x40 :: Expr 'W32) std [] [Res r3 r3], Store (cnst ram :: Expr 'W32) (at 8) ] (TTRet [])
-      in case fst (splitPointers regs 8 (const True) (\_ _ -> False) (const []) 0 [b]) of
+      in case fst (splitPointers regs 8 (const True) (\_ _ -> False) (const []) 0 True [b]) of
         [Block _ [_, Call _ _ _ [Res m v], Store _ e] _] -> regName m === "r3" .&&. counterexample (show v) (regName v /= "r3") .&&. property (regName v `isInfixOf` show e)
         _ -> property False
     -- r3 = *ram; *ram = r3[1]; f(); *ram = r3[2]: the call sets r3, so the read after it is no longer the variable's
@@ -169,7 +169,7 @@ functionTests = testGroup "whole functions"
           b = Block 0 [ Set r3 (MemE (cnst ram :: Expr 'W32)), Store (cnst ram :: Expr 'W32) (at 4)
                       , Set r3 (MemE (cnst (ram + 4) :: Expr 'W32)), Store (cnst ram :: Expr 'W32) (at 8)
                       , Call (cnst 0x40 :: Expr 'W32) std [] [], Store (cnst ram :: Expr 'W32) (at 12) ] (TTRet [])
-      in case fst (splitPointers regs 8 (const True) (\_ _ -> False) (const []) 0 [b]) of
+      in case fst (splitPointers regs 8 (const True) (\_ _ -> False) (const []) 0 True [b]) of
         [Block _ [_, _, Set v _, Store _ e1, Call {}, Store _ e2] _] ->
           counterexample (show (v, e1, e2)) (regName v /= "r3" .&&. property (regName v `isInfixOf` show e1) .&&. property (not ("r3_" `isInfixOf` show e2)) .&&. property ("r3" `isInfixOf` show e2))
         r -> counterexample (show r) (property False)

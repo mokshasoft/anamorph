@@ -20,6 +20,7 @@
 -- default, the others list their values.
 module Disasm.Decompile.Cases
   ( casesFromTests
+  , casesFromTestsBy
   ) where
 
 import qualified Anamorph.Flow.Cases as A
@@ -72,12 +73,18 @@ import           Disasm.IR.Typed.Simplify (simplifyT, toU)
 -- region set is dead where the switch goes. Where the check fails the root
 -- keeps its tests.
 casesFromTests :: LiveCfg -> Word64 -> [TBlock] -> [TBlock]
-casesFromTests cfg entry bs0 = go (map bStart bs0) bs0 (look bs0)
+casesFromTests = casesFromTestsBy (const True)
+
+-- | The same, each step taken only where its input passes the check its
+-- theorem needs (check (1): the returns give the function's results,
+-- 'Anamorph.Flow.Rets').
+casesFromTestsBy :: ([TBlock] -> Bool) -> LiveCfg -> Word64 -> [TBlock] -> [TBlock]
+casesFromTestsBy ok cfg entry bs0 = go (map bStart bs0) bs0 (look bs0)
   where
     -- in order, so that the root of a search comes before its parts
     go [] bs _ = bs
     go (a : as) bs l@(byA, preds, live) = case switchAt live preds byA =<< M.lookup a byA of
-      Just (TTSwitch x cs) | Just us <- A.casesStep (liveCfgA cfg) (map blockU bs) (toInteger a) (toU x) (casesU cs) ->
+      Just (TTSwitch x cs) | ok bs, Just us <- A.casesStep (liveCfgA cfg) (map blockU bs) (toInteger a) (toU x) (casesU cs) ->
         let bs' = pruneUnreachable entry (blocksFrom bs us) in go as bs' (look bs')
       _ -> go as bs l
     look bs = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveIns cfg bs))

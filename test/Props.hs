@@ -431,7 +431,7 @@ stages bs1 =
       hops   = threadJumps entry consts
       conds  = foldConds entry hops
       cases  = dse cfg (casesFromTests cfg entry conds)
-      split  = fst (splitPointers testRm 8 (`elem` regNames) (\_ _ -> True) (const []) entry cases)
+      split  = fst (splitPointers testRm 8 (`elem` regNames) (\_ _ -> True) (const []) entry True cases)
       cs     = structured split
       over   = map (lowered . onWholes)
   in ( [ (n, over b) | (n, b) <- zip overlapping [prop, bound, deadR] ]
@@ -583,7 +583,7 @@ propWebsSpCall = counterexample (intercalate "\n" (map show out)) (lastSp (takeW
                   , T.Set r3 (T.RegE r2)
                   , T.Store (at r3 0) (T.RegE r1)
                   , T.Call (T.cnst 0x940 :: T.Expr 'T.W64) T.std [] [] ] (TTRet [])]
-    out = concatMap (bStmts . lowerBlock) (fst (splitPointers rm 8 (== "r3") (\_ _ -> True) (websCallRd rm []) 0 bs))
+    out = concatMap (bStmts . lowerBlock) (fst (splitPointers rm 8 (== "r3") (\_ _ -> True) (websCallRd rm []) 0 True bs))
     -- the register the stack pointer's last value (r2's) is in
     lastSp ss = case [ d | Set d (RegE "r2") <- ss ] of { [] -> Nothing; ds -> Just (last ds) }
     isCall s' = case s' of { Call {} -> True; _ -> False }

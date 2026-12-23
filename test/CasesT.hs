@@ -20,7 +20,7 @@ import           Disasm.Decompile.CFG
   , lowerBlock
   , tableCases
   )
-import           Disasm.Decompile.Cases (casesFromTests)
+import           Disasm.Decompile.Cases (casesFromTests, casesFromTestsBy)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   )
@@ -76,7 +76,8 @@ import           Test.Tasty.QuickCheck
 casesTests :: TestTree
 casesTests = testGroup "switches from comparisons"
   [ testProperty "every value leaves where it did, from one switch" propCases
-  , testProperty "a value that reads the one before twice stays small" propDoubling ]
+  , testProperty "a value that reads the one before twice stays small" propDoubling
+  , testProperty "where check (1) fails, no step is taken" propUnchecked ]
 
 -- | A root whose last value reads the one before it twice, forty times
 -- over, tested against a constant: what each value is, in the root's
@@ -179,6 +180,12 @@ build signed table others to = go
         _ -> do
           b <- emit [] (TTIf (Rel le (RegE x) (cnst v)) lo hi)
           emit [] (TTIf (Rel Eq (plus (RegE x) c) (cnst (v + c))) (to v) b)
+
+-- | A function whose returns are not checked to give its results (check
+-- (1) fails) keeps its blocks: the theorem of a step needs it.
+propUnchecked :: Property
+propUnchecked = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Search bs _ _) ->
+  map show (casesFromTestsBy (const False) lcfg 0 bs) === map show bs
 
 propCases :: Property
 propCases = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Search bs vs n) ->

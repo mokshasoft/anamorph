@@ -72,9 +72,10 @@ type Reach = M.Map String (S.Set Def)
 -- one after what a call reads besides its arguments, by its target (the
 -- frame's slots, for an indirect call). With the blocks come the names
 -- that are pointers, in all of their uses: only those can have a pointer's
--- type.
-splitPointers :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64 -> [TBlock] -> ([TBlock], S.Set String)
-splitPointers rm unitBits may callee callRd entry bs = case W.webs cfg (map blockU bs) of
+-- type. Split only where the function's returns give its results (check
+-- (1), 'Anamorph.Flow.Rets', the theorem's premise): else as it was.
+splitPointers :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64 -> Bool -> [TBlock] -> ([TBlock], S.Set String)
+splitPointers rm unitBits may callee callRd entry kept bs = case (if kept then W.webs cfg (map blockU bs) else Nothing) of
   Just us -> (blocksFrom bs us, ps)
   Nothing -> (bs, S.map fst ptrs)
   where
