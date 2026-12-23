@@ -23,6 +23,7 @@ open import Anamorph.Flow.Sem.Graph using (Final; module Graph)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
+open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Cases.Sound using (module CasesSound)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
@@ -37,21 +38,21 @@ import Haskell.Prim.Tuple as HT
 
 import Haskell.Prim.Maybe as HM
 
-module CasesLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
+module CasesLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                  (progP progQ : List Func)
                  (spMach : regName (pSp P) ∈N lcAll cfg)
                  (spNV : pVirtual P (regName (pSp P)) ≡ False) (RA : ResRegsOf cfg) where
-  open SameLink cfg F RF P E progP progQ spMach spNV
+  open SameLink cfg F RFof P E progP progQ spMach spNV
 
-  done-sim : ∀ n {bs′ a τ e fin} → Dse.Done cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO bs′ a τ e fin
-           → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ a τ e fin′ × Match cfg fin fin′)
-  done-sim n (Dse.done fin′ r m) = fin′ , r , m
+  done-sim : ∀ n tv {bs′ a τ e fin} → Dse.Done cfg F (RFof tv) (PQ.callsAt n tv) (PQ.callsAt n tv) FO bs′ a τ e fin
+           → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) bs′ a τ e fin′ × Match cfg fin fin′)
+  done-sim n tv (Dse.done fin′ r m) = fin′ , r , m
 
-  cases-fun : ∀ f a0 x cs us → casesStep cfg (fBlocks f) a0 x cs ≡ HM.Just us → RetsKept f → RetNames
-            → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F RF (PQ.callsAt n) (PQ.callsAt n) (bStmts b))
-            → FunSim f (MkFunc (fEntry f) us (fRets f))
-  cases-fun f a0 x cs us h K RN calls =
-    match-world f us K RN (λ n o r → done-sim n (CasesSound.cases-ok cfg F RF (PQ.callsAt n) FO RA (fBlocks f) a0 x cs us h (calls n) o r))
+  cases-fun : ∀ tv f a0 x cs us → casesStep cfg (fBlocks f) a0 x cs ≡ HM.Just us → RetsKept f → RetNames
+            → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F (RFof tv) (PQ.callsAt n tv) (PQ.callsAt n tv) (bStmts b))
+            → FunSim tv f (MkFunc (fEntry f) us (fRets f))
+  cases-fun tv f a0 x cs us h K RN calls =
+    match-world tv f us K RN (λ n o r → done-sim n tv (CasesSound.cases-ok cfg F (RFof tv) (PQ.callsAt n tv) FO RA (fBlocks f) a0 x cs us h (calls n) o r))
 
   -- One step, of every function (where to look, the analysis's): its
   -- cases where the step finds them, else as it was. The whole program.
@@ -71,8 +72,8 @@ module CasesLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
     rets-m f (HM.Just us) = refl
 
     module Program (pe : progQ ≡ map casesF progP) (ts : TailSub)
-      (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-             → RegFile.Ok RF ρ₁ → RegFile.Ok RF ρ₂ → RegFile.Ok RF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+      (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
+             → PP.OkAt k ρ₁ → PP.OkAt k ρ₂ → PP.OkAt k (λ m → DB.if S m then ρ₁ m else ρ₂ m))
       (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → PQ.clobB c n ≡ PQ.clobB c m)
       (retsClosed : MappedWhole.RetsClosed casesF (λ f → ent-m f (stepOf f)) (λ f → rets-m f (stepOf f)) pe
                       (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) progP)
@@ -81,15 +82,15 @@ module CasesLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
       (kept : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → RetsKept f) (RN : RetNames)
       (facts : ∀ n tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b)
              → MappedWhole.Calls.CallFactsAt casesF (λ f → ent-m f (stepOf f)) (λ f → rets-m f (stepOf f)) pe
-                 (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) okMix clobClosed retsClosed modesClob n s) where
+                 (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) okMix clobClosed retsClosed modesClob n tv s) where
       open MappedWhole casesF (λ f → ent-m f (stepOf f)) (λ f → rets-m f (stepOf f)) pe
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
       open Calls okMix clobClosed retsClosed modesClob
 
       sim-m : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → (m : HM.Maybe (List Block)) → stepOf f ≡ m
-            → FunSim f (HM.maybe f (λ us → MkFunc (fEntry f) us (fRets f)) m)
-      sim-m tv f e HM.Nothing  q = one-world f (fBlocks f) (λ n o r → r)
+            → FunSim tv f (HM.maybe f (λ us → MkFunc (fEntry f) us (fRets f)) m)
+      sim-m tv f e HM.Nothing  q = one-world tv f (fBlocks f) (λ n o r → r)
       sim-m tv f e (HM.Just us) q =
-        cases-fun f (a0Of f) (xOf f) (csOf f) us q (kept tv f e) RN (λ n b i → allCalls n (bStmts b) (λ s j → facts n tv f e b i s j))
+        cases-fun tv f (a0Of f) (xOf f) (csOf f) us q (kept tv f e) RN (λ n b i → allCalls n tv (bStmts b) (λ s j → facts n tv f e b i s j))
 
       open Whole (λ tv f e → sim-m tv f e (stepOf f) refl) public

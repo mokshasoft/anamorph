@@ -89,47 +89,48 @@ bare {cfgO = cO} {cF} {rO} {rF} M = record
 -- The relations: of the two register files, whatever function
 
 module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
-               (cfgO cfgF : LiveCfg) (RFo : RegFile cfgO) (RFf : RegFile cfgF) where
+               (cfgO cfgF : LiveCfg) (RFo : ℕ → RegFile cfgO) (RFf : ℕ → RegFile cfgF) where
   module PO = Prog cfgO F RFo P E progP
   module PF = Prog cfgF F RFf P E progQ
 
-  OkO : (Name → ℤ) → Set
-  OkO = RegFile.Ok RFo
+  -- (of the files of the function at k)
+  OkO : ℕ → (Name → ℤ) → Set
+  OkO k = RegFile.Ok (RFo k)
 
-  OkF : (Name → ℤ) → Set
-  OkF = RegFile.Ok RFf
+  OkF : ℕ → (Name → ℤ) → Set
+  OkF k = RegFile.Ok (RFf k)
 
   -- what every call reads as it is: the stack pointer and sp0
   callNs : List String
   callNs = regName (pSp P) ∷ sp0Name ∷ []
 
   -- the same state, in the two register files
-  Same : St → St → Set
-  Same σ τ = (∀ n → regs σ n ≡ regs τ n) × (SameMem σ τ × (OkO (regs σ) × OkF (regs τ)))
+  Same : ℕ → St → St → Set
+  Same k σ τ = (∀ n → regs σ n ≡ regs τ n) × (SameMem σ τ × (OkO k (regs σ) × OkF k (regs τ)))
 
   -- a call: memory, the stack pointer and sp0 alike, the same arguments
-  CallR : St → List Reg → List ℕ → St → List Reg → List ℕ → Set
-  CallR σ args avs τ args′ avs′ =
-    SameMem σ τ × ((∀ n → In n callNs → regs σ n ≡ regs τ n) × ((args ≡ args′) × ((avs ≡ avs′) × OkF (regs τ))))
+  CallR : ℕ → St → List Reg → List ℕ → St → List Reg → List ℕ → Set
+  CallR k σ args avs τ args′ avs′ =
+    SameMem σ τ × ((∀ n → In n callNs → regs σ n ≡ regs τ n) × ((args ≡ args′) × ((avs ≡ avs′) × OkF k (regs τ))))
 
   -- what a callee gives back: what it returns alike, and memory
-  RetR : List Name → St → St → Set
-  RetR rs σ τ = (∀ n → elem n rs ≡ True → regs σ n ≡ regs τ n) × (SameMem σ τ × OkF (regs τ))
+  RetR : ℕ → List Name → St → St → Set
+  RetR _ rs σ τ = (∀ n → elem n rs ≡ True → regs σ n ≡ regs τ n) × SameMem σ τ
 
   -- a return: the same values, and what it gives back alike
-  RetFR : List Name → List Arg → St → List Arg → St → Set
-  RetFR rs xs σ xs′ τ = ∀ {vs} → PO.evalR σ (map argVal xs) ≡ just vs
-    → (PF.evalR τ (map argVal xs′) ≡ just vs) × RetR rs (PO.retSt (map argReg xs) vs σ) (PF.retSt (map argReg xs′) vs τ)
+  RetFR : ℕ → List Name → List Arg → St → List Arg → St → Set
+  RetFR k rs xs σ xs′ τ = ∀ {vs} → PO.evalR σ (map argVal xs) ≡ just vs
+    → (PF.evalR τ (map argVal xs′) ≡ just vs) × RetR k rs (PO.retSt k (map argReg xs) vs σ) (PF.retSt k (map argReg xs′) vs τ)
 
   -- after a call: memory alike, and what the variables' call clobbers
-  AfterR : Conv → St → St → St → St → Set
-  AfterR c σ τ σ′ τ′ = SameMem σ′ τ′ × (∀ m → PF.clobB c m ≡ True → regs σ′ m ≡ regs τ′ m)
+  AfterR : ℕ → Conv → St → St → St → St → Set
+  AfterR _ c σ τ σ′ τ′ = SameMem σ′ τ′ × (∀ m → PF.clobB c m ≡ True → regs σ′ m ≡ regs τ′ m)
 
   open Link2 cfgO F RFo cfgF RFf P E progP progQ CallR Same Same RetR RetFR AfterR public
 
   -- as the passes compose (Sem.Compose)
-  callR-refl : ∀ σ args avs → OkF (regs σ) → CallR σ args avs σ args avs
-  callR-refl σ args avs o = (λ a → refl) , (λ n i → refl) , refl , refl , o
+  callR-refl : ∀ k σ args avs → OkF k (regs σ) → CallR k σ args avs σ args avs
+  callR-refl k σ args avs o = (λ a → refl) , (λ n i → refl) , refl , refl , o
 
   memR : MemKept AfterR
   memR a = proj₁ a
@@ -139,10 +140,10 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
 
   module Linked
     -- a state of the machine's register file is one of the variables'
-    (okOF   : ∀ ρ → OkO ρ → OkF ρ)
+    (okOF   : ∀ k ρ → OkO k ρ → OkF k ρ)
     -- the variables' register file: any names from one state, the rest
     -- from another
-    (okMixF : ∀ (S : Name → Bool) ρ₁ ρ₂ → OkF ρ₁ → OkF ρ₂ → OkF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+    (okMixF : ∀ k (S : Name → Bool) ρ₁ ρ₂ → OkF k ρ₁ → OkF k ρ₂ → OkF k (λ m → DB.if S m then ρ₁ m else ρ₂ m))
     -- the registers a jump hands on: the variables' are the machine's
     (allSub : ∀ n → n ∈N lcAll cfgF → n ∈N lcAll cfgO)
     -- what a call clobbers: what the convention lists, in both (the
@@ -210,13 +211,13 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     args-eq (g ∷ gs) []       σ _ = tt
     args-eq []       _        σ _ = tt
 
-    enterR : ∀ {tv args avs args′ avs′ c σ τ σi} → CallR σ args avs τ args′ avs′ → PO.Enter tv σ args avs c σi
-           → Σ St (λ τi → PF.Enter tv τ args′ avs′ c τi × Same σi τi)
-    enterR {tv} {args} {avs} {c = c} {σ} {τ} {σi} (hm , ns , refl , refl , _) (eb , ok , ai , rs , r0 , li , mi) =
-      σi , ((λ a → trans (eb a) (mem-eq tv args avs c {σ} {τ} hm (ns _ in-here) (ns _ (in-there in-here)) a)) , okOF _ ok , args-eq args avs σi ai ,
+    enterR : ∀ {k tv args avs args′ avs′ c σ τ σi} → CallR k σ args avs τ args′ avs′ → PO.Enter tv σ args avs c σi
+           → Σ St (λ τi → PF.Enter tv τ args′ avs′ c τi × Same tv σi τi)
+    enterR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σi} (hm , ns , refl , refl , _) (eb , ok , ai , rs , r0 , li , mi) =
+      σi , ((λ a → trans (eb a) (mem-eq tv args avs c {σ} {τ} hm (ns _ in-here) (ns _ (in-there in-here)) a)) , okOF tv _ ok , args-eq args avs σi ai ,
             subst (λ e → PF.ReadsAs (pSp P) e σi) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) rs ,
             subst (λ e → PF.ReadsAs PF.sp0R e σi) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) r0 , li , mi) ,
-      (λ _ → refl) , (λ _ → refl) , ok , okOF _ ok
+      (λ _ → refl) , (λ _ → refl) , ok , okOF tv _ ok
 
     -- what an external call sets: where the variables' call clobbers, the
     -- machine's sets it too
@@ -234,78 +235,81 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
 
     -- the variables' state after an external call: what it clobbers, the
     -- machine's; the rest, the caller's
-    ext-mix : ∀ c tv xs {s s′ μ μ′ b b′ σ τ σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → b ≡ b′ → OkF (regs τ)
-            → PO.ExtLeave c (ext E tv xs s μ) b σ σ′ → PF.ExtLeave c (ext E tv xs s′ μ′) b′ τ (st (mix (PF.clobB c) (regs σ′) (regs τ)) (bytes σ′))
-    ext-mix c tv xs {s} {μ = μ} {μ′} {b} {b′} {σ} {τ} {σ′} refl hμ hb okτ (m , ok , si , _ , mi) =
+    ext-mix : ∀ k c tv xs {s s′ μ μ′ b b′ σ τ σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → b ≡ b′ → OkF k (regs τ)
+            → PO.ExtLeave k c (ext E tv xs s μ) b σ σ′ → PF.ExtLeave k c (ext E tv xs s′ μ′) b′ τ (st (mix (PF.clobB c) (regs σ′) (regs τ)) (bytes σ′))
+    ext-mix k c tv xs {s} {μ = μ} {μ′} {b} {b′} {σ} {τ} {σ′} refl hμ hb okτ (m , ok , si , _ , mi) =
       (λ a h → trans (m a (above-FO {b} {b′} a hb h)) (proj₂ (ext-cong E tv xs s μ μ′ hμ) a)) ,
-      okMixF (PF.clobB c) (regs σ′) (regs τ) (okOF _ ok) okτ ,
+      okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ ,
       sets c (HT.fst (ext E tv xs s μ′)) (λ m h → sym (mix-T (PF.clobB c) (regs σ′) (regs τ) m h))
            (subst (λ ys → PO.SetsIn c ys σ′) (proj₁ (ext-cong E tv xs s μ μ′ hμ)) si) ,
       (λ n h → mix-F (PF.clobB c) (regs σ′) (regs τ) n h) ,
       (λ r v i → trans (cong (mod2 (bits (regW r))) (mix-T (PF.clobB c) (regs σ′) (regs τ) (regName r) (modesClobF c r v i))) (mi r v i))
 
-    extR : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallR σ args avs τ args′ avs′
-         → PO.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PF.byEntry ≡ HM.Nothing
-         → Σ St (λ τ′ → PF.ExtDone tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
-    extR {tv} {args} {avs} {c = c} {σ} {τ} {σ′} (hm , ns , refl , refl , okτ) (hn , X , ev) hq =
+    extR : ∀ {k tv args avs args′ avs′ c σ τ σ′ ev} → CallR k σ args avs τ args′ avs′
+         → PO.ExtDone k tv args avs c σ σ′ ev → lookupM (+ tv) PF.byEntry ≡ HM.Nothing
+         → Σ St (λ τ′ → PF.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k c σ τ σ′ τ′)
+    extR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σ′} (hm , ns , refl , refl , okτ) (hn , X , ev) hq =
       st (mix (PF.clobB c) (regs σ′) (regs τ)) (bytes σ′) ,
-      (hq , ext-mix c tv (realArgs args avs) {μ = PO.enterMem tv σ args avs c} {PF.enterMem tv τ args avs c} {PO.callerBase σ args avs} {PF.callerBase τ args avs} {σ} {τ} {σ′}
+      (hq , ext-mix k c tv (realArgs args avs) {μ = PO.enterMem tv σ args avs c} {PF.enterMem tv τ args avs c} {PO.callerBase σ args avs} {PF.callerBase τ args avs} {σ} {τ} {σ′}
                     (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here)))
                     (mem-eq tv args avs c {σ} {τ} hm (ns _ in-here) (ns _ (in-there in-here)))
                     (base-eq {σ} {τ} args avs (ns _ in-here) (ns _ (in-there in-here))) okτ X , ev) ,
       (λ a → refl) , (λ m h → sym (mix-T (PF.clobB c) (regs σ′) (regs τ) m h))
 
-    extTail : ∀ {tv σ τ σe} → Same σ τ → PO.ExtLeave (Std []) (ext E tv [] (mod2 PO.spW (PO.spOf σ)) (bytes σ)) (PO.spOf σ) σ σe
-            → Σ St (λ τe → PF.ExtLeave (Std []) (ext E tv [] (mod2 PF.spW (PF.spOf τ)) (bytes τ)) (PF.spOf τ) τ τe × RetR (lcClobbers cfgO (Std [])) σe τe)
+    extTail : ∀ {tv σ τ σe} → Same tv σ τ → PO.ExtLeave tv (Std []) (ext E tv [] (mod2 PO.spW (PO.spOf σ)) (bytes σ)) (PO.spOf σ) σ σe
+            → Σ St (λ τe → PF.ExtLeave tv (Std []) (ext E tv [] (mod2 PF.spW (PF.spOf τ)) (bytes τ)) (PF.spOf τ) τ τe × RetR tv (lcClobbers cfgO (Std [])) σe τe)
     extTail {tv} {σ} {τ} {σe} (hr , hm , okσ , okτ) X =
       st (mix (PF.clobB (Std [])) (regs σe) (regs τ)) (bytes σe) ,
-      ext-mix (Std []) tv [] {μ = bytes σ} {bytes τ} {PO.spOf σ} {PF.spOf τ} {σ} {τ} {σe} (cong (mod2 PO.spW) (hr (regName (pSp P)))) hm (hr (regName (pSp P))) okτ X ,
+      ext-mix tv (Std []) tv [] {μ = bytes σ} {bytes τ} {PO.spOf σ} {PF.spOf τ} {σ} {τ} {σe} (cong (mod2 PO.spW) (hr (regName (pSp P)))) hm (hr (regName (pSp P))) okτ X ,
       (λ n h → sym (mix-T (PF.clobB (Std [])) (regs σe) (regs τ) n (kTl (Std []) n (subst (λ (l : List Name) → elem n l ≡ True) (clobOF (Std [])) h)))) ,
-      (λ a → refl) , okMixF (PF.clobB (Std [])) (regs σe) (regs τ) (okOF _ (proj₁ (proj₂ X))) okτ
+      (λ a → refl)
 
-    -- the variables' state a callee leaves: what it returns, the callee's;
-    -- else what the call clobbers, the machine's; else the caller's
+    -- the variables' state a callee leaves: what it returns or the call
+    -- clobbers, the machine caller's after the call (what it returns, the
+    -- callee's: the same where the returns are related); else the
+    -- caller's. Each is a state of the caller's file.
     module LV (c : Conv) (rs : List Name) (σ τ σe τe σ′ : St) where
       ρ′ : Name → ℤ
-      ρ′ = mix (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ))
-
-      ρ₂ : Name → ℤ
-      ρ₂ = mix (PF.clobB c) (regs σ′) (regs τ)
+      ρ′ = mix (λ m → elem m rs) (regs σ′) (mix (PF.clobB c) (regs σ′) (regs τ))
 
       τ′ : St
       τ′ = st ρ′ (bytes σ′)
 
-      lv-at : ∀ n (b1 b2 : Bool) → elem n rs ≡ b1 → PF.clobB c n ≡ b2 → PF.LeaveB b1 b2 τ τe τ′ n
-      lv-at n True  b2    e1 e2 = mix-T (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e1
-      lv-at n False True  e1 e2 = tt
-      lv-at n False False e1 e2 = trans (mix-F (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e1) (mix-F (PF.clobB c) (regs σ′) (regs τ) n e2)
+      lv-at : ∀ n (b1 b2 : Bool) → elem n rs ≡ b1 → PF.clobB c n ≡ b2
+            → (elem n rs ≡ True → regs σ′ n ≡ regs τe n) → PF.LeaveB b1 b2 τ τe τ′ n
+      lv-at n True  b2    e1 e2 hr = trans (mix-T (λ m → elem m rs) (regs σ′) (mix (PF.clobB c) (regs σ′) (regs τ)) n e1) (hr e1)
+      lv-at n False True  e1 e2 hr = tt
+      lv-at n False False e1 e2 hr = trans (mix-F (λ m → elem m rs) (regs σ′) (mix (PF.clobB c) (regs σ′) (regs τ)) n e1) (mix-F (PF.clobB c) (regs σ′) (regs τ) n e2)
 
-      lc-by : ∀ n (b : Bool) → elem n rs ≡ b → PO.LeaveB (elem n rs) (PO.clobB c n) σ σe σ′ n
-            → (∀ m → elem m rs ≡ True → regs σe m ≡ regs τe m) → PF.clobB c n ≡ True → regs σ′ n ≡ regs τ′ n
-      lc-by n True  e at hr h =
-        trans (subst (λ b → PO.LeaveB b (PO.clobB c n) σ σe σ′ n) e at) (trans (hr n e) (sym (mix-T (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e)))
-      lc-by n False e at hr h =
-        sym (trans (mix-F (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e) (mix-T (PF.clobB c) (regs σ′) (regs τ) n h))
+      lc-by : ∀ n (b : Bool) → elem n rs ≡ b → PF.clobB c n ≡ True → regs σ′ n ≡ regs τ′ n
+      lc-by n True  e h = sym (mix-T (λ m → elem m rs) (regs σ′) (mix (PF.clobB c) (regs σ′) (regs τ)) n e)
+      lc-by n False e h =
+        sym (trans (mix-F (λ m → elem m rs) (regs σ′) (mix (PF.clobB c) (regs σ′) (regs τ)) n e) (mix-T (PF.clobB c) (regs σ′) (regs τ) n h))
 
-    leaveR : ∀ {tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
-           → CallR σ args avs τ args′ avs′ → RetR (fRets f) σe τe → PO.Leave c (fRets f) (PO.callerBase σ args avs) σ σe σ′
-           → Σ St (λ τ′ → PF.Leave c (fRets f) (PF.callerBase τ args′ avs′) τ τe τ′ × AfterR c σ τ σ′ τ′)
-    leaveR {f = f} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} _ (hm , ns , refl , refl , okτ) (hr , hme , okτe) (m , ok , at , mi) =
+      -- at a returned register, the machine caller's is the callee's
+      ret-at : ∀ n → PO.LeaveB (elem n rs) (PO.clobB c n) σ σe σ′ n → (∀ m → elem m rs ≡ True → regs σe m ≡ regs τe m)
+             → elem n rs ≡ True → regs σ′ n ≡ regs τe n
+      ret-at n at hr e = trans (subst (λ b → PO.LeaveB b (PO.clobB c n) σ σe σ′ n) e at) (hr n e)
+
+    leaveR : ∀ {k tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
+           → CallR k σ args avs τ args′ avs′ → RetR tv (fRets f) σe τe → PO.Leave k c (fRets f) (PO.callerBase σ args avs) σ σe σ′
+           → Σ St (λ τ′ → PF.Leave k c (fRets f) (PF.callerBase τ args′ avs′) τ τe τ′ × AfterR k c σ τ σ′ τ′)
+    leaveR {k} {f = f} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} _ (hm , ns , refl , refl , okτ) (hr , hme) (m , ok , at , mi) =
       LV.τ′ c (fRets f) σ τ σe τe σ′ ,
       ((λ a h → trans (m a (above-FO {PO.callerBase σ args avs} {PF.callerBase τ args avs} a (base-eq {σ} {τ} args avs (ns _ in-here) (ns _ (in-there in-here))) h)) (hme a)) ,
-       okMixF (λ x → elem x (fRets f)) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) okτe (okMixF (PF.clobB c) (regs σ′) (regs τ) (okOF _ ok) okτ) ,
-       (λ n → LV.lv-at c (fRets f) σ τ σe τe σ′ n (elem n (fRets f)) (PF.clobB c n) refl refl) ,
-       (λ r v i → trans (cong (mod2 (bits (regW r))) (sym (LV.lc-by c (fRets f) σ τ σe τe σ′ (regName r) (elem (regName r) (fRets f)) refl (at (regName r)) hr (modesClobF c r v i)))) (mi r v i))) ,
-      (λ a → refl) , (λ n h → LV.lc-by c (fRets f) σ τ σe τe σ′ n (elem n (fRets f)) refl (at n) hr h)
+       okMixF k (λ x → elem x (fRets f)) (regs σ′) (mix (PF.clobB c) (regs σ′) (regs τ)) (okOF k _ ok) (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) ,
+       (λ n → LV.lv-at c (fRets f) σ τ σe τe σ′ n (elem n (fRets f)) (PF.clobB c n) refl refl (LV.ret-at c (fRets f) σ τ σe τe σ′ n (at n) hr)) ,
+       (λ r v i → trans (cong (mod2 (bits (regW r))) (sym (LV.lc-by c (fRets f) σ τ σe τe σ′ (regName r) (elem (regName r) (fRets f)) refl (modesClobF c r v i)))) (mi r v i))) ,
+      (λ a → refl) , (λ n h → LV.lc-by c (fRets f) σ τ σe τe σ′ n (elem n (fRets f)) refl h)
 
-    tailE : ∀ {σ τ σ′} → Same σ τ → PO.TailEnter σ σ′ → Σ St (λ τ′ → PF.TailEnter τ τ′ × Same σ′ τ′)
-    tailE {σ} {τ} {σ′} (hr , hm , _ , _) (mb , ok , rg , r0 , mi) =
-      σ′ , ((λ a → trans (mb a) (hm a)) , okOF _ ok , (λ n h v → trans (rg n (allSub n h) v) (hr n)) ,
+    tailE : ∀ {tv a σ τ σ′} → Same tv σ τ → PO.TailEnter a σ σ′ → Σ St (λ τ′ → PF.TailEnter a τ τ′ × Same a σ′ τ′)
+    tailE {tv} {a0} {σ} {τ} {σ′} (hr , hm , _ , _) (mb , ok , rg , r0 , mi) =
+      σ′ , ((λ a → trans (mb a) (hm a)) , okOF a0 _ ok , (λ n h v → trans (rg n (allSub n h) v) (hr n)) ,
             subst (λ x → PF.ReadsAs PF.sp0R (mod2 PO.spW x) σ′) (hr (regName (pSp P))) r0 , mi) ,
-      (λ _ → refl) , (λ _ → refl) , ok , okOF _ ok
+      (λ _ → refl) , (λ _ → refl) , ok , okOF a0 _ ok
 
-    retR : ∀ {rs xs xs′ σ τ vs} → RetFR rs xs σ xs′ τ → PO.evalR σ (map argVal xs) ≡ just vs
-         → Σ (List ℕ) (λ vs′ → PF.evalR τ (map argVal xs′) ≡ just vs′ × RetR rs (PO.retSt (map argReg xs) vs σ) (PF.retSt (map argReg xs′) vs′ τ))
+    retR : ∀ {tv rs xs xs′ σ τ vs} → RetFR tv rs xs σ xs′ τ → PO.evalR σ (map argVal xs) ≡ just vs
+         → Σ (List ℕ) (λ vs′ → PF.evalR τ (map argVal xs′) ≡ just vs′ × RetR tv rs (PO.retSt tv (map argReg xs) vs σ) (PF.retSt tv (map argReg xs′) vs′ τ))
     retR {vs = vs} R ev = vs , proj₁ (R ev) , proj₂ (R ev)
 
     -- What separation's theorem is for one function, of the program: given
@@ -318,15 +322,15 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     -- One function: its separation's configuration and the model's laws for
     -- its views
 
-    module PerFun (sc : SepCfg) (M : SepModel sc F cfgO cfgF RFo RFf)
+    module PerFun (tv : ℕ) (sc : SepCfg) (M : SepModel sc F cfgO cfgF (RFo tv) (RFf tv))
       (clobS : ∀ c → scClobbers sc c ≡ lcClobbers cfgF c)
       (listedO : ∀ c n → PO.clobB c n ≡ True → K sc c n ≡ False
                → Σ View (λ u → u ∈V viewsOf sc × (K sc c (wn u) ≡ True × Σ ℕ (λ o → Σ Reg (λ p → In (+ o HT., p) (vParts u) × regName p ≡ n)))))
       -- a state holds a view's registers' bits and no more
-      (rangeOp : ∀ ρ {u o p} → OkO ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p)))
-      (rangeOw : ∀ ρ {u} → OkO ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u)))
-      (rangeFp : ∀ ρ {u o p} → OkF ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p)))
-      (rangeFw : ∀ ρ {u} → OkF ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u)))
+      (rangeOp : ∀ ρ {u o p} → OkO tv ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p)))
+      (rangeOw : ∀ ρ {u} → OkO tv ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u)))
+      (rangeFp : ∀ ρ {u o p} → OkF tv ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p)))
+      (rangeFw : ∀ ρ {u} → OkF tv ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u)))
       -- the stack pointer and sp0 are no view's
       (spNV : NonView sc (regName (pSp P))) (sp0NV : NonView sc sp0Name) where
       open SepModel M
@@ -390,27 +394,27 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       -- -----------------------------------------------------------------------
       -- Separation's world, of the program's calls at depth n
 
-      module AtDepth (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
+      module AtDepth (n : ℕ) (cs : CallsSim n tv) (cc : CallsCut n tv) where
 
-        sees-call : ∀ {c σ τ gs avs} → Sees sc callNs c σ τ → OkF (regs τ) → CallR σ gs avs τ gs avs
+        sees-call : ∀ {c σ τ gs avs} → Sees sc callNs c σ τ → OkF tv (regs τ) → CallR tv σ gs avs τ gs avs
         sees-call (m , ns , _) o = m , ns , refl , refl , o
 
-        after-gives : ∀ {c σ τ σ′} {X : St → Set} → Σ St (λ τ′ → X τ′ × AfterR c σ τ σ′ τ′) → Σ St (λ τ′ → X τ′ × SepGives sc c σ′ τ′)
+        after-gives : ∀ {c σ τ σ′} {X : St → Set} → Σ St (λ τ′ → X τ′ × AfterR tv c σ τ σ′ τ′) → Σ St (λ τ′ → X τ′ × SepGives sc c σ′ τ′)
         after-gives (τ′ , d , (hm , hc)) = τ′ , d , gives hm hc
 
         SW : SepWorld sc F
         SW = record
-          { cfgO = cfgO ; cfgF = cfgF ; RFo = RFo ; RFf = RFf ; model = M ; Wo = PO.callsAt n ; Wf = PF.callsAt n
+          { cfgO = cfgO ; cfgF = cfgF ; RFo = RFo tv ; RFf = RFf tv ; model = M ; Wo = PO.callsAt n tv ; Wf = PF.callsAt n tv
           ; c-okO = λ d _ → done-okO n d ; c-okF = λ d _ → done-okF n d
           ; callNames = callNs ; call-nv = call-nv
-          ; c-step = λ {tv} {gs} {avs} {c} {σ} {τ} {σ′} {e} s o d →
-              after-gives {c} {σ} {τ} {σ′} {λ τ′ → done (PF.callsAt n) tv gs avs c τ τ′ e} (cs (sees-call s o) d)
+          ; c-step = λ {t} {gs} {avs} {c} {σ} {τ} {σ′} {e} s o d →
+              after-gives {c} {σ} {τ} {σ′} {λ τ′ → done (PF.callsAt n tv) t gs avs c τ τ′ e} (cs (sees-call s o) d)
           ; c-cut = λ s o k → cc (sees-call s o) k
-          ; c-keepF = λ {tv} {gs} {avs} {c} d m h → keepF n m d (kF c m h)
-          ; c-keepO = λ {tv} {gs} {avs} {c} d m nv h → keepO n m d (kO c m nv h)
-          ; c-keepO-part = λ {tv} {gs} {avs} {c} d {u} {o} {p} iu t kw kp →
+          ; c-keepF = λ {t} {gs} {avs} {c} d m h → keepF n m d (kF c m h)
+          ; c-keepO = λ {t} {gs} {avs} {c} d m nv h → keepO n m d (kO c m nv h)
+          ; c-keepO-part = λ {t} {gs} {avs} {c} d {u} {o} {p} iu t kw kp →
               cong (mod2 (bits (regW p))) (keepO n (regName p) d (kOp-by c (PO.clobB c (regName p)) refl iu t kw kp))
-          ; c-keepO-bits = λ {tv} {gs} {avs} {c} d {u} iu kw i _ →
+          ; c-keepO-bits = λ {t} {gs} {avs} {c} d {u} iu kw i _ →
               cong (λ z → bitAt (mod2 (WW u) z) i) (keepO n (wn u) d (kOw-by c (PO.clobB c (wn u)) refl iu kw)) }
 
       -- -----------------------------------------------------------------------
@@ -431,8 +435,8 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       Fits (g ∷ gs) []       = ⊤
       Fits []       _        = ⊤
 
-      rets-rel : ∀ gs vs {h σ τ} → SRel h σ τ → Fits gs vs → (∀ g → In g gs → WOK g) → (∀ g → In g gs → RegFile.Fits RFo g)
-               → SRel (hw gs vs h) (PO.retSt gs vs σ) (PF.retSt gs vs τ)
+      rets-rel : ∀ gs vs {h σ τ} → SRel h σ τ → Fits gs vs → (∀ g → In g gs → WOK g) → (∀ g → In g gs → RegFile.Fits (RFo tv) g)
+               → SRel (hw gs vs h) (PO.retSt tv gs vs σ) (PF.retSt tv gs vs τ)
       rets-rel (g ∷ gs) (v ∷ vs) R (lt , fs) wk gf = asg-rel (rets-rel gs vs R fs (λ g′ i → wk g′ (in-there i)) (λ g′ i → gf g′ (in-there i))) g v lt (wk g in-here) (gf g in-here)
       rets-rel (g ∷ gs) []       R _ _ _ = R
       rets-rel []       _        R _ _ _ = R
@@ -579,26 +583,26 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
                     _ refl _ refl
 
       ret-fin2 : ∀ (rs : List Name) (xs : List Arg) {h σ′ τ′ vs} → SRel (hw (map argReg xs) vs h) σ′ τ′ → RetApart (map argReg xs)
-               → (∀ n → elem n rs ≡ True → In n (map (λ x → regName (argReg x)) xs)) → SameLen (map argReg xs) vs → RetR rs σ′ τ′
-      ret-fin2 rs xs {h} {vs = vs} Rf ap cov sl = (λ n hn → ret-n (map argReg xs) vs h Rf ap sl n (cov-at xs n (cov n hn))) , r-mem Rf , r-okF Rf
+               → (∀ n → elem n rs ≡ True → In n (map (λ x → regName (argReg x)) xs)) → SameLen (map argReg xs) vs → RetR tv rs σ′ τ′
+      ret-fin2 rs xs {h} {vs = vs} Rf ap cov sl = (λ n hn → ret-n (map argReg xs) vs h Rf ap sl n (cov-at xs n (cov n hn))) , r-mem Rf
 
       -- A return: what the function returns, alike.
       ret-of : ∀ {rs xs xs′ σ τ h} → SRel h σ τ → RetOK (TRet xs)
              → (∀ {vs} → PO.evalR σ (map argVal xs) ≡ just vs → PF.evalR τ (map argVal xs′) ≡ just vs)
              → map argReg xs′ ≡ map argReg xs → (∀ n → elem n rs ≡ True → In n (map (λ x → regName (argReg x)) xs))
-             → RetFR rs xs σ xs′ τ
+             → RetFR tv rs xs σ xs′ τ
       ret-of {rs} {xs} {xs′} {σ} {τ} {h} R (tw , ap , gf) evs hg cov {vs} ev =
         evs ev ,
-        subst (λ gs → RetR rs (PO.retSt (map argReg xs) vs σ) (PF.retSt gs vs τ)) (sym hg)
+        subst (λ gs → RetR tv rs (PO.retSt tv (map argReg xs) vs σ) (PF.retSt tv gs vs τ)) (sym hg)
           (ret-fin2 rs xs {h} (rets-rel (map argReg xs) vs R (vfits σ xs vs (λ x i → proj₁ (tw x i)) ev) (wok-of xs tw) gf) ap cov
-                    (retR-len cfgO F RFo σ xs vs ev))
+                    (retR-len cfgO F (RFo tv) σ xs vs ev))
 
       -- -----------------------------------------------------------------------
       -- A jump out of the function hands on the same state (every holder in
       -- both)
 
       -- the same state: related with every holder in both
-      sync-of-same : ∀ {σ τ} → Same σ τ → SRel emptyNM σ τ
+      sync-of-same : ∀ {σ τ} → Same tv σ τ → SRel emptyNM σ τ
       sync-of-same {σ} {τ} (hr , hm , okσ , okτ) = record
         { r-mem   = hm
         ; r-oth   = λ n _ _ → hr n
@@ -609,7 +613,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
         ; r-okO   = okσ
         ; r-okF   = okτ }
 
-      sync-same : ∀ {σ τ} → SRel emptyNM σ τ → Same σ τ
+      sync-same : ∀ {σ τ} → SRel emptyNM σ τ → Same tv σ τ
       sync-same R = (λ n → ret-by R n (λ iu ew t → refl) (λ iu t ep → refl) _ refl _ refl) , r-mem R , r-okO R , r-okF R
 
       -- An address no block is at: no key of a map of the blocks.
@@ -631,11 +635,11 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       nj refl ()
 
       module SepFun (f : Func) (ee : scEntry sc ≡ fEntry f) (oks : ∀ b → In b (fBlocks f) → RetOKs.BlockOK sc F M b) (ri : RetsIn f)
-                    (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
+                    (n : ℕ) (cs : CallsSim n tv) (cc : CallsCut n tv) where
         open AtDepth n cs cc using (SW)
         open Separate sc F SW (fBlocks f) using (separate-entry; SMatch; sRet; sEnd; sOut; sCut; Hin; ins; ins-key; look-none)
-        module GO = Graph cfgO F RFo (PO.callsAt n)
-        module GF = Graph cfgF F RFf (PF.callsAt n)
+        module GO = Graph cfgO F (RFo tv) (PO.callsAt n tv)
+        module GF = Graph cfgF F (RFf tv) (PF.callsAt n tv)
         open Ends sc F SW using (weaken)
 
         bs : List Block
@@ -657,7 +661,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
         ent-ne-by lk lb False c = c
 
         -- at a jump out of the function, not to its entry: every holder in both
-        out-same : ∀ {a σ τ b} → SRel (Hin a) σ τ → lookupM a (byAddr bs) ≡ HM.Nothing → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b → Same σ τ
+        out-same : ∀ {a σ τ b} → SRel (Hin a) σ τ → lookupM a (byAddr bs) ≡ HM.Nothing → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b → Same tv σ τ
         out-same {a} {σ} {τ} R lk lb =
           sync-same (subst (λ c → SRel (if c then unionNM (atEntry sc VS) emptyNM else emptyNM) σ τ) (ent-ne-by lk lb (eqI a (scEntry sc)) refl)
                       (subst (λ m → SRel (fromMaybe (start sc VS a emptyNM) m) σ τ) (ins-none lk) R))
@@ -674,11 +678,11 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
         rets-cov {xs} (b , ib , eb) = ri b ib xs eb
 
         fin-of : ∀ {b σ e fin fin′} → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b → GO.Runs bs (scEntry sc) σ e fin → SMatch fin fin′
-               → FinR (fRets f) fin fin′
+               → FinR tv (fRets f) fin fin′
         fin-of lb r (sRet {h} {xs} {ys} {σ′} {τ′} R rok evs hg) =
           fr-ret (ret-of {fRets f} R rok
-                  (λ ev → trans (sym (eval-world cfgF F RFf (PF.callsAt n) τ′ (map argVal ys))) (evs (trans (eval-world cfgO F RFo (PO.callsAt n) σ′ (map argVal xs)) ev)))
-                  hg (rets-cov (runs-ret cfgO F RFo (PO.callsAt n) r)))
+                  (λ ev → trans (sym (eval-world cfgF F (RFf tv) (PF.callsAt n tv) τ′ (map argVal ys))) (evs (trans (eval-world cfgO F (RFo tv) (PO.callsAt n tv) σ′ (map argVal xs)) ev)))
+                  hg (rets-cov (runs-ret cfgO F (RFo tv) (PO.callsAt n tv) r)))
         fin-of lb r (sEnd _) = fr-end
         fin-of lb r sCut     = fr-cut
         fin-of lb r (sOut R) = fr-out (out-same R (runs-out r) lb)
@@ -692,8 +696,8 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
         sep-none lk = sn-by (null (viewsOf sc)) refl lk
 
         -- the entry no block's: the run jumps out at once, or is cut
-        none-sim : ∀ {σ τ e fin} → lookupM (fEntry f) (byAddr bs) ≡ HM.Nothing → Same σ τ → GO.Runs bs (fEntry f) σ e fin
-                 → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR (fRets f) fin fin′)
+        none-sim : ∀ {σ τ e fin} → lookupM (fEntry f) (byAddr bs) ≡ HM.Nothing → Same tv σ τ → GO.Runs bs (fEntry f) σ e fin
+                 → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR tv (fRets f) fin fin′)
         none-sim lk S GO.rCut               = fCut , GF.rCut , fr-cut
         none-sim lk S (GO.rOut _)           = _ , GF.rOut (sep-none lk) , fr-out S
         none-sim lk S (GO.rStop lb _)       = magic (nj lk lb)
@@ -702,23 +706,23 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
 
         two : ∀ {b σ τ e fin} → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b → (r : GO.Runs bs (scEntry sc) σ e fin)
             → Σ Final (λ f′ → GF.Runs (separate sc bs) (scEntry sc) τ e f′ × SMatch fin f′)
-            → Σ Final (λ f′ → GF.Runs (separate sc bs) (fEntry f) τ e f′ × FinR (fRets f) fin f′)
+            → Σ Final (λ f′ → GF.Runs (separate sc bs) (fEntry f) τ e f′ × FinR tv (fRets f) fin f′)
         two {τ = τ} {e} lb r (f′ , ro , m) = f′ , subst (λ z → GF.Runs (separate sc bs) z τ e f′) ee ro , fin-of lb r m
 
-        by-lk : ∀ {σ τ e fin} (m : HM.Maybe Block) → lookupM (fEntry f) (byAddr bs) ≡ m → Same σ τ → GO.Runs bs (fEntry f) σ e fin
-              → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR (fRets f) fin fin′)
+        by-lk : ∀ {σ τ e fin} (m : HM.Maybe Block) → lookupM (fEntry f) (byAddr bs) ≡ m → Same tv σ τ → GO.Runs bs (fEntry f) σ e fin
+              → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR tv (fRets f) fin fin′)
         by-lk HM.Nothing  lk S r = none-sim lk S r
         by-lk {σ} {τ} {e} {fin} (HM.Just b) lk S r =
           two (subst (λ z → lookupM z (byAddr bs) ≡ HM.Just b) (sym ee) lk) (subst (λ z → GO.Runs bs z σ e fin) (sym ee) r)
               (separate-entry oks (weaken (sync-of-same S) (λ iu t → inj₁ refl)) (subst (λ z → GO.Runs bs z σ e fin) (sym ee) r))
 
-        fun-sim : ∀ {σ τ e fin} → Same σ τ → GO.Runs bs (fEntry f) σ e fin
-                → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR (fRets f) fin fin′)
+        fun-sim : ∀ {σ τ e fin} → Same tv σ τ → GO.Runs bs (fEntry f) σ e fin
+                → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR tv (fRets f) fin fin′)
         fun-sim S r = by-lk (lookupM (fEntry f) (byAddr bs)) refl S r
 
       -- separate's theorem, of one function, as linking asks it
       sep-fun : ∀ f → scEntry sc ≡ fEntry f → (∀ b → In b (fBlocks f) → RetOKs.BlockOK sc F M b) → RetsIn f
-              → FunSim f (MkFunc (fEntry f) (separate sc (fBlocks f)) (fRets f))
+              → FunSim tv f (MkFunc (fEntry f) (separate sc (fBlocks f)) (fRets f))
       sep-fun f ee oks ri n cs cc S r = SepFun.fun-sim f ee oks ri n cs cc S r
 
     -- -----------------------------------------------------------------------
@@ -726,17 +730,17 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
 
     -- What one function asks: its configuration at its entry, the model's
     -- laws for its views, its blocks' premises, its returns.
-    record SepFn (sc : SepCfg) (f : Func) : Set₁ where
+    record SepFn (tv : ℕ) (sc : SepCfg) (f : Func) : Set₁ where
       field
-        sf-M       : SepModel sc F cfgO cfgF RFo RFf
+        sf-M       : SepModel sc F cfgO cfgF (RFo tv) (RFf tv)
         sf-entry   : scEntry sc ≡ fEntry f
         sf-clob    : ∀ c → scClobbers sc c ≡ lcClobbers cfgF c
         sf-listed  : ∀ c n → PO.clobB c n ≡ True → K sc c n ≡ False
                    → Σ View (λ u → u ∈V viewsOf sc × (K sc c (wn u) ≡ True × Σ ℕ (λ o → Σ Reg (λ p → In (+ o HT., p) (vParts u) × regName p ≡ n))))
-        sf-rangeOp : ∀ ρ {u o p} → OkO ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p))
-        sf-rangeOw : ∀ ρ {u} → OkO ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u))
-        sf-rangeFp : ∀ ρ {u o p} → OkF ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p))
-        sf-rangeFw : ∀ ρ {u} → OkF ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u))
+        sf-rangeOp : ∀ ρ {u o p} → OkO tv ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p))
+        sf-rangeOw : ∀ ρ {u} → OkO tv ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u))
+        sf-rangeFp : ∀ ρ {u o p} → OkF tv ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p))
+        sf-rangeFw : ∀ ρ {u} → OkF tv ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u))
         sf-spNV    : NonView sc (regName (pSp P))
         sf-sp0NV   : NonView sc sp0Name
         sf-oks     : ∀ b → In b (fBlocks f) → RetOKs.BlockOK sc F sf-M b
@@ -746,34 +750,39 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     sepF scOf f = MkFunc (fEntry f) (separate (scOf f) (fBlocks f)) (fRets f)
 
     module Whole (scOf : Func → SepCfg) (prog-eq : progQ ≡ map (sepF scOf) progP)
-      (fnOK : ∀ tv f → lookupM (+ tv) PO.byEntry ≡ HM.Just f → SepFn (scOf f) f)
+      (fnOK : ∀ tv f → lookupM (+ tv) PO.byEntry ≡ HM.Just f → SepFn tv (scOf f) f)
       -- a tail call returns at least what its caller returns (checked)
       (tailSub : ∀ {n tv f σ e a σ1} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
-               → Graph.Runs cfgO F RFo (PO.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+               → Graph.Runs cfgO F (RFo tv) (PO.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
                → ∀ m → elem m (fRets f) ≡ True → elem m (PO.bodyRets a) ≡ True) where
       open Mapped (sepF scOf) (λ f → refl) prog-eq
 
-      fun-of : ∀ f → SepFn (scOf f) f → FunSim f (sepF scOf f)
-      fun-of f S =
-        PerFun.sep-fun (scOf f) (SepFn.sf-M S) (SepFn.sf-clob S) (SepFn.sf-listed S)
+      fun-of : ∀ tv f → SepFn tv (scOf f) f → FunSim tv f (sepF scOf f)
+      fun-of tv f S =
+        PerFun.sep-fun tv (scOf f) (SepFn.sf-M S) (SepFn.sf-clob S) (SepFn.sf-listed S)
           (SepFn.sf-rangeOp S) (SepFn.sf-rangeOw S) (SepFn.sf-rangeFp S) (SepFn.sf-rangeFw S) (SepFn.sf-spNV S) (SepFn.sf-sp0NV S)
           f (SepFn.sf-entry S) (SepFn.sf-oks S) (SepFn.sf-rets S)
 
       funs : ∀ tv f → lookupM (+ tv) PO.byEntry ≡ HM.Just f → Found tv f
-      funs tv f e = found (sepF scOf f) (found-at tv f e) (fun-of f (fnOK tv f e)) refl
+      funs tv f e = found (sepF scOf f) (found-at tv f e) (fun-of tv f (fnOK tv f e)) refl
 
       tailR : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
-            → Graph.Runs cfgO F RFo (PO.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
-            → RetR (PO.bodyRets a) σe τe → RetR (fRets f) σe τe
+            → Graph.Runs cfgO F (RFo tv) (PO.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+            → RetR a (PO.bodyRets a) σe τe → RetR tv (fRets f) σe τe
       tailR {n} h r (hr , hm) = (λ m i → hr m (tailSub {n} h r m i)) , hm
 
-      open Theorem funs outside-map enterR leaveR extR extTail
-        (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
+      open Theorem funs outside-map
+        (λ {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} → enterR {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi})
+        (λ {k} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} → leaveR {k} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′})
+        (λ {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σ′} {ev} → extR {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σ′} {ev})
+        extTail
+        (λ {tv} {rs} {xs} {xs′} {σ} {τ} {vs} → retR {tv} {rs} {xs} {xs′} {σ} {τ} {vs})
+        (λ {tv} {a} {σ} {τ} {σ′} → tailE {tv} {a} {σ} {τ} {σ′})
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
       -- one pass of the pipeline (Sem.Compose): its callers' states can
       -- be, in the variables' file
-      asPass : ∀ (G : Good) → (∀ σ (args : List Reg) (avs : List ℕ) → G σ args avs → OkF (regs σ)) → Pass G _ _ _ _
+      asPass : ∀ (G : Good) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkF k (regs σ)) → Pass G _ _ _ _
       asPass G g = record { p-call = CallR ; p-after = AfterR ; p-keeps = callKeeps
-                          ; p-mem = λ {c} {σ} {τ} {σ′} {τ′} → memR {c} {σ} {τ} {σ′} {τ′}
-                          ; p-refl = λ σ (args : List Reg) (avs : List ℕ) h → callR-refl σ args avs (g σ args avs h) }
+                          ; p-mem = λ {k} {c} {σ} {τ} {σ′} {τ′} → memR {k} {c} {σ} {τ} {σ′} {τ′}
+                          ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) h → callR-refl k σ args avs (g k σ args avs h) }

@@ -32,28 +32,29 @@ open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Maps using (fmapM)
 open import Anamorph.Flow.Sem.Graph using (Final; module Graph; fOut)
 open import Anamorph.Flow.Sem.Prog
+open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In)
 
-module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
+module DseLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                (progP progQ : List Func)
                (spMach : regName (pSp P) ∈N lcAll cfg)
                  (spNV : pVirtual P (regName (pSp P)) ≡ False)
                  -- a call's results, by the convention: machine registers
                  (ra : ResRegsOf cfg) where
-  open SameLink cfg F RF P E progP progQ spMach spNV
+  open SameLink cfg F RFof P E progP progQ spMach spNV
 
-  done-sim : ∀ n {bs′ a τ e fin} → Dse.Done cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO bs′ a τ e fin
-           → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ a τ e fin′ × Match cfg fin fin′)
-  done-sim n (Dse.done fin′ r m) = fin′ , r , m
+  done-sim : ∀ n tv {bs′ a τ e fin} → Dse.Done cfg F (RFof tv) (PQ.callsAt n tv) (PQ.callsAt n tv) FO bs′ a τ e fin
+           → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) bs′ a τ e fin′ × Match cfg fin fin′)
+  done-sim n tv (Dse.done fin′ r m) = fin′ , r , m
 
-  dse-fun : ∀ f → RetsKept f → RetNames
-          → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F RF (PQ.callsAt n) (PQ.callsAt n) (bStmts b))
-          → FunSim f (MkFunc (fEntry f) (dse cfg (fBlocks f)) (fRets f))
-  dse-fun f K RN calls =
-    match-world f (dse cfg (fBlocks f)) K RN
-      (λ n o r → done-sim n (Dse.dse-ok cfg F RF (PQ.callsAt n) (PQ.callsAt n) FO ra (fBlocks f) (calls n) o r))
+  dse-fun : ∀ tv f → RetsKept f → RetNames
+          → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F (RFof tv) (PQ.callsAt n tv) (PQ.callsAt n tv) (bStmts b))
+          → FunSim tv f (MkFunc (fEntry f) (dse cfg (fBlocks f)) (fRets f))
+  dse-fun tv f K RN calls =
+    match-world tv f (dse cfg (fBlocks f)) K RN
+      (λ n o r → done-sim n tv (Dse.dse-ok cfg F (RFof tv) (PQ.callsAt n tv) (PQ.callsAt n tv) FO ra (fBlocks f) (calls n) o r))
 
   -- dse with a configuration of its own (framePass's second step: only
   -- frame addresses to drop, its own reads at a return), naming the
@@ -65,18 +66,23 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
                -- at a jump out it keeps at least the program's machine registers
                (allA : ∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgA)
                (raA : ResRegsOf cfgA) where
-    open CfgTr cfg cfgA F RF ovA partsA splitA regAtA miA
+    -- (of the function at tv: its file, as dse's configuration names it)
+    module _ (tv : ℕ) where
+      open CfgTr cfg cfgA F (RFof tv) ovA partsA splitA regAtA miA
 
-    back : ∀ n {bs′ a τ e fin} → Dse.Done cfgA F rfA (PQ.callsAt n) (PQ.callsAt n) (foA FO) bs′ a τ e fin
-         → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) bs′ a τ e fin′ × Match cfgA fin fin′)
-    back n (Dse.done fin′ r m) = fin′ , T.From.runs (PQ.callsAt n) r , m
+      rfAt : RegFile cfgA
+      rfAt = rfA
 
-    dseA-fun : ∀ f → RetsKept f → RetNamesOf cfgA
-             → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfgA F rfA (PQ.callsAt n) (PQ.callsAt n) (bStmts b))
-             → FunSim f (MkFunc (fEntry f) (dse cfgA (fBlocks f)) (fRets f))
-    dseA-fun f K RN calls =
-      match-worldOf f (dse cfgA (fBlocks f)) cfgA K RN allA
-        (λ n o r → back n (Dse.dse-ok cfgA F rfA (PQ.callsAt n) (PQ.callsAt n) (foA FO) raA (fBlocks f) (calls n) o (T.To.runs (PQ.callsAt n) r)))
+      back : ∀ n {bs′ a τ e fin} → Dse.Done cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (foA FO) bs′ a τ e fin
+           → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) bs′ a τ e fin′ × Match cfgA fin fin′)
+      back n (Dse.done fin′ r m) = fin′ , T.From.runs (PQ.callsAt n tv) r , m
+
+      dseA-fun : ∀ f → RetsKept f → RetNamesOf cfgA
+               → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (bStmts b))
+               → FunSim tv f (MkFunc (fEntry f) (dse cfgA (fBlocks f)) (fRets f))
+      dseA-fun f K RN calls =
+        match-worldOf tv f (dse cfgA (fBlocks f)) cfgA K RN allA
+          (λ n o r → back n (Dse.dse-ok cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (foA FO) raA (fBlocks f) (calls n) o (T.To.runs (PQ.callsAt n tv) r)))
 
     -- dse, of every function: the whole program
     dseFn : Func → Func
@@ -87,7 +93,7 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
     inv-rets HM.Nothing ()
 
     RetsClosed : List Func → Set
-    RetsClosed prog = ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
+    RetsClosed prog = ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
                     → (elem n (fRets f) || PQ.clobB c n) ≡ (elem m (fRets f) || PQ.clobB c m)
 
     rq2 : ∀ (rc : RetsClosed progP) tv g c n m → m ∈N lcOverlaps cfg n
@@ -101,8 +107,8 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
       rq2 rc tv g c n m o (inv-rets (lookupM (+ tv) PP.byEntry) (trans (sym (Mapped.lookup-map dseFn (λ f → refl) pe (+ tv))) h))
 
     module Whole (prog-eq : progQ ≡ map dseFn progP)
-      (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-             → RegFile.Ok RF ρ₁ → RegFile.Ok RF ρ₂ → RegFile.Ok RF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+      (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
+             → PP.OkAt k ρ₁ → PP.OkAt k ρ₂ → PP.OkAt k (λ m → DB.if S m then ρ₁ m else ρ₂ m))
       (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → PQ.clobB c n ≡ PQ.clobB c m)
       (retsClosed : RetsClosed progP)
       (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True)
@@ -113,25 +119,25 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : 
       -- the configuration's, of each statement: what a call reads and
       -- sets, an assignment's types
       (facts : ∀ n tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b)
-             → CallSpecOf.CallFacts cfg F RF P E progQ okMix clobClosed
-                 (retsQ prog-eq retsClosed) modesClob cfgA rfA (λ _ o → o) (λ _ o → o) clobA partsA n s)
+             → CallSpecOf.CallFacts cfg F RFof P E progQ okMix clobClosed
+                 (retsQ prog-eq retsClosed) modesClob cfgA tv (rfAt tv) (λ _ o → o) (λ _ o → o) clobA partsA n s)
       -- a tail call returns at least what its caller returns (checked)
       (tailSub : ∀ {n tv f σ e a σ1} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
-               → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+               → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
                → ∀ m → elem m (fRets f) ≡ True → elem m (PP.bodyRets a) ≡ True) where
       open Mapped dseFn (λ f → refl) prog-eq
 
       funs : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → Found tv f
       funs tv f e =
         found (dseFn f) (found-at tv f e)
-          (dseA-fun f (kept tv f e) RN
-            (λ n b i → CallSpecOf.all-calls cfg F RF P E progQ okMix clobClosed (retsQ prog-eq retsClosed) modesClob
-                         cfgA rfA (λ _ o → o) (λ _ o → o) clobA partsA n (bStmts b) (λ s j → facts n tv f e b i s j)))
+          (dseA-fun tv f (kept tv f e) RN
+            (λ n b i → CallSpecOf.all-calls cfg F RFof P E progQ okMix clobClosed (retsQ prog-eq retsClosed) modesClob
+                         cfgA tv (rfAt tv) (λ _ o → o) (λ _ o → o) clobA partsA n (bStmts b) (λ s j → facts n tv f e b i s j)))
           refl
 
       tailR : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
-            → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
-            → RetE (PP.bodyRets a) σe τe → RetE (fRets f) σe τe
+            → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+            → RetE a (PP.bodyRets a) σe τe → RetE tv (fRets f) σe τe
       tailR {n} h r (hr , hm) = (λ m i → hr m (tailSub {n} h r m i)) , hm
 
       open SameTheorem funs outside-map

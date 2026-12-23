@@ -85,37 +85,41 @@ import Anamorph.Flow.Prop.Theorem as PT
 open import Anamorph.Prim.Names using (emptyNM; AddrMap)
 open import Data.Maybe.Base using (Maybe; nothing; _>>=_)
 
-module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func) (pc : PropCfg)
+module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func) (pc : PropCfg)
   -- what a call depends on (CallDep's laws of the model), of the input
-  (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-         → RegFile.Ok RF ρ₁ → RegFile.Ok RF ρ₂ → RegFile.Ok RF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-  (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RF P E progP c n ≡ Prog.clobB cfg F RF P E progP c m)
-  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RF P E progP) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
-              → (elem n (fRets f) || Prog.clobB cfg F RF P E progP c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RF P E progP c m))
-  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RF P E progP c (regName r) ≡ True)
+  (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
+         → RegFile.Ok (RFof k) ρ₁ → RegFile.Ok (RFof k) ρ₂ → RegFile.Ok (RFof k) (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+  (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RFof P E progP c n ≡ Prog.clobB cfg F RFof P E progP c m)
+  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
+              → (elem n (fRets f) || Prog.clobB cfg F RFof P E progP c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RFof P E progP c m))
+  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E progP c (regName r) ≡ True)
   -- the kept flags, listed; FreshOK's laws of propagation's names (Entry)
   (flags    : List String)
   (flagsAll : ∀ k → keptFlag pc k ≡ True → In k flags)
-  (freshOwn : ∀ n m → Rels.Fresh cfg pc F RF m → n ∈N lcOverlaps cfg m → n ≡ m)
+  (freshOwn : ∀ n m → Rels.Fresh cfg pc F (RFof 0) m → n ∈N lcOverlaps cfg m → n ≡ m)
   (flagInj  : ∀ a b → keptFlag pc a ≡ True → Anamorph.Flow.Prop.flagVar a ≡ Anamorph.Flow.Prop.flagVar b → a ≡ b)
-  (flagFit  : ∀ k q → pcRegAt pc k ≡ HM.Just q → RegFile.Fits RF (MkReg (Anamorph.Flow.Prop.flagVar k) (regW q)))
+  (flagFit  : ∀ t k q → pcRegAt pc k ≡ HM.Just q → RegFile.Fits (RFof t) (MkReg (Anamorph.Flow.Prop.flagVar k) (regW q)))
   -- the interface's names, and the machine's: not propagation's
-  (spNF   : Rels.Fresh cfg pc F RF (regName (pSp P)) → ⊥)
-  (linkNF : ∀ l → pLink P ≡ HM.Just l → Rels.Fresh cfg pc F RF (regName l) → ⊥)
-  (modesNF : ∀ r v → In (r HT., v) (pModes P) → Rels.Fresh cfg pc F RF (regName r) → ⊥)
-  (allNF  : ∀ n → n ∈N lcAll cfg → Rels.Fresh cfg pc F RF n → ⊥)
+  (spNF   : Rels.Fresh cfg pc F (RFof 0) (regName (pSp P)) → ⊥)
+  (linkNF : ∀ l → pLink P ≡ HM.Just l → Rels.Fresh cfg pc F (RFof 0) (regName l) → ⊥)
+  (modesNF : ∀ r v → In (r HT., v) (pModes P) → Rels.Fresh cfg pc F (RFof 0) (regName r) → ⊥)
+  (allNF  : ∀ n → n ∈N lcAll cfg → Rels.Fresh cfg pc F (RFof 0) n → ⊥)
   -- the stack pointer is a machine register some interface has
   (spAll : regName (pSp P) ∈N lcAll cfg)
   (spNV  : pVirtual P (regName (pSp P)) ≡ False) where
-  open RegFile RF
-  open ProgRet cfg F RF using (evalR; retSt; coveredB)
-  open Rels cfg pc F RF using (Fresh; InVar; not-shaped)
-  open CallDep cfg F RF P E progP okMix clobClosed retsClosed modesClob
+  -- (what is of no file: the names propagation makes, the copies' values)
+  RF₀ : RegFile cfg
+  RF₀ = RFof 0
+  open ProgEval cfg F using (evalR; coveredB)
+  open Rels cfg pc F RF₀ using (Fresh; InVar; not-shaped)
+  open CallDep cfg F RFof P E progP okMix clobClosed retsClosed modesClob
     using (Agree; agree; Dep; d-mem; d-regs; d-ok₁; d-ok₂; enter-agree; base-agree; leave-dep; extDone-dep; ext-dep; mix)
-  open LeaveSame cfg F RF P E progP using (leave-same)
-  open EntryCopies cfg pc F RF flags flagsAll freshOwn flagInj flagFit using (copies; copies-ok; copies-nf; copies-inv)
-  module P₀ = Prog cfg F RF P E progP
-  module Q₀ = Prog cfg F RF P E progQ
+  open LeaveSame cfg F RFof P E progP using (leave-same)
+  -- (the copies, in the file of the function at t)
+  open module EC (t : ℕ) = EntryCopies cfg pc F (RFof t) flags flagsAll freshOwn flagInj (flagFit t) using (copies; copies-ok; copies-nf; copies-inv)
+  module P₀ = Prog cfg F RFof P E progP
+  module Q₀ = Prog cfg F RFof P E progQ
+  open P₀ using (OkAt)
 
   -- Not a name propagation makes.
   NF : Name → Set
@@ -134,33 +138,33 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- -------------------------------------------------------------------------
   -- The relations
 
-  CallP : St → List Reg → List ℕ → St → List Reg → List ℕ → Set
-  CallP σ args avs τ args′ avs′ = Agree σ τ × (Ok (regs τ) × (ArgsNF args × ((args ≡ args′) × (avs ≡ avs′))))
+  CallP : ℕ → St → List Reg → List ℕ → St → List Reg → List ℕ → Set
+  CallP k σ args avs τ args′ avs′ = Agree σ τ × (OkAt k (regs τ) × (ArgsNF args × ((args ≡ args′) × (avs ≡ avs′))))
 
-  EntryP : St → St → Set
-  EntryP σ τ = Ok (regs σ) × (Ok (regs τ) × (SameMem σ τ × ((∀ n → NF n → regs σ n ≡ regs τ n) × (InvP σ τ × P₀.ModesIn σ))))
+  EntryP : ℕ → St → St → Set
+  EntryP k σ τ = OkAt k (regs σ) × (OkAt k (regs τ) × (SameMem σ τ × ((∀ n → NF n → regs σ n ≡ regs τ n) × (InvP σ τ × P₀.ModesIn σ))))
 
-  OutP : St → St → Set
-  OutP σ τ = SameMem σ τ × (∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → regs σ n ≡ regs τ n)
+  OutP : ℕ → St → St → Set
+  OutP _ σ τ = SameMem σ τ × (∀ n → n ∈N lcAll cfg → pVirtual P n ≡ False → regs σ n ≡ regs τ n)
 
-  RetP : List Name → St → St → Set
-  RetP rs σ τ = (∀ n → elem n rs ≡ True → regs σ n ≡ regs τ n) × SameMem σ τ
+  RetP : ℕ → List Name → St → St → Set
+  RetP _ rs σ τ = (∀ n → elem n rs ≡ True → regs σ n ≡ regs τ n) × SameMem σ τ
 
-  RetFP : List Name → List Arg → St → List Arg → St → Set
-  RetFP rs xs σ xs′ τ =
+  RetFP : ℕ → List Name → List Arg → St → List Arg → St → Set
+  RetFP _ rs xs σ xs′ τ =
     (map argReg xs ≡ map argReg xs′)
     × ((∀ vs → evalR σ (map argVal xs) ≡ just vs → evalR τ (map argVal xs′) ≡ just vs)
     × ((∀ n → elem n rs ≡ True → coveredB (map argReg xs) n ≡ True ⊎ regs σ n ≡ regs τ n)
     × SameMem σ τ))
 
-  AfterP : Conv → St → St → St → St → Set
-  AfterP c σ τ σ′ τ′ = Dep c σ τ σ′ τ′
+  AfterP : ℕ → Conv → St → St → St → St → Set
+  AfterP k c σ τ σ′ τ′ = Dep k c σ τ σ′ τ′
 
-  open Link cfg F RF P E progP progQ CallP EntryP OutP RetP RetFP AfterP public
+  open Link cfg F RFof P E progP progQ CallP EntryP OutP RetP RetFP AfterP public
 
   -- as the passes compose (Sem.Compose)
-  callP-refl : ∀ σ args avs → Ok (regs σ) → ArgsNF args → CallP σ args avs σ args avs
-  callP-refl σ args avs o an = agree refl refl (λ a → refl) , o , an , refl , refl
+  callP-refl : ∀ k σ args avs → OkAt k (regs σ) → ArgsNF args → CallP k σ args avs σ args avs
+  callP-refl k σ args avs o an = agree refl refl (λ a → refl) , o , an , refl , refl
 
   memP : MemKept AfterP
   memP d = d-mem d
@@ -190,88 +194,88 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   modes-nf : ∀ σ τ → (∀ n → NF n → regs τ n ≡ regs σ n) → P₀.ModesIn σ → P₀.ModesIn τ
   modes-nf σ τ h mi r v i = reads-nf r v σ τ (modesNF r v i) h (mi r v i)
 
-  copies-at : ∀ σ n → NF n → regs (copies σ) n ≡ regs σ n
-  copies-at σ n nf = copies-nf σ n nf
+  copies-at : ∀ t σ n → NF n → regs (copies t σ) n ≡ regs σ n
+  copies-at t σ n nf = copies-nf t σ n nf
 
-  enter-copies : ∀ {tv τ args avs c σi} → ArgsNF args → P₀.Enter tv τ args avs c σi → Q₀.Enter tv τ args avs c (copies σi)
+  enter-copies : ∀ {tv τ args avs c σi} → ArgsNF args → P₀.Enter tv τ args avs c σi → Q₀.Enter tv τ args avs c (copies tv σi)
   enter-copies {tv} {τ} {args} {avs} {c} {σi} an (eb , ok , ai , rs , r0 , li , mi) =
-    eb , copies-ok σi ok , args-nf args avs σi (copies σi) an (copies-at σi) ai ,
-    reads-nf (pSp P) _ σi (copies σi) spNF (copies-at σi) rs , reads-nf P₀.sp0R _ σi (copies σi) sp0NF (copies-at σi) r0 ,
-    link-nf tv (pLink P) σi (copies σi) refl (copies-at σi) li , modes-nf σi (copies σi) (copies-at σi) mi
+    eb , copies-ok tv σi ok , args-nf args avs σi (copies tv σi) an (copies-at tv σi) ai ,
+    reads-nf (pSp P) _ σi (copies tv σi) spNF (copies-at tv σi) rs , reads-nf P₀.sp0R _ σi (copies tv σi) sp0NF (copies-at tv σi) r0 ,
+    link-nf tv (pLink P) σi (copies tv σi) refl (copies-at tv σi) li , modes-nf σi (copies tv σi) (copies-at tv σi) mi
 
-  entry-copies : ∀ σ → Ok (regs σ) → P₀.ModesIn σ → EntryP σ (copies σ)
-  entry-copies σ ok mi = ok , copies-ok σ ok , (λ a → refl) , (λ n nf → sym (copies-nf σ n nf)) , copies-inv σ ok , mi
+  entry-copies : ∀ t σ → OkAt t (regs σ) → P₀.ModesIn σ → EntryP t σ (copies t σ)
+  entry-copies t σ ok mi = ok , copies-ok t σ ok , (λ a → refl) , (λ n nf → sym (copies-nf t σ n nf)) , copies-inv t σ ok , mi
 
   -- -------------------------------------------------------------------------
   -- The call rule keeps the relations.
 
-  enterR : ∀ {tv args avs args′ avs′ c σ τ σi} → CallP σ args avs τ args′ avs′ → P₀.Enter tv σ args avs c σi
-         → Σ St (λ τi → Q₀.Enter tv τ args′ avs′ c τi × EntryP σi τi)
-  enterR {tv} {args} {avs} {c = c} {σ} {τ} {σi} (A , ok₂ , an , refl , refl) Ei =
-    copies σi ,
+  enterR : ∀ {k tv args avs args′ avs′ c σ τ σi} → CallP k σ args avs τ args′ avs′ → P₀.Enter tv σ args avs c σi
+         → Σ St (λ τi → Q₀.Enter tv τ args′ avs′ c τi × EntryP tv σi τi)
+  enterR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σi} (A , ok₂ , an , refl , refl) Ei =
+    copies tv σi ,
     enter-copies {tv} {τ} {args} {avs} {c} {σi} an (enter-agree {tv} {args} {avs} {c} {σ} {τ} {σi} A Ei) ,
-    entry-copies σi (proj₁ (proj₂ Ei)) (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ Ei))))))
+    entry-copies tv σi (proj₁ (proj₂ Ei)) (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ Ei))))))
 
-  leaveR : ∀ {tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) P₀.byEntry ≡ HM.Just f
-         → CallP σ args avs τ args′ avs′ → RetP (fRets f) σe τe → P₀.Leave c (fRets f) (P₀.callerBase σ args avs) σ σe σ′
-         → Σ St (λ τ′ → Q₀.Leave c (fRets f) (Q₀.callerBase τ args′ avs′) τ τe τ′ × AfterP c σ τ σ′ τ′)
-  leaveR {tv} {f} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} h (A , ok₂ , _ , refl , refl) (hr , hm) L =
+  leaveR : ∀ {k tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) P₀.byEntry ≡ HM.Just f
+         → CallP k σ args avs τ args′ avs′ → RetP tv (fRets f) σe τe → P₀.Leave k c (fRets f) (P₀.callerBase σ args avs) σ σe σ′
+         → Σ St (λ τ′ → Q₀.Leave k c (fRets f) (Q₀.callerBase τ args′ avs′) τ τe τ′ × AfterP k c σ τ σ′ τ′)
+  leaveR {k} {tv} {f} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} h (A , ok₂ , _ , refl , refl) (hr , hm) L =
     mix (λ m → elem m (fRets f) || P₀.clobB c m) σ′ τ ,
-    leave-dep {tv} {f} {c} {P₀.callerBase σ args avs} {P₀.callerBase τ args avs} {σ} {τ} {τe} {σ′} h (base-agree args avs A) ok₂
-      (leave-same {c} {fRets f} {P₀.callerBase σ args avs} {P₀.callerBase σ args avs} {σ} {σ} {σe} {τe} {σ′} refl (λ n → refl) hr hm L)
+    leave-dep {k} {tv} {f} {c} {P₀.callerBase σ args avs} {P₀.callerBase τ args avs} {σ} {τ} {τe} {σ′} h (base-agree args avs A) ok₂
+      (leave-same {k} {c} {fRets f} {P₀.callerBase σ args avs} {P₀.callerBase σ args avs} {σ} {σ} {σe} {τe} {σ′} refl (λ n → refl) hr hm L)
 
-  ext-fin : ∀ {tv args avs c σ τ σ′ ev} → lookupM (+ tv) Q₀.byEntry ≡ HM.Nothing
-          → Σ St (λ τ′ → P₀.ExtDone tv args avs c τ τ′ ev × Dep c σ τ σ′ τ′)
-          → Σ St (λ τ′ → Q₀.ExtDone tv args avs c τ τ′ ev × Dep c σ τ σ′ τ′)
+  ext-fin : ∀ {k tv args avs c σ τ σ′ ev} → lookupM (+ tv) Q₀.byEntry ≡ HM.Nothing
+          → Σ St (λ τ′ → P₀.ExtDone k tv args avs c τ τ′ ev × Dep k c σ τ σ′ τ′)
+          → Σ St (λ τ′ → Q₀.ExtDone k tv args avs c τ τ′ ev × Dep k c σ τ σ′ τ′)
   ext-fin hq (τ′ , (_ , X , e) , D) = τ′ , (hq , X , e) , D
 
-  extR : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallP σ args avs τ args′ avs′ → P₀.ExtDone tv args avs c σ σ′ ev
-       → lookupM (+ tv) Q₀.byEntry ≡ HM.Nothing → Σ St (λ τ′ → Q₀.ExtDone tv args′ avs′ c τ τ′ ev × AfterP c σ τ σ′ τ′)
-  extR {tv} {args} {avs} {c = c} {σ} {τ} {σ′} {ev} (A , ok₂ , _ , refl , refl) d hq =
-    ext-fin {tv} {args} {avs} {c} {σ} {τ} {σ′} {ev} hq (extDone-dep {tv} {args} {avs} {c} {σ} {τ} {σ′} {ev} A ok₂ d)
+  extR : ∀ {k tv args avs args′ avs′ c σ τ σ′ ev} → CallP k σ args avs τ args′ avs′ → P₀.ExtDone k tv args avs c σ σ′ ev
+       → lookupM (+ tv) Q₀.byEntry ≡ HM.Nothing → Σ St (λ τ′ → Q₀.ExtDone k tv args′ avs′ c τ τ′ ev × AfterP k c σ τ σ′ τ′)
+  extR {k} {tv} {args} {avs} {c = c} {σ} {τ} {σ′} {ev} (A , ok₂ , _ , refl , refl) d hq =
+    ext-fin {k} {tv} {args} {avs} {c} {σ} {τ} {σ′} {ev} hq (extDone-dep {k} {tv} {args} {avs} {c} {σ} {τ} {σ′} {ev} A ok₂ d)
 
-  entry-agree : ∀ {σ τ} → EntryP σ τ → Agree σ τ
+  entry-agree : ∀ {t σ τ} → EntryP t σ τ → Agree σ τ
   entry-agree (_ , _ , hm , hr , _ , _) = agree (cong (mod2 P₀.spW) (hr _ spNF)) (cong (mod2 P₀.spW) (hr sp0Name sp0NF)) hm
 
   mix-T : ∀ (S : Name → Bool) σ₁ σ₂ n → S n ≡ True → regs σ₁ n ≡ regs (mix S σ₁ σ₂) n
   mix-T S σ₁ σ₂ n h = sym (cong (λ b → DB.if b then regs σ₁ n else regs σ₂ n) h)
 
-  extTail : ∀ {tv σ τ σe} → EntryP σ τ → P₀.ExtLeave (Std []) (ext E tv [] (mod2 P₀.spW (P₀.spOf σ)) (bytes σ)) (P₀.spOf σ) σ σe
-          → Σ St (λ τe → Q₀.ExtLeave (Std []) (ext E tv [] (mod2 Q₀.spW (Q₀.spOf τ)) (bytes τ)) (Q₀.spOf τ) τ τe × RetP (lcClobbers cfg (Std [])) σe τe)
+  extTail : ∀ {tv σ τ σe} → EntryP tv σ τ → P₀.ExtLeave tv (Std []) (ext E tv [] (mod2 P₀.spW (P₀.spOf σ)) (bytes σ)) (P₀.spOf σ) σ σe
+          → Σ St (λ τe → Q₀.ExtLeave tv (Std []) (ext E tv [] (mod2 Q₀.spW (Q₀.spOf τ)) (bytes τ)) (Q₀.spOf τ) τ τe × RetP tv (lcClobbers cfg (Std [])) σe τe)
   extTail {tv} {σ} {τ} {σe} R X =
     mix (P₀.clobB (Std [])) σe τ ,
-    proj₁ (ext-dep {Std []} {tv} {[]} {mod2 P₀.spW (P₀.spOf σ)} {mod2 P₀.spW (P₀.spOf τ)} {bytes σ} {bytes τ} {P₀.spOf σ} {P₀.spOf τ} {σ} {τ} {σe}
+    proj₁ (ext-dep {tv} {Std []} {tv} {[]} {mod2 P₀.spW (P₀.spOf σ)} {mod2 P₀.spW (P₀.spOf τ)} {bytes σ} {bytes τ} {P₀.spOf σ} {P₀.spOf τ} {σ} {τ} {σe}
                    (cong (mod2 P₀.spW) (proj₁ (proj₂ (proj₂ (proj₂ R))) _ spNF)) (proj₁ (proj₂ (proj₂ R)))
                    (cong (mod2 P₀.spW) (proj₁ (proj₂ (proj₂ (proj₂ R))) _ spNF)) (proj₁ (proj₂ R)) X) ,
     (λ n h → mix-T (P₀.clobB (Std [])) σe τ n (or-l {elem n (lcClobbers cfg (Std []))} {P₀.partOfAny n (lcClobbers cfg (Std []))} h)) ,
     (λ a → refl)
 
-  ret-regs : ∀ (rs : List Name) (gs gs′ : List Reg) (vs : List ℕ) {σ τ : St} → gs ≡ gs′ → SameLen gs vs
+  ret-regs : ∀ t (rs : List Name) (gs gs′ : List Reg) (vs : List ℕ) {σ τ : St} → gs ≡ gs′ → SameLen gs vs
            → (∀ n → elem n rs ≡ True → coveredB gs n ≡ True ⊎ regs σ n ≡ regs τ n)
-           → ∀ n → elem n rs ≡ True → regs (retSt gs vs σ) n ≡ regs (retSt gs′ vs τ) n
-  ret-regs rs gs .gs vs {σ} {τ} refl l hc n h = writes-or cfg F RF gs vs (regs σ) (regs τ) n l (hc n h)
+           → ∀ n → elem n rs ≡ True → regs (P₀.retSt t gs vs σ) n ≡ regs (Q₀.retSt t gs′ vs τ) n
+  ret-regs t rs gs .gs vs {σ} {τ} refl l hc n h = writes-or cfg F (RFof t) gs vs (regs σ) (regs τ) n l (hc n h)
 
-  retR : ∀ {rs xs xs′ σ τ vs} → RetFP rs xs σ xs′ τ → evalR σ (map argVal xs) ≡ just vs
-       → Σ (List ℕ) (λ vs′ → evalR τ (map argVal xs′) ≡ just vs′ × RetP rs (retSt (map argReg xs) vs σ) (retSt (map argReg xs′) vs′ τ))
-  retR {rs} {xs} {xs′} {σ} {τ} {vs} (hg , hv , hc , hm) ev =
-    vs , hv vs ev , ret-regs rs (map argReg xs) (map argReg xs′) vs {σ} {τ} hg (retR-len cfg F RF σ xs vs ev) hc , hm
+  retR : ∀ {t rs xs xs′ σ τ vs} → RetFP t rs xs σ xs′ τ → evalR σ (map argVal xs) ≡ just vs
+       → Σ (List ℕ) (λ vs′ → evalR τ (map argVal xs′) ≡ just vs′ × RetP t rs (P₀.retSt t (map argReg xs) vs σ) (Q₀.retSt t (map argReg xs′) vs′ τ))
+  retR {t} {rs} {xs} {xs′} {σ} {τ} {vs} (hg , hv , hc , hm) ev =
+    vs , hv vs ev , ret-regs t rs (map argReg xs) (map argReg xs′) vs {σ} {τ} hg (retR-len cfg F (RFof t) σ xs vs ev) hc , hm
 
-  tailE : ∀ {σ τ σ′} → OutP σ τ → P₀.TailEnter σ σ′ → Σ St (λ τ′ → Q₀.TailEnter τ τ′ × EntryP σ′ τ′)
-  tailE {σ} {τ} {σ′} (hm , hr) (bm , ok , hl , s0 , mi) =
-    copies σ′ ,
-    ((λ a → trans (bm a) (hm a)) , copies-ok σ′ ok ,
-     (λ n i v → trans (copies-nf σ′ n (allNF n i)) (trans (hl n i v) (hr n i v))) ,
-     trans (cong (mod2 (bits (regW P₀.sp0R))) (copies-nf σ′ sp0Name sp0NF)) (trans s0 (cong (mod2 P₀.spW) (hr (regName (pSp P)) spAll spNV))) ,
-     modes-nf σ′ (copies σ′) (copies-at σ′) mi) ,
-    entry-copies σ′ ok mi
+  tailE : ∀ {tv a σ τ σ′} → OutP tv σ τ → P₀.TailEnter a σ σ′ → Σ St (λ τ′ → Q₀.TailEnter a τ τ′ × EntryP a σ′ τ′)
+  tailE {tv} {a0} {σ} {τ} {σ′} (hm , hr) (bm , ok , hl , s0 , mi) =
+    copies a0 σ′ ,
+    ((λ a → trans (bm a) (hm a)) , copies-ok a0 σ′ ok ,
+     (λ n i v → trans (copies-nf a0 σ′ n (allNF n i)) (trans (hl n i v) (hr n i v))) ,
+     trans (cong (mod2 (bits (regW P₀.sp0R))) (copies-nf a0 σ′ sp0Name sp0NF)) (trans s0 (cong (mod2 P₀.spW) (hr (regName (pSp P)) spAll spNV))) ,
+     modes-nf σ′ (copies a0 σ′) (copies-at a0 σ′) mi) ,
+    entry-copies a0 σ′ ok mi
 
   -- -------------------------------------------------------------------------
   -- What propagation's proof of a function asks of its code, of no world
   -- (its records are made again in each: Calls.checks).
 
   module Typing (pq : PropCfg) (FO : FloatsOK cfg F) (pm : pcMachine pq ≡ lcMachine cfg) where
-    open Rels cfg pq F RF using (NoRet; FlagW)
-    open PropValues cfg pq F RF FO pm using (Input)
+    open Rels cfg pq F RF₀ using (NoRet; FlagW)
+    open PropValues cfg pq F RF₀ FO pm using (Input)
 
     record TypedW (e : Expr) : Set where
       constructor typedW
@@ -327,10 +331,12 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- pq (propagation's, or with its modes real).
 
   module Calls (pq : PropCfg) (FO : FloatsOK cfg F) (pm : pcMachine pq ≡ lcMachine cfg) (LKq : Links cfg pq)
-    (FK0 : Copy.FreshOK cfg pq F RF (P₀.callsAt 0))
+    -- (the function at t)
+    (t : ℕ)
+    (FK0 : Copy.FreshOK cfg pq F (RFof t) (P₀.callsAt 0 t))
     (n-reg : ∀ n r → pcRegAt pq n ≡ HM.Just r → regName r ≡ n)
     (n-rnf : ∀ n r → pcRegAt pq n ≡ HM.Just r → Fresh n → ⊥)
-    (n-rnr : ∀ n r → pcRegAt pq n ≡ HM.Just r → Rels.NoRet cfg pq F RF n)
+    (n-rnr : ∀ n r → pcRegAt pq n ≡ HM.Just r → Rels.NoRet cfg pq F (RFof t) n)
     -- the convention's clobbers, as the model has them
     (clobEq  : ∀ c → pcClobbers pq c ≡ lcClobbers cfg c)
     (selfOv  : ∀ n → n ∈N lcOverlaps cfg n)
@@ -346,18 +352,18 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     -- its kept flags are propagation's, its registers the same
     (kept : ∀ k → keptFlag pq k ≡ True → keptFlag pc k ≡ True)
     (rat  : ∀ k → pcRegAt pq k ≡ pcRegAt pc k)
-    (k : ℕ) (CS : CallsSim k) (CC : CallsCut k) where
-    open ProgKeep cfg F RF P E progP retsClobP using () renaming (keep-done to keepP)
-    open ProgKeep cfg F RF P E progQ retsClobQ using () renaming (keep-done to keepQ)
-    open ProgOk cfg F RF P E progP using () renaming (done-ok to okP; done-modes to modesP)
-    open ProgOk cfg F RF P E progQ using () renaming (done-ok to okQ)
+    (k : ℕ) (CS : CallsSim k t) (CC : CallsCut k t) where
+    open ProgKeep cfg F RFof P E progP retsClobP using () renaming (keep-done to keepP)
+    open ProgKeep cfg F RFof P E progQ retsClobQ using () renaming (keep-done to keepQ)
+    open ProgOk cfg F RFof P E progP using () renaming (done-ok to okP; done-modes to modesP)
+    open ProgOk cfg F RFof P E progQ using () renaming (done-ok to okQ)
 
     Wd Wd′ : World
-    Wd  = P₀.callsAt k
-    Wd′ = Q₀.callsAt k
+    Wd  = P₀.callsAt k t
+    Wd′ = Q₀.callsAt k t
 
     -- Of no world: what FreshOK says.
-    FK : Copy.FreshOK cfg pq F RF Wd′
+    FK : Copy.FreshOK cfg pq F (RFof t) Wd′
     FK = record
       { fresh-virtual = Copy.fresh-virtual FK0
       ; fresh-own     = Copy.fresh-own FK0
@@ -370,9 +376,9 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       ; fresh-fit     = Copy.fresh-fit FK0
       ; reg-fit       = Copy.reg-fit FK0 }
 
-    module Rq = Rels cfg pq F RF
-    module S = Stmts cfg pq F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pq F RF LKq n-reg n-rnf n-rnr (Copy.reg-fit FK)) LKq
-    module T = PT.Theorem cfg pq F RF Wd Wd′ FK FO pm LKq n-reg n-rnf n-rnr
+    module Rq = Rels cfg pq F (RFof t)
+    module S = Stmts cfg pq F (RFof t) Wd Wd′ FK FO pm (Splits.splits-ok cfg pq F (RFof t) LKq n-reg n-rnf n-rnr (Copy.reg-fit FK)) LKq
+    module T = PT.Theorem cfg pq F (RFof t) Wd Wd′ FK FO pm LKq n-reg n-rnf n-rnr
     open Typing pq FO pm
 
     -- What a call may change: what its convention clobbers, or its results.
@@ -435,12 +441,12 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     fresh-b c rs n RO fr False e = e
 
     -- At a call: what the call depends on, alike.
-    call-p : ∀ {σ₁ σ₂ gs avs} → S.ArgsNF gs → SameMem σ₁ σ₂ → S.RealSame σ₁ σ₂ → Ok (regs σ₂) → CallP σ₁ gs avs σ₂ gs avs
+    call-p : ∀ {σ₁ σ₂ gs avs} → S.ArgsNF gs → SameMem σ₁ σ₂ → S.RealSame σ₁ σ₂ → OkAt t (regs σ₂) → CallP t σ₁ gs avs σ₂ gs avs
     call-p AN sm rsame ok₂ =
       agree (cong (mod2 P₀.spW) (rsame (regName (pSp P)) spNVq spNF)) (cong (mod2 P₀.spW) (rsame sp0Name sp0NVq sp0NF)) sm ,
       ok₂ , AN , refl , refl
 
-    gives-of : ∀ {tv gs avs c rs σ₁ σ₂ σ₁′ e} → S.ResOK rs → S.RealSame σ₁ σ₂ → Σ St (λ σ₂′ → done Wd′ tv gs avs c σ₂ σ₂′ e × Dep c σ₁ σ₂ σ₁′ σ₂′)
+    gives-of : ∀ {tv gs avs c rs σ₁ σ₂ σ₁′ e} → S.ResOK rs → S.RealSame σ₁ σ₂ → Σ St (λ σ₂′ → done Wd′ tv gs avs c σ₂ σ₂′ e × Dep t c σ₁ σ₂ σ₁′ σ₂′)
              → Σ St (λ σ₂′ → done Wd′ tv gs avs c σ₂ σ₂′ e × S.Gives c rs σ₁′ σ₂′)
     gives-of {c = c} {rs} {σ₁} {σ₂} RO rsame (σ₂′ , d , D) = σ₂′ , d , S.gives (d-mem D) (λ m h → d-regs D m (chg-or c rs m σ₁ σ₂ RO rsame h))
 
@@ -495,7 +501,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     -- ---------------------------------------------------------------------
     -- At a function's entry: what propagation's proof starts from.
 
-    keeps-at : ∀ {σ τ} asg → EntryP σ τ → Rq.Keeps asg emptyNM σ τ
+    keeps-at : ∀ {σ τ} asg → EntryP t σ τ → Rq.Keeps asg emptyNM σ τ
     keeps-at asg (ok₁ , ok₂ , hm , hr , I , mi) = record
       { r-mem = hm ; r-ok₁ = ok₁ ; r-ok₂ = ok₂
       ; r-real = λ n _ nf → hr n nf
@@ -503,7 +509,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       ; r-bind = λ k b ()
       ; r-flag = λ k q kf rq _ → inj₁ (I k q (kept k kf) (trans (sym (rat k)) rq)) }
 
-    inv-at : ∀ {σ τ} → EntryP σ τ → ∀ k q → keptFlag pq k ≡ True → pcRegAt pq k ≡ HM.Just q → InVar σ τ k q
+    inv-at : ∀ {σ τ} → EntryP t σ τ → ∀ k q → keptFlag pq k ≡ True → pcRegAt pq k ≡ HM.Just q → InVar σ τ k q
     inv-at (_ , _ , _ , _ , I , _) k q kf rq = I k q (kept k kf) (trans (sym (rat k)) rq)
 
     bind-eq : ∀ {k b σ τ} n v r → pcRegAt pq n ≡ HM.Just r → NM.In (n HT., v) (pcModesAtCalls pq) → P₀.ModesIn σ
@@ -527,7 +533,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
             → Rq.BindOK k b σ τ
     bind-nv mi ((n HT., v) , i , j) = bind-from n v (pcRegAt pq n) refl i mi j
 
-    modes-at : ∀ {σ τ} → EntryP σ τ → ∀ k b → NM.Has k b (modesAtCalls pq) → Rq.BindOK k b σ τ
+    modes-at : ∀ {σ τ} → EntryP t σ τ → ∀ k b → NM.Has k b (modesAtCalls pq) → Rq.BindOK k b σ τ
     modes-at (_ , _ , _ , _ , _ , mi) k b h =
       bind-nv mi (in-concatMap (λ nv → HP.maybe [] (λ r → (regName r HT., MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) (pcRegAt pq (HT.fst nv)))
                                (pcModesAtCalls pq) (in-fromList (k HT., b) _ h))
@@ -565,7 +571,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     -- a register no interface lacks is real)
     fin-of : ∀ entry seeds bs rs → (∀ n → elem n rs ≡ True → (pcVirtual pq n ≡ False) × NF n)
            → (∀ n → pVirtual P n ≡ False → pcVirtual pq n ≡ False)
-           → ∀ {fin fin′} → T.Fn.PMatch callOK entry seeds bs fin fin′ → FinR rs fin fin′
+           → ∀ {fin fin′} → T.Fn.PMatch callOK entry seeds bs fin fin′ → FinR t rs fin fin′
     fin-of entry seeds bs rs rn pv (T.Fn.pRet {xs} {ys} {σ₁} {σ₂} K I (g , refl , hv)) =
       fr-ret (ret-regs-eq g xs , ret-vals σ₁ σ₂ g xs hv , (λ n h → inj₂ (Rq.r-real K n (proj₁ (rn n h)) (proj₂ (rn n h)))) , Rq.r-mem K)
     fin-of entry seeds bs rs rn pv (T.Fn.pEnd K I) = fr-end
@@ -575,15 +581,15 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     -- Where its checks hold: the function propagated, its end related.
     sim-fin : ∀ {entry seeds bs rs fin τ e} → (∀ n → elem n rs ≡ True → (pcVirtual pq n ≡ False) × NF n)
             → (∀ n → pVirtual P n ≡ False → pcVirtual pq n ≡ False)
-            → Σ Final (λ fin₂ → Graph.Runs cfg F RF Wd′ (propagateAll pq entry seeds bs) entry τ e fin₂ × T.Fn.PMatch callOK entry seeds bs fin fin₂)
-            → Σ Final (λ fin₂ → Graph.Runs cfg F RF Wd′ (propagateAll pq entry seeds bs) entry τ e fin₂ × FinR rs fin fin₂)
+            → Σ Final (λ fin₂ → Graph.Runs cfg F (RFof t) Wd′ (propagateAll pq entry seeds bs) entry τ e fin₂ × T.Fn.PMatch callOK entry seeds bs fin fin₂)
+            → Σ Final (λ fin₂ → Graph.Runs cfg F (RFof t) Wd′ (propagateAll pq entry seeds bs) entry τ e fin₂ × FinR t rs fin fin₂)
     sim-fin {entry} {seeds} {bs} {rs} rn pv (f , r , m) = f , r , fin-of entry seeds bs rs rn pv m
 
     sim-all : ∀ entry seeds bs rs → widthsOK pq bs ≡ True → modesOK pq (assigned pq bs) entry bs seeds ≡ True
             → all (cleanOut pq (assigned pq bs)) (propagateAll pq entry seeds bs) ≡ True → FnTy bs
             → (∀ n → elem n rs ≡ True → (pcVirtual pq n ≡ False) × NF n) → (∀ n → pVirtual P n ≡ False → pcVirtual pq n ≡ False)
-            → ∀ {σ τ e fin} → EntryP σ τ → Graph.Runs cfg F RF Wd bs entry σ e fin
-            → Σ Final (λ fin₂ → Graph.Runs cfg F RF Wd′ (propagateAll pq entry seeds bs) entry τ e fin₂ × FinR rs fin fin₂)
+            → ∀ {σ τ e fin} → EntryP t σ τ → Graph.Runs cfg F (RFof t) Wd bs entry σ e fin
+            → Σ Final (λ fin₂ → Graph.Runs cfg F (RFof t) Wd′ (propagateAll pq entry seeds bs) entry τ e fin₂ × FinR t rs fin fin₂)
     sim-all entry seeds bs rs w m c ft rn pv R r =
       sim-fin {entry} {seeds} {bs} {rs} rn pv
         (T.Fn.propagate-all-sim callOK entry seeds bs (checks entry seeds bs w m c ft) (modes-at R) (keeps-at (assigned pq bs) R) (inv-at R) r)
@@ -592,18 +598,18 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   -- Where neither model's checks hold: the function as it was, run from
   -- states alike but at propagation's names.
 
-  module Same (k : ℕ) (CS : CallsSim k) (CC : CallsCut k) where
-    module SP = SameP cfg F RF (P₀.callsAt k) (Q₀.callsAt k) NF
+  module Same (k t : ℕ) (CS : CallsSim k t) (CC : CallsCut k t) where
+    module SP = SameP cfg F (RFof t) (P₀.callsAt k t) (Q₀.callsAt k t) NF
     open SP using (Sm; same-ok; s-regs; s-mem; s-ok₁; s-ok₂; FinSm; fsRet; fsEnd; fsOut; fsCut; SameWorld; runs-world; evs-same)
     open ReadsOf NF using (ReadsOK; TermP)
 
-    call-sm : ∀ {σ τ gs avs} → (∀ r → In r gs → NF (regName r)) → Sm σ τ → CallP σ gs avs τ gs avs
+    call-sm : ∀ {σ τ gs avs} → (∀ r → In r gs → NF (regName r)) → Sm σ τ → CallP t σ gs avs τ gs avs
     call-sm pr q =
       agree (cong (mod2 P₀.spW) (s-regs q _ spNF)) (cong (mod2 P₀.spW) (s-regs q sp0Name sp0NF)) (s-mem q) ,
       s-ok₂ q , (λ r i → pr r (n→m i)) , refl , refl
 
-    sm-of : ∀ {tv gs avs c σ τ σ′ ev} → Sm σ τ → Σ St (λ τ′ → done (Q₀.callsAt k) tv gs avs c τ τ′ ev × Dep c σ τ σ′ τ′)
-          → Σ St (λ τ′ → done (Q₀.callsAt k) tv gs avs c τ τ′ ev × Sm σ′ τ′)
+    sm-of : ∀ {tv gs avs c σ τ σ′ ev} → Sm σ τ → Σ St (λ τ′ → done (Q₀.callsAt k t) tv gs avs c τ τ′ ev × Dep t c σ τ σ′ τ′)
+          → Σ St (λ τ′ → done (Q₀.callsAt k t) tv gs avs c τ τ′ ev × Sm σ′ τ′)
     sm-of q (τ′ , d , D) = τ′ , d , same-ok (λ n nf → d-regs D n (inj₂ (s-regs q n nf))) (d-mem D) (d-ok₁ D) (d-ok₂ D)
 
     world : SameWorld
@@ -613,7 +619,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     all-R σ []       = refl
     all-R σ (e ∷ es) = cong (λ q → SP.S.evalS σ e >>= λ v → q >>= λ vs → just (v ∷ vs)) (all-R σ es)
 
-    fin-same : ∀ rs → (∀ n → elem n rs ≡ True → NF n) → ∀ {fin fin′} → FinSm fin fin′ → FinR rs fin fin′
+    fin-same : ∀ rs → (∀ n → elem n rs ≡ True → NF n) → ∀ {fin fin′} → FinSm fin fin′ → FinR t rs fin fin′
     fin-same rs rn (fsRet {xs} {σ} {τ} q np) =
       fr-ret (refl , (λ vs ev → trans (sym (all-R τ (map argVal xs))) (trans (sym (evs-same q (map argVal xs) np)) (trans (all-R σ (map argVal xs)) ev))) ,
               (λ n h → inj₂ (s-regs q n (rn n h))) , s-mem q)
@@ -622,14 +628,14 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     fin-same rs rn fsCut     = fr-cut
 
     same-fin : ∀ bs entry rs {τ e fin} → (∀ n → elem n rs ≡ True → NF n)
-             → Σ Final (λ f → Graph.Runs cfg F RF (Q₀.callsAt k) bs entry τ e f × FinSm fin f)
-             → Σ Final (λ f → Graph.Runs cfg F RF (Q₀.callsAt k) bs entry τ e f × FinR rs fin f)
+             → Σ Final (λ f → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) bs entry τ e f × FinSm fin f)
+             → Σ Final (λ f → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) bs entry τ e f × FinR t rs fin f)
     same-fin bs entry rs rn (f , r , m) = f , r , fin-same rs rn m
 
     sim-same : ∀ entry bs rs → (∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → (∀ s → In s (bStmts b) → ReadsOK s) × TermP (bTerm b))
              → (∀ n → elem n rs ≡ True → NF n)
-             → ∀ {σ τ e fin} → EntryP σ τ → Graph.Runs cfg F RF (P₀.callsAt k) bs entry σ e fin
-             → Σ Final (λ fin₂ → Graph.Runs cfg F RF (Q₀.callsAt k) bs entry τ e fin₂ × FinR rs fin fin₂)
+             → ∀ {σ τ e fin} → EntryP t σ τ → Graph.Runs cfg F (RFof t) (P₀.callsAt k t) bs entry σ e fin
+             → Σ Final (λ fin₂ → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) bs entry τ e fin₂ × FinR t rs fin fin₂)
     sim-same entry bs rs rk rn (ok₁ , ok₂ , hm , hr , _ , _) r =
       same-fin bs entry rs rn (runs-world world bs rk (same-ok hr hm ok₁ ok₂) r)
 
@@ -645,10 +651,11 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
   and3 False b     c     ()
 
   module Fun (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg) (LK : Links cfg pc) (LK′ : Links cfg (modesReal pc))
-    (FK0 : Copy.FreshOK cfg pc F RF (P₀.callsAt 0)) (FK0′ : Copy.FreshOK cfg (modesReal pc) F RF (P₀.callsAt 0))
+    -- (of each function's file)
+    (FK0 : ∀ t → Copy.FreshOK cfg pc F (RFof t) (P₀.callsAt 0 t)) (FK0′ : ∀ t → Copy.FreshOK cfg (modesReal pc) F (RFof t) (P₀.callsAt 0 t))
     (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
     (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Fresh n → ⊥)
-    (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n)
+    (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF₀ n)
     (clobEq  : ∀ c → pcClobbers pc c ≡ lcClobbers cfg c)
     (selfOv  : ∀ n → n ∈N lcOverlaps cfg n)
     (listed  : ∀ c n → P₀.clobB c n ≡ True → elem n (lcClobbers cfg c) ≡ True)
@@ -672,11 +679,11 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
 
     -- (Calls' functions applied, not Calls: an application of it would
     -- copy every module it applies.)
-    sim₁ = λ k (CS : CallsSim k) (CC : CallsCut k) →
-      Calls.sim-all pc FO pm LK FK0 n-reg n-rnf n-rnr clobEq selfOv listed clobNF retsClobP retsClobQ spNVq sp0NVq modesAt
+    sim₁ = λ k t (CS : CallsSim k t) (CC : CallsCut k t) →
+      Calls.sim-all pc FO pm LK t (FK0 t) n-reg n-rnf n-rnr clobEq selfOv listed clobNF retsClobP retsClobQ spNVq sp0NVq modesAt
                     (λ k′ h → h) (λ k′ → refl) k CS CC
-    sim₂ = λ k (CS : CallsSim k) (CC : CallsCut k) →
-      Calls.sim-all pc′ FO pm LK′ FK0′ n-reg n-rnf n-rnr clobEq selfOv listed clobNF retsClobP retsClobQ (virt′ _ spNVq) (virt′ _ sp0NVq) modesAt
+    sim₂ = λ k t (CS : CallsSim k t) (CC : CallsCut k t) →
+      Calls.sim-all pc′ FO pm LK′ t (FK0′ t) n-reg n-rnf n-rnr clobEq selfOv listed clobNF retsClobP retsClobQ (virt′ _ spNVq) (virt′ _ sp0NVq) modesAt
                     kept′ (λ k′ → refl) k CS CC
 
     -- What a function asks of its code: typing, for both models, and that
@@ -691,17 +698,17 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     RetsOK : List Name → Set
     RetsOK rs = ∀ n → elem n rs ≡ True → (pcVirtual pc n ≡ False) × NF n
 
-    Sim : ℕ → AddrMap PEnv → List Block → Integer → List Name → Set
-    Sim k seeds bs entry rs = ∀ {σ τ e fin} → EntryP σ τ → Graph.Runs cfg F RF (P₀.callsAt k) bs entry σ e fin
-      → Σ Final (λ fin₂ → Graph.Runs cfg F RF (Q₀.callsAt k) (propagateModes pc entry seeds bs) entry τ e fin₂ × FinR rs fin fin₂)
+    Sim : ℕ → ℕ → AddrMap PEnv → List Block → Integer → List Name → Set
+    Sim k t seeds bs entry rs = ∀ {σ τ e fin} → EntryP t σ τ → Graph.Runs cfg F (RFof t) (P₀.callsAt k t) bs entry σ e fin
+      → Σ Final (λ fin₂ → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) (propagateModes pc entry seeds bs) entry τ e fin₂ × FinR t rs fin fin₂)
 
     Checked : PropCfg → Integer → AddrMap PEnv → List Block → Bool
     Checked q entry seeds bs = widthsOK q bs && modesOK q (assigned q bs) entry bs seeds && all (cleanOut q (assigned q bs)) (propagateAll q entry seeds bs)
 
-    moved : ∀ k {entry τ e rs fin} {xs ys : List Block} → xs ≡ ys
-          → Σ Final (λ f → Graph.Runs cfg F RF (Q₀.callsAt k) xs entry τ e f × FinR rs fin f)
-          → Σ Final (λ f → Graph.Runs cfg F RF (Q₀.callsAt k) ys entry τ e f × FinR rs fin f)
-    moved k refl x = x
+    moved : ∀ k t {entry τ e rs fin} {xs ys : List Block} → xs ≡ ys
+          → Σ Final (λ f → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) xs entry τ e f × FinR t rs fin f)
+          → Σ Final (λ f → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) ys entry τ e f × FinR t rs fin f)
+    moved k t refl x = x
 
     w-of : ∀ q entry seeds bs → Checked q entry seeds bs ≡ True → widthsOK q bs ≡ True
     w-of q entry seeds bs h = HT.fst (&&-T {widthsOK q bs} {modesOK q (assigned q bs) entry bs seeds && all (cleanOut q (assigned q bs)) (propagateAll q entry seeds bs)} h)
@@ -717,34 +724,34 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     c-of q entry seeds bs h = HT.snd (&&-T {modesOK q (assigned q bs) entry bs seeds} {all (cleanOut q (assigned q bs)) (propagateAll q entry seeds bs)} (mc-of q entry seeds bs h))
 
     -- Neither model's checks: the function as it was.
-    case₂ : ∀ k (CS : CallsSim k) (CC : CallsCut k) entry seeds bs rs → FnOK bs → RetsOK rs → Checked pc entry seeds bs ≡ False
-          → (b : Bool) → Checked pc′ entry seeds bs ≡ b → Sim k seeds bs entry rs
-    case₂ k CS CC entry seeds bs rs fo rn h₁ True  h₂ R r =
-      moved k (sym (trans (if-F h₁) (if-T h₂)))
-        (sim₂ k CS CC entry seeds bs rs (w-of pc′ entry seeds bs h₂) (m-of pc′ entry seeds bs h₂) (c-of pc′ entry seeds bs h₂)
+    case₂ : ∀ k t (CS : CallsSim k t) (CC : CallsCut k t) entry seeds bs rs → FnOK bs → RetsOK rs → Checked pc entry seeds bs ≡ False
+          → (b : Bool) → Checked pc′ entry seeds bs ≡ b → Sim k t seeds bs entry rs
+    case₂ k t CS CC entry seeds bs rs fo rn h₁ True  h₂ R r =
+      moved k t (sym (trans (if-F h₁) (if-T h₂)))
+        (sim₂ k t CS CC entry seeds bs rs (w-of pc′ entry seeds bs h₂) (m-of pc′ entry seeds bs h₂) (c-of pc′ entry seeds bs h₂)
                     (fo-ty₂ fo) (λ n h → virt′ n (proj₁ (rn n h)) , proj₂ (rn n h)) (λ n v → virt′ n (pvirt n v)) R r)
-    case₂ k CS CC entry seeds bs rs fo rn h₁ False h₂ R r =
-      moved k (sym (trans (if-F h₁) (if-F h₂))) (Same.sim-same k CS CC entry bs rs (fo-read fo) (λ n h → proj₂ (rn n h)) R r)
+    case₂ k t CS CC entry seeds bs rs fo rn h₁ False h₂ R r =
+      moved k t (sym (trans (if-F h₁) (if-F h₂))) (Same.sim-same k t CS CC entry bs rs (fo-read fo) (λ n h → proj₂ (rn n h)) R r)
 
-    case₁ : ∀ k (CS : CallsSim k) (CC : CallsCut k) entry seeds bs rs → FnOK bs → RetsOK rs
-          → (b : Bool) → Checked pc entry seeds bs ≡ b → Sim k seeds bs entry rs
-    case₁ k CS CC entry seeds bs rs fo rn True  h R r =
-      moved k (sym (if-T h))
-        (sim₁ k CS CC entry seeds bs rs (w-of pc entry seeds bs h) (m-of pc entry seeds bs h) (c-of pc entry seeds bs h)
+    case₁ : ∀ k t (CS : CallsSim k t) (CC : CallsCut k t) entry seeds bs rs → FnOK bs → RetsOK rs
+          → (b : Bool) → Checked pc entry seeds bs ≡ b → Sim k t seeds bs entry rs
+    case₁ k t CS CC entry seeds bs rs fo rn True  h R r =
+      moved k t (sym (if-T h))
+        (sim₁ k t CS CC entry seeds bs rs (w-of pc entry seeds bs h) (m-of pc entry seeds bs h) (c-of pc entry seeds bs h)
                     (fo-ty₁ fo) rn pvirt R r)
-    case₁ k CS CC entry seeds bs rs fo rn False h R r = case₂ k CS CC entry seeds bs rs fo rn h (Checked pc′ entry seeds bs) refl R r
+    case₁ k t CS CC entry seeds bs rs fo rn False h R r = case₂ k t CS CC entry seeds bs rs fo rn h (Checked pc′ entry seeds bs) refl R r
 
     -- A function and its propagated output (the seeds the pass gave it).
-    fun-at : ∀ {k f g seeds τ e fin} → fEntry g ≡ fEntry f → fBlocks g ≡ propagateModes pc (fEntry f) seeds (fBlocks f)
-           → Σ Final (λ f′ → Graph.Runs cfg F RF (Q₀.callsAt k) (propagateModes pc (fEntry f) seeds (fBlocks f)) (fEntry f) τ e f′ × FinR (fRets f) fin f′)
-           → Σ Final (λ f′ → Graph.Runs cfg F RF (Q₀.callsAt k) (fBlocks g) (fEntry g) τ e f′ × FinR (fRets f) fin f′)
-    fun-at {k} {f} {g} {τ = τ} {e} {fin} he hb x =
-      subst₂ (λ bs a → Σ Final (λ f′ → Graph.Runs cfg F RF (Q₀.callsAt k) bs a τ e f′ × FinR (fRets f) fin f′)) (sym hb) (sym he) x
+    fun-at : ∀ {k t f g seeds τ e fin} → fEntry g ≡ fEntry f → fBlocks g ≡ propagateModes pc (fEntry f) seeds (fBlocks f)
+           → Σ Final (λ f′ → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) (propagateModes pc (fEntry f) seeds (fBlocks f)) (fEntry f) τ e f′ × FinR t (fRets f) fin f′)
+           → Σ Final (λ f′ → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) (fBlocks g) (fEntry g) τ e f′ × FinR t (fRets f) fin f′)
+    fun-at {k} {t} {f} {g} {τ = τ} {e} {fin} he hb x =
+      subst₂ (λ bs a → Σ Final (λ f′ → Graph.Runs cfg F (RFof t) (Q₀.callsAt k t) bs a τ e f′ × FinR t (fRets f) fin f′)) (sym hb) (sym he) x
 
-    fun-sim : ∀ f g seeds → fEntry g ≡ fEntry f → fBlocks g ≡ propagateModes pc (fEntry f) seeds (fBlocks f)
-            → FnOK (fBlocks f) → RetsOK (fRets f) → FunSim f g
-    fun-sim f g seeds he hb fo rn k CS CC R r =
-      fun-at {k} {f} {g} {seeds} he hb (case₁ k CS CC (fEntry f) seeds (fBlocks f) (fRets f) fo rn (Checked pc (fEntry f) seeds (fBlocks f)) refl R r)
+    fun-sim : ∀ t f g seeds → fEntry g ≡ fEntry f → fBlocks g ≡ propagateModes pc (fEntry f) seeds (fBlocks f)
+            → FnOK (fBlocks f) → RetsOK (fRets f) → FunSim t f g
+    fun-sim t f g seeds he hb fo rn k CS CC R r =
+      fun-at {k} {t} {f} {g} {seeds} he hb (case₁ k t CS CC (fEntry f) seeds (fBlocks f) (fRets f) fo rn (Checked pc (fEntry f) seeds (fBlocks f)) refl R r)
 
     -- -----------------------------------------------------------------------
     -- The whole program: each function propagated, from the seeds the pass
@@ -758,26 +765,31 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
       (fnOK : ∀ tv f → lookupM (+ tv) P₀.byEntry ≡ HM.Just f → FnOK (fBlocks f) × RetsOK (fRets f))
       -- a tail call returns at least what its caller returns (checked)
       (tailSub : ∀ {n tv f σ e a σ1} → lookupM (+ tv) P₀.byEntry ≡ HM.Just f
-               → Graph.Runs cfg F RF (P₀.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+               → Graph.Runs cfg F (RFof tv) (P₀.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
                → ∀ m → elem m (fRets f) ≡ True → elem m (P₀.bodyRets a) ≡ True) where
       open Mapped (propF seedsOf) (λ f → refl) prog-eq
 
       funs : ∀ tv f → lookupM (+ tv) P₀.byEntry ≡ HM.Just f → Found tv f
       funs tv f e = found (propF seedsOf f) (found-at tv f e)
-                          (fun-sim f (propF seedsOf f) (seedsOf f) refl refl (proj₁ (fnOK tv f e)) (proj₂ (fnOK tv f e))) refl
+                          (fun-sim tv f (propF seedsOf f) (seedsOf f) refl refl (proj₁ (fnOK tv f e)) (proj₂ (fnOK tv f e))) refl
 
       tailR : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) P₀.byEntry ≡ HM.Just f
-            → Graph.Runs cfg F RF (P₀.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
-            → RetP (P₀.bodyRets a) σe τe → RetP (fRets f) σe τe
+            → Graph.Runs cfg F (RFof tv) (P₀.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+            → RetP a (P₀.bodyRets a) σe τe → RetP tv (fRets f) σe τe
       tailR {n} h r (hr , hm) = (λ m i → hr m (tailSub {n} h r m i)) , hm
 
-      open Theorem funs outside-map enterR leaveR extR extTail
-        (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
+      open Theorem funs outside-map
+        (λ {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} → enterR {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi})
+        (λ {k} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} → leaveR {k} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′})
+        (λ {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σ′} {ev} → extR {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σ′} {ev})
+        extTail
+        (λ {tv} {rs} {xs} {xs′} {σ} {τ} {vs} → retR {tv} {rs} {xs} {xs′} {σ} {τ} {vs})
+        (λ {tv} {a} {σ} {τ} {σ′} → tailE {tv} {a} {σ} {τ} {σ′})
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
       -- one pass of the pipeline (Sem.Compose): its callers' states can
       -- be, their arguments machine registers
-      asPass : ∀ (G : Good) → (∀ σ (args : List Reg) (avs : List ℕ) → G σ args avs → Ok (regs σ) × ArgsNF args) → Pass G _ _ _ _
+      asPass : ∀ (G : Good) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkAt k (regs σ) × ArgsNF args) → Pass G _ _ _ _
       asPass G g = record { p-call = CallP ; p-after = AfterP ; p-keeps = callKeeps
-                          ; p-mem = λ {c} {σ} {τ} {σ′} {τ′} → memP {c} {σ} {τ} {σ′} {τ′}
-                          ; p-refl = λ σ (args : List Reg) (avs : List ℕ) h → callP-refl σ args avs (proj₁ (g σ args avs h)) (proj₂ (g σ args avs h)) }
+                          ; p-mem = λ {k} {c} {σ} {τ} {σ′} {τ′} → memP {k} {c} {σ} {τ} {σ′} {τ′}
+                          ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) h → callP-refl k σ args avs (proj₁ (g k σ args avs h)) (proj₂ (g k σ args avs h)) }

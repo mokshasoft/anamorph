@@ -92,9 +92,15 @@ parameter of the module whose theorem needs it.
   model's registers (`FreshOK.fresh-fit`, `reg-fit`), webs' names
   (`defFit`), separation's variables (`f-fit-w`, `f-fit-p`, `f-fit`, and
   the return registers in `RetOK`), a call's results machine registers
-  (`ResRegsOf`). They are discharged with a file per function and its
-  width check (item 6, steps 2 and 4). Until then the laws, and these, are
-  premises of the theorems.
+  (`ResRegsOf`). Each function has its own file (`Sem.Prog`'s `RFof`, by
+  entry: its names' widths are its own, as a C function's locals' types
+  are): it runs over it, a callee starts in a state its file can be in and
+  the caller resumes in one its own can be in. Linking's relations are
+  each function's (the caller's at a call and after it, the function's at
+  its entry, return and tail call), and so are the laws the passes take of
+  the file (`okMix`, `wFrame`, `spCanon`, `flagFit`, ...: for every
+  function's file). They are discharged with the width check (item 6,
+  step 4). Until then the laws, and these, are premises of the theorems.
 - **Floats** (`FloatsOK`): the evaluator's float operations are the model's.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which
   registers it may change, by its convention; of the function its target

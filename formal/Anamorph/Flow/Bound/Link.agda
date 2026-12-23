@@ -38,12 +38,11 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 open import Anamorph.Prim.Names.Maps using (In)
 
-module BoundLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
+module BoundLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
                  (progP progQ : List Func)
                  (spMach : regName (pSp P) ∈N lcAll cfg)
                  (spNV : pVirtual P (regName (pSp P)) ≡ False) where
-  open RegFile RF
-  open SameLink cfg F RF P E progP progQ spMach spNV
+  open SameLink cfg F RFof P E progP progQ spMach spNV
 
   -- The step, of a function: the same entry and returns.
   boundF : AddrMap (List Integer) → Func → Func
@@ -55,22 +54,22 @@ module BoundLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E 
   -- The step's theorem, of one function: given that its calls meet
   -- liveness's premise in the output program (Sem.CallSpecs proves it of
   -- each call from the configuration's facts).
-  bound-fun : ∀ kept f → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F RF (PQ.callsAt n) (PQ.callsAt n) (bStmts b))
-            → FunSim f (boundF kept f)
-  bound-fun kept f calls =
-    one-world f (boundStep cfg (fEntry f) kept (fBlocks f))
-      (λ n o r → BoundSound.bound-sound cfg F RF (PQ.callsAt n) FO (fBlocks f) (fEntry f) kept (calls n) o r)
+  bound-fun : ∀ tv kept f → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfg F (RFof tv) (PQ.callsAt n tv) (PQ.callsAt n tv) (bStmts b))
+            → FunSim tv f (boundF kept f)
+  bound-fun tv kept f calls =
+    one-world tv f (boundStep cfg (fEntry f) kept (fBlocks f))
+      (λ n o r → BoundSound.bound-sound cfg F (RFof tv) (PQ.callsAt n tv) FO (fBlocks f) (fEntry f) kept (calls n) o r)
 
   -- Of every function (what each keeps, the analysis's): the whole program.
   module Whole (keptOf : Func → AddrMap (List Integer)) (pe : progQ ≡ map (boundF′ keptOf) progP) (ts : TailSub)
-    (okMix : ∀ (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-           → Ok ρ₁ → Ok ρ₂ → Ok (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+    (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
+           → PP.OkAt k ρ₁ → PP.OkAt k ρ₂ → PP.OkAt k (λ m → DB.if S m then ρ₁ m else ρ₂ m))
     (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → PQ.clobB c n ≡ PQ.clobB c m)
     (retsClosed : MappedWhole.RetsClosed (boundF′ keptOf) (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) progP)
     (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True)
     (facts : ∀ n tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b)
            → MappedWhole.Calls.CallFactsAt (boundF′ keptOf) (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1})
-               okMix clobClosed retsClosed modesClob n s) where
+               okMix clobClosed retsClosed modesClob n tv s) where
     open MappedWhole (boundF′ keptOf) (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
     open Calls okMix clobClosed retsClosed modesClob
-    open Whole (λ tv f e → bound-fun (keptOf f) f (λ n b i → allCalls n (bStmts b) (λ s j → facts n tv f e b i s j))) public
+    open Whole (λ tv f e → bound-fun tv (keptOf f) f (λ n b i → allCalls n tv (bStmts b) (λ s j → facts n tv f e b i s j))) public

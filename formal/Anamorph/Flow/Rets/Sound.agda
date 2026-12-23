@@ -18,15 +18,16 @@ open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcParts)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
+open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Rets
 open import Anamorph.Flow.Live.Parts using (all-In)
 open import Anamorph.Flow.Webs.Graph using (all-elem)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 
-module RetsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+module RetsSound (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
                  (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False) where
-  open SameLink cfg F RF P E progP progQ spMach spNV using (RetCov; RetsKept)
-  open ProgRet cfg F RF using (coveredB)
+  open SameLink cfg F RFof P E progP progQ spMach spNV using (RetCov; RetsKept)
+  open ProgEval cfg F using (coveredB)
 
   covers-eq : ∀ (gs : List Reg) n → coversRet cfg gs n ≡ coveredB gs n
   covers-eq []       n = refl
