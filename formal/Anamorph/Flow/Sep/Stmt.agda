@@ -280,7 +280,7 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
 
   st-call : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
           → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
-          → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc c σ (p-τ P)
+          → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc callNames c σ (p-τ P)
           → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
   st-call R ok et ea d P sees = st-call2 R ok et ea d P (c-step sees d)
 
@@ -292,7 +292,7 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
 
   st-cut : ∀ {h σ τ t c args rs tv avs ev} → SRel h σ τ → StmtOK (Call t c args rs)
          → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → cut Wo tv (map argReg args) avs c σ ev
-         → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc c σ (p-τ P)
+         → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc callNames c σ (p-τ P)
          → CutOK τ (stmtS sc VS h (Call t c args rs)) ev
   st-cut {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {ev} R (okt , oka , okr) et ea k P sees = record
     { c-ex = exec-cut-h (p-ex P)
@@ -306,21 +306,25 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
          → StOK σ τ (fst (syncFor mi VS h []) HP.++ (s ∷ []) HT., snd (syncFor mi VS h [])) []
   st-nop R P x = record { t-τ = p-τ P ; t-ex = fin-ex (p-ex P) x ; t-rel = p-rel P }
 
+  -- What every call reads as it is: the same in both (no view's).
+  call-eq : ∀ {h σ τ} → SRel h σ τ → ∀ n → In n callNames → regs σ n ≡ regs τ n
+  call-eq R n i = r-oth R n (proj₁ (call-nv n i)) (proj₂ (call-nv n i))
+
   -- One statement: as the machine runs it, so runs what Sep.stmtS gives
   -- for it, with the same events, and the relation holds after.
   stmt-ok : ∀ {h σ τ s σ′ ev} → SRel h σ τ → StmtOK s → RO.Exec1 σ s σ′ ev → StOK σ′ τ (stmtS sc VS h s) ev
   stmt-ok R ok (RO.xAssign {e = e} ev) = st-assign R ok ev (pre-for R (e ∷ []))
   stmt-ok R ok (RO.xStore {a = a} {e = e} ea ee) = st-store R ok ea ee (pre-for R (a ∷ e ∷ []))
   stmt-ok R ok (RO.xCall {t = t} {c = Std ks} {args = args} et ea d) =
-    st-call R ok et ea d (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
+    st-call R ok et ea d (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , call-eq (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
   stmt-ok R ok (RO.xCall {t = t} {c = Own ks} {args = args} et ea d) =
-    st-call R ok et ea d (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
+    st-call R ok et ea d (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , call-eq (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
   stmt-ok R ok RO.xComment   = st-nop R (pre-for R []) RF.xComment
   stmt-ok R ok RO.xIntrinsic = st-nop R (pre-for R []) RF.xIntrinsic
 
   -- One statement cut inside a call: what Sep.stmtS gives for it is cut alike.
   stmt-cut : ∀ {h σ τ s ev} → SRel h σ τ → StmtOK s → RO.Cut1 σ s ev → CutOK τ (stmtS sc VS h s) ev
   stmt-cut R ok (RO.xCallCut {t = t} {c = Std ks} {args = args} et ea k) =
-    st-cut R ok et ea k (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
+    st-cut R ok et ea k (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , call-eq (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
   stmt-cut R ok (RO.xCallCut {t = t} {c = Own ks} {args = args} et ea k) =
-    st-cut R ok et ea k (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
+    st-cut R ok et ea k (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , call-eq (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))

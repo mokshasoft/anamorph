@@ -185,8 +185,8 @@ isOwnC : Conv → Bool
 isOwnC (Own _) = True
 isOwnC (Std _) = False
 
-Sees : SepCfg → Conv → St → St → Set
-Sees sc c σ τ = SameMem σ τ × (isOwnC c ≡ True → Full sc σ τ)
+Sees : SepCfg → List String → Conv → St → St → Set
+Sees sc ns c σ τ = SameMem σ τ × ((∀ n → In n ns → regs σ n ≡ regs τ n) × (isOwnC c ≡ True → Full sc σ τ))
 
 -- What a call may change: what its convention clobbers.
 K : SepCfg → Conv → String → Bool
@@ -248,9 +248,13 @@ record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
     -- and a cut inside it alike
     c-okO  : ∀ {tv gs avs c σ σ′ e} → done Wo tv gs avs c σ σ′ e → RegFile.Ok RFo (regs σ) → RegFile.Ok RFo (regs σ′)
     c-okF  : ∀ {tv gs avs c τ τ′ e} → done Wf tv gs avs c τ τ′ e → RegFile.Ok RFf (regs τ) → RegFile.Ok RFf (regs τ′)
-    c-step : ∀ {tv gs avs c σ τ σ′ e} → Sees sc c σ τ → done Wo tv gs avs c σ σ′ e
+    -- the names every call reads as they are (the stack pointer and sp0:
+    -- where the callee's frame starts), no view's
+    callNames : List String
+    call-nv   : ∀ n → In n callNames → NonView sc n
+    c-step : ∀ {tv gs avs c σ τ σ′ e} → Sees sc callNames c σ τ → done Wo tv gs avs c σ σ′ e
            → Σ St (λ τ′ → done Wf tv gs avs c τ τ′ e × SepGives sc c σ′ τ′)
-    c-cut  : ∀ {tv gs avs c σ τ e} → Sees sc c σ τ → cut Wo tv gs avs c σ e → cut Wf tv gs avs c τ e
+    c-cut  : ∀ {tv gs avs c σ τ e} → Sees sc callNames c σ τ → cut Wo tv gs avs c σ e → cut Wf tv gs avs c τ e
     c-keepF : ∀ {tv gs avs c τ τ′ e} → done Wf tv gs avs c τ τ′ e → ∀ n → K sc c n ≡ False → regs τ′ n ≡ regs τ n
     c-keepO : ∀ {tv gs avs c σ σ′ e} → done Wo tv gs avs c σ σ′ e → ∀ n → NonView sc n → K sc c n ≡ False → regs σ′ n ≡ regs σ n
     c-keepO-part : ∀ {tv gs avs c σ σ′ e} → done Wo tv gs avs c σ σ′ e → ∀ {u o p} → u ∈V viewsOf sc → In (+ o HT., p) (vParts u)

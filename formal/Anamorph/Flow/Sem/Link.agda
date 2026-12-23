@@ -44,7 +44,8 @@ import Haskell.Prim.Tuple as HT
 import Haskell.Prim.Maybe as HM
 open import Data.Maybe.Base using (just)
 
-module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+module Link2 (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (cfgQ : LiveCfg) (RFQ : RegFile cfgQ) (P : Proto) (E : Env)
+             (progP progQ : List Func)
             (CallR   : St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
             (EntryR  : St → St → Set)
             (OutR    : St → St → Set)
@@ -52,7 +53,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
             (RetFR   : List Name → List Arg → St → List Arg → St → Set)
             (AfterR  : Conv → St → St → St → St → Set) where
   module PP = Prog cfg F RF P E progP
-  module PQ = Prog cfg F RF P E progQ
+  module PQ = Prog cfgQ F RFQ P E progQ
 
   -- Calls that keep the relations, at depth n.
   CallsSim : ℕ → Set
@@ -75,7 +76,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
   FunSim : Func → Func → Set
   FunSim f g = ∀ n → CallsSim n → CallsCut n → ∀ {σ τ e fin} → EntryR σ τ
              → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ e fin
-             → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) fin fin′)
+             → Σ Final (λ fin′ → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) fin fin′)
 
   -- How two runs of the program from a function end, related.
   data ResR (rs : List Name) : HM.Maybe St → HM.Maybe St → Set where
@@ -159,10 +160,10 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
          → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR (PP.bodyRets tv) r r′)
     body-ret : ∀ n {tv f g τ e xs σe vs} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
              → PP.evalR σe (map argVal xs) ≡ just vs
-             → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fRet xs σe) fin′)
+             → Σ Final (λ fin′ → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fRet xs σe) fin′)
              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR (PP.bodyRets tv) (HM.Just (PP.retSt (map argReg xs) vs σe)) r′)
     body-ret2 : ∀ n {tv f g τ e xs xs′ σe τe vs} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
-              → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fRet xs′ τe)
+              → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fRet xs′ τe)
               → Σ (List ℕ) (λ vs′ → PQ.evalR τe (map argVal xs′) ≡ just vs′
                                   × RetR (fRets f) (PP.retSt (map argReg xs) vs σe) (PQ.retSt (map argReg xs′) vs′ τe))
               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR (PP.bodyRets tv) (HM.Just (PP.retSt (map argReg xs) vs σe)) r′)
@@ -172,16 +173,16 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     body-ret n {xs = xs} {σe} {vs} hf hg ev (fRet xs′ τe , r , fr-ret R) =
       body-ret2 n {xs = xs} {xs′} {σe} {τe} {vs} hf hg r (retR {xs = xs} {xs′} {σe} {τe} {vs} R ev)
     body-cut : ∀ n {tv f g τ e} → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
-             → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) fCut fin′)
+             → Σ Final (λ fin′ → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) fCut fin′)
              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR (PP.bodyRets tv) HM.Nothing r′)
     body-cut n hg (fCut , r , fr-cut) = HM.Nothing , PQ.Body.bCut hg r , rr-none
     body-end : ∀ n {tv f g τ e σe} → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
-             → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fEnd σe) fin′)
+             → Σ Final (λ fin′ → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fEnd σe) fin′)
              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR (PP.bodyRets tv) HM.Nothing r′)
     body-end n hg (fEnd τe , r , fr-end) = HM.Nothing , PQ.Body.bEnd hg r , rr-none
     body-tail2 : ∀ n {tv f σ σ0 g τ e e0 e′ a τ1 τ1′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
                → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ)
-               → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fOut (+ a) τ1) → PQ.TailEnter τ1 τ1′
+               → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fOut (+ a) τ1) → PQ.TailEnter τ1 τ1′
                → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) a τ1′ e′ r′ × ResR (PP.bodyRets a) r r′)
                → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR (PP.bodyRets tv) r r′)
     body-tail2 n {r = r} hf hg p q te (r′ , b , rr) =
@@ -190,7 +191,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     body-tail3 : ∀ n → CallsSim n → CallsCut n → ∀ {tv f σ0 e0 g τ e a σ1 σ1′ τ1 e′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
                → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
                → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ1)
-               → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fOut (+ a) τ1)
+               → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e (fOut (+ a) τ1)
                → PP.Body.Body (PP.callsAt n) a σ1′ e′ r
                → Σ St (λ τ1′ → PQ.TailEnter τ1 τ1′ × EntryR σ1′ τ1′)
                → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR (PP.bodyRets tv) r r′)
@@ -198,7 +199,7 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     body-tail : ∀ n → CallsSim n → CallsCut n → ∀ {tv f σ0 e0 g τ e a σ1 σ1′ e′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
               → lookupM (+ tv) PQ.byEntry ≡ HM.Just g
               → Graph.Runs cfg F RF (PP.callsAt n) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ1)
-              → Σ Final (λ fin′ → Graph.Runs cfg F RF (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fOut (+ a) σ1) fin′)
+              → Σ Final (λ fin′ → Graph.Runs cfgQ F RFQ (PQ.callsAt n) (fBlocks g) (fEntry g) τ e fin′ × FinR (fRets f) (fOut (+ a) σ1) fin′)
               → PP.TailEnter σ1 σ1′ → PP.Body.Body (PP.callsAt n) a σ1′ e′ r
               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR (PP.bodyRets tv) r r′)
     body-tail n cs cc hf hg p (fOut _ τ1 , q , fr-out R) te b2 = body-tail3 n cs cc hf hg p q b2 (tailE R te)
@@ -272,3 +273,13 @@ module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env
     prog-sim : ∀ n {tv σ τ e r} → EntryR σ τ → PP.RunsAt n tv σ e r
              → Σ (HM.Maybe St) (λ r′ → PQ.RunsAt n tv τ e r′ × ResR (PP.bodyRets tv) r r′)
     prog-sim n R b = body n (proj₁ (calls n)) (proj₂ (calls n)) R b
+
+-- A pass that keeps the register file: both programs over one.
+module Link (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+            (CallR   : St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
+            (EntryR  : St → St → Set)
+            (OutR    : St → St → Set)
+            (RetR    : List Name → St → St → Set)
+            (RetFR   : List Name → List Arg → St → List Arg → St → Set)
+            (AfterR  : Conv → St → St → St → St → Set)
+  = Link2 cfg F RF cfg RF P E progP progQ CallR EntryR OutR RetR RetFR AfterR
