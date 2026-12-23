@@ -11,8 +11,8 @@
 module Anamorph.Flow.Sep.Read where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; not; _==_; String; ⊥; any)
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Data.Maybe using (fromMaybe; isJust)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -30,12 +30,12 @@ open import Anamorph.IR.Range using (widthOf-sound)
 open import Anamorph.IR.Simplify using (simplifyT)
 open import Anamorph.IR.Simplify.Typing using (simplifyT-t)
 open import Anamorph.IR.Simplify.Value.Base using (run)
-import Anamorph.IR.Simplify.Value as V
+import           Anamorph.IR.Simplify.Value as V
 open import Anamorph.IR.EvalI.Closed using (ClosedAgree; floats-closed)
 open import Anamorph.Flow.Sep
 open import Anamorph.Flow.Sep.Rel
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Live using (partRest)
+open import Anamorph.Flow.Live using (partRest; LiveCfg)
 open import Anamorph.Flow.Live.PartOf using (partRest-t; module Value)
 open import Anamorph.Flow.Prop using (substWith; regsOf)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; val; subst-t; module Values; ∈R-++ˡ; ∈R-++ʳ)
@@ -82,9 +82,9 @@ rd-eq ρ q r n w = cong₂ (λ u m → mod2 (bits u) (ρ m)) w n
 -- ---------------------------------------------------------------------------
 -- Reading
 
-module Reads (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
-  open SepWorld SW
-  open Rels sc F SW
+module Reads (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+  open SepModel M
+  open Rels sc F M
 
   E : St → Expr → Maybe ℕ
   E σ x = Meaning.eval (mach F σ) x

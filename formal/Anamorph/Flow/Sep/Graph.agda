@@ -13,9 +13,9 @@
 module Anamorph.Flow.Sep.Graph where
 
 open import Haskell.Prelude using (Bool; True; False; String; Integer; map; fst; snd)
-import Haskell.Prelude as HP
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prelude as HP
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Data.Maybe using (fromMaybe)
 open import Haskell.Prim using (if_then_else_)
 
@@ -26,21 +26,24 @@ open import Data.Maybe.Base using (Maybe; just; nothing)
 open import Data.Nat.Base as ℕ using (ℕ)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Relation.Nullary using (¬_)
+open import Data.Unit.Base using (⊤)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt hiding (module Reads)
 open import Anamorph.IR.EvalI using (MachineI)
+open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.Flow.Sep
 open import Anamorph.Flow.Sep.Rel
 open import Anamorph.Flow.Sep.Read using (module Reads)
 open import Anamorph.Flow.Sep.Step using (module Merges; in-mapH; in-mapH-inv)
-open import Anamorph.Flow.Sep.Stmt using (module SepStmts)
+open import Anamorph.Flow.Sep.Stmt using (module SepStmts; module StmtOKs)
 open import Anamorph.Flow.Sep.End using (module Ends)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Graph
-open import Anamorph.Flow.Live using (byAddr)
+open import Anamorph.Flow.Live using (byAddr; LiveCfg)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Prop using (regsOf; mapTerm; nubI; mapStmtE)
 open import Anamorph.Prim.Names.Laws using (if-T; if-F)
@@ -138,10 +141,41 @@ map-rb-nil sc ins (b ∷ bs) = cong₂ _∷_ (rb-nil sc ins b) (map-rb-nil sc in
 null-nil : ∀ {A : Set} (xs : List A) → HP.null xs ≡ True → xs ≡ []
 null-nil [] e = refl
 
+-- What a block asks, of the register model alone: its statements and its
+-- end's expressions.
+module RetOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+  open Rels sc F M using (VS)
+  open Reads sc F M using (WOK)
+  open StmtOKs sc F M using (EOK; StmtOK)
+
+  TermE : Term → Set
+  TermE t = ∀ e → In e (termExprs t) → EOK e
+
+  -- A return's registers: each given a value of its width, read and written
+  -- at its view's (`WOK`), and none a part whose whole another is (what
+  -- the machine returns in a part, then its whole, the variables would not).
+  RetApart : List Reg → Set
+  RetApart gs = ∀ {g g′ u o p} → In g gs → In g′ gs → u ∈V VS → In (+ o HT., p) (vParts u) → regName g ≡ regName p → ¬ (regName g′ ≡ wn u)
+
+  RetOK : Term → Set
+  RetOK (TRet xs)     = (∀ x → In x xs → (argVal x ∶ regW (argReg x)) × WOK (argReg x)) × RetApart (map argReg xs)
+  RetOK (TFall _)     = ⊤
+  RetOK (TGoto _)     = ⊤
+  RetOK (TIf _ _ _)   = ⊤
+  RetOK (TSwitch _ _) = ⊤
+  RetOK TEnd          = ⊤
+
+  TermOK : Term → Set
+  TermOK t = TermE t × RetOK t
+
+  BlockOK : Block → Set
+  BlockOK b = (∀ s → In s (bStmts b) → StmtOK s) × TermOK (bTerm b)
+
 module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) where
   open SepWorld SW
-  open Rels sc F SW
-  open Reads sc F SW using (WOK; WholeOK)
+  open Rels sc F (SepWorld.model SW)
+  open Reads sc F (SepWorld.model SW) using (WOK; WholeOK)
+  open RetOKs sc F (SepWorld.model SW) public
   open Merges sc F SW using (exec-++)
   open SepStmts sc F SW
   open Ends sc F SW using (EndOK; e-τ; e-ex; e-rel; e-next; end-ok; weaken)
@@ -168,11 +202,6 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
   -- -------------------------------------------------------------------------
   -- What a block asks: its statements and its end's expressions
 
-  TermOK : Term → Set
-  TermOK t = ∀ e → In e (termExprs t) → EOK e
-
-  BlockOK : Block → Set
-  BlockOK b = (∀ s → In s (bStmts b) → StmtOK s) × TermOK (bTerm b)
 
   -- -------------------------------------------------------------------------
   -- The statements
@@ -239,7 +268,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
   nxMap h (goRet xs) = goRet (map (rdArg h) xs)
   nxMap h goEnd      = goEnd
 
-  go-sim : ∀ {h σ τ t nx} → SRel h σ τ → TermOK t → (∀ e → In e (termExprs t) → ∀ q → q ∈R regsOf e → WholeOK h q)
+  go-sim : ∀ {h σ τ t nx} → SRel h σ τ → TermE t → (∀ e → In e (termExprs t) → ∀ q → q ∈R regsOf e → WholeOK h q)
          → GO.Go σ t nx → GF.Go τ (mapTerm (readsIn (scMachine sc) VS h) t) (nxMap h nx)
   go-sim R ok wh GO.gRet  = GF.gRet
   go-sim R ok wh GO.gEnd  = GF.gEnd
@@ -256,10 +285,10 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
   -- How the runs end: alike
 
   data SMatch : Final → Final → Set where
-    sRet : ∀ {xs ys σ τ} → (∀ {vs} → RO.evalAll σ (map argVal xs) ≡ just vs → RF.evalAll τ (map argVal ys) ≡ just vs)
-         → map argReg ys ≡ map argReg xs → SameMem σ τ → SMatch (fRet xs σ) (fRet ys τ)
+    sRet : ∀ {h xs ys σ τ} → SRel h σ τ → RetOK (TRet xs) → (∀ {vs} → RO.evalAll σ (map argVal xs) ≡ just vs → RF.evalAll τ (map argVal ys) ≡ just vs)
+         → map argReg ys ≡ map argReg xs → SMatch (fRet xs σ) (fRet ys τ)
     sEnd : ∀ {h σ τ} → SRel h σ τ → SMatch (fEnd σ) (fEnd τ)
-    sOut : ∀ {h a σ τ} → SRel h σ τ → SMatch (fOut a σ) (fOut a τ)
+    sOut : ∀ {a σ τ} → SRel (Hin a) σ τ → SMatch (fOut a σ) (fOut a τ)
     sCut : SMatch fCut fCut
 
   rd-regs : ∀ h xs → map argReg (map (rdArg h) xs) ≡ map argReg xs
@@ -304,7 +333,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
     hbOf b = snd (body sc VS (Hin (bStart b)) (bStmts b) (bTerm b))
 
     ret-ok : ∀ {σ b xs} → BlockOK b → GO.Go σ (bTerm b) (goRet xs) → ∀ e → In e (map argVal xs) → EOK e
-    ret-ok {b = b} ok go e te = proj₂ ok e (subst (λ z → In e (termExprs z)) (sym (go-ret go)) te)
+    ret-ok {b = b} ok go e te = proj₁ (proj₂ ok) e (subst (λ z → In e (termExprs z)) (sym (go-ret go)) te)
 
     ret-wh : ∀ {σ′ τ b ev xs} (K : BlkOK σ′ τ b ev) → GO.Go σ′ (bTerm b) (goRet xs)
            → ∀ e → In e (map argVal xs) → ∀ q → q ∈R regsOf e → WholeOK (hbOf b) q
@@ -316,7 +345,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
     blk-fin : ∀ {a b σ′ τ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b → BlockOK b → (K : BlkOK σ′ τ b e) → GO.Go σ′ (bTerm b) nx
             → Σ Final (λ f → GF.Then bs′ (nxMap (hbOf b) nx) (k-τ K) e′ f × SMatch fin f)
             → Σ Final (λ f → GF.Runs bs′ a τ (e ++ˡ e′) f × SMatch fin f)
-    blk-fin lk ok K go (f , th , m) = f , GF.rBlock (look-just lk) (k-ex K) (go-sim (k-rel K) (proj₂ ok) (k-wh K) go) th , m
+    blk-fin lk ok K go (f , th , m) = f , GF.rBlock (look-just lk) (k-ex K) (go-sim (k-rel K) (proj₁ (proj₂ ok)) (k-wh K) go) th , m
 
     mutual
       -- A run from a block whose holders hold is a run of the separated
@@ -334,7 +363,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
                → Σ Final (λ f → GF.Then bs′ (nxMap (hbOf b) nx) (k-τ K) e′ f × SMatch fin f)
       sep-then {b} ok K go (GO.tTo {a = a} r) = th-to (sep-runs (ns-hin a (k-next K (Ns a) (next-in b go))) r)
       sep-then {b} ok K go (GO.tRet {xs = xs}) =
-        _ , GF.tRet , sRet (λ ev → args-v (k-rel K) xs (ret-ok {b = b} ok go) (ret-wh {b = b} K go) ev) (rd-regs (hbOf b) xs) (r-mem (k-rel K))
+        _ , GF.tRet , sRet (k-rel K) (subst RetOK (go-ret go) (proj₂ (proj₂ ok))) (λ ev → args-v (k-rel K) xs (ret-ok {b = b} ok go) (ret-wh {b = b} K go) ev) (rd-regs (hbOf b) xs)
       sep-then ok K go GO.tEnd = _ , GF.tEnd , sEnd (k-rel K)
 
 -- ---------------------------------------------------------------------------
@@ -342,7 +371,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
 
 module Separate (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (bs : List Block) where
   open SepGraph sc F SW (insOf sc (viewsOf sc) bs) public
-  open Rels sc F SW
+  open Rels sc F (SepWorld.model SW)
   open Ends sc F SW using (weaken)
 
   ins : Ins
@@ -452,6 +481,40 @@ module Separate (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (bs : List Block
   er-by {σ} {τ} R (HM.Just h) e = er-u R (eh-by (insAt-hit ins entry h e))
   er-by {σ} {τ} R HM.Nothing  e =
     subst (λ z → SRel z σ τ) (sym (if-T (eqI-refl entry))) (weaken R (λ {u} {o} {p} iu t → union-wk atE emptyNM (regName p)))
+
+  -- Each key of the table is a block's address.
+  KInv : Ins → Set
+  KInv m = ∀ kv → In kv m → Σ Block (λ b → In b bs × HT.fst kv ≡ bStart b)
+
+  ki-by : ∀ (f : Block → HM.Maybe Held) kv → Σ Block (λ b → In b bs × (bStart b HT., f b) ≡ kv) → Σ Block (λ b → In b bs × HT.fst kv ≡ bStart b)
+  ki-by f .(bStart b HT., f b) (b , t , refl) = b , t , refl
+
+  map-ki : ∀ (f : Block → HM.Maybe Held) → KInv (map (λ b → (bStart b HT., f b)) bs)
+  map-ki f kv t = ki-by f kv (in-mapH-inv (λ b → (bStart b HT., f b)) bs t)
+
+  mutual
+    settle-ki : ∀ n m → KInv m → KInv (settle sc (viewsOf sc) bs n m)
+    settle-ki Done     m I = I
+    settle-ki (More n) m I = sb-ki n m (stepIns sc (viewsOf sc) bs m) I (map-ki _) (eqIns (stepIns sc (viewsOf sc) bs m) m) refl
+
+    sb-ki : ∀ n m m2 → KInv m → KInv m2 → (c : Bool) → eqIns m2 m ≡ c → KInv (settleBy sc (viewsOf sc) bs n m m2)
+    sb-ki n m m2 I I2 True  c = subst KInv (sym (if-T c)) I
+    sb-ki n m m2 I I2 False c = subst KInv (sym (if-F c)) (settle-ki n m2 I2)
+
+  ins-ki : KInv ins
+  ins-ki = settle-ki (fuelL (HP.concatMap (λ b → b ∷ HP.concatMap (λ v → b ∷ b ∷ map (λ _ → b) (vParts v)) (viewsOf sc)) bs) (More Done)) _
+    (map-ki (λ b → if eqI (bStart b) (scEntry sc) then HM.Just (start sc (viewsOf sc) (bStart b) emptyNM) else HM.Nothing))
+
+  ik2 : ∀ {a} (kv : Integer HT.× HM.Maybe Held) → Σ Block (λ b → In b bs × HT.fst kv ≡ bStart b) → eqI (HT.fst kv) a ≡ True → Σ Block (λ b → In b bs × eqI (bStart b) a ≡ True)
+  ik2 {a} kv (b , tb , eb) c = b , tb , subst (λ z → eqI z a ≡ True) eb c
+
+  ik-by : ∀ {a h} → Σ (Integer HT.× HM.Maybe Held) (λ kv → In kv ins × eqI (HT.fst kv) a ≡ True × HT.snd kv ≡ HM.Just h)
+        → Σ Block (λ b → In b bs × eqI (bStart b) a ≡ True)
+  ik-by (kv , t , c , _) = ik2 kv (ins-ki kv t) c
+
+  -- What the table holds at an address is a block's.
+  ins-key : ∀ a h → insAt ins a ≡ HM.Just h → Σ Block (λ b → In b bs × eqI (bStart b) a ≡ True)
+  ins-key a h e = ik-by (insAt-hit ins a h e)
 
   -- The holders at the entry hold when the parameters' holders do.
   entry-rel : ∀ {σ τ} → SRel atE σ τ → SRel (Hin entry) σ τ

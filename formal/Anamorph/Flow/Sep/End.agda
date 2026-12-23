@@ -11,9 +11,9 @@
 module Anamorph.Flow.Sep.End where
 
 open import Haskell.Prelude using (Bool; True; False; not; _&&_; _||_; _==_; String; any; map; filter; concatMap; fst; snd)
-import Haskell.Prelude as HP
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prelude as HP
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_; magic)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -85,7 +85,7 @@ mutual
 
 module Ends (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
-  open Rels sc F SW
+  open Rels sc F (SepWorld.model SW)
   open Merges sc F SW using (exec-++; SyncOK; s-τ; s-ex; s-rel; merges-ok; merges-np; merges-keep; in-cmap)
   open Syncs sc F SW using (CpOK; cp-τ; cp-ex; cp-R; mk; nm; module Copies; vin; vin-inv; in-filter; filter-in)
   module RF = Run cfgF F RFf Wf

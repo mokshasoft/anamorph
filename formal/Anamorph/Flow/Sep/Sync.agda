@@ -10,9 +10,9 @@
 module Anamorph.Flow.Sep.Sync where
 
 open import Haskell.Prelude using (Bool; True; False; not; _==_; String; any; foldl; map; filter; concatMap; fst; snd)
-import Haskell.Prelude as HP
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prelude as HP
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_; magic)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -81,8 +81,8 @@ mutual
 
 module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
-  open Rels sc F SW
-  open Reads sc F SW using (narrow-v)
+  open Rels sc F (SepWorld.model SW)
+  open Reads sc F (SepWorld.model SW) using (narrow-v)
   open Merges sc F SW using (exec-++; SyncOK; s-τ; s-ex; s-rel; merges-ok; merges-np; merges-keep; in-cmap; any-F′)
   module RF = Run cfgF F RFf Wf
 

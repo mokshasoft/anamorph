@@ -8,8 +8,8 @@
 module Anamorph.Flow.Sep.Call where
 
 open import Haskell.Prelude using (Bool; True; False; not; _==_; String; elem; foldr)
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_; magic)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -114,7 +114,7 @@ outer ks vs h = foldr (λ v k → innerOps (elem (regName (vWhole v)) ks) ks (vP
 
 module Calls (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
-  open Rels sc F SW
+  open Rels sc F (SepWorld.model SW)
   open Merges sc F SW using () renaming (not-mine to not-mine′)
 
   same-view-nat : ∀ {v u o p} x p′ → v ∈V VS → u ∈V VS → In (+ o HT., p) (vParts u) → In (x HT., p′) (vParts v) → regName p′ ≡ regName p

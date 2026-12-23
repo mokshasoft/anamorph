@@ -9,18 +9,18 @@
 module Anamorph.Flow.Sep.Join where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; not; _==_; String; ⊥; filter; map; reverse; flip; _++_)
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_; magic)
 open import Haskell.Prim.Foldable using (foldr)
 
 open import Data.Bool.Base using (true; false; _∧_; _∨_; _xor_)
-import Data.Bool.Base as B
+import           Data.Bool.Base as B
 open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.List.Base using (List; []; _∷_)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _+_; _*_; _∸_; _<_; _≤_; _<ᵇ_; _^_)
-import Data.Nat.Properties as NP
-import Data.Integer.Properties as IP
+import           Data.Nat.Properties as NP
+import           Data.Integer.Properties as IP
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂; ∃-syntax)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
@@ -41,7 +41,7 @@ open import Anamorph.Flow.Sep.Rel using (Outside; jlt; nlt-F)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Data.Bool.Properties using (∧-identityʳ; ∨-zeroʳ; ∨-identityʳ; ∧-zeroʳ; ∧-distribʳ-∨)
 open import Data.Maybe.Base using (just; _>>=_)
-import Data.Maybe.Base as DM
+import           Data.Maybe.Base as DM
 open import Relation.Nullary using (yes; no; ¬_; Dec)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.Typing using (_∶_; tReg; tBin; tShift; tConst)
@@ -49,8 +49,8 @@ open import Anamorph.IR.Range using (widthOf-sound)
 open import Anamorph.IR.Simplify using (simplifyT; cnst; resize)
 open import Anamorph.IR.Simplify.Typing using (simplifyT-t; resize-t)
 open import Anamorph.IR.Simplify.Value.Base using (run)
-import Anamorph.IR.Simplify.Value as V
-import Anamorph.IR.Simplify.Value.Width as Wd
+import           Anamorph.IR.Simplify.Value as V
+import           Anamorph.IR.Simplify.Value.Width as Wd
 open import Anamorph.IR.EvalI.Model using (mod2I-okW)
 open import Anamorph.Word.Laws using (mod2-<; mod2-id)
 open import Anamorph.Word.BitLaws using (bitAt-below)
@@ -283,8 +283,8 @@ in-revH {x = x} xs t = rv-done (rv-l [] xs (subst (In x) (foldl-same (flip _∷_
 
 module Joins (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
-  open Rels sc F SW
-  open Reads sc F SW using (E; CA)
+  open Rels sc F (SepWorld.model SW)
+  open Reads sc F (SepWorld.model SW) using (E; CA)
 
   module _ {h : Held} {σ τ : St} (R : SRel h σ τ) {v : View} (iv : v ∈V VS) where
 

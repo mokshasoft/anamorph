@@ -1,0 +1,763 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
+--
+-- separate, for the whole program (plan 0.16, section 3, the whole program,
+-- item 3): its input runs on the machine's register file, whose views
+-- overlap, its output on the variables', each name its own (Sem.Link's
+-- Link2). Separation's world premise (SepWorld) is proved of the
+-- program's calls at each depth from linking's: a call is given its
+-- arguments, the stack pointer, sp0 and memory, so the callee in the
+-- variables starts from the machine callee's very state; what a call gives
+-- back is put together name by name (the variables' register file mixes
+-- freely). At a return separation's relation, with the return's registers
+-- written in both (Sep.Assign), gives each returned register alike; at a
+-- jump out of the function every holder is in both, so the two states are
+-- the same: a register file's state holds a register's bits and no more.
+module Anamorph.Flow.Sep.Link where
+
+open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; Word)
+open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Nat.Base using (ℕ; zero; suc; _<ᵇ_)
+import Data.Nat.Base as ℕ
+open import Data.Integer.Base using (ℤ; +_)
+import Data.Integer.Base as ℤ
+open import Data.Unit.Base using (⊤; tt)
+open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
+import           Data.Bool.Base as DB
+import           Data.Empty as DE
+open import Haskell.Prim using (magic)
+open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong; cong₂)
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt hiding (module Reads)
+open import Anamorph.IR.Typing using (bits; _∶_)
+open import Anamorph.Word using (mod2)
+open import Anamorph.Word.Bits using (bitAt)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; byAddr)
+open import Anamorph.Flow.Sem using (World; done; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same; mach)
+open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Flow.Sem.Link using (module Link2)
+open import Anamorph.Flow.Sem.Worlds using (module ProgKeep)
+open import Anamorph.Flow.Sem.CallSpecs using (or-l)
+open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons; retR-len; eval-world; runs-ret)
+open import Anamorph.Flow.Sep using (SepCfg; scClobbers; View; vParts; viewsOf; Held; Holder; InPart; InWhole; InBoth; heldAt; isWhole; isPart; wrote; wroteBy; setAll; partNames; lookupWhole; lookupPart; separate; rewriteB; insAt; atEntry; start; scEntry)
+open import Anamorph.Flow.Sep.Held using (held-ins-same; held-ins-other; set-or; set-in)
+open import Anamorph.Flow.Sep.Step using (in-mapH; in-mapH-inv)
+open import Anamorph.Flow.Sep.Assign using (module Assigns)
+open import Anamorph.Flow.Sep.Read using (module Reads)
+open import Anamorph.IR.Range using (range)
+open import Anamorph.IR.Eval using (module Meaning)
+open import Relation.Nullary using (¬_)
+open import Data.Product.Base using (∃-syntax)
+open import Anamorph.Prim.Names using (insertNM; emptyNM; unionNM; lookupM)
+open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; T≢F; _∈N_)
+open import Anamorph.Flow.Sep.Rel
+open import Anamorph.Flow.Sep.Graph using (module RetOKs; module Separate)
+open import Anamorph.Flow.Sep.End using (module Ends)
+open import Anamorph.Flow.Live.PartOf using (eqI-sound)
+open import Anamorph.Prim using (eqI)
+open import Anamorph.Flow.Prop.Seeds using (rev-in′; in-map′)
+open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
+open import Anamorph.Word.Slice using (slice)
+open import Haskell.Law.Eq.Def using (eqReflexivity)
+open import Haskell.Law.Eq.Instances using (iLawfulEqInteger)
+open import Haskell.Data.Maybe using (fromMaybe)
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
+
+-- ---------------------------------------------------------------------------
+-- The register files alone: a world with no calls
+
+world⊥ : World
+world⊥ = record { done = λ _ _ _ _ _ _ _ → ⊥ ; cut = λ _ _ _ _ _ _ → ⊥ }
+
+bare : ∀ {sc F cfgO cfgF RFo RFf} → SepModel sc F cfgO cfgF RFo RFf → SepWorld sc F
+bare {cfgO = cO} {cF} {rO} {rF} M = record
+  { cfgO = cO ; cfgF = cF ; RFo = rO ; RFf = rF ; model = M ; Wo = world⊥ ; Wf = world⊥
+  ; c-okO = λ () ; c-okF = λ () ; callNames = [] ; call-nv = λ _ ()
+  ; c-step = λ _ _ () ; c-cut = λ _ _ () ; c-keepF = λ () ; c-keepO = λ ()
+  ; c-keepO-part = λ () ; c-keepO-bits = λ () }
+
+-- ---------------------------------------------------------------------------
+-- The relations: of the two register files, whatever function
+
+module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
+               (cfgO cfgF : LiveCfg) (RFo : RegFile cfgO) (RFf : RegFile cfgF) where
+  module PO = Prog cfgO F RFo P E progP
+  module PF = Prog cfgF F RFf P E progQ
+
+  OkO : (Name → ℤ) → Set
+  OkO = RegFile.Ok RFo
+
+  OkF : (Name → ℤ) → Set
+  OkF = RegFile.Ok RFf
+
+  -- what every call reads as it is: the stack pointer and sp0
+  callNs : List String
+  callNs = regName (pSp P) ∷ sp0Name ∷ []
+
+  -- the same state, in the two register files
+  Same : St → St → Set
+  Same σ τ = (∀ n → regs σ n ≡ regs τ n) × (SameMem σ τ × (OkO (regs σ) × OkF (regs τ)))
+
+  -- a call: memory, the stack pointer and sp0 alike, the same arguments
+  CallR : St → List Reg → List ℕ → St → List Reg → List ℕ → Set
+  CallR σ args avs τ args′ avs′ =
+    SameMem σ τ × ((∀ n → In n callNs → regs σ n ≡ regs τ n) × ((args ≡ args′) × ((avs ≡ avs′) × OkF (regs τ))))
+
+  -- what a callee gives back: what it returns alike, and memory
+  RetR : List Name → St → St → Set
+  RetR rs σ τ = (∀ n → elem n rs ≡ True → regs σ n ≡ regs τ n) × (SameMem σ τ × OkF (regs τ))
+
+  -- a return: the same values, and what it gives back alike
+  RetFR : List Name → List Arg → St → List Arg → St → Set
+  RetFR rs xs σ xs′ τ = ∀ {vs} → PO.evalR σ (map argVal xs) ≡ just vs
+    → (PF.evalR τ (map argVal xs′) ≡ just vs) × RetR rs (PO.retSt (map argReg xs) vs σ) (PF.retSt (map argReg xs′) vs τ)
+
+  -- after a call: memory alike, and what the variables' call clobbers
+  AfterR : Conv → St → St → St → St → Set
+  AfterR c σ τ σ′ τ′ = SameMem σ′ τ′ × (∀ m → PF.clobB c m ≡ True → regs σ′ m ≡ regs τ′ m)
+
+  open Link2 cfgO F RFo cfgF RFf P E progP progQ CallR Same Same RetR RetFR AfterR public
+
+  -- -------------------------------------------------------------------------
+  -- The register files' premises
+
+  module Linked
+    -- a state of the machine's register file is one of the variables'
+    (okOF   : ∀ ρ → OkO ρ → OkF ρ)
+    -- the variables' register file: any names from one state, the rest
+    -- from another
+    (okMixF : ∀ (S : Name → Bool) ρ₁ ρ₂ → OkF ρ₁ → OkF ρ₂ → OkF (λ m → DB.if S m then ρ₁ m else ρ₂ m))
+    -- the registers a jump hands on: the variables' are the machine's
+    (allSub : ∀ n → n ∈N lcAll cfgF → n ∈N lcAll cfgO)
+    -- what a call clobbers: what the convention lists, in both (the
+    -- machine's also the parts of what it lists)
+    (clobOF : ∀ c → lcClobbers cfgO c ≡ lcClobbers cfgF c)
+    (listedF : ∀ c n → PF.clobB c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
+    (retsClobO : ∀ tv f c → lookupM (+ tv) PO.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → PO.clobB c n ≡ True)
+    (retsClobF : ∀ tv f c → lookupM (+ tv) PF.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → PF.clobB c n ≡ True)
+    (modesClobF : ∀ c r v → In (r HT., v) (pModes P) → PF.clobB c (regName r) ≡ True) where
+    open ProgOk cfgO F RFo P E progP using () renaming (done-ok to done-okO)
+    open ProgOk cfgF F RFf P E progQ using () renaming (done-ok to done-okF)
+    open ProgKeep cfgO F RFo P E progP retsClobO using () renaming (keep-done to keepO)
+    open ProgKeep cfgF F RFf P E progQ retsClobF using () renaming (keep-done to keepF)
+
+    tf : ∀ {b : Bool} → b ≡ True → b ≡ False → ⊥
+    tf refl ()
+
+    -- -----------------------------------------------------------------------
+    -- Calls: the callee starts from the very state; what it gives back is
+    -- put together name by name
+
+    -- what the convention lists, the variables' call clobbers; and what
+    -- that clobbers, the machine's
+    kTl : ∀ c m → elem m (lcClobbers cfgF c) ≡ True → PF.clobB c m ≡ True
+    kTl c m h = or-l {elem m (lcClobbers cfgF c)} {PF.partOfAny m (lcClobbers cfgF c)} h
+
+    fo : ∀ c m → PF.clobB c m ≡ True → PO.clobB c m ≡ True
+    fo c m h = or-l {elem m (lcClobbers cfgO c)} {PO.partOfAny m (lcClobbers cfgO c)}
+                 (subst (λ (l : List Name) → elem m l ≡ True) (sym (clobOF c)) (listedF c m h))
+
+    mix : (Name → Bool) → (Name → ℤ) → (Name → ℤ) → Name → ℤ
+    mix S ρ₁ ρ₂ m = DB.if S m then ρ₁ m else ρ₂ m
+
+    mix-T : ∀ S ρ₁ ρ₂ m → S m ≡ True → mix S ρ₁ ρ₂ m ≡ ρ₁ m
+    mix-T S ρ₁ ρ₂ m h = cong (λ b → DB.if b then ρ₁ m else ρ₂ m) h
+
+    mix-F : ∀ S ρ₁ ρ₂ m → S m ≡ False → mix S ρ₁ ρ₂ m ≡ ρ₂ m
+    mix-F S ρ₁ ρ₂ m h = cong (λ b → DB.if b then ρ₁ m else ρ₂ m) h
+
+    -- the caller's stack, by the stack pointer
+    above-FO : ∀ {σ τ} a → regs σ (regName (pSp P)) ≡ regs τ (regName (pSp P)) → PF.Above τ a → PO.Above σ a
+    above-FO {σ} {τ} a hsp h =
+      subst (λ x → DB.if pDown P then mod2 PO.spW x ℕ.≤ a else a ℕ.< mod2 PO.spW x) (sym hsp) h
+
+    base-eq : ∀ {σ τ} args avs → regs σ (regName (pSp P)) ≡ regs τ (regName (pSp P)) → regs σ sp0Name ≡ regs τ sp0Name
+            → PO.callerBase σ args avs ≡ PF.callerBase τ args avs
+    base-eq args avs h1 h2 = cong₂ (λ x y → HM.maybe x (λ d → y ℤ.+ s64 d) (depthOf args avs)) h1 h2
+
+    entry-eq : ∀ {σ τ} args avs c → regs σ (regName (pSp P)) ≡ regs τ (regName (pSp P)) → regs σ sp0Name ≡ regs τ sp0Name
+             → PO.entrySp σ args avs c ≡ PF.entrySp τ args avs c
+    entry-eq {σ} {τ} args avs c h1 h2 =
+      cong (λ b → mod2 PO.spW (DB.if pDown P then b ℤ.- + pPush P c else b ℤ.+ + pPush P c)) (base-eq {σ} {τ} args avs h1 h2)
+
+    store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
+            → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
+    store-b True  w {e} v refl hm a = storeAt-same _ _ hm w e v a
+    store-b False w v refl hm a = hm a
+
+    mem-eq : ∀ tv args avs c {σ τ} → SameMem σ τ → regs σ (regName (pSp P)) ≡ regs τ (regName (pSp P)) → regs σ sp0Name ≡ regs τ sp0Name
+           → ∀ a → PO.enterMem tv σ args avs c a ≡ PF.enterMem tv τ args avs c a
+    mem-eq tv args avs c {σ} {τ} hm h1 h2 a = store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entry-eq {σ} {τ} args avs c h1 h2) hm a
+
+    args-eq : ∀ gs vs σ → PO.ArgsIn gs vs σ → PF.ArgsIn gs vs σ
+    args-eq (g ∷ gs) (v ∷ vs) σ (a , r) = a , args-eq gs vs σ r
+    args-eq (g ∷ gs) []       σ _ = tt
+    args-eq []       _        σ _ = tt
+
+    enterR : ∀ {tv args avs args′ avs′ c σ τ σi} → CallR σ args avs τ args′ avs′ → PO.Enter tv σ args avs c σi
+           → Σ St (λ τi → PF.Enter tv τ args′ avs′ c τi × Same σi τi)
+    enterR {tv} {args} {avs} {c = c} {σ} {τ} {σi} (hm , ns , refl , refl , _) (eb , ok , ai , rs , r0 , li , mi) =
+      σi , ((λ a → trans (eb a) (mem-eq tv args avs c {σ} {τ} hm (ns _ in-here) (ns _ (in-there in-here)) a)) , okOF _ ok , args-eq args avs σi ai ,
+            subst (λ e → PF.ReadsAs (pSp P) e σi) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) rs ,
+            subst (λ e → PF.ReadsAs PF.sp0R e σi) (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here))) r0 , li , mi) ,
+      (λ _ → refl) , (λ _ → refl) , ok , okOF _ ok
+
+    -- what an external call sets: where the variables' call clobbers, the
+    -- machine's sets it too
+    sets-by : ∀ c {σ′ τ′} r v → (b : Bool) → PF.clobB c (regName r) ≡ b → (PF.clobB c (regName r) ≡ True → regs σ′ (regName r) ≡ regs τ′ (regName r))
+            → DB.if PO.clobB c (regName r) then PO.ReadsAs r v σ′ else ⊤ → DB.if PF.clobB c (regName r) then PF.ReadsAs r v τ′ else ⊤
+    sets-by c {σ′} {τ′} r v True e hc s =
+      subst (λ b → DB.if b then PF.ReadsAs r v τ′ else ⊤) (sym e)
+        (trans (cong (mod2 (bits (regW r))) (sym (hc e))) (subst (λ b → DB.if b then PO.ReadsAs r v σ′ else ⊤) (fo c _ e) s))
+    sets-by c {σ′} {τ′} r v False e hc s = subst (λ b → DB.if b then PF.ReadsAs r v τ′ else ⊤) (sym e) tt
+
+    sets : ∀ c {σ′ τ′} xs → (∀ m → PF.clobB c m ≡ True → regs σ′ m ≡ regs τ′ m) → PO.SetsIn c xs σ′ → PF.SetsIn c xs τ′
+    sets c []                  hc _       = tt
+    sets c {σ′} {τ′} ((r HT., v) ∷ rest) hc (s , ss) =
+      sets-by c {σ′} {τ′} r v (PF.clobB c (regName r)) refl (hc (regName r)) s , sets c {σ′} {τ′} rest hc ss
+
+    -- the variables' state after an external call: what it clobbers, the
+    -- machine's; the rest, the caller's
+    ext-mix : ∀ c tv xs {s s′ μ μ′ σ τ σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → regs σ (regName (pSp P)) ≡ regs τ (regName (pSp P)) → OkF (regs τ)
+            → PO.ExtLeave c (ext E tv xs s μ) σ σ′ → PF.ExtLeave c (ext E tv xs s′ μ′) τ (st (mix (PF.clobB c) (regs σ′) (regs τ)) (bytes σ′))
+    ext-mix c tv xs {s} {μ = μ} {μ′} {σ} {τ} {σ′} refl hμ hsp okτ (m , ok , si , _ , mi) =
+      (λ a h → trans (m a (above-FO {σ} {τ} a hsp h)) (proj₂ (ext-cong E tv xs s μ μ′ hμ) a)) ,
+      okMixF (PF.clobB c) (regs σ′) (regs τ) (okOF _ ok) okτ ,
+      sets c (HT.fst (ext E tv xs s μ′)) (λ m h → sym (mix-T (PF.clobB c) (regs σ′) (regs τ) m h))
+           (subst (λ ys → PO.SetsIn c ys σ′) (proj₁ (ext-cong E tv xs s μ μ′ hμ)) si) ,
+      (λ n h → mix-F (PF.clobB c) (regs σ′) (regs τ) n h) ,
+      (λ r v i → trans (cong (mod2 (bits (regW r))) (mix-T (PF.clobB c) (regs σ′) (regs τ) (regName r) (modesClobF c r v i))) (mi r v i))
+
+    extR : ∀ {tv args avs args′ avs′ c σ τ σ′ ev} → CallR σ args avs τ args′ avs′
+         → PO.ExtDone tv args avs c σ σ′ ev → lookupM (+ tv) PF.byEntry ≡ HM.Nothing
+         → Σ St (λ τ′ → PF.ExtDone tv args′ avs′ c τ τ′ ev × AfterR c σ τ σ′ τ′)
+    extR {tv} {args} {avs} {c = c} {σ} {τ} {σ′} (hm , ns , refl , refl , okτ) (hn , X , ev) hq =
+      st (mix (PF.clobB c) (regs σ′) (regs τ)) (bytes σ′) ,
+      (hq , ext-mix c tv (realArgs args avs) {μ = PO.enterMem tv σ args avs c} {PF.enterMem tv τ args avs c} {σ} {τ} {σ′}
+                    (entry-eq {σ} {τ} args avs c (ns _ in-here) (ns _ (in-there in-here)))
+                    (mem-eq tv args avs c {σ} {τ} hm (ns _ in-here) (ns _ (in-there in-here))) (ns _ in-here) okτ X , ev) ,
+      (λ a → refl) , (λ m h → sym (mix-T (PF.clobB c) (regs σ′) (regs τ) m h))
+
+    extTail : ∀ {tv σ τ σe} → Same σ τ → PO.ExtLeave (Std []) (ext E tv [] (mod2 PO.spW (PO.spOf σ)) (bytes σ)) σ σe
+            → Σ St (λ τe → PF.ExtLeave (Std []) (ext E tv [] (mod2 PF.spW (PF.spOf τ)) (bytes τ)) τ τe × RetR (lcClobbers cfgO (Std [])) σe τe)
+    extTail {tv} {σ} {τ} {σe} (hr , hm , okσ , okτ) X =
+      st (mix (PF.clobB (Std [])) (regs σe) (regs τ)) (bytes σe) ,
+      ext-mix (Std []) tv [] {μ = bytes σ} {bytes τ} {σ} {τ} {σe} (cong (mod2 PO.spW) (hr (regName (pSp P)))) hm (hr (regName (pSp P))) okτ X ,
+      (λ n h → sym (mix-T (PF.clobB (Std [])) (regs σe) (regs τ) n (kTl (Std []) n (subst (λ (l : List Name) → elem n l ≡ True) (clobOF (Std [])) h)))) ,
+      (λ a → refl) , okMixF (PF.clobB (Std [])) (regs σe) (regs τ) (okOF _ (proj₁ (proj₂ X))) okτ
+
+    -- the variables' state a callee leaves: what it returns, the callee's;
+    -- else what the call clobbers, the machine's; else the caller's
+    module LV (c : Conv) (rs : List Name) (σ τ σe τe σ′ : St) where
+      ρ′ : Name → ℤ
+      ρ′ = mix (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ))
+
+      ρ₂ : Name → ℤ
+      ρ₂ = mix (PF.clobB c) (regs σ′) (regs τ)
+
+      τ′ : St
+      τ′ = st ρ′ (bytes σ′)
+
+      lv-at : ∀ n (b1 b2 : Bool) → elem n rs ≡ b1 → PF.clobB c n ≡ b2 → PF.LeaveB b1 b2 τ τe τ′ n
+      lv-at n True  b2    e1 e2 = mix-T (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e1
+      lv-at n False True  e1 e2 = tt
+      lv-at n False False e1 e2 = trans (mix-F (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e1) (mix-F (PF.clobB c) (regs σ′) (regs τ) n e2)
+
+      lc-by : ∀ n (b : Bool) → elem n rs ≡ b → PO.LeaveB (elem n rs) (PO.clobB c n) σ σe σ′ n
+            → (∀ m → elem m rs ≡ True → regs σe m ≡ regs τe m) → PF.clobB c n ≡ True → regs σ′ n ≡ regs τ′ n
+      lc-by n True  e at hr h =
+        trans (subst (λ b → PO.LeaveB b (PO.clobB c n) σ σe σ′ n) e at) (trans (hr n e) (sym (mix-T (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e)))
+      lc-by n False e at hr h =
+        sym (trans (mix-F (λ m → elem m rs) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) n e) (mix-T (PF.clobB c) (regs σ′) (regs τ) n h))
+
+    leaveR : ∀ {tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
+           → CallR σ args avs τ args′ avs′ → RetR (fRets f) σe τe → PO.Leave c (fRets f) σ σe σ′
+           → Σ St (λ τ′ → PF.Leave c (fRets f) τ τe τ′ × AfterR c σ τ σ′ τ′)
+    leaveR {f = f} {c = c} {σ} {τ} {σe} {τe} {σ′} _ (hm , ns , _ , _ , okτ) (hr , hme , okτe) (m , ok , at , mi) =
+      LV.τ′ c (fRets f) σ τ σe τe σ′ ,
+      ((λ a h → trans (m a (above-FO {σ} {τ} a (ns _ in-here) h)) (hme a)) ,
+       okMixF (λ x → elem x (fRets f)) (regs τe) (mix (PF.clobB c) (regs σ′) (regs τ)) okτe (okMixF (PF.clobB c) (regs σ′) (regs τ) (okOF _ ok) okτ) ,
+       (λ n → LV.lv-at c (fRets f) σ τ σe τe σ′ n (elem n (fRets f)) (PF.clobB c n) refl refl) ,
+       (λ r v i → trans (cong (mod2 (bits (regW r))) (sym (LV.lc-by c (fRets f) σ τ σe τe σ′ (regName r) (elem (regName r) (fRets f)) refl (at (regName r)) hr (modesClobF c r v i)))) (mi r v i))) ,
+      (λ a → refl) , (λ n h → LV.lc-by c (fRets f) σ τ σe τe σ′ n (elem n (fRets f)) refl (at n) hr h)
+
+    tailE : ∀ {σ τ σ′} → Same σ τ → PO.TailEnter σ σ′ → Σ St (λ τ′ → PF.TailEnter τ τ′ × Same σ′ τ′)
+    tailE {σ} {τ} {σ′} (hr , hm , _ , _) (mb , ok , rg , r0 , mi) =
+      σ′ , ((λ a → trans (mb a) (hm a)) , okOF _ ok , (λ n h v → trans (rg n (allSub n h) v) (hr n)) ,
+            subst (λ x → PF.ReadsAs PF.sp0R (mod2 PO.spW x) σ′) (hr (regName (pSp P))) r0 , mi) ,
+      (λ _ → refl) , (λ _ → refl) , ok , okOF _ ok
+
+    retR : ∀ {rs xs xs′ σ τ vs} → RetFR rs xs σ xs′ τ → PO.evalR σ (map argVal xs) ≡ just vs
+         → Σ (List ℕ) (λ vs′ → PF.evalR τ (map argVal xs′) ≡ just vs′ × RetR rs (PO.retSt (map argReg xs) vs σ) (PF.retSt (map argReg xs′) vs′ τ))
+    retR {vs = vs} R ev = vs , proj₁ (R ev) , proj₂ (R ev)
+
+    -- What separation's theorem is for one function, of the program: given
+    -- its blocks' premises and that a return gives every register the
+    -- function returns.
+    RetsIn : Func → Set
+    RetsIn f = ∀ b → In b (fBlocks f) → ∀ xs → bTerm b ≡ TRet xs → ∀ n → elem n (fRets f) ≡ True → In n (map (λ x → regName (argReg x)) xs)
+
+    -- -----------------------------------------------------------------------
+    -- One function: its separation's configuration and the model's laws for
+    -- its views
+
+    module PerFun (sc : SepCfg) (M : SepModel sc F cfgO cfgF RFo RFf)
+      (clobS : ∀ c → scClobbers sc c ≡ lcClobbers cfgF c)
+      (listedO : ∀ c n → PO.clobB c n ≡ True → K sc c n ≡ False
+               → Σ View (λ u → u ∈V viewsOf sc × (K sc c (wn u) ≡ True × Σ ℕ (λ o → Σ Reg (λ p → In (+ o HT., p) (vParts u) × regName p ≡ n)))))
+      -- a state holds a view's registers' bits and no more
+      (rangeOp : ∀ ρ {u o p} → OkO ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p)))
+      (rangeOw : ∀ ρ {u} → OkO ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u)))
+      (rangeFp : ∀ ρ {u o p} → OkF ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p)))
+      (rangeFw : ∀ ρ {u} → OkF ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u)))
+      -- the stack pointer and sp0 are no view's
+      (spNV : NonView sc (regName (pSp P))) (sp0NV : NonView sc sp0Name) where
+      open SepModel M
+      open Rels sc F M using (VS; SRel; r-mem; r-oth; r-part; r-whole; r-rest; r-okO; r-okF; NoPart; whole-eq)
+      open Reads sc F M using (WOK)
+      open RetOKs sc F M using (RetOK; RetApart)
+
+      kT : ∀ c m → K sc c m ≡ True → PF.clobB c m ≡ True
+      kT c m h = kTl c m (subst (λ (l : List Name) → elem m l ≡ True) (clobS c) h)
+
+      -- alike where the variables' call clobbers: alike where separation asks
+      gives : ∀ {c σ′ τ′} → SameMem σ′ τ′ → (∀ m → PF.clobB c m ≡ True → regs σ′ m ≡ regs τ′ m) → SepGives sc c σ′ τ′
+      gives {c} hm hc =
+        sep-gives hm (λ m _ k → hc m (kT c m k)) (λ {u} {o} {p} _ _ k → cong (mod2 (bits (regW p))) (hc (regName p) (kT c _ k)))
+                  (λ {u} _ k → cong (mod2 (WW u)) (hc (wn u) (kT c _ k)))
+
+      call-nv : ∀ n → In n callNs → NonView sc n
+      call-nv _ in-here = spNV
+      call-nv _ (in-there in-here) = sp0NV
+
+      -- not clobbered by the convention: not by the variables' call
+      kF-by : ∀ c m (b : Bool) → PF.clobB c m ≡ b → K sc c m ≡ False → PF.clobB c m ≡ False
+      kF-by c m True  e h = magic (tf (subst (λ (l : List Name) → elem m l ≡ True) (sym (clobS c)) (listedF c m e)) h)
+      kF-by c m False e h = e
+
+      kF : ∀ c m → K sc c m ≡ False → PF.clobB c m ≡ False
+      kF c m = kF-by c m (PF.clobB c m) refl
+
+      -- nor, of a register no view names, by the machine's
+      kO-by : ∀ c m (b : Bool) → PO.clobB c m ≡ b → NonView sc m → K sc c m ≡ False → PO.clobB c m ≡ False
+      kO-none : ∀ {c m} → NonView sc m
+              → Σ View (λ u → u ∈V VS × (K sc c (wn u) ≡ True × Σ ℕ (λ o → Σ Reg (λ p → In (+ o HT., p) (vParts u) × regName p ≡ m)))) → ⊥
+      kO-none nv (u , iu , _ , o , p , t , refl) = lookupPart-some VS iu t (proj₂ nv)
+
+      kO-by c m True  e nv h = magic (kO-none nv (listedO c m e h))
+      kO-by c m False e nv h = e
+
+      kO : ∀ c m → NonView sc m → K sc c m ≡ False → PO.clobB c m ≡ False
+      kO c m = kO-by c m (PO.clobB c m) refl
+
+      -- nor a part neither it nor its whole clobbers
+      kOp-none : ∀ {c u o p} → u ∈V VS → In (+ o HT., p) (vParts u) → K sc c (wn u) ≡ False
+               → Σ View (λ u′ → u′ ∈V VS × (K sc c (wn u′) ≡ True × Σ ℕ (λ o′ → Σ Reg (λ p′ → In (+ o′ HT., p′) (vParts u′) × regName p′ ≡ regName p)))) → ⊥
+      kOp-none {c} iu t kw (u′ , iu′ , kw′ , o′ , p′ , t′ , e) =
+        tf (subst (λ z → K sc c (wn z) ≡ True) (sym (proj₁ (part-uniq iu iu′ t t′ (sym e)))) kw′) kw
+
+      kOp-by : ∀ c {u o p} (b : Bool) → PO.clobB c (regName p) ≡ b → u ∈V VS → In (+ o HT., p) (vParts u)
+             → K sc c (wn u) ≡ False → K sc c (regName p) ≡ False → PO.clobB c (regName p) ≡ False
+      kOp-by c True  e iu t kw kp = magic (kOp-none iu t kw (listedO c _ e kp))
+      kOp-by c False e iu t kw kp = e
+
+      -- nor a whole it does not clobber (no part is a whole)
+      kOw-none : ∀ {c u} → u ∈V VS
+               → Σ View (λ u′ → u′ ∈V VS × (K sc c (wn u′) ≡ True × Σ ℕ (λ o′ → Σ Reg (λ p′ → In (+ o′ HT., p′) (vParts u′) × regName p′ ≡ wn u)))) → DE.⊥
+      kOw-none iu (u′ , iu′ , _ , o′ , p′ , t′ , e) = part-whole iu′ iu t′ e
+
+      kOw-by : ∀ c {u} (b : Bool) → PO.clobB c (wn u) ≡ b → u ∈V VS → K sc c (wn u) ≡ False → PO.clobB c (wn u) ≡ False
+      kOw-by c True  e iu kw = DE.⊥-elim (kOw-none iu (listedO c _ e kw))
+      kOw-by c False e iu kw = e
+
+      -- -----------------------------------------------------------------------
+      -- Separation's world, of the program's calls at depth n
+
+      module AtDepth (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
+
+        sees-call : ∀ {c σ τ gs avs} → Sees sc callNs c σ τ → OkF (regs τ) → CallR σ gs avs τ gs avs
+        sees-call (m , ns , _) o = m , ns , refl , refl , o
+
+        after-gives : ∀ {c σ τ σ′} {X : St → Set} → Σ St (λ τ′ → X τ′ × AfterR c σ τ σ′ τ′) → Σ St (λ τ′ → X τ′ × SepGives sc c σ′ τ′)
+        after-gives (τ′ , d , (hm , hc)) = τ′ , d , gives hm hc
+
+        SW : SepWorld sc F
+        SW = record
+          { cfgO = cfgO ; cfgF = cfgF ; RFo = RFo ; RFf = RFf ; model = M ; Wo = PO.callsAt n ; Wf = PF.callsAt n
+          ; c-okO = λ d _ → done-okO n d ; c-okF = λ d _ → done-okF n d
+          ; callNames = callNs ; call-nv = call-nv
+          ; c-step = λ {tv} {gs} {avs} {c} {σ} {τ} {σ′} {e} s o d →
+              after-gives {c} {σ} {τ} {σ′} {λ τ′ → done (PF.callsAt n) tv gs avs c τ τ′ e} (cs (sees-call s o) d)
+          ; c-cut = λ s o k → cc (sees-call s o) k
+          ; c-keepF = λ {tv} {gs} {avs} {c} d m h → keepF n m d (kF c m h)
+          ; c-keepO = λ {tv} {gs} {avs} {c} d m nv h → keepO n m d (kO c m nv h)
+          ; c-keepO-part = λ {tv} {gs} {avs} {c} d {u} {o} {p} iu t kw kp →
+              cong (mod2 (bits (regW p))) (keepO n (regName p) d (kOp-by c (PO.clobB c (regName p)) refl iu t kw kp))
+          ; c-keepO-bits = λ {tv} {gs} {avs} {c} d {u} iu kw i _ →
+              cong (λ z → bitAt (mod2 (WW u) z) i) (keepO n (wn u) d (kOw-by c (PO.clobB c (wn u)) refl iu kw)) }
+
+      -- -----------------------------------------------------------------------
+      -- A return: its registers written in both register files, each
+      -- separation's assignment (Sep.Assign), in the world with no calls
+
+      open Assigns sc F (bare M) using (asg-rel)
+
+      -- the holders after a return's writes
+      hw : List Reg → List ℕ → Held → Held
+      hw (g ∷ gs) (v ∷ vs) h = wrote VS (hw gs vs h) (regName g)
+      hw (g ∷ gs) []       h = h
+      hw []       _        h = h
+
+      -- values of their registers' widths
+      Fits : List Reg → List ℕ → Set
+      Fits (g ∷ gs) (v ∷ vs) = (v ℕ.< 2 ℕ.^ bits (regW g)) × Fits gs vs
+      Fits (g ∷ gs) []       = ⊤
+      Fits []       _        = ⊤
+
+      rets-rel : ∀ gs vs {h σ τ} → SRel h σ τ → Fits gs vs → (∀ g → In g gs → WOK g)
+               → SRel (hw gs vs h) (PO.retSt gs vs σ) (PF.retSt gs vs τ)
+      rets-rel (g ∷ gs) (v ∷ vs) R (lt , fs) wk = asg-rel (rets-rel gs vs R fs (λ g′ i → wk g′ (in-there i))) g v lt (wk g in-here)
+      rets-rel (g ∷ gs) []       R _ _ = R
+      rets-rel []       _        R _ _ = R
+
+      bind-cons′ : ∀ (m : Maybe ℕ) (ms : Maybe (List ℕ)) vs → (m >>= λ v → ms >>= λ ws → just (v ∷ ws)) ≡ just vs
+                 → Σ ℕ (λ v → Σ (List ℕ) (λ ws → (vs ≡ v ∷ ws) × ((m ≡ just v) × (ms ≡ just ws))))
+      bind-cons′ (just v) (just ws) .(v ∷ ws) refl = v , ws , refl , refl , refl
+      bind-cons′ (just v) nothing   vs ()
+      bind-cons′ nothing  ms        vs ()
+
+      fits-by : ∀ σ x (xs : List Arg) vs → (argVal x ∶ regW (argReg x))
+              → (∀ ws → PO.evalR σ (map argVal xs) ≡ just ws → Fits (map argReg xs) ws)
+              → Σ ℕ (λ v → Σ (List ℕ) (λ ws → (vs ≡ v ∷ ws) × ((Meaning.eval (mach F σ) (argVal x) ≡ just v) × (PO.evalR σ (map argVal xs) ≡ just ws))))
+              → Fits (argReg x ∷ map argReg xs) vs
+      fits-by σ x xs .(v ∷ ws) ty ih (v , ws , refl , e1 , e2) = range (mach F σ) ty e1 , ih ws e2
+
+      vfits : ∀ σ (xs : List Arg) vs → (∀ x → In x xs → (argVal x ∶ regW (argReg x))) → PO.evalR σ (map argVal xs) ≡ just vs
+           → Fits (map argReg xs) vs
+      vfits σ []       .[] ty refl = tt
+      vfits σ (x ∷ xs) vs  ty ev =
+        fits-by σ x xs vs (ty x in-here) (λ ws e → vfits σ xs ws (λ y i → ty y (in-there i)) e)
+          (bind-cons′ (Meaning.eval (mach F σ) (argVal x)) (PO.evalR σ (map argVal xs)) vs ev)
+
+      -- a name other than another
+      ne-by : ∀ (a b : String) → ¬ (b ≡ a) → (c : Bool) → (a == b) ≡ c → (a == b) ≡ False
+      ne-by a b ne True  e = DE.⊥-elim (ne (sym (eqS a b e)))
+      ne-by a b ne False e = e
+
+      -- a part not held by its whole stays so, but where its whole is written
+      pk-in2 : ∀ {u o p v m} → u ∈V VS → In (+ o HT., p) (vParts u) → v ∈V VS → wn v ≡ m → ¬ (m ≡ wn u)
+             → ∀ {x} p′ → In (x HT., p′) (vParts v) → regName p′ ≡ regName p → ∃[ o′ ] (x ≡ + o′) → DE.⊥
+      pk-in2 iu t iv ev nw p′ t′ e (o′ , refl) = nw (trans (sym ev) (cong wn (proj₁ (part-uniq iv iu t′ t e))))
+
+      pk-in : ∀ {u o p v m} → u ∈V VS → In (+ o HT., p) (vParts u) → v ∈V VS → wn v ≡ m → ¬ (m ≡ wn u)
+            → ∃[ op ] (In op (vParts v) × regName (HT.snd op) ≡ regName p) → DE.⊥
+      pk-in iu t iv ev nw ((x HT., p′) , t′ , e) = pk-in2 iu t iv ev nw p′ t′ e (off-nat sc iv t′)
+
+      pk-set : ∀ {u o p v} h m → u ∈V VS → In (+ o HT., p) (vParts u) → v ∈V VS → wn v ≡ m → ¬ (m ≡ wn u)
+             → (m ≡ regName p ⊎ isWhole (heldAt h (regName p)) ≡ False)
+             → (heldAt (setAll InWhole (partNames v) h) (regName p) ≡ InWhole × In (regName p) (partNames v))
+               ⊎ heldAt (setAll InWhole (partNames v) h) (regName p) ≡ heldAt h (regName p)
+             → isWhole (heldAt (setAll InWhole (partNames v) h) (regName p)) ≡ False
+      pk-set {v = v} h m iu t iv ev nw q (inj₁ (_ , i)) = DE.⊥-elim (pk-in iu t iv ev nw (in-mapH-inv (λ op → regName (HT.snd op)) (vParts v) i))
+      pk-set h m iu t iv ev nw (inj₂ nw′) (inj₂ e) = trans (cong isWhole e) nw′
+      pk-set h m iu t iv ev nw (inj₁ mp′) (inj₂ e) = DE.⊥-elim (part-whole iu iv t (trans (sym mp′) (sym ev)))
+
+      pk-ins : ∀ {p} h m → (b : Bool) → (regName p == m) ≡ b → (m ≡ regName p ⊎ isWhole (heldAt h (regName p)) ≡ False)
+             → isWhole (heldAt (insertNM m InPart h) (regName p)) ≡ False
+      pk-ins {p} h m True  e _ =
+        cong isWhole (subst (λ z → heldAt (insertNM m InPart h) z ≡ InPart) (sym (eqS (regName p) m e)) (held-ins-same m InPart h))
+      pk-ins {p} h m False e (inj₂ nw′) = trans (cong isWhole (held-ins-other (regName p) m InPart h e)) nw′
+      pk-ins {p} h m False e (inj₁ mp′) = magic (T≢F (eqS-refl (regName p)) (subst (λ z → (regName p == z) ≡ False) mp′ e))
+
+      pk-by : ∀ {u o p} h m → u ∈V VS → In (+ o HT., p) (vParts u) → ¬ (m ≡ wn u) → (m ≡ regName p ⊎ isWhole (heldAt h (regName p)) ≡ False)
+            → ∀ mw → lookupWhole VS m ≡ mw → ∀ mp → lookupPart VS m ≡ mp → isWhole (heldAt (wroteBy mw mp m h) (regName p)) ≡ False
+      pk-by {p = p} h m iu t nw q (HM.Just v) ew mp ep =
+        pk-set h m iu t (proj₁ (lookupWhole-in VS m ew)) (proj₂ (lookupWhole-in VS m ew)) nw q (set-or InWhole (partNames v) h (regName p))
+      pk-by {p = p} h m iu t nw q HM.Nothing ew (HM.Just _) ep = pk-ins {p} h m (regName p == m) refl q
+      pk-by h m iu t nw (inj₂ nw′) HM.Nothing ew HM.Nothing ep = nw′
+      pk-by h m iu t nw (inj₁ mp′) HM.Nothing ew HM.Nothing ep = magic (lookupPart-some VS iu t (subst (λ z → lookupPart VS z ≡ HM.Nothing) mp′ ep))
+
+      pk : ∀ {u o p} h m → u ∈V VS → In (+ o HT., p) (vParts u) → ¬ (m ≡ wn u) → (m ≡ regName p ⊎ isWhole (heldAt h (regName p)) ≡ False)
+         → isWhole (heldAt (wrote VS h m) (regName p)) ≡ False
+      pk h m iu t nw q = pk-by h m iu t nw q _ refl _ refl
+
+      -- a whole with no newer part stays so, but where a part is written
+      wk-at : ∀ {u v o p} h m → u ∈V VS → v ∈V VS → wn v ≡ m → In (+ o HT., p) (vParts u) → (m ≡ wn u ⊎ NoPart h u)
+            → (heldAt (setAll InWhole (partNames v) h) (regName p) ≡ InWhole × In (regName p) (partNames v))
+              ⊎ heldAt (setAll InWhole (partNames v) h) (regName p) ≡ heldAt h (regName p)
+            → isPart (heldAt (setAll InWhole (partNames v) h) (regName p)) ≡ False
+      wk-at h m iu iv ev t q (inj₁ (e , _)) = cong isPart e
+      wk-at h m iu iv ev t (inj₂ np) (inj₂ e) = trans (cong isPart e) (np t)
+      wk-at {u} {v} {o} {p} h m iu iv ev t (inj₁ mu) (inj₂ e) =
+        cong isPart (set-in InWhole (partNames v) h (regName p)
+          (in-mapH (λ op → regName (HT.snd op)) (vParts v) (subst (λ z → In (+ o HT., p) (vParts z)) (sym (whole-uniq iv iu (trans ev mu))) t)))
+
+      wk-by : ∀ {u} h m → u ∈V VS → (∀ {o p} → In (+ o HT., p) (vParts u) → ¬ (m ≡ regName p)) → (m ≡ wn u ⊎ NoPart h u)
+            → ∀ mw → lookupWhole VS m ≡ mw → ∀ mp → lookupPart VS m ≡ mp → NoPart (wroteBy mw mp m h) u
+      wk-by h m iu np q (HM.Just v) ew mp ep {o} {p} t =
+        wk-at h m iu (proj₁ (lookupWhole-in VS m ew)) (proj₂ (lookupWhole-in VS m ew)) t q (set-or InWhole (partNames v) h (regName p))
+      wk-by h m iu np (inj₂ nh) HM.Nothing ew (HM.Just _) ep {o} {p} t =
+        trans (cong isPart (held-ins-other (regName p) m InPart h (ne-by (regName p) m (np t) (regName p == m) refl))) (nh t)
+      wk-by h m iu np (inj₂ nh) HM.Nothing ew HM.Nothing ep t = nh t
+      wk-by h m iu np (inj₁ mu) HM.Nothing ew mp ep t = magic (lookupWhole-some VS iu (subst (λ z → lookupWhole VS z ≡ HM.Nothing) mu ew))
+
+      wk : ∀ {u} h m → u ∈V VS → (∀ {o p} → In (+ o HT., p) (vParts u) → ¬ (m ≡ regName p)) → (m ≡ wn u ⊎ NoPart h u)
+         → NoPart (wrote VS h m) u
+      wk h m iu np q = wk-by h m iu np q _ refl _ refl
+
+      -- after a return's writes: a part returned is not held by its whole,
+      -- where no whole of it is returned; a whole returned has no newer part,
+      -- where no part of it is
+      part-hw : ∀ {u o p} gs vs h → u ∈V VS → In (+ o HT., p) (vParts u) → SameLen gs vs → ∀ {gp} → In gp gs → regName gp ≡ regName p
+              → (∀ g → In g gs → ¬ (regName g ≡ wn u)) → isWhole (heldAt (hw gs vs h) (regName p)) ≡ False
+      part-hw (g ∷ gs) (v ∷ vs) h iu t (sl-cons l) in-here      e nw = pk (hw gs vs h) (regName g) iu t (nw g in-here) (inj₁ e)
+      part-hw (g ∷ gs) (v ∷ vs) h iu t (sl-cons l) (in-there i) e nw =
+        pk (hw gs vs h) (regName g) iu t (nw g in-here) (inj₂ (part-hw gs vs h iu t l i e (λ g′ j → nw g′ (in-there j))))
+
+      whole-hw : ∀ {u} gs vs h → u ∈V VS → SameLen gs vs → ∀ {gw} → In gw gs → regName gw ≡ wn u
+               → (∀ g → In g gs → ∀ {o p} → In (+ o HT., p) (vParts u) → ¬ (regName g ≡ regName p)) → NoPart (hw gs vs h) u
+      whole-hw (g ∷ gs) (v ∷ vs) h iu (sl-cons l) in-here      e np = wk (hw gs vs h) (regName g) iu (np g in-here) (inj₁ e)
+      whole-hw (g ∷ gs) (v ∷ vs) h iu (sl-cons l) (in-there i) e np =
+        wk (hw gs vs h) (regName g) iu (np g in-here) (inj₂ (whole-hw gs vs h iu l i e (λ g′ j → np g′ (in-there j))))
+
+      -- related, and every view's register in both, at its width: the same
+      ret-part : ∀ {H σ′ τ′} → SRel H σ′ τ′ → ∀ {u x p} → u ∈V VS → In (x HT., p) (vParts u)
+               → (∀ {o} → In (+ o HT., p) (vParts u) → isWhole (heldAt H (regName p)) ≡ False) → ∃[ o ] (x ≡ + o)
+               → regs σ′ (regName p) ≡ regs τ′ (regName p)
+      ret-part {H} {σ′} {τ′} Rf iu t pc (o , refl) =
+        trans (rangeOp (regs σ′) (r-okO Rf) iu t) (trans (cong +_ (sym (r-part Rf iu t (pc t)))) (sym (rangeFp (regs τ′) (r-okF Rf) iu t)))
+
+      ret-by : ∀ {H σ′ τ′} → SRel H σ′ τ′ → ∀ n
+             → (∀ {u} → u ∈V VS → wn u ≡ n → NoPart H u)
+             → (∀ {u o p} → u ∈V VS → In (+ o HT., p) (vParts u) → regName p ≡ n → isWhole (heldAt H (regName p)) ≡ False)
+             → ∀ mw → lookupWhole VS n ≡ mw → ∀ mp → lookupPart VS n ≡ mp → regs σ′ n ≡ regs τ′ n
+      ret-by {H} {σ′} {τ′} Rf n wc pc (HM.Just u) ew mp ep =
+        subst (λ z → regs σ′ z ≡ regs τ′ z) (proj₂ (lookupWhole-in VS n ew))
+          (trans (rangeOw (regs σ′) (r-okO Rf) (proj₁ (lookupWhole-in VS n ew)))
+            (trans (cong +_ (sym (whole-eq Rf (proj₁ (lookupWhole-in VS n ew)) (wc (proj₁ (lookupWhole-in VS n ew)) (proj₂ (lookupWhole-in VS n ew))))))
+                   (sym (rangeFw (regs τ′) (r-okF Rf) (proj₁ (lookupWhole-in VS n ew))))))
+      ret-by {H} {σ′} {τ′} Rf n wc pc HM.Nothing ew (HM.Just (u HT., (x HT., p))) ep =
+        subst (λ z → regs σ′ z ≡ regs τ′ z) (proj₂ (proj₂ (lookupPart-in VS n ep)))
+          (ret-part Rf (proj₁ (lookupPart-in VS n ep)) (proj₁ (proj₂ (lookupPart-in VS n ep)))
+                    (λ t → pc (proj₁ (lookupPart-in VS n ep)) t (proj₂ (proj₂ (lookupPart-in VS n ep))))
+                    (off-nat sc (proj₁ (lookupPart-in VS n ep)) (proj₁ (proj₂ (lookupPart-in VS n ep)))))
+      ret-by Rf n wc pc HM.Nothing ew HM.Nothing ep = r-oth Rf n ew ep
+
+      wok-by : ∀ (xs : List Arg) → (∀ x → In x xs → (argVal x ∶ regW (argReg x)) × WOK (argReg x)) → ∀ g → ∃[ x ] (In x xs × argReg x ≡ g) → WOK g
+      wok-by xs tw .(argReg x) (x , ix , refl) = proj₂ (tw x ix)
+      wok-of : ∀ (xs : List Arg) → (∀ x → In x xs → (argVal x ∶ regW (argReg x)) × WOK (argReg x)) → ∀ g → In g (map argReg xs) → WOK g
+      wok-of xs tw g i = wok-by xs tw g (in-mapH-inv argReg xs i)
+
+      cov-by : ∀ (xs : List Arg) n → ∃[ x ] (In x xs × regName (argReg x) ≡ n) → Σ Reg (λ g → In g (map argReg xs) × regName g ≡ n)
+      cov-by xs n (x , ix , e) = argReg x , in-mapH argReg xs ix , e
+
+      cov-at : ∀ (xs : List Arg) n → In n (map (λ x → regName (argReg x)) xs) → Σ Reg (λ g → In g (map argReg xs) × regName g ≡ n)
+      cov-at xs n i = cov-by xs n (in-mapH-inv (λ x → regName (argReg x)) xs i)
+
+      ret-n : ∀ gs vs h {σ′ τ′} → SRel (hw gs vs h) σ′ τ′ → RetApart gs → SameLen gs vs → ∀ n → Σ Reg (λ g → In g gs × regName g ≡ n)
+            → regs σ′ n ≡ regs τ′ n
+      ret-n gs vs h Rf ap sl n (g , ig , e) =
+        ret-by Rf n (λ iu ew → whole-hw gs vs h iu sl ig (trans e (sym ew)) (λ g′ ig′ t eq → ap ig′ ig iu t eq (trans e (sym ew))))
+                    (λ iu t ep → part-hw gs vs h iu t sl ig (trans e (sym ep)) (λ g′ ig′ eqw → ap ig ig′ iu t (trans e (sym ep)) eqw))
+                    _ refl _ refl
+
+      ret-fin2 : ∀ (rs : List Name) (xs : List Arg) {h σ′ τ′ vs} → SRel (hw (map argReg xs) vs h) σ′ τ′ → RetApart (map argReg xs)
+               → (∀ n → elem n rs ≡ True → In n (map (λ x → regName (argReg x)) xs)) → SameLen (map argReg xs) vs → RetR rs σ′ τ′
+      ret-fin2 rs xs {h} {vs = vs} Rf ap cov sl = (λ n hn → ret-n (map argReg xs) vs h Rf ap sl n (cov-at xs n (cov n hn))) , r-mem Rf , r-okF Rf
+
+      -- A return: what the function returns, alike.
+      ret-of : ∀ {rs xs xs′ σ τ h} → SRel h σ τ → RetOK (TRet xs)
+             → (∀ {vs} → PO.evalR σ (map argVal xs) ≡ just vs → PF.evalR τ (map argVal xs′) ≡ just vs)
+             → map argReg xs′ ≡ map argReg xs → (∀ n → elem n rs ≡ True → In n (map (λ x → regName (argReg x)) xs))
+             → RetFR rs xs σ xs′ τ
+      ret-of {rs} {xs} {xs′} {σ} {τ} {h} R (tw , ap) evs hg cov {vs} ev =
+        evs ev ,
+        subst (λ gs → RetR rs (PO.retSt (map argReg xs) vs σ) (PF.retSt gs vs τ)) (sym hg)
+          (ret-fin2 rs xs {h} (rets-rel (map argReg xs) vs R (vfits σ xs vs (λ x i → proj₁ (tw x i)) ev) (wok-of xs tw)) ap cov
+                    (retR-len cfgO F RFo σ xs vs ev))
+
+      -- -----------------------------------------------------------------------
+      -- A jump out of the function hands on the same state (every holder in
+      -- both)
+
+      -- the same state: related with every holder in both
+      sync-of-same : ∀ {σ τ} → Same σ τ → SRel emptyNM σ τ
+      sync-of-same {σ} {τ} (hr , hm , okσ , okτ) = record
+        { r-mem   = hm
+        ; r-oth   = λ n _ _ → hr n
+        ; r-part  = λ {v} {o} {p} iu t _ → cong (mod2 (bits (regW p))) (sym (hr (regName p)))
+        ; r-whole = λ {v} {o} {p} iu t _ →
+            trans (cong (λ z → slice o (bits (regW p)) (mod2 (WW v) z)) (sym (hr (wn v)))) (sym (view-read (regs σ) iu t okσ))
+        ; r-rest  = λ {v} iu i _ _ → cong (λ z → bitAt (mod2 (WW v) z) i) (sym (hr (wn v)))
+        ; r-okO   = okσ
+        ; r-okF   = okτ }
+
+      sync-same : ∀ {σ τ} → SRel emptyNM σ τ → Same σ τ
+      sync-same R = (λ n → ret-by R n (λ iu ew t → refl) (λ iu t ep → refl) _ refl _ refl) , r-mem R , r-okO R , r-okF R
+
+      -- An address no block is at: no key of a map of the blocks.
+      ln-by : ∀ {A : Set} k j (w : A) m v (c : Bool) → (k == j) ≡ c → In (k HT., v) ((j HT., w) ∷ m)
+            → (∀ {v′} → In (k HT., v′) m → lookupM k m ≡ HM.Nothing → ⊥) → (if c then HM.Just w else lookupM k m) ≡ HM.Nothing → ⊥
+      ln-by k j w m v True  c i ih ()
+      ln-by k .k w m .w False c in-here ih e = T≢F (eqReflexivity k) c
+      ln-by k j w m v False c (in-there i) ih e = ih i e
+
+      lookup-none-in : ∀ {A : Set} k (m : List (Integer HT.× A)) {v} → In (k HT., v) m → lookupM k m ≡ HM.Nothing → ⊥
+      lookup-none-in k ((j HT., w) ∷ m) {v} i e = ln-by k j w m v (k == j) refl i (lookup-none-in k m) e
+
+      block-none : ∀ {a b} bs → lookupM a (byAddr bs) ≡ HM.Nothing → In b bs → bStart b ≡ a → ⊥
+      block-none {a} {b} bs lk ib refl =
+        lookup-none-in (bStart b) (byAddr bs)
+          (rev-in′ [] (map (λ y → (bStart y HT., y)) bs) (inj₁ (in-map′ (λ y → (bStart y HT., y)) b bs ib))) lk
+
+      nj : ∀ {A : Set} {x : HM.Maybe A} {y : A} → x ≡ HM.Nothing → x ≡ HM.Just y → ⊥
+      nj refl ()
+
+      module SepFun (f : Func) (ee : scEntry sc ≡ fEntry f) (oks : ∀ b → In b (fBlocks f) → RetOKs.BlockOK sc F M b) (ri : RetsIn f)
+                    (n : ℕ) (cs : CallsSim n) (cc : CallsCut n) where
+        open AtDepth n cs cc using (SW)
+        open Separate sc F SW (fBlocks f) using (separate-entry; SMatch; sRet; sEnd; sOut; sCut; Hin; ins; ins-key; look-none)
+        module GO = Graph cfgO F RFo (PO.callsAt n)
+        module GF = Graph cfgF F RFf (PF.callsAt n)
+        open Ends sc F SW using (weaken)
+
+        bs : List Block
+        bs = fBlocks f
+
+        ik-none : ∀ {a} → lookupM a (byAddr bs) ≡ HM.Nothing → Σ Block (λ b → In b bs × eqI (bStart b) a ≡ True) → ⊥
+        ik-none {a} lk (b , ib , c) = block-none bs lk ib (eqI-sound (bStart b) a c)
+
+        ins-none-by : ∀ {a} → lookupM a (byAddr bs) ≡ HM.Nothing → (m : HM.Maybe Held) → insAt ins a ≡ m → insAt ins a ≡ HM.Nothing
+        ins-none-by lk HM.Nothing  e = e
+        ins-none-by {a} lk (HM.Just h) e = magic (ik-none lk (ins-key a h e))
+
+        ins-none : ∀ {a} → lookupM a (byAddr bs) ≡ HM.Nothing → insAt ins a ≡ HM.Nothing
+        ins-none lk = ins-none-by lk _ refl
+
+        ent-ne-by : ∀ {a b} → lookupM a (byAddr bs) ≡ HM.Nothing → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b
+                  → (c : Bool) → eqI a (scEntry sc) ≡ c → eqI a (scEntry sc) ≡ False
+        ent-ne-by {a} lk lb True  c = magic (nj (subst (λ z → lookupM z (byAddr bs) ≡ HM.Nothing) (eqI-sound a (scEntry sc) c) lk) lb)
+        ent-ne-by lk lb False c = c
+
+        -- at a jump out of the function, not to its entry: every holder in both
+        out-same : ∀ {a σ τ b} → SRel (Hin a) σ τ → lookupM a (byAddr bs) ≡ HM.Nothing → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b → Same σ τ
+        out-same {a} {σ} {τ} R lk lb =
+          sync-same (subst (λ c → SRel (if c then unionNM (atEntry sc VS) emptyNM else emptyNM) σ τ) (ent-ne-by lk lb (eqI a (scEntry sc)) refl)
+                      (subst (λ m → SRel (fromMaybe (start sc VS a emptyNM) m) σ τ) (ins-none lk) R))
+
+        mutual
+          runs-out : ∀ {a σ e a′ σ′} → GO.Runs bs a σ e (fOut a′ σ′) → lookupM a′ (byAddr bs) ≡ HM.Nothing
+          runs-out (GO.rOut lk) = lk
+          runs-out (GO.rBlock lk x g th) = then-out th
+
+          then-out : ∀ {nx σ e a′ σ′} → GO.Then bs nx σ e (fOut a′ σ′) → lookupM a′ (byAddr bs) ≡ HM.Nothing
+          then-out (GO.tTo r) = runs-out r
+
+        rets-cov : ∀ {xs} → Σ Block (λ b → In b bs × (bTerm b ≡ TRet xs)) → ∀ m → elem m (fRets f) ≡ True → In m (map (λ x → regName (argReg x)) xs)
+        rets-cov {xs} (b , ib , eb) = ri b ib xs eb
+
+        fin-of : ∀ {b σ e fin fin′} → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b → GO.Runs bs (scEntry sc) σ e fin → SMatch fin fin′
+               → FinR (fRets f) fin fin′
+        fin-of lb r (sRet {h} {xs} {ys} {σ′} {τ′} R rok evs hg) =
+          fr-ret (ret-of {fRets f} R rok
+                  (λ ev → trans (sym (eval-world cfgF F RFf (PF.callsAt n) τ′ (map argVal ys))) (evs (trans (eval-world cfgO F RFo (PO.callsAt n) σ′ (map argVal xs)) ev)))
+                  hg (rets-cov (runs-ret cfgO F RFo (PO.callsAt n) r)))
+        fin-of lb r (sEnd _) = fr-end
+        fin-of lb r sCut     = fr-cut
+        fin-of lb r (sOut R) = fr-out (out-same R (runs-out r) lb)
+
+        sn-by : ∀ {a} (c : Bool) → null (viewsOf sc) ≡ c → lookupM a (byAddr bs) ≡ HM.Nothing
+              → lookupM a (byAddr (if c then bs else map (rewriteB sc (viewsOf sc) ins) bs)) ≡ HM.Nothing
+        sn-by True  _ lk = lk
+        sn-by False _ lk = look-none bs oks lk
+
+        sep-none : ∀ {a} → lookupM a (byAddr bs) ≡ HM.Nothing → lookupM a (byAddr (separate sc bs)) ≡ HM.Nothing
+        sep-none lk = sn-by (null (viewsOf sc)) refl lk
+
+        -- the entry no block's: the run jumps out at once, or is cut
+        none-sim : ∀ {σ τ e fin} → lookupM (fEntry f) (byAddr bs) ≡ HM.Nothing → Same σ τ → GO.Runs bs (fEntry f) σ e fin
+                 → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR (fRets f) fin fin′)
+        none-sim lk S GO.rCut               = fCut , GF.rCut , fr-cut
+        none-sim lk S (GO.rOut _)           = _ , GF.rOut (sep-none lk) , fr-out S
+        none-sim lk S (GO.rStop lb _)       = magic (nj lk lb)
+        none-sim lk S (GO.rStopIn lb _)     = magic (nj lk lb)
+        none-sim lk S (GO.rBlock lb _ _ _)  = magic (nj lk lb)
+
+        two : ∀ {b σ τ e fin} → lookupM (scEntry sc) (byAddr bs) ≡ HM.Just b → (r : GO.Runs bs (scEntry sc) σ e fin)
+            → Σ Final (λ f′ → GF.Runs (separate sc bs) (scEntry sc) τ e f′ × SMatch fin f′)
+            → Σ Final (λ f′ → GF.Runs (separate sc bs) (fEntry f) τ e f′ × FinR (fRets f) fin f′)
+        two {τ = τ} {e} lb r (f′ , ro , m) = f′ , subst (λ z → GF.Runs (separate sc bs) z τ e f′) ee ro , fin-of lb r m
+
+        by-lk : ∀ {σ τ e fin} (m : HM.Maybe Block) → lookupM (fEntry f) (byAddr bs) ≡ m → Same σ τ → GO.Runs bs (fEntry f) σ e fin
+              → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR (fRets f) fin fin′)
+        by-lk HM.Nothing  lk S r = none-sim lk S r
+        by-lk {σ} {τ} {e} {fin} (HM.Just b) lk S r =
+          two (subst (λ z → lookupM z (byAddr bs) ≡ HM.Just b) (sym ee) lk) (subst (λ z → GO.Runs bs z σ e fin) (sym ee) r)
+              (separate-entry oks (weaken (sync-of-same S) (λ iu t → inj₁ refl)) (subst (λ z → GO.Runs bs z σ e fin) (sym ee) r))
+
+        fun-sim : ∀ {σ τ e fin} → Same σ τ → GO.Runs bs (fEntry f) σ e fin
+                → Σ Final (λ fin′ → GF.Runs (separate sc bs) (fEntry f) τ e fin′ × FinR (fRets f) fin fin′)
+        fun-sim S r = by-lk (lookupM (fEntry f) (byAddr bs)) refl S r
+
+      -- separate's theorem, of one function, as linking asks it
+      sep-fun : ∀ f → scEntry sc ≡ fEntry f → (∀ b → In b (fBlocks f) → RetOKs.BlockOK sc F M b) → RetsIn f
+              → FunSim f (MkFunc (fEntry f) (separate sc (fBlocks f)) (fRets f))
+      sep-fun f ee oks ri n cs cc S r = SepFun.fun-sim f ee oks ri n cs cc S r
+
+    -- -----------------------------------------------------------------------
+    -- The whole program: each function separated with its configuration
+
+    -- What one function asks: its configuration at its entry, the model's
+    -- laws for its views, its blocks' premises, its returns.
+    record SepFn (sc : SepCfg) (f : Func) : Set₁ where
+      field
+        sf-M       : SepModel sc F cfgO cfgF RFo RFf
+        sf-entry   : scEntry sc ≡ fEntry f
+        sf-clob    : ∀ c → scClobbers sc c ≡ lcClobbers cfgF c
+        sf-listed  : ∀ c n → PO.clobB c n ≡ True → K sc c n ≡ False
+                   → Σ View (λ u → u ∈V viewsOf sc × (K sc c (wn u) ≡ True × Σ ℕ (λ o → Σ Reg (λ p → In (+ o HT., p) (vParts u) × regName p ≡ n))))
+        sf-rangeOp : ∀ ρ {u o p} → OkO ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p))
+        sf-rangeOw : ∀ ρ {u} → OkO ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u))
+        sf-rangeFp : ∀ ρ {u o p} → OkF ρ → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ρ (regName p) ≡ + mod2 (bits (regW p)) (ρ (regName p))
+        sf-rangeFw : ∀ ρ {u} → OkF ρ → u ∈V viewsOf sc → ρ (wn u) ≡ + mod2 (WW u) (ρ (wn u))
+        sf-spNV    : NonView sc (regName (pSp P))
+        sf-sp0NV   : NonView sc sp0Name
+        sf-oks     : ∀ b → In b (fBlocks f) → RetOKs.BlockOK sc F sf-M b
+        sf-rets    : RetsIn f
+
+    sepF : (Func → SepCfg) → Func → Func
+    sepF scOf f = MkFunc (fEntry f) (separate (scOf f) (fBlocks f)) (fRets f)
+
+    module Whole (scOf : Func → SepCfg) (prog-eq : progQ ≡ map (sepF scOf) progP)
+      (fnOK : ∀ tv f → lookupM (+ tv) PO.byEntry ≡ HM.Just f → SepFn (scOf f) f)
+      -- a tail call returns at least what its caller returns (checked)
+      (tailSub : ∀ {n tv f σ e a σ1} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
+               → Graph.Runs cfgO F RFo (PO.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+               → ∀ m → elem m (fRets f) ≡ True → elem m (PO.bodyRets a) ≡ True) where
+      open Mapped (sepF scOf) (λ f → refl) prog-eq
+
+      fun-of : ∀ f → SepFn (scOf f) f → FunSim f (sepF scOf f)
+      fun-of f S =
+        PerFun.sep-fun (scOf f) (SepFn.sf-M S) (SepFn.sf-clob S) (SepFn.sf-listed S)
+          (SepFn.sf-rangeOp S) (SepFn.sf-rangeOw S) (SepFn.sf-rangeFp S) (SepFn.sf-rangeFw S) (SepFn.sf-spNV S) (SepFn.sf-sp0NV S)
+          f (SepFn.sf-entry S) (SepFn.sf-oks S) (SepFn.sf-rets S)
+
+      funs : ∀ tv f → lookupM (+ tv) PO.byEntry ≡ HM.Just f → Found tv f
+      funs tv f e = found (sepF scOf f) (found-at tv f e) (fun-of f (fnOK tv f e)) refl
+
+      tailR : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
+            → Graph.Runs cfgO F RFo (PO.callsAt n) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+            → RetR (PO.bodyRets a) σe τe → RetR (fRets f) σe τe
+      tailR {n} h r (hr , hm) = (λ m i → hr m (tailSub {n} h r m i)) , hm
+
+      open Theorem funs outside-map enterR leaveR extR extTail
+        (λ {rs} {xs} {xs′} {σ} {τ} {vs} → retR {rs} {xs} {xs′} {σ} {τ} {vs}) tailE
+        (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public

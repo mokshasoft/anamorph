@@ -12,7 +12,7 @@ open import Haskell.Law.Eq.Def using (equality)
 open import Haskell.Prim using (magic)
 open import Haskell.Data.Maybe using (fromMaybe)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
-import Data.Sum.Base
+import           Data.Sum.Base
 open import Data.Product.Base using () renaming (_×_ to _×ˢ_; _,_ to _,ˢ_; proj₁ to p₁; proj₂ to p₂)
 open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst)
 

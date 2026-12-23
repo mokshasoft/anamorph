@@ -71,6 +71,7 @@ import Anamorph.Flow.Sep.Sync
 import Anamorph.Flow.Sep.Stmt
 import Anamorph.Flow.Sep.End
 import Anamorph.Flow.Sep.Graph
+import Anamorph.Flow.Sep.Link
 import Anamorph.Flow.Webs
 import Anamorph.Flow.Cases
 import Anamorph.Flow.Cases.Points

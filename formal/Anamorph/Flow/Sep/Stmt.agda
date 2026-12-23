@@ -10,9 +10,9 @@
 module Anamorph.Flow.Sep.Stmt where
 
 open import Haskell.Prelude using (Bool; True; False; String; any; map; fst; snd)
-import Haskell.Prelude as HP
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prelude as HP
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_; magic)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -41,6 +41,7 @@ open import Anamorph.Flow.Sep.Assign using (module Assigns)
 open import Anamorph.Flow.Sep.Call using (module Calls)
 open import Anamorph.Flow.Sep.Sync using (module Syncs; delsR-in)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Prop using (substWith; regsOf; mapStmtE)
 open import Anamorph.Flow.Prop.Block using (foldl-same)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; subst-t)
@@ -51,33 +52,10 @@ rin : ∀ {q rs} → q ∈R rs → In q rs
 rin here      = in-here
 rin (there t) = in-there (rin t)
 
-module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
-  open SepWorld SW
-  open Rels sc F SW
-  open Reads sc F SW using (E; CA; WOK; w-part; w-whole; WholeOK; readsIn-v; fvOf; fv-t)
-  open Merges sc F SW using (exec-++; SyncOK; s-τ; s-ex; s-rel; sync-ok; sync-whole; in-cmap)
-  module RO = Run cfgO F RFo Wo
-  module RF = Run cfgF F RFf Wf
-  open Assigns sc F SW using (asg-rel)
-  open Calls sc F SW using (call-rel; res-all)
-  open Syncs sc F SW using (AllOK; a-τ; a-ex; a-rel; a-full; sync-all; vin)
+-- What a statement asks, of the register model alone.
+module StmtOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+  open Reads sc F M using (WOK)
 
-  mi : MachineI
-  mi = scMachine sc
-
-  -- -------------------------------------------------------------------------
-  -- Reading through the views keeps the width
-
-  rt-by : ∀ σ h e {w} → e ∶ w → (b : Bool) → any (λ q → stale VS h (regName q)) (regsOf e) ≡ b → readsIn mi VS h e ∶ w
-  rt-by σ h e {w} te True  eb =
-    subst (_∶ w) (sym (if-T eb))
-      (simplifyT-t (mach F σ) mi (CA σ) (substWith (viewFor mi VS h) e) (subst-t (viewFor mi VS h) e te (λ q _ → fv-t σ h q (fvOf h q))))
-  rt-by σ h e {w} te False eb = subst (_∶ w) (sym (if-F eb)) te
-
-  readsIn-t : ∀ σ h e {w} → e ∶ w → readsIn mi VS h e ∶ w
-  readsIn-t σ h e te = rt-by σ h e te (any (λ q → stale VS h (regName q)) (regsOf e)) refl
-
-  -- -------------------------------------------------------------------------
   -- What a statement asks: its expressions typed, the registers it reads
   -- and writes of their view's width, and the results of a call among what
   -- its convention clobbers (Sep.afterStmt writes them after the clobbers;
@@ -102,6 +80,33 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   StmtOK (Intrinsic _)      = ⊤
   StmtOK (Comment _)        = ⊤
   StmtOK (Todo _ _)         = ⊤
+
+module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+  open SepWorld SW
+  open Rels sc F (SepWorld.model SW)
+  open Reads sc F (SepWorld.model SW) using (E; CA; WOK; w-part; w-whole; WholeOK; readsIn-v; fvOf; fv-t)
+  open StmtOKs sc F (SepWorld.model SW) public
+  open Merges sc F SW using (exec-++; SyncOK; s-τ; s-ex; s-rel; sync-ok; sync-whole; in-cmap)
+  module RO = Run cfgO F RFo Wo
+  module RF = Run cfgF F RFf Wf
+  open Assigns sc F SW using (asg-rel)
+  open Calls sc F SW using (call-rel; res-all)
+  open Syncs sc F SW using (AllOK; a-τ; a-ex; a-rel; a-full; sync-all; vin)
+
+  mi : MachineI
+  mi = scMachine sc
+
+  -- -------------------------------------------------------------------------
+  -- Reading through the views keeps the width
+
+  rt-by : ∀ σ h e {w} → e ∶ w → (b : Bool) → any (λ q → stale VS h (regName q)) (regsOf e) ≡ b → readsIn mi VS h e ∶ w
+  rt-by σ h e {w} te True  eb =
+    subst (_∶ w) (sym (if-T eb))
+      (simplifyT-t (mach F σ) mi (CA σ) (substWith (viewFor mi VS h) e) (subst-t (viewFor mi VS h) e te (λ q _ → fv-t σ h q (fvOf h q))))
+  rt-by σ h e {w} te False eb = subst (_∶ w) (sym (if-F eb)) te
+
+  readsIn-t : ∀ σ h e {w} → e ∶ w → readsIn mi VS h e ∶ w
+  readsIn-t σ h e te = rt-by σ h e te (any (λ q → stale VS h (regName q)) (regsOf e)) refl
 
   -- -------------------------------------------------------------------------
   -- After the syncs
@@ -282,7 +287,7 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
           → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
           → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc callNames c σ (p-τ P)
           → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
-  st-call R ok et ea d P sees = st-call2 R ok et ea d P (c-step sees d)
+  st-call R ok et ea d P sees = st-call2 R ok et ea d P (c-step sees (r-okF (p-rel P)) d)
 
   -- A call cut inside: what Sep.stmtS gives for it is cut alike.
   record CutOK (τ : St) (q : List Stmt HT.× Held) (ev : List Event) : Set where
@@ -299,7 +304,7 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
                (RF.cHere (RF.xCallCut (rd-v (p-rel P) t okt (p-wh P t in-here) et)
                                       (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea)
                                       (subst (λ z → cut Wf tv z avs c (p-τ P) ev)
-                                             (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) (c-cut sees k)))) }
+                                             (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) (c-cut sees (r-okF (p-rel P)) k)))) }
 
   -- A comment or an intrinsic: nothing runs, nothing changes.
   st-nop : ∀ {h σ τ s} → SRel h σ τ → (P : Pre σ τ [] (syncFor mi VS h [])) → RF.Exec1 (p-τ P) s (p-τ P) []

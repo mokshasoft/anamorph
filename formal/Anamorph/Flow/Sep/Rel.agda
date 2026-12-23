@@ -12,8 +12,8 @@
 module Anamorph.Flow.Sep.Rel where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; not; _==_; String; ⊥; elem)
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_)
 open import Haskell.Prim.List using () renaming (_++_ to _++ʰ_)
 open import Haskell.Prim.Foldable using (concatMap)
@@ -26,7 +26,7 @@ open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _+_; _∸_; _<_; _≤_; 
 open import Data.Nat.Properties as NP using (_≤?_; _<?_; ≰⇒>; ≮⇒≥; m+[n∸m]≡n; <⇒<ᵇ; m+n∸m≡n; +-monoʳ-<; <-≤-trans; ≤-trans)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂; Σ; ∃-syntax)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂; [_,_]′) renaming (map to map⊎)
-import Data.Product.Base
+import           Data.Product.Base
 open import Anamorph.Flow.Live.Parts using (scan-nat; in-zip)
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl)
 open import Relation.Nullary using (Dec; yes; no)
@@ -204,13 +204,9 @@ record SepGives (sc : SepCfg) (c : Conv) (σ′ τ′ : St) : Set where
 open SepGives public
 
 -- The machine, whose views overlap, and the variables, each name its own,
--- for one register model's views.
-record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
+-- for one register model's views: the register files' laws.
+record SepModel (sc : SepCfg) (F : Floats) (cfgO cfgF : LiveCfg) (RFo : RegFile cfgO) (RFf : RegFile cfgF) : Set₁ where
   field
-    cfgO cfgF : LiveCfg
-    RFo : RegFile cfgO
-    RFf : RegFile cfgF
-    Wo Wf : World
     sfl : ∀ σ → FloatLaws (mach F σ)
     sfa : ∀ σ → FloatsAgree (mach F σ) (scMachine sc)
     -- a part of a view reads as the whole's bits at its place (the register
@@ -241,6 +237,17 @@ record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
     part-uniq  : ∀ {u u′ o o′ p p′} → u ∈V viewsOf sc → u′ ∈V viewsOf sc → In (+ o HT., p) (vParts u) → In (+ o′ HT., p′) (vParts u′)
                → regName p ≡ regName p′ → u ≡ u′ × o ≡ o′ × p ≡ p′
     part-whole : ∀ {u u′ o p} → u ∈V viewsOf sc → u′ ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ¬ (regName p ≡ wn u′)
+
+-- The laws, and the calls of one world in each.
+record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
+  field
+    cfgO cfgF : LiveCfg
+    RFo : RegFile cfgO
+    RFf : RegFile cfgF
+    model : SepModel sc F cfgO cfgF RFo RFf
+  open SepModel model public
+  field
+    Wo Wf : World
     -- calls (the world): a call keeps the register files' laws; changes
     -- only what its convention clobbers; and what it gives, memory and
     -- the registers it clobbers, the two worlds give alike when they see
@@ -252,9 +259,9 @@ record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
     -- where the callee's frame starts), no view's
     callNames : List String
     call-nv   : ∀ n → In n callNames → NonView sc n
-    c-step : ∀ {tv gs avs c σ τ σ′ e} → Sees sc callNames c σ τ → done Wo tv gs avs c σ σ′ e
+    c-step : ∀ {tv gs avs c σ τ σ′ e} → Sees sc callNames c σ τ → RegFile.Ok RFf (regs τ) → done Wo tv gs avs c σ σ′ e
            → Σ St (λ τ′ → done Wf tv gs avs c τ τ′ e × SepGives sc c σ′ τ′)
-    c-cut  : ∀ {tv gs avs c σ τ e} → Sees sc callNames c σ τ → cut Wo tv gs avs c σ e → cut Wf tv gs avs c τ e
+    c-cut  : ∀ {tv gs avs c σ τ e} → Sees sc callNames c σ τ → RegFile.Ok RFf (regs τ) → cut Wo tv gs avs c σ e → cut Wf tv gs avs c τ e
     c-keepF : ∀ {tv gs avs c τ τ′ e} → done Wf tv gs avs c τ τ′ e → ∀ n → K sc c n ≡ False → regs τ′ n ≡ regs τ n
     c-keepO : ∀ {tv gs avs c σ σ′ e} → done Wo tv gs avs c σ σ′ e → ∀ n → NonView sc n → K sc c n ≡ False → regs σ′ n ≡ regs σ n
     c-keepO-part : ∀ {tv gs avs c σ σ′ e} → done Wo tv gs avs c σ σ′ e → ∀ {u o p} → u ∈V viewsOf sc → In (+ o HT., p) (vParts u)
@@ -275,8 +282,8 @@ nlt-F : ∀ i W (b : Bool) → (i <ᵇ W) ≡ b → ¬ (i < W) → (i <ᵇ W) �
 nlt-F i W false e n = e
 nlt-F i W true  e n = ⊥-elim (n (NP.<ᵇ⇒< i W (≡-T e)))
 
-module Rels (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
-  open SepWorld SW
+module Rels (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+  open SepModel M
 
   VS : List View
   VS = viewsOf sc

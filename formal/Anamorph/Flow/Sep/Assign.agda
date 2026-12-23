@@ -9,8 +9,8 @@
 module Anamorph.Flow.Sep.Assign where
 
 open import Haskell.Prelude using (Bool; True; False; not; _==_; String)
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_; magic)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -39,8 +39,8 @@ open import Anamorph.Word.Bits using (bitAt)
 
 module Assigns (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
-  open Rels sc F SW
-  open Reads sc F SW using (WOK; w-part; w-whole)
+  open Rels sc F (SepWorld.model SW)
+  open Reads sc F (SepWorld.model SW) using (WOK; w-part; w-whole)
   open Merges sc F SW using (part-of; not-mine)
   module RO = Run cfgO F RFo Wo
   module RF = Run cfgF F RFf Wf

@@ -9,9 +9,9 @@
 module Anamorph.Flow.Sep.Step where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; not; _==_; String; any; foldl; map; concatMap; fst; snd)
-import Haskell.Prelude as HP
-import Haskell.Prim.Maybe as HM
-import Haskell.Prim.Tuple as HT
+import           Haskell.Prelude as HP
+import           Haskell.Prim.Maybe as HM
+import           Haskell.Prim.Tuple as HT
 open import Haskell.Prim using (if_then_else_; magic)
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -19,9 +19,9 @@ open import Data.List.Base using (List; []; _∷_) renaming (_++_ to _++ˡ_; fol
 open import Data.List.Properties using (++-assoc)
 open import Data.Nat.Base as ℕ using (ℕ)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂; ∃-syntax)
-import Data.Product.Base as P
+import           Data.Product.Base as P
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
-import Data.Sum.Base
+import           Data.Sum.Base
 open import Data.Empty using (⊥-elim)
 open import Relation.Nullary using (¬_)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
@@ -62,7 +62,7 @@ ne-F a b e q = magic (T≢F (subst (λ z → (a == z) ≡ True) q (eqS-refl a)) 
 
 module Merges (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
-  open Rels sc F SW
+  open Rels sc F (SepWorld.model SW)
   open Joins sc F SW using (Vv; joined-v)
   module RO = Run cfgO F RFo Wo
   module RF = Run cfgF F RFf Wf
