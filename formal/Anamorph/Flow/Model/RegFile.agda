@@ -436,6 +436,52 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
   sw []       = refl
   sw (p ∷ ps) = cong₂ addI (wa (lcRegAt cfg p)) (sw ps)
 
+  -- -------------------------------------------------------------------------
+  -- okMix: two states that can be, mixed by names closed under overlap,
+  -- one that can be (a part's view lists its whole)
+
+  part-ov-v : ∀ n w o R V → VR n R V → R ≡ rPart w o → memberN w (HM.maybe (n ∷ []) HT.fst V) ≡ True
+  part-ov-v n w o .(rPart w′ o′) _ (vr-p w′ o′) refl = ∈-there w n (w ∷ []) (∈-here w [])
+  part-ov-v n w o .(rWhole ps) _ (vr-w ps) ()
+  part-ov-v n w o .rPlain _ vr-n ()
+
+  part-ov : ∀ n w o → role n ≡ rPart w o → memberN w (overlapsOf rows n) ≡ True
+  part-ov n w o h = part-ov-v n w o (role n) (viewOf rows n) (role-view rows n) h
+
+  mix-b : ∀ (S : String → Bool) (ρ₁ ρ₂ : String → ℤ) n (b : Bool) → S n ≡ b → (Bo.if S n then ρ₁ n else ρ₂ n) ≡ (Bo.if b then ρ₁ n else ρ₂ n)
+  mix-b S ρ₁ ρ₂ n b e = cong (λ c → Bo.if c then ρ₁ n else ρ₂ n) e
+
+  mix-range : ∀ (S : String → Bool) ρ₁ ρ₂ n w (b : Bool) → S n ≡ b → Ok ρ₁ → Ok ρ₂ → nameW n ≡ just w
+            → (Bo.if S n then ρ₁ n else ρ₂ n) ≡ + mod2 w (Bo.if S n then ρ₁ n else ρ₂ n)
+  mix-range S ρ₁ ρ₂ n w True  e o₁ o₂ h = trans (mix-b S ρ₁ ρ₂ n True e) (trans (ok-range o₁ n w h) (cong (λ z → + mod2 w z) (sym (mix-b S ρ₁ ρ₂ n True e))))
+  mix-range S ρ₁ ρ₂ n w False e o₁ o₂ h = trans (mix-b S ρ₁ ρ₂ n False e) (trans (ok-range o₂ n w h) (cong (λ z → + mod2 w z) (sym (mix-b S ρ₁ ρ₂ n False e))))
+
+  mix-part : ∀ (S : String → Bool) ρ₁ ρ₂ n w o (b : Bool) → S n ≡ b → S w ≡ b → Ok ρ₁ → Ok ρ₂ → role n ≡ rPart w o
+           → (Bo.if S n then ρ₁ n else ρ₂ n) ≡ + slice o (mw n) (mod2 (mw w) (Bo.if S w then ρ₁ w else ρ₂ w))
+  mix-part S ρ₁ ρ₂ n w o True  e ew o₁ o₂ h =
+    trans (mix-b S ρ₁ ρ₂ n True e) (trans (ok-part o₁ n w o h) (cong (λ z → + slice o (mw n) (mod2 (mw w) z)) (sym (mix-b S ρ₁ ρ₂ w True ew))))
+  mix-part S ρ₁ ρ₂ n w o False e ew o₁ o₂ h =
+    trans (mix-b S ρ₁ ρ₂ n False e) (trans (ok-part o₂ n w o h) (cong (λ z → + slice o (mw n) (mod2 (mw w) z)) (sym (mix-b S ρ₁ ρ₂ w False ew))))
+
+  ok-mix : (∀ n → lcOverlaps cfg n ≡ overlapsOf rows n) → ∀ (S : String → Bool) ρ₁ ρ₂
+         → (∀ n m → memberN m (lcOverlaps cfg n) ≡ True → S n ≡ S m) → Ok ρ₁ → Ok ρ₂ → Ok (λ m → Bo.if S m then ρ₁ m else ρ₂ m)
+  ok-mix cfg-ov S ρ₁ ρ₂ cl o₁ o₂ = record
+    { ok-range = λ n w h → mix-range S ρ₁ ρ₂ n w (S n) refl o₁ o₂ h
+    ; ok-part  = λ n w o h → mix-part S ρ₁ ρ₂ n w o (S n) refl
+                   (sym (cl n w (subst (λ l → memberN w l ≡ True) (sym (cfg-ov n)) (part-ov n w o h)))) o₁ o₂ h }
+
+  -- -------------------------------------------------------------------------
+  -- wFrame: in the flat model (no rows: each name overlaps itself alone),
+  -- a write changes its own name alone
+
+  one-mem : ∀ n x (b : Bool) → (n == x) ≡ b → (n ≡ x → ⊥) → memberN n (x ∷ []) ≡ False
+  one-mem n x True  e ne = ⊥-elim (ne (eqS n x e))
+  one-mem n x False e ne = cong (λ b → b || False) e
+
+  flat-frame : rows ≡ [] → ∀ r v ρ n → (n ≡ regName r → ⊥) → write r v ρ n ≡ ρ n
+  flat-frame e r v ρ n ne =
+    frame r v ρ n (subst (λ rs → memberN n (overlapsOf rs (regName r)) ≡ False) (sym e) (one-mem n (regName r) (n == regName r) refl ne))
+
   module Laws
     (wf-mach  : ∀ n → (role n ≡ rPlain → ⊥) → nameW n ≡ just (mw n))
     (wf-wp    : ∀ x ps p o → role x ≡ rWhole ps → offIn ps p 0 ≡ just o → role p ≡ rPart x o)
