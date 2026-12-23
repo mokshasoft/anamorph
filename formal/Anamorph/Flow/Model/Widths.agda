@@ -31,6 +31,8 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live using (LiveCfg; lcRegAt)
 open import Anamorph.Flow.Live.Parts using (all-In)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
+open import Anamorph.Flow.Sem using (RegFile)
+open import Anamorph.Flow.Live using (lcSplit; lcParts; lcOverlaps)
 
 -- The table grows: a width it gave a name, it gives still.
 Mono : List Reg → List Reg → Set
@@ -416,4 +418,21 @@ module CodeFits (cfg : LiveCfg) (rows : Rows) (machs : List Reg) (vs : List (Lis
   ret-fits : ∀ v b xs a → In v vs → In b v → bTerm b ≡ TRet xs → In a xs → Fits (argReg a)
   ret-fits v b xs a iv ib et ia =
     code-fits (argReg a) (in-all vs v b (argReg a) iv ib (term-in b (argReg a) (subst (λ t → In (argReg a) (regsOfT t)) (sym et) (ret-in xs a ia))))
+
+-- ---------------------------------------------------------------------------
+-- A function's register file: the model's, its names' widths the table's
+-- of the function's versions. Its Fits is CodeFits' (the same file).
+
+module FileOf (cfg : LiveCfg) (rows : Rows) (machs : List Reg) (vs : List (List Block))
+  (rok       : rowsOk (lcRegAt cfg) rows ≡ True)
+  (cfg-split : ∀ n → lcSplit cfg n ≡ splitOf rows (lcRegAt cfg) n)
+  (cfg-parts : ∀ n → lcParts cfg n ≡ partsOf rows n)
+  (cfg-ov    : ∀ n → lcOverlaps cfg n ≡ overlapsOf rows n) where
+  open ModelRF cfg rows (widthsOf machs vs) using (module Proved)
+
+  file : RegFile cfg
+  file = Proved.regFile rok cfg-split cfg-parts cfg-ov
+
+  fits-is : ∀ r → RegFile.Fits file r ≡ ModelRF.Fits cfg rows (widthsOf machs vs) r
+  fits-is r = refl
 

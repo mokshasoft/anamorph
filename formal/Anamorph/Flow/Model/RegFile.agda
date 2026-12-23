@@ -45,8 +45,9 @@ open import Anamorph.IR.EvalI.Model using (bitsI-ok)
 open import Haskell.Data.Maybe using (mapMaybe; isJust)
 open import Anamorph.Prim using (addI; eqI; leI)
 open import Anamorph.Word.Insert hiding (if-T; if-F)
-open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcSplit; lcParts; partsAt)
+open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcSplit; lcParts; lcOverlaps; partsAt)
 open import Anamorph.Flow.Model
+open import Anamorph.Flow.Sem using (RegFile)
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool; if-T; if-F; ||-T; ∈-here; ∈-there; ∈-∷; ∉→¬∈; _∈N_; _∉N_)
 open import Anamorph.Prim.Names using (memberN)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -1123,3 +1124,26 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
         m
 
     open Laws wf-mach wf-wp wf-pw wf-fit wf-apart wf-reg wf-nodup wf-low cfg-split cfg-parts public
+
+    -- The semantics' register file: this model's, its views the rows'
+    -- (the configuration's overlaps too: liveCfgA sets them so).
+    regFile : (∀ n → lcOverlaps cfg n ≡ overlapsOf rows n) → RegFile cfg
+    regFile cfg-ov = record
+      { Ok         = Ok
+      ; Fits       = Fits
+      ; fits-part  = λ r o p i → ra-fits p (proj₂ (proj₂ (proj₂ (pa-at r o p i))))
+      ; fits-reg   = ra-fits
+      ; part-fit   = part-fit
+      ; fits-same  = fits-same
+      ; write      = write
+      ; write-ok   = write-ok
+      ; frame      = λ r v ρ n h → frame r v ρ n (subst (λ l → memberN n l ≡ False) (cfg-ov (regName r)) h)
+      ; local      = local
+      ; covers     = λ r v ρ ρ′ n h → covers r v ρ ρ′ n (subst (λ l → memberN n l ≡ True) (cfg-parts (regName r)) h)
+      ; halves     = halves
+      ; part-read  = part-read
+      ; part-write = part-write
+      ; write-read = λ r v ρ _ f lt → write-read r v ρ f lt
+      ; write-self = write-self
+      ; low-read   = low-read }
+
