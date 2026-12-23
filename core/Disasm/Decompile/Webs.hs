@@ -27,14 +27,13 @@ module Disasm.Decompile.Webs
   ) where
 
 import qualified Anamorph.Flow.Webs as W
-import           Disasm.Decompile.Bridge (blockU, blocksFrom, convB, exprB, someRegU)
-
 import           Data.List (sortOn)
 import qualified Data.List as List
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Access (pointerOf, universeE)
+import           Disasm.Decompile.Bridge (blocksFrom, blockU, convB, exprB, someRegU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)

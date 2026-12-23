@@ -14,12 +14,16 @@ module Disasm.Decompile.Frame
   , stackResults
   ) where
 
+import qualified Anamorph.Flow.Frame.Sp as A
+import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine), dse)
+import qualified Anamorph.IR.Expr as AE (Expr(MemE))
 import           Data.List (nub, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
+import           Disasm.Decompile.Bridge (blocksFrom, blockU, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -28,11 +32,6 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import qualified Anamorph.Flow.Frame.Sp as A
-import qualified Anamorph.Flow.Live as A (lcMachine)
-import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop), dse)
-import qualified Anamorph.IR.Expr as AE (Expr(MemE))
-import           Disasm.Decompile.Bridge (blockU, blocksFrom, regU)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , liveCfgA
@@ -163,7 +162,7 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
     where
     cfgA = liveCfgA LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                             , lcResults = \_ _ -> [], lcUnit = unitBits }
-    scA = A.MkSpCfg (A.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
+    scA = A.MkSpCfg (L.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
     -- Every use of a register that holds a frame address now says so itself.
     -- A write of one that nothing reads any more goes, or it would count as
     -- the address escaping: setting up the frame pointer, and an epilogue

@@ -13,11 +13,13 @@ module Disasm.Decompile.Tables
   , boundSwitches
   ) where
 
+import qualified Anamorph.Flow.Bound as A
 import           Data.Bits ((.&.), (.|.), testBit, xor)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core (Image, Isa, Semantics(semLift, semRegs))
+import           Disasm.Decompile.Bridge (blocksFrom, blockU)
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(bStart, bStmts, bTerm)
@@ -28,9 +30,12 @@ import           Disasm.Decompile.CFG
   , functionBlocks
   , lowerBlock
   )
-import qualified Anamorph.Flow.Bound as A
-import           Disasm.Decompile.Bridge (blockU, blocksFrom)
-import           Disasm.Decompile.Flow (LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit), liveCfgA, predMap, pruneUnreachable)
+import           Disasm.Decompile.Flow
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  , liveCfgA
+  , predMap
+  , pruneUnreachable
+  )
 import           Disasm.Decompile.Propagate (selectRegisters)
 import           Disasm.IR
   ( BinOp(Add, And, Or, Sub, Xor)

@@ -21,13 +21,15 @@ import           Disasm.Decompile.CFG
   , tableCases
   )
 import           Disasm.Decompile.Cases (casesFromTests)
-import           Disasm.Decompile.Flow (LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit))
+import           Disasm.Decompile.Flow
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  )
 import           Disasm.IR
   ( RegModel
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
-          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg, rmMemSym,
-          rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs, rmRareRets, rmRegs, rmRetRegs, rmSP,
-          rmStackDown, rmViews, rmVirtual )
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
+          rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
   , views
   )
 import           Disasm.IR.Eval

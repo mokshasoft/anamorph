@@ -26,15 +26,14 @@ module Disasm.Decompile.Storage
   ) where
 
 import qualified Anamorph.Flow.Sep as SP
-import           Disasm.Decompile.Bridge (blocksFrom, blockU, convB, regU)
-import           Disasm.IR.Typed.Simplify (machine)
-
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.Decompile.Bridge (blocksFrom, blockU, convB, regU)
 import           Disasm.Decompile.CFG (TBlock)
 import           Disasm.IR (RegModel(rmRegs, rmViews), callClobbers, rmParts, viewRows)
 import           Disasm.IR.Typed (SomeReg(SomeReg))
+import           Disasm.IR.Typed.Simplify (machine)
 
 -- | Rewrite a function so that no read depends on a write to an
 -- overlapping register. The parameters (by name: those variables hold a

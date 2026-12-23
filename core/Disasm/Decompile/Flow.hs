@@ -47,7 +47,17 @@ import           Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Access (ioRead)
-import           Disasm.Decompile.Bridge (argB, blocksBack, blocksFrom, blockU, controlBack, convB, exprB, regU, stmtB)
+import           Disasm.Decompile.Bridge
+  ( argB
+  , blocksBack
+  , blocksFrom
+  , blockU
+  , controlBack
+  , convB
+  , exprB
+  , regU
+  , stmtB
+  )
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(bStart, bStmts, bTerm)

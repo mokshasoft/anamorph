@@ -29,9 +29,9 @@ import qualified Anamorph.IR.Stmt as U
 import qualified Data.Map.Strict as M
 import           Disasm.Decompile.CFG
   ( BlockOf(Block, bStart, bStmts, bTerm)
+  , Cases(Cases)
   , TBlock
   , TTerm(TTEnd, TTFall, TTGoto, TTIf, TTRet, TTSwitch)
-  , Cases(Cases)
   , byTarget
   )
 import           Disasm.IR.Typed

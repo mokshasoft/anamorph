@@ -22,6 +22,7 @@ module Disasm.Decompile.Cases
   ( casesFromTests
   ) where
 
+import qualified Anamorph.Flow.Cases as A
 import           Data.List (sortOn)
 import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
@@ -29,6 +30,7 @@ import           Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
+import           Disasm.Decompile.Bridge (blocksFrom, blockU, casesU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , Cases(Cases, caseArms)
@@ -37,8 +39,6 @@ import           Disasm.Decompile.CFG
   , caseFor
   , caseTargets
   )
-import qualified Anamorph.Flow.Cases as A
-import           Disasm.Decompile.Bridge (blockU, blocksFrom, casesU)
 import           Disasm.Decompile.Flow (LiveCfg, liveCfgA, liveIns, predMap, pruneUnreachable)
 import           Disasm.Decompile.Propagate (exprSize)
 import           Disasm.IR.Eval (St(stRegs), initSt)
