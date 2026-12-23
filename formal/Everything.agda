@@ -86,6 +86,7 @@ import Anamorph.Flow.Bound.Sound
 import Anamorph.Flow.Bound.Link
 import Anamorph.Flow.Frame.Sp
 import Anamorph.Flow.Frame.Sp.Sound
+import Anamorph.Flow.Frame.Sp.Link
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.Ret

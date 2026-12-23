@@ -363,7 +363,13 @@ Agda checks that each block's offset is what its predecessors leave and
 that every register read is known or plain, else the function is left as
 it was. The check also asks of each call's results (`resOk`): read from
 a register no frame write holds (plain), set in a variable over neither
-the stack pointer nor sp0. Premises:
+the stack pointer nor sp0. Two checks the whole program needs (2026-12-23):
+a jump out of the function (a tail call) is from offset 0, so the stack
+pointer there is where it was at the entry (`outsOk`); and no call of the
+input already has an argument named `@sp` (`argsOk`), so the depth the
+step adds is the only one. The theorem also says that the output's stack
+pointer stays at s0 (the output never writes it) and that both states can
+be (`Ok`), which the link needs at each call. Premises:
 
 - **What a call does** (`CallFrame`, for each call): told its depth (the
   argument `@sp`), what the input's world gives it the output's world gives
@@ -378,6 +384,34 @@ the stack pointer nor sp0. Premises:
 - As for dse, `FloatsOK`; the run starts with its registers in range
   (`Ok`). The configuration's machine and the stack pointer's overlaps
   are the liveness's (`mi≡`, `ov≡`: `Frame.hs` builds them so).
+
+### The whole program (`Flow.Frame.Sp.Link`, `Linked.Whole`)
+
+Each function rewritten where `spRewrite`'s check passes, else as it was
+(`spFun`): the program's runs and the output's make the same calls in the
+same order and end alike (linking's `Theorem`). A call from a rewritten
+function is told its depth, and the call rule's base (sp0 plus the depth)
+is the input's stack pointer, so the callee starts from the very state;
+what a call gives back is put together name by name (`Sem.CallDep`), its
+clobbers and returns the input's, the rest each caller's own. `Told`,
+`ToldCut`, `Keeps` and `OkC` above are proved of the program's calls at
+each depth, so they are no longer premises. Premises:
+
+- **The register file**: takes any names from one state and the rest from
+  another, when the split keeps overlaps together (`okMix`); a state is
+  its registers' bits, so what overlaps the stack pointer is fixed by its
+  bits and the other registers (`spCanon`, item 6).
+- **What a call clobbers**, as for the other passes' links (`clobClosed`,
+  `retsClosed`, `modesClob`, `retsClob`), and the liveness's overlaps:
+  a name overlaps itself and its parts (`ovSelf`, `partsOv`). No call
+  clobbers the stack pointer or sp0 (`spKept`, `sp0Kept`), what a function
+  returns overlaps neither (`retsPlain`), and sp0 is no machine register
+  (`sp0Out`): the convention checker's.
+- **The stack pointer is at most 64 bits** (`B64`), the depth's width.
+- **The frame does not wrap** (`frameIn`, the `InFrame` above, for every
+  function and every s0 in the stack pointer's range). Open: as stated it
+  holds only where every offset is 0, so it is to be replaced (plan 0.16).
+- **A tail call returns at least its caller's** (`tailSub`).
 
 ## framePass, the frame addresses no longer read: premises
 

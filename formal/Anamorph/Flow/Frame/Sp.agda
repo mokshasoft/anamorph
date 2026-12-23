@@ -22,7 +22,7 @@
 module Anamorph.Flow.Frame.Sp where
 
 open import Haskell.Prelude hiding (Eq)
-open import Haskell.Data.Maybe using (fromMaybe)
+open import Haskell.Data.Maybe using (fromMaybe; isJust)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
@@ -419,9 +419,39 @@ entryOk : AddrMap SpAt → Integer → Bool
 entryOk offs entry = maybe False (λ st → fst st == 0 && null (toListNM (snd st))) (lookupM entry offs)
 {-# COMPILE AGDA2HS entryOk #-}
 
+-- An address no block starts at (a jump out of the function, a tail call)
+-- is reached at the entry's depth: the function jumped to is given the
+-- stack pointer it would have been called with, which the step no longer
+-- keeps up to date.
+outAt : AddrMap SpAt → List Block → Integer → Bool
+outAt offs bs x = isJust (lookupM x (byAddr bs)) || maybe False (λ st → fst st == 0) (lookupM x offs)
+{-# COMPILE AGDA2HS outAt #-}
+
+outsOk : AddrMap SpAt → List Block → Bool
+outsOk offs bs = all (λ b → all (outAt offs bs) (succsOf (bTerm b))) bs
+{-# COMPILE AGDA2HS outsOk #-}
+
+-- A call's arguments: none is the depth's, which the step adds.
+noSpArgs : Stmt → Bool
+noSpArgs (Call _ _ args _) = all (λ g → not (regName g == "@sp")) (map argReg args)
+noSpArgs (Assign _ _)      = True
+noSpArgs (Store _ _)       = True
+noSpArgs Ret               = True
+noSpArgs (Goto _)          = True
+noSpArgs (IfGoto _ _)      = True
+noSpArgs (Switch _ _)      = True
+noSpArgs (Intrinsic _)     = True
+noSpArgs (Comment _)       = True
+noSpArgs (Todo _ _)        = True
+{-# COMPILE AGDA2HS noSpArgs #-}
+
+argsOk : List Block → Bool
+argsOk bs = all (λ b → all noSpArgs (bStmts b)) bs
+{-# COMPILE AGDA2HS argsOk #-}
+
 spOk : LiveCfg → SpCfg → Integer → AddrMap SpAt → List Block → Bool
 spOk cfg sc entry offs bs =
-  entryOk offs entry && all (blockOk cfg sc (widthsOf (concatMap regsIn bs)) offs) bs
+  entryOk offs entry && (all (blockOk cfg sc (widthsOf (concatMap regsIn bs)) offs) bs && (outsOk offs bs && argsOk bs))
 {-# COMPILE AGDA2HS spOk #-}
 
 -- The step: checked, or the blocks as they were.

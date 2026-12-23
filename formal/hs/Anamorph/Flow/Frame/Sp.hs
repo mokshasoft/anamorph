@@ -1,7 +1,7 @@
 module Anamorph.Flow.Frame.Sp where
 
 import           Anamorph.Flow.Cases (typedE)
-import           Anamorph.Flow.Live (LiveCfg(lcClobbers, lcOverlaps))
+import           Anamorph.Flow.Live (LiveCfg(lcClobbers, lcOverlaps), byAddr)
 import           Anamorph.Flow.Prop (mapStmtE, regsOf, substWith)
 import           Anamorph.IR.EvalI (MachineI, bitsI, mod2I, signedI)
 import           Anamorph.IR.Expr
@@ -15,7 +15,7 @@ import           Anamorph.IR.Expr
   )
 import           Anamorph.IR.Simplify (simplifyT)
 import           Anamorph.IR.Stmt
-  ( Arg(MkArg, argVal)
+  ( Arg(MkArg, argReg, argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)
   , Conv
   , Res(resReg, resVar)
@@ -35,7 +35,7 @@ import           Anamorph.Prim.Containers
   , lookupNM
   , toListNM
   )
-import           Data.Maybe (fromMaybe)
+import           Data.Maybe (fromMaybe, isJust)
 
 type SpAt = (Integer, NameMap Integer)
 
@@ -387,11 +387,38 @@ entryOk offs entry
       (\ st -> (Prelude.==) (fst st) 0 && null (toListNM (snd st)))
       (lookupM entry offs)
 
+outAt :: AddrMap SpAt -> [Block] -> Integer -> Bool
+outAt offs bs x
+  = isJust (lookupM x (byAddr bs)) ||
+      maybe False (\ st -> (Prelude.==) (fst st) 0) (lookupM x offs)
+
+outsOk :: AddrMap SpAt -> [Block] -> Bool
+outsOk offs bs
+  = all (\ b -> all (outAt offs bs) (succsOf (bTerm b))) bs
+
+noSpArgs :: Stmt -> Bool
+noSpArgs (Call _ _ args _)
+  = all (\ g -> not ((Prelude.==) (regName g) "@sp"))
+      (map (\ r -> argReg r) args)
+noSpArgs (Assign _ _) = True
+noSpArgs (Store _ _) = True
+noSpArgs Ret = True
+noSpArgs (Goto _) = True
+noSpArgs (IfGoto _ _) = True
+noSpArgs (Switch _ _) = True
+noSpArgs (Intrinsic _) = True
+noSpArgs (Comment _) = True
+noSpArgs (Todo _ _) = True
+
+argsOk :: [Block] -> Bool
+argsOk bs = all (\ b -> all noSpArgs (bStmts b)) bs
+
 spOk ::
      LiveCfg -> SpCfg -> Integer -> AddrMap SpAt -> [Block] -> Bool
 spOk cfg sc entry offs bs
   = entryOk offs entry &&
-      all (blockOk cfg sc (widthsOf (concatMap regsIn bs)) offs) bs
+      all (blockOk cfg sc (widthsOf (concatMap regsIn bs)) offs) bs &&
+        outsOk offs bs && argsOk bs
 
 spRewrite ::
           LiveCfg ->
