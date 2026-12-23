@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-221 root causes. A row with two finders counts for the first, which found
+222 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 56, lift 54, pass 41, print 30, test 27, simp 6, build 5,
+By place: conv 56, lift 54, pass 42, print 30, test 27, simp 6, build 5,
 struct 2.
 
 By what found them: trip 66, random 30, cpu 22, prop 22, replace 20, read
-15, proof 14, survey 11, use 11, image 6, type 3, objdump 1.
+15, proof 15, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 58, missing 43, width 40, extent 24, name 17, order 12,
+By kind: assume 59, missing 43, width 40, extent 24, name 17, order 12,
 unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 17; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 18; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 73, all 66, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
+By architecture: C28x 73, all 68, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
 
 Place and what found them:
 
@@ -35,20 +35,20 @@ Place and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 4 | 56 |
-| pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 8 | 41 |
+| pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 9 | 42 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 8 | 6 | 3 | 1 | 9 |  |  |  |  |  |  |  | 27 |
-| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 14 | 221 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 15 | 222 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 13 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 10 | 58 |
+| assume | 13 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 11 | 59 |
 | width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 40 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  |  | 5 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 14 | 221 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 15 | 222 |
 
 What they say:
 
@@ -286,6 +286,7 @@ What they say:
 | pass | all | proof | width | 0.16 | a branch on a constant took the side of its literal, not of its value: a literal not cut to the condition's one bit (2, or -2: both false) jumped as if true. No output had one; found proving `constBranches`, which now takes the value the evaluator gives |
 | pass | C28x | proof | assume | 0.16 | foldTemps folded a frame slot written once and read once into its use, dropping the write, though an indirect call at the use or after it may read any slot of the frame (`lcCallRd`, by which dse keeps such a write): the callee would read what the slot held before. Found proving foldTemps: 5 outputs of the C28x round trip had one (`local_N = AL` before a call through a pointer). The fold is now refused there (a property test) |
 | pass | all | proof | assume | 0.16 | `splitPointers` renamed a register read after a call that clobbers it by the web of the register's last definition before the call: the value from before the call, not what the callee left. No output had one; found proving the call. The renaming now runs from the Agda, which knows a clobbered name as itself after a call (a test now) |
+| pass | all | proof | assume | 0.16 | dse dropped a call's result that gives a machine register to another variable (`r1 := r0` after the call) as one that gives a register to itself, when the register was not live after: the variable, live, kept the value from before the call. Only a result given to itself changes nothing; no output had another (the round trips give the same C). Found proving the call once the semantics' call set its results (`Flow.Sem` had left them out, so the proofs were in a meaning that is not the program's). Such a result is now kept (`keptRes`, a test now) |
 | pass | all | proof | name | 0.16 | the name propagation gave a flag's copy (`flagVar`: the flag, its dots made `_`) could be a name of the program: a local's flag `local.10` was copied to `local_10`, a frame slot's variable, and propagation took the slot for its own copy and did not keep it equal (Keeps leaves its fresh names free). No round trip output had a flag of such a name; found proving the call rule, where no name of the program may be propagation's. A copy's name now ends in `_` (`cc_eq_`), which no name of the program does (`freshShaped`, the Props tests' expected copies changed) |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |

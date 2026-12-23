@@ -343,10 +343,18 @@ writeOk cfg sc ws r =
   && not (regName r == sp0Name) && not (elem sp0Name (lcOverlaps cfg (regName r)))
 {-# COMPILE AGDA2HS writeOk #-}
 
+-- A call's result: read from a register the stack pointer's write does
+-- not hold, set in a variable over neither the stack pointer nor sp0.
+resOk : LiveCfg → SpCfg → Res → Bool
+resOk cfg sc x =
+  plainR sc (resReg x) && not (elem (regName (scSp sc)) (lcOverlaps cfg (regName (resVar x))))
+  && not (elem sp0Name (lcOverlaps cfg (regName (resVar x))))
+{-# COMPILE AGDA2HS resOk #-}
+
 stmtOk : LiveCfg → SpCfg → Widths → SpAt → Stmt → Bool
 stmtOk cfg sc ws st (Assign r e)       = writeOk cfg sc ws r && exprOk sc ws st e && eqW (widthOf e) (regW r)
 stmtOk _ sc ws st (Store a e)        = exprOk sc ws st a && exprOk sc ws st e
-stmtOk _ sc ws st (Call t _ args _) = exprOk sc ws st t && all (λ a → exprOk sc ws st (argVal a)) args
+stmtOk cfg sc ws st (Call t _ args rs) = (exprOk sc ws st t && all (λ a → exprOk sc ws st (argVal a)) args) && all (resOk cfg sc) rs
 stmtOk _ _ _ _ Ret                = True
 stmtOk _ _ _ _ (Goto _)           = True
 stmtOk _ _ _ _ (IfGoto _ _)       = True

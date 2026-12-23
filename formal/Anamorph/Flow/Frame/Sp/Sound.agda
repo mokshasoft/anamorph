@@ -70,7 +70,7 @@ open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; val; Wd; Ty; wi
 open import Anamorph.Flow.Cases.Env using (module CEnv)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
 open import Anamorph.Flow.Cases using (typedE)
-open import Anamorph.Flow.Cases.Sound.Base using (hj-inj; b-&&-l; b-&&-r; in-++l; in-++r; ||-F-l; ||-F-r)
+open import Anamorph.Flow.Cases.Sound.Base using (hj-inj; b-&&-l; b-&&-r; in-++l; in-++r; ||-F-l; ||-F-r) renaming (all-in to allB-in)
 open import Anamorph.Prim.Names.Laws using (not-T; _∉N_; _∈N_)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; in-rev; lookup-in; lookup-keyed; lookup-keyed-just; fmapM)
@@ -172,6 +172,34 @@ lookup-drop []       fr n h = refl , h
 lookup-drop (m ∷ ms) fr n h =
   cong₂ _||_ (proj₁ (lookup-del n m (dropAll ms fr) h)) (proj₁ (lookup-drop ms fr n (proj₂ (lookup-del n m (dropAll ms fr) h)))) ,
   proj₂ (lookup-drop ms fr n (proj₂ (lookup-del n m (dropAll ms fr) h)))
+
+-- Not among a concatenation: not among either; not among a map's
+-- concatenation: not among the one of a member.
+el-++-l : ∀ (x : String) (xs ys : List String) → elem x (xs ++ ys) ≡ False → elem x xs ≡ False
+el-++-l x []       ys h = refl
+el-++-l x (y ∷ xs) ys h = cong₂ _||_ (||-F-l (x == y) _ h) (el-++-l x xs ys (||-F-r (x == y) _ h))
+
+el-++-r : ∀ (x : String) (xs ys : List String) → elem x (xs ++ ys) ≡ False → elem x ys ≡ False
+el-++-r x []       ys h = h
+el-++-r x (y ∷ xs) ys h = el-++-r x xs ys (||-F-r (x == y) _ h)
+
+el-cm : ∀ (f : String → List String) (xs : List String) (n y : String) → elem n (concatMap f xs) ≡ False → In y xs → elem n (f y) ≡ False
+el-cm f (x ∷ xs) n .x h in-here      = el-++-l n (f x) (concatMap f xs) h
+el-cm f (x ∷ xs) n y  h (in-there i) = el-cm f xs n y (el-++-r n (f x) (concatMap f xs) h) i
+
+in-++-r : ∀ {A : Set} (y : A) (xs ys : List A) → In y ys → In y (xs ++ ys)
+in-++-r y []       ys i = i
+in-++-r y (x ∷ xs) ys i = in-there (in-++-r y xs ys i)
+
+in-resV : ∀ x (rs : List Res) → In x rs → In (regName (resVar x)) (HL.map (λ y → regName (resVar y)) rs)
+in-resV x (y ∷ ys) in-here      = in-here
+in-resV x (y ∷ ys) (in-there i) = in-there (in-resV x ys i)
+
+-- A name a call drops is over no result's variable.
+gone-res : ∀ cfg c (rs : List Res) n → elem n (callGone cfg c rs) ≡ False → ∀ x → In x rs → elem n (lcOverlaps cfg (regName (resVar x))) ≡ False
+gone-res cfg c rs n h x i =
+  el-cm (lcOverlaps cfg) (lcClobbers cfg c ++ HL.map (λ y → regName (resVar y)) rs) n (regName (resVar x)) h
+        (in-++-r (regName (resVar x)) (lcClobbers cfg c) (HL.map (λ y → regName (resVar y)) rs) (in-resV x rs i))
 
 set-c : ∀ (m n : String) (v : ℤ) (fr : NameMap ℤ) {k} (b : Bool) → (m == n) ≡ b
       → (if b then HM.Just v else lookupNM m fr) ≡ HM.Just k → ((m ≡ n) × (v ≡ k)) ⊎ (lookupNM m fr ≡ HM.Just k)
@@ -918,6 +946,32 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
           (λ m k hk → r-frov R m k (proj₂ (lookup-drop (callGone cfg c rs) (HT.snd sa) m hk)))
           (z-sp0 Z)
 
+    -- The results set after a call, alike in both: read from plain
+    -- registers, into variables over no name the step holds.
+    ResOKs : List Res → Set
+    ResOKs rs = ∀ x → In x rs → resOk cfg sc x ≡ True
+
+    ro-plain : ∀ rs → ResOKs rs → ∀ x → In x rs → plainN (regName (resReg x)) ≡ True
+    ro-plain rs ok x i = b-&&-l (plainR sc (resReg x)) _ (ok x i)
+
+    ro-sp : ∀ rs → ResOKs rs → ∀ x → In x rs → elem spN (lcOverlaps cfg (regName (resVar x))) ≡ False
+    ro-sp rs ok x i = not-T (b-&&-l (not (elem spN (lcOverlaps cfg (regName (resVar x))))) _ (b-&&-r (plainR sc (resReg x)) _ (ok x i)))
+
+    ro-sp0 : ∀ rs → ResOKs rs → ∀ x → In x rs → elem sp0Name (lcOverlaps cfg (regName (resVar x))) ≡ False
+    ro-sp0 rs ok x i =
+      not-T (b-&&-r (not (elem spN (lcOverlaps cfg (regName (resVar x))))) _ (b-&&-r (plainR sc (resReg x)) _ (ok x i)))
+
+    rel-after : ∀ {sa σ τ} c rs → ResOKs rs → SpR (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) σ τ
+              → SpR (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) (afterCall rs σ) (afterCall rs τ)
+    rel-after {sa} {σ} {τ} c rs ok R =
+      rel (λ m p → put-same (λ n → plainN n ≡ True) τ σ rs τ σ (λ x i → r-regs R (regName (resReg x)) (ro-plain rs ok x i)) (r-regs R) m p)
+          (λ a → trans (cong (λ b → b a) (put-bytes σ rs σ)) (trans (r-mem R a) (sym (cong (λ b → b a) (put-bytes τ rs τ)))))
+          (trans (cong (mod2 B) (put-frame σ rs σ spN (ro-sp rs ok))) (r-sp R))
+          (λ m k w hk hw → trans (cong (mod2 (bits w)) (put-frame σ rs σ m (gone-res cfg c rs m (proj₁ (lookup-drop (callGone cfg c rs) (HT.snd sa) m hk)))))
+                                 (r-fr R m k w hk hw))
+          (r-frov R)
+          (trans (put-frame τ rs τ sp0Name (ro-sp0 rs ok)) (r-sp0 R))
+
     -- -----------------------------------------------------------------------
     -- A statement
 
@@ -1000,15 +1054,15 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     argRegs-sp sa (a ∷ as) x = cong (argReg a ∷_) (argRegs-sp sa as x)
 
     -- A call, told its depth (any x: its value stays folded).
-    call-out : ∀ {sa σ τ σ′ t c args rs tv avs ev x} → SpR sa σ τ → Keeps c rs
+    call-out : ∀ {sa σ τ σ′ t c args rs tv avs ev x} → SpR sa σ τ → Keeps c rs → ResOKs rs
              → O.evalS τ (spSubst sc sa t) ≡ just tv
              → O.evalAll τ (HL.map argVal (argS sa args ++ (atSpArg (HT.fst sa) ∷ []))) ≡ just (avs ++ˡ (x ∷ []))
              → done Wld tv (HL.map argReg args) avs c σ σ′ ev
              → Σ St (λ τ′ → done Wld′ tv (HL.map argReg args ++ˡ (spArgR ∷ [])) (avs ++ˡ (x ∷ [])) c τ τ′ ev × SpRel0 s0 (HT.fst sa) σ′ τ′)
-             → Out1 (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) σ′ τ (Call (spSubst sc sa t) c (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) rs) ev
-    call-out {sa} {τ = τ} {c = c} {args} {tv = tv} {avs} {ev} {x} R kp et ea d (τ′ , d₂ , Z) =
-      out1 τ′ ev (xCall et ea (subst (λ z → done Wld′ tv z (avs ++ˡ (x ∷ [])) c τ τ′ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) d₂))
-           refl (rel-callZ R kp d Z)
+             → Out1 (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) (afterCall rs σ′) τ (Call (spSubst sc sa t) c (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) rs) ev
+    call-out {sa} {τ = τ} {c = c} {args} {rs} {tv = tv} {avs} {ev} {x} R kp ok et ea d (τ′ , d₂ , Z) =
+      out1 (afterCall rs τ′) ev (xCall et ea (subst (λ z → done Wld′ tv z (avs ++ˡ (x ∷ [])) c τ τ′ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) d₂))
+           refl (rel-after c rs ok (rel-callZ R kp d Z))
 
     -- A call cut inside, told its depth: cut alike.
     call-cut2 : ∀ {sa τ t c args tv avs ev x}
@@ -1022,10 +1076,10 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     call-cut : ∀ {sa σ τ t c args rs ev} → SpR sa σ τ → stmtOk cfg sc ws sa (Call t c args rs) ≡ True → Fz (stmtPts sa (Call t c args rs))
              → ToldCut c → Cut1 σ (Call t c args rs) ev
              → O.Cut1 τ (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) (Call t c args rs))) ev
-    call-cut {sa} {σ} {τ} {t} {c} {args} {rs} {ev} R hok fz tc (xCallCut et ea k) =
+    call-cut {sa} {σ} {τ} {t} {c} {args} {rs} {ev} R hok′ fz tc (xCallCut et ea k) =
       call-cut2 {sa} {τ} {t} {c} {args} {x = depthV (HT.fst sa)}
-        (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
-        (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok)
+        (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′)) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
+        (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′))
                  (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea (sp-eval τ (HT.fst sa)))
         (tc {s0 = s0} {o = HT.fst sa} (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R)) k) rs
 
@@ -1045,10 +1099,10 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
       sim-store R a e x v
         (spSubst-ok R a (b-&&-l (exprOk sc ws sa a) (exprOk sc ws sa e) hok) (fz-l (pointsM (Sx sa a)) _ (fz-l (ptsL sa (a ∷ e ∷ [])) [] fz)) ea)
         (spSubst-ok R e (b-&&-r (exprOk sc ws sa a) (exprOk sc ws sa e) hok) (fz-l (pointsM (Sx sa e)) [] (fz-r (pointsM (Sx sa a)) _ (fz-l (ptsL sa (a ∷ e ∷ [])) [] fz))) ee)
-    sim-ns {sa} {σ} {τ} (Call t c args rs) ss R ok nsp hok fz (cf , _) (xCall {tv = tv} {avs = avs} et ea d) =
-      call-out {sa} {σ} {τ} {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} {x = depthV (HT.fst sa)} R (proj₁ (proj₂ (proj₂ cf)))
-        (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
-        (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) hok)
+    sim-ns {sa} {σ} {τ} (Call t c args rs) ss R ok nsp hok′ fz (cf , _) (xCall {tv = tv} {avs = avs} et ea d) =
+      call-out {sa} {σ} {τ} {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} {x = depthV (HT.fst sa)} R (proj₁ (proj₂ (proj₂ cf))) (allB-in (resOk cfg sc) rs (b-&&-r (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′))
+        (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′)) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
+        (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′))
                  (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea (sp-eval τ (HT.fst sa)))
         d (proj₁ cf {s0 = s0} {o = HT.fst sa} (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R)) d)
     sim-ns (Comment _) ss R ok nsp hok fz af xComment = out1 _ [] xComment ev-[] R
@@ -1084,7 +1138,7 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     ok-step : ∀ {σ σ′ ev} s ss → AllFrame (s ∷ ss) → Ok (regs σ) → Exec1 σ s σ′ ev → Ok (regs σ′)
     ok-step {σ} (Assign r e) ss af ok (xAssign {v = v} _) = write-ok r v (regs σ) ok
     ok-step (Store _ _) ss af ok (xStore _ _) = ok
-    ok-step {σ} (Call _ _ _ _) ss (cf , _) ok (xCall _ _ d) = proj₂ (proj₂ (proj₂ cf)) d ok
+    ok-step {σ} (Call _ _ _ rs) ss (cf , _) ok (xCall {σ′ = σc} _ _ d) = put-ok σc rs σc (proj₂ (proj₂ (proj₂ cf)) d ok)
     ok-step (Comment _) ss af ok xComment = ok
     ok-step (Intrinsic _) ss af ok xIntrinsic = ok
 

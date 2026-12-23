@@ -23,6 +23,7 @@ import           Data.List (intercalate, isInfixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
+import           Disasm.Decompile (callReadsOf, websCallRd)
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(Block, bStart, bStmts, bTerm)
@@ -38,7 +39,6 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Expr (exprSize)
-import           Disasm.Decompile (callReadsOf, websCallRd)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , constBranches
@@ -137,6 +137,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "propagation: a flag a call changes is not read stale in a later block" propCallFlagLater
   , testProperty "foldTemps: a frame slot an indirect call may read keeps its write" propFoldSlot
   , testProperty "dse: a write of the stack pointer a call reads is kept" propDseSpCall
+  , testProperty "dse: a live result given to another register is kept" propDseOwnResult
   , testProperty "splitPointers: a write of the stack pointer a call reads is not renamed" propWebsSpCall
   , testProperty "constBranches: a constant condition by its value, not its literal" propConstLiteral
   , testProperty "separate: a whole read after a call that clobbers its part alone" propSepClobberPart
@@ -599,6 +600,25 @@ propDseSpCall = counterexample (intercalate "\n" (map show out)) (any setsSp (ta
     out = concatMap (bStmts . lowerBlock) (dse cfg bs)
     setsSp s' = case s' of { Set "r3" _ -> True; _ -> False }
     isCall s' = case s' of { Call {} -> True; _ -> False }
+
+-- | A call's result gives a callee's register to a variable of the
+-- caller (the variable set from the register after the call). dse kept a
+-- result only where its register is not the machine's (framePass's results
+-- on the stack), taking every other for one that gives a register to
+-- itself, made again from what is live: a result of a machine register to
+-- another variable, live after the call, was dropped, and the variable read
+-- as it was before the call. No call dse sees in Decompile has one (they
+-- come with splitPointers, after the last dse); found when the proofs'
+-- semantics was made to set a call's results (plan 0.16).
+propDseOwnResult :: Property
+propDseOwnResult = counterexample (intercalate "\n" (map show out)) (any givesR1 out)
+  where
+    rm = testRm { rmCallerSave = concatMap withParts ["r0", "r1", "r2"] }
+    (r0, r1) = case tRegs of { (a : b : _) -> (a, b); _ -> error "tRegs" }
+    bs = [Block 0 [ T.Call (T.cnst 0x940 :: T.Expr 'T.W64) T.std [] [T.Res r0 r1] ] (TTRet [T.Arg r1 (T.RegE r1)])]
+    cfg = liveCfg rm bs
+    out = concatMap (bStmts . lowerBlock) (dse cfg bs)
+    givesR1 s' = case s' of { Call _ _ _ res -> any (\(g, v) -> (g, v) == ("r0", "r1") || (v, g) == ("r0", "r1")) res; _ -> False }
 
 -- | A call that clobbers a part but not its whole leaves the whole's
 -- other bits as they were: a read of the whole after it merges the part's

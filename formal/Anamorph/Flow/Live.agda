@@ -248,11 +248,19 @@ deadSet cfg live r e =
   not (anyLive live (lcOverlaps cfg (regName r))) && not (lcIoRead cfg e) && not (lcIO cfg (regName r)) && lcDrop cfg r e
 {-# COMPILE AGDA2HS deadSet #-}
 
--- A result on the stack (its callee's register no machine register) is
--- kept where its variable is live.
+-- A result that gives a register to itself (the same register, as wide).
+selfRes : Res → Bool
+selfRes x = regName (resReg x) == regName (resVar x) && eqW (regW (resReg x)) (regW (resVar x))
+{-# COMPILE AGDA2HS selfRes #-}
+
+-- A result is kept where its variable is live, but one that gives a
+-- machine register to itself: those are made again from what is live
+-- (`lcResults`). (A result on the stack, its register no machine register,
+-- or a machine register given to another variable, is kept.)
 keptRes : LiveCfg → NameSet → Res → Bool
 keptRes cfg live x =
-  isNothing (lcRegAt cfg (regName (resReg x))) && anyLive live (lcOverlaps cfg (regName (resVar x)))
+  (isNothing (lcRegAt cfg (regName (resReg x))) || not (selfRes x))
+  && anyLive live (lcOverlaps cfg (regName (resVar x)))
 {-# COMPILE AGDA2HS keptRes #-}
 
 -- What is live before a call: a helper with its own convention (C28x

@@ -81,10 +81,17 @@ module SameW (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   store-same : ∀ {σ τ} w x v → Sm σ τ → Sm (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
   store-same {σ} {τ} w x v q = same-ok (s-regs q) (λ a → storeAt-same (bytes σ) (bytes τ) (s-mem q) w x v a) (s-ok₁ q) (s-ok₂ q)
 
+  -- A call's results, set alike.
+  after-same : ∀ {σ τ} rs → Sm σ τ → Sm (S.afterCall rs σ) (S.afterCall rs τ)
+  after-same {σ} {τ} rs q =
+    same-ok (λ n → S.put-same (λ _ → ⊤) σ τ rs σ τ (λ r _ → s-regs q (regName (resReg r))) (λ m _ → s-regs q m) n tt)
+            (λ a → trans (cong (λ m → m a) (S.put-bytes σ rs σ)) (trans (s-mem q a) (sym (cong (λ m → m a) (S.put-bytes τ rs τ)))))
+            (S.put-ok σ rs σ (s-ok₁ q)) (S.put-ok τ rs τ (s-ok₂ q))
+
   call-fin : ∀ {τ t c args rs tv avs σ′ ev} → T.evalS τ t ≡ just tv → T.evalAll τ (map argVal args) ≡ just avs
            → Σ St (λ τ′ → done Wd′ tv (map argReg args) avs c τ τ′ ev × Sm σ′ τ′)
-           → Σ St (λ τ′ → T.Exec1 τ (Call t c args rs) τ′ ev × Sm σ′ τ′)
-  call-fin ht ha (τ′ , d , q′) = τ′ , T.xCall ht ha d , q′
+           → Σ St (λ τ′ → T.Exec1 τ (Call t c args rs) τ′ ev × Sm (S.afterCall rs σ′) τ′)
+  call-fin {rs = rs} ht ha (τ′ , d , q′) = T.afterCall rs τ′ , T.xCall ht ha d , after-same rs q′
 
   stmt-same : ∀ {σ τ s σ′ e} → Sm σ τ → SameS s → S.Exec1 σ s σ′ e → Σ St (λ τ′ → T.Exec1 τ s τ′ e × Sm σ′ τ′)
   stmt-same q sc (S.xAssign {r = r} {e} {v} h) = _ , T.xAssign (trans (sym (ev-same q e)) h) , set-same r v q

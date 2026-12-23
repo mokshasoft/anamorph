@@ -286,10 +286,16 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     ArgsW : List Reg → Set
     ArgsW gs = ∀ r → NM.In r gs → Fresh (regName r) → ⊥
 
+    -- A call's results: each read from a register the call changes, set
+    -- in a variable over no mode the model fixes at calls.
+    ResAW : Conv → List Res → Set
+    ResAW c rs = (∀ x → NM.In x rs → elem (regName (resReg x)) (changedOf pq c rs) ≡ True)
+               × (∀ x → NM.In x rs → ∀ nv → NM.In nv (pcModesAtCalls pq) → elem (HT.fst nv) (pcOverlaps pq (regName (resVar x))) ≡ False)
+
     StmtW : List String → Stmt → Set
     StmtW asg (Assign r e)       = AssignW asg r e
     StmtW asg (Store a e)        = TypedW a × TypedW e
-    StmtW asg (Call t c args rs) = TypedW t × ((∀ e → NM.In e (map argVal args) → TypedW e) × (ResW rs × ArgsW (map argReg args)))
+    StmtW asg (Call t c args rs) = TypedW t × ((∀ e → NM.In e (map argVal args) → TypedW e) × (ResW rs × (ArgsW (map argReg args) × ResAW c rs)))
     StmtW asg _                  = ⊤
 
     TermW : Term → Set
@@ -456,7 +462,8 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E :
     stmt-at : ∀ asg s → StmtW asg s → S.StmtIn asg s
     stmt-at asg (Assign r e) a = record { a-ty = aw-ty a ; a-input = aw-input a ; a-nf = aw-nf a ; a-nr = aw-nr a ; a-asg = aw-asg a ; a-w = aw-w a }
     stmt-at asg (Store a e) (ta , te) = typed-at ta , typed-at te
-    stmt-at asg (Call t c args rs) (tt′ , ta , ro , an) = typed-at tt′ , (λ e i → typed-at (ta e i)) , ro , an
+    stmt-at asg (Call t c args rs) (tt′ , ta , ro , an , ra) =
+      typed-at tt′ , (λ e i → typed-at (ta e i)) , ro , an , record { ra-ch = proj₁ ra ; ra-modes = proj₂ ra }
     stmt-at asg Ret           h = tt
     stmt-at asg (Goto _)      h = tt
     stmt-at asg (IfGoto _ _)  h = tt

@@ -89,11 +89,12 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- ---------------------------------------------------------------------------
   -- The statements' premise
 
-  -- A call's results: by the convention, registers it changes; of a helper
-  -- with its own convention, machine registers, as what it reads.
+  -- A call's results: their registers, by the convention, registers it
+  -- changes; of a helper with its own convention, machine registers, as
+  -- what it reads. And their laws (Steps' ResFacts).
   CallG : Stmt → Set
-  CallG (Call t (Std ks) args was) = ∀ n → n ∈N resNames was → Killed cfg n (lcClobbers cfg (Std ks))
-  CallG (Call t (Own ks) args was) = (∀ n → n ∈N argNames t args → n ∈N lcAll cfg) × (∀ n → n ∈N resNames was → n ∈N lcAll cfg)
+  CallG (Call t (Std ks) args was) = (∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks))) × ResFacts was
+  CallG (Call t (Own ks) args was) = (∀ n → n ∈N argNames t args → n ∈N lcAll cfg) × ((∀ n → n ∈N resRegs was → n ∈N lcAll cfg) × ResFacts was)
   CallG (Assign _ _)    = ⊤
   CallG (Store _ _)     = ⊤
   CallG Ret             = ⊤
@@ -131,8 +132,8 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- ---------------------------------------------------------------------------
   -- What each call reads and changes, from the world's premises
 
-  std-or : ∀ {ks was σ₁ σ₂} → (∀ n → n ∈N resNames was → Killed cfg n (lcClobbers cfg (Std ks))) → ∀ n
-         → n ∈N resNames was ⊎ CallKills (Std ks) n ⊎ regs σ₁ n ≡ regs σ₂ n → Killed cfg n (lcClobbers cfg (Std ks)) ⊎ regs σ₁ n ≡ regs σ₂ n
+  std-or : ∀ {ks was σ₁ σ₂} → (∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks))) → ∀ n
+         → n ∈N resRegs was ⊎ CallKills (Std ks) n ⊎ regs σ₁ n ≡ regs σ₂ n → Killed cfg n (lcClobbers cfg (Std ks)) ⊎ regs σ₁ n ≡ regs σ₂ n
   std-or rk n (inj₁ r) = inj₁ (rk n r)
   std-or rk n (inj₂ (inj₁ (kills-std kd))) = inj₁ kd
   std-or rk n (inj₂ (inj₂ q)) = inj₂ q
@@ -146,21 +147,22 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
            → done Wd tv (map′ argReg args) avs (Std ks) σ₁ σ₁′ ev
            → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Std ks) σ₂ σ₂′ ev × StdGives ks σ₁ σ₂ σ₁′ σ₂′)
            → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Std ks) σ₂ σ₂′ ev HP.× CallGives (Std ks) was σ₁ σ₂ σ₁′ σ₂′)
-  std-give W {ks = ks} {was = was} {σ₁ = σ₁} {σ₂} rk o₁ o₂ d (σ₂′ , d₂ , G) =
+  std-give W {ks = ks} {was = was} {σ₁ = σ₁} {σ₂} (rk , _) o₁ o₂ d (σ₂′ , d₂ , G) =
     σ₂′ , (d₂ ,ʰ gives-ok (sg-mem G) (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → sg-reg G n (std-or {ks} {was} {σ₁} {σ₂} rk n q)))
 
   std-spec : FoldWorld → ∀ t ks args was → CallG (Call t (Std ks) args was) → CallSpec t (Std ks) args was
-  std-spec W t ks args was rk = record
+  std-spec W t ks args was (rk , rf) = record
     { sees  = std-sees t ks args
+    ; resFacts = rf
     ; stepC = λ et sr sm o₁ o₂ d →
-                std-give W {t} {ks} {args} {was} rk o₁ o₂ d
+                std-give W {t} {ks} {args} {was} (rk , rf) o₁ o₂ d
                   (fw-std W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm o₂ d)
     ; cutC  = λ et sr sm o₁ o₂ k →
                 fw-std-cut W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm o₂ k
     }
 
-  own-or : ∀ {ks was σ₁ σ₂} → (∀ n → n ∈N resNames was → n ∈N lcAll cfg) → SameOn (lcAll cfg) σ₁ σ₂ → ∀ n
-         → n ∈N resNames was ⊎ CallKills (Own ks) n ⊎ regs σ₁ n ≡ regs σ₂ n → regs σ₁ n ≡ regs σ₂ n
+  own-or : ∀ {ks was σ₁ σ₂} → (∀ n → n ∈N resRegs was → n ∈N lcAll cfg) → SameOn (lcAll cfg) σ₁ σ₂ → ∀ n
+         → n ∈N resRegs was ⊎ CallKills (Own ks) n ⊎ regs σ₁ n ≡ regs σ₂ n → regs σ₁ n ≡ regs σ₂ n
   own-or ra sr n (inj₁ r) = sr n (ra n r)
   own-or ra sr n (inj₂ (inj₁ ()))
   own-or ra sr n (inj₂ (inj₂ q)) = q
@@ -171,11 +173,12 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                            × ((∀ n → regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n) × SameMem σ₁′ σ₂′))
            → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Own ks) σ₂ σ₂′ ev HP.× CallGives (Own ks) was σ₁ σ₂ σ₁′ σ₂′)
   own-give W {ks = ks} {was = was} {σ₁ = σ₁} {σ₂} cg sr o₁ o₂ d (σ₂′ , d₂ , (rr , rm)) =
-    σ₂′ , (d₂ ,ʰ gives-ok rm (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → rr n (own-or {ks} {was} {σ₁} {σ₂} (proj₂ cg) sr n q)))
+    σ₂′ , (d₂ ,ʰ gives-ok rm (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → rr n (own-or {ks} {was} {σ₁} {σ₂} (proj₁ (proj₂ cg)) sr n q)))
 
   own-spec : FoldWorld → OwnWorld → ∀ t ks args was → CallG (Call t (Own ks) args was) → CallSpec t (Own ks) args was
   own-spec W OW t ks args was cg = record
     { sees  = proj₁ cg
+    ; resFacts = proj₂ (proj₂ cg)
     ; stepC = λ et sr sm o₁ o₂ d → own-give W {t} {ks} {args} {was} cg sr o₁ o₂ d (ow-call OW sr sm o₂ d)
     ; cutC  = λ et sr sm o₁ o₂ k → ow-cut OW sr sm o₂ k
     }
@@ -222,42 +225,46 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     subst AllP (sym (u-ss (used-of cfg r e L ss h)))
       (parts-good e (neededParts cfg r L) (subst AllCalls (u-ss (used-of cfg r e L ss h)) (used-calls r e L ss te h)))
 
-  -- The results' names: of the results the configuration gives, or of those
-  -- the call had.
+  -- The results' names (their variables', f = resVar, or registers', f =
+  -- resReg): of the results the configuration gives, or of those the call
+  -- had.
   mutual
-    res-filter : ∀ (p : Res → Bool) (was : List Res) n → n ∈N resNames (filter p was) → n ∈N resNames was
-    res-filter p []       n ()
-    res-filter p (x ∷ was) n t = res-filter2 p x was n t (bool (p x))
+    res-filter : ∀ (f : Res → Reg) (p : Res → Bool) (was : List Res) n → n ∈N HP.map (λ x → regName (f x)) (filter p was) → n ∈N HP.map (λ x → regName (f x)) was
+    res-filter f p []       n ()
+    res-filter f p (x ∷ was) n t = res-filter2 f p x was n t (bool (p x))
 
-    res-filter2 : ∀ (p : Res → Bool) x (was : List Res) n → n ∈N resNames (filter p (x ∷ was)) → p x ≡ True ⊎ p x ≡ False
-                → n ∈N resNames (x ∷ was)
-    res-filter2 p x was n t (inj₁ pt) =
-      res-cons p x was n (∈-∷ n (regName (resVar x)) (resNames (filter p was)) (subst (λ l → n ∈N resNames l) (if-T pt) t))
-    res-filter2 p x was n t (inj₂ pf) =
-      ∈-there n (regName (resVar x)) (resNames was) (res-filter p was n (subst (λ l → n ∈N resNames l) (if-F pf) t))
+    res-filter2 : ∀ (f : Res → Reg) (p : Res → Bool) x (was : List Res) n → n ∈N HP.map (λ x → regName (f x)) (filter p (x ∷ was)) → p x ≡ True ⊎ p x ≡ False
+                → n ∈N HP.map (λ x → regName (f x)) (x ∷ was)
+    res-filter2 f p x was n t (inj₁ pt) =
+      res-cons f p x was n (∈-∷ n (regName (f x)) (HP.map (λ x → regName (f x)) (filter p was)) (subst (λ l → n ∈N HP.map (λ x → regName (f x)) l) (if-T pt) t))
+    res-filter2 f p x was n t (inj₂ pf) =
+      ∈-there n (regName (f x)) (HP.map (λ x → regName (f x)) was) (res-filter f p was n (subst (λ l → n ∈N HP.map (λ x → regName (f x)) l) (if-F pf) t))
 
-    res-cons : ∀ (p : Res → Bool) x (was : List Res) n → n ≡ regName (resVar x) ⊎ n ∈N resNames (filter p was) → n ∈N resNames (x ∷ was)
-    res-cons p x was n (inj₁ e) = subst (λ m → m ∈N resNames (x ∷ was)) (sym e) (∈-here (regName (resVar x)) (resNames was))
-    res-cons p x was n (inj₂ i) = ∈-there n (regName (resVar x)) (resNames was) (res-filter p was n i)
+    res-cons : ∀ (f : Res → Reg) (p : Res → Bool) x (was : List Res) n → n ≡ regName (f x) ⊎ n ∈N HP.map (λ x → regName (f x)) (filter p was) → n ∈N HP.map (λ x → regName (f x)) (x ∷ was)
+    res-cons f p x was n (inj₁ e) = subst (λ m → m ∈N HP.map (λ x → regName (f x)) (x ∷ was)) (sym e) (∈-here (regName (f x)) (HP.map (λ x → regName (f x)) was))
+    res-cons f p x was n (inj₂ i) = ∈-there n (regName (f x)) (HP.map (λ x → regName (f x)) was) (res-filter f p was n i)
 
-  res-new2 : ∀ (r : Reg) (rs : List Reg) (p : Res → Bool) (was : List Res) n
-           → (n ≡ regName r) ⊎ (n ∈N HP.map regName rs ⊎ n ∈N resNames was) → n ∈N HP.map regName (r ∷ rs) ⊎ n ∈N resNames was
-  res-new2 r rs p was n (inj₁ e) = inj₁ (subst (λ m → m ∈N HP.map regName (r ∷ rs)) (sym e) (∈-here (regName r) (HP.map regName rs)))
-  res-new2 r rs p was n (inj₂ (inj₁ i)) = inj₁ (∈-there n (regName r) (HP.map regName rs) i)
-  res-new2 r rs p was n (inj₂ (inj₂ i)) = inj₂ i
+  res-new2 : ∀ (f : Res → Reg) (r : Reg) (rs : List Reg) (p : Res → Bool) (was : List Res) n
+           → (n ≡ regName r) ⊎ (n ∈N HP.map regName rs ⊎ n ∈N HP.map (λ x → regName (f x)) was) → n ∈N HP.map regName (r ∷ rs) ⊎ n ∈N HP.map (λ x → regName (f x)) was
+  res-new2 f r rs p was n (inj₁ e) = inj₁ (subst (λ m → m ∈N HP.map regName (r ∷ rs)) (sym e) (∈-here (regName r) (HP.map regName rs)))
+  res-new2 f r rs p was n (inj₂ (inj₁ i)) = inj₁ (∈-there n (regName r) (HP.map regName rs) i)
+  res-new2 f r rs p was n (inj₂ (inj₂ i)) = inj₂ i
 
+  -- (f gives a register given to itself that register: resVar or resReg.)
   mutual
-    res-new : ∀ (rs : List Reg) (p : Res → Bool) (was : List Res) n
-            → n ∈N resNames (HP.map (λ r → MkRes r r) rs ++ filter p was) → n ∈N HP.map regName rs ⊎ n ∈N resNames was
-    res-new []       p was n t = inj₂ (res-filter p was n t)
-    res-new (r ∷ rs) p was n t =
-      res-new2 r rs p was n (res-or r rs p was n (∈-∷ n (regName r) (resNames (HP.map (λ r → MkRes r r) rs ++ filter p was)) t))
+    res-new : ∀ (f : Res → Reg) → (∀ r → f (MkRes r r) ≡ r) → ∀ (rs : List Reg) (p : Res → Bool) (was : List Res) n
+            → n ∈N HP.map (λ x → regName (f x)) (HP.map (λ r → MkRes r r) rs ++ filter p was) → n ∈N HP.map regName rs ⊎ n ∈N HP.map (λ x → regName (f x)) was
+    res-new f fr []       p was n t = inj₂ (res-filter f p was n t)
+    res-new f fr (r ∷ rs) p was n t =
+      res-new2 f r rs p was n (res-or f fr r rs p was n
+        (∈-∷ n (regName r) (HP.map (λ x → regName (f x)) (HP.map (λ r → MkRes r r) rs ++ filter p was))
+             (subst (λ m → n ∈N (regName m ∷ HP.map (λ x → regName (f x)) (HP.map (λ r → MkRes r r) rs ++ filter p was))) (fr r) t)))
 
-    res-or : ∀ (r : Reg) (rs : List Reg) (p : Res → Bool) (was : List Res) n
-           → n ≡ regName r ⊎ n ∈N resNames (HP.map (λ r → MkRes r r) rs ++ filter p was)
-           → (n ≡ regName r) ⊎ (n ∈N HP.map regName rs ⊎ n ∈N resNames was)
-    res-or r rs p was n (inj₁ e) = inj₁ e
-    res-or r rs p was n (inj₂ i) = inj₂ (res-new rs p was n i)
+    res-or : ∀ (f : Res → Reg) → (∀ r → f (MkRes r r) ≡ r) → ∀ (r : Reg) (rs : List Reg) (p : Res → Bool) (was : List Res) n
+           → n ≡ regName r ⊎ n ∈N HP.map (λ x → regName (f x)) (HP.map (λ r → MkRes r r) rs ++ filter p was)
+           → (n ≡ regName r) ⊎ (n ∈N HP.map regName rs ⊎ n ∈N HP.map (λ x → regName (f x)) was)
+    res-or f fr r rs p was n (inj₁ e) = inj₁ e
+    res-or f fr r rs p was n (inj₂ i) = inj₂ (res-new f fr rs p was n i)
 
   -- The configuration's results: by the convention, registers it changes;
   -- of a helper with its own convention, machine registers.
@@ -265,25 +272,31 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     field
       rs-std : ∀ t L ks n → n ∈N HP.map regName (lcResults cfg t L) → Killed cfg n (lcClobbers cfg (Std ks))
       rs-own : ∀ t L n → n ∈N HP.map regName (lcResults cfg t L) → n ∈N lcAll cfg
+      -- (of the register model: each register among its own overlaps and parts)
+      rs-ov  : ∀ n → n ∈N lcOverlaps cfg n
+      rs-pt  : ∀ n → n ∈N lcParts cfg n
   open ResCfg public
 
   module _ (RC : ResCfg) where
-    std-new : ∀ t ks L was → (∀ n → n ∈N resNames was → Killed cfg n (lcClobbers cfg (Std ks)))
-            → ∀ n → n ∈N HP.map regName (lcResults cfg t L) ⊎ n ∈N resNames was → Killed cfg n (lcClobbers cfg (Std ks))
+    std-new : ∀ t ks L was → (∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks)))
+            → ∀ n → n ∈N HP.map regName (lcResults cfg t L) ⊎ n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks))
     std-new t ks L was rk n (inj₁ i) = rs-std RC t L ks n i
     std-new t ks L was rk n (inj₂ i) = rk n i
 
-    own-new : ∀ t L was → (∀ n → n ∈N resNames was → n ∈N lcAll cfg)
-            → ∀ n → n ∈N HP.map regName (lcResults cfg t L) ⊎ n ∈N resNames was → n ∈N lcAll cfg
+    own-new : ∀ t L was → (∀ n → n ∈N resRegs was → n ∈N lcAll cfg)
+            → ∀ n → n ∈N HP.map regName (lcResults cfg t L) ⊎ n ∈N resRegs was → n ∈N lcAll cfg
     own-new t L was ra n (inj₁ i) = rs-own RC t L n i
     own-new t L was ra n (inj₂ i) = ra n i
 
     good-call : ∀ t c args was L → Good (Call t c args was)
               → Good (Call t c args (HP.map (λ r → MkRes r r) (lcResults cfg t L) ++ filter (keptRes cfg L) was))
-    good-call t (Std ks) args was L (so , rk) =
-      so , (λ n i → std-new t ks L was rk n (res-new (lcResults cfg t L) (keptRes cfg L) was n i))
-    good-call t (Own ks) args was L (so , (sa , ra)) =
-      so , (sa , λ n i → own-new t L was ra n (res-new (lcResults cfg t L) (keptRes cfg L) was n i))
+    good-call t (Std ks) args was L ((ty , _) , (rk , rf)) =
+      (ty , (λ n i → std-new t ks L was rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))) ,
+      ((λ n i → std-new t ks L was rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))
+       , facts-new t was L (rs-ov RC) (rs-pt RC) rf)
+    good-call t (Own ks) args was L (so , (sa , (ra , rf))) =
+      so , (sa , ((λ n i → own-new t L was ra n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))
+                 , facts-new t was L (rs-ov RC) (rs-pt RC) rf))
 
     mutual
       good-all : ∀ n ss acc L → AllP ss → AllP acc → AllP (HT.fst (stepAll cfg n ss (acc ,ʰ L)))

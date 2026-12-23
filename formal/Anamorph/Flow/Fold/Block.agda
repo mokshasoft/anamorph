@@ -31,7 +31,8 @@ open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Simplify using (Fuel; Done; More)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcCallRd; anyLive)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcCallRd; lcClobbers; anyLive)
+open import Anamorph.Flow.Live.Sets using (Killed)
 open import Anamorph.Flow.Live.Agree using (Agree; agree; ok₁; ok₂) renaming (same to agS; mem to agM)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
@@ -133,7 +134,7 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   open RegFile RF
   open Run cfg F RF Wd
   open Graph cfg F RF Wd
-  open Steps cfg F RF Wd Wd using (evalS-same; evalAll-same)
+  open Steps cfg F RF Wd Wd using (evalS-same; evalAll-same; resRegs)
   open FoldSteps fc F RF Wd Wd FO
   open Sub fc F FO using (sub-v; sub-t)
   open Execs cfg F RF Wd
@@ -142,7 +143,8 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   WOK : Stmt → Set
   WOK (Assign r e)     = e ∶ regW r
   WOK (Store _ _)      = ⊤
-  WOK (Call _ _ _ _)   = ⊤
+  WOK (Call _ (Std ks) _ was) = ∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks))
+  WOK (Call _ (Own _) _ _)    = ⊤
   WOK Ret              = ⊤
   WOK (Goto _)         = ⊤
   WOK (IfGoto _ _)     = ⊤
@@ -156,6 +158,9 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
 
   AllOK : List Stmt → Set
   AllOK ss = ∀ s → In s ss → StOK s
+
+  rk-of : ∀ ss → AllOK ss → ResK ss
+  rk-of ss sa g ks args was i = proj₂ (sa (Call g (Std ks) args was) i)
 
   TermOK : Term → Set
   TermOK t = ∀ x → In x (termExprs t) → TypedX x
@@ -313,36 +318,36 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- -------------------------------------------------------------------------
   -- The use, then to the end
 
-  use-k1 : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ σ′ e₁ e₂} → walkDead fc out rn rest′ t ≡ True
+  use-k1 : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ σ′ e₁ e₂} → walkDead fc out rn rest′ t ≡ True → ResK rest′
          → Σ St (λ τ₁ → Exec1 τ u τ₁ e₁ × Off rn σ₁ τ₁) → Exec σ₁ rest′ σ′ e₂ → WalkR t out τ (u ∷ rest′) σ′ (e₁ ++ˡ e₂)
-  use-k1 W out rest′ t h (τ₁ , x′ , O) xs = walk-cons t out x′ (walk W out rest′ t h O xs)
+  use-k1 W out rest′ t h rk (τ₁ , x′ , O) xs = walk-cons t out x′ (walk W out rest′ t h rk O xs)
 
-  use-ka : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ σ′ e₁ e₂} (w : Reg)
+  use-ka : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ σ′ e₁ e₂} (w : Reg) → ResK rest′
          → (fullW fc rn w ≡ True) ⊎ ((fullW fc rn w ≡ False) × (walkDead fc out rn rest′ t ≡ True))
          → Σ St (λ τ₁ → Exec1 τ u τ₁ e₁ × (Off rn σ₁ τ₁ × (fullW fc rn w ≡ True → Same σ₁ τ₁)))
          → Exec σ₁ rest′ σ′ e₂ → WalkR t out τ (u ∷ rest′) σ′ (e₁ ++ˡ e₂)
-  use-ka W out rest′ t w (inj₁ fw) (τ₁ , x′ , O , fs) xs = walk-same W t out x′ (fs fw) xs
-  use-ka W out rest′ t w (inj₂ (_ , h)) (τ₁ , x′ , O , fs) xs = walk-cons t out x′ (walk W out rest′ t h O xs)
+  use-ka W out rest′ t w rk (inj₁ fw) (τ₁ , x′ , O , fs) xs = walk-same W t out x′ (fs fw) xs
+  use-ka W out rest′ t w rk (inj₂ (_ , h)) (τ₁ , x′ , O , fs) xs = walk-cons t out x′ (walk W out rest′ t h rk O xs)
 
   use-sim : FoldWorld → ∀ {r e v} out u rest′ t {σ τ σ′ ev} → Mid r e v σ τ → e ∶ regW r
-          → useOK fc r e u ≡ True → deadAfter fc out (regName r) u rest′ t ≡ True → TypedS u
+          → useOK fc r e u ≡ True → deadAfter fc out (regName r) u rest′ t ≡ True → TypedS u → ResK (u ∷ rest′)
           → Exec σ (u ∷ rest′) σ′ ev → WalkR t out τ (mapStmtE (subF fc r e) u ∷ rest′) σ′ ev
-  use-sim W {r} {e} out (Assign w x) rest′ t M te uok h ty (xCons x₁ xs) =
-    use-ka W out rest′ t w (ifT (fullW fc (regName r) w) (walkDead fc out (regName r) rest′ t) h)
+  use-sim W {r} {e} out (Assign w x) rest′ t M te uok h ty rk (xCons x₁ xs) =
+    use-ka W out rest′ t w (rk-tail rk) (ifT (fullW fc (regName r) w) (walkDead fc out (regName r) rest′ t) h)
            (use-assign M te (facts r e (Assign w x) uok) ty x₁) xs
-  use-sim W {r} {e} out (Store a x) rest′ t M te uok h ty (xCons x₁ xs) =
-    use-k1 W out rest′ t h (use-store M te (facts r e (Store a x) uok) ty x₁) xs
-  use-sim W {r} {e} out (Call g (Std ks) args was) rest′ t M te uok h ty (xCons x₁ xs) =
-    use-k1 W out rest′ t h (use-call W M te (facts r e (Call g (Std ks) args was) uok) ty x₁) xs
-  use-sim W {r} {e} out (Call g (Own ks) args was) rest′ t M te uok h ty x =
+  use-sim W {r} {e} out (Store a x) rest′ t M te uok h ty rk (xCons x₁ xs) =
+    use-k1 W out rest′ t h (rk-tail rk) (use-store M te (facts r e (Store a x) uok) ty x₁) xs
+  use-sim W {r} {e} out (Call g (Std ks) args was) rest′ t M te uok h ty rk (xCons x₁ xs) =
+    use-k1 W out rest′ t h (rk-tail rk) (use-call W (rk-call rk) M te (facts r e (Call g (Std ks) args was) uok) ty x₁) xs
+  use-sim W {r} {e} out (Call g (Own ks) args was) rest′ t M te uok h ty rk x =
     magic (T≢F (f-call (facts r e (Call g (Own ks) args was) uok)) refl)
-  use-sim W out Ret rest′ t M te uok h ty (xCons () xs)
-  use-sim W out (Goto _) rest′ t M te uok h ty (xCons () xs)
-  use-sim W out (IfGoto _ _) rest′ t M te uok h ty (xCons () xs)
-  use-sim W out (Switch _ _) rest′ t M te uok h ty (xCons () xs)
-  use-sim W out (Todo _ _) rest′ t M te uok h ty (xCons () xs)
-  use-sim W out (Intrinsic _) rest′ t M te uok () ty x
-  use-sim W out (Comment _) rest′ t M te uok () ty x
+  use-sim W out Ret rest′ t M te uok h ty rk (xCons () xs)
+  use-sim W out (Goto _) rest′ t M te uok h ty rk (xCons () xs)
+  use-sim W out (IfGoto _ _) rest′ t M te uok h ty rk (xCons () xs)
+  use-sim W out (Switch _ _) rest′ t M te uok h ty rk (xCons () xs)
+  use-sim W out (Todo _ _) rest′ t M te uok h ty rk (xCons () xs)
+  use-sim W out (Intrinsic _) rest′ t M te uok () ty rk x
+  use-sim W out (Comment _) rest′ t M te uok () ty rk x
 
   -- -------------------------------------------------------------------------
   -- One fold
@@ -370,12 +375,12 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
          ty)
 
   fold-use : FoldWorld → ∀ {r e v out} t b u rest′ {τ τa σa σ′ ev ev₁ ev₂ p} → Exec τ b τa ev₁ → ev ≡ ev₁ ++ˡ ev₂
-           → Mid r e v σa τa → Exec σa (u ∷ rest′) σ′ ev₂ → e ∶ regW r → StOK u
+           → Mid r e v σa τa → Exec σa (u ∷ rest′) σ′ ev₂ → e ∶ regW r → AllOK (u ∷ rest′)
            → ((useOK fc r e u && deadAfter fc out (regName r) u rest′ t
                 && fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u)))) ≡ True)
              × (HM.Just ((b ++ (mapStmtE (subF fc r e) u ∷ rest′)) ,ʰ t) ≡ HM.Just p)
            → FoldR out τ ev σ′ t p
-  fold-use W {r} {e} {out = out} t b u rest′ {τ} {σ′ = σ′} {ev} xb evs ma xa te sok (c , j) =
+  fold-use W {r} {e} {out = out} t b u rest′ {τ} {σ′ = σ′} {ev} xb evs ma xa te sa (c , j) =
     subst (FoldR out τ ev σ′ t) (just-inj j)
       (use-fin xb evs
         (use-sim W out u rest′ t ma te
@@ -383,7 +388,7 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                        (fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u)))) c))
           (proj₁ (proj₂ (and3 (useOK fc r e u) (deadAfter fc out (regName r) u rest′ t)
                               (fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u)))) c)))
-          (proj₁ sok) xa))
+          (proj₁ (sa u in-here)) (rk-of (u ∷ rest′) sa) xa))
 
   fold-after : FoldWorld → ∀ out r e b a t {v p τ σ′ ev} → afterFold fc out r e b a t ≡ HM.Just p → e ∶ regW r
              → (∀ s → In s a → StOK s) → TermOK t → MidR r e v τ b a σ′ ev → FoldR out τ ev σ′ t p
@@ -393,7 +398,7 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                   && fcInOrder fc e (HP.map single (termExprs (mapTerm (subF fc r e) t))))
                (HM.Just (b ,ʰ mapTerm (subF fc r e) t)) af)
   fold-after W out r e b (u ∷ rest′) t af te sa ty (mid-r σa τa ev₁ ev₂ xb ma xa evs) =
-    fold-use W t b u rest′ xb evs ma xa te (sa u in-here)
+    fold-use W t b u rest′ xb evs ma xa te sa
       (if-just (useOK fc r e u && deadAfter fc out (regName r) u rest′ t
                   && fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u))))
                (HM.Just ((b ++ (mapStmtE (subF fc r e) u ∷ rest′)) ,ʰ t)) af)
@@ -459,56 +464,56 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     midc-skip (λ M′ → mid-walk-cut ss b a c (proj₂ (and2 (okMid fc r e s) (all (okMid fc r e) b) ok)) M′ xs)
               (mid-step (proj₁ (and2 (okMid fc r e s) (all (okMid fc r e) b) ok)) f M x)
 
-  use-k1-cut : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ e₁ e₂} → walkDead fc out rn rest′ t ≡ True
+  use-k1-cut : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ e₁ e₂} → walkDead fc out rn rest′ t ≡ True → ResK rest′
              → Σ St (λ τ₁ → Exec1 τ u τ₁ e₁ × Off rn σ₁ τ₁) → ExecCut σ₁ rest′ e₂ → ExecCut τ (u ∷ rest′) (e₁ ++ˡ e₂)
-  use-k1-cut W out rest′ t h (τ₁ , x′ , O) xs = cThere x′ (walk-cut W out rest′ t h O xs)
+  use-k1-cut W out rest′ t h rk (τ₁ , x′ , O) xs = cThere x′ (walk-cut W out rest′ t h rk O xs)
 
-  use-ka-cut : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ e₁ e₂} (w : Reg)
+  use-ka-cut : FoldWorld → ∀ {rn} out rest′ t {τ u σ₁ e₁ e₂} (w : Reg) → ResK rest′
              → (fullW fc rn w ≡ True) ⊎ ((fullW fc rn w ≡ False) × (walkDead fc out rn rest′ t ≡ True))
              → Σ St (λ τ₁ → Exec1 τ u τ₁ e₁ × (Off rn σ₁ τ₁ × (fullW fc rn w ≡ True → Same σ₁ τ₁)))
              → ExecCut σ₁ rest′ e₂ → ExecCut τ (u ∷ rest′) (e₁ ++ˡ e₂)
-  use-ka-cut W out rest′ t w (inj₁ fw) (τ₁ , x′ , O , fs) xs = cThere x′ (cut-same W (fs fw) xs)
-  use-ka-cut W out rest′ t w (inj₂ (_ , h)) (τ₁ , x′ , O , fs) xs = cThere x′ (walk-cut W out rest′ t h O xs)
+  use-ka-cut W out rest′ t w rk (inj₁ fw) (τ₁ , x′ , O , fs) xs = cThere x′ (cut-same W (fs fw) xs)
+  use-ka-cut W out rest′ t w rk (inj₂ (_ , h)) (τ₁ , x′ , O , fs) xs = cThere x′ (walk-cut W out rest′ t h rk O xs)
 
   use-cut : FoldWorld → ∀ {r e v} out u rest′ t {σ τ ev} → Mid r e v σ τ → e ∶ regW r
-          → useOK fc r e u ≡ True → deadAfter fc out (regName r) u rest′ t ≡ True → TypedS u
+          → useOK fc r e u ≡ True → deadAfter fc out (regName r) u rest′ t ≡ True → TypedS u → ResK (u ∷ rest′)
           → ExecCut σ (u ∷ rest′) ev → ExecCut τ (mapStmtE (subF fc r e) u ∷ rest′) ev
-  use-cut W {r} {e} out (Assign w x) rest′ t M te uok h ty (cThere x₁ xs) =
-    use-ka-cut W out rest′ t w (ifT (fullW fc (regName r) w) (walkDead fc out (regName r) rest′ t) h)
+  use-cut W {r} {e} out (Assign w x) rest′ t M te uok h ty rk (cThere x₁ xs) =
+    use-ka-cut W out rest′ t w (rk-tail rk) (ifT (fullW fc (regName r) w) (walkDead fc out (regName r) rest′ t) h)
                (use-assign M te (facts r e (Assign w x) uok) ty x₁) xs
-  use-cut W out (Assign w x) rest′ t M te uok h ty (cHere ())
-  use-cut W {r} {e} out (Store a x) rest′ t M te uok h ty (cThere x₁ xs) =
-    use-k1-cut W out rest′ t h (use-store M te (facts r e (Store a x) uok) ty x₁) xs
-  use-cut W out (Store a x) rest′ t M te uok h ty (cHere ())
-  use-cut W {r} {e} out (Call g (Std ks) args was) rest′ t M te uok h ty (cThere x₁ xs) =
-    use-k1-cut W out rest′ t h (use-call W M te (facts r e (Call g (Std ks) args was) uok) ty x₁) xs
-  use-cut W {r} {e} out (Call g (Std ks) args was) rest′ t M te uok h ty (cHere k) =
+  use-cut W out (Assign w x) rest′ t M te uok h ty rk (cHere ())
+  use-cut W {r} {e} out (Store a x) rest′ t M te uok h ty rk (cThere x₁ xs) =
+    use-k1-cut W out rest′ t h (rk-tail rk) (use-store M te (facts r e (Store a x) uok) ty x₁) xs
+  use-cut W out (Store a x) rest′ t M te uok h ty rk (cHere ())
+  use-cut W {r} {e} out (Call g (Std ks) args was) rest′ t M te uok h ty rk (cThere x₁ xs) =
+    use-k1-cut W out rest′ t h (rk-tail rk) (use-call W (rk-call rk) M te (facts r e (Call g (Std ks) args was) uok) ty x₁) xs
+  use-cut W {r} {e} out (Call g (Std ks) args was) rest′ t M te uok h ty rk (cHere k) =
     cHere (use-call-cut W M te (facts r e (Call g (Std ks) args was) uok) ty k)
-  use-cut W {r} {e} out (Call g (Own ks) args was) rest′ t M te uok h ty x =
+  use-cut W {r} {e} out (Call g (Own ks) args was) rest′ t M te uok h ty rk x =
     magic (T≢F (f-call (facts r e (Call g (Own ks) args was) uok)) refl)
-  use-cut W out Ret rest′ t M te uok h ty (cHere ())
-  use-cut W out Ret rest′ t M te uok h ty (cThere () xs)
-  use-cut W out (Goto _) rest′ t M te uok h ty (cHere ())
-  use-cut W out (Goto _) rest′ t M te uok h ty (cThere () xs)
-  use-cut W out (IfGoto _ _) rest′ t M te uok h ty (cHere ())
-  use-cut W out (IfGoto _ _) rest′ t M te uok h ty (cThere () xs)
-  use-cut W out (Switch _ _) rest′ t M te uok h ty (cHere ())
-  use-cut W out (Switch _ _) rest′ t M te uok h ty (cThere () xs)
-  use-cut W out (Todo _ _) rest′ t M te uok h ty (cHere ())
-  use-cut W out (Todo _ _) rest′ t M te uok h ty (cThere () xs)
-  use-cut W out (Intrinsic _) rest′ t M te uok () ty x
-  use-cut W out (Comment _) rest′ t M te uok () ty x
+  use-cut W out Ret rest′ t M te uok h ty rk (cHere ())
+  use-cut W out Ret rest′ t M te uok h ty rk (cThere () xs)
+  use-cut W out (Goto _) rest′ t M te uok h ty rk (cHere ())
+  use-cut W out (Goto _) rest′ t M te uok h ty rk (cThere () xs)
+  use-cut W out (IfGoto _ _) rest′ t M te uok h ty rk (cHere ())
+  use-cut W out (IfGoto _ _) rest′ t M te uok h ty rk (cThere () xs)
+  use-cut W out (Switch _ _) rest′ t M te uok h ty rk (cHere ())
+  use-cut W out (Switch _ _) rest′ t M te uok h ty rk (cThere () xs)
+  use-cut W out (Todo _ _) rest′ t M te uok h ty rk (cHere ())
+  use-cut W out (Todo _ _) rest′ t M te uok h ty rk (cThere () xs)
+  use-cut W out (Intrinsic _) rest′ t M te uok () ty rk x
+  use-cut W out (Comment _) rest′ t M te uok () ty rk x
 
   use-fin-cut : ∀ {τ τa b ys ev ev₁ ev₂} → Exec τ b τa ev₁ → ev ≡ ev₁ ++ˡ ev₂ → ExecCut τa ys ev₂ → ExecCut τ (b ++ ys) ev
   use-fin-cut {τ = τ} {b = b} {ys} xb evs xu = subst (ExecCut τ (b ++ ys)) (sym evs) (exec-cut-app xb xu)
 
   fold-use-cut : FoldWorld → ∀ {r e v out} t b u rest′ {τ τa σa ev ev₁ ev₂ p} → Exec τ b τa ev₁ → ev ≡ ev₁ ++ˡ ev₂
-               → Mid r e v σa τa → ExecCut σa (u ∷ rest′) ev₂ → e ∶ regW r → StOK u
+               → Mid r e v σa τa → ExecCut σa (u ∷ rest′) ev₂ → e ∶ regW r → AllOK (u ∷ rest′)
                → ((useOK fc r e u && deadAfter fc out (regName r) u rest′ t
                     && fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u)))) ≡ True)
                  × (HM.Just ((b ++ (mapStmtE (subF fc r e) u ∷ rest′)) ,ʰ t) ≡ HM.Just p)
                → FoldC τ ev p
-  fold-use-cut W {r} {e} {out = out} t b u rest′ {τ} {ev = ev} xb evs ma xa te sok (c , j) =
+  fold-use-cut W {r} {e} {out = out} t b u rest′ {τ} {ev = ev} xb evs ma xa te sa (c , j) =
     subst (FoldC τ ev) (just-inj j)
       (use-fin-cut xb evs
         (use-cut W out u rest′ t ma te
@@ -516,13 +521,13 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
                        (fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u)))) c))
           (proj₁ (proj₂ (and3 (useOK fc r e u) (deadAfter fc out (regName r) u rest′ t)
                               (fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u)))) c)))
-          (proj₁ sok) xa))
+          (proj₁ (sa u in-here)) (rk-of (u ∷ rest′) sa) xa))
 
   fold-after-cut : FoldWorld → ∀ out r e b a t {v p τ ev} → afterFold fc out r e b a t ≡ HM.Just p → e ∶ regW r
                  → (∀ s → In s a → StOK s) → TermOK t → MidC r e v τ b a ev → FoldC τ ev p
   fold-after-cut W out r e b [] t af te sa ty (mid-c σa τa ev₁ ev₂ xb ma () evs)
   fold-after-cut W out r e b (u ∷ rest′) t af te sa ty (mid-c σa τa ev₁ ev₂ xb ma xa evs) =
-    fold-use-cut W t b u rest′ xb evs ma xa te (sa u in-here)
+    fold-use-cut W t b u rest′ xb evs ma xa te sa
       (if-just (useOK fc r e u && deadAfter fc out (regName r) u rest′ t
                   && fcInOrder fc e (HP.map single (stmtExprs (mapStmtE (subF fc r e) u))))
                (HM.Just ((b ++ (mapStmtE (subF fc r e) u ∷ rest′)) ,ʰ t)) af)
@@ -603,7 +608,8 @@ module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   wok-sub : ∀ r e u → e ∶ regW r → widthsAt r (stmtExprs u) ≡ True → StOK u → WOK (mapStmtE (subF fc r e) u)
   wok-sub r e (Assign w x) te wd sok = sub-t σ₀ r e x te (proj₂ sok) (wk-gen r x (x ∷ []) wd in-here)
   wok-sub r e (Store _ _) te wd sok = tt
-  wok-sub r e (Call _ _ _ _) te wd sok = tt
+  wok-sub r e (Call _ (Std _) _ _) te wd sok = proj₂ sok
+  wok-sub r e (Call _ (Own _) _ _) te wd sok = tt
   wok-sub r e Ret te wd sok = tt
   wok-sub r e (Goto _) te wd sok = tt
   wok-sub r e (IfGoto _ _) te wd sok = tt

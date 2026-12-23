@@ -49,6 +49,10 @@ module ReadsOf (P : Name → Set) where
   TermP : Term → Set
   TermP t = ReadsP (termExprs t)
 
+  -- A call's results read their registers.
+  ResP : List Res → Set
+  ResP rs = ∀ r → In r rs → P (regName (resReg r))
+
   NextP : Next → Set
   NextP (goRet xs) = ReadsP (map argVal xs)
   NextP _          = ⊤
@@ -57,7 +61,7 @@ module ReadsOf (P : Name → Set) where
   ReadsOK : Stmt → Set
   ReadsOK (Assign _ e)      = ReadP e
   ReadsOK (Store a e)       = ReadP a × ReadP e
-  ReadsOK (Call t c args _) = ReadP t × (ReadsP (map argVal args) × (∀ r → In r (map argReg args) → P (regName r)))
+  ReadsOK (Call t c args rs) = ReadP t × (ReadsP (map argVal args) × ((∀ r → In r (map argReg args) → P (regName r)) × ResP rs))
   ReadsOK _                 = ⊤
 
 module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (P : Name → Set) where
@@ -90,7 +94,7 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   SameS : Stmt → Set
   SameS (Assign _ e)      = ReadP e
   SameS (Store a e)       = ReadP a × ReadP e
-  SameS (Call t c args _) = ReadP t × (ReadsP (map argVal args) × SameCall t c args)
+  SameS (Call t c args rs) = ReadP t × (ReadsP (map argVal args) × (SameCall t c args × ResP rs))
   SameS _                 = ⊤
 
   data FinSm : Final → Final → Set where
@@ -114,17 +118,24 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   store-same : ∀ {σ τ} w x v → Sm σ τ → Sm (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
   store-same {σ} {τ} w x v q = same-ok (s-regs q) (λ a → storeAt-same (bytes σ) (bytes τ) (s-mem q) w x v a) (s-ok₁ q) (s-ok₂ q)
 
-  call-fin : ∀ {τ t c args rs tv avs σ′ ev} → T.evalS τ t ≡ just tv → T.evalAll τ (map argVal args) ≡ just avs
+  -- A call's results, set alike where they read registers P holds of.
+  after-same : ∀ {σ τ} rs → ResP rs → Sm σ τ → Sm (S.afterCall rs σ) (S.afterCall rs τ)
+  after-same {σ} {τ} rs rp q =
+    same-ok (λ n p → S.put-same P σ τ rs σ τ (λ r i → s-regs q (regName (resReg r)) (rp r i)) (s-regs q) n p)
+            (λ a → trans (cong (λ m → m a) (S.put-bytes σ rs σ)) (trans (s-mem q a) (sym (cong (λ m → m a) (S.put-bytes τ rs τ)))))
+            (S.put-ok σ rs σ (s-ok₁ q)) (S.put-ok τ rs τ (s-ok₂ q))
+
+  call-fin : ∀ {τ t c args rs tv avs σ′ ev} → ResP rs → T.evalS τ t ≡ just tv → T.evalAll τ (map argVal args) ≡ just avs
            → Σ St (λ τ′ → done Wd′ tv (map argReg args) avs c τ τ′ ev × Sm σ′ τ′)
-           → Σ St (λ τ′ → T.Exec1 τ (Call t c args rs) τ′ ev × Sm σ′ τ′)
-  call-fin ht ha (τ′ , d , q′) = τ′ , T.xCall ht ha d , q′
+           → Σ St (λ τ′ → T.Exec1 τ (Call t c args rs) τ′ ev × Sm (S.afterCall rs σ′) τ′)
+  call-fin {rs = rs} rp ht ha (τ′ , d , q′) = T.afterCall rs τ′ , T.xCall ht ha d , after-same rs rp q′
 
   stmt-same : ∀ {σ τ s σ′ e} → Sm σ τ → SameS s → S.Exec1 σ s σ′ e → Σ St (λ τ′ → T.Exec1 τ s τ′ e × Sm σ′ τ′)
   stmt-same q pe (S.xAssign {r = r} {e} {v} h) = _ , T.xAssign (trans (sym (ev-same q e pe)) h) , set-same r v q
   stmt-same q (pa , pe) (S.xStore {a = a} {e} {x} {v} ha he) =
     _ , T.xStore (trans (sym (ev-same q a pa)) ha) (trans (sym (ev-same q e pe)) he) , store-same (bits (widthOf e)) x v q
-  stmt-same q (pt , pas , sc) (S.xCall {t = t} {args = args} ht ha d) =
-    call-fin (trans (sym (ev-same q t pt)) ht) (trans (sym (evs-same q (map argVal args) pas)) ha) (c-step sc q ht d)
+  stmt-same q (pt , pas , sc , rp) (S.xCall {t = t} {args = args} ht ha d) =
+    call-fin rp (trans (sym (ev-same q t pt)) ht) (trans (sym (evs-same q (map argVal args) pas)) ha) (c-step sc q ht d)
   stmt-same q sc S.xComment   = _ , T.xComment , q
   stmt-same q sc S.xIntrinsic = _ , T.xIntrinsic , q
 
@@ -142,7 +153,7 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     exec-two (τ₁ , x₁ , q₁) sc′ xs′ = exec-fin x₁ (exec-same q₁ sc′ xs′)
 
   cut1-same : ∀ {σ τ s e} → Sm σ τ → SameS s → S.Cut1 σ s e → T.Cut1 τ s e
-  cut1-same q (pt , pas , sc) (S.xCallCut {t = t} {args = args} ht ha k) =
+  cut1-same q (pt , pas , sc , rp) (S.xCallCut {t = t} {args = args} ht ha k) =
     T.xCallCut (trans (sym (ev-same q t pt)) ht) (trans (sym (evs-same q (map argVal args) pas)) ha) (c-cut sc q ht k)
 
   cut-fin : ∀ {τ s ss τ₁ e e′} → T.Exec1 τ s τ₁ e → T.ExecCut τ₁ ss e′ → T.ExecCut τ (s ∷ ss) (e ++ˡ e′)
@@ -217,7 +228,7 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   open SameWorld public
 
   world-calls : SameWorld → ∀ s → ReadsOK s → SameS s
-  world-calls W (Call t c args _) (pt , pas , pr) = pt , pas , record { c-step = λ q _ d → w-step W pr q d ; c-cut = λ q _ k → w-cut W pr q k }
+  world-calls W (Call t c args _) (pt , pas , pr , rp) = pt , pas , record { c-step = λ q _ d → w-step W pr q d ; c-cut = λ q _ k → w-cut W pr q k } , rp
   world-calls W (Assign _ _)  h = h
   world-calls W (Store _ _)   h = h
   world-calls W Ret           h = tt

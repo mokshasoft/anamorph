@@ -4,7 +4,7 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- Flow.Webs's renaming refines what a function means (plan 0.16, section
--- 3), with its calls' results (Flow.Sem.Res): a statement, a block, and the
+-- 3), with its calls' results (Flow.Sem): a statement, a block, and the
 -- runs of the blocks. The output's state is related to the input's by what
 -- is known of each name (WR): the name of the output that holds its value,
 -- or its low bits.
@@ -39,8 +39,7 @@ open import Anamorph.Word.Laws using (mod2-<; mod2-id)
 open import Anamorph.Flow.Live using (LiveCfg; byAddr)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem; >>=-cong; map-cong; module Ops; load-eq)
-open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut)
-open import Anamorph.Flow.Sem.Res using (module RunR)
+open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F; eqS; eqS-refl; &&-T; &&-I; T≢F)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -69,8 +68,8 @@ sel-by False _ h = h
 
 module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc : WebCfg) where
   open RegFile RF
-  open RunR cfg F RF Wd
-  open Run cfg F RF Wd using (xCallCut)
+  open Run cfg F RF Wd
+  open Graph cfg F RF Wd
 
   -- What a call sees: memory, what else it reads (of the input's target),
   -- and for a helper with its own convention the machine's registers.

@@ -95,8 +95,6 @@ import Anamorph.Flow.Sem.Worlds
 import Anamorph.Flow.Webs.Facts
 import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph
-import Anamorph.Flow.Sem.Res
-import Anamorph.Flow.Sem.Bridge
 import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Control.Link
 import Anamorph.Flow.Prop.GraphSim

@@ -80,22 +80,22 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
   open RegFile RF
   open Prog cfg F RF P E prog
   open CallDep cfg F RF P E prog okMix clobClosed retsClosed modesClob
-  open Steps cfg F RF (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
+  open Steps cfg F RF (callsAt n) (callsAt n) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; resRegs; ResFacts; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
 
   kills-clob : ∀ c m → CallKills c m → clobB c m ≡ True
   kills-clob (Std ks) m (kills-std k) = killed-clob cfg F RF P E prog ks m k
 
-  gives-reg : ∀ {c was σ₁ σ₂} m → (∀ m → m ∈N resNames was → clobB c m ≡ True)
-            → m ∈N resNames was ⊎ CallKills c m ⊎ regs σ₁ m ≡ regs σ₂ m → clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
+  gives-reg : ∀ {c was σ₁ σ₂} m → (∀ m → m ∈N resRegs was → clobB c m ≡ True)
+            → m ∈N resRegs was ⊎ CallKills c m ⊎ regs σ₁ m ≡ regs σ₂ m → clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
   gives-reg m rc (inj₁ r)        = inj₁ (rc m r)
   gives-reg {c} m rc (inj₂ (inj₁ k)) = inj₁ (kills-clob c m k)
   gives-reg m rc (inj₂ (inj₂ e)) = inj₂ e
 
-  gives-of : ∀ {c was σ₁ σ₂ σ₁′ σ₂′} → (∀ m → m ∈N resNames was → clobB c m ≡ True) → Dep c σ₁ σ₂ σ₁′ σ₂′
+  gives-of : ∀ {c was σ₁ σ₂ σ₁′ σ₂′} → (∀ m → m ∈N resRegs was → clobB c m ≡ True) → Dep c σ₁ σ₂ σ₁′ σ₂′
            → CallGives c was σ₁ σ₂ σ₁′ σ₂′
   gives-of {c} {was} {σ₁} {σ₂} rc D = gives-ok (d-mem D) (d-ok₁ D) (d-ok₂ D) (λ m h → d-regs D m (gives-reg {c} {was} {σ₁} {σ₂} m rc h))
 
-  step-of : ∀ {tv gs avs c was σ₁ σ₂ σ₁′ ev} → (∀ m → m ∈N resNames was → clobB c m ≡ True)
+  step-of : ∀ {tv gs avs c was σ₁ σ₂ σ₁′ ev} → (∀ m → m ∈N resRegs was → clobB c m ≡ True)
           → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ ev × Dep c σ₁ σ₂ σ₁′ σ₂′)
           → Σ St (λ σ₂′ → done (callsAt n) tv gs avs c σ₂ σ₂′ ev HT.× CallGives c was σ₁ σ₂ σ₁′ σ₂′)
   step-of {c = c} {was} rc (σ₂′ , d , D) = σ₂′ , (d HT., gives-of {c} {was} rc D)
@@ -103,9 +103,10 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
   -- Liveness's premise, of one call of the program.
   callSpec : ∀ t c args was → (∀ m → m ∈N argNames t args → m ∈N callReads t c args)
            → regName (pSp P) ∈N callReads t c args → sp0Name ∈N callReads t c args
-           → (∀ m → m ∈N resNames was → clobB c m ≡ True) → CallSpec t c args was
-  callSpec t c args was se sp sp0 rc = record
+           → (∀ m → m ∈N resRegs was → clobB c m ≡ True) → ResFacts was → CallSpec t c args was
+  callSpec t c args was se sp sp0 rc rf = record
     { sees  = se
+    ; resFacts = rf
     ; stepC = λ {tv} {avs} {σ₁} {σ₂} {σ₁′} {ev} et so sm o₁ o₂ d →
         step-of {tv} {map argReg args} {avs} {c} {was} {σ₁} {σ₂} {σ₁′} {ev} rc
           (call-dep n {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) o₂ d)
@@ -118,7 +119,7 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
   CallFacts : Stmt → Set
   CallFacts (Call t c args was) = (∀ m → m ∈N argNames t args → m ∈N callReads t c args)
                                 × (regName (pSp P) ∈N callReads t c args) × (sp0Name ∈N callReads t c args)
-                                × (∀ m → m ∈N resNames was → clobB c m ≡ True)
+                                × (∀ m → m ∈N resRegs was → clobB c m ≡ True) × ResFacts was
   CallFacts (Assign r e)        = e ∶ regW r
   CallFacts (Store _ _)         = ⊤
   CallFacts Ret                 = ⊤
@@ -130,7 +131,7 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (P : Proto) (E
   CallFacts (Todo _ _)          = ⊤
 
   call-ok : ∀ s → CallFacts s → CallsOK s
-  call-ok (Call t c args was) (se , sp , sp0 , rc) = callSpec t c args was se sp sp0 rc
+  call-ok (Call t c args was) (se , sp , sp0 , rc , rf) = callSpec t c args was se sp sp0 rc rf
   call-ok (Assign r e)        h = h
   call-ok (Store _ _)         h = h
   call-ok Ret                 h = h

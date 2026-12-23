@@ -18,7 +18,7 @@ import           Anamorph.IR.Stmt
   ( Arg(MkArg, argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)
   , Conv
-  , Res(resVar)
+  , Res(resReg, resVar)
   , Stmt(Assign, Call, Comment, Goto, IfGoto, Intrinsic, Ret, Store, Switch, Todo)
   , Term(TEnd, TFall, TGoto, TIf, TRet, TSwitch)
   , succsOf
@@ -298,14 +298,23 @@ writeOk cfg sc ws r
       not ((Prelude.==) (regName r) sp0Name) &&
         not (elem sp0Name (lcOverlaps cfg (regName r)))
 
+resOk :: LiveCfg -> SpCfg -> Res -> Bool
+resOk cfg sc x
+  = plainR sc (resReg x) &&
+      not
+        (elem (regName (scSp sc)) (lcOverlaps cfg (regName (resVar x))))
+        && not (elem sp0Name (lcOverlaps cfg (regName (resVar x))))
+
 stmtOk :: LiveCfg -> SpCfg -> Widths -> SpAt -> Stmt -> Bool
 stmtOk cfg sc ws st (Assign r e)
   = writeOk cfg sc ws r &&
       exprOk sc ws st e && eqW (widthOf e) (regW r)
 stmtOk _ sc ws st (Store a e)
   = exprOk sc ws st a && exprOk sc ws st e
-stmtOk _ sc ws st (Call t _ args _)
-  = exprOk sc ws st t && all (\ a -> exprOk sc ws st (argVal a)) args
+stmtOk cfg sc ws st (Call t _ args rs)
+  = (exprOk sc ws st t &&
+       all (\ a -> exprOk sc ws st (argVal a)) args)
+      && all (resOk cfg sc) rs
 stmtOk _ _ _ _ Ret = True
 stmtOk _ _ _ _ (Goto _) = True
 stmtOk _ _ _ _ (IfGoto _ _) = True

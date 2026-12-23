@@ -234,10 +234,15 @@ deadSet cfg live r e
       not (lcIoRead cfg e) &&
         not (lcIO cfg (regName r)) && lcDrop cfg r e
 
+selfRes :: Res -> Bool
+selfRes x
+  = (Prelude.==) (regName (resReg x)) (regName (resVar x)) &&
+      eqW (regW (resReg x)) (regW (resVar x))
+
 keptRes :: LiveCfg -> NameSet -> Res -> Bool
 keptRes cfg live x
-  = isNothing (lcRegAt cfg (regName (resReg x))) &&
-      anyLive live (lcOverlaps cfg (regName (resVar x)))
+  = (isNothing (lcRegAt cfg (regName (resReg x))) || not (selfRes x))
+      && anyLive live (lcOverlaps cfg (regName (resVar x)))
 
 callBefore ::
            LiveCfg -> Conv -> NameSet -> Expr -> [Arg] -> NameSet

@@ -296,7 +296,7 @@ module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : F
   ok-step : ∀ {σ σ′ es} s → Ok (regs σ) → CallsOK s → Exec1 σ s σ′ es → Ok (regs σ′)
   ok-step (Assign r e)     o t (xAssign {v = u} _)            = write-ok r u _ o
   ok-step (Store a e)      o t (xStore _ _)                   = o
-  ok-step (Call t c as rs) o s (xCall et _ d) = call-ok s et o d
+  ok-step (Call t c as rs) o s (xCall {σ′ = σc} et _ d) = put-ok σc rs σc (call-ok s et o d)
   ok-step (Comment x)      o t xComment                       = o
   ok-step (Intrinsic x)    o t xIntrinsic                     = o
 

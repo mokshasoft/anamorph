@@ -39,7 +39,7 @@ open import Data.Nat.DivMod using (_/_; _%_)
 open import Data.Nat.Properties using (m^n≢0)
 open import Data.Char.Base using (Char)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; trans)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
@@ -48,7 +48,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; partsAt)
 open import Data.Empty using (⊥)
 import Haskell.Prim.Maybe as HMb
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 import Haskell.Prim.Tuple as HT
 open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Prim.Names using (NameSet)
@@ -141,8 +141,58 @@ putByte a v i m x = if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + (((v / 2 ^ (8 ℕ
 storeAt : ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
 storeAt w a v μ = foldr (putByte a v) μ (upTo (ℕ._⊔_ 1 (w / 8)))
 
+-- A call's results (each the callee's register and the caller's variable
+-- it is given to): after the callee returns, each variable is set to its
+-- register's value, read at the register's width, as wide as the variable
+-- (of no world: every world's runs set them alike).
+module Results (cfg : LiveCfg) (RF : RegFile cfg) where
+  open RegFile RF
+
+  -- A result's value: its register's, read at its width, as wide as the
+  -- variable.
+  resVal : St → Res → ℕ
+  resVal σc r = mod2 (bits (regW (resVar r))) (+ mod2 (bits (regW (resReg r))) (regs σc (regName (resReg r))))
+
+  -- The results, each read from what the callee left (σc), set in turn.
+  putRes : St → List Res → St → St
+  putRes σc []       σ = σ
+  putRes σc (r ∷ rs) σ = putRes σc rs (st (write (resVar r) (resVal σc r) (regs σ)) (bytes σ))
+
+  -- After a call whose callee left σc.
+  afterCall : List Res → St → St
+  afterCall rs σc = putRes σc rs σc
+
+  -- Memory, and that the registers can be: kept.
+  put-bytes : ∀ σc rs σ → bytes (putRes σc rs σ) ≡ bytes σ
+  put-bytes σc []       σ = refl
+  put-bytes σc (r ∷ rs) σ = put-bytes σc rs _
+
+  put-ok : ∀ σc rs σ → Ok (regs σ) → Ok (regs (putRes σc rs σ))
+  put-ok σc []       σ o = o
+  put-ok σc (r ∷ rs) σ o = put-ok σc rs _ (write-ok (resVar r) (resVal σc r) (regs σ) o)
+
+  -- Two callees that left the results' registers alike: the results alike,
+  -- and each name alike before, alike after.
+  resVal-eq : ∀ σc τc r → regs σc (regName (resReg r)) ≡ regs τc (regName (resReg r)) → resVal σc r ≡ resVal τc r
+  resVal-eq σc τc r h = cong (λ z → mod2 (bits (regW (resVar r))) (+ mod2 (bits (regW (resReg r))) z)) h
+
+  put-same : ∀ (S : Name → Set) σc τc rs σ τ → (∀ r → In r rs → regs σc (regName (resReg r)) ≡ regs τc (regName (resReg r)))
+           → (∀ n → S n → regs σ n ≡ regs τ n) → ∀ n → S n → regs (putRes σc rs σ) n ≡ regs (putRes τc rs τ) n
+  put-same S σc τc []       σ τ hr h = h
+  put-same S σc τc (r ∷ rs) σ τ hr h =
+    put-same S σc τc rs _ _ (λ r′ i → hr r′ (in-there i))
+      (λ n q → trans (local (resVar r) (resVal σc r) (regs σ) (regs τ) n (h n q))
+                     (cong (λ v → write (resVar r) v (regs τ) n) (resVal-eq σc τc r (hr r in-here))))
+
+  -- A name no result's variable overlaps: as it was.
+  put-frame : ∀ σc rs σ n → (∀ r → In r rs → n ∉N lcOverlaps cfg (regName (resVar r))) → regs (putRes σc rs σ) n ≡ regs σ n
+  put-frame σc []       σ n h = refl
+  put-frame σc (r ∷ rs) σ n h =
+    trans (put-frame σc rs _ n (λ r′ i → h r′ (in-there i))) (frame (resVar r) (resVal σc r) (regs σ) n (h r in-here))
+
 module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   open RegFile RF
+  open Results cfg RF public
 
   evalS : St → Expr → Maybe ℕ
   evalS σ e = Meaning.eval (mach F σ) e
@@ -159,7 +209,7 @@ module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wher
     xStore  : ∀ {σ a e x v} → evalS σ a ≡ just x → evalS σ e ≡ just v
             → Exec1 σ (Store a e) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) []
     xCall   : ∀ {σ σ′ t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
-            → done Wd tv (map argReg args) avs c σ σ′ ev → Exec1 σ (Call t c args rs) σ′ ev
+            → done Wd tv (map argReg args) avs c σ σ′ ev → Exec1 σ (Call t c args rs) (afterCall rs σ′) ev
     xComment   : ∀ {σ x} → Exec1 σ (Comment x) σ []
     xIntrinsic : ∀ {σ x} → Exec1 σ (Intrinsic x) σ []
 

@@ -86,6 +86,14 @@ parameter of the module whose theorem needs it.
   only on memory and real registers (`c-mem`, `c-dep`), it leaves the modes
   the convention fixes (`c-mode`), and it changes no name propagation makes
   (`c-fresh`). Tested by the round trips, whose callees are the real ones.
+  Of each call's results: for liveness (`ResFacts`), every register is
+  among its own overlaps and parts (`rf-ov`, `rf-part`: the models'
+  `rmParts r = r : …`), and a result that gives a register to itself comes
+  before one that overlaps it (`SelfFirst`; dse's output and framePass's
+  keep it); for propagation (`ResAfter`, Link's `ResAW` in `FnTy`), a
+  result is read from a register the call changes and set in a variable
+  over no mode the convention fixes at calls. Of the models' conventions,
+  not checked as the code runs (the convention checker, plan 0.16).
 - **The configurations agree** (`Links`, `pcMachine pc ≡ lcMachine cfg`): the
   register model's overlaps, parts, splits and registers are the same in the
   propagation's configuration and the liveness's. A virtual register's write
@@ -170,7 +178,8 @@ on what every return keeps; else on `lcAll`; all of memory).
   each call, stated once for every call a round makes.
 - **The configuration** (`ResCfg`, `RetCfg`): the results `lcResults`
   gives a call by the convention are registers it kills, and those of a
-  helper with its own convention are machine registers (`lcAll`). What a
+  helper with its own convention are machine registers (`lcAll`); every
+  register is among its own overlaps and parts (`rs-ov`, `rs-pt`). What a
   return keeps is what every return keeps and the registers its values read
   (`Decompile.hs`'s `lcAtRet`: `keptAtRet` and `returned`).
 - **The statements** (`ProgOK`, `Good`): every expression typed and every
@@ -221,9 +230,10 @@ a fixpoint, as every block's end syncs to what its successors start from.
 - **The statements** (`StmtOK`, `TermOK`): every expression typed; every
   register read or written at its view's width (`WOK`: a part at its own,
   a whole at the whole's; the lifters write each register at its width);
-  a call's results among the registers its convention clobbers
-  (`callClobbers` does not list them, and `afterStmt` writes them after the
-  clobbers; the configurations give a call's results from what it kills).
+  a call's results (`ResOKs`) each read from a register its convention
+  clobbers, the register and its variable read and written at their views'
+  widths (`WOK`), which a call sets after the clobbers (`afterStmt`; the
+  configurations give a call's results from what it kills).
 - **The entry**: the parameters are in the variables the signature names
   (`SRel` of `atEntry`).
 - **The floats** as for liveness (`FloatLaws`, `FloatsAgree`).
@@ -235,9 +245,8 @@ check passed), a run of the input from the entry, and the run of the
 output from the same state, make the same calls in the same order and end
 alike (`WMatch`: at a return the same registers with the same values and
 memory alike; at an end, and in a jump out of the function, the machine's
-registers at their widths and memory alike). The meaning is
-`Flow.Sem.Res`'s, with the calls' results: splitPointers gives a result a
-variable of its own, which `Flow.Sem` leaves out (see below).
+registers at their widths and memory alike), in `Flow.Sem`'s meaning,
+where a call sets its results.
 
 The names, which definition gets which, come from the Haskell's web
 analysis (`webs` in `Webs.hs`) and are not trusted: the theorem holds for
@@ -258,15 +267,6 @@ input. The table of what each block starts from need not be a fixpoint.
 - **The statements** (`STyped`): an assignment's expression has its
   register's width.
 - **The entry**: the two runs start from the same state.
-- **From the passes before** (`webs-entry`, with `Flow.Sem.Bridge`): every
-  pass before is proved in `Flow.Sem`'s meaning, where a call's results
-  are the world's to set. Where each of the input's results gives a
-  register to itself (`AllSelf`), a run there is a run in
-  `Flow.Sem.Res`'s, given that a call from states the same at every name
-  gives states the same (`CallExt`; liveness's `CallSpec` gives it). The
-  results framePass makes, a stack argument the callee wrote given to a
-  `got` variable, are not so: for those functions the two meanings are not
-  bridged.
 
 ## casesFromTests: premises of its theorem
 
@@ -321,7 +321,9 @@ and memory, equal; a return's values equal). The offsets come from the
 Haskell's analysis (`spOffsets` in `Frame.hs`) and are not trusted: the
 Agda checks that each block's offset is what its predecessors leave and
 that every register read is known or plain, else the function is left as
-it was. Premises:
+it was. The check also asks of each call's results (`resOk`): read from
+a register no frame write holds (plain), set in a variable over neither
+the stack pointer nor sp0. Premises:
 
 - **What a call does** (`CallFrame`, for each call): told its depth (the
   argument `@sp`), what the input's world gives it the output's world gives
@@ -365,14 +367,18 @@ typed IR, with the register file a parameter.
 What a call does is a relation, the `World`: which end states and events a
 call may give (`done`), and which events it may give before it is cut
 inside (`cut`), from the value of its target, its arguments' registers and
-values, its convention and the caller's state. A run cut inside a call
+values, its convention and the caller's state. The call's results are
+the caller's: after the callee, each result's variable is set in turn to
+its register's value as the callee left it, read at the register's width
+(`afterCall`, `Sem.Results`; a result that gives a register to itself
+changes nothing). A run cut inside a call
 (`rStopIn`) is matched by a run cut alike. A theorem between two programs
 takes the input's world and the output's: the premises on calls listed
 above relate them (what one gives, the other can give). A pass that
 iterates (foldTemps) or only restructures (cases, control, bounds, webs)
 is proved in the output's world, plus one crossing from the input's
 (`SameWorld`: from states alike, what the input's world gives, the output's
-can give alike; `CallExt` for webs). These premises are to become theorems
+can give alike). These premises are to become theorems
 in the program's semantics (`Flow.Sem.Prog`), once its return is a
 relation (plan 0.16, section 3, item 2).
 
@@ -426,9 +432,5 @@ listed; and a function's results are among what a call to it clobbers.
   arguments and `got`), and the pointers (`Pointers.hs`, typing for the
   printer: section 4). Where a
   function's code ends (`functionCode`, with its table bounds).
-- splitPointers on a function with framePass's results through a stack
-  argument (`got`): its theorem is in `Flow.Sem.Res`'s meaning, the other
-  passes' in `Flow.Sem`'s, and the bridge asks that every result give a
-  register to itself.
 - The C semantics and the printer (section 4), the bytes to the IR
   (section 5).

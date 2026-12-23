@@ -73,7 +73,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
   open Run cfg F RF Wd
   open Graph cfg F RF Wd
   module OG = Graph cfg F RF Wd′
-  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK using (CallOK; StmtIn; ResOK; ArgsNF; Typed; t-w; t-ty; c-ok₁; c-ok₂; c-keep₁; c-keep₂; c-step; c-cut; c-reg; c-mode; Gives; g-mem; g-dep)
+  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK using (CallOK; StmtIn; ResOK; ArgsNF; Typed; t-w; t-ty; c-ok₁; c-ok₂; c-keep₁; c-keep₂; c-step; c-cut; c-reg; c-mode; Gives; g-mem; g-dep; ResAfter; kept-free; mode-free)
   open BlockSim cfg pc F RF Wd Wd′ FK FO pm SP LK using (TermIn; InvF)
   open GraphSim cfg pc F RF Wd Wd′ FK FO pm SP LK
   open PropValues cfg pc F RF FO pm using (CA)
@@ -94,6 +94,13 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
   same-refl : ∀ {σ} → Ok (regs σ) → Same σ σ
   same-refl o = mkSame (λ n → refl) (λ a → refl) o o
+
+  -- The results set: the same.
+  same-after : ∀ {σ τ} rs → Same σ τ → Same (afterCall rs σ) (afterCall rs τ)
+  same-after {σ} {τ} rs S =
+    mkSame (λ n → put-same (λ _ → HP.⊤) σ τ rs σ τ (λ r _ → s-regs S (regName (resReg r))) (λ m _ → s-regs S m) n HP.tt)
+           (λ a → trans (cong (λ b → b a) (put-bytes σ rs σ)) (trans (s-mem S a) (sym (cong (λ b → b a) (put-bytes τ rs τ)))))
+           (put-ok σ rs σ (s-ok₁ S)) (put-ok τ rs τ (s-ok₂ S))
 
   ev-same : ∀ {σ τ} → Same σ τ → ∀ e → evalS σ e ≡ evalS τ e
   ev-same {σ} {τ} S e = eval-same F σ τ (s-mem S) e (λ n _ → s-regs S n)
@@ -366,53 +373,59 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     mode-q : String HT.× Integer → List (String HT.× Bind)
     mode-q nv = maybe [] (λ r → HT._,_ (regName r) (MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) (pcRegAt pc (HT.fst nv))
 
-    mode-one : ∀ {σ σ′ tv gs avs c e} → done Wd tv gs avs c σ σ′ e → ∀ k b n v r → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
-             → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (cnst (regW r) v)) → SB k b σ′
-    mode-one d .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq refl =
-      sb-ok refl (cnst-t (regW r) v) refl (sym (c-mode CO n v r i eq d))
+    mode-one : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b n v r → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
+             → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (cnst (regW r) v)) → SB k b (afterCall rs σ′)
+    mode-one {σ′ = σ′} {c = c} rs RA d .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq refl =
+      sb-ok refl (cnst-t (regW r) v) refl
+        (sym (trans (cong (λ z → just (mod2 (bits (regW r)) z)) (mode-free CO c rs σ′ RA n v r i eq)) (c-mode CO n v r i eq d)))
 
-    mode-r : ∀ {σ σ′ tv gs avs c e} → done Wd tv gs avs c σ σ′ e → ∀ k b (nv : String HT.× Integer) → In nv (pcModesAtCalls pc)
+    mode-r : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b (nv : String HT.× Integer) → In nv (pcModesAtCalls pc)
            → (m : HM.Maybe Reg) → pcRegAt pc (HT.fst nv) ≡ m
            → In (HT._,_ k b) (maybe [] (λ r → HT._,_ (regName r) (MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) m)
-           → SB k b σ′
-    mode-r d k b nv i HM.Nothing  eq ()
-    mode-r d k b (HT._,_ n v) i (HM.Just r) eq t = mode-one d k b n v r i eq (one-in t)
+           → SB k b (afterCall rs σ′)
+    mode-r rs RA d k b nv i HM.Nothing  eq ()
+    mode-r rs RA d k b (HT._,_ n v) i (HM.Just r) eq t = mode-one rs RA d k b n v r i eq (one-in t)
 
-    mode-at : ∀ {σ σ′ tv gs avs c e} → done Wd tv gs avs c σ σ′ e → ∀ k b
-            → Σ (String HT.× Integer) (λ nv → In nv (pcModesAtCalls pc) × In (HT._,_ k b) (mode-q nv)) → SB k b σ′
-    mode-at d k b (nv , i , t) = mode-r d k b nv i (pcRegAt pc (HT.fst nv)) refl t
+    mode-at : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b
+            → Σ (String HT.× Integer) (λ nv → In nv (pcModesAtCalls pc) × In (HT._,_ k b) (mode-q nv)) → SB k b (afterCall rs σ′)
+    mode-at rs RA d k b (nv , i , t) = mode-r rs RA d k b nv i (pcRegAt pc (HT.fst nv)) refl t
 
-    mode-sb : ∀ {σ σ′ tv gs avs c e} → done Wd tv gs avs c σ σ′ e → ∀ k b → Has k b (modesAtCalls pc) → SB k b σ′
-    mode-sb d k b h = mode-at d k b (in-concatMap mode-q (pcModesAtCalls pc) (in-fromList (HT._,_ k b) _ h))
+    mode-sb : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b → Has k b (modesAtCalls pc) → SB k b (afterCall rs σ′)
+    mode-sb rs RA d k b h = mode-at rs RA d k b (in-concatMap mode-q (pcModesAtCalls pc) (in-fromList (HT._,_ k b) _ h))
+
+    kf-of : ∀ {σ c} (rs : List Res) (env : Env) → SOK env σ → ∀ k b → Has k b (forget (changedOf pc c rs) env)
+          → elem (regName (bReg b)) (changedOf pc c rs) ≡ False
+    kf-of {c = c} rs env E k b h =
+      subst (λ x → elem x (changedOf pc c rs) ≡ False) (sym (sb-key (E k b (proj₁ (forget-in (changedOf pc c rs) env h)))))
+            (proj₂ (forget-in (changedOf pc c rs) env h))
 
     call-kept : ∀ {σ σ′ tv gs avs c e} (rs : List Res) (env : Env) → done Wd tv gs avs c σ σ′ e → SOK env σ
-              → ∀ k b → Has k b (forget (changedOf pc c rs) env) → SB k b σ′
-    call-kept {c = c} rs env d E k b h =
+              → ∀ k b → Has k b (forget (changedOf pc c rs) env) → SB k b (afterCall rs σ′)
+    call-kept {σ′ = σ′} {c = c} rs env d E k b h =
       sb-move (E k b (proj₁ (forget-in (changedOf pc c rs) env h)))
-        (c-keep₁ CO rs (regName (bReg b)) d
-          (subst (λ x → elem x (changedOf pc c rs) ≡ False) (sym (sb-key (E k b (proj₁ (forget-in (changedOf pc c rs) env h)))))
-                 (proj₂ (forget-in (changedOf pc c rs) env h))))
+        (trans (kept-free c rs σ′ (regName (bReg b)) (kf-of rs env E k b h))
+               (c-keep₁ CO rs (regName (bReg b)) d (kf-of rs env E k b h)))
 
-    call-or : ∀ {σ σ′ tv gs avs c e} (rs : List Res) (env : Env) → done Wd tv gs avs c σ σ′ e → SOK env σ
-            → ∀ k b → Has k b (modesAtCalls pc) ⊎ Has k b (forget (changedOf pc c rs) env) → SB k b σ′
-    call-or rs env d E k b (inj₁ t) = mode-sb d k b t
-    call-or rs env d E k b (inj₂ t) = call-kept rs env d E k b t
+    call-or : ∀ {σ σ′ tv gs avs c e} (rs : List Res) (env : Env) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → SOK env σ
+            → ∀ k b → Has k b (modesAtCalls pc) ⊎ Has k b (forget (changedOf pc c rs) env) → SB k b (afterCall rs σ′)
+    call-or rs env RA d E k b (inj₁ t) = mode-sb rs RA d k b t
+    call-or rs env RA d E k b (inj₂ t) = call-kept rs env d E k b t
 
-    call-env : ∀ {σ σ′ tv gs avs c e} (rs : List Res) (env : Env) → done Wd tv gs avs c σ σ′ e → SOK env σ
-             → SOK (unionNM (modesAtCalls pc) (forget (changedOf pc c rs) env)) σ′
-    call-env {c = c} rs env d E k b t =
-      call-or rs env d E k b (in-union (HT._,_ k b) (modesAtCalls pc) (forget (changedOf pc c rs) env) t)
+    call-env : ∀ {σ σ′ tv gs avs c e} (rs : List Res) (env : Env) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → SOK env σ
+             → SOK (unionNM (modesAtCalls pc) (forget (changedOf pc c rs) env)) (afterCall rs σ′)
+    call-env {c = c} rs env RA d E k b t =
+      call-or rs env RA d E k b (in-union (HT._,_ k b) (modesAtCalls pc) (forget (changedOf pc c rs) env) t)
 
     -- The call substituted, run from the state of the pass.
     call-emit : ∀ {σ σ′ τ0 e0 e} (s0 : State) (S : SimS σ τ0 e0 s0) (t : Expr) (c : Conv) (args : List Arg) (rs : List Res) {tv avs}
               → O.evalS (s-τ S) (substE pc (snd s0) t) ≡ just tv → O.evalAll (s-τ S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)) ≡ just avs
-              → done Wd tv (HP.map argReg args) avs c σ σ′ e
+              → done Wd tv (HP.map argReg args) avs c σ σ′ e → ResAfter c rs
               → Σ St (λ τ′ → done Wd′ tv (HP.map argReg args) avs c (s-τ S) τ′ e × Same σ′ τ′)
-              → SimS σ′ τ0 (e0 ++ˡ e) (selStep pc s0 (Call t c args rs))
-    call-emit s0 S t c args rs ht′ ha′ d (τ′ , d₂ , Sm) =
+              → SimS (afterCall rs σ′) τ0 (e0 ++ˡ e) (selStep pc s0 (Call t c args rs))
+    call-emit s0 S t c args rs ht′ ha′ d RA (τ′ , d₂ , Sm) =
       emit s0 S (Call (substE pc (snd s0) t) c (HP.map (SubM.sArg (s-env S)) args) rs) _
         (xCall ht′ ha′ (subst (λ z → done Wd′ _ z _ c (s-τ S) τ′ _) (sym (sargs-regs (s-env S) args)) d₂))
-        Sm (call-env rs (snd s0) d (s-env S))
+        (same-after rs Sm) (call-env rs (snd s0) RA d (s-env S))
 
     -- -----------------------------------------------------------------------
     -- A statement, and the statements
@@ -430,11 +443,11 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
                         (storeAt-same (bytes σ) (bytes (s-τ S)) (s-mem (s-same S)) (bits (widthOf (substE pc (snd s0) e))) x v n))
            (s-ok₁ (s-same S)) (s-ok₂ (s-same S)))
         (λ k b t → sb-move (s-env S k b t) refl)
-    sstep s0 .(Call t c args rs) S (tt′ , TY , RO , AN) (xCall {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha d) =
+    sstep s0 .(Call t c args rs) S (tt′ , TY , RO , AN , RA) (xCall {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha d) =
       call-emit s0 S t c args rs
         (trans (sym (ev-same (s-same S) (substE pc (snd s0) t))) (SubM.sub-v (s-env S) t (t-ty tt′) ht))
         (trans (sym (evs-same (s-same S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)))) (SubM.args-v (s-env S) args TY ha))
-        d (same-call rs RO AN (s-same S) d)
+        d RA (same-call rs RO AN (s-same S) d)
     sstep s0 .(Comment _) S _ xComment = emit s0 S (Comment _) (snd s0) xComment (s-same S) (s-env S)
     sstep s0 .(Intrinsic _) S _ xIntrinsic = emit s0 S (Intrinsic _) (snd s0) xIntrinsic (s-same S) (s-env S)
 
@@ -482,7 +495,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
     scut-here : ∀ {asg σ τ0 e0 e} (s0 : State) (s : Stmt) (ss : List Stmt) → (S : SimS σ τ0 e0 s0) → StmtIn asg s → Cut1 σ s e
               → O.ExecCut τ0 (HP.reverse (fst (foldl (selStep pc) (selStep pc s0 s) ss))) (e0 ++ˡ e)
-    scut-here s0 .(Call t c args rs) ss S (tt′ , TY , _ , AN) (xCallCut {t = t} {c = c} {args = args} {rs = rs} ht ha k) =
+    scut-here s0 .(Call t c args rs) ss S (tt′ , TY , _ , AN , _) (xCallCut {t = t} {c = c} {args = args} {rs = rs} ht ha k) =
       cut-call s0 S t c args rs ss
         (xCallCut (trans (sym (ev-same (s-same S) (substE pc (snd s0) t))) (SubM.sub-v (s-env S) t (t-ty tt′) ht))
                   (trans (sym (evs-same (s-same S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)))) (SubM.args-v (s-env S) args TY ha))
@@ -647,7 +660,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     same-sm (τ′ , d , q) = τ′ P., (d P., from-same q)
 
     same-stmt : ∀ {asg} s → StmtIn asg s → SS.SameS s
-    same-stmt (Call t c args rs) (_ , _ , RO , AN) = record
+    same-stmt (Call t c args rs) (_ , _ , RO , AN , _) = record
       { c-step = λ q ht d → same-sm (same-call rs RO AN (to-same q) d)
       ; c-cut  = λ q ht k → c-cut CO AN (SS.s-mem q) (λ n _ _ → SS.s-regs q n) (SS.s-ok₂ q) k }
     same-stmt (Assign _ _) _ = tt

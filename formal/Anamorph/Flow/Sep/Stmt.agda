@@ -22,11 +22,13 @@ open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
 open import Data.Nat.Base as ℕ using (ℕ)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂; ∃-syntax)
 open import Data.Unit.Base using (⊤; tt)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst; subst₂)
+open import Anamorph.Word.Laws using (mod2-<)
+open import Anamorph.Word using (mod2)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt using (Stmt; Assign; Store; Call; Ret; Goto; IfGoto; Switch; Intrinsic; Comment; Todo;
-                                    Conv; Std; Own; Arg; MkArg; argReg; argVal; resVar; stmtExprs)
+                                    Conv; Std; Own; Arg; MkArg; argReg; argVal; Res; resVar; resReg; stmtExprs)
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.IR.Range using (widthOf-sound; bind-just; range)
@@ -52,7 +54,7 @@ rin (there t) = in-there (rin t)
 module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F SW
-  open Reads sc F SW using (E; CA; WOK; WholeOK; readsIn-v; fvOf; fv-t)
+  open Reads sc F SW using (E; CA; WOK; w-part; w-whole; WholeOK; readsIn-v; fvOf; fv-t)
   open Merges sc F SW using (exec-++; SyncOK; s-τ; s-ex; s-rel; sync-ok; sync-whole; in-cmap)
   module RO = Run cfgO F RFo Wo
   module RF = Run cfgF F RFf Wf
@@ -92,7 +94,7 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   StmtOK (Assign r e)       = (e ∶ regW r) × (∀ q → q ∈R regsOf e → WOK q) × WOK r
   StmtOK (Store a e)        = EOK a × EOK e
   StmtOK (Call t c args rs) = EOK t × (∀ e → In e (map argVal args) → EOK e)
-                            × (∀ n → In n (map (λ x → regName (resVar x)) rs) → K sc c n ≡ True)
+                            × (∀ x → In x rs → WOK (resVar x) × (WOK (resReg x) × K sc c (regName (resReg x)) ≡ True))
   StmtOK Ret                = ⊤
   StmtOK (Goto _)           = ⊤
   StmtOK (IfGoto _ _)       = ⊤
@@ -220,33 +222,66 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   rdArg-regs h []       = refl
   rdArg-regs h (a ∷ as) = cong (argReg a ∷_) (rdArg-regs h as)
 
+  -- A result's register, read at its width: alike after a callee both
+  -- worlds give alike, of a register the call changes (by the view it
+  -- is: a whole, a part, or none).
+  part-same : ∀ {c σc τc} → SepGives sc c σc τc → ∀ (q : Reg) → K sc c (regName q) ≡ True → ∀ {u x0 p0}
+            → u ∈V VS → In (x0 HT., p0) (vParts u) → regName p0 ≡ regName q → regW q ≡ regW p0 → ∃[ o0 ] (x0 ≡ + o0)
+            → mod2 (bits (regW q)) (regs σc (regName q)) ≡ mod2 (bits (regW q)) (regs τc (regName q))
+  part-same {σc = σc} {τc} G q kq {p0 = p0} iu t0 nm we (o0 , refl) =
+    subst₂ (λ (w : W) (n : String) → mod2 (bits w) (regs σc n) ≡ mod2 (bits w) (regs τc n)) (sym we) nm
+      (sp-part G iu t0 (subst (λ z → K sc _ z ≡ True) (sym nm) kq))
+
+  reg-same-by : ∀ {c σc τc} → SepGives sc c σc τc → ∀ (q : Reg) → WOK q → K sc c (regName q) ≡ True
+              → ∀ mw → lookupWhole VS (regName q) ≡ mw → ∀ mp → lookupPart VS (regName q) ≡ mp
+              → mod2 (bits (regW q)) (regs σc (regName q)) ≡ mod2 (bits (regW q)) (regs τc (regName q))
+  reg-same-by {σc = σc} {τc} G q wk kq (HM.Just u) ew mp ep =
+    subst₂ (λ (w : W) (n : String) → mod2 (bits w) (regs σc n) ≡ mod2 (bits w) (regs τc n)) (sym (w-whole wk ew)) (proj₂ (lookupWhole-in VS (regName q) ew))
+      (sp-whole G (proj₁ (lookupWhole-in VS (regName q) ew)) (subst (λ z → K sc _ z ≡ True) (sym (proj₂ (lookupWhole-in VS (regName q) ew))) kq))
+  reg-same-by G q wk kq HM.Nothing ew (HM.Just (u HT., (x0 HT., p0))) ep =
+    part-same G q kq (proj₁ (lookupPart-in VS (regName q) ep)) (proj₁ (proj₂ (lookupPart-in VS (regName q) ep)))
+      (proj₂ (proj₂ (lookupPart-in VS (regName q) ep))) (w-part wk ep)
+      (off-nat sc (proj₁ (lookupPart-in VS (regName q) ep)) (proj₁ (proj₂ (lookupPart-in VS (regName q) ep))))
+  reg-same-by G q wk kq HM.Nothing ew HM.Nothing ep = cong (mod2 (bits (regW q))) (sp-give G (regName q) (ew , ep) kq)
+
+  ResOKs : Conv → List Res → Set
+  ResOKs c rs = ∀ x → In x rs → WOK (resVar x) × (WOK (resReg x) × K sc c (regName (resReg x)) ≡ True)
+
+  -- The results set, in both worlds the same values: each a write of
+  -- both (Assigns.asg-rel).
+  res-sets : ∀ {c σc τc} → SepGives sc c σc τc → ∀ {h} (rs : List Res) (σ τ : St) → SRel h σ τ → ResOKs c rs
+           → SRel (foldlˡ (wrote VS) h (map (λ x → regName (resVar x)) rs)) (RO.putRes σc rs σ) (RF.putRes τc rs τ)
+  res-sets G []       σ τ R ok = R
+  res-sets {c} {σc} {τc} G (x ∷ xs) σ τ R ok =
+    res-sets G xs _ _
+      (subst (λ v → SRel (wrote VS _ (regName (resVar x))) (RO.setReg (resVar x) (RO.resVal σc x) σ) (RF.setReg (resVar x) v τ))
+             (cong (λ (z : ℕ) → mod2 (bits (regW (resVar x))) (+ z))
+                   (reg-same-by G (resReg x) (proj₁ (proj₂ (ok x in-here))) (proj₂ (proj₂ (ok x in-here))) _ refl _ refl))
+             (asg-rel R (resVar x) (RO.resVal σc x) (mod2-< (bits (regW (resVar x))) (+ mod2 (bits (regW (resReg x))) (regs σc (regName (resReg x))))) (proj₁ (ok x in-here))))
+      (λ y i → ok y (in-there i))
+
   -- A call: the relation after the clobbers (Calls.call-rel), then after
-  -- the results, which both worlds give alike (the convention's premise).
+  -- the results, set alike in both (res-sets).
   st-call2 : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
            → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
            → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs)))
            → Σ St (λ τ′ → done Wf tv (map argReg args) avs c (p-τ P) τ′ ev × SepGives sc c σ′ τ′)
-           → StOK σ′ τ (stmtS sc VS h (Call t c args rs)) ev
+           → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
   st-call2 {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {σ′} {ev} R (okt , oka , okr) et ea d P (τ′ , dF , G) = record
-    { t-τ   = τ′
+    { t-τ   = RF.afterCall rs τ′
     ; t-ex  = fin-ex (p-ex P) (RF.xCall (rd-v (p-rel P) t okt (p-wh P t in-here) et)
                                         (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea)
                                         (subst (λ z → done Wf tv z avs c (p-τ P) τ′ ev)
                                                (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) dF))
-    ; t-rel = subst (λ z → SRel z σ′ τ′)
+    ; t-rel = subst (λ z → SRel z (RO.afterCall rs σ′) (RF.afterCall rs τ′))
                 (sym (foldl-same (wrote VS) (clobbered VS (scClobbers sc c) (snd (syncsOf mi VS h (Call t c args rs))))
                                  (map (λ x → regName (resVar x)) rs)))
-                (res-all (K sc c) {σ′} {τ′}
-                   (λ iu k → sym (sp-whole G iu k))
-                   (λ iu tp k → sym (sp-part G iu tp k))
-                   (map (λ x → regName (resVar x)) rs)
-                   (call-rel (p-rel P) d dF G)
-                   okr) }
+                (res-sets G rs σ′ τ′ (call-rel (p-rel P) d dF G) okr) }
 
   st-call : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
           → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
           → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc c σ (p-τ P)
-          → StOK σ′ τ (stmtS sc VS h (Call t c args rs)) ev
+          → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
   st-call R ok et ea d P sees = st-call2 R ok et ea d P (c-step sees d)
 
   -- A call cut inside: what Sep.stmtS gives for it is cut alike.
