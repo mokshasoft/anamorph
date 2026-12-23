@@ -17,6 +17,7 @@ module Disasm.Decompile.Frame
 import qualified Anamorph.Flow.Frame.Sp as A
 import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine), dse)
 import qualified Anamorph.IR.Expr as AE (Expr(MemE))
+import qualified Anamorph.IR.Stmt as US (Block)
 import           Data.List (nub, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
@@ -95,6 +96,8 @@ data Frame = Frame
   , frSpRange :: (Integer, Integer)   -- ^ lowest and highest stack-pointer offset from
                                       --   its entry value (the frame's extent, even where
                                       --   it is reached through a pointer)
+  , frRewritten :: [US.Block]         -- ^ the stack pointer's rewrite (its first
+                                      --   step), as the Agda gives it
   }
 
 -- | The variable for a stack slot, by its offset from the entry stack
@@ -147,18 +150,18 @@ data OnStack = OnStack
 -- results the function itself returns there.
 framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
 framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0)
+  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0) []
   Just (SomeReg sp) -> withSp sp
   where
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
-      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0)
+      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0) []
       -- the rewrite is the Agda's, with the offsets checked
       -- (formal/Anamorph/Flow/Frame/Sp.agda, proved in Sp/Sound.agda)
       Right offs -> case A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (map blockU bs0) of
-        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0)
-        Just us -> finish (spRange offs bs0) (blocksFrom bs0 (L.dse cfgD us))
+        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) []
+        Just us -> (finish (spRange offs bs0) (blocksFrom bs0 (L.dse cfgD us))) { frRewritten = us }
     where
     cfgA = liveCfgA LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                             , lcResults = \_ _ -> [], lcUnit = unitBits }
@@ -187,6 +190,11 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
       Just e -> Just e
       Nothing | bitsW v > bitsW (regW sp) -> Just (simplifyT (Bin Add (resize v (RegE sp0)) (withKnown v (cnst k))))
               | otherwise -> Nothing
+    -- sp0 + k as a 64-bit address, sp0 read at its own width (one width
+    -- per name in a function: plan 0.16, item 6); no machine's stack
+    -- pointer is wider, so atW gives it
+    addr0 :: Integer -> Expr 'W64
+    addr0 k = fromMaybe (atSp0 k) (atW SW64 k)
 
     -- the stack pointer, and each register that holds a frame address here
     -- (a frame pointer): sp0 + its offset
@@ -343,7 +351,7 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
                                                            , isNothing (inLocal (c, n)) ])
           localBits = M.fromList [ (nm, n) | ((_, n), nm) <- M.toList locals ]
           stackArgs conv t o =
-            [ Arg (Reg (stackArg (slotName rm c)) ww) (fromMaybe (withKnown ww (MemE (atSp0 k))) (readLocal ww k))
+            [ Arg (Reg (stackArg (slotName rm c)) ww) (fromMaybe (withKnown ww (MemE (addr0 k))) (readLocal ww k))
             | (c, w) <- case t of { SomeExpr (Const _) -> calleeSlots t; _ -> outgoing o }
             , Just (SomeW ww) <- [someW w], let k = stackBase rm conv o + c ]
           -- The stack arguments of a call through a pointer, where no callee
@@ -387,7 +395,7 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
                stackRead
                atEntry
                (if escaped then Just "frame address escapes: stack slots kept as memory" else Nothing)
-               range
+               range []
 
     -- The code without the stores of registers that only make room in the
     -- frame (@push {r3, lr}@): all of the slot is written again before
@@ -431,10 +439,10 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
           Call t c args res | o : _ <- [ signedAt k k' | Arg r k@(Const k') <- args, regName r == "@sp" ] ->
             let got = osLeaves (onStack (SomeExpr t))
             in Call t c args (res ++ [ Res (Reg (stackArg (slotName rm a)) w) (Reg (gotName a) w) | (a, n) <- got, Just (SomeW w) <- [someW n] ])
-               : [ withKnown w (Store (atSp0 (stackBase rm c o + a)) (RegE (Reg (gotName a) w))) | (a, n) <- got, Just (SomeW w) <- [someW n] ]
+               : [ withKnown w (Store (addr0 (stackBase rm c o + a)) (RegE (Reg (gotName a) w))) | (a, n) <- got, Just (SomeW w) <- [someW n] ]
           _ -> [s]
         returning t = case t of
-          TTRet as -> TTRet (as ++ [ Arg (Reg (stackArg (slotName rm c)) w) (withKnown w (MemE (atSp0 c))) | (c, n) <- leaves, Just (SomeW w) <- [someW n] ])
+          TTRet as -> TTRet (as ++ [ Arg (Reg (stackArg (slotName rm c)) w) (withKnown w (MemE (addr0 c))) | (c, n) <- leaves, Just (SomeW w) <- [someW n] ])
           _ -> t
 
     -- a result's temporary replaced by the variable it is copied to

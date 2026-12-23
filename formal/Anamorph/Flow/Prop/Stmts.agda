@@ -696,7 +696,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
            (var-in (λ q kf pq → cong regW (hjust-inj (trans (sym (ri-at I)) pq)))
                    (λ j kf e → magic (flag-ret FK j (regName r) kf e))
                    (WV.dn FK (retReg r) r (RegE r) sa K O))
-           (proj₂ (proj₂ (fresh-fit FK r (reg-fit FK (regName r) r (ri-at I))))) (reg-fit FK (regName r) r (ri-at I)))
+           (proj₂ (proj₂ (fresh-fit FK r (reg-fit FK (regName r) r (ri-at I)) (ri-nf I)))) (reg-fit FK (regName r) r (ri-at I)))
 
     mutual
       retF : ∀ (sa : State) (σc : St) (rs : List Reg) → (∀ r → In r rs → RetIn ch r)

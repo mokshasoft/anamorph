@@ -89,6 +89,7 @@ import Anamorph.Flow.Rets
 import Anamorph.Flow.Rets.Sound
 import Anamorph.Flow.Model
 import Anamorph.Flow.Model.RegFile
+import Anamorph.Flow.Model.Widths
 import Anamorph.Flow.Frame.Sp.Sound
 import Anamorph.Flow.Frame.Sp.Link
 import Anamorph.Flow.Sem.Prog

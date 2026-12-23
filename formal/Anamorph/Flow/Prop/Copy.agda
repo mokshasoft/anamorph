@@ -64,7 +64,8 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd :
       kept-name : keptFlag pc "" ≡ False
       -- the names it makes fit as the register they are made of does, and
       -- a register it looks up by name fits (the function's widths)
-      fresh-fit : ∀ r → Fits r → Fits (wasReg r) × (Fits (flagReg r) × Fits (retReg r))
+      -- (of a name not its own)
+      fresh-fit : ∀ r → Fits r → (Fresh (regName r) → ⊥) → Fits (wasReg r) × (Fits (flagReg r) × Fits (retReg r))
       reg-fit   : ∀ n r → pcRegAt pc n ≡ HM.Just r → Fits r
   open FreshOK public
 

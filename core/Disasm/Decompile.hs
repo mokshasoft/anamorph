@@ -73,9 +73,12 @@ import           Disasm.Decompile.Flow
   , someRegOf
   , stmtNames
   , threadJumps
+  , widthsOneOf
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots, frSpRange)
+  ( Frame
+        ( frAtEntry, frBlocks, frIncoming, frLocals, frNote, frRewritten, frSaved, frSlots,
+          frSpRange )
   , OnStack(OnStack)
   , framePass
   , isStackArg
@@ -145,7 +148,7 @@ import           Disasm.Decompile.Rename
 import           Disasm.Decompile.Storage (separate)
 import           Disasm.Decompile.Structure (gotoCounts, structured, sugar)
 import           Disasm.Decompile.Tables (boundSwitches, functionCode)
-import           Disasm.Decompile.Webs (splitPointers)
+import           Disasm.Decompile.Webs (splitPointersB)
 import           Disasm.IR
   ( BinOp(Add)
   , Control(Declared)
@@ -402,7 +405,8 @@ decompileWith isa sem img valid prog entry =
                      _       -> b
                  | b <- frBlocks frame ]
       seeds    = modeDataflow rm entry bs1
-      bs2      = pruneUnreachable entry (boundSwitches rm entry (map resolved (propagateAll rm entry seeds bs1)))
+      bs2p     = propagateAll rm entry seeds bs1
+      bs2      = pruneUnreachable entry (boundSwitches rm entry (map resolved bs2p))
       -- an indirect call whose target propagation made constant gets the
       -- callee's real parameters instead of the heuristic argument list
       resolved b = b { bStmts = map fixCall (bStmts b) }
@@ -448,11 +452,23 @@ decompileWith isa sem img valid prog entry =
         , lcUnit    = unitBits
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = closed bsW
+      bs3      = closed (oneWidth bsW)
+      -- every version of the function at one width per name, the machine's
+      -- registers at the model's: the register file the passes are proved
+      -- over gives each name one (plan 0.16, item 6)
+      versions = frRewritten frame : map (map blockU) [ann, frAtEntry frame, frBlocks frame, bs1, bs2p, bs2, bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5, bsD6, bsD, bsW]
+      oneWidth bs | widthsOneOf rm versions bases = bs
+                  | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own")
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (retsKept cfg bsD) bsD
-      bsD      = kept cfg (dse cfg) (casesFromTestsBy (retsKept cfg) cfg entry (foldConds entry (threadJumps entry (constBranches entry (kept cfg (foldTemps cfg) (kept cfg (dse cfg) bsC))))))
+      (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (retsKept cfg bsD) bsD
+      bsD      = kept cfg (dse cfg) bsD6
+      bsD1     = kept cfg (dse cfg) bsC
+      bsD2     = kept cfg (foldTemps cfg) bsD1
+      bsD3     = constBranches entry bsD2
+      bsD4     = threadJumps entry bsD3
+      bsD5     = foldConds entry bsD4
+      bsD6     = casesFromTestsBy (retsKept cfg) cfg entry bsD5
       -- The passes that read a return through what is live are proved given
       -- that every return gives the function's results (check (1),
       -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): each is

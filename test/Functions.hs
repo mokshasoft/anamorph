@@ -23,7 +23,9 @@ import           Disasm.Decompile
   , functionsOf
   , prText
   )
-import           Disasm.Decompile.CFG (BlockOf(Block), TTerm(TTIf, TTRet))
+import           Disasm.Decompile.Bridge (blockU)
+import           Disasm.Decompile.CFG (BlockOf(Block), TBlock, TTerm(TTIf, TTRet))
+import           Disasm.Decompile.Flow (widthsOneOf)
 import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
 import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refOld))
@@ -32,10 +34,12 @@ import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR.Typed
   ( BinOp(Add, Sub)
   , Expr(Bin, MemE, RegE, Rel, ZExt)
-  , Reg(regName)
+  , KnownW
+  , Reg(Reg, regName)
   , RelOp(Eq)
   , Res(Res)
   , Stmt(Call, Set, Store)
+  , SW(SW16, SW8)
   , W(W32, W8)
   , cnst
   , reg
@@ -96,6 +100,23 @@ functionTests = testGroup "whole functions"
                            (TTIf (Rel Eq (MemE (RegE sp) :: Expr 'W8) (cnst 0)) 16 16)
                  , Block 16 [Set sp (Bin Add (RegE sp) (cnst 8))] (TTRet []) ]
       in counterexample (show (frBlocks fr)) (not ("sp0" `isInfixOf` show (frBlocks fr)))
+  , -- A result left on the stack is read at sp0 + its offset: sp0 at the
+    -- stack pointer's width, as everywhere else in the function (it was read
+    -- at 64 bits on a 32-bit machine: plan 0.16, item 6's width check)
+    testProperty "a result on the stack reads sp0 at the width the function has it" $ once $
+      let fr = framePass regs 8 (const (OnStack [] [])) [(0, 32)] 0
+                 [ Block 0 [Set (r32 "r0") (RegE sp)] (TTRet []) ]
+      in counterexample (show (frBlocks fr)) (widthsOneOf regs [map blockU (frBlocks fr)] [])
+  , testProperty "the width check: one width per name over the versions, a machine register's its own" $ once $
+      let at :: KnownW w => SW w -> String -> TBlock
+          at w n = Block 0 [Set (Reg n w) (cnst 1)] (TTRet [])
+          v1 = [blockU (at SW8 "x")]
+      in conjoin
+           [ counterexample "same width" (widthsOneOf regs [v1, [blockU (at SW8 "x")]] [])
+           , counterexample "two widths" (not (widthsOneOf regs [v1, [blockU (at SW16 "x")]] []))
+           , counterexample "r0 not at its own" (not (widthsOneOf regs [[blockU (at SW16 "r0")]] []))
+           , counterexample "a web's name at its own's" (widthsOneOf regs [v1, [blockU (at SW8 "x_2")]] [("x_2", "x")])
+           , counterexample "a web's name not at its own's" (not (widthsOneOf regs [v1, [blockU (at SW16 "x_2")]] [("x_2", "x")])) ]
   , -- push {r7}; sub sp,#12; add r7,sp,#0; str r0,[r7,#4]; ldr r3,[r7,#4];
     -- mov r0,r3; adds r7,#12; mov sp,r7; ldr r7,[sp],#4; bx lr
     check "a frame pointer changed in the epilogue keeps no frame in memory" 0

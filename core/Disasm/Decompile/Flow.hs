@@ -21,6 +21,7 @@ module Disasm.Decompile.Flow
   , liveCfgA
   , rowsOkA
   , rowsOkOf
+  , widthsOneOf
   , liveness
   , liveIn
   , liveIns
@@ -307,6 +308,15 @@ rowsOkA cfg = rowsOkOf (lcRm cfg) (viewRows (rmViews (lcRm cfg)))
 -- | Rows well formed, of the register model's machine registers.
 rowsOkOf :: RegModel -> [(String, [String])] -> Bool
 rowsOkOf rm = AM.rowsOk (regAtA rm)
+
+-- | One width per name over a function's versions and the names propagation
+-- may make of their registers and the machine's, the machine's registers
+-- at the model's (Anamorph.Flow.Model.widthsOne): the function's register
+-- file gives each name its width (formal/Anamorph/Flow/Model/Widths.agda),
+-- so the passes' proofs hold only where it passes.
+widthsOneOf :: RegModel -> [[U.Block]] -> [(String, String)] -> Bool
+widthsOneOf rm vs bases = AM.widthsOne (regAtA rm) machs vs && AM.basesOk (regAtA rm) machs vs bases
+  where machs = [ regU r | SomeReg r <- M.elems (rmRegs rm) ]
 
 -- | Live registers at the end of each block's statements.
 liveness :: LiveCfg -> [TBlock] -> M.Map Word64 (S.Set String)

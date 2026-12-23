@@ -99,8 +99,25 @@ parameter of the module whose theorem needs it.
   each function's (the caller's at a call and after it, the function's at
   its entry, return and tail call), and so are the laws the passes take of
   the file (`okMix`, `wFrame`, `spCanon`, `flagFit`, ...: for every
-  function's file). They are discharged with the width check (item 6,
-  step 4). Until then the laws, and these, are premises of the theorems.
+  function's file). The width check (item 6, step 4) gives them:
+  `Flow.Model.widthsOne`, extracted, run on every version of a function
+  (`Decompile.hs`'s `oneWidth`: where it fails the run stops, no unproved
+  C), asks one width per name over the versions' registers and the names
+  propagation may make of them and of the machine's, and the machine's
+  registers at the model's; `basesOk` asks that a name webs gives in place
+  of another (`guardDef`'s list) has that one's width. `Flow.Model.Widths`
+  proves that where they pass every register of the code fits the file
+  whose widths are the table's, as do the machine's registers, the names
+  propagation makes of a register not its own (`fresh-fit`, now of such a
+  register), a machine flag's copy (`flagFit`) and webs' names
+  (`web-fit`). Webs' `wcDef` is `guardDef` of its list and the Haskell's
+  naming (an assignment read, as the views are). Tested in
+  `test/Functions.hs` (the check refuses two widths, a machine register
+  not at its own, a web's name not at its own's; a result on the stack
+  reads `sp0` at the function's width: it was read at 64 bits on 32-bit
+  machines, found by the check). Until each function's file is set to the
+  model's with these widths in the theorem, the laws, and these, are
+  premises of the theorems.
 - **Floats** (`FloatsOK`): the evaluator's float operations are the model's.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which
   registers it may change, by its convention; of the function its target

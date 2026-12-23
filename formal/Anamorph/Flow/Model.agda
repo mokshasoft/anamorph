@@ -15,6 +15,8 @@ module Anamorph.Flow.Model where
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt
+open import Anamorph.Flow.Prop using (regsOf; flagReg; wasReg; retReg)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim using (addI; eqI; leI)
 open import Haskell.Data.Maybe using (isJust)
@@ -101,3 +103,111 @@ rowOk regAt (w , ps) =
 rowsOk : (String → Maybe Reg) → Rows → Bool
 rowsOk regAt rs = distinct (namesOf rs) && all (rowOk regAt) rs
 {-# COMPILE AGDA2HS rowsOk #-}
+
+-- ---------------------------------------------------------------------------
+-- One width per name (plan 0.16, item 6, step 4). A function's register
+-- file gives each of its names one width: the machine's for a machine
+-- register, else the one its code uses it at, in every version of the
+-- function the passes make. Checked as the passes run: every register the
+-- code reads or writes, at one width per name, a machine register's the
+-- model's.
+
+regsOfS : Stmt → List Reg
+regsOfS (Assign r e)       = r ∷ regsOf e
+regsOfS (Call t _ args rs) = regsOf t ++ concatMap (λ a → argReg a ∷ regsOf (argVal a)) args
+                                     ++ concatMap (λ x → resVar x ∷ resReg x ∷ []) rs
+regsOfS s                  = concatMap regsOf (stmtExprs s)
+{-# COMPILE AGDA2HS regsOfS #-}
+
+regsOfT : Term → List Reg
+regsOfT (TRet xs) = concatMap (λ a → argReg a ∷ regsOf (argVal a)) xs
+regsOfT t         = concatMap regsOf (termExprs t)
+{-# COMPILE AGDA2HS regsOfT #-}
+
+regsOfB : Block → List Reg
+regsOfB b = concatMap regsOfS (bStmts b) ++ regsOfT (bTerm b)
+{-# COMPILE AGDA2HS regsOfB #-}
+
+-- The width a table gives a name: its first entry's.
+widthIn : List Reg → String → Maybe W
+widthIn []       _ = Nothing
+widthIn (r ∷ rs) n = if regName r == n then Just (regW r) else widthIn rs n
+{-# COMPILE AGDA2HS widthIn #-}
+
+-- A register into the table: a name new to it, or at the width it has.
+addAt : List Reg → Reg → Maybe W → Maybe (List Reg)
+addAt t r Nothing  = Just (r ∷ t)
+addAt t r (Just w) = if eqW w (regW r) then Just t else Nothing
+{-# COMPILE AGDA2HS addAt #-}
+
+addW : Maybe (List Reg) → Reg → Maybe (List Reg)
+addW Nothing  _ = Nothing
+addW (Just t) r = addAt t r (widthIn t (regName r))
+{-# COMPILE AGDA2HS addW #-}
+
+tableFrom : Maybe (List Reg) → List Reg → Maybe (List Reg)
+tableFrom m []       = m
+tableFrom m (r ∷ rs) = tableFrom (addW m r) rs
+{-# COMPILE AGDA2HS tableFrom #-}
+
+-- The table of the registers' widths, where each name has one.
+widthTable : List Reg → Maybe (List Reg)
+widthTable rs = tableFrom (Just []) rs
+{-# COMPILE AGDA2HS widthTable #-}
+
+-- A machine register at the model's width.
+machAt : (String → Maybe Reg) → Reg → Bool
+machAt regAt r = maybe True (λ m → eqW (regW m) (regW r)) (regAt (regName r))
+{-# COMPILE AGDA2HS machAt #-}
+
+-- The names propagation makes of a register (its flag's copy, the copy's
+-- saved value, the value after a call), at its width.
+derivedOf : Reg → List Reg
+derivedOf r = flagReg r ∷ wasReg r ∷ retReg r ∷ []
+{-# COMPILE AGDA2HS derivedOf #-}
+
+-- The registers of every version of a function.
+allRegs : List (List Block) → List Reg
+allRegs vs = concatMap (concatMap regsOfB) vs
+{-# COMPILE AGDA2HS allRegs #-}
+
+-- What the function's file gives a width: its code's registers, and the
+-- names propagation may make of them and of the machine's registers.
+entriesOf : List Reg → List (List Block) → List Reg
+entriesOf machs vs = allRegs vs ++ concatMap derivedOf (allRegs vs ++ machs)
+{-# COMPILE AGDA2HS entriesOf #-}
+
+-- A function's versions: one width per name over all, the machine's
+-- registers the model's.
+widthsOne : (String → Maybe Reg) → List Reg → List (List Block) → Bool
+widthsOne regAt machs vs = isJust (widthTable (entriesOf machs vs)) && all (machAt regAt) (entriesOf machs vs)
+{-# COMPILE AGDA2HS widthsOne #-}
+
+-- The function's table: the check's (none where it fails).
+tableOf : List Reg → List (List Block) → List Reg
+tableOf machs vs = maybe [] (λ t → t) (widthTable (entriesOf machs vs))
+{-# COMPILE AGDA2HS tableOf #-}
+
+-- A name's width in the function's file: a machine register's, else the
+-- table's.
+nameWidth : (String → Maybe Reg) → List Reg → String → Maybe W
+nameWidth regAt t n = maybe (widthIn t n) (λ q → Just (regW q)) (regAt n)
+{-# COMPILE AGDA2HS nameWidth #-}
+
+eqMW : Maybe W → Maybe W → Bool
+eqMW Nothing  Nothing  = True
+eqMW (Just u) (Just v) = eqW u v
+eqMW _        _        = False
+{-# COMPILE AGDA2HS eqMW #-}
+
+-- A name given in place of another (webs' variables): at its width.
+basesOk : (String → Maybe Reg) → List Reg → List (List Block) → List (String × String) → Bool
+basesOk regAt machs vs bases =
+  all (λ p → eqMW (nameWidth regAt (tableOf machs vs) (fst p)) (nameWidth regAt (tableOf machs vs) (snd p))) bases
+{-# COMPILE AGDA2HS basesOk #-}
+
+-- The name a definition gets, where it is one so given; else its own.
+guardDef : List (String × String) → (Integer → Integer → String → String) → Integer → Integer → String → String
+guardDef bases f a i v = if any (λ p → fst p == f a i v && snd p == v) bases then f a i v else v
+{-# COMPILE AGDA2HS guardDef #-}
+

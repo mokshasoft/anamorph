@@ -470,7 +470,9 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
            (λ k kf e → magic (flag-was FK k (regName (bReg b)) kf e))
            (λ K′ kf c → magic (not-copy sa j b eq u (b-key (r-look K′ j b eq)) c))
            (λ K′ v n → nothing-just′ (trans (sym n) (trans (cong (λ z → lookupNM z (snd sa)) (b-key (r-look K′ j b eq))) eq)))
-           (λ K′ → proj₁ (fresh-fit FK (bReg b) (b-fit (r-look K′ j b eq))) , b-fit (r-look K′ j b eq)))
+           (λ K′ → proj₁ (fresh-fit FK (bReg b) (b-fit (r-look K′ j b eq))
+                                       (subst (λ z → Fresh z → HP.⊥) (sym (b-key (r-look K′ j b eq))) (b-nf (r-look K′ j b eq)))) ,
+                    b-fit (r-look K′ j b eq)))
         K O
 
     saveAt-step : ∀ (sa : State) (j : String) (m : HM.Maybe Bind) → lookupNM j (snd sa) ≡ m → Step sa (saveAt pc sa m)
@@ -491,7 +493,7 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
         (regName (bReg b) , inj₁ refl) refl nr nr′ (λ k → proj₁ (nr′ k))
         (λ K → p-v (pt K (bReg b) nr)) (λ K → rw)
         (λ k kf e → flag-inj FK k (regName (bReg b)) kf e) (λ K kf c → refl) (λ K → bd)
-        (λ K → proj₁ (proj₂ (fresh-fit FK (bReg b) fb)) , fb)
+        (λ K → proj₁ (proj₂ (fresh-fit FK (bReg b) fb nr)) , fb)
 
     -- Still bound after the flags before it.
     bound-after : ∀ {asg σ₁ σ₂} {sa sb : State} (g : Grew asg σ₁ σ₂ sa sb) (n : String) (b : Bind) → lookupNM n (snd sa) ≡ HM.Just b
