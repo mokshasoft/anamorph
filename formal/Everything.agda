@@ -127,6 +127,7 @@ import Anamorph.Flow.Sem.Same
 import Anamorph.Flow.Live.Dse
 import Anamorph.Flow.Live.Link
 import Anamorph.Word.Slice
+import Anamorph.Word.Insert
 import Anamorph.IR.EvalI.Closed
 import Anamorph.Flow.Live.PartOf
 import Anamorph.Flow.Live.Parts
