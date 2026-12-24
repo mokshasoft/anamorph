@@ -549,7 +549,7 @@ run (`chain-cut`). Registers are not in that conclusion, because separate
 renames them. What a chain keeps of them is the composition of its
 relations. Nothing is assumed here beyond each pass's own premises.
 
-### The pipeline, from dse to casesFromTests and dse (`Flow.Pipeline`, `Pipeline.Sound`)
+### The pipeline, from dse to splitPointers (`Flow.Pipeline`, `Pipeline.Sound`)
 
 The passes from dse in the machine's file to foldConds are one extracted
 function, `midVersions`, which Decompile.hs calls with each function's
@@ -573,6 +573,11 @@ driver's theorem (`Pipeline.Cases`) puts its steps in sequence in one
 world, and the first step taken gives check (1) of the function as
 given. Liveness's facts of each call are asked of every block list the
 steps can reach (`Reach`).
+
+splitPointers's guard is extracted too (`websTry`, `orKeep`; `webs-real`):
+its webs run where check (1) of its input holds, by a configuration of
+each function's blocks (the analysis's, an input). Its theorem is
+Webs.Link's (`Pipeline.Webs`), the last step of the chain.
 
 Its premises, besides the program's files' laws: each pass's premises of
 each function, asked only where the guard lets the pass run (`DsePrem`,

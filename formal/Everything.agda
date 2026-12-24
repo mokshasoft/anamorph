@@ -97,6 +97,7 @@ import Anamorph.Flow.Pipeline.Control
 import Anamorph.Flow.Pipeline.Dse
 import Anamorph.Flow.Pipeline.Fold
 import Anamorph.Flow.Pipeline.Sound
+import Anamorph.Flow.Pipeline.Webs
 import Anamorph.Flow.Frame.Sp.Sound
 import Anamorph.Flow.Frame.Sp.Link
 import Anamorph.Flow.Sem.Prog
