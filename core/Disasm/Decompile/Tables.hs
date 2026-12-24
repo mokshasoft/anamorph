@@ -11,6 +11,7 @@
 module Disasm.Decompile.Tables
   ( functionCode
   , boundSwitches
+  , boundKept
   ) where
 
 import qualified Anamorph.Flow.Bound as A
@@ -69,12 +70,16 @@ functionCode isa sem funcs img entry =
 -- A key the check does not see so is kept.
 boundSwitches :: RegModel -> Word64 -> [TBlock] -> [TBlock]
 boundSwitches rm entry bs =
-  blocksFrom bs (A.boundStep (liveCfgA plain) (toInteger entry) kept (map blockU bs))
+  blocksFrom bs (A.boundStep (liveCfgA plain) (toInteger entry) (boundKept rm entry bs) (map blockU bs))
   where
-    kept = M.fromList [ (toInteger (bStart b), concatMap fst (caseArms cs)) | b <- proposed rm entry bs, TTSwitch _ cs <- [bTerm b] ]
     -- (the check reads only the registers' overlaps and the machine)
     plain = LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                     , lcResults = \_ _ -> [], lcUnit = 8 }
+
+-- | What each switch keeps, by its block (the analysis's: the step drops
+-- only cases it proves no path takes, formal/Anamorph/Flow/Bound.agda).
+boundKept :: RegModel -> Word64 -> [TBlock] -> M.Map Integer [Integer]
+boundKept rm entry bs = M.fromList [ (toInteger (bStart b), concatMap fst (caseArms cs)) | b <- proposed rm entry bs, TTSwitch _ cs <- [bTerm b] ]
 
 -- | The cases of a jump table that the index can never have (a switch
 -- on @x & 7@ needs no bounds check), and those that no path into the switch

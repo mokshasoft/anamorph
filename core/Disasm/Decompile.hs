@@ -64,7 +64,6 @@ import           Disasm.Decompile.Flow
   , foldCfgA
   , liveCfgA
   , liveIn
-  , pruneUnreachable
   , rowsOkA
   , someRegOf
   , stmtNames
@@ -142,7 +141,7 @@ import           Disasm.Decompile.Rename
   )
 import           Disasm.Decompile.Storage (sepCfgA)
 import           Disasm.Decompile.Structure (gotoCounts, structured, sugar)
-import           Disasm.Decompile.Tables (boundSwitches, functionCode)
+import           Disasm.Decompile.Tables (boundKept, functionCode)
 import           Disasm.Decompile.Webs (splitPointersB)
 import           Disasm.IR
   ( BinOp(Add)
@@ -401,7 +400,11 @@ decompileWith isa sem img valid prog entry =
                  | b <- frBlocks frame ]
       seeds    = modeDataflow rm entry bs1
       bs2p     = propagateAll rm entry seeds bs1
-      bs2      = pruneUnreachable entry (boundSwitches rm entry (map resolved bs2p))
+      -- the jump tables' cases no path takes dropped, then the blocks no
+      -- longer reached: proved (formal/Anamorph/Flow/Pipeline.agda's
+      -- preVersion); the analysis gives what each switch keeps
+      bs2r     = map resolved bs2p
+      bs2      = map blockB (PL.preVersion (liveCfgA (liveCfg rm bs2r)) (toInteger entry) (boundKept rm entry bs2r) (map blockU bs2r))
       -- an indirect call whose target propagation made constant gets the
       -- callee's real parameters instead of the heuristic argument list
       resolved b = b { bStmts = map fixCall (bStmts b) }

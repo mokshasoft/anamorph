@@ -1,5 +1,6 @@
 module Anamorph.Flow.Pipeline where
 
+import           Anamorph.Flow.Bound (boundStep)
 import           Anamorph.Flow.Cases (casesStep)
 import           Anamorph.Flow.Control (constBranches, foldConds, pruneUnreachable, threadJumps)
 import           Anamorph.Flow.Fold (FoldCfg, foldTemps)
@@ -9,6 +10,7 @@ import           Anamorph.Flow.Sep (SepCfg, separate)
 import           Anamorph.Flow.Webs (WebCfg, webs)
 import           Anamorph.IR.Expr (Expr)
 import           Anamorph.IR.Stmt (Block(bStart), Cases)
+import           Anamorph.Prim.Containers (AddrMap)
 
 choose :: Bool -> ([Block] -> [Block]) -> [Block] -> [Block]
 choose True pass bs = pass bs
@@ -34,7 +36,9 @@ data Passes = MkPasses{psDse :: LiveCfg -> [Block] -> [Block],
                        psCases ::
                        LiveCfg -> [Block] -> Integer -> Expr -> Cases -> Maybe [Block],
                        psPrune :: Integer -> [Block] -> [Block],
-                       psWebs :: WebCfg -> [Block] -> Maybe [Block]}
+                       psWebs :: WebCfg -> [Block] -> Maybe [Block],
+                       psBound ::
+                       LiveCfg -> Integer -> AddrMap [Integer] -> [Block] -> [Block]}
 
 realPasses :: Passes
 realPasses
@@ -43,6 +47,7 @@ realPasses
       casesStep
       pruneUnreachable
       webs
+      boundStep
 
 midFromWith :: Passes -> MidCfg -> [Block] -> [[Block]]
 midFromWith ps m bsR
@@ -171,4 +176,14 @@ websTry = websTryWith realPasses
 orKeep :: [Block] -> Maybe [Block] -> [Block]
 orKeep bs Nothing = bs
 orKeep _ (Just us) = us
+
+preWith ::
+        Passes ->
+          LiveCfg -> Integer -> AddrMap [Integer] -> [Block] -> [Block]
+preWith ps lf entry keep bs
+  = psPrune ps entry (psBound ps lf entry keep bs)
+
+preVersion ::
+           LiveCfg -> Integer -> AddrMap [Integer] -> [Block] -> [Block]
+preVersion = preWith realPasses
 

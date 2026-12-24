@@ -24,6 +24,8 @@ open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.IR.Expr using (Expr)
 open import Anamorph.Flow.Webs using (WebCfg; webs)
+open import Anamorph.Flow.Bound using (boundStep)
+open import Anamorph.Prim.Names using (AddrMap)
 
 -- A pass, or the blocks as they are.
 choose : Bool → (List Block → List Block) → List Block → List Block
@@ -72,11 +74,12 @@ record Passes : Set where
     psCases  : LiveCfg → List Block → Integer → Expr → Cases → Maybe (List Block)
     psPrune  : Integer → List Block → List Block
     psWebs   : WebCfg → List Block → Maybe (List Block)
+    psBound  : LiveCfg → Integer → AddrMap (List Integer) → List Block → List Block
 open Passes public
 {-# COMPILE AGDA2HS Passes #-}
 
 realPasses : Passes
-realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs
+realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep
 {-# COMPILE AGDA2HS realPasses #-}
 
 midFromWith : Passes → MidCfg → List Block → List (List Block)
@@ -173,3 +176,16 @@ orKeep : List Block → Maybe (List Block) → List Block
 orKeep bs Nothing   = bs
 orKeep _  (Just us) = us
 {-# COMPILE AGDA2HS orKeep #-}
+
+-- ---------------------------------------------------------------------------
+-- Before dse: the cases of a jump table no path takes dropped (Tables.hs's
+-- boundSwitches, what each switch keeps the analysis's, an input), then
+-- the blocks no longer reached.
+
+preWith : Passes → LiveCfg → Integer → AddrMap (List Integer) → List Block → List Block
+preWith ps lf entry keep bs = psPrune ps entry (psBound ps lf entry keep bs)
+{-# COMPILE AGDA2HS preWith #-}
+
+preVersion : LiveCfg → Integer → AddrMap (List Integer) → List Block → List Block
+preVersion = preWith realPasses
+{-# COMPILE AGDA2HS preVersion #-}
