@@ -20,7 +20,9 @@ open import Anamorph.Flow.Live using (LiveCfg; dse)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Sep using (SepCfg; separate)
 open import Anamorph.Flow.Fold using (FoldCfg; foldTemps)
-open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds)
+open import Anamorph.Flow.Cases using (casesStep)
+open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
+open import Anamorph.IR.Expr using (Expr)
 
 -- A pass, or the blocks as they are.
 choose : Bool → (List Block → List Block) → List Block → List Block
@@ -66,11 +68,13 @@ record Passes : Set where
     psConst  : Integer → List Block → List Block
     psThread : Integer → List Block → List Block
     psConds  : Integer → List Block → List Block
+    psCases  : LiveCfg → List Block → Integer → Expr → Cases → Maybe (List Block)
+    psPrune  : Integer → List Block → List Block
 open Passes public
 {-# COMPILE AGDA2HS Passes #-}
 
 realPasses : Passes
-realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds
+realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable
 {-# COMPILE AGDA2HS realPasses #-}
 
 midFromWith : Passes → MidCfg → List Block → List (List Block)
@@ -93,3 +97,58 @@ midVersions : MidCfg → List Block → List (List Block)
 midVersions = midVersionsWith realPasses
 {-# COMPILE AGDA2HS midVersions #-}
 
+-- ---------------------------------------------------------------------------
+-- casesFromTests's driver (Cases.hs's loop, plan 0.16 item 4): at each
+-- block, in order, where the analysis finds a switch to look for (`pick`,
+-- of what it knows of the blocks, `look`: an input, untrusted), the
+-- step, where its input passes the guard (the rows well formed and check
+-- (1)) and casesStep finds the switch, then the blocks the entry no longer
+-- reaches dropped. What the analysis knows is made again only of new blocks.
+
+guardM : Bool → Maybe (List Block) → Maybe (List Block)
+guardM True  m = m
+guardM False _ = Nothing
+{-# COMPILE AGDA2HS guardM #-}
+
+pruneM : Passes → Integer → Maybe (List Block) → Maybe (List Block)
+pruneM _  _     Nothing   = Nothing
+pruneM ps entry (Just us) = Just (psPrune ps entry us)
+{-# COMPILE AGDA2HS pruneM #-}
+
+stepAt : Passes → Bool → LiveCfg → List String → Integer → Integer → Maybe (Expr × Cases) → List Block → Maybe (List Block)
+stepAt _  _  _   _    _     _ Nothing         _  = Nothing
+stepAt ps ok cfg rets entry a (Just (x , cs)) bs = guardM (ok && retsKept cfg rets bs) (pruneM ps entry (psCases ps cfg bs a x cs))
+{-# COMPILE AGDA2HS stepAt #-}
+
+mutual
+  casesLoop : {l : Set} → Passes → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer
+            → List Integer → List Block → l → List Block
+  casesLoop _  _    _    _  _   _    _     []         bs _  = bs
+  casesLoop ps look pick ok cfg rets entry (a ∷ rest) bs st =
+    casesNext ps look pick ok cfg rets entry rest bs st (stepAt ps ok cfg rets entry a (pick st a) bs)
+
+  casesNext : {l : Set} → Passes → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer
+            → List Integer → List Block → l → Maybe (List Block) → List Block
+  casesNext ps look pick ok cfg rets entry rest bs st Nothing    = casesLoop ps look pick ok cfg rets entry rest bs st
+  casesNext ps look pick ok cfg rets entry rest _  _  (Just bs') = casesLoop ps look pick ok cfg rets entry rest bs' (look bs')
+{-# COMPILE AGDA2HS casesLoop #-}
+{-# COMPILE AGDA2HS casesNext #-}
+
+casesFrom : {l : Set} → Passes → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer
+          → List Block → List Block
+casesFrom ps look pick ok cfg rets entry bs = casesLoop ps look pick ok cfg rets entry (map bStart bs) bs (look bs)
+{-# COMPILE AGDA2HS casesFrom #-}
+
+-- The versions after foldConds: casesFromTests's, then dse's, in the
+-- variables' configuration of separation's blocks (Decompile.hs's bsD6, bsD).
+tailVersionsWith : {l : Set} → Passes → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer
+                 → List Block → List (List Block)
+tailVersionsWith ps look pick ok lf rets entry bsD5 =
+  let bsD6 = casesFrom ps look pick ok lf rets entry bsD5
+  in bsD6 ∷ kept ok lf rets (psDse ps lf) bsD6 ∷ []
+{-# COMPILE AGDA2HS tailVersionsWith #-}
+
+tailVersions : {l : Set} → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer
+             → List Block → List (List Block)
+tailVersions = tailVersionsWith realPasses
+{-# COMPILE AGDA2HS tailVersions #-}

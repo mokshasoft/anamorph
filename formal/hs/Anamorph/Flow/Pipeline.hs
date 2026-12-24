@@ -1,11 +1,13 @@
 module Anamorph.Flow.Pipeline where
 
-import           Anamorph.Flow.Control (constBranches, foldConds, threadJumps)
+import           Anamorph.Flow.Cases (casesStep)
+import           Anamorph.Flow.Control (constBranches, foldConds, pruneUnreachable, threadJumps)
 import           Anamorph.Flow.Fold (FoldCfg, foldTemps)
 import           Anamorph.Flow.Live (LiveCfg, dse)
 import           Anamorph.Flow.Rets (retsKept)
 import           Anamorph.Flow.Sep (SepCfg, separate)
-import           Anamorph.IR.Stmt (Block)
+import           Anamorph.IR.Expr (Expr)
+import           Anamorph.IR.Stmt (Block(bStart), Cases)
 
 choose :: Bool -> ([Block] -> [Block]) -> [Block] -> [Block]
 choose True pass bs = pass bs
@@ -27,12 +29,17 @@ data Passes = MkPasses{psDse :: LiveCfg -> [Block] -> [Block],
                        psFold :: FoldCfg -> [Block] -> [Block],
                        psConst :: Integer -> [Block] -> [Block],
                        psThread :: Integer -> [Block] -> [Block],
-                       psConds :: Integer -> [Block] -> [Block]}
+                       psConds :: Integer -> [Block] -> [Block],
+                       psCases ::
+                       LiveCfg -> [Block] -> Integer -> Expr -> Cases -> Maybe [Block],
+                       psPrune :: Integer -> [Block] -> [Block]}
 
 realPasses :: Passes
 realPasses
   = MkPasses dse separate foldTemps constBranches threadJumps
       foldConds
+      casesStep
+      pruneUnreachable
 
 midFromWith :: Passes -> MidCfg -> [Block] -> [[Block]]
 midFromWith ps m bsR
@@ -75,4 +82,76 @@ midVersionsWith ps m bs2
 
 midVersions :: MidCfg -> [Block] -> [[Block]]
 midVersions = midVersionsWith realPasses
+
+guardM :: Bool -> Maybe [Block] -> Maybe [Block]
+guardM True m = m
+guardM False _ = Nothing
+
+pruneM :: Passes -> Integer -> Maybe [Block] -> Maybe [Block]
+pruneM _ _ Nothing = Nothing
+pruneM ps entry (Just us) = Just (psPrune ps entry us)
+
+stepAt ::
+       Passes ->
+         Bool ->
+           LiveCfg ->
+             [String] ->
+               Integer ->
+                 Integer -> Maybe (Expr, Cases) -> [Block] -> Maybe [Block]
+stepAt _ _ _ _ _ _ Nothing _ = Nothing
+stepAt ps ok cfg rets entry a (Just (x, cs)) bs
+  = guardM (ok && retsKept cfg rets bs)
+      (pruneM ps entry (psCases ps cfg bs a x cs))
+
+casesLoop ::
+          Passes ->
+            ([Block] -> l) ->
+              (l -> Integer -> Maybe (Expr, Cases)) ->
+                Bool ->
+                  LiveCfg ->
+                    [String] -> Integer -> [Integer] -> [Block] -> l -> [Block]
+casesLoop _ _ _ _ _ _ _ [] bs _ = bs
+casesLoop ps look pick ok cfg rets entry (a : rest) bs st
+  = casesNext ps look pick ok cfg rets entry rest bs st
+      (stepAt ps ok cfg rets entry a (pick st a) bs)
+
+casesNext ::
+          Passes ->
+            ([Block] -> l) ->
+              (l -> Integer -> Maybe (Expr, Cases)) ->
+                Bool ->
+                  LiveCfg ->
+                    [String] ->
+                      Integer -> [Integer] -> [Block] -> l -> Maybe [Block] -> [Block]
+casesNext ps look pick ok cfg rets entry rest bs st Nothing
+  = casesLoop ps look pick ok cfg rets entry rest bs st
+casesNext ps look pick ok cfg rets entry rest _ _ (Just bs')
+  = casesLoop ps look pick ok cfg rets entry rest bs' (look bs')
+
+casesFrom ::
+          Passes ->
+            ([Block] -> l) ->
+              (l -> Integer -> Maybe (Expr, Cases)) ->
+                Bool -> LiveCfg -> [String] -> Integer -> [Block] -> [Block]
+casesFrom ps look pick ok cfg rets entry bs
+  = casesLoop ps look pick ok cfg rets entry
+      (map (\ r -> bStart r) bs)
+      bs
+      (look bs)
+
+tailVersionsWith ::
+                 Passes ->
+                   ([Block] -> l) ->
+                     (l -> Integer -> Maybe (Expr, Cases)) ->
+                       Bool -> LiveCfg -> [String] -> Integer -> [Block] -> [[Block]]
+tailVersionsWith ps look pick ok lf rets entry bsD5
+  = [casesFrom ps look pick ok lf rets entry bsD5,
+     kept ok lf rets (psDse ps lf)
+       (casesFrom ps look pick ok lf rets entry bsD5)]
+
+tailVersions ::
+             ([Block] -> l) ->
+               (l -> Integer -> Maybe (Expr, Cases)) ->
+                 Bool -> LiveCfg -> [String] -> Integer -> [Block] -> [[Block]]
+tailVersions = tailVersionsWith realPasses
 

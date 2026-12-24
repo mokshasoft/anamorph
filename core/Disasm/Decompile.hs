@@ -58,11 +58,10 @@ import           Disasm.Decompile.CFG
   , checkFunction
   , liftInsns
   )
-import           Disasm.Decompile.Cases (casesFromTestsBy)
+import           Disasm.Decompile.Cases (casesLook, casesPick)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , annotateCalls
-  , dse
   , foldCfgA
   , liveCfgA
   , liveIn
@@ -459,15 +458,17 @@ decompileWith isa sem img valid prog entry =
       -- which variables are pointers is known from here: those, and those a
       -- person said
       (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (retsKept cfg bsD) bsD
-      bsD      = kept cfg (dse cfg) bsD6
-      bsD6     = casesFromTestsBy (retsKept cfg) cfg entry bsD5
+      -- casesFromTests's driver and dse after it: proved too (Pipeline.agda's
+      -- tailVersions), the analysis's choices of switches an input
+      (bsD6, bsD) = case map (map blockB) (PL.tailVersions (casesLook cfg) casesPick (rowsOkA cfg) (liveCfgA cfg) rets (toInteger entry) (map blockU bsD5)) of
+        [a, b] -> (a, b)
+        _ -> error "tailVersions: two versions"
       -- The passes that read a return through what is live are proved given
       -- that every return gives the function's results (check (1),
       -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): each is
       -- run where its input passes the check, else the blocks stay as they
       -- are (casesFromTests, at each of its steps).
       retsKept c bs = rowsOkA c && AR.retsKept (liveCfgA c) rets (map blockU bs)
-      kept c pass bs = if retsKept c bs then pass bs else bs
       callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves

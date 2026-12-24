@@ -21,9 +21,14 @@
 module Disasm.Decompile.Cases
   ( casesFromTests
   , casesFromTestsBy
+  , Known
+  , casesLook
+  , casesPick
   ) where
 
 import qualified Anamorph.Flow.Cases as A
+import qualified Anamorph.IR.Expr as UE
+import qualified Anamorph.IR.Stmt as U
 import           Data.List (sortOn)
 import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
@@ -31,7 +36,7 @@ import           Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
-import           Disasm.Decompile.Bridge (blocksFrom, blockU, casesU)
+import           Disasm.Decompile.Bridge (blockB, blocksFrom, blockU, casesU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , Cases(Cases, caseArms)
@@ -88,6 +93,23 @@ casesFromTestsBy ok cfg entry bs0 = go (map bStart bs0) bs0 (look bs0)
         let bs' = pruneUnreachable entry (blocksFrom bs us) in go as bs' (look bs')
       _ -> go as bs l
     look bs = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveIns cfg bs))
+
+-- | What the analysis knows of the blocks: each by its address, its
+-- predecessors, what is live at each.
+type Known = (M.Map Word64 TBlock, M.Map Word64 [Word64], Word64 -> S.Set String)
+
+-- | It, of the blocks the proved driver gives
+-- (formal/Anamorph/Flow/Pipeline.agda's casesFrom).
+casesLook :: LiveCfg -> [U.Block] -> Known
+casesLook cfg us = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveIns cfg bs))
+  where bs = map blockB us
+
+-- | The switch to look for at a block, if any: the analysis's choice, which
+-- the step checks.
+casesPick :: Known -> Integer -> Maybe (UE.Expr, U.Cases)
+casesPick (byA, preds, live) a = case switchAt live preds byA =<< M.lookup (fromInteger a) byA of
+  Just (TTSwitch x cs) -> Just (toU x, casesU cs)
+  _ -> Nothing
 
 -- | What a region does, from some block on: leave for an address, go on,
 -- or test.
