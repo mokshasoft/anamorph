@@ -38,6 +38,7 @@ library formal
       Anamorph.Flow.Bound
       Anamorph.Flow.Frame.Sp
       Anamorph.Flow.Model
+      Anamorph.Flow.Pipeline
       Anamorph.Flow.Rets
       Anamorph.Flow.Cases
       Anamorph.Flow.Fold

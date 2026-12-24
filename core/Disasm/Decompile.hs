@@ -31,6 +31,7 @@ module Disasm.Decompile
   , websCallRd
   ) where
 
+import qualified Anamorph.Flow.Pipeline as PL
 import qualified Anamorph.Flow.Rets as AR
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
@@ -50,7 +51,7 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
-import           Disasm.Decompile.Bridge (blockU)
+import           Disasm.Decompile.Bridge (blockB, blockU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
   , TTerm(TTIf, TTRet, TTSwitch)
@@ -61,18 +62,14 @@ import           Disasm.Decompile.Cases (casesFromTestsBy)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   , annotateCalls
-  , constBranches
   , dse
-  , foldConds
-  , foldTemps
+  , foldCfgA
   , liveCfgA
   , liveIn
-  , liveIns
   , pruneUnreachable
   , rowsOkA
   , someRegOf
   , stmtNames
-  , threadJumps
   , widthsOneOf
   )
 import           Disasm.Decompile.Frame
@@ -145,7 +142,7 @@ import           Disasm.Decompile.Rename
   , rename
   , renameParts
   )
-import           Disasm.Decompile.Storage (separate)
+import           Disasm.Decompile.Storage (sepCfgA)
 import           Disasm.Decompile.Structure (gotoCounts, structured, sugar)
 import           Disasm.Decompile.Tables (boundSwitches, functionCode)
 import           Disasm.Decompile.Webs (splitPointersB)
@@ -463,11 +460,6 @@ decompileWith isa sem img valid prog entry =
       -- person said
       (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (retsKept cfg bsD) bsD
       bsD      = kept cfg (dse cfg) bsD6
-      bsD1     = kept cfg (dse cfg) bsC
-      bsD2     = kept cfg (foldTemps cfg) bsD1
-      bsD3     = constBranches entry bsD2
-      bsD4     = threadJumps entry bsD3
-      bsD5     = foldConds entry bsD4
       bsD6     = casesFromTestsBy (retsKept cfg) cfg entry bsD5
       -- The passes that read a return through what is live are proved given
       -- that every return gives the function's results (check (1),
@@ -484,10 +476,16 @@ decompileWith isa sem img valid prog entry =
       -- From here on a register name is a C variable: no two overlap. The
       -- calls' results are known first ('dse' records them), and dead
       -- writes are gone, so they ask for no merging.
-      bsR      = kept cfgR (dse cfgR) bs2
+      -- dse, separation, dse and foldTemps in the variables' file, the
+      -- control passes: the proved pipeline (formal/Anamorph/Flow/Pipeline.agda)
       cfgR     = liveCfg rm bs2
-      bsC      = separate rm params (liveIns cfgR { lcAtRet = returned } bsR) entry bsR
-      cfg      = liveCfg (flatModel rm) bsC
+      cfgOf bs = liveCfg (flatModel rm) bs
+      cfg      = cfgOf bsC
+      midCfg   = PL.MkMidCfg (rowsOkA cfgR) (rowsOkA (cfgOf [])) (liveCfgA cfgR) (sepCfgA rm params entry)
+                   (liveCfgA . cfgOf . map blockB) (foldCfgA . cfgOf . map blockB) rets (toInteger entry)
+      (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg (map blockU bs2)) of
+        [a, b, c, d, e, f, g] -> (a, b, c, d, e, f, g)
+        _ -> error "midVersions: seven versions"
       returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
       csT      = sugar (structured bs3)

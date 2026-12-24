@@ -20,6 +20,7 @@ module Disasm.Decompile.Bridge
   , blockU
   , blocksBack
   , blocksFrom
+  , blockB
   , controlBack
   , casesU
   ) where
@@ -166,6 +167,11 @@ termBack _ u = case u of
   U.TIf c g n   -> TTIf (exprAt SW1 c) (fromInteger g) (fromInteger n)
   U.TSwitch e cs -> case exprB e of SomeExpr e' -> TTSwitch e' (casesB cs)
   U.TEnd        -> TTEnd
+
+-- | A block a pass gave, of itself: no pass here keeps anything of the
+-- typed blocks but what the untyped one says ('termBack' reads only it).
+blockB :: U.Block -> TBlock
+blockB u = Block (fromInteger (U.bStart u)) (map stmtB (U.bStmts u)) (termBack TTEnd (U.bTerm u))
 
 -- | The blocks a pass gave, by the blocks it was given (in the same order):
 -- their statements and terminators as it gave them.

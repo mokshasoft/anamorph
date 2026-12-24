@@ -23,6 +23,7 @@ module Disasm.Decompile.Flow
   , rowsOkOf
   , spPartOk
   , keptOkOf
+  , foldCfgA
   , widthsOneOf
   , liveness
   , liveIn
@@ -371,15 +372,17 @@ liveIns cfg bs = M.mapKeysMonotonic fromInteger (A.liveIns (liveCfgA cfg) (map b
 -- ('inOrder'); nothing in between may write r or anything e
 -- reads; the use may not read r twice (a load is never duplicated).
 foldTemps :: LiveCfg -> [TBlock] -> [TBlock]
-foldTemps cfg bs = blocksFrom bs (FT.foldTemps fc (map blockU bs))
-  where
-    rm = lcRm cfg
-    fc = FT.MkFoldCfg
-      { FT.fcLive    = liveCfgA cfg
-      , FT.fcVirtual = rmVirtual rm
-      , FT.fcInOrder = \u gs -> case exprB u of
-          SomeExpr e -> inOrder rm e [ map exprB g | g <- gs ]
-      }
+foldTemps cfg bs = blocksFrom bs (FT.foldTemps (foldCfgA cfg) (map blockU bs))
+
+-- | foldTemps's configuration, as the compiled code takes it.
+foldCfgA :: LiveCfg -> FT.FoldCfg
+foldCfgA cfg = FT.MkFoldCfg
+  { FT.fcLive    = liveCfgA cfg
+  , FT.fcVirtual = rmVirtual rm
+  , FT.fcInOrder = \u gs -> case exprB u of
+      SomeExpr e -> inOrder rm e [ map exprB g | g <- gs ]
+  }
+  where rm = lcRm cfg
 
 -- | An address @sp0 + k@ (at any width: a 16-bit stack pointer is widened
 -- to form a 32-bit address) as k.
