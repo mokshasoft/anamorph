@@ -27,10 +27,12 @@ open import Data.Integer.Base using (+_)
 import Data.Bool.Base as DB
 open import Relation.Binary.PropositionalEquality using (subst; sym; cong; cong₂)
 import Haskell.Prim.Maybe as HM
+import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds)
+open import Anamorph.Flow.Cases using (casesStep)
+open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.Flow.Control.Sim using (CondsT)
 open import Anamorph.Flow.Fold using (FoldCfg; foldTemps)
 open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; dse)
@@ -39,6 +41,7 @@ open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Pipeline
 open import Anamorph.Flow.Pipeline.Dse using (module DseStage)
 open import Anamorph.Flow.Pipeline.Fold using (module FoldStage)
+open import Anamorph.Flow.Pipeline.Cases using (module CasesStage)
 open import Anamorph.Flow.Pipeline.Control using (module CtrlStage)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 open import Anamorph.Flow.Rets using (retsKept)
@@ -63,7 +66,9 @@ map-fuse h g k e (x ∷ xs) = cong₂ _∷_ (e x) (map-fuse h g k e xs)
 -- The versions of a function, as midVersions makes them, by the
 -- configurations of its entry.
 
-module Versions (ps : Passes) (mcAt : Integer → MidCfg) where
+module Versions (ps : Passes) (mcAt : Integer → MidCfg)
+  -- casesFromTests's analysis, of each function: what it knows, what it picks
+  (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases)) where
   mOf : Func → MidCfg
   mOf f = mcAt (fEntry f)
 
@@ -95,10 +100,21 @@ module Versions (ps : Passes) (mcAt : Integer → MidCfg) where
   vD5 : Func → Func
   vD5 f = MkFunc (fEntry f) (psConds ps (mcEntry (mOf f)) (fBlocks (vD4 f))) (fRets f)
 
+  vD6 : Func → Func
+  vD6 f = MkFunc (fEntry f) (casesFrom ps (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mOf f)) (lfOf f) (mcRets (mOf f)) (mcEntry (mOf f))
+                              (fBlocks (vD5 f))) (fRets f)
+
+  vD7 : Func → Func
+  vD7 f = MkFunc (fEntry f) (kept (mcRowsOkF (mOf f)) (lfOf f) (mcRets (mOf f)) (psDse ps (lfOf f)) (fBlocks (vD6 f))) (fRets f)
+
   -- the code that runs: its versions these
   versions-eq : ∀ f → midVersionsWith ps (mOf f) (fBlocks f)
               ≡ fBlocks (vR f) ∷ fBlocks (vC f) ∷ fBlocks (vD1 f) ∷ fBlocks (vD2 f) ∷ fBlocks (vD3 f) ∷ fBlocks (vD4 f) ∷ fBlocks (vD5 f) ∷ []
   versions-eq f = refl
+
+  tail-eq : ∀ f → tailVersionsWith ps (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mOf f)) (lfOf f) (mcRets (mOf f)) (mcEntry (mOf f)) (fBlocks (vD5 f))
+          ≡ fBlocks (vD6 f) ∷ fBlocks (vD7 f) ∷ []
+  tail-eq f = refl
 
 -- ---------------------------------------------------------------------------
 -- The theorem.
@@ -110,10 +126,12 @@ map-id (x ∷ xs) = cong (x ∷_) (map-id xs)
 module MidSound (ps : Passes)
   (eDse : psDse ps ≡ dse) (eSep : psSep ps ≡ separate) (eFold : psFold ps ≡ foldTemps)
   (eConst : psConst ps ≡ constBranches) (eThread : psThread ps ≡ threadJumps) (eConds : psConds ps ≡ foldConds)
+  (eCases : psCases ps ≡ casesStep) (ePrune : psPrune ps ≡ pruneUnreachable)
   (F : Floats) (P : Proto) (E : Env)
   (cfgO cfgF : LiveCfg) (RFo : ℕ → RegFile cfgO) (RFf : ℕ → RegFile cfgF)
   (FOo : FloatsOK cfgO F) (FOf : FloatsOK cfgF F)
-  (mcAt : Integer → MidCfg) (prog0 : List Func)
+  (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases))
+  (prog0 : List Func)
   -- of the program's files: the stack pointer a machine register, not the
   -- core's own; a call's results registers of the file; names parts of
   -- themselves
@@ -121,9 +139,9 @@ module MidSound (ps : Passes)
   (spNV : pVirtual P (regName (pSp P)) ≡ False)
   (raO : ResRegsOf cfgO) (raF : ResRegsOf cfgF)
   (selfPartO : SelfPart cfgO) (selfPartF : SelfPart cfgF) where
-  open Versions ps mcAt public
+  open Versions ps mcAt L lookAt pickAt public
 
-  progR progC progD1 progD2 progD3 progD4 progD5 : List Func
+  progR progC progD1 progD2 progD3 progD4 progD5 progD6 progD7 : List Func
   progR  = map vR prog0
   progC  = map vC prog0
   progD1 = map vD1 prog0
@@ -131,6 +149,8 @@ module MidSound (ps : Passes)
   progD3 = map vD3 prog0
   progD4 = map vD4 prog0
   progD5 = map vD5 prog0
+  progD6 = map vD6 prog0
+  progD7 = map vD7 prog0
 
   -- (the first version's function at an entry)
   BaseAt : Integer → HM.Maybe Func
@@ -170,6 +190,8 @@ module MidSound (ps : Passes)
              (tsD3 : SameLink.TailSub cfgF F RFf P E progD2 progD3 spMachF spNV)
              (tsD4 : SameLink.TailSub cfgF F RFf P E progD3 progD4 spMachF spNV)
              (tsD5 : SameLink.TailSub cfgF F RFf P E progD4 progD5 spMachF spNV)
+             (tsD6 : SameLink.TailSub cfgF F RFf P E progD5 progD6 spMachF spNV)
+             (tsD7 : SameLink.TailSub cfgF F RFf P E progD6 progD7 spMachF spNV)
              -- each pass's premises, of each function, where its guard lets it run
              (premR : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkR (mOf f) && retsKept (mcLiveR (mOf f)) (mcRets (mOf f)) (fBlocks f)) ≡ True
                     → DseStage.DsePrem cfgO F RFo P E FOo prog0 progR spMachO spNV raO selfPartO tv f (mcLiveR (mOf f)))
@@ -180,7 +202,12 @@ module MidSound (ps : Passes)
              (premD2 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (mcRets (mOf f)) (fBlocks (vD1 f))) ≡ True
                      → FoldStage.FoldPrem cfgF F RFf P E FOf progD1 progD2 spMachF spNV selfPartF tv (vD1 f) (fcOf f) × Names cfgF (lfOf f))
              (prem4 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → CondsT (fBlocks (vD3 f)))
-             (prem5 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → NoDupK bStart (fBlocks (vD4 f)) × CondsT (fBlocks (vD4 f))) where
+             (prem5 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → NoDupK bStart (fBlocks (vD4 f)) × CondsT (fBlocks (vD4 f)))
+             (prem6 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → CasesStage.CasesPrem cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f))
+             (facts6 : ∀ tv f (e : BaseAt (+ tv) ≡ HM.Just f) → ∀ bs → CasesStage.Fn.Reach cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) bs
+                     → ∀ n b → In b bs → ∀ s → In s (bStmts b) → CasesStage.Fn.Facts cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) n s)
+             (premD7 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (mcRets (mOf f)) (fBlocks (vD6 f))) ≡ True
+                     → DseStage.DsePrem cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF tv (vD6 f) (lfOf f)) where
 
       pR : Pass G _ _ _ _
       pR = DseStage.DsePass.dsePass cfgO F RFo P E FOo prog0 progR spMachO spNV raO selfPartO (psDse ps) eDse
@@ -216,28 +243,48 @@ module MidSound (ps : Passes)
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD5 {n} {tv} {f} {σ} {e} {a} {σ1}) entAt (CtrlStage.FoldPrem cfgF F RFf P E FOf progD4 progD5 spMachF spNV) prem5
               (CtrlStage.thm-via cfgF F RFf P E FOf progD4 progD5 spMachF spNV (psConds ps) foldConds eConds (CtrlStage.FoldPrem cfgF F RFf P E FOf progD4 progD5 spMachF spNV) (CtrlStage.fold-thm cfgF F RFf P E FOf progD4 progD5 spMachF spNV)) G
 
+      pD6 : Pass G _ _ _ _
+      pD6 = CasesStage.CasesPass.casesPass cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF ps eCases ePrune
+              (λ f → L (fEntry f)) (λ f → lookAt (fEntry f)) (λ f → pickAt (fEntry f))
+              prog0 vD5 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf (λ f → mcRets (mOf f)) (λ f → mcEntry (mOf f)) refl refl
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD6 {n} {tv} {f} {σ} {e} {a} {σ1}) retsAt entAt prem6 facts6 G
+
+      pD7 : Pass G _ _ _ _
+      pD7 = DseStage.DsePass.dsePass cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF (psDse ps) eDse
+              prog0 vD6 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf (λ f → mcRets (mOf f)) refl refl
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD7 {n} {tv} {f} {σ} {e} {a} {σ1}) retsAt premD7 G
+
       chain : Chain G _ _ _ _
-      chain = pR ▸ (pC ▸ (pD1 ▸ (pD2 ▸ (pD3 ▸ (pD4 ▸ only pD5)))))
+      chain = pR ▸ (pC ▸ (pD1 ▸ (pD2 ▸ (pD3 ▸ (pD4 ▸ (pD5 ▸ (pD6 ▸ only pD7)))))))
 
       -- From the same caller, the last version makes the same events as
       -- the first, and leaves the same memory; where the first's call is
       -- cut, so is the last's.
       mid-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs
                → done (Prog.callsAt cfgO F RFo P E prog0 n k) tv args avs c σ σ′ ev
-               → Σ St (λ ρ′ → done (Prog.callsAt cfgF F RFf P E progD5 n k) tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+               → Σ St (λ ρ′ → done (Prog.callsAt cfgF F RFf P E progD7 n k) tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
       mid-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d = chain-done chain n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d
 
       mid-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs
-              → cut (Prog.callsAt cfgO F RFo P E prog0 n k) tv args avs c σ ev → cut (Prog.callsAt cfgF F RFf P E progD5 n k) tv args avs c σ ev
+              → cut (Prog.callsAt cfgO F RFo P E prog0 n k) tv args avs c σ ev → cut (Prog.callsAt cfgF F RFf P E progD7 n k) tv args avs c σ ev
       mid-cut n k {tv} {args} {avs} {c} {σ} {ev} g x = chain-cut chain n k {tv} {args} {avs} {c} {σ} {ev} g x
 
 -- ---------------------------------------------------------------------------
 -- Of the code that runs: the real passes (Pipeline.realPasses), whose
 -- versions are midVersions's.
 
-module MidReal = MidSound realPasses refl refl refl refl refl refl
+module MidReal = MidSound realPasses refl refl refl refl refl refl refl refl
 
-versions-real : ∀ (mcAt : Integer → MidCfg) f → midVersions (Versions.mOf realPasses mcAt f) (fBlocks f)
-              ≡ map fBlocks (Versions.vR realPasses mcAt f ∷ Versions.vC realPasses mcAt f ∷ Versions.vD1 realPasses mcAt f ∷ Versions.vD2 realPasses mcAt f
-                             ∷ Versions.vD3 realPasses mcAt f ∷ Versions.vD4 realPasses mcAt f ∷ Versions.vD5 realPasses mcAt f ∷ [])
-versions-real mcAt f = Versions.versions-eq realPasses mcAt f
+versions-real : ∀ (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases)) f
+              → midVersions (Versions.mOf realPasses mcAt L lookAt pickAt f) (fBlocks f)
+              ≡ map fBlocks (Versions.vR realPasses mcAt L lookAt pickAt f ∷ Versions.vC realPasses mcAt L lookAt pickAt f
+                             ∷ Versions.vD1 realPasses mcAt L lookAt pickAt f ∷ Versions.vD2 realPasses mcAt L lookAt pickAt f
+                             ∷ Versions.vD3 realPasses mcAt L lookAt pickAt f ∷ Versions.vD4 realPasses mcAt L lookAt pickAt f
+                             ∷ Versions.vD5 realPasses mcAt L lookAt pickAt f ∷ [])
+versions-real mcAt L lookAt pickAt f = Versions.versions-eq realPasses mcAt L lookAt pickAt f
+
+tail-real : ∀ (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases)) f
+          → tailVersions (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mcAt (fEntry f))) (Versions.lfOf realPasses mcAt L lookAt pickAt f)
+                         (mcRets (mcAt (fEntry f))) (mcEntry (mcAt (fEntry f))) (fBlocks (Versions.vD5 realPasses mcAt L lookAt pickAt f))
+          ≡ map fBlocks (Versions.vD6 realPasses mcAt L lookAt pickAt f ∷ Versions.vD7 realPasses mcAt L lookAt pickAt f ∷ [])
+tail-real mcAt L lookAt pickAt f = Versions.tail-eq realPasses mcAt L lookAt pickAt f

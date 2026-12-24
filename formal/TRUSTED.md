@@ -549,7 +549,7 @@ run (`chain-cut`). Registers are not in that conclusion, because separate
 renames them. What a chain keeps of them is the composition of its
 relations. Nothing is assumed here beyond each pass's own premises.
 
-### The pipeline, from dse to foldConds (`Flow.Pipeline`, `Pipeline.Sound`)
+### The pipeline, from dse to casesFromTests and dse (`Flow.Pipeline`, `Pipeline.Sound`)
 
 The passes from dse in the machine's file to foldConds are one extracted
 function, `midVersions`, which Decompile.hs calls with each function's
@@ -565,6 +565,14 @@ into the first and leaves the same memory (`mid-done`, `mid-cut`).
 computes (by `refl`). The theorem is stated over any passes equal to the
 real ones (`Passes`), so a proof never unfolds a pass applied to symbolic
 blocks.
+
+casesFromTests's driver and the dse after it are extracted as well
+(`tailVersions`, `tail-real`). The analysis that picks where to look for
+a switch is an input, of a kind of its own for each function. The
+driver's theorem (`Pipeline.Cases`) puts its steps in sequence in one
+world, and the first step taken gives check (1) of the function as
+given. Liveness's facts of each call are asked of every block list the
+steps can reach (`Reach`).
 
 Its premises, besides the program's files' laws: each pass's premises of
 each function, asked only where the guard lets the pass run (`DsePrem`,
