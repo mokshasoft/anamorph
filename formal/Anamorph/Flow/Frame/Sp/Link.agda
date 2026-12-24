@@ -205,7 +205,6 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
 
   module Linked
     (selfPart : SelfPart cfg)
-    (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PP.clobB c (regName r) ≡ True)
     -- liveness's overlaps: a name overlaps itself
     (ovSelf : ∀ n → n ∈N lcOverlaps cfg n)
     -- no call's writes reach the stack pointer or sp0; what a function
@@ -229,7 +228,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
              → ∀ x → In x (spPoints (offsOf f) (fBlocks f)) → InFrame s0 x) where
     open ProgOk cfg F RFof P E progP using () renaming (done-ok to done-okP)
     open ProgKeep cfg F RFof P E progP using () renaming (keep-done to keepP)
-    open CallDep cfg F RFof P E progP selfPart modesClob
+    open CallDep cfg F RFof P E progP selfPart
       using (leave-dep; ext-dep; Dep; d-regs; d-mem; d-ok₁; d-ok₂; es-b; store-b)
 
     spOver : elem spN (scOver sc) ≡ True

@@ -334,6 +334,12 @@ modesAtCalls cfg =
                         (pcModesAtCalls cfg))
 {-# COMPILE AGDA2HS modesAtCalls #-}
 
+-- Those after a call: the modes it clobbers. One it keeps (a handler
+-- returns with the caller's modes) is as the caller left it.
+modesAfter : PropCfg → Conv → Env
+modesAfter cfg c = filterWithKeyNM (λ k _ → elem k (pcClobbers cfg c)) (modesAtCalls cfg)
+{-# COMPILE AGDA2HS modesAfter #-}
+
 -- ---------------------------------------------------------------------------
 -- Constant halves make a constant whole and the other way (C28x: AL = 8
 -- and AH = 1 give ACC = 0x10008).
@@ -634,13 +640,13 @@ retCopies : PropCfg → List String → State → State
 retCopies cfg ch st = foldl (λ s r → writeVar cfg (retReg r) r (RegE r) s) st (retFlags cfg ch)
 {-# COMPILE AGDA2HS retCopies #-}
 
--- What the convention fixes holds after the call, and what it may change
+-- What the convention fixes of what the call clobbers holds after it, and what it may change
 -- is forgotten; the flags it may change are what the callee left.
 callAfter : PropCfg → List String → Expr → Conv → List Arg → List Res → State → State
 callAfter cfg ch t c args res st1 =
   retCopies cfg ch
     ( Call (subst cfg (withSplits cfg (snd st1)) t) c (map (substArg cfg (withSplits cfg (snd st1))) args) res ∷ fst st1
-    , unionNM (modesAtCalls cfg)
+    , unionNM (modesAfter cfg c)
               (filterWithKeyNM (survive ch) (snd st1)))
 {-# COMPILE AGDA2HS callAfter #-}
 
@@ -888,7 +894,7 @@ selAssign cfg st r e (Just r2) =
 selWith : PropCfg → State → Stmt → State
 selWith cfg st (Assign r e)     = selAssign cfg st r e (regNamed e)
 selWith cfg st (Call t c xs rs) =
-  (Call t c xs rs ∷ fst st , unionNM (modesAtCalls cfg) (forget (changedOf cfg c rs) (snd st)))
+  (Call t c xs rs ∷ fst st , unionNM (modesAfter cfg c) (forget (changedOf cfg c rs) (snd st)))
 selWith _ st (Todo t rd)      = (Todo t rd ∷ fst st , emptyNM)
 selWith _ st (Store a e)      = (Store a e ∷ fst st , snd st)
 selWith _ st Ret              = (Ret ∷ fst st , snd st)

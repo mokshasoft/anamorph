@@ -315,9 +315,7 @@ function's above (`SepFn`: its model, entry, blocks, `RetsIn`):
   machine's they reach a name no view lists only by its own write
   (`touchNV`), a view's part only by its own or its whole's (`touchPart`),
   a view's whole only by its own or a part's (`touchWhole`), and a part's
-  write leaves its whole's other bits (`partBits`). The modes the model
-  fixes are wholly clobbered in the variables' (`modesClobF`), as for the
-  other passes' links.
+  write leaves its whole's other bits (`partBits`).
 - **Every return covers the function's returns** (`RetsIn`), and **a tail
   call returns at least its caller's** (`tailSub`): the convention
   checker's, as for propagation.
@@ -452,8 +450,8 @@ each depth, so they are no longer premises. Premises:
 
 - **The register file**: a state is its registers' bits, so what overlaps the stack pointer is fixed by its
   bits and the other registers (`spCanon`, item 6).
-- **What a call clobbers**, as for the other passes' links (`selfPart`,
-  `modesClob`), and the liveness's overlaps: a name overlaps
+- **What a call clobbers**, as for the other passes' links (`selfPart`),
+  and the liveness's overlaps: a name overlaps
   itself (`ovSelf`). No call's writes reach the stack pointer or sp0
   (`spKept`, `sp0Kept`: proved of the model, `Model.Conv`'s `kept-touch`,
   where the clobbers are `Model.clobbersOf`, which the configuration and
@@ -506,7 +504,7 @@ configurations are trusted, above). `AllCalls` is proved of the
 program's calls (`Sem.CallSpecs`) but for what the configuration says of
 each call (`facts`: it reads its target, arguments, the stack pointer and
 sp0, its results are registers it clobbers; an assignment's types).
-Further premises: the convention's `selfPart`, `modesClob`,
+Further premises: the convention's `selfPart`,
 as for the other links; check
 (1), every return writes the function's results (`kept`); what a return
 reads the configuration keeps (`RN`); a tail call returns at least its
@@ -523,7 +521,7 @@ analysis's choices, such as where `casesFromTests` looks or each
 function's `WebCfg`, are inputs, not trusted, as the pass is checked), a
 tail call returns at least its caller's (`TailSub`), and for the passes
 that use liveness's premise, what the configuration says of each call
-(`facts`, as for dse) and the convention's `selfPart`, `modesClob`.
+(`facts`, as for dse) and the convention's `selfPart`.
 
 ### Check (1): the returns give the results (`Flow.Rets`)
 
@@ -598,9 +596,11 @@ call's convention keeps is the caller's, as the ABI promises (CompCert's
 at and above the caller's stack pointer (`Leave`; an external call
 alike, `ExtLeave`). The mode registers the convention fixes (`pModes`:
 the C28x's pm and ovm, the model's `rmModesAtCalls`) read as it fixes them
-on entry to a function and after a call (`ModesIn`, in `Enter`,
-`TailEnter`, `Leave` and `ExtLeave`); they are among what every call
-clobbers (`modesClob`, a law of the model). What the callee returns is what its return statement
+on entry to a function (`ModesIn`, in `Enter`, `TailEnter`) and after a
+call, those it clobbers (`ModesAfter`, in `Leave` and `ExtLeave`): one
+the call's convention keeps is as the caller left it (the C28x's `TRAP`
+and interrupts keep every register: the handler returns with the
+caller's modes). What the callee returns is what its return statement
 says: each value written to its register by the register file's write,
 the rest of its registers as it left them (`retWrites`); a return with a
 value that has none gives no result. A function jumped to (a tail call) starts from the

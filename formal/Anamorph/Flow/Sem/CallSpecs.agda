@@ -71,7 +71,6 @@ module _ (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (
 
 module CallSpecOf (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
   (selfPart : SelfPart cfg)
-  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E prog c (regName r) ≡ True)
   -- the liveness's own configuration (the program's, or framePass's
   -- second step's), naming what calls clobber as the program's does, and
   -- its file of the function at k (whose calls these are)
@@ -80,7 +79,7 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
   (clobA : ∀ c → lcClobbers cfgA c ≡ lcClobbers cfg c) (partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x)
   (n : ℕ) where
   open Prog cfg F RFof P E prog
-  open CallDep cfg F RFof P E prog selfPart modesClob
+  open CallDep cfg F RFof P E prog selfPart
   open Steps cfgA F rfA (callsAt n k) (callsAt n k) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; resRegs; ResFacts; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
 
   kills-clob : ∀ c m → CallKills c m → clobB c m ≡ True

@@ -374,24 +374,27 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     mode-q nv = maybe [] (λ r → HT._,_ (regName r) (MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) (pcRegAt pc (HT.fst nv))
 
     mode-one : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b n v r → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
-             → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (cnst (regW r) v)) → SB k b (afterCall rs σ′)
-    mode-one {σ′ = σ′} {c = c} rs RA d .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq refl =
+             → elem k (pcClobbers pc c) ≡ True → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (cnst (regW r) v)) → SB k b (afterCall rs σ′)
+    mode-one {σ′ = σ′} {c = c} rs RA d .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq cl refl =
       sb-ok refl (cnst-t (regW r) v) refl
-        (sym (trans (cong (λ z → just (mod2 (bits (regW r)) z)) (mode-free CO c rs σ′ RA n v r i eq)) (c-mode CO n v r i eq d)))
+        (sym (trans (cong (λ z → just (mod2 (bits (regW r)) z)) (mode-free CO c rs σ′ RA n v r i eq))
+                    (c-mode CO n v r i eq (subst (λ z → elem z (pcClobbers pc c) ≡ True) (c-reg CO n r eq) cl) d)))
 
     mode-r : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b (nv : String HT.× Integer) → In nv (pcModesAtCalls pc)
-           → (m : HM.Maybe Reg) → pcRegAt pc (HT.fst nv) ≡ m
+           → (m : HM.Maybe Reg) → pcRegAt pc (HT.fst nv) ≡ m → elem k (pcClobbers pc c) ≡ True
            → In (HT._,_ k b) (maybe [] (λ r → HT._,_ (regName r) (MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) m)
            → SB k b (afterCall rs σ′)
-    mode-r rs RA d k b nv i HM.Nothing  eq ()
-    mode-r rs RA d k b (HT._,_ n v) i (HM.Just r) eq t = mode-one rs RA d k b n v r i eq (one-in t)
+    mode-r rs RA d k b nv i HM.Nothing  eq cl ()
+    mode-r rs RA d k b (HT._,_ n v) i (HM.Just r) eq cl t = mode-one rs RA d k b n v r i eq cl (one-in t)
 
-    mode-at : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b
+    mode-at : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b → elem k (pcClobbers pc c) ≡ True
             → Σ (String HT.× Integer) (λ nv → In nv (pcModesAtCalls pc) × In (HT._,_ k b) (mode-q nv)) → SB k b (afterCall rs σ′)
-    mode-at rs RA d k b (nv , i , t) = mode-r rs RA d k b nv i (pcRegAt pc (HT.fst nv)) refl t
+    mode-at rs RA d k b cl (nv , i , t) = mode-r rs RA d k b nv i (pcRegAt pc (HT.fst nv)) refl cl t
 
-    mode-sb : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b → Has k b (modesAtCalls pc) → SB k b (afterCall rs σ′)
-    mode-sb rs RA d k b h = mode-at rs RA d k b (in-concatMap mode-q (pcModesAtCalls pc) (in-fromList (HT._,_ k b) _ h))
+    mode-sb : ∀ {σ σ′ tv gs avs c e} (rs : List Res) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → ∀ k b → Has k b (modesAfter pc c) → SB k b (afterCall rs σ′)
+    mode-sb {c = c} rs RA d k b h =
+      mode-at rs RA d k b (in-filter-pass (λ kv → elem (HT.fst kv) (pcClobbers pc c)) (HT._,_ k b) (modesAtCalls pc) h)
+        (in-concatMap mode-q (pcModesAtCalls pc) (in-fromList (HT._,_ k b) _ (in-filter (λ kv → elem (HT.fst kv) (pcClobbers pc c)) (HT._,_ k b) (modesAtCalls pc) h)))
 
     kf-of : ∀ {σ c} (rs : List Res) (env : Env) → SOK env σ → ∀ k b → Has k b (forget (changedOf pc c rs) env)
           → elem (regName (bReg b)) (changedOf pc c rs) ≡ False
@@ -407,14 +410,14 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
                (c-keep₁ CO rs (regName (bReg b)) d (kf-of rs env E k b h)))
 
     call-or : ∀ {σ σ′ tv gs avs c e} (rs : List Res) (env : Env) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → SOK env σ
-            → ∀ k b → Has k b (modesAtCalls pc) ⊎ Has k b (forget (changedOf pc c rs) env) → SB k b (afterCall rs σ′)
+            → ∀ k b → Has k b (modesAfter pc c) ⊎ Has k b (forget (changedOf pc c rs) env) → SB k b (afterCall rs σ′)
     call-or rs env RA d E k b (inj₁ t) = mode-sb rs RA d k b t
     call-or rs env RA d E k b (inj₂ t) = call-kept rs env d E k b t
 
     call-env : ∀ {σ σ′ tv gs avs c e} (rs : List Res) (env : Env) → ResAfter c rs → done Wd tv gs avs c σ σ′ e → SOK env σ
-             → SOK (unionNM (modesAtCalls pc) (forget (changedOf pc c rs) env)) (afterCall rs σ′)
+             → SOK (unionNM (modesAfter pc c) (forget (changedOf pc c rs) env)) (afterCall rs σ′)
     call-env {c = c} rs env RA d E k b t =
-      call-or rs env RA d E k b (in-union (HT._,_ k b) (modesAtCalls pc) (forget (changedOf pc c rs) env) t)
+      call-or rs env RA d E k b (in-union (HT._,_ k b) (modesAfter pc c) (forget (changedOf pc c rs) env) t)
 
     -- The call substituted, run from the state of the pass.
     call-emit : ∀ {σ σ′ τ0 e0 e} (s0 : State) (S : SimS σ τ0 e0 s0) (t : Expr) (c : Conv) (args : List Arg) (rs : List Res) {tv avs}

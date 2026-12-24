@@ -701,7 +701,10 @@ propModes = conjoin
   | (name, ss, want) <-
       [ ("entry", [use], [Const 5])
       , ("after a call", [T.Set mode (T.cnst 7), use, T.Call (T.cnst 0x900 :: T.Expr 'T.W64) T.std [] [], use], [Const 7, Const 5])
-      , ("after a helper with its own convention", [T.Set mode (T.cnst 7), T.Call (T.cnst 0x900 :: T.Expr 'T.W64) (T.Own []) [] [], use], [Const 5]) ] ]
+      , ("after a helper with its own convention", [T.Set mode (T.cnst 7), T.Call (T.cnst 0x900 :: T.Expr 'T.W64) (T.Own []) [] [], use], [Const 5])
+        -- a call that keeps the mode (the C28x's TRAP: the handler returns
+        -- with the caller's modes) leaves it as the caller set it
+      , ("after a call that keeps it", [T.Set mode (T.cnst 7), T.Call (T.cnst 0x900 :: T.Expr 'T.W64) (T.Own [T.SomeReg mode]) [] [], use], [Const 7]) ] ]
   where
     rm = testRm { rmModes = ["r2"], rmModesAtCalls = [("r2", 5)] }
     (r0, mode) = case tRegs of { a : _ : c : _ -> (a, c); _ -> error "tRegs" }

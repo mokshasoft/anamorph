@@ -88,7 +88,6 @@ open import Data.Maybe.Base using (Maybe; nothing; _>>=_)
 module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func) (pc : PropCfg)
   -- what a call depends on (CallDep's laws of the model), of the input
   (selfPart : SelfPart cfg)
-  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E progP c (regName r) ≡ True)
   -- the kept flags, listed; FreshOK's laws of propagation's names (Entry)
   (flags    : List String)
   (flagsAll : ∀ k → keptFlag pc k ≡ True → In k flags)
@@ -108,7 +107,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   RF₀ = RFof 0
   open ProgEval cfg F using (evalR; coveredB)
   open Rels cfg pc F RF₀ using (Fresh; InVar; not-shaped)
-  open CallDep cfg F RFof P E progP selfPart modesClob
+  open CallDep cfg F RFof P E progP selfPart
     using (Agree; agree; Dep; d-mem; d-regs; d-ok₁; d-ok₂; enter-agree; base-agree; leave-dep; extDone-dep; ext-dep)
   open LeaveSame cfg F RFof P E progP using (leave-same)
   -- (the copies, in the file of the function at t)
@@ -467,8 +466,12 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     cnst-ev σ w v = cong just (trans (cong (mod2 (bits w)) (mod2I-okW w v)) (mod2-mod2 (bits w) v))
 
     mode-at : ∀ n v r {tv gs avs c σ σ′ e} → NM.In (n HT., v) (pcModesAtCalls pq) → pcRegAt pq n ≡ HM.Just r
-            → done Wd tv gs avs c σ σ′ e → Rq.ev σ′ (RegE r) ≡ Rq.ev σ′ (cnst (regW r) v)
-    mode-at n v r {σ′ = σ′} i eq d = trans (cong just (modesP k d r _ (modesAt n v r i eq))) (sym (cnst-ev σ′ (regW r) v))
+            → elem n (pcClobbers pq c) ≡ True → done Wd tv gs avs c σ σ′ e → Rq.ev σ′ (RegE r) ≡ Rq.ev σ′ (cnst (regW r) v)
+    mode-at n v r {c = c} {σ′ = σ′} i eq cl d =
+      trans (cong just (modesP k d r _ (modesAt n v r i eq)
+                          (subst (λ z → P₀.clobB c z ≡ True) (sym (n-reg n r eq))
+                                 (or-l {elem n (lcClobbers cfg c)} {P₀.partOfAny n (lcClobbers cfg c)} (subst (λ (l : List Name) → elem n l ≡ True) (clobEq c) cl)))))
+            (sym (cnst-ev σ′ (regW r) v))
 
     callOK : S.CallOK
     callOK = record

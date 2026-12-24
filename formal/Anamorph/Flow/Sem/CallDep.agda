@@ -49,9 +49,7 @@ import Haskell.Prim.Tuple as HT
 
 module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
   -- each name among its own parts (the configuration's)
-  (selfPart : SelfPart cfg)
-  -- what a function returns, a call to it wholly clobbers
-  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E prog c (regName r) ≡ True) where
+  (selfPart : SelfPart cfg) where
   open Prog cfg F RFof P E prog
   open ProgWrites cfg F RFof P E prog using (after; after-ok; after-regs; module Same)
 
@@ -134,7 +132,7 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
     ((λ a q → mem a (above-agree {b₁} {b₂} a hb q)) , after-ok k c (proj₁ R) σ₂ σ₁′ ok₂ ,
      (after-regs k c (proj₁ R) σ₂ σ₁′ ,
       (λ n e cl → trans (sym (Same.same-clob selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n cl)) (rt n e cl))) ,
-     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ (modesClob c) mi) ,
+     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ mi) ,
     dep (λ a → refl) ok₁ (after-ok k c (proj₁ R) σ₂ σ₁′ ok₂) (λ n q → Same.same-or selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n q)
 
   -- -------------------------------------------------------------------------
@@ -150,7 +148,7 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
      Same.same-sets selfPart {k} {c} {σ₁} {σ₁′} R σ₂ (HT.fst (ext E tv avs s μ′))
        (subst (λ xs → SetsIn c xs σ₁′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si) ,
      after-regs k c (proj₁ R) σ₂ σ₁′ ,
-     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ (modesClob c) mi) ,
+     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ mi) ,
     dep (λ a → refl) ok₁ (after-ok k c (proj₁ R) σ₂ σ₁′ ok₂) (λ n q → Same.same-or selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n q)
 
   -- -------------------------------------------------------------------------

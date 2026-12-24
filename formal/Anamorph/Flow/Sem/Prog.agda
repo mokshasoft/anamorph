@@ -250,6 +250,11 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   ModesIn : St → Set
   ModesIn σ = ∀ r v → In (r HT., v) (pModes P) → ReadsAs r v σ
 
+  -- After a call: those it clobbers (one it keeps, a handler returns with
+  -- the caller's: as the caller left it).
+  ModesAfter : Conv → St → Set
+  ModesAfter c σ = ∀ r v → In (r HT., v) (pModes P) → clobB c (regName r) ≡ True → ReadsAs r v σ
+
   LinkIn : ℕ → St → Set
   LinkIn tv σ = HM.maybe ⊤ (λ l → ReadsAs l (raOf E tv) σ) (pLink P)
 
@@ -282,7 +287,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   Leave : ℕ → Conv → List Name → ℤ → St → St → St → Set
   Leave k c rs b σc σe σ′ =
     (∀ a → Above b a → bytes σ′ a ≡ bytes σe a)
-    × (OkAt k (regs σ′) × ((CallRegs k c σc σ′ × (∀ n → elem n rs ≡ True → clobB c n ≡ True → regs σ′ n ≡ regs σe n)) × ModesIn σ′))
+    × (OkAt k (regs σ′) × ((CallRegs k c σc σ′ × (∀ n → elem n rs ≡ True → clobB c n ≡ True → regs σ′ n ≡ regs σe n)) × ModesAfter c σ′))
 
   -- The registers a body from tv returns: its function's, or, run out of
   -- the program (a tail call outside it), all those an external call sets.
@@ -300,7 +305,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   ExtLeave : ℕ → Conv → List (Reg HT.× ℕ) HT.× (ℕ → ℤ) → ℤ → St → St → Set
   ExtLeave k c r b σc σ′ =
     (∀ a → Above b a → bytes σ′ a ≡ HT.snd r a) × (OkAt k (regs σ′) × (SetsIn c (HT.fst r) σ′
-    × (CallRegs k c σc σ′ × ModesIn σ′)))
+    × (CallRegs k c σc σ′ × ModesAfter c σ′)))
 
   -- A call outside the program: it is given its arguments' values, its
   -- entry stack pointer and memory.
@@ -463,9 +468,9 @@ module ProgWrites (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
     same-or n (inj₁ h) = same-clob n h
     same-or n (inj₂ h) = same-agree n h
 
-    -- the modes, clobbered, as they were set
-    same-modes : (∀ r v → In (r HT., v) (pModes P) → clobB c (regName r) ≡ True) → ModesIn σ′ → ModesIn τ′
-    same-modes mc mi r v i = trans (cong (mod2 (bits (regW r))) (sym (same-clob (regName r) (mc r v i)))) (mi r v i)
+    -- the modes it clobbers, as they were set
+    same-modes : ModesAfter c σ′ → ModesAfter c τ′
+    same-modes mi r v i cl = trans (cong (mod2 (bits (regW r))) (sym (same-clob (regName r) cl))) (mi r v i cl)
 
     -- what an external call sets, read alike
     ss-b : ∀ r v (b : Bool) → clobB c (regName r) ≡ b → (DB.if b then ReadsAs r v σ′ else ⊤) → (DB.if b then ReadsAs r v τ′ else ⊤)
@@ -502,8 +507,8 @@ module ProgOk (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
   done-ok (suc n) (inj₁ (_ , (_ , ok , _) , _))      = ok
   done-ok (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , ok , _))) = ok
 
-  -- After a call the convention's mode registers hold its modes.
-  done-modes : ∀ n {k tv gs avs c σ σ′ ev} → done (callsAt n k) tv gs avs c σ σ′ ev → ModesIn σ′
+  -- After a call the convention's mode registers it clobbers hold its modes.
+  done-modes : ∀ n {k tv gs avs c σ σ′ ev} → done (callsAt n k) tv gs avs c σ σ′ ev → ModesAfter c σ′
   done-modes zero    (_ , (_ , _ , _ , _ , mi) , _)        = mi
   done-modes (suc n) (inj₁ (_ , (_ , _ , _ , _ , mi) , _)) = mi
   done-modes (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , _ , mi))) = mi

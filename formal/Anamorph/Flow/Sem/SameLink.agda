@@ -352,15 +352,14 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
 
     -- liveness's premise of a function's calls, in the output program, from
     -- the configuration's facts (Sem.CallSpecs)
-    module Calls (selfPart : SelfPart cfg)
-      (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True) where
+    module Calls (selfPart : SelfPart cfg) where
       -- (of the calls of the function at k)
       CallFactsAt : ℕ → ℕ → Stmt → Set
-      CallFactsAt n k s = CallSpecOf.CallFacts cfg F RFof P E progQ selfPart modesClob
+      CallFactsAt n k s = CallSpecOf.CallFacts cfg F RFof P E progQ selfPart
                             cfg k (RFof k) (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n s
 
       allCalls : ∀ n k ss → (∀ s → In s ss → CallFactsAt n k s) → Steps.AllCalls cfg F (RFof k) (PQ.callsAt n k) (PQ.callsAt n k) ss
-      allCalls n k ss fs = CallSpecOf.all-calls cfg F RFof P E progQ selfPart modesClob
+      allCalls n k ss fs = CallSpecOf.all-calls cfg F RFof P E progQ selfPart
                              cfg k (RFof k) (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n ss fs
 
     module Whole (sim : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → FunSim tv f (h f)) where

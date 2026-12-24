@@ -47,7 +47,6 @@ import Haskell.Prim.Tuple as HT
 
 module WebsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
   (selfPart : SelfPart cfg)
-  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E progQ c (regName r) ≡ True)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)
   -- what a call's writes reach is listed (the variables' file)
   (listed : ∀ c n → Prog.touchB cfg F RFof P E progQ c n ≡ True → elem n (lcClobbers cfg c) ≡ True)
@@ -108,7 +107,7 @@ module WebsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
                → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) out (fEntry f) τ e fin′ × FinR tv (fRets f) fin fin′)
       webs-mid f out {τ} {e} ew ty h o c (mid , r , fs) =
         webs-two f out c fs
-          (webs-ok (ProgWebWorld.webWorld cfg F RFof P E progQ selfPart modesClob wc wFrame clobEq listed spRdW sp0RdW n tv) defFit
+          (webs-ok (ProgWebWorld.webWorld cfg F RFof P E progQ selfPart wc wFrame clobEq listed spRdW sp0RdW n tv) defFit
                    (fBlocks f) out ty h (λ a → refl) (λ _ → refl) o o
                    (subst (λ a → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) (fBlocks f) a τ e mid) (sym ew) r))
           ew

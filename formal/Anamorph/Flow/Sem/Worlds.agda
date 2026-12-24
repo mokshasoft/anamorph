@@ -45,7 +45,6 @@ import Haskell.Prim.Tuple as HT
 module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc)) (FO : FloatsOK (fcLive fc) F)
   (P : Proto) (E : Env) (prog : List Func)
   (selfPart : SelfPart (fcLive fc))
-  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB (fcLive fc) F RFof P E prog c (regName r) ≡ True)
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)
   (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fc) t)
   (spAll  : regName (pSp P) ∈N lcAll (fcLive fc))
@@ -54,7 +53,7 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc
   (n k : ℕ) where
   open Prog (fcLive fc) F RFof P E prog
   open ProgOk (fcLive fc) F RFof P E prog using (done-ok)
-  open CallDep (fcLive fc) F RFof P E prog selfPart modesClob
+  open CallDep (fcLive fc) F RFof P E prog selfPart
   open FoldSteps fc F (RFof k) (callsAt n k) (callsAt n k) FO using (FoldWorld; StdGives; std-gives)
   open FoldGraph fc F (RFof k) (callsAt n k) FO using (OwnWorld)
 
@@ -130,7 +129,6 @@ module ProgKeep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
 
 module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
   (selfPart : SelfPart cfg)
-  (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E prog c (regName r) ≡ True)
   (wc : WebCfg)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)
   (clobEq : ∀ c → wcClob wc c ≡ lcClobbers cfg c)
@@ -144,7 +142,7 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P
   (n k : ℕ) where
   open Prog cfg F RFof P E prog
   open ProgOk cfg F RFof P E prog using (done-ok)
-  open CallDep cfg F RFof P E prog selfPart modesClob
+  open CallDep cfg F RFof P E prog selfPart
   open WebsSim cfg F (RFof k) (callsAt n k) wc using (WebWorld; WebGives; web-gives)
   open ProgKeep cfg F RFof P E prog using (keep-done)
 

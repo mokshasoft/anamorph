@@ -281,6 +281,11 @@ modesAtCalls cfg
               (pcRegAt cfg (fst nv)))
          (pcModesAtCalls cfg))
 
+modesAfter :: PropCfg -> Conv -> Env
+modesAfter cfg c
+  = filterWithKeyNM (\ k _ -> elem k (pcClobbers cfg c))
+      (modesAtCalls cfg)
+
 bitsOf :: PropCfg -> String -> Integer
 bitsOf cfg n = maybe 0 (\ r -> bitsI (regW r)) (pcRegAt cfg n)
 
@@ -568,7 +573,7 @@ callAfter cfg ch t c args res st1
          (map (substArg cfg (withSplits cfg (snd st1))) args)
          res
          : fst st1,
-       unionNM (modesAtCalls cfg)
+       unionNM (modesAfter cfg c)
          (filterWithKeyNM (survive ch) (snd st1)))
 
 stepCallCh ::
@@ -831,7 +836,7 @@ selWith :: PropCfg -> State -> Stmt -> State
 selWith cfg st (Assign r e) = selAssign cfg st r e (regNamed e)
 selWith cfg st (Call t c xs rs)
   = (Call t c xs rs : fst st,
-     unionNM (modesAtCalls cfg) (forget (changedOf cfg c rs) (snd st)))
+     unionNM (modesAfter cfg c) (forget (changedOf cfg c rs) (snd st)))
 selWith _ st (Todo t rd) = (Todo t rd : fst st, emptyNM)
 selWith _ st (Store a e) = (Store a e : fst st, snd st)
 selWith _ st Ret = (Ret : fst st, snd st)

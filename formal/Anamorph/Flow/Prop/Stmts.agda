@@ -370,7 +370,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
       c-rnf  : ∀ n r → pcRegAt pc n ≡ HM.Just r → Fresh n → HP.⊥
       c-rnr  : ∀ n r → pcRegAt pc n ≡ HM.Just r → NoRet n
       c-mode : ∀ n v r {tv gs avs c σ σ′ e} → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
-             → done Wd tv gs avs c σ σ′ e → ev σ′ (RegE r) ≡ ev σ′ (cnst (regW r) v)
+             → elem n (pcClobbers pc c) ≡ True → done Wd tv gs avs c σ σ′ e → ev σ′ (RegE r) ≡ ev σ′ (cnst (regW r) v)
       -- a call changes no name propagation makes
       c-fresh : ∀ c rs n → ResOK rs → Fresh n → elem n (changedOf pc c rs) ≡ False
   open CallOK public
@@ -536,32 +536,39 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
     mode-q : String HT.× Integer → List (String HT.× Bind)
     mode-q nv = maybe [] (λ r → HT._,_ (regName r) (MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) (pcRegAt pc (HT.fst nv))
 
-    mode-one : ∀ k b n v r → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
+    mode-one : ∀ k b n v r → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r → elem k (pcClobbers pc c) ≡ True
              → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (cnst (regW r) v)) → BindOK k b σ₁′ σ₂′
-    mode-one .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq refl =
+    mode-one .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq cl refl =
       bind-ok refl (λ f → c-rnf CO n r eq (subst Fresh (c-reg CO n r eq) f)) (subst NoRet (sym (c-reg CO n r eq)) (c-rnr CO n r eq)) (cnst-t (regW r) v)
         (λ q kf pq → cong regW (hjust-inj (trans (sym (subst (λ z → pcRegAt pc z ≡ HM.Just r) (sym (c-reg CO n r eq)) eq)) pq)))
-        (sym (trans (cong (λ z → just (mod2 (bits (regW r)) z)) (modeA n v r i eq)) (c-mode CO n v r i eq d₁)))
+        (sym (trans (cong (λ z → just (mod2 (bits (regW r)) z)) (modeA n v r i eq)) (c-mode CO n v r i eq (subst (λ z → elem z (pcClobbers pc c) ≡ True) (c-reg CO n r eq) cl) d₁)))
         (reg-fit FK n r eq)
 
     mode-r : ∀ k b (nv : String HT.× Integer) → In nv (pcModesAtCalls pc) → (m : HM.Maybe Reg) → pcRegAt pc (HT.fst nv) ≡ m
+           → elem k (pcClobbers pc c) ≡ True
            → In (HT._,_ k b) (maybe [] (λ r → HT._,_ (regName r) (MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) m)
            → BindOK k b σ₁′ σ₂′
-    mode-r k b nv i HM.Nothing  eq ()
-    mode-r k b (HT._,_ n v) i (HM.Just r) eq t = mode-one k b n v r i eq (one-in t)
+    mode-r k b nv i HM.Nothing  eq cl ()
+    mode-r k b (HT._,_ n v) i (HM.Just r) eq cl t = mode-one k b n v r i eq cl (one-in t)
 
-    mode-at : ∀ k b → Σ (String HT.× Integer) (λ nv → In nv (pcModesAtCalls pc) × In (HT._,_ k b) (mode-q nv)) → BindOK k b σ₁′ σ₂′
-    mode-at k b (nv , i , t) = mode-r k b nv i (pcRegAt pc (HT.fst nv)) refl t
+    mode-at : ∀ k b → elem k (pcClobbers pc c) ≡ True → Σ (String HT.× Integer) (λ nv → In nv (pcModesAtCalls pc) × In (HT._,_ k b) (mode-q nv)) → BindOK k b σ₁′ σ₂′
+    mode-at k b cl (nv , i , t) = mode-r k b nv i (pcRegAt pc (HT.fst nv)) refl cl t
 
-    mode-ok : ∀ k b → Has k b (modesAtCalls pc) → BindOK k b σ₁′ σ₂′
-    mode-ok k b h = mode-at k b (in-concatMap mode-q (pcModesAtCalls pc) (in-fromList (HT._,_ k b) _ h))
+    -- (the modes the call clobbers)
+    mode-cq : String HT.× Bind → Bool
+    mode-cq kv = elem (HT.fst kv) (pcClobbers pc c)
 
-    bind-after : ∀ k b → In (HT._,_ k b) (modesAtCalls pc) ⊎ In (HT._,_ k b) (filterWithKeyNM (survive ch) (snd st1)) → BindOK k b σ₁′ σ₂′
+    mode-ok : ∀ k b → Has k b (modesAfter pc c) → BindOK k b σ₁′ σ₂′
+    mode-ok k b h =
+      mode-at k b (in-filter-pass mode-cq (HT._,_ k b) (modesAtCalls pc) h)
+        (in-concatMap mode-q (pcModesAtCalls pc) (in-fromList (HT._,_ k b) _ (in-filter mode-cq (HT._,_ k b) (modesAtCalls pc) h)))
+
+    bind-after : ∀ k b → In (HT._,_ k b) (modesAfter pc c) ⊎ In (HT._,_ k b) (filterWithKeyNM (survive ch) (snd st1)) → BindOK k b σ₁′ σ₂′
     bind-after k b (inj₁ h) = mode-ok k b h
     bind-after k b (inj₂ h) = surv-ok k b h
 
     core : State
-    core = HT._,_ (Call t′ c args′ rs ∷ fst st1) (unionNM (modesAtCalls pc) (filterWithKeyNM (survive ch) (snd st1)))
+    core = HT._,_ (Call t′ c args′ rs ∷ fst st1) (unionNM (modesAfter pc c) (filterWithKeyNM (survive ch) (snd st1)))
 
     -- A flag not bound after the call: one it may change, pending; or
     -- not bound before either (a binding it dropped was copied), and in
@@ -597,7 +604,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
     core-flag : ∀ k q → keptFlag pc k ≡ True → pcRegAt pc k ≡ HM.Just q → lookupNM k (snd core) ≡ HM.Nothing
               → InVar σ₁′ σ₂′ k q ⊎ Pend ch k
     core-flag k q kf pq n =
-      core-ch k q kf pq (union-none k (modesAtCalls pc) (filterWithKeyNM (survive ch) (snd st1)) n) (elem k ch) refl
+      core-ch k q kf pq (union-none k (modesAfter pc c) (filterWithKeyNM (survive ch) (snd st1)) n) (elem k ch) refl
 
     core-keeps : Keeps′ (Pend ch) asg (snd core) σ₁′ σ₂′
     core-keeps =
@@ -605,7 +612,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
             (put-ok σc₁ rs σc₁ (c-ok₁ CO d₁ (r-ok₁ K))) (put-ok σc₂ rs σc₂ (c-ok₂ CO d₂ (r-ok₂ K)))
             (λ n nv nf → same-or n (elem n ch) refl (r-real K n nv nf))
             (λ n nv na → same-or n (elem n ch) refl (r-unas K n nv na))
-            (λ k b h → bind-after k b (in-union (HT._,_ k b) (modesAtCalls pc) (filterWithKeyNM (survive ch) (snd st1)) h))
+            (λ k b h → bind-after k b (in-union (HT._,_ k b) (modesAfter pc c) (filterWithKeyNM (survive ch) (snd st1)) h))
             core-flag
 
     d₂′ : done Wd′ tv (HP.map argReg args′) avs c σ₂ σc₂ tr
@@ -778,7 +785,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
   callCore : List String → Expr → Conv → List Arg → List Res → State → State
   callCore ch t c args rs st1 =
     HT._,_ (Call (substE pc (withSplits pc (snd st1)) t) c (HP.map (substArg pc (withSplits pc (snd st1))) args) rs ∷ fst st1)
-           (unionNM (modesAtCalls pc) (filterWithKeyNM (survive ch) (snd st1)))
+           (unionNM (modesAfter pc c) (filterWithKeyNM (survive ch) (snd st1)))
 
   callAfter-suf : ∀ ch t c args rs (st1 : State) → Suf (fst st1) (fst (callAfter pc ch t c args rs st1))
   callAfter-suf ch t c args rs st1 = suf-trans (suf-cons _ (fst st1)) (call-suf ch (callCore ch t c args rs st1))

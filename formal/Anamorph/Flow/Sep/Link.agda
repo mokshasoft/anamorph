@@ -156,8 +156,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     -- a register that fits; each name among its parts
     (touchF : ∀ c n → PF.touchB c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
     (clobFitF : ∀ k c m → In m (lcClobbers cfgF c) → RegFile.Fits (RFf k) (PF.clobReg m))
-    (selfPartF : SelfPart cfgF)
-    (modesClobF : ∀ c r v → In (r HT., v) (pModes P) → PF.clobB c (regName r) ≡ True) where
+    (selfPartF : SelfPart cfgF) where
     open ProgOk cfgO F RFo P E progP using () renaming (done-ok to done-okO)
     open ProgOk cfgF F RFf P E progQ using () renaming (done-ok to done-okF)
     open ProgKeep cfgO F RFo P E progP using () renaming (keep-done to keepO; done-regs to regsO)
@@ -300,7 +299,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       sets c (HT.fst (ext E tv xs s μ′)) (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ))
            (subst (λ ys → PO.SetsIn c ys σ′) (proj₁ (ext-cong E tv xs s μ μ′ hμ)) si) ,
       (fv σ′ , λ n → refl) ,
-      (λ r v i → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) (modesClobF c r v i)))) (mi r v i))
+      (λ r v i cl → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) cl))) (mi r v i (clF c (regName r) cl)))
 
     extR : ∀ {k tv args avs args′ avs′ c σ τ σ′ ev} → CallR k σ args avs τ args′ avs′
          → PO.ExtDone k tv args avs c σ σ′ ev → lookupM (+ tv) PF.byEntry ≡ HM.Nothing
@@ -335,7 +334,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
        τw-ok k c σ′ τ okτ ,
        ((fv σ′ , λ n → refl) ,
         (λ n e cl → trans (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) n cl)) (trans (rt n e (clF c n cl)) (hr n e)))) ,
-       (λ r v i → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) (modesClobF c r v i)))) (mi r v i))) ,
+       (λ r v i cl → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) cl))) (mi r v i (clF c (regName r) cl)))) ,
       (λ a → refl) , τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ)
 
     tailE : ∀ {tv a σ τ σ′} → Same tv σ τ → PO.TailEnter a σ σ′ → Σ St (λ τ′ → PF.TailEnter a τ τ′ × Same a σ′ τ′)
