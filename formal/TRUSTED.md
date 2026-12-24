@@ -549,7 +549,7 @@ run (`chain-cut`). Registers are not in that conclusion, because separate
 renames them. What a chain keeps of them is the composition of its
 relations. Nothing is assumed here beyond each pass's own premises.
 
-### The pipeline, from dse to splitPointers (`Flow.Pipeline`, `Pipeline.Sound`)
+### The pipeline, from bound to splitPointers (`Flow.Pipeline`, `Pipeline.Sound`)
 
 The passes from dse in the machine's file to foldConds are one extracted
 function, `midVersions`, which Decompile.hs calls with each function's
@@ -578,6 +578,13 @@ splitPointers's guard is extracted too (`websTry`, `orKeep`; `webs-real`):
 its webs run where check (1) of its input holds, by a configuration of
 each function's blocks (the analysis's, an input). Its theorem is
 Webs.Link's (`Pipeline.Webs`), the last step of the chain.
+
+Before dse, bound and prune are extracted (`preVersion`, `pre-real`):
+what each switch keeps is the analysis's (Tables.boundKept, an input),
+and the step runs by a configuration of the function's own
+(`Pipeline.Bound`), the first step of the chain. Before it, propagation
+is proved on its own (Prop.Link's asPass); fixCall, between the two, is
+not yet (item 5), so the chain starts after it.
 
 Its premises, besides the program's files' laws: each pass's premises of
 each function, asked only where the guard lets the pass run (`DsePrem`,

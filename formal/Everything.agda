@@ -92,6 +92,7 @@ import Anamorph.Flow.Model.RegFile
 import Anamorph.Flow.Model.Widths
 import Anamorph.Flow.Model.Conv
 import Anamorph.Flow.Pipeline
+import Anamorph.Flow.Pipeline.Bound
 import Anamorph.Flow.Pipeline.Cases
 import Anamorph.Flow.Pipeline.Control
 import Anamorph.Flow.Pipeline.Dse
