@@ -98,7 +98,7 @@ parameter of the module whose theorem needs it.
   the caller resumes in one its own can be in. Linking's relations are
   each function's (the caller's at a call and after it, the function's at
   its entry, return and tail call), and so are the laws the passes take of
-  the file (`okMix`, `wFrame`, `spCanon`, `flagFit`, ...: for every
+  the file (`okMixF`, `wFrame`, `spCanon`, `flagFit`, ...: for every
   function's file). The width check (item 6, step 4) gives them:
   `Flow.Model.widthsOne`, extracted, run on every version of a function
   (`Decompile.hs`'s `oneWidth`: where it fails the run stops, no unproved
@@ -309,11 +309,15 @@ function's above (`SepFn`: its model, entry, blocks, `RetsIn`):
   item 6's `inRangeW`); the registers a jump hands on in the variables'
   are among the machine's (`allSub`).
 - **What a call clobbers**: the convention lists the same names in both
-  (`clobOF`, `clob`), the variables' call clobbers only what it lists
-  (`listedF`), and the machine's what it lists and their parts
-  (`listed`); a function's returns and the modes the model fixes are
-  clobbered (`retsClobO`, `retsClobF`, `modesClobF`), as for the other
-  passes' links.
+  (`clobOF`, `clob`). In the variables' file a call's writes reach only
+  the names it lists (`listedF`, `touchF`), each a register that fits
+  (`clobFitF`), each name among its own parts (`selfPartF`). In the
+  machine's they reach a name no view lists only by its own write
+  (`touchNV`), a view's part only by its own or its whole's (`touchPart`),
+  a view's whole only by its own or a part's (`touchWhole`), and a part's
+  write leaves its whole's other bits (`partBits`). A function's returns
+  and the modes the model fixes are wholly clobbered in the variables'
+  (`retsClobOF`, `modesClobF`), as for the other passes' links.
 - **Every return covers the function's returns** (`RetsIn`), and **a tail
   call returns at least its caller's** (`tailSub`): the convention
   checker's, as for propagation.
@@ -446,14 +450,12 @@ clobbers and returns the input's, the rest each caller's own. `Told`,
 `ToldCut`, `Keeps` and `OkC` above are proved of the program's calls at
 each depth, so they are no longer premises. Premises:
 
-- **The register file**: takes any names from one state and the rest from
-  another, when the split keeps overlaps together (`okMix`); a state is
-  its registers' bits, so what overlaps the stack pointer is fixed by its
+- **The register file**: a state is its registers' bits, so what overlaps the stack pointer is fixed by its
   bits and the other registers (`spCanon`, item 6).
-- **What a call clobbers**, as for the other passes' links (`clobClosed`,
-  `retsClosed`, `modesClob`, `retsClob`), and the liveness's overlaps:
-  a name overlaps itself and its parts (`ovSelf`, `partsOv`). No call
-  clobbers the stack pointer or sp0 (`spKept`, `sp0Kept`), what a function
+- **What a call clobbers**, as for the other passes' links (`selfPart`,
+  `modesClob`, `retsClob`), and the liveness's overlaps: a name overlaps
+  itself (`ovSelf`). No call's writes reach the stack pointer or sp0
+  (`spKept`, `sp0Kept`), what a function
   returns overlaps neither (`retsPlain`), and sp0 is no machine register
   (`sp0Out`): the convention checker's.
 - **The stack pointer is at most 64 bits** (`B64`), the depth's width.
@@ -501,8 +503,8 @@ configurations are trusted, above). `AllCalls` is proved of the
 program's calls (`Sem.CallSpecs`) but for what the configuration says of
 each call (`facts`: it reads its target, arguments, the stack pointer and
 sp0, its results are registers it clobbers; an assignment's types).
-Further premises: the register file's `okMix` and the convention's
-`clobClosed`, `retsClosed`, `modesClob`, as for the other links; check
+Further premises: the convention's `selfPart`, `retsClob`, `modesClob`,
+as for the other links; check
 (1), every return writes the function's results (`kept`); what a return
 reads the configuration keeps (`RN`); a tail call returns at least its
 caller's (`tailSub`).
@@ -518,8 +520,8 @@ analysis's choices, such as where `casesFromTests` looks or each
 function's `WebCfg`, are inputs, not trusted, as the pass is checked), a
 tail call returns at least its caller's (`TailSub`), and for the passes
 that use liveness's premise, what the configuration says of each call
-(`facts`, as for dse) and the convention's `okMix`, `clobClosed`,
-`retsClosed`, `modesClob`.
+(`facts`, as for dse) and the convention's `selfPart`, `retsClob`,
+`modesClob`.
 
 ### Check (1): the returns give the results (`Flow.Rets`)
 
@@ -583,9 +585,13 @@ entry stack pointer and memory), which depends on memory's contents alone
 (`ext-cong`). At a call the ABI is the interface: the callee is given its
 arguments, the stack pointer, sp0, the link register and memory, and
 anything else as any value (`Enter`). The caller gets back what the callee
-returns (its `fRets`), any value for the other registers the convention
-clobbers, its own values for the rest, and memory at and above its stack
-pointer (`Leave`). The mode registers the convention fixes (`pModes`:
+returns (its `fRets`), and its own registers with each register the
+convention clobbers written, by the register file's write, with any
+value (`CallRegs`, `clobWrites`): a register a write does not reach keeps
+its value, a part of a clobbered whole changes with it, and a whole one
+of whose parts is clobbered keeps its other bits. Memory is the callee's
+at and above the caller's stack pointer (`Leave`; an external call
+alike, `ExtLeave`). The mode registers the convention fixes (`pModes`:
 the C28x's pm and ovm, the model's `rmModesAtCalls`) read as it fixes them
 on entry to a function and after a call (`ModesIn`, in `Enter`,
 `TailEnter`, `Leave` and `ExtLeave`); they are among what every call
@@ -603,10 +609,9 @@ anamorph lifts is to be checked (plan 0.16, section 3, the checks (1) to
 Of the program's calls, liveness's premise (`CallSpec`) is proved
 (`Sem.CallSpecs`, from `Sem.CallDep`). What it still needs is the
 register model's and the convention's laws, for plan 0.16, section 3,
-item 6 and check (1). A state that can be stays one when it is mixed from
-two along a set of names that the overlaps do not cross (`okMix`). What a
-convention clobbers is such a set (`clobClosed`), and so is what a
-function returns together with it (`retsClosed`). For each call it also
+item 6 and check (1): each name is among its own parts (`selfPart`), and
+what a function returns a call to it wholly clobbers (`retsClob`); the
+rest follows from the register file's laws of a write. For each call it also
 needs: it reads the stack pointer and sp0 (`callReadsOf`), it sees what it
 reads, and its results are registers it clobbers.
 

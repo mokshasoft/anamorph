@@ -70,11 +70,7 @@ module _ (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (
   killed-clob ks n (killedBy r hr hp) = or-r (elem n (lcClobbers cfg (Std ks))) (part-any n r (lcClobbers cfg (Std ks)) hr hp)
 
 module CallSpecOf (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
-  (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-         → RegFile.Ok (RFof k) ρ₁ → RegFile.Ok (RFof k) ρ₂ → RegFile.Ok (RFof k) (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-  (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RFof P E prog c n ≡ Prog.clobB cfg F RFof P E prog c m)
-  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
-              → (elem n (fRets f) || Prog.clobB cfg F RFof P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RFof P E prog c m))
+  (selfPart : SelfPart cfg) (retsClob : Prog.RetsClob cfg F RFof P E prog)
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E prog c (regName r) ≡ True)
   -- the liveness's own configuration (the program's, or framePass's
   -- second step's), naming what calls clobber as the program's does, and
@@ -84,7 +80,7 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
   (clobA : ∀ c → lcClobbers cfgA c ≡ lcClobbers cfg c) (partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x)
   (n : ℕ) where
   open Prog cfg F RFof P E prog
-  open CallDep cfg F RFof P E prog okMix clobClosed retsClosed modesClob
+  open CallDep cfg F RFof P E prog selfPart retsClob modesClob
   open Steps cfgA F rfA (callsAt n k) (callsAt n k) using (CallSpec; CallGives; gives-ok; callReads; argNames; resNames; resRegs; ResFacts; CallKills; kills-std; CallsOK; AllCalls; calls-[]; calls-∷)
 
   kills-clob : ∀ c m → CallKills c m → clobB c m ≡ True

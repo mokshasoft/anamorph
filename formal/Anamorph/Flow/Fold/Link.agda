@@ -41,12 +41,7 @@ open import Anamorph.Prim.Names.Maps using (In)
 
 module FoldLink (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc)) (P : Proto) (E : Env) (FO : FloatsOK (fcLive fc) F)
   (progP progQ : List Func)
-  (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps (fcLive fc) n → S n ≡ S m)
-         → RegFile.Ok (RFof k) ρ₁ → RegFile.Ok (RFof k) ρ₂ → RegFile.Ok (RFof k) (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-  (clobClosed : ∀ c n m → m ∈N lcOverlaps (fcLive fc) n
-              → Prog.clobB (fcLive fc) F RFof P E progQ c n ≡ Prog.clobB (fcLive fc) F RFof P E progQ c m)
-  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry (fcLive fc) F RFof P E progQ) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps (fcLive fc) n
-              → (elem n (fRets f) || Prog.clobB (fcLive fc) F RFof P E progQ c n) ≡ (elem m (fRets f) || Prog.clobB (fcLive fc) F RFof P E progQ c m))
+  (selfPart : SelfPart (fcLive fc)) (retsClob : Prog.RetsClob (fcLive fc) F RFof P E progQ)
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB (fcLive fc) F RFof P E progQ c (regName r) ≡ True)
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)
   (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fc) t)
@@ -89,8 +84,8 @@ module FoldLink (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc))
   fold-fun tv f K PO RC RT n cs cc ((hr , hm) , o₁ , o₂ , _) r =
     fold-fin n tv cs cc f (kept-fin n tv f K r)
       (FoldTemps.Sound.fold-cont fc F (RFof tv) (PP.callsAt n tv) (PQ.callsAt n tv) FO (Crossing.same-world n tv cs cc)
-         (ProgWorlds.foldWorld fc F RFof FO P E progQ okMix clobClosed retsClosed modesClob spRd sp0Rd spAll sp0All n tv)
-         (ProgWorlds.ownWorld fc F RFof FO P E progQ okMix clobClosed retsClosed modesClob spRd sp0Rd spAll sp0All n tv)
+         (ProgWorlds.foldWorld fc F RFof FO P E progQ selfPart retsClob modesClob spRd sp0Rd spAll sp0All n tv)
+         (ProgWorlds.ownWorld fc F RFof FO P E progQ selfPart retsClob modesClob spRd sp0Rd spAll sp0All n tv)
          (RC n) (RT n) (fBlocks f) (PO n) o₂
          (SameW.runs-world cfg F (RFof tv) (PP.callsAt n tv) (PQ.callsAt n tv) (Crossing.same-world n tv cs cc) (fBlocks f) (SameW.same-ok hr hm o₁ o₂) r))
 

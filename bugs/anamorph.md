@@ -10,45 +10,45 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-222 root causes. A row with two finders counts for the first, which found
+223 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 56, lift 54, pass 42, print 30, test 27, simp 6, build 5,
+By place: conv 57, lift 54, pass 42, print 30, test 27, simp 6, build 5,
 struct 2.
 
 By what found them: trip 66, random 30, cpu 22, prop 22, replace 20, read
-15, proof 15, survey 11, use 11, image 6, type 3, objdump 1.
+15, proof 16, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 59, missing 43, width 40, extent 24, name 17, order 12,
+By kind: assume 60, missing 43, width 40, extent 24, name 17, order 12,
 unknown 10, cost 6, undefined 6, twice 5.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 18; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 19; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 73, all 68, Thumb-2 35, x86 32, Hexagon 21, ARMv7-A 5.
+By architecture: C28x 73, all 68, Thumb-2 35, x86 32, Hexagon 22, ARMv7-A 5.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
-| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 4 | 56 |
+| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 5 | 57 |
 | pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 9 | 42 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 8 | 6 | 3 | 1 | 9 |  |  |  |  |  |  |  | 27 |
-| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 15 | 222 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 16 | 223 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 13 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 11 | 59 |
+| assume | 13 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 12 | 60 |
 | width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 40 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  |  | 5 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 15 | 222 |
+| all | 66 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 16 | 223 |
 
 What they say:
 
@@ -294,6 +294,7 @@ What they say:
 | conv | all | proof | assume | 0.16 | before a call to a helper with its own convention, which may read any register, `separate` merged only the wholes the call's target and arguments read: the helper could see a whole without the part written just before it. The property tests' calls read only their arguments, so none showed one; found proving the call. Every register's two variables are now made the same before such a call (a test now) |
 | conv | all | proof | assume | 0.16 | what a call reads (the configuration's `lcCallRd`) did not name the stack pointer, though the callee's frame starts there: dse took a write of it before a call, read by no statement after (the stack pointer set again from another register, as x86's `leave` does), as dead, which moves the callee's frame. Only a function framePass leaves as it was keeps such writes, and no output changed; found proving the call premises from the program's semantics. A call now reads the stack pointer and sp0 (`callReadsOf`, a test now) |
 | conv | all | proof | assume | 0.16 | what a call reads for `splitPointers` (Decompile's `callRd`) did not name the stack pointer or sp0 either: a stack pointer set from another register (an epilogue's `sp = fp`), memory accessed at it, was split into a variable of its own (`r3_2`), and a call after it read the stack pointer's old value, which moves the callee's frame. No output changed; found proving splitPointers's call premise from the program's semantics. A call now reads both (`websCallRd`, a test now) |
+| conv | Hexagon | proof | assume | 0.16 | the formal semantics (`Flow.Sem.Prog`, the meaning the proofs are in, not the decompiler) returned from a call with every register the convention neither lists nor holds as a part of a listed one kept from the caller: on Hexagon the pairs (`r29:28`, `r31:30`) are wholes of halves listed one by one, so the pair was kept and with it the clobbered half (`r28`, `r31`), and the semantics had no run of nearly any Hexagon call. Every theorem was silent there; the C was unchanged. Found instantiating the law the proofs took (`clobClosed`) on the models. A return now writes each clobbered register by the register file's own write (`clobWrites`), and the law is gone |
 | test | C28x | replace | assume | 0.9 | the comparison took the library's division, linked in with a function put back, for a call the C does not make |
 | test | x86 | trip | assume | 0.1 | code pointers led to the original code |
 | test | C28x | trip | undefined | 0.7 | program read bytes it never set |

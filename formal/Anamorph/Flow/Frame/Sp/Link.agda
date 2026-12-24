@@ -77,6 +77,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
   open module SRk {k : ℕ} = SpRels cfg (RFof k) sc using (SpRel0; rel0; z-regs; z-mem; z-sp; z-sp0; z-spq; z-ok; z-okq)
   module PP = Prog cfg F RFof P E progP
   module PQ = Prog cfg F RFof P E progQ
+  module PW = ProgWrites cfg F RFof P E progP
   module SL = SameLink cfg F RFof P E progP progQ spMachP spNVP
   open PP using (OkAt)
 
@@ -179,18 +180,15 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
   evR-in (x ∷ xs) h =
     cong₂ (λ a r → a >>= λ v → r >>= λ vs → just (v ∷ vs)) (h x in-here) (evR-in xs (λ y i → h y (in-there i)))
 
-  -- a register file's names: what a callee left
-  leaveB-keep : ∀ (b1 b2 : Bool) {σc σe σ′} n → b1 ≡ False → b2 ≡ False → PP.LeaveB b1 b2 σc σe σ′ n → regs σ′ n ≡ regs σc n
-  leaveB-keep False False n refl refl l = l
+  -- what a call's writes do not reach, its return leaves
+  leave-keep : ∀ {k c rs b σc σe σ′} → PP.Leave k c rs b σc σe σ′ → ∀ n → PP.touchB c n ≡ False → regs σ′ n ≡ regs σc n
+  leave-keep {k} {c} {rs} {b} {σc} {σe} {σ′} (_ , _ , (R , _) , _) n h = PW.regs-keep {k} {c} {σc} {σ′} R n h
 
-  mix-F : ∀ (S : Name → Bool) σ₁ σ₂ n → S n ≡ False → regs (st (λ m → DB.if S m then regs σ₁ m else regs σ₂ m) (bytes σ₁)) n ≡ regs σ₂ n
-  mix-F S σ₁ σ₂ n h = cong (λ b → DB.if b then regs σ₁ n else regs σ₂ n) h
+  ext-keep : ∀ {k c r b σc σ′} → PP.ExtLeave k c r b σc σ′ → ∀ n → PP.touchB c n ≡ False → regs σ′ n ≡ regs σc n
+  ext-keep {k} {c} {r} {b} {σc} {σ′} (_ , _ , _ , R , _) n h = PW.regs-keep {k} {c} {σc} {σ′} R n h
 
   or-FF : ∀ {a b : Bool} → a ≡ False → b ≡ False → (a || b) ≡ False
   or-FF refl refl = refl
-
-  or4 : ∀ {a b c d : Bool} → a ≡ False → c ≡ False → (b || d) ≡ False → ((a || b) || (c || d)) ≡ False
-  or4 refl refl h = h
 
   and3 : ∀ {a b c d : Bool} → (a && (b && (c && d))) ≡ True → d ≡ True
   and3 {True} {True} {True} h = h
@@ -206,19 +204,14 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
   -- The premises: of the register file and the convention, and the frame
 
   module Linked
-    (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-           → OkAt k ρ₁ → OkAt k ρ₂ → OkAt k (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-    (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → PP.clobB c n ≡ PP.clobB c m)
-    (retsClosed : ∀ tv f c → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
-                → (elem n (fRets f) || PP.clobB c n) ≡ (elem m (fRets f) || PP.clobB c m))
+    (selfPart : SelfPart cfg)
     (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PP.clobB c (regName r) ≡ True)
-    (retsClob : ∀ tv f c → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → PP.clobB c n ≡ True)
-    -- liveness's overlaps: a name overlaps itself and its parts
+    (retsClob : PP.RetsClob)
+    -- liveness's overlaps: a name overlaps itself
     (ovSelf : ∀ n → n ∈N lcOverlaps cfg n)
-    (partsOv : ∀ n m → m ∈N lcParts cfg n → m ∈N lcOverlaps cfg n)
-    -- no call clobbers the stack pointer or sp0; what a function returns
-    -- overlaps neither
-    (spKept : ∀ c → PP.clobB c spN ≡ False) (sp0Kept : ∀ c → PP.clobB c sp0Name ≡ False)
+    -- no call's writes reach the stack pointer or sp0; what a function
+    -- returns overlaps neither
+    (spKept : ∀ c → PP.touchB c spN ≡ False) (sp0Kept : ∀ c → PP.touchB c sp0Name ≡ False)
     (retsPlain : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → plainN n ≡ True)
     -- sp0 is no machine register
     (sp0Out : sp0Name ∉N lcAll cfg)
@@ -236,9 +229,9 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
     (frameIn : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ s0 → s0 < 2 ^ B → pStack P s0 ≡ True
              → ∀ x → In x (spPoints (offsOf f) (fBlocks f)) → InFrame s0 x) where
     open ProgOk cfg F RFof P E progP using () renaming (done-ok to done-okP)
-    open ProgKeep cfg F RFof P E progP retsClob using () renaming (keep-done to keepP)
-    open CallDep cfg F RFof P E progP okMix clobClosed retsClosed modesClob
-      using (leave-dep; ext-dep; mix; Dep; d-regs; d-mem; d-ok₁; d-ok₂; es-b; store-b)
+    open ProgKeep cfg F RFof P E progP using () renaming (keep-done to keepP)
+    open CallDep cfg F RFof P E progP selfPart retsClob modesClob
+      using (leave-dep; ext-dep; Dep; d-regs; d-mem; d-ok₁; d-ok₂; es-b; store-b)
 
     spOver : elem spN (scOver sc) ≡ True
     spOver = subst (λ (l : List Name) → elem spN l ≡ True) (sym ov≡) (ovSelf spN)
@@ -262,23 +255,14 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
     retF {tv} {f} h n p = not-ret-b tv f n h p (elem n (fRets f)) refl
 
     -- what a call keeps: all but its clobbers' and results' overlaps
-    eq-F : ∀ n x → elem n (lcOverlaps cfg x) ≡ False → (b : Bool) → (n == x) ≡ b → (n == x) ≡ False
-    eq-F n x h True  e = ⊥-elim (tf (subst (λ z → elem z (lcOverlaps cfg x) ≡ True) (sym (equality n x e)) (ovSelf x)) h)
-    eq-F n x h False e = e
+    gt : ∀ (xs ys : List Name) n → elem n (concatMap (lcOverlaps cfg) (xs HL.++ ys)) ≡ False → PP.anyOv n xs ≡ False
+    gt []       ys n h = refl
+    gt (x ∷ xs) ys n h =
+      or-FF (el-++-l n (lcOverlaps cfg x) (concatMap (lcOverlaps cfg) (xs HL.++ ys)) h)
+            (gt xs ys n (el-++-r n (lcOverlaps cfg x) (concatMap (lcOverlaps cfg) (xs HL.++ ys)) h))
 
-    part-F : ∀ n x → elem n (lcOverlaps cfg x) ≡ False → (b : Bool) → elem n (lcParts cfg x) ≡ b → elem n (lcParts cfg x) ≡ False
-    part-F n x h True  e = ⊥-elim (tf (partsOv x n e) h)
-    part-F n x h False e = e
-
-    gc : ∀ (xs ys : List Name) n → elem n (concatMap (lcOverlaps cfg) (xs HL.++ ys)) ≡ False → (elem n xs || PP.partOfAny n xs) ≡ False
-    gc []       ys n h = refl
-    gc (x ∷ xs) ys n h =
-      or4 (eq-F n x (el-++-l n (lcOverlaps cfg x) (concatMap (lcOverlaps cfg) (xs HL.++ ys)) h) (n == x) refl)
-          (part-F n x (el-++-l n (lcOverlaps cfg x) (concatMap (lcOverlaps cfg) (xs HL.++ ys)) h) (elem n (lcParts cfg x)) refl)
-          (gc xs ys n (el-++-r n (lcOverlaps cfg x) (concatMap (lcOverlaps cfg) (xs HL.++ ys)) h))
-
-    gone-clob : ∀ c rs n → elem n (callGone cfg c rs) ≡ False → PP.clobB c n ≡ False
-    gone-clob c rs n h = gc (lcClobbers cfg c) (map (λ x → regName (resVar x)) rs) n h
+    gone-touch : ∀ c rs n → elem n (callGone cfg c rs) ≡ False → PP.touchB c n ≡ False
+    gone-touch c rs n h = gt (lcClobbers cfg c) (map (λ x → regName (resVar x)) rs) n h
 
     -- -----------------------------------------------------------------------
     -- The call: the base it gives, its arguments, the memory it is given
@@ -351,52 +335,55 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
       ((((λ _ → refl) , (λ _ → refl)) , ok , ok , mi) , sp0-at {σi} rs r0 , stk-at {σi} rs ps)
 
     -- a callee's end, the output's: returned registers and memory alike
-    lb-e : ∀ {tv rs τ σe τe τ′} → SL.RetE tv rs σe τe → ∀ n (b1 b2 : Bool) → elem n rs ≡ b1
-         → PP.LeaveB b1 b2 τ σe τ′ n → PP.LeaveB b1 b2 τ τe τ′ n
-    lb-e (hr , hm) n True  b2    e l = trans l (hr n e)
-    lb-e (hr , hm) n False True  e l = tt
-    lb-e (hr , hm) n False False e l = l
-
     leave-e : ∀ {k tv c rs b τ σe τe τ′} → SL.RetE tv rs σe τe → PQ.Leave k c rs b τ σe τ′ → PQ.Leave k c rs b τ τe τ′
-    leave-e {k} {tv} {c} {rs} {b} {τ} {σe} {τe} {τ′} RE (m , ok , at , mi) =
-      (λ a q → trans (m a q) (proj₂ RE a)) , ok , (λ n → lb-e {tv} {rs} {τ} {σe} {τe} {τ′} RE n (elem n rs) (PP.clobB c n) refl (at n)) , mi
+    leave-e {k} {tv} {c} {rs} {b} {τ} {σe} {τe} {τ′} RE (m , ok , (R , rt) , mi) =
+      (λ a q → trans (m a q) (proj₂ RE a)) , ok , (R , λ n e → trans (rt n e) (proj₁ RE n e)) , mi
+
+    lr-up : ∀ {k tv f c b′ σ τ σe τe σ′} → SL.RetE tv (fRets f) σe τe → (∀ n → PP.touchB c n ≡ False → regs σ′ n ≡ regs σ n)
+          → Σ St (λ τ′ → PQ.Leave k c (fRets f) b′ τ σe τ′ × Dep k c σ τ σ′ τ′)
+          → Σ St (λ τ′ → PQ.Leave k c (fRets f) b′ τ τe τ′ × AfterR k c σ τ σ′ τ′)
+    lr-up {k} {tv} {f} {c} {b′} {σ} {τ} {σe} {τe} {σ′} RE kp (τ′ , Lq , D) =
+      τ′ , leave-e {k} {tv} {c} {fRets f} {b′} {τ} {σe} {τe} {τ′} RE Lq ,
+      ((λ m e → d-regs D m (inj₂ e)) , kp spN (spKept c) ,
+       leave-keep {k} {c} {fRets f} {b′} {τ} {σe} {τ′} Lq spN (spKept c) ,
+       leave-keep {k} {c} {fRets f} {b′} {τ} {σe} {τ′} Lq sp0Name (sp0Kept c) , d-mem D , d-ok₁ D , d-ok₂ D)
 
     leaveR : ∀ {k tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
            → CallR k σ args avs τ args′ avs′ → SL.RetE tv (fRets f) σe τe → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
            → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k c σ τ σ′ τ′)
     leaveR {k} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe} {τe} {σ′} h R RE L =
-      mix (λ m → elem m (fRets f) || PP.clobB c m) σ′ τ ,
-      leave-e {k} {tv} {c} {fRets f} {PQ.callerBase τ args′ avs′} {τ} {σe} {τe} RE
-        (proj₁ (leave-dep {k} {tv} {f} {c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σe} {σ′} h (base-of {k} R) (okq {k} R) L)) ,
-      (λ m e → d-regs (proj₂ (leave-dep {k} {tv} {f} {c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σe} {σ′} h (base-of {k} R) (okq {k} R) L)) m (inj₂ e)) ,
-      leaveB-keep (elem spN (fRets f)) (PP.clobB c spN) spN (retF h spN plain-sp) (spKept c) (proj₁ (proj₂ (proj₂ L)) spN) ,
-      mix-F (λ m → elem m (fRets f) || PP.clobB c m) σ′ τ spN (or-FF (retF h spN plain-sp) (spKept c)) ,
-      mix-F (λ m → elem m (fRets f) || PP.clobB c m) σ′ τ sp0Name (or-FF (retF h sp0Name plain-sp0) (sp0Kept c)) ,
-      d-mem (proj₂ (leave-dep {k} {tv} {f} {c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σe} {σ′} h (base-of {k} R) (okq {k} R) L)) ,
-      d-ok₁ (proj₂ (leave-dep {k} {tv} {f} {c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σe} {σ′} h (base-of {k} R) (okq {k} R) L)) ,
-      d-ok₂ (proj₂ (leave-dep {k} {tv} {f} {c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σe} {σ′} h (base-of {k} R) (okq {k} R) L))
+      lr-up {k} {tv} {f} {c} {PQ.callerBase τ args′ avs′} {σ} {τ} {σe} {τe} {σ′} RE
+        (leave-keep {k} {c} {fRets f} {PP.callerBase σ args avs} {σ} {σe} {σ′} L)
+        (leave-dep {k} {tv} {f} {c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σe} {σ′} h (base-of {k} R) (okq {k} R) L)
 
-    ext-after : ∀ {k c tv xs s μ b σ τ σ′} → PP.ExtLeave k c (ext E tv xs s μ) b σ σ′
-              → Dep k c σ τ σ′ (mix (PP.clobB c) σ′ τ) → AfterR k c σ τ σ′ (mix (PP.clobB c) σ′ τ)
-    ext-after {k} {c} {σ = σ} {τ} {σ′} X D =
-      (λ m e → d-regs D m (inj₂ e)) , proj₁ (proj₂ (proj₂ (proj₂ X))) spN (spKept c) ,
-      mix-F (PP.clobB c) σ′ τ spN (spKept c) , mix-F (PP.clobB c) σ′ τ sp0Name (sp0Kept c) , d-mem D , d-ok₁ D , d-ok₂ D
+    ext-up : ∀ {k tv c xs′ s′ μ′ b′ σ τ σ′} → (∀ n → PP.touchB c n ≡ False → regs σ′ n ≡ regs σ n)
+           → Σ St (λ τ′ → PQ.ExtLeave k c (ext E tv xs′ s′ μ′) b′ τ τ′ × Dep k c σ τ σ′ τ′)
+           → Σ St (λ τ′ → PQ.ExtLeave k c (ext E tv xs′ s′ μ′) b′ τ τ′ × AfterR k c σ τ σ′ τ′)
+    ext-up {k} {tv} {c} {xs′} {s′} {μ′} {b′} {σ} {τ} {σ′} kp (τ′ , X , D) =
+      τ′ , X ,
+      ((λ m e → d-regs D m (inj₂ e)) , kp spN (spKept c) ,
+       ext-keep {k} {c} {ext E tv xs′ s′ μ′} {b′} {τ} {τ′} X spN (spKept c) ,
+       ext-keep {k} {c} {ext E tv xs′ s′ μ′} {b′} {τ} {τ′} X sp0Name (sp0Kept c) , d-mem D , d-ok₁ D , d-ok₂ D)
+
+    ex-up : ∀ {k tv args′ avs′ c τ σ σ′ ev} → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing → ev ≡ ECall tv (realArgs args′ avs′) ∷ []
+          → Σ St (λ τ′ → PQ.ExtLeave k c (ext E tv (realArgs args′ avs′) (PQ.entrySp τ args′ avs′ c) (PQ.enterMem tv τ args′ avs′ c)) (PQ.callerBase τ args′ avs′) τ τ′
+                         × AfterR k c σ τ σ′ τ′)
+          → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k c σ τ σ′ τ′)
+    ex-up hq he (τ′ , X , A) = τ′ , (hq , X , he) , A
 
     extR : ∀ {k tv args avs args′ avs′ c σ τ σ′ ev} → CallR k σ args avs τ args′ avs′
          → PP.ExtDone k tv args avs c σ σ′ ev → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
          → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k c σ τ σ′ τ′)
     extR {k} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σ′} {ev} R (hn , X , he) hq =
-      mix (PP.clobB c) σ′ τ ,
-      (hq , subst (λ xs → PQ.ExtLeave k c (ext E tv xs (PQ.entrySp τ args′ avs′ c) (PQ.enterMem tv τ args′ avs′ c)) (PQ.callerBase τ args′ avs′) τ (mix (PP.clobB c) σ′ τ))
-                  (real-of {k} R)
-                  (proj₁ (ext-dep {k} {c} {tv} {realArgs args avs} {PP.entrySp σ args avs c} {PQ.entrySp τ args′ avs′ c}
-                                  {PP.enterMem tv σ args avs c} {PQ.enterMem tv τ args′ avs′ c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σ′}
-                                  (es-of {k} c R) (em-of {k} tv c R) (base-of {k} R) (okq {k} R) X)) ,
-       trans he (cong (λ xs → ECall tv xs ∷ []) (real-of {k} R))) ,
-      ext-after {k} {c} {tv} {realArgs args avs} {PP.entrySp σ args avs c} {PP.enterMem tv σ args avs c} {PP.callerBase σ args avs} {σ} {τ} {σ′} X
-        (proj₂ (ext-dep {k} {c} {tv} {realArgs args avs} {PP.entrySp σ args avs c} {PQ.entrySp τ args′ avs′ c}
-                        {PP.enterMem tv σ args avs c} {PQ.enterMem tv τ args′ avs′ c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σ′}
-                        (es-of {k} c R) (em-of {k} tv c R) (base-of {k} R) (okq {k} R) X))
+      ex-up {k} {tv} {args′} {avs′} {c} {τ} {σ} {σ′} {ev} hq (trans he (cong (λ xs → ECall tv xs ∷ []) (real-of {k} R)))
+        (ext-up {k} {tv} {c} {realArgs args′ avs′} {PQ.entrySp τ args′ avs′ c} {PQ.enterMem tv τ args′ avs′ c} {PQ.callerBase τ args′ avs′} {σ} {τ} {σ′}
+          (ext-keep {k} {c} {ext E tv (realArgs args avs) (PP.entrySp σ args avs c) (PP.enterMem tv σ args avs c)} {PP.callerBase σ args avs} {σ} {σ′} X)
+          (subst (λ xs → Σ St (λ τ′ → PQ.ExtLeave k c (ext E tv xs (PQ.entrySp τ args′ avs′ c) (PQ.enterMem tv τ args′ avs′ c)) (PQ.callerBase τ args′ avs′) τ τ′
+                                    × Dep k c σ τ σ′ τ′))
+                 (real-of {k} R)
+                 (ext-dep {k} {c} {tv} {realArgs args avs} {PP.entrySp σ args avs c} {PQ.entrySp τ args′ avs′ c}
+                          {PP.enterMem tv σ args avs c} {PQ.enterMem tv τ args′ avs′ c} {PP.callerBase σ args avs} {PQ.callerBase τ args′ avs′} {σ} {τ} {σ′}
+                          (es-of {k} c R) (em-of {k} tv c R) (base-of {k} R) (okq {k} R) X)))
 
     extTail : ∀ {tv σ τ σe} → EntryR tv σ τ → PP.ExtLeave tv (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) (PP.spOf σ) σ σe
             → Σ St (λ τe → PQ.ExtLeave tv (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × SL.RetE tv (lcClobbers cfg (Std [])) σe τe)
@@ -447,7 +434,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
         cc {t} {gs} {avs} {gs ++ˡ (spArgR ∷ [])} {avs ++ˡ (depthV o ∷ [])} {c} {σ} {τ} {ev} (inj₁ (s0 , o , R , refl , refl , nsp , sl)) x
 
       keeps : ∀ c rs → SW.Keeps c rs
-      keeps c rs d m h = keepP n m d (gone-clob c rs m h)
+      keeps c rs d m h = keepP n m d (gone-touch c rs m h)
 
       okc : ∀ c → SW.OkC c
       okc c d _ = done-okP n d

@@ -46,16 +46,12 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
 module WebsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
-  (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-         → RegFile.Ok (RFof k) ρ₁ → RegFile.Ok (RFof k) ρ₂ → RegFile.Ok (RFof k) (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-  (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RFof P E progQ c n ≡ Prog.clobB cfg F RFof P E progQ c m)
-  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progQ) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
-              → (elem n (fRets f) || Prog.clobB cfg F RFof P E progQ c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RFof P E progQ c m))
+  (selfPart : SelfPart cfg)
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E progQ c (regName r) ≡ True)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)
-  (listed : ∀ c n → Prog.clobB cfg F RFof P E progQ c n ≡ True → elem n (lcClobbers cfg c) ≡ True)
-  (retsClob : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progQ) ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True
-            → Prog.clobB cfg F RFof P E progQ c n ≡ True)
+  -- what a call's writes reach is listed (the variables' file)
+  (listed : ∀ c n → Prog.touchB cfg F RFof P E progQ c n ≡ True → elem n (lcClobbers cfg c) ≡ True)
+  (retsClob : Prog.RetsClob cfg F RFof P E progQ)
   (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False) where
   open SameLink cfg F RFof P E progP progQ spMach spNV
   open ProgEval cfg F using (evalR)
@@ -112,7 +108,7 @@ module WebsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
                → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) out (fEntry f) τ e fin′ × FinR tv (fRets f) fin fin′)
       webs-mid f out {τ} {e} ew ty h o c (mid , r , fs) =
         webs-two f out c fs
-          (webs-ok (ProgWebWorld.webWorld cfg F RFof P E progQ okMix clobClosed retsClosed modesClob wc wFrame clobEq listed retsClob spRdW sp0RdW n tv) defFit
+          (webs-ok (ProgWebWorld.webWorld cfg F RFof P E progQ selfPart modesClob wc wFrame clobEq listed retsClob spRdW sp0RdW n tv) defFit
                    (fBlocks f) out ty h (λ a → refl) (λ _ → refl) o o
                    (subst (λ a → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) (fBlocks f) a τ e mid) (sym ew) r))
           ew

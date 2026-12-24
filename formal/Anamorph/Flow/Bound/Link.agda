@@ -62,14 +62,11 @@ module BoundLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
 
   -- Of every function (what each keeps, the analysis's): the whole program.
   module Whole (keptOf : Func → AddrMap (List Integer)) (pe : progQ ≡ map (boundF′ keptOf) progP) (ts : TailSub)
-    (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-           → PP.OkAt k ρ₁ → PP.OkAt k ρ₂ → PP.OkAt k (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-    (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → PQ.clobB c n ≡ PQ.clobB c m)
-    (retsClosed : MappedWhole.RetsClosed (boundF′ keptOf) (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) progP)
+    (selfPart : SelfPart cfg) (retsClob : PP.RetsClob)
     (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True)
     (facts : ∀ n tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b)
            → MappedWhole.Calls.CallFactsAt (boundF′ keptOf) (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1})
-               okMix clobClosed retsClosed modesClob n tv s) where
+               selfPart retsClob modesClob n tv s) where
     open MappedWhole (boundF′ keptOf) (λ _ → refl) (λ _ → refl) pe (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
-    open Calls okMix clobClosed retsClosed modesClob
+    open Calls selfPart retsClob modesClob
     open Whole (λ tv f e → bound-fun tv (keptOf f) f (λ n b i → allCalls n tv (bStmts b) (λ s j → facts n tv f e b i s j))) public

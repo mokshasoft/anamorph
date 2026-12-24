@@ -53,6 +53,7 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   module PP = Prog cfg F RFof P E progP
   module PQ = Prog cfg F RFof P E progQ
   open LeaveSame cfg F RFof P E progP using (leave-same; above-same)
+  open ProgWrites cfg F RFof P E progP using (wb-local)
   open ProgEval cfg F using (evalR; coveredB)
 
   -- The same state.
@@ -116,9 +117,10 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   -- What an external call gives, from the same as it is given, to callers the same.
   ext-same : ∀ k c tv avs {s s′ μ μ′ b b′ σc τc σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → b ≡ b′ → (∀ n → regs σc n ≡ regs τc n)
            → PP.ExtLeave k c (ext E tv avs s μ) b σc σ′ → PQ.ExtLeave k c (ext E tv avs s′ μ′) b′ τc σ′
-  ext-same k c tv avs {s} {μ = μ} {μ′} {b} {b′} {σc} {τc} {σ′} refl hm hb hc (m , ok , si , ot , mi) =
+  ext-same k c tv avs {s} {μ = μ} {μ′} {b} {b′} {σc} {τc} {σ′} refl hm hb hc (m , ok , si , R , mi) =
     (λ a h → trans (m a (above-same {b} {b′} a (cong (mod2 PP.spW) hb) h)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) , ok ,
-    subst (λ xs → PP.SetsIn c xs σ′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si , (λ n h → trans (ot n h) (hc n)) , mi
+    subst (λ xs → PP.SetsIn c xs σ′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si ,
+    (proj₁ R , λ n → trans (proj₂ R n) (wb-local k (proj₁ R) (lcClobbers cfg c) (regs σc) (regs τc) n (hc n))) , mi
 
   -- -------------------------------------------------------------------------
   -- The premises of the linking theorem
@@ -353,33 +355,25 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     inv-rets (HM.Just f) refl = f , refl , h-rets f
     inv-rets HM.Nothing ()
 
-    RetsClosed : List Func → Set
-    RetsClosed prog = ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
-                    → (elem n (fRets f) || PQ.clobB c n) ≡ (elem m (fRets f) || PQ.clobB c m)
-
-    rq2 : ∀ (rc : RetsClosed progP) tv g c n m → m ∈N lcOverlaps cfg n
+    rq2 : ∀ (rc : PP.RetsClob) tv g c n → elem n (fRets g) ≡ True
         → Σ Func (λ f → (lookupM (+ tv) PP.byEntry ≡ HM.Just f) × (fRets g ≡ fRets f))
-        → (elem n (fRets g) || PQ.clobB c n) ≡ (elem m (fRets g) || PQ.clobB c m)
-    rq2 rc tv g c n m o (f , e , r) = subst (λ (rs : List Name) → (elem n rs || PQ.clobB c n) ≡ (elem m rs || PQ.clobB c m)) (sym r) (rc tv f c e n m o)
+        → PQ.clobB c n ≡ True
+    rq2 rc tv g c n i (f , e , r) = rc tv f c e n (subst (λ (rs : List Name) → elem n rs ≡ True) r i)
 
-    retsQ : RetsClosed progP → RetsClosed progQ
-    retsQ rc tv g c e n m o = rq2 rc tv g c n m o (inv-rets (lookupM (+ tv) PP.byEntry) (trans (sym (lookup-map (+ tv))) e))
+    retsQ : PP.RetsClob → PQ.RetsClob
+    retsQ rc tv g c e n i = rq2 rc tv g c n i (inv-rets (lookupM (+ tv) PP.byEntry) (trans (sym (lookup-map (+ tv))) e))
 
     -- liveness's premise of a function's calls, in the output program, from
     -- the configuration's facts (Sem.CallSpecs)
-    module Calls
-      (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-             → PP.OkAt k ρ₁ → PP.OkAt k ρ₂ → PP.OkAt k (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-      (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → PQ.clobB c n ≡ PQ.clobB c m)
-      (retsClosed : RetsClosed progP)
+    module Calls (selfPart : SelfPart cfg) (retsClob : PP.RetsClob)
       (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True) where
       -- (of the calls of the function at k)
       CallFactsAt : ℕ → ℕ → Stmt → Set
-      CallFactsAt n k s = CallSpecOf.CallFacts cfg F RFof P E progQ okMix clobClosed (retsQ retsClosed) modesClob
+      CallFactsAt n k s = CallSpecOf.CallFacts cfg F RFof P E progQ selfPart (retsQ retsClob) modesClob
                             cfg k (RFof k) (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n s
 
       allCalls : ∀ n k ss → (∀ s → In s ss → CallFactsAt n k s) → Steps.AllCalls cfg F (RFof k) (PQ.callsAt n k) (PQ.callsAt n k) ss
-      allCalls n k ss fs = CallSpecOf.all-calls cfg F RFof P E progQ okMix clobClosed (retsQ retsClosed) modesClob
+      allCalls n k ss fs = CallSpecOf.all-calls cfg F RFof P E progQ selfPart (retsQ retsClob) modesClob
                              cfg k (RFof k) (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n ss fs
 
     module Whole (sim : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → FunSim tv f (h f)) where

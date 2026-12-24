@@ -44,12 +44,7 @@ import Haskell.Prim.Tuple as HT
 
 module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc)) (FO : FloatsOK (fcLive fc) F)
   (P : Proto) (E : Env) (prog : List Func)
-  (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps (fcLive fc) n → S n ≡ S m)
-         → RegFile.Ok (RFof k) ρ₁ → RegFile.Ok (RFof k) ρ₂ → RegFile.Ok (RFof k) (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-  (clobClosed : ∀ c n m → m ∈N lcOverlaps (fcLive fc) n
-              → Prog.clobB (fcLive fc) F RFof P E prog c n ≡ Prog.clobB (fcLive fc) F RFof P E prog c m)
-  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry (fcLive fc) F RFof P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps (fcLive fc) n
-              → (elem n (fRets f) || Prog.clobB (fcLive fc) F RFof P E prog c n) ≡ (elem m (fRets f) || Prog.clobB (fcLive fc) F RFof P E prog c m))
+  (selfPart : SelfPart (fcLive fc)) (retsClob : Prog.RetsClob (fcLive fc) F RFof P E prog)
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB (fcLive fc) F RFof P E prog c (regName r) ≡ True)
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)
   (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fc) t)
@@ -59,7 +54,7 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc
   (n k : ℕ) where
   open Prog (fcLive fc) F RFof P E prog
   open ProgOk (fcLive fc) F RFof P E prog using (done-ok)
-  open CallDep (fcLive fc) F RFof P E prog okMix clobClosed retsClosed modesClob
+  open CallDep (fcLive fc) F RFof P E prog selfPart retsClob modesClob
   open FoldSteps fc F (RFof k) (callsAt n k) (callsAt n k) FO using (FoldWorld; StdGives; std-gives)
   open FoldGraph fc F (RFof k) (callsAt n k) FO using (OwnWorld)
 
@@ -118,54 +113,50 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc
 
 -- A call leaves what its convention does not clobber, at any depth, of
 -- any program whose functions return only what they clobber.
-module ProgKeep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
-  (retsClob : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E prog) ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True
-            → Prog.clobB cfg F RFof P E prog c n ≡ True) where
+module ProgKeep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
   open Prog cfg F RFof P E prog
+  open ProgWrites cfg F RFof P E prog using (regs-keep)
 
-  keep-b : ∀ (b1 b2 : Bool) {σc σe σ′ m} → b2 ≡ False → (b1 ≡ True → b2 ≡ True) → LeaveB b1 b2 σc σe σ′ m → regs σ′ m ≡ regs σc m
-  keep-b False False _  _ l = l
-  keep-b True  False _  h l = tf (sym (h refl))
-  keep-b b1    True  () h l
+  -- a call's registers: the caller's, the clobbered ones written
+  done-regs : ∀ d {k tv gs avs c σ σ′ e} → done (callsAt d k) tv gs avs c σ σ′ e → CallRegs k c σ σ′
+  done-regs zero    (_ , (_ , _ , _ , R , _) , _) = R
+  done-regs (suc d) (inj₁ (_ , (_ , _ , _ , R , _) , _)) = R
+  done-regs (suc d) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , (R , _) , _))) = R
 
-  keep-done : ∀ d {k tv gs avs c σ σ′ e} m → done (callsAt d k) tv gs avs c σ σ′ e → clobB c m ≡ False → regs σ′ m ≡ regs σ m
-  keep-done zero    m (_ , (_ , _ , _ , ot , _) , _) h = ot m h
-  keep-done (suc d) m (inj₁ (_ , (_ , _ , _ , ot , _) , _)) h = ot m h
-  keep-done (suc d) {c = c} m (inj₂ (f , lk , _ , _ , _ , _ , (_ , _ , la , _))) h =
-    keep-b (elem m (fRets f)) (clobB c m) h (retsClob _ f c lk m) (la m)
+  keep-done : ∀ d {k tv gs avs c σ σ′ e} m → done (callsAt d k) tv gs avs c σ σ′ e → touchB c m ≡ False → regs σ′ m ≡ regs σ m
+  keep-done zero    {k} {c = c} {σ} {σ′} m (_ , (_ , _ , _ , R , _) , _) h = regs-keep {k} {c} {σ} {σ′} R m h
+  keep-done (suc d) {k} {c = c} {σ} {σ′} m (inj₁ (_ , (_ , _ , _ , R , _) , _)) h = regs-keep {k} {c} {σ} {σ′} R m h
+  keep-done (suc d) {k} {c = c} {σ} {σ′} m (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , (R , _) , _))) h = regs-keep {k} {c} {σ} {σ′} R m h
 
 module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
-  (okMix : ∀ k (S : Name → Bool) ρ₁ ρ₂ → (∀ n m → m ∈N lcOverlaps cfg n → S n ≡ S m)
-         → RegFile.Ok (RFof k) ρ₁ → RegFile.Ok (RFof k) ρ₂ → RegFile.Ok (RFof k) (λ m → DB.if S m then ρ₁ m else ρ₂ m))
-  (clobClosed : ∀ c n m → m ∈N lcOverlaps cfg n → Prog.clobB cfg F RFof P E prog c n ≡ Prog.clobB cfg F RFof P E prog c m)
-  (retsClosed : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E prog) ≡ HM.Just f → ∀ n m → m ∈N lcOverlaps cfg n
-              → (elem n (fRets f) || Prog.clobB cfg F RFof P E prog c n) ≡ (elem m (fRets f) || Prog.clobB cfg F RFof P E prog c m))
+  (selfPart : SelfPart cfg)
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E prog c (regName r) ≡ True)
   (wc : WebCfg)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)
   (clobEq : ∀ c → wcClob wc c ≡ lcClobbers cfg c)
-  (listed : ∀ c n → Prog.clobB cfg F RFof P E prog c n ≡ True → elem n (lcClobbers cfg c) ≡ True)
-  (retsClob : ∀ tv f c → lookupM (+ tv) (Prog.byEntry cfg F RFof P E prog) ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True
-            → Prog.clobB cfg F RFof P E prog c n ≡ True)
+  -- what a call's writes reach is listed (the variables' file: each name
+  -- overlaps itself alone)
+  (listed : ∀ c n → Prog.touchB cfg F RFof P E prog c n ≡ True → elem n (lcClobbers cfg c) ≡ True)
+  (retsClob : Prog.RetsClob cfg F RFof P E prog)
   (spRdW  : ∀ t → In (pSp P) (wcCallRd wc t))
   (sp0RdW : ∀ t → In (MkReg sp0Name (regW (pSp P))) (wcCallRd wc t))
   -- (the calls of the function at k)
   (n k : ℕ) where
   open Prog cfg F RFof P E prog
   open ProgOk cfg F RFof P E prog using (done-ok)
-  open CallDep cfg F RFof P E prog okMix clobClosed retsClosed modesClob
+  open CallDep cfg F RFof P E prog selfPart retsClob modesClob
   open WebsSim cfg F (RFof k) (callsAt n k) wc using (WebWorld; WebGives; web-gives)
-  open ProgKeep cfg F RFof P E prog retsClob using (keep-done)
+  open ProgKeep cfg F RFof P E prog using (keep-done)
 
   clob-of : ∀ c m → elem m (wcClob wc c) ≡ True → clobB c m ≡ True
   clob-of c m h = or-l {elem m (lcClobbers cfg c)} {partOfAny m (lcClobbers cfg c)} (subst (λ (l : List Name) → elem m l ≡ True) (clobEq c) h)
 
-  not-clob2 : ∀ c m → (b : Bool) → clobB c m ≡ b → elem m (wcClob wc c) ≡ False → clobB c m ≡ False
+  not-clob2 : ∀ c m → (b : Bool) → touchB c m ≡ b → elem m (wcClob wc c) ≡ False → touchB c m ≡ False
   not-clob2 c m True  e h = tf (trans (sym (listed c m e)) (trans (cong (λ (l : List Name) → elem m l) (sym (clobEq c))) h))
   not-clob2 c m False e h = e
 
-  not-clob : ∀ c m → elem m (wcClob wc c) ≡ False → clobB c m ≡ False
-  not-clob c m h = not-clob2 c m (clobB c m) refl h
+  not-clob : ∀ c m → elem m (wcClob wc c) ≡ False → touchB c m ≡ False
+  not-clob c m h = not-clob2 c m (touchB c m) refl h
 
   -- A return leaves what the call does not clobber.
   web-of : ∀ {tv gs avs c σ₁ σ₂ σ₁′ e}
