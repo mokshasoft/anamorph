@@ -8,16 +8,19 @@
 -- caller-save registers meet neither the stack pointer nor sp0 (keptOk,
 -- asked of every model in test/Regs.hs), no call's writes reach them:
 -- framePass's spKept and sp0Kept (Frame.Sp.Link), for every convention.
+-- And each name is among its own parts and overlaps (SelfPart, ovSelf).
 module Anamorph.Flow.Model.Conv where
 
 open import Haskell.Prelude hiding (Eq)
 open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong)
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Model
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcClobbers)
-open import Anamorph.Flow.Sem.Prog using (module Clob)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcClobbers; lcParts)
+open import Anamorph.Flow.Model.RegFile using (module ModelRF)
+open import Data.Maybe.Base using () renaming (nothing to dnothing)
+open import Anamorph.Flow.Sem.Prog using (module Clob; SelfPart)
 open import Anamorph.Prim.Names using (memberN)
-open import Anamorph.Prim.Names.Laws using (eqS)
+open import Anamorph.Prim.Names.Laws using (eqS; ∈-here; _∈N_)
 
 -- (the Booleans)
 or-F₁ : ∀ {a b : Bool} → (a || b) ≡ False → a ≡ False
@@ -87,3 +90,41 @@ module Kept (rows : Rows) (kept : List String) where
     kept-touch c n e =
       any-F n (lcClobbers cfg c) e
         (subst (λ l → keptOk rows kept l ≡ True) (sym (cfg-clob c)) (ko-clob save regs ok (convOwn c) (convKeeps c)))
+
+-- Each name is among its own parts and overlaps (the configuration's
+-- SelfPart and ovSelf), where they are the rows'.
+module Selves (cfg : LiveCfg) (rows : Rows) where
+  open ModelRF cfg rows (λ _ → dnothing) using (VR; vr-w; vr-p; vr-n; role-view)
+
+  self-part : (∀ n → lcParts cfg n ≡ partsOf rows n) → SelfPart cfg
+  self-part cp n = subst (λ l → n ∈N l) (sym (cp n)) (∈-here n (viewParts rows n))
+
+  ov-self-v : ∀ n {R V} → VR n R V → n ∈N maybe (n ∷ []) fst V
+  ov-self-v n (vr-w ps)  = ∈-here n ps
+  ov-self-v n (vr-p w o) = ∈-here n (w ∷ [])
+  ov-self-v n vr-n       = ∈-here n []
+
+  ov-self : (∀ n → lcOverlaps cfg n ≡ overlapsOf rows n) → ∀ n → n ∈N lcOverlaps cfg n
+  ov-self co n = subst (λ l → n ∈N l) (sym (co n)) (ov-self-v n (role-view rows n))
+
+-- The rows none (flatModel's): each name overlaps itself alone.
+flat-of : ∀ (cfg : LiveCfg) → (∀ n → lcOverlaps cfg n ≡ overlapsOf [] n) → ∀ n → lcOverlaps cfg n ≡ n ∷ []
+flat-of cfg co n = co n
+
+-- In a flat file (each name overlapping itself alone: flatModel's, the
+-- rows none) a call's writes reach what it lists alone (webs' and
+-- separation's variables' `listed`, `touchF`).
+module Flat (cfg : LiveCfg) (flat : ∀ n → lcOverlaps cfg n ≡ n ∷ []) where
+  open Clob cfg using (anyOv; touchB)
+
+  mutual
+    flat-any : ∀ n ms → anyOv n ms ≡ True → elem n ms ≡ True
+    flat-any n (m ∷ ms) h = fa-b n m ms (n == m) refl (subst (λ l → (memberN n l || anyOv n ms) ≡ True) (flat m) h)
+
+    fa-b : ∀ n m ms (b : Bool) → (n == m) ≡ b → (((n == m) || False) || anyOv n ms) ≡ True → ((n == m) || elem n ms) ≡ True
+    fa-b n m ms True  e h = subst (λ z → (z || elem n ms) ≡ True) (sym e) refl
+    fa-b n m ms False e h =
+      subst (λ z → (z || elem n ms) ≡ True) (sym e) (flat-any n ms (subst (λ z → ((z || False) || anyOv n ms) ≡ True) e h))
+
+  flat-touch : ∀ c n → touchB c n ≡ True → elem n (lcClobbers cfg c) ≡ True
+  flat-touch c n h = flat-any n (lcClobbers cfg c) h
