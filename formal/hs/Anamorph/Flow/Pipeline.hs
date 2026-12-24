@@ -24,8 +24,7 @@ kept rowsOk cfg rets pass bs
 
 data MidCfg = MkMidCfg{mcRowsOkR :: Bool, mcRowsOkF :: Bool,
                        mcLiveR :: LiveCfg, mcSep :: SepCfg, mcLiveF :: [Block] -> LiveCfg,
-                       mcFold :: [Block] -> FoldCfg, mcRets :: [String],
-                       mcEntry :: Integer}
+                       mcFold :: [Block] -> FoldCfg}
 
 data Passes = MkPasses{psDse :: LiveCfg -> [Block] -> [Block],
                        psSep :: SepCfg -> [Block] -> [Block],
@@ -49,46 +48,48 @@ realPasses
       webs
       boundStep
 
-midFromWith :: Passes -> MidCfg -> [Block] -> [[Block]]
-midFromWith ps m bsR
+midFromWith ::
+            Passes -> MidCfg -> [String] -> Integer -> [Block] -> [[Block]]
+midFromWith ps m rets entry bsR
   = [bsR, psSep ps (mcSep m) bsR,
-     kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+     kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
        (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
        (psSep ps (mcSep m) bsR),
-     kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+     kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
        (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-       (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+       (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
           (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
           (psSep ps (mcSep m) bsR)),
-     psConst ps (mcEntry m)
-       (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+     psConst ps entry
+       (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
           (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-          (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+          (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
              (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
              (psSep ps (mcSep m) bsR))),
-     psThread ps (mcEntry m)
-       (psConst ps (mcEntry m)
-          (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+     psThread ps entry
+       (psConst ps entry
+          (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
              (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-             (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+             (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
                 (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
                 (psSep ps (mcSep m) bsR)))),
-     psConds ps (mcEntry m)
-       (psThread ps (mcEntry m)
-          (psConst ps (mcEntry m)
-             (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+     psConds ps entry
+       (psThread ps entry
+          (psConst ps entry
+             (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
                 (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-                (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) (mcRets m)
+                (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
                    (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
                    (psSep ps (mcSep m) bsR)))))]
 
-midVersionsWith :: Passes -> MidCfg -> [Block] -> [[Block]]
-midVersionsWith ps m bs2
-  = midFromWith ps m
-      (kept (mcRowsOkR m) (mcLiveR m) (mcRets m) (psDse ps (mcLiveR m))
-         bs2)
+midVersionsWith ::
+                Passes -> MidCfg -> [String] -> Integer -> [Block] -> [[Block]]
+midVersionsWith ps m rets entry bs2
+  = midFromWith ps m rets entry
+      (kept (mcRowsOkR m) (mcLiveR m) rets (psDse ps (mcLiveR m)) bs2)
 
-midVersions :: MidCfg -> [Block] -> [[Block]]
+midVersions ::
+            MidCfg -> [String] -> Integer -> [Block] -> [[Block]]
 midVersions = midVersionsWith realPasses
 
 guardM :: Bool -> Maybe [Block] -> Maybe [Block]

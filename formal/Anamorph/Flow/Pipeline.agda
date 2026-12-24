@@ -53,8 +53,6 @@ record MidCfg : Set where
     mcSep     : SepCfg      -- ^ separation's
     mcLiveF   : List Block → LiveCfg  -- ^ the variables', of separation's blocks
     mcFold    : List Block → FoldCfg  -- ^ foldTemps's (its liveness the variables')
-    mcRets    : List String -- ^ the function's results
-    mcEntry   : Integer
 open MidCfg public
 {-# COMPILE AGDA2HS MidCfg #-}
 
@@ -82,23 +80,23 @@ realPasses : Passes
 realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep
 {-# COMPILE AGDA2HS realPasses #-}
 
-midFromWith : Passes → MidCfg → List Block → List (List Block)
-midFromWith ps m bsR =
+midFromWith : Passes → MidCfg → List String → Integer → List Block → List (List Block)
+midFromWith ps m rets entry bsR =
   let bsC  = psSep ps (mcSep m) bsR
       lf   = mcLiveF m bsC
-      bsD1 = kept (mcRowsOkF m) lf (mcRets m) (psDse ps lf) bsC
-      bsD2 = kept (mcRowsOkF m) lf (mcRets m) (psFold ps (mcFold m bsC)) bsD1
-      bsD3 = psConst ps (mcEntry m) bsD2
-      bsD4 = psThread ps (mcEntry m) bsD3
-      bsD5 = psConds ps (mcEntry m) bsD4
+      bsD1 = kept (mcRowsOkF m) lf rets (psDse ps lf) bsC
+      bsD2 = kept (mcRowsOkF m) lf rets (psFold ps (mcFold m bsC)) bsD1
+      bsD3 = psConst ps entry bsD2
+      bsD4 = psThread ps entry bsD3
+      bsD5 = psConds ps entry bsD4
   in bsR ∷ bsC ∷ bsD1 ∷ bsD2 ∷ bsD3 ∷ bsD4 ∷ bsD5 ∷ []
 {-# COMPILE AGDA2HS midFromWith #-}
 
-midVersionsWith : Passes → MidCfg → List Block → List (List Block)
-midVersionsWith ps m bs2 = midFromWith ps m (kept (mcRowsOkR m) (mcLiveR m) (mcRets m) (psDse ps (mcLiveR m)) bs2)
+midVersionsWith : Passes → MidCfg → List String → Integer → List Block → List (List Block)
+midVersionsWith ps m rets entry bs2 = midFromWith ps m rets entry (kept (mcRowsOkR m) (mcLiveR m) rets (psDse ps (mcLiveR m)) bs2)
 {-# COMPILE AGDA2HS midVersionsWith #-}
 
-midVersions : MidCfg → List Block → List (List Block)
+midVersions : MidCfg → List String → Integer → List Block → List (List Block)
 midVersions = midVersionsWith realPasses
 {-# COMPILE AGDA2HS midVersions #-}
 

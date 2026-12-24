@@ -484,8 +484,8 @@ decompileWith isa sem img valid prog entry =
       cfgOf bs = liveCfg (flatModel rm) bs
       cfg      = cfgOf bsC
       midCfg   = PL.MkMidCfg (rowsOkA cfgR) (rowsOkA (cfgOf [])) (liveCfgA cfgR) (sepCfgA rm params entry)
-                   (liveCfgA . cfgOf . map blockB) (foldCfgA . cfgOf . map blockB) rets (toInteger entry)
-      (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg (map blockU bs2)) of
+                   (liveCfgA . cfgOf . map blockB) (foldCfgA . cfgOf . map blockB)
+      (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg rets (toInteger entry) (map blockU bs2)) of
         [a, b, c, d, e, f, g] -> (a, b, c, d, e, f, g)
         _ -> error "midVersions: seven versions"
       returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
