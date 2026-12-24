@@ -275,12 +275,6 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   Above b a = DB.if pDown P then mod2 spW b ℕ.≤ a else a ℕ.< mod2 spW b
 
 
-  -- What a function returns, a call to it wholly clobbers (a law of the
-  -- convention, of each program).
-  RetsClob : Set
-  RetsClob = ∀ tv f c → lookupM (+ tv) byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → clobB c n ≡ True
-
-
   -- The registers after a call: the caller's, the clobbered ones written.
   CallRegs : ℕ → Conv → St → St → Set
   CallRegs k c σc σ′ = Σ (Name → ℕ) (λ f → ∀ n → regs σ′ n ≡ clobWrites k c f (regs σc) n)
@@ -288,7 +282,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   Leave : ℕ → Conv → List Name → ℤ → St → St → St → Set
   Leave k c rs b σc σe σ′ =
     (∀ a → Above b a → bytes σ′ a ≡ bytes σe a)
-    × (OkAt k (regs σ′) × ((CallRegs k c σc σ′ × (∀ n → elem n rs ≡ True → regs σ′ n ≡ regs σe n)) × ModesIn σ′))
+    × (OkAt k (regs σ′) × ((CallRegs k c σc σ′ × (∀ n → elem n rs ≡ True → clobB c n ≡ True → regs σ′ n ≡ regs σe n)) × ModesIn σ′))
 
   -- The registers a body from tv returns: its function's, or, run out of
   -- the program (a tail call outside it), all those an external call sets.
@@ -497,7 +491,7 @@ module LeaveSame (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   leave-same {k} {c} {rs} {b} {b′} {σ} {τ} hb hc hr hm (m , ok , at , mi) =
     (λ a h → trans (m a (above-same {b} {b′} a hb h)) (hm a)) , ok ,
     ((proj₁ (proj₁ at) , λ n → trans (proj₂ (proj₁ at) n) (wb-local k (proj₁ (proj₁ at)) (lcClobbers cfg c) (regs σ) (regs τ) n (hc n))) ,
-     (λ n e → trans (proj₂ at n e) (hr n e))) , mi
+     (λ n e cl → trans (proj₂ at n e cl) (hr n e))) , mi
 
 -- A call of the program leaves a state that can be.
 module ProgOk (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where

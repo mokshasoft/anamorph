@@ -88,22 +88,8 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
     dseFn : Func → Func
     dseFn f = MkFunc (fEntry f) (dse cfgA (fBlocks f)) (fRets f)
 
-    inv-rets : ∀ (m : HM.Maybe Func) {g} → fmapM dseFn m ≡ HM.Just g → Σ Func (λ f → (m ≡ HM.Just f) × (fRets g ≡ fRets f))
-    inv-rets (HM.Just f) refl = f , refl , refl
-    inv-rets HM.Nothing ()
-
-    rq2 : ∀ (rc : PP.RetsClob) tv g c n → elem n (fRets g) ≡ True
-        → Σ Func (λ f → (lookupM (+ tv) PP.byEntry ≡ HM.Just f) × (fRets g ≡ fRets f))
-        → PQ.clobB c n ≡ True
-    rq2 rc tv g c n i (f , e , r) = rc tv f c e n (subst (λ (rs : List Name) → elem n rs ≡ True) r i)
-
-    -- what calls give a function's returns, of the output's functions: the input's
-    retsQ : progQ ≡ map dseFn progP → PP.RetsClob → PQ.RetsClob
-    retsQ pe rc tv g c h n i =
-      rq2 rc tv g c n i (inv-rets (lookupM (+ tv) PP.byEntry) (trans (sym (Mapped.lookup-map dseFn (λ f → refl) pe (+ tv))) h))
-
     module Whole (prog-eq : progQ ≡ map dseFn progP)
-      (selfPart : SelfPart cfg) (retsClob : PP.RetsClob)
+      (selfPart : SelfPart cfg)
       (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True)
       -- check (1), of each function: every return writes its results
       (kept : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → RetsKept f)
@@ -113,7 +99,7 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
       -- sets, an assignment's types
       (facts : ∀ n tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b)
              → CallSpecOf.CallFacts cfg F RFof P E progQ selfPart
-                 (retsQ prog-eq retsClob) modesClob cfgA tv (rfAt tv) (λ _ o → o) (λ _ o → o) clobA partsA n s)
+                 modesClob cfgA tv (rfAt tv) (λ _ o → o) (λ _ o → o) clobA partsA n s)
       -- a tail call returns at least what its caller returns (checked)
       (tailSub : ∀ {n tv f σ e a σ1} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
                → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
@@ -124,7 +110,7 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
       funs tv f e =
         found (dseFn f) (found-at tv f e)
           (dseA-fun tv f (kept tv f e) RN
-            (λ n b i → CallSpecOf.all-calls cfg F RFof P E progQ selfPart (retsQ prog-eq retsClob) modesClob
+            (λ n b i → CallSpecOf.all-calls cfg F RFof P E progQ selfPart modesClob
                          cfgA tv (rfAt tv) (λ _ o → o) (λ _ o → o) clobA partsA n (bStmts b) (λ s j → facts n tv f e b i s j)))
           refl
 

@@ -350,30 +350,17 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
                      (prog-eq : progQ ≡ map h progP) (tailSub : TailSub) where
     open Mapped h h-entry prog-eq public
 
-    -- what calls give a function's returns, of the output's functions: the input's
-    inv-rets : ∀ (m : HM.Maybe Func) {g} → fmapM h m ≡ HM.Just g → Σ Func (λ f → (m ≡ HM.Just f) × (fRets g ≡ fRets f))
-    inv-rets (HM.Just f) refl = f , refl , h-rets f
-    inv-rets HM.Nothing ()
-
-    rq2 : ∀ (rc : PP.RetsClob) tv g c n → elem n (fRets g) ≡ True
-        → Σ Func (λ f → (lookupM (+ tv) PP.byEntry ≡ HM.Just f) × (fRets g ≡ fRets f))
-        → PQ.clobB c n ≡ True
-    rq2 rc tv g c n i (f , e , r) = rc tv f c e n (subst (λ (rs : List Name) → elem n rs ≡ True) r i)
-
-    retsQ : PP.RetsClob → PQ.RetsClob
-    retsQ rc tv g c e n i = rq2 rc tv g c n i (inv-rets (lookupM (+ tv) PP.byEntry) (trans (sym (lookup-map (+ tv))) e))
-
     -- liveness's premise of a function's calls, in the output program, from
     -- the configuration's facts (Sem.CallSpecs)
-    module Calls (selfPart : SelfPart cfg) (retsClob : PP.RetsClob)
+    module Calls (selfPart : SelfPart cfg)
       (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True) where
       -- (of the calls of the function at k)
       CallFactsAt : ℕ → ℕ → Stmt → Set
-      CallFactsAt n k s = CallSpecOf.CallFacts cfg F RFof P E progQ selfPart (retsQ retsClob) modesClob
+      CallFactsAt n k s = CallSpecOf.CallFacts cfg F RFof P E progQ selfPart modesClob
                             cfg k (RFof k) (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n s
 
       allCalls : ∀ n k ss → (∀ s → In s ss → CallFactsAt n k s) → Steps.AllCalls cfg F (RFof k) (PQ.callsAt n k) (PQ.callsAt n k) ss
-      allCalls n k ss fs = CallSpecOf.all-calls cfg F RFof P E progQ selfPart (retsQ retsClob) modesClob
+      allCalls n k ss fs = CallSpecOf.all-calls cfg F RFof P E progQ selfPart modesClob
                              cfg k (RFof k) (λ _ o → o) (λ _ o → o) (λ _ → refl) (λ _ → refl) n ss fs
 
     module Whole (sim : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → FunSim tv f (h f)) where

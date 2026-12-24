@@ -157,8 +157,6 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     (touchF : ∀ c n → PF.touchB c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
     (clobFitF : ∀ k c m → In m (lcClobbers cfgF c) → RegFile.Fits (RFf k) (PF.clobReg m))
     (selfPartF : SelfPart cfgF)
-    -- what a function returns, a call to it wholly clobbers (the variables')
-    (retsClobOF : ∀ tv f c → lookupM (+ tv) PO.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → PF.clobB c n ≡ True)
     (modesClobF : ∀ c r v → In (r HT., v) (pModes P) → PF.clobB c (regName r) ≡ True) where
     open ProgOk cfgO F RFo P E progP using () renaming (done-ok to done-okO)
     open ProgOk cfgF F RFf P E progQ using () renaming (done-ok to done-okF)
@@ -176,6 +174,11 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     -- that clobbers, the machine's
     kTl : ∀ c m → elem m (lcClobbers cfgF c) ≡ True → PF.clobB c m ≡ True
     kTl c m h = or-l {elem m (lcClobbers cfgF c)} {PF.partOfAny m (lcClobbers cfgF c)} h
+
+    -- wholly clobbered in the variables': listed, so in the machine's
+    clF : ∀ c n → PF.clobB c n ≡ True → PO.clobB c n ≡ True
+    clF c n h = or-l {elem n (lcClobbers cfgO c)} {PO.partOfAny n (lcClobbers cfgO c)}
+                  (subst (λ (l : List Name) → elem n l ≡ True) (sym (clobOF c)) (listedF c n h))
 
     fo : ∀ c m → PF.clobB c m ≡ True → PO.clobB c m ≡ True
     fo c m h = or-l {elem m (lcClobbers cfgO c)} {PO.partOfAny m (lcClobbers cfgO c)}
@@ -331,7 +334,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       ((λ a q → trans (m a (above-FO {PO.callerBase σ args avs} {PF.callerBase τ args avs} a (base-eq {σ} {τ} args avs (ns _ in-here) (ns _ (in-there in-here))) q)) (hme a)) ,
        τw-ok k c σ′ τ okτ ,
        ((fv σ′ , λ n → refl) ,
-        (λ n e → trans (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) n (retsClobOF tv f c h n e))) (trans (rt n e) (hr n e)))) ,
+        (λ n e cl → trans (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) n cl)) (trans (rt n e (clF c n cl)) (hr n e)))) ,
        (λ r v i → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) (modesClobF c r v i)))) (mi r v i))) ,
       (λ a → refl) , τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ)
 

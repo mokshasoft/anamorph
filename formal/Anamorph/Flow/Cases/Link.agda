@@ -72,16 +72,16 @@ module CasesLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     rets-m f (HM.Just us) = refl
 
     module Program (pe : progQ ≡ map casesF progP) (ts : TailSub)
-      (selfPart : SelfPart cfg) (retsClob : PP.RetsClob)
+      (selfPart : SelfPart cfg)
       (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PQ.clobB c (regName r) ≡ True)
       -- check (1), of each function; what a return reads the configuration keeps
       (kept : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → RetsKept f) (RN : RetNames)
       (facts : ∀ n tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b)
              → MappedWhole.Calls.CallFactsAt casesF (λ f → ent-m f (stepOf f)) (λ f → rets-m f (stepOf f)) pe
-                 (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) selfPart retsClob modesClob n tv s) where
+                 (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) selfPart modesClob n tv s) where
       open MappedWhole casesF (λ f → ent-m f (stepOf f)) (λ f → rets-m f (stepOf f)) pe
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) public
-      open Calls selfPart retsClob modesClob
+      open Calls selfPart modesClob
 
       sim-m : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → (m : HM.Maybe (List Block)) → stepOf f ≡ m
             → FunSim tv f (HM.maybe f (λ us → MkFunc (fEntry f) us (fRets f)) m)

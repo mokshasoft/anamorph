@@ -51,7 +51,6 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
   -- each name among its own parts (the configuration's)
   (selfPart : SelfPart cfg)
   -- what a function returns, a call to it wholly clobbers
-  (retsClob : Prog.RetsClob cfg F RFof P E prog)
   (modesClob : ∀ c r v → In (r HT., v) (pModes P) → Prog.clobB cfg F RFof P E prog c (regName r) ≡ True) where
   open Prog cfg F RFof P E prog
   open ProgWrites cfg F RFof P E prog using (after; after-ok; after-regs; module Same)
@@ -134,7 +133,7 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
     after k c (proj₁ R) σ₂ σ₁′ ,
     ((λ a q → mem a (above-agree {b₁} {b₂} a hb q)) , after-ok k c (proj₁ R) σ₂ σ₁′ ok₂ ,
      (after-regs k c (proj₁ R) σ₂ σ₁′ ,
-      (λ n e → trans (sym (Same.same-clob selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n (retsClob tv f c h n e))) (rt n e))) ,
+      (λ n e cl → trans (sym (Same.same-clob selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n cl)) (rt n e cl))) ,
      Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ (modesClob c) mi) ,
     dep (λ a → refl) ok₁ (after-ok k c (proj₁ R) σ₂ σ₁′ ok₂) (λ n q → Same.same-or selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n q)
 

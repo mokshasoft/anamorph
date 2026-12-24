@@ -206,7 +206,6 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
   module Linked
     (selfPart : SelfPart cfg)
     (modesClob : ∀ c r v → In (r HT., v) (pModes P) → PP.clobB c (regName r) ≡ True)
-    (retsClob : PP.RetsClob)
     -- liveness's overlaps: a name overlaps itself
     (ovSelf : ∀ n → n ∈N lcOverlaps cfg n)
     -- no call's writes reach the stack pointer or sp0; what a function
@@ -230,7 +229,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
              → ∀ x → In x (spPoints (offsOf f) (fBlocks f)) → InFrame s0 x) where
     open ProgOk cfg F RFof P E progP using () renaming (done-ok to done-okP)
     open ProgKeep cfg F RFof P E progP using () renaming (keep-done to keepP)
-    open CallDep cfg F RFof P E progP selfPart retsClob modesClob
+    open CallDep cfg F RFof P E progP selfPart modesClob
       using (leave-dep; ext-dep; Dep; d-regs; d-mem; d-ok₁; d-ok₂; es-b; store-b)
 
     spOver : elem spN (scOver sc) ≡ True
@@ -337,7 +336,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
     -- a callee's end, the output's: returned registers and memory alike
     leave-e : ∀ {k tv c rs b τ σe τe τ′} → SL.RetE tv rs σe τe → PQ.Leave k c rs b τ σe τ′ → PQ.Leave k c rs b τ τe τ′
     leave-e {k} {tv} {c} {rs} {b} {τ} {σe} {τe} {τ′} RE (m , ok , (R , rt) , mi) =
-      (λ a q → trans (m a q) (proj₂ RE a)) , ok , (R , λ n e → trans (rt n e) (proj₁ RE n e)) , mi
+      (λ a q → trans (m a q) (proj₂ RE a)) , ok , (R , λ n e cl → trans (rt n e cl) (proj₁ RE n e)) , mi
 
     lr-up : ∀ {k tv f c b′ σ τ σe τe σ′} → SL.RetE tv (fRets f) σe τe → (∀ n → PP.touchB c n ≡ False → regs σ′ n ≡ regs σ n)
           → Σ St (λ τ′ → PQ.Leave k c (fRets f) b′ τ σe τ′ × Dep k c σ τ σ′ τ′)
