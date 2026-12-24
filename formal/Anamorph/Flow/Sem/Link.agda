@@ -122,6 +122,60 @@ module Link2 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     outside-map : ∀ tv → lookupM (+ tv) PP.byEntry ≡ HM.Nothing → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
     outside-map tv e = trans (lookup-map (+ tv)) (cong (fmapM h) e)
 
+  -- Two programs that are each a map of one (the versions of a pipeline,
+  -- each made from the function as the pipeline had it before: its own
+  -- configurations from the earlier versions' blocks), each keeping the
+  -- entries: each function is where it was, in both.
+  module Zipped (base : List Func) (g h : Func → Func) (g-entry : ∀ f → fEntry (g f) ≡ fEntry f) (h-entry : ∀ f → fEntry (h f) ≡ fEntry f)
+                (pe : progP ≡ map g base) (qe : progQ ≡ map h base) where
+
+    pairs-z : ∀ (k : Func → Func) → (∀ f → fEntry (k f) ≡ fEntry f) → ∀ (xs : List Func)
+            → map (λ x → (fEntry x HT., x)) (map k xs) ≡ map (λ x → (fEntry x HT., k x)) xs
+    pairs-z k ke []       = refl
+    pairs-z k ke (x ∷ xs) = cong₂ _∷_ (cong (HT._, k x) (ke x)) (pairs-z k ke xs)
+
+    BaseAt : Integer → HM.Maybe Func
+    BaseAt a = lookupM a (keyed fEntry (λ f → f) base)
+
+    lookup-P : ∀ a → lookupM a PP.byEntry ≡ fmapM g (BaseAt a)
+    lookup-P a =
+      trans (cong (λ ps → lookupM a (keyed fEntry (λ f → f) ps)) pe)
+            (trans (cong (λ l → lookupM a (fromListM l)) (pairs-z g g-entry base)) (lookup-keyed fEntry g a base))
+
+    lookup-Q : ∀ a → lookupM a PQ.byEntry ≡ fmapM h (BaseAt a)
+    lookup-Q a =
+      trans (cong (λ ps → lookupM a (keyed fEntry (λ f → f) ps)) qe)
+            (trans (cong (λ l → lookupM a (fromListM l)) (pairs-z h h-entry base)) (lookup-keyed fEntry h a base))
+
+    -- a function of the first program: of the base's
+    record FromBase (a : Integer) (f′ : Func) : Set where
+      constructor fromBase
+      field
+        fb-f  : Func
+        fb-at : BaseAt a ≡ HM.Just fb-f
+        fb-eq : g fb-f ≡ f′
+
+    from-m : ∀ a (m : HM.Maybe Func) f′ → m ≡ BaseAt a → fmapM g m ≡ HM.Just f′ → FromBase a f′
+    from-m a (HM.Just f) .(g f) e refl = fromBase f (sym e) refl
+
+    from-base : ∀ tv f′ → lookupM (+ tv) PP.byEntry ≡ HM.Just f′ → FromBase (+ tv) f′
+    from-base tv f′ e = from-m (+ tv) (BaseAt (+ tv)) f′ refl (trans (sym (lookup-P (+ tv))) e)
+
+    none-m : ∀ (m : HM.Maybe Func) → fmapM g m ≡ HM.Nothing → fmapM h m ≡ HM.Nothing
+    none-m HM.Nothing refl = refl
+
+    outside-z : ∀ tv → lookupM (+ tv) PP.byEntry ≡ HM.Nothing → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
+    outside-z tv e = trans (lookup-Q (+ tv)) (none-m (BaseAt (+ tv)) (trans (sym (lookup-P (+ tv))) e))
+
+    found-fb : ∀ tv f′ → (∀ f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (h f)) → (∀ f → fRets (h f) ≡ fRets (g f))
+             → FromBase (+ tv) f′ → Found tv f′
+    found-fb tv .(g f) sim hr (fromBase f at refl) = found (h f) (trans (lookup-Q (+ tv)) (cong (fmapM h) at)) (sim f at) (hr f)
+
+    -- each function's theorem, of the base's: of the first program's
+    funs-z : (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (h f)) → (∀ f → fRets (h f) ≡ fRets (g f))
+           → ∀ tv f′ → lookupM (+ tv) PP.byEntry ≡ HM.Just f′ → Found tv f′
+    funs-z sim hr tv f′ e = found-fb tv f′ (sim tv) hr (from-base tv f′ e)
+
   module Theorem
     (funs    : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → Found tv f)
     (outside : ∀ tv → lookupM (+ tv) PP.byEntry ≡ HM.Nothing → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing)

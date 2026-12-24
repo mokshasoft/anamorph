@@ -549,6 +549,31 @@ run (`chain-cut`). Registers are not in that conclusion, because separate
 renames them. What a chain keeps of them is the composition of its
 relations. Nothing is assumed here beyond each pass's own premises.
 
+### The pipeline, from dse to foldConds (`Flow.Pipeline`, `Pipeline.Sound`)
+
+The passes from dse in the machine's file to foldConds are one extracted
+function, `midVersions`, which Decompile.hs calls with each function's
+configurations (the machine's and the variables' liveness, separation's,
+foldTemps's). Those configurations are inputs and not trusted: each pass
+is proved for any configuration that names the registers as the program
+does (`Sem.CfgTr.Names`). `Pipeline.Sound.MidReal` is the theorem of that
+code. Each version is a program, a map of the first, and each function
+uses the configurations of its entry. In sequence, as `Sem.Compose`
+chains them, a call into the last version makes the same events as one
+into the first and leaves the same memory (`mid-done`, `mid-cut`).
+`versions-real` shows that these versions are the ones `midVersions`
+computes (by `refl`). The theorem is stated over any passes equal to the
+real ones (`Passes`), so a proof never unfolds a pass applied to symbolic
+blocks.
+
+Its premises, besides the program's files' laws: each pass's premises of
+each function, asked only where the guard lets the pass run (`DsePrem`,
+`FoldPrem`, separation's `SepFn`, the control passes' `CondsT` and
+`NoDupK`); a tail call returns at least its caller's, in each version;
+and that the pipeline is given the function's own results and entry
+(`retsAt`, `entAt`). The last two are Decompile.hs's glue: it builds the
+`MidCfg` of each function from that function.
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,

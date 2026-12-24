@@ -373,3 +373,19 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
 
       open SameTheorem funs outside-map
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
+
+  -- A pipeline's step, of the whole program: both programs maps of one
+  -- (each version made from the function as the pipeline had it before).
+  module ZippedWhole (base : List Func) (g h : Func → Func) (g-entry : ∀ f → fEntry (g f) ≡ fEntry f) (h-entry : ∀ f → fEntry (h f) ≡ fEntry f)
+                     (h-rets : ∀ f → fRets (h f) ≡ fRets (g f))
+                     (pe : progP ≡ map g base) (qe : progQ ≡ map h base) (tailSub : TailSub) where
+    open Zipped base g h g-entry h-entry pe qe public
+
+    module Whole (sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (h f)) where
+      tailR : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+            → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+            → RetE a (PP.bodyRets a) σe τe → RetE tv (fRets f) σe τe
+      tailR {n} e r (hr , hm) = (λ m i → hr m (tailSub {n} e r m i)) , hm
+
+      open SameTheorem (funs-z sim h-rets) outside-z
+        (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public

@@ -53,18 +53,43 @@ record MidCfg : Set where
 open MidCfg public
 {-# COMPILE AGDA2HS MidCfg #-}
 
-midFrom : MidCfg → List Block → List (List Block)
-midFrom m bsR =
-  let bsC  = separate (mcSep m) bsR
+-- The passes the pipeline runs: the code's (`realPasses`), or any, as the
+-- pipeline theorem has them, which is of the real ones by their equality
+-- to them (so a proof of it never unfolds a pass of symbolic blocks).
+record Passes : Set where
+  no-eta-equality
+  constructor MkPasses
+  field
+    psDse    : LiveCfg → List Block → List Block
+    psSep    : SepCfg → List Block → List Block
+    psFold   : FoldCfg → List Block → List Block
+    psConst  : Integer → List Block → List Block
+    psThread : Integer → List Block → List Block
+    psConds  : Integer → List Block → List Block
+open Passes public
+{-# COMPILE AGDA2HS Passes #-}
+
+realPasses : Passes
+realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds
+{-# COMPILE AGDA2HS realPasses #-}
+
+midFromWith : Passes → MidCfg → List Block → List (List Block)
+midFromWith ps m bsR =
+  let bsC  = psSep ps (mcSep m) bsR
       lf   = mcLiveF m bsC
-      bsD1 = kept (mcRowsOkF m) lf (mcRets m) (dse lf) bsC
-      bsD2 = kept (mcRowsOkF m) lf (mcRets m) (foldTemps (mcFold m bsC)) bsD1
-      bsD3 = constBranches (mcEntry m) bsD2
-      bsD4 = threadJumps (mcEntry m) bsD3
-      bsD5 = foldConds (mcEntry m) bsD4
+      bsD1 = kept (mcRowsOkF m) lf (mcRets m) (psDse ps lf) bsC
+      bsD2 = kept (mcRowsOkF m) lf (mcRets m) (psFold ps (mcFold m bsC)) bsD1
+      bsD3 = psConst ps (mcEntry m) bsD2
+      bsD4 = psThread ps (mcEntry m) bsD3
+      bsD5 = psConds ps (mcEntry m) bsD4
   in bsR ∷ bsC ∷ bsD1 ∷ bsD2 ∷ bsD3 ∷ bsD4 ∷ bsD5 ∷ []
-{-# COMPILE AGDA2HS midFrom #-}
+{-# COMPILE AGDA2HS midFromWith #-}
+
+midVersionsWith : Passes → MidCfg → List Block → List (List Block)
+midVersionsWith ps m bs2 = midFromWith ps m (kept (mcRowsOkR m) (mcLiveR m) (mcRets m) (psDse ps (mcLiveR m)) bs2)
+{-# COMPILE AGDA2HS midVersionsWith #-}
 
 midVersions : MidCfg → List Block → List (List Block)
-midVersions m bs2 = midFrom m (kept (mcRowsOkR m) (mcLiveR m) (mcRets m) (dse (mcLiveR m)) bs2)
+midVersions = midVersionsWith realPasses
 {-# COMPILE AGDA2HS midVersions #-}
+

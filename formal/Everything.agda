@@ -92,6 +92,10 @@ import Anamorph.Flow.Model.RegFile
 import Anamorph.Flow.Model.Widths
 import Anamorph.Flow.Model.Conv
 import Anamorph.Flow.Pipeline
+import Anamorph.Flow.Pipeline.Control
+import Anamorph.Flow.Pipeline.Dse
+import Anamorph.Flow.Pipeline.Fold
+import Anamorph.Flow.Pipeline.Sound
 import Anamorph.Flow.Frame.Sp.Sound
 import Anamorph.Flow.Frame.Sp.Link
 import Anamorph.Flow.Sem.Prog

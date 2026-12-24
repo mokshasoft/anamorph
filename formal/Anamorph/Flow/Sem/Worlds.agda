@@ -19,7 +19,8 @@ import Data.Bool.Base as DB
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcCallRd; lcClobbers; lcOverlaps)
-open import Anamorph.Flow.Live.Sets using (Killed)
+open import Anamorph.Flow.Live.Sets using (Killed; killedBy)
+open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (done; cut; St; regs; Floats; RegFile; module RegFile; Name)
 open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem)
@@ -60,6 +61,74 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc
   std-reg : ∀ ks {σ₁ σ₂} m → Killed (fcLive fc) m (lcClobbers (fcLive fc) (Std ks)) ⊎ regs σ₁ m ≡ regs σ₂ m
           → clobB (Std ks) m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
   std-reg ks m (inj₁ k) = inj₁ (killed-clob (fcLive fc) F RFof P E prog ks m k)
+  std-reg ks m (inj₂ e) = inj₂ e
+
+  std-of : ∀ {tv gs avs ks σ₁ σ₂ σ₁′ e}
+         → Σ St (λ σ₂′ → done (callsAt n k) tv gs avs (Std ks) σ₂ σ₂′ e × Dep k (Std ks) σ₁ σ₂ σ₁′ σ₂′)
+         → Σ St (λ σ₂′ → done (callsAt n k) tv gs avs (Std ks) σ₂ σ₂′ e × StdGives ks σ₁ σ₂ σ₁′ σ₂′)
+  std-of {ks = ks} {σ₁} {σ₂} (σ₂′ , d , D) = σ₂′ , d , std-gives (d-mem D) (λ m h → d-regs D m (std-reg ks {σ₁} {σ₂} m h))
+
+  all-of : ∀ {tv gs avs c σ₁ σ₂ σ₁′ e} → (∀ m → regs σ₁ m ≡ regs σ₂ m)
+         → Σ St (λ σ₂′ → done (callsAt n k) tv gs avs c σ₂ σ₂′ e × Dep k c σ₁ σ₂ σ₁′ σ₂′)
+         → Σ St (λ σ₂′ → done (callsAt n k) tv gs avs c σ₂ σ₂′ e × ((∀ m → regs σ₁′ m ≡ regs σ₂′ m) × SameMem σ₁′ σ₂′))
+  all-of hr (σ₂′ , d , D) = σ₂′ , d , (λ m → d-regs D m (inj₂ (hr m))) , d-mem D
+
+  own-of : ∀ {tv gs avs c σ₁ σ₂ σ₁′ e}
+         → Σ St (λ σ₂′ → done (callsAt n k) tv gs avs c σ₂ σ₂′ e × Dep k c σ₁ σ₂ σ₁′ σ₂′)
+         → Σ St (λ σ₂′ → done (callsAt n k) tv gs avs c σ₂ σ₂′ e × ((∀ m → regs σ₁ m ≡ regs σ₂ m → regs σ₁′ m ≡ regs σ₂′ m) × SameMem σ₁′ σ₂′))
+  own-of (σ₂′ , d , D) = σ₂′ , d , (λ m h → d-regs D m (inj₂ h)) , d-mem D
+
+  foldWorld : FoldWorld
+  foldWorld = record
+    { fw-ok₁ = λ d _ → done-ok n d
+    ; fw-ok₂ = λ d _ → done-ok n d
+    ; fw-std = λ {t} {ks} {tv} {gs} {avs} {σ₁} {σ₂} {σ₁′} {e} _ sr sm o₂ d →
+        std-of {tv} {gs} {avs} {ks} {σ₁} {σ₂} {σ₁′} {e}
+          (call-dep n {k} {tv} {gs} {avs} {Std ks} {σ₁} {σ₂} {σ₁′} {e} (agree (cong (mod2 spW) (sr _ (spRd t))) (cong (mod2 spW) (sr _ (sp0Rd t))) sm) o₂ d)
+    ; fw-std-cut = λ {t} {ks} {tv} {gs} {avs} {σ₁} {σ₂} {e} _ sr sm o₂ x →
+        cut-dep n {k} {tv} {gs} {avs} {Std ks} {σ₁} {σ₂} {e} (agree (cong (mod2 spW) (sr _ (spRd t))) (cong (mod2 spW) (sr _ (sp0Rd t))) sm) x
+    ; fw-ext = λ {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {e} hr sm o₂ d →
+        all-of {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {e} hr
+          (call-dep n {k} {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {e} (agree (cong (mod2 spW) (hr _)) (cong (mod2 spW) (hr _)) sm) o₂ d)
+    ; fw-ext-cut = λ {tv} {gs} {avs} {c} {σ₁} {σ₂} {e} hr sm o₂ x →
+        cut-dep n {k} {tv} {gs} {avs} {c} {σ₁} {σ₂} {e} (agree (cong (mod2 spW) (hr _)) (cong (mod2 spW) (hr _)) sm) x
+    }
+
+  ownWorld : OwnWorld
+  ownWorld = record
+    { ow-call = λ {tv} {gs} {avs} {ks} {σ₁} {σ₂} {σ₁′} {e} sr sm o₂ d →
+        own-of {tv} {gs} {avs} {Own ks} {σ₁} {σ₂} {σ₁′} {e}
+          (call-dep n {k} {tv} {gs} {avs} {Own ks} {σ₁} {σ₂} {σ₁′} {e} (agree (cong (mod2 spW) (sr _ spAll)) (cong (mod2 spW) (sr _ sp0All)) sm) o₂ d)
+    ; ow-cut = λ {tv} {gs} {avs} {ks} {σ₁} {σ₂} {e} sr sm o₂ x →
+        cut-dep n {k} {tv} {gs} {avs} {Own ks} {σ₁} {σ₂} {e} (agree (cong (mod2 spW) (sr _ spAll)) (cong (mod2 spW) (sr _ sp0All)) sm) x
+    }
+
+-- The same, of a fold configuration of the function's own (the
+-- pipeline's: each function's liveness of its own blocks), naming the
+-- registers as the program's does (Sem.CfgTr): its file the program's,
+-- the same writes.
+module ProgWorldsA (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+  (selfPart : SelfPart cfg)
+  (fcA : FoldCfg) (N : Names cfg (fcLive fcA)) (FOA : FloatsOK (fcLive fcA) F)
+  (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fcA) t)
+  (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fcA) t)
+  (spAll  : regName (pSp P) ∈N lcAll (fcLive fcA))
+  (sp0All : sp0Name ∈N lcAll (fcLive fcA))
+  (n k : ℕ) where
+  open Names N
+  rfA : RegFile (fcLive fcA)
+  rfA = CfgTr.rfA cfg (fcLive fcA) F (RFof k) ovA partsA splitA regAtA miA
+
+  open Prog cfg F RFof P E prog
+  open ProgOk cfg F RFof P E prog using (done-ok)
+  open CallDep cfg F RFof P E prog selfPart
+  open FoldSteps fcA F rfA (callsAt n k) (callsAt n k) FOA using (FoldWorld; StdGives; std-gives)
+  open FoldGraph fcA F rfA (callsAt n k) FOA using (OwnWorld)
+
+  std-reg : ∀ ks {σ₁ σ₂} m → Killed (fcLive fcA) m (lcClobbers (fcLive fcA) (Std ks)) ⊎ regs σ₁ m ≡ regs σ₂ m
+          → clobB (Std ks) m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
+  std-reg ks m (inj₁ (killedBy r hr hp)) =
+    inj₁ (killed-clob cfg F RFof P E prog ks m (killedBy r (subst (λ l → r ∈N l) (clobA (Std ks)) hr) (subst (λ l → m ∈N l) (partsA r) hp)))
   std-reg ks m (inj₂ e) = inj₂ e
 
   std-of : ∀ {tv gs avs ks σ₁ σ₂ σ₁′ e}

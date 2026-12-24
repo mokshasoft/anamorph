@@ -9,7 +9,7 @@
 module Anamorph.Flow.Rets.Sound where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; ⊥)
-open import Relation.Binary.PropositionalEquality using (sym; trans; cong)
+open import Relation.Binary.PropositionalEquality using (sym; trans; cong; cong₂)
 open import Data.Unit.Base using (tt)
 
 open import Anamorph.IR.Expr
@@ -44,3 +44,21 @@ module RetsSound (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   -- the check, of a function: its theorem's premise
   rets-kept : ∀ f → retsKept cfg (fRets f) (fBlocks f) ≡ True → RetsKept f
   rets-kept f h b i = term-ok f (bTerm b) (all-In (λ (b′ : Block) → termRets cfg (fRets f) (bTerm b′)) (fBlocks f) b h i)
+
+  -- The check by an analysis's own configuration, naming the parts as the
+  -- program's (Sem.CfgTr): the premise too.
+  module ByParts (cfgA : LiveCfg) (partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x) where
+    covers-A : ∀ (gs : List Reg) n → coversRet cfgA gs n ≡ coveredB gs n
+    covers-A []       n = refl
+    covers-A (r ∷ gs) n = cong₂ (λ a b → a || b) (cong (elem n) (partsA (regName r))) (covers-A gs n)
+
+    term-okA : ∀ f t → termRets cfgA (fRets f) t ≡ True → RetCov f t
+    term-okA f (TRet xs)     h = λ n e → trans (sym (covers-A (map argReg xs) n)) (all-elem (coversRet cfgA (map argReg xs)) n (fRets f) h e)
+    term-okA f (TFall _)     h = tt
+    term-okA f (TGoto _)     h = tt
+    term-okA f (TIf _ _ _)   h = tt
+    term-okA f (TSwitch _ _) h = tt
+    term-okA f TEnd          h = tt
+
+    rets-keptA : ∀ f → retsKept cfgA (fRets f) (fBlocks f) ≡ True → RetsKept f
+    rets-keptA f h b i = term-okA f (bTerm b) (all-In (λ (b′ : Block) → termRets cfgA (fRets f) (bTerm b′)) (fBlocks f) b h i)
