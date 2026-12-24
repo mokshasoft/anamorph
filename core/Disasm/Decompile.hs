@@ -32,7 +32,6 @@ module Disasm.Decompile
   ) where
 
 import qualified Anamorph.Flow.Pipeline as PL
-import qualified Anamorph.Flow.Rets as AR
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map.Strict as M
@@ -457,18 +456,17 @@ decompileWith isa sem img valid prog entry =
                   | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own")
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (retsKept cfg bsD) bsD
+      (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (PL.websTry (rowsOkA cfg) (liveCfgA cfg) rets) bsD
+      -- The passes that read a return through what is live are proved given
+      -- that every return gives the function's results (check (1),
+      -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): the
+      -- pipeline runs each where its input passes the check, else the blocks
+      -- stay as they are (casesFromTests, at each of its steps).
       -- casesFromTests's driver and dse after it: proved too (Pipeline.agda's
       -- tailVersions), the analysis's choices of switches an input
       (bsD6, bsD) = case map (map blockB) (PL.tailVersions (casesLook cfg) casesPick (rowsOkA cfg) (liveCfgA cfg) rets (toInteger entry) (map blockU bsD5)) of
         [a, b] -> (a, b)
         _ -> error "tailVersions: two versions"
-      -- The passes that read a return through what is live are proved given
-      -- that every return gives the function's results (check (1),
-      -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): each is
-      -- run where its input passes the check, else the blocks stay as they
-      -- are (casesFromTests, at each of its steps).
-      retsKept c bs = rowsOkA c && AR.retsKept (liveCfgA c) rets (map blockU bs)
       callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves

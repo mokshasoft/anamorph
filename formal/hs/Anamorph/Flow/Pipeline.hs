@@ -6,6 +6,7 @@ import           Anamorph.Flow.Fold (FoldCfg, foldTemps)
 import           Anamorph.Flow.Live (LiveCfg, dse)
 import           Anamorph.Flow.Rets (retsKept)
 import           Anamorph.Flow.Sep (SepCfg, separate)
+import           Anamorph.Flow.Webs (WebCfg, webs)
 import           Anamorph.IR.Expr (Expr)
 import           Anamorph.IR.Stmt (Block(bStart), Cases)
 
@@ -32,7 +33,8 @@ data Passes = MkPasses{psDse :: LiveCfg -> [Block] -> [Block],
                        psConds :: Integer -> [Block] -> [Block],
                        psCases ::
                        LiveCfg -> [Block] -> Integer -> Expr -> Cases -> Maybe [Block],
-                       psPrune :: Integer -> [Block] -> [Block]}
+                       psPrune :: Integer -> [Block] -> [Block],
+                       psWebs :: WebCfg -> [Block] -> Maybe [Block]}
 
 realPasses :: Passes
 realPasses
@@ -40,6 +42,7 @@ realPasses
       foldConds
       casesStep
       pruneUnreachable
+      webs
 
 midFromWith :: Passes -> MidCfg -> [Block] -> [[Block]]
 midFromWith ps m bsR
@@ -154,4 +157,18 @@ tailVersions ::
                (l -> Integer -> Maybe (Expr, Cases)) ->
                  Bool -> LiveCfg -> [String] -> Integer -> [Block] -> [[Block]]
 tailVersions = tailVersionsWith realPasses
+
+websTryWith ::
+            Passes ->
+              Bool -> LiveCfg -> [String] -> WebCfg -> [Block] -> Maybe [Block]
+websTryWith ps ok lf rets wc bs
+  = guardM (ok && retsKept lf rets bs) (psWebs ps wc bs)
+
+websTry ::
+        Bool -> LiveCfg -> [String] -> WebCfg -> [Block] -> Maybe [Block]
+websTry = websTryWith realPasses
+
+orKeep :: [Block] -> Maybe [Block] -> [Block]
+orKeep bs Nothing = bs
+orKeep _ (Just us) = us
 

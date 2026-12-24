@@ -23,6 +23,7 @@ open import Anamorph.Flow.Fold using (FoldCfg; foldTemps)
 open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.IR.Expr using (Expr)
+open import Anamorph.Flow.Webs using (WebCfg; webs)
 
 -- A pass, or the blocks as they are.
 choose : Bool → (List Block → List Block) → List Block → List Block
@@ -70,11 +71,12 @@ record Passes : Set where
     psConds  : Integer → List Block → List Block
     psCases  : LiveCfg → List Block → Integer → Expr → Cases → Maybe (List Block)
     psPrune  : Integer → List Block → List Block
+    psWebs   : WebCfg → List Block → Maybe (List Block)
 open Passes public
 {-# COMPILE AGDA2HS Passes #-}
 
 realPasses : Passes
-realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable
+realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs
 {-# COMPILE AGDA2HS realPasses #-}
 
 midFromWith : Passes → MidCfg → List Block → List (List Block)
@@ -152,3 +154,22 @@ tailVersions : {l : Set} → (List Block → l) → (l → Integer → Maybe (Ex
              → List Block → List (List Block)
 tailVersions = tailVersionsWith realPasses
 {-# COMPILE AGDA2HS tailVersions #-}
+
+-- ---------------------------------------------------------------------------
+-- splitPointers (Webs.hs): its webs, by the analysis's configuration (an
+-- input, untrusted), where its input passes the guard; whether it did is
+-- seen (the analysis's pointers are of its webs only then).
+
+websTryWith : Passes → Bool → LiveCfg → List String → WebCfg → List Block → Maybe (List Block)
+websTryWith ps ok lf rets wc bs = guardM (ok && retsKept lf rets bs) (psWebs ps wc bs)
+{-# COMPILE AGDA2HS websTryWith #-}
+
+websTry : Bool → LiveCfg → List String → WebCfg → List Block → Maybe (List Block)
+websTry = websTryWith realPasses
+{-# COMPILE AGDA2HS websTry #-}
+
+-- The blocks a step gave, or the blocks as they were.
+orKeep : List Block → Maybe (List Block) → List Block
+orKeep bs Nothing   = bs
+orKeep _  (Just us) = us
+{-# COMPILE AGDA2HS orKeep #-}

@@ -28,14 +28,16 @@ module Disasm.Decompile.Webs
   ) where
 
 import qualified Anamorph.Flow.Model as AM
+import qualified Anamorph.Flow.Pipeline as PL
 import qualified Anamorph.Flow.Webs as W
+import qualified Anamorph.IR.Stmt as U
 import           Data.List (sortOn)
 import qualified Data.List as List
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Access (pointerOf, universeE)
-import           Disasm.Decompile.Bridge (blocksFrom, blockU, convB, exprB, someRegU)
+import           Disasm.Decompile.Bridge (blockB, blockU, convB, exprB, someRegU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -78,17 +80,22 @@ type Reach = M.Map String (S.Set Def)
 -- (1), 'Anamorph.Flow.Rets', the theorem's premise): else as it was.
 splitPointers :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64 -> Bool -> [TBlock] -> ([TBlock], S.Set String)
 splitPointers rm unitBits may callee callRd entry kept bs = (bs', ps')
-  where (bs', ps', _) = splitPointersB rm unitBits may callee callRd entry kept bs
+  where (bs', ps', _) = splitPointersB rm unitBits may callee callRd entry (\wc us -> if kept then W.webs wc us else Nothing) bs
 
 -- | 'splitPointers', with the names given in place of others and theirs:
 -- a definition gets one only where they list it (Anamorph.Flow.Model's
 -- guardDef), and the width check sees each at its own's width
 -- (formal/Anamorph/Flow/Model/Widths.agda, plan 0.16, item 6).
-splitPointersB :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64 -> Bool -> [TBlock] -> ([TBlock], S.Set String, [(String, String)])
-splitPointersB rm unitBits may callee callRd entry kept bs = case (if kept then W.webs cfg (map blockU bs) else Nothing) of
-  Just us -> (blocksFrom bs us, ps, bases)
-  Nothing -> (bs, S.map fst ptrs, [])
+splitPointersB :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64
+               -> (W.WebCfg -> [U.Block] -> Maybe [U.Block]) -> [TBlock] -> ([TBlock], S.Set String, [(String, String)])
+splitPointersB rm unitBits may callee callRd entry try bs = case m of
+  Just _  -> (bs', ps, bases)
+  Nothing -> (bs', S.map fst ptrs, [])
   where
+    -- the step, guarded (formal/Anamorph/Flow/Pipeline.agda's websTry);
+    -- its blocks, or the blocks as they were (orKeep)
+    m   = try cfg (map blockU bs)
+    bs' = map blockB (PL.orKeep (map blockU bs) m)
     (_, ps, _, defName, ptrs, bases) = webs rm unitBits may callee entry bs
     cfg = W.MkWebCfg
       { W.wcDef    = AM.guardDef bases (\a i v -> defName (fromInteger a) (fromInteger i) v)
