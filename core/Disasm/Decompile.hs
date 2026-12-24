@@ -153,8 +153,8 @@ import           Disasm.IR
   , Handler(hdCompiler, hdKeyword, hdReturn)
   , MemSym(MemVar)
   , RegModel
-        ( rmAddrBits, rmArgRegs, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler,
-          rmMemSym, rmPair, rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
+        ( rmAddrBits, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler, rmMemSym, rmPair,
+          rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , flatModel
   , isPair
   , pairSecond
@@ -423,13 +423,13 @@ decompileWith isa sem img valid prog entry =
              , not (M.member r locals), r `notElem` frSaved frame ]
          ++ (if callersKnown then drop 1 rets else [ r | r <- take 1 (rmRetRegs rm), not (any (rmFloatReg rm) rets) ]))
       -- what code the function cannot see may read: the machine's
-      -- registers and the frame, never the core's own variables (a
-      -- repeated load's register, a flag's copy); always the stack
-      -- pointer and sp0, which a callee or a jump is given (plan 0.16)
-      allRegs bs = S.union (S.fromList ("sp0" : maybe [] pure (rmSP rm))) $
-                 S.filter (\r -> M.member r (rmRegs rm) || M.member r locals) $
-                 S.fromList (concat [ concatMap stmtNames (bStmts b) ++ [ T.regName r | T.Set r _ <- bStmts b ] | b <- bs ]
-                             ++ rmRetRegs rm ++ rmArgRegs rm ++ rmCallerSave rm)
+      -- registers, every one (the program's, plan 0.16: each function's
+      -- analysis names at least them, Sem.CfgTr's allA), and the frame,
+      -- never the core's own variables (a repeated load's register, a
+      -- flag's copy); always the stack pointer and sp0, which a callee or
+      -- a jump is given
+      allRegs bs = S.unions [ S.fromList ("sp0" : maybe [] pure (rmSP rm)), M.keysSet (rmRegs rm)
+                            , S.filter (`M.member` locals) (S.fromList (concat [ concatMap stmtNames (bStmts b) ++ [ T.regName r | T.Set r _ <- bStmts b ] | b <- bs ])) ]
       liveCfg m bs = LiveCfg
         { lcRm      = m
         , lcAll     = allRegs bs
