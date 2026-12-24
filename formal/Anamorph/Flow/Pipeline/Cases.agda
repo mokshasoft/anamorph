@@ -34,7 +34,7 @@ open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Dse using (module Dse; Match; mRet; mEnd; mOut; mCut; match-refl)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
-open import Anamorph.Flow.Pipeline using (Passes; psCases; psPrune; guardM; pruneM; stepAt; casesLoop; casesNext; casesFrom)
+open import Anamorph.Flow.Pipeline using (knownT; Passes; psCases; psPrune; guardM; pruneM; stepAt; casesLoop; casesNext; casesFrom)
 open import Anamorph.Flow.Pipeline.Dse using (and-r)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Rets.Sound using (module RetsSound)
@@ -53,6 +53,9 @@ match-trans (mRet s₁ m₁) (mRet s₂ m₂) = mRet (λ n u → trans (s₁ n u
 match-trans (mEnd s₁ m₁) (mEnd s₂ m₂) = mEnd (λ n u → trans (s₁ n u) (s₂ n u)) (λ a → trans (m₁ a) (m₂ a))
 match-trans (mOut s₁ m₁) (mOut s₂ m₂) = mOut (λ n u → trans (s₁ n u) (s₂ n u)) (λ a → trans (m₁ a) (m₂ a))
 match-trans mCut mCut = mCut
+
+and-l : ∀ (a : Bool) {b : Bool} → (a && b) ≡ True → a ≡ True
+and-l True h = refl
 
 just-inj : ∀ {A : Set} {x y : A} → HM.Just x ≡ HM.Just y → x ≡ y
 just-inj refl = refl
@@ -180,12 +183,13 @@ module CasesStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
       rel-pr bs bs′ a x cs R Rl g (pruned us m e) = rel-step bs us bs′ a x cs R Rl g (cases-eq bs a x cs us m) (prune-eq us bs′ e)
 
       rel-guard : ∀ bs bs′ a x cs → Reach bs → RelB bs
-                → (ok && retsKept cfgA rets bs) ≡ True × (pruneM ps (fEntry f) (psCases ps cfgA bs a x cs) ≡ HM.Just bs′) → Reach bs′ × RelB bs′
-      rel-guard bs bs′ a x cs R Rl (g , h) = rel-pr bs bs′ a x cs R Rl (and-r ok _ g) (prune-inv ps (fEntry f) (psCases ps cfgA bs a x cs) bs′ h)
+                → (ok && retsKept cfgA rets bs && knownT (fEntry f) bs cs) ≡ True × (pruneM ps (fEntry f) (psCases ps cfgA bs a x cs) ≡ HM.Just bs′) → Reach bs′ × RelB bs′
+      rel-guard bs bs′ a x cs R Rl (g , h) =
+        rel-pr bs bs′ a x cs R Rl (and-l (retsKept cfgA rets bs) (and-r ok _ g)) (prune-inv ps (fEntry f) (psCases ps cfgA bs a x cs) bs′ h)
 
       rel-at : ∀ bs bs′ a (m : HM.Maybe (Expr HT.× Cases)) → Reach bs → RelB bs → stepAt ps ok cfgA rets (fEntry f) a m bs ≡ HM.Just bs′ → Reach bs′ × RelB bs′
       rel-at bs bs′ a (HM.Just (x HT., cs)) R Rl h =
-        rel-guard bs bs′ a x cs R Rl (guard-inv (ok && retsKept cfgA rets bs) (pruneM ps (fEntry f) (psCases ps cfgA bs a x cs)) bs′ h)
+        rel-guard bs bs′ a x cs R Rl (guard-inv (ok && retsKept cfgA rets bs && knownT (fEntry f) bs cs) (pruneM ps (fEntry f) (psCases ps cfgA bs a x cs)) bs′ h)
 
       mutual
         loop : ∀ {l : Set} (look : List Block → l) (pick : l → Integer → HM.Maybe (Expr HT.× Cases)) as bs st → Reach bs → RelB bs

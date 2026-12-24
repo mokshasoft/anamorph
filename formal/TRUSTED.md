@@ -589,10 +589,18 @@ not yet (item 5), so the chain starts after it.
 Its premises, besides the program's files' laws: each pass's premises of
 each function, asked only where the guard lets the pass run (`DsePrem`,
 `FoldPrem`, separation's `SepFn`, the control passes' `CondsT` and
-`NoDupK`); a tail call returns at least its caller's, in each version;
-and that the pipeline is given the function's own results and entry
-(`retsAt`, `entAt`). The last two are Decompile.hs's glue: it builds the
-`MidCfg` of each function from that function.
+`NoDupK`); and one property of the first version's targets
+(`Sem.Tails`' `TailsOK`): a tail call to the function's entry or to a
+target one of its blocks names returns at least what the function
+returns. Every later version's (each pass's link takes it of its input,
+SameLink's `TailSub`) follows (`Pipeline.Tails`): a run leaves its
+function only for its entry or a named target (`runs-out`), and no step
+names a target its input did not (`Pipeline.Targets`,
+`Control.Targets`). casesFromTests's driver is made so: it takes a
+switch only where each case target is the entry or a target already
+named (`knownT`, in its guard; the corpus unchanged), since the
+analysis's switch could name any address. Each step is given the
+function's own entry and results (the versions are of the function).
 
 ## What a run is
 

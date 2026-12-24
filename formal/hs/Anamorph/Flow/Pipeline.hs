@@ -9,7 +9,7 @@ import           Anamorph.Flow.Rets (retsKept)
 import           Anamorph.Flow.Sep (SepCfg, separate)
 import           Anamorph.Flow.Webs (WebCfg, webs)
 import           Anamorph.IR.Expr (Expr)
-import           Anamorph.IR.Stmt (Block(bStart), Cases)
+import           Anamorph.IR.Stmt (Block(bStart, bTerm), Cases, caseTargets, succsOf)
 import           Anamorph.Prim.Containers (AddrMap)
 
 choose :: Bool -> ([Block] -> [Block]) -> [Block] -> [Block]
@@ -100,6 +100,21 @@ pruneM :: Passes -> Integer -> Maybe [Block] -> Maybe [Block]
 pruneM _ _ Nothing = Nothing
 pruneM ps entry (Just us) = Just (psPrune ps entry us)
 
+anyB :: (a -> Bool) -> [a] -> Bool
+anyB _ [] = False
+anyB p (x : xs) = p x || anyB p xs
+
+allB :: (a -> Bool) -> [a] -> Bool
+allB _ [] = True
+allB p (x : xs) = p x && allB p xs
+
+knownT :: Integer -> [Block] -> Cases -> Bool
+knownT entry bs cs
+  = allB
+      (\ t ->
+         (==) t entry || anyB (\ b -> anyB ((==) t) (succsOf (bTerm b))) bs)
+      (caseTargets cs)
+
 stepAt ::
        Passes ->
          Bool ->
@@ -109,7 +124,7 @@ stepAt ::
                  Integer -> Maybe (Expr, Cases) -> [Block] -> Maybe [Block]
 stepAt _ _ _ _ _ _ Nothing _ = Nothing
 stepAt ps ok cfg rets entry a (Just (x, cs)) bs
-  = guardM (ok && retsKept cfg rets bs)
+  = guardM (ok && retsKept cfg rets bs && knownT entry bs cs)
       (pruneM ps entry (psCases ps cfg bs a x cs))
 
 casesLoop ::

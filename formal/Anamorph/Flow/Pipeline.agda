@@ -26,6 +26,7 @@ open import Anamorph.IR.Expr using (Expr)
 open import Anamorph.Flow.Webs using (WebCfg; webs)
 open import Anamorph.Flow.Bound using (boundStep)
 open import Anamorph.Prim.Names using (AddrMap)
+open import Anamorph.Prim using (eqI)
 
 -- A pass, or the blocks as they are.
 choose : Bool → (List Block → List Block) → List Block → List Block
@@ -118,9 +119,26 @@ pruneM _  _     Nothing   = Nothing
 pruneM ps entry (Just us) = Just (psPrune ps entry us)
 {-# COMPILE AGDA2HS pruneM #-}
 
+-- Every target of the switch the analysis picks is one the blocks name,
+-- or the entry: the step names none of its own (a tail call's, Sem.Tails).
+anyB : {a : Set} → (a → Bool) → List a → Bool
+anyB _ []       = False
+anyB p (x ∷ xs) = p x || anyB p xs
+{-# COMPILE AGDA2HS anyB #-}
+
+allB : {a : Set} → (a → Bool) → List a → Bool
+allB _ []       = True
+allB p (x ∷ xs) = p x && allB p xs
+{-# COMPILE AGDA2HS allB #-}
+
+knownT : Integer → List Block → Cases → Bool
+knownT entry bs cs = allB (λ t → eqI t entry || anyB (λ b → anyB (eqI t) (succsOf (bTerm b))) bs) (caseTargets cs)
+{-# COMPILE AGDA2HS knownT #-}
+
 stepAt : Passes → Bool → LiveCfg → List String → Integer → Integer → Maybe (Expr × Cases) → List Block → Maybe (List Block)
 stepAt _  _  _   _    _     _ Nothing         _  = Nothing
-stepAt ps ok cfg rets entry a (Just (x , cs)) bs = guardM (ok && retsKept cfg rets bs) (pruneM ps entry (psCases ps cfg bs a x cs))
+stepAt ps ok cfg rets entry a (Just (x , cs)) bs =
+  guardM (ok && retsKept cfg rets bs && knownT entry bs cs) (pruneM ps entry (psCases ps cfg bs a x cs))
 {-# COMPILE AGDA2HS stepAt #-}
 
 mutual

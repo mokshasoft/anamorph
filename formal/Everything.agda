@@ -98,6 +98,9 @@ import Anamorph.Flow.Pipeline.Control
 import Anamorph.Flow.Pipeline.Dse
 import Anamorph.Flow.Pipeline.Fold
 import Anamorph.Flow.Pipeline.Sound
+import Anamorph.Flow.Pipeline.Tails
+import Anamorph.Flow.Pipeline.Targets
+import Anamorph.Flow.Pipeline.Versions
 import Anamorph.Flow.Pipeline.Webs
 import Anamorph.Flow.Frame.Sp.Sound
 import Anamorph.Flow.Frame.Sp.Link
@@ -116,6 +119,7 @@ import Anamorph.Flow.Webs.Graph
 import Anamorph.Flow.Webs.Link
 import Anamorph.Flow.Control.Sim
 import Anamorph.Flow.Control.Link
+import Anamorph.Flow.Control.Targets
 import Anamorph.Flow.Prop.GraphSim
 import Anamorph.Flow.Prop.Splits
 import Anamorph.Flow.Prop.Theorem
@@ -136,6 +140,7 @@ import Anamorph.Flow.Live.Back
 import Anamorph.Prim.Names.Maps
 import Anamorph.Flow.Sem.Graph
 import Anamorph.Flow.Sem.Same
+import Anamorph.Flow.Sem.Tails
 import Anamorph.Flow.Live.Dse
 import Anamorph.Flow.Live.Link
 import Anamorph.Word.Slice

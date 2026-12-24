@@ -63,83 +63,13 @@ open import Anamorph.Flow.Sep.Link using (module SepLink)
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In; keyed)
+open import Anamorph.Flow.Pipeline.Versions using (module Versions) public
+open import Anamorph.Flow.Pipeline.Tails using (module VersionsT; module TailsCfg)
+open import Anamorph.Flow.Sem.Tails using (module TailsOf)
 
 map-fuse : ∀ {A B C : Set} (h : B → C) (g : A → B) (k : A → C) → (∀ x → h (g x) ≡ k x) → ∀ xs → map h (map g xs) ≡ map k xs
 map-fuse h g k e []       = refl
 map-fuse h g k e (x ∷ xs) = cong₂ _∷_ (e x) (map-fuse h g k e xs)
-
--- ---------------------------------------------------------------------------
--- The versions of a function, as midVersions makes them, by the
--- configurations of its entry.
-
-module Versions (ps : Passes) (mcAt : Integer → MidCfg)
-  -- casesFromTests's analysis, of each function: what it knows, what it picks
-  (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases))
-  -- splitPointers's configuration, of each function's blocks
-  (wcAt : Integer → List Block → WebCfg)
-  -- bound's configuration and what each switch keeps, of each function's blocks
-  (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer)) where
-  mOf : Func → MidCfg
-  mOf f = mcAt (fEntry f)
-
-  bcOf : Func → LiveCfg
-  bcOf f = bcAt (fEntry f) (fBlocks f)
-
-  kOf : Func → AddrMap (List Integer)
-  kOf f = kAt (fEntry f) (fBlocks f)
-
-  vB : Func → Func
-  vB f = MkFunc (fEntry f) (preWith ps (bcOf f) (fEntry f) (kOf f) (fBlocks f)) (fRets f)
-
-  vR : Func → Func
-  vR f = MkFunc (fEntry f) (kept (mcRowsOkR (mOf f)) (mcLiveR (mOf f)) (fRets f) (psDse ps (mcLiveR (mOf f))) (fBlocks (vB f))) (fRets f)
-
-  vC : Func → Func
-  vC f = MkFunc (fEntry f) (psSep ps (mcSep (mOf f)) (fBlocks (vR f))) (fRets f)
-
-  -- the variables' configuration and foldTemps's, of separation's blocks
-  lfOf : Func → LiveCfg
-  lfOf f = mcLiveF (mOf f) (fBlocks (vC f))
-
-  fcOf : Func → FoldCfg
-  fcOf f = mcFold (mOf f) (fBlocks (vC f))
-
-  vD1 : Func → Func
-  vD1 f = MkFunc (fEntry f) (kept (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psDse ps (lfOf f)) (fBlocks (vC f))) (fRets f)
-
-  vD2 : Func → Func
-  vD2 f = MkFunc (fEntry f) (kept (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psFold ps (fcOf f)) (fBlocks (vD1 f))) (fRets f)
-
-  vD3 : Func → Func
-  vD3 f = MkFunc (fEntry f) (psConst ps (fEntry f) (fBlocks (vD2 f))) (fRets f)
-
-  vD4 : Func → Func
-  vD4 f = MkFunc (fEntry f) (psThread ps (fEntry f) (fBlocks (vD3 f))) (fRets f)
-
-  vD5 : Func → Func
-  vD5 f = MkFunc (fEntry f) (psConds ps (fEntry f) (fBlocks (vD4 f))) (fRets f)
-
-  vD6 : Func → Func
-  vD6 f = MkFunc (fEntry f) (casesFrom ps (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (fEntry f)
-                              (fBlocks (vD5 f))) (fRets f)
-
-  vD7 : Func → Func
-  vD7 f = MkFunc (fEntry f) (kept (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psDse ps (lfOf f)) (fBlocks (vD6 f))) (fRets f)
-
-  wcOf : Func → WebCfg
-  wcOf f = wcAt (fEntry f) (fBlocks (vD7 f))
-
-  vD8 : Func → Func
-  vD8 f = MkFunc (fEntry f) (orKeep (fBlocks (vD7 f)) (websTryWith ps (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (wcOf f) (fBlocks (vD7 f)))) (fRets f)
-
-  -- the code that runs: its versions these
-  versions-eq : ∀ f → midVersionsWith ps (mOf f) (fRets f) (fEntry f) (fBlocks (vB f))
-              ≡ fBlocks (vR f) ∷ fBlocks (vC f) ∷ fBlocks (vD1 f) ∷ fBlocks (vD2 f) ∷ fBlocks (vD3 f) ∷ fBlocks (vD4 f) ∷ fBlocks (vD5 f) ∷ []
-  versions-eq f = refl
-
-  tail-eq : ∀ f → tailVersionsWith ps (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (fEntry f) (fBlocks (vD5 f))
-          ≡ fBlocks (vD6 f) ∷ fBlocks (vD7 f) ∷ []
-  tail-eq f = refl
 
 -- ---------------------------------------------------------------------------
 -- The theorem.
@@ -205,20 +135,9 @@ module MidSound (ps : Passes)
     sep-eq = sym (map-fuse (sepF′ scOf) vR vC sep-at prog0)
 
     module _ (G : Good) (gOk : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → RegFile.Ok (RFf k) (regs σ))
-             -- a tail call returns at least what its caller returns, in each version
-             (tsB  : SameLink.TailSub cfgO F RFo P E prog0 progB spMachO spNV)
-             (tsR  : SameLink.TailSub cfgO F RFo P E progB progR spMachO spNV)
-             (tsC  : ∀ {n tv f σ e a σ1} → lookupM (+ tv) (Prog.byEntry cfgO F RFo P E progR) ≡ HM.Just f
-                   → Graph.Runs cfgO F (RFo tv) (Prog.callsAt cfgO F RFo P E progR n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
-                   → ∀ m → elem m (fRets f) ≡ True → elem m (Prog.bodyRets cfgO F RFo P E progR a) ≡ True)
-             (tsD1 : SameLink.TailSub cfgF F RFf P E progC progD1 spMachF spNV)
-             (tsD2 : SameLink.TailSub cfgF F RFf P E progD1 progD2 spMachF spNV)
-             (tsD3 : SameLink.TailSub cfgF F RFf P E progD2 progD3 spMachF spNV)
-             (tsD4 : SameLink.TailSub cfgF F RFf P E progD3 progD4 spMachF spNV)
-             (tsD5 : SameLink.TailSub cfgF F RFf P E progD4 progD5 spMachF spNV)
-             (tsD6 : SameLink.TailSub cfgF F RFf P E progD5 progD6 spMachF spNV)
-             (tsD7 : SameLink.TailSub cfgF F RFf P E progD6 progD7 spMachF spNV)
-             (tsD8 : SameLink.TailSub cfgF F RFf P E progD7 progD8 spMachF spNV)
+             -- the first version's tail calls return at least what their
+             -- callers return (Sem.Tails): so every version's (Pipeline.Tails)
+             (tails0 : TailsOf.Of.TailsOK cfgO F RFo P E prog0)
              (wFrameF : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFf k) r v ρ n ≡ ρ n)
              (listed8 : ∀ c n → Prog.touchB cfgF F RFf P E progD8 c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
              -- each pass's premises, of each function, where its guard lets it run
@@ -242,6 +161,36 @@ module MidSound (ps : Passes)
                      → DseStage.DsePrem cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF tv (vD6 f) (lfOf f))
              (premD8 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD7 f))) ≡ True
                      → WebsStage.WebPrem cfgF F RFf P E progD7 progD8 selfPartF wFrameF listed8 spMachF spNV tv (vD7 f) (lfOf f) (wcOf f)) where
+
+
+      open VersionsT ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound mcAt L lookAt pickAt wcAt bcAt kAt
+        using (aB; aR; aC; aD1; aD2; aD3; aD4; aD5; aD6; aD7)
+
+      tails0F : TailsOf.Of.TailsOK cfgF F RFf P E prog0
+      tails0F = TailsCfg.tails-cfg cfgO cfgF F RFo RFf P E (clobOF (Std [])) prog0 tails0
+
+      tsB : SameLink.TailSub cfgO F RFo P E prog0 progB spMachO spNV
+      tsB {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E prog0 tails0 {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsR : SameLink.TailSub cfgO F RFo P E progB progR spMachO spNV
+      tsR {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E progB (TailsOf.Mapped.tails-map cfgO F RFo P E prog0 vB (λ _ → refl) (λ _ → refl) aB tails0) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsC : SameLink.TailSub cfgO F RFo P E progR progC spMachO spNV
+      tsC {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E progR (TailsOf.Mapped.tails-map cfgO F RFo P E prog0 vR (λ _ → refl) (λ _ → refl) aR tails0) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD1 : SameLink.TailSub cfgF F RFf P E progC progD1 spMachF spNV
+      tsD1 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progC (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vC (λ _ → refl) (λ _ → refl) aC tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD2 : SameLink.TailSub cfgF F RFf P E progD1 progD2 spMachF spNV
+      tsD2 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD1 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD1 (λ _ → refl) (λ _ → refl) aD1 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD3 : SameLink.TailSub cfgF F RFf P E progD2 progD3 spMachF spNV
+      tsD3 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD2 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD2 (λ _ → refl) (λ _ → refl) aD2 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD4 : SameLink.TailSub cfgF F RFf P E progD3 progD4 spMachF spNV
+      tsD4 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD3 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD3 (λ _ → refl) (λ _ → refl) aD3 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD5 : SameLink.TailSub cfgF F RFf P E progD4 progD5 spMachF spNV
+      tsD5 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD4 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD4 (λ _ → refl) (λ _ → refl) aD4 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD6 : SameLink.TailSub cfgF F RFf P E progD5 progD6 spMachF spNV
+      tsD6 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD5 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD5 (λ _ → refl) (λ _ → refl) aD5 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD7 : SameLink.TailSub cfgF F RFf P E progD6 progD7 spMachF spNV
+      tsD7 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD6 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD6 (λ _ → refl) (λ _ → refl) aD6 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD8 : SameLink.TailSub cfgF F RFf P E progD7 progD8 spMachF spNV
+      tsD8 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD7 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD7 (λ _ → refl) (λ _ → refl) aD7 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
 
       pB : Pass G _ _ _ _
       pB = BoundStage.PrePass.prePass cfgO F RFo P E FOo prog0 progB spMachO spNV selfPartO ps eBound ePrune
