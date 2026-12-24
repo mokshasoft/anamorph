@@ -455,7 +455,10 @@ each depth, so they are no longer premises. Premises:
 - **What a call clobbers**, as for the other passes' links (`selfPart`,
   `modesClob`), and the liveness's overlaps: a name overlaps
   itself (`ovSelf`). No call's writes reach the stack pointer or sp0
-  (`spKept`, `sp0Kept`), what a function
+  (`spKept`, `sp0Kept`: proved of the model, `Model.Conv`'s `kept-touch`,
+  where the clobbers are `Model.clobbersOf`, which the configuration and
+  `IR.hs`'s `callClobbers` are, and its law `keptOk` holds, asked of
+  every model in `test/Regs.hs`), what a function
   returns overlaps neither (`retsPlain`), and sp0 is no machine register
   (`sp0Out`): the convention checker's.
 - **The stack pointer is at most 64 bits** (`B64`), the depth's width.

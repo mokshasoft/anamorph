@@ -211,3 +211,54 @@ guardDef : List (String × String) → (Integer → Integer → String → Strin
 guardDef bases f a i v = if any (λ p → fst p == f a i v && snd p == v) bases then f a i v else v
 {-# COMPILE AGDA2HS guardDef #-}
 
+
+-- ---------------------------------------------------------------------------
+-- What a call may change (IR.hs's callClobbers)
+
+-- A name whose bits meet one of ks: a write of it may reach them.
+meets : Rows → List String → String → Bool
+meets _  []       _ = False
+meets rs (k ∷ ks) n = elem k (overlapsOf rs n) || meets rs ks n
+{-# COMPILE AGDA2HS meets #-}
+
+keepOne : Bool → String → List String → List String
+keepOne True  x r = x ∷ r
+keepOne False _ r = r
+{-# COMPILE AGDA2HS keepOne #-}
+
+-- The names of ns not among ks.
+without : List String → List String → List String
+without _  []       = []
+without ks (n ∷ ns) = keepOne (not (elem n ks)) n (without ks ns)
+{-# COMPILE AGDA2HS without #-}
+
+-- The names of ns whose bits meet none of kept.
+apart : Rows → List String → List String → List String
+apart _  _    []       = []
+apart rs kept (n ∷ ns) = keepOne (not (meets rs kept n)) n (apart rs kept ns)
+{-# COMPILE AGDA2HS apart #-}
+
+-- The caller-save registers (save), or with a convention of its own every
+-- machine register (regs) whose bits meet none of kept (the stack
+-- pointer and sp0: a call returns with them as they were); but those the
+-- call keeps (ks).
+clobbersOf : Rows → List String → List String → List String → Bool → List String → List String
+clobbersOf _  _    save _    False ks = without ks save
+clobbersOf rs kept _    regs True  ks = without ks (apart rs kept regs)
+{-# COMPILE AGDA2HS clobbersOf #-}
+
+convOwn : Conv → Bool
+convOwn (Std _) = False
+convOwn (Own _) = True
+{-# COMPILE AGDA2HS convOwn #-}
+
+convKeeps : Conv → List String
+convKeeps (Std ks) = map regName ks
+convKeeps (Own ks) = map regName ks
+{-# COMPILE AGDA2HS convKeeps #-}
+
+-- The model's law: no caller-save register meets kept (test/Regs.hs).
+keptOk : Rows → List String → List String → Bool
+keptOk _  _    []       = True
+keptOk rs kept (n ∷ ns) = not (meets rs kept n) && keptOk rs kept ns
+{-# COMPILE AGDA2HS keptOk #-}

@@ -21,6 +21,7 @@ module Disasm.IR
   , atDevice
   , callChanges
   , callClobbers
+  , keptNames
   , callPushes
   , Control(..)
   , rmIO
@@ -39,6 +40,7 @@ module Disasm.IR
   , sext
   ) where
 
+import qualified Anamorph.Flow.Model as AM
 import           Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust)
@@ -472,11 +474,24 @@ callPushes rm c = case c of { Std _ -> rmCallPush rm; Own _ -> 0 }
 -- of a whole that a callee changes one half of, only that half is here.
 -- (So what may have changed is everything that overlaps one of these, and
 -- what is certainly no longer needed is their parts.)
+--
+-- A call returns with the stack pointer and sp0 as they were: a
+-- convention of its own changes no register that meets them (the
+-- proved Anamorph.Flow.Model.clobbersOf, which this is; its law
+-- 'keptOk', that no caller-save register meets them, asked of every model
+-- in test/Regs.hs, gives framePass's spKept).
 callClobbers :: RegModel -> Conv -> [String]
 callClobbers rm c = case c of
-  Std [] -> rmCallerSave rm
-  Std ks -> filter (`notElem` map someName ks) (rmCallerSave rm)
-  Own ks -> filter (`notElem` map someName ks) (M.keys (rmRegs rm))
+  Std ks -> clobbersBy rm False (map someName ks)
+  Own ks -> clobbersBy rm True (map someName ks)
+
+-- | 'callClobbers' of a convention its own or not, and the names it keeps.
+clobbersBy :: RegModel -> Bool -> [String] -> [String]
+clobbersBy rm = AM.clobbersOf (viewRows (rmViews rm)) (keptNames rm) (rmCallerSave rm) (M.keys (rmRegs rm))
+
+-- | What every call keeps: the stack pointer and sp0.
+keptNames :: RegModel -> [String]
+keptNames rm = maybe [] pure (rmSP rm) ++ ["sp0"]
 
 -- | All a call may change: those registers, and the variables its results
 -- are given to. What is known before a call does not hold of them after it.

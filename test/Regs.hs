@@ -29,11 +29,12 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
-import           Disasm.Decompile.Flow (rowsOkOf, spPartOk)
+import           Disasm.Decompile.Flow (keptOkOf, rowsOkOf, spPartOk)
 import           Disasm.IR
   ( RegModel
         ( rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP, rmViews, rmVirtual )
   , Views(viewRows)
+  , callClobbers
   , rmOverlaps
   , rmParts
   , rmSplit
@@ -63,6 +64,10 @@ regTests = testGroup "register files"
                 (once (all (\r -> not (rowsOkOf rm (r : viewRows (rmViews rm)))) (take 1 (viewRows (rmViews rm)))))
             , testProperty (isaName isa ++ " a stack pointer that is a part, of a whole its parts make (the proved spCanon's)")
                 (once (spPartOk rm))
+            , testProperty (isaName isa ++ " no caller-save register meets the stack pointer or sp0 (the proved spKept's keptOk)")
+                (once (keptOkOf rm))
+            , testProperty (isaName isa ++ " no call of its own convention changes the stack pointer")
+                (once (all (\n -> n `notElem` callClobbers rm (T.Own [])) (catMaybes [rmSP rm] ++ concatMap (rmOverlaps rm) (catMaybes [rmSP rm]))))
             , testProperty (isaName isa ++ " register names are C identifiers")
                 (once (filter (\n -> not (identifier n || rmVirtual rm n)) (M.keys (rmRegs rm)) === []))
             ]

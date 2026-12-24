@@ -22,6 +22,7 @@ module Disasm.Decompile.Flow
   , rowsOkA
   , rowsOkOf
   , spPartOk
+  , keptOkOf
   , widthsOneOf
   , liveness
   , liveIn
@@ -59,7 +60,6 @@ import           Disasm.Decompile.Bridge
   , blocksFrom
   , blockU
   , controlBack
-  , convB
   , exprB
   , regU
   , stmtB
@@ -79,6 +79,7 @@ import           Disasm.IR
   , Views(viewRows)
   , atDevice
   , callClobbers
+  , keptNames
   , rmCallerSave
   , rmIO
   , rmOverlaps
@@ -285,7 +286,7 @@ liveCfgA cfg = A.MkLiveCfg
   , A.lcIO       = rmIO rm
   , A.lcIoRead   = \u -> case exprB u of SomeExpr e -> ioRead rm (lcUnit cfg) (Lo.exact e)
   , A.lcDrop     = \_ _ -> True
-  , A.lcClobbers = callClobbers rm . convB
+  , A.lcClobbers = \c -> AM.clobbersOf rows (keptNames rm) (rmCallerSave rm) (M.keys (rmRegs rm)) (AM.convOwn c) (AM.convKeeps c)
   , A.lcAll      = lcAll cfg
   , A.lcAtRet    = lcAtRet cfg . map argB
   , A.lcCallRd   = lcCallRd cfg . exprB
@@ -319,6 +320,13 @@ spPartOk rm = and [ not (null sp') && w `notElem` sp' && "sp0" `notElem` sp'
                   | Just sp <- [L.rmSP rm], (w, ps) <- rows, sp `elem` ps, w /= sp
                   , let sp' = AM.splitOf rows (regAtA rm) w ]
   where rows = viewRows (rmViews rm)
+
+-- | No caller-save register meets the stack pointer or sp0: with the
+-- clobbers 'Anamorph.Flow.Model.clobbersOf' gives, no call's writes reach
+-- them (formal/Anamorph/Flow/Model/Conv.agda, kept-touch: framePass's
+-- spKept and sp0Kept).
+keptOkOf :: RegModel -> Bool
+keptOkOf rm = AM.keptOk (viewRows (rmViews rm)) (keptNames rm) (rmCallerSave rm)
 
 -- | One width per name over a function's versions and the names propagation
 -- may make of their registers and the machine's, the machine's registers

@@ -6,6 +6,7 @@ import           Anamorph.IR.Expr (Reg(regName, regW), W, eqW)
 import           Anamorph.IR.Stmt
   ( Arg(argReg, argVal)
   , Block(bStmts, bTerm)
+  , Conv(Own, Std)
   , Res(resReg, resVar)
   , Stmt(Assign, Call)
   , Term(TRet)
@@ -164,4 +165,40 @@ guardDef bases f a i v
         (\ p -> (Prelude.==) (fst p) (f a i v) && (Prelude.==) (snd p) v)
         bases
       then f a i v else v
+
+meets :: Rows -> [String] -> String -> Bool
+meets _ [] _ = False
+meets rs (k : ks) n = elem k (overlapsOf rs n) || meets rs ks n
+
+keepOne :: Bool -> String -> [String] -> [String]
+keepOne True x r = x : r
+keepOne False _ r = r
+
+without :: [String] -> [String] -> [String]
+without _ [] = []
+without ks (n : ns) = keepOne (not (elem n ks)) n (without ks ns)
+
+apart :: Rows -> [String] -> [String] -> [String]
+apart _ _ [] = []
+apart rs kept (n : ns)
+  = keepOne (not (meets rs kept n)) n (apart rs kept ns)
+
+clobbersOf ::
+           Rows ->
+             [String] -> [String] -> [String] -> Bool -> [String] -> [String]
+clobbersOf _ _ save _ False ks = without ks save
+clobbersOf rs kept _ regs True ks = without ks (apart rs kept regs)
+
+convOwn :: Conv -> Bool
+convOwn (Std _) = False
+convOwn (Own _) = True
+
+convKeeps :: Conv -> [String]
+convKeeps (Std ks) = map (\ r -> regName r) ks
+convKeeps (Own ks) = map (\ r -> regName r) ks
+
+keptOk :: Rows -> [String] -> [String] -> Bool
+keptOk _ _ [] = True
+keptOk rs kept (n : ns)
+  = not (meets rs kept n) && keptOk rs kept ns
 
