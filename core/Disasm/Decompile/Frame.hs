@@ -19,7 +19,7 @@ module Disasm.Decompile.Frame
 import qualified Anamorph.Flow.Frame.Slots as AS
 import qualified Anamorph.Flow.Frame.Sp as A
 import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine), dse)
-import qualified Anamorph.IR.Expr as AE (Expr(MemE), W(W16, W32, W64, W8))
+import qualified Anamorph.IR.Expr as AE (Expr(MemE), W(W16, W32, W64, W8), Reg(regName))
 import qualified Anamorph.IR.Stmt as US (Block)
 import           Data.List (nub, sortOn, tails)
 import qualified Data.Map.Strict as M
@@ -418,12 +418,25 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
           -- argument or result, in bytes, growing down), its regions are
           -- the slots that overlap one another, each a variable where its
           -- bytes make a width; the Agda checks them and rewrites.
-          plain = not escaped && unitBits == 8 && rmStackDown rm && null hidden && null passed && null stackRead && null leaves
+          plain = not escaped && unitBits == 8 && rmStackDown rm && null passed && null stackRead && null leaves
                   && and [ null (osLeaves (onStack (SomeExpr t))) | b <- bs1, Call t _ _ _ <- bStmts b ]
                   && not (any (\(c, _, _) -> isIncoming rm c) accesses)
           regionsA = [ AS.MkRegion c w (slotName rm c) | (c, e) <- components [ (c, c + unitsIn 8 n) | (c, n, _) <- accesses ]
                                                        , Just w <- [lookup (e - c) [(1, AE.W8), (2, AE.W16), (4, AE.W32), (8, AE.W64)]] ]
-          viaAgda = if plain then AS.slotsRewrite scA regionsA (map blockU bs1) else Nothing
+          -- Step 3b: a save's slot is a region too (`local_c := r4`, and
+          -- `r4 := local_c` before a return); the saved register is not
+          -- live at a return (the caller's call rule keeps it: Link), so
+          -- the Agda's dse, proved, drops the restore, then the save.
+          hiddenNs  = S.fromList [ x | (_, _, x) <- hidden ]
+          saveVars  = S.fromList [ AS.rgName g | g <- regionsA, any (\(c, _, _) -> c == AS.rgOff g) hidden ]
+          cfgS      = (liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = everything, lcAtRet = const (atReturn `S.difference` hiddenNs)
+                                        , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits })
+                        { L.lcDrop = \r _ -> AE.regName r `S.member` (hiddenNs `S.union` saveVars) }
+          viaAgda = if plain then fmap (L.dse cfgS . L.dse cfgS) (AS.slotsRewrite scA regionsA (map blockU bs1))
+else Nothing
+          -- (a save's variable, its save and restores gone, is none)
+          usedRegions us = [ g | g <- regionsA, AS.rgName g `S.notMember` saveVars
+                                               || AS.rgName g `elem` map AE.regName (concatMap A.regsIn us) ]
           callsOnly st = case st of
             Call t ks args res ->
               [ Intrinsic (stackSpAt (stackBase rm ks (signedAt k k'))) | shared, Arg r k@(Const k') <- args, regName r == "@sp" ]
@@ -431,9 +444,9 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
             _ -> [st]
       in case viaAgda of
        Just us ->
-         Frame [ b { bStmts = concatMap callsOnly (bStmts b) ++ restore (bTerm b) } | b <- blocksFrom bs1 us ] []
-               (M.fromList [ (AS.rgName g, fromInteger (8 * AS.bytesOf (AS.rgW g))) | g <- regionsA ])
-               (M.fromList [ (AS.rgName g, AS.rgOff g) | g <- regionsA ])
+         Frame [ b { bStmts = concatMap callsOnly (bStmts b) ++ restore (bTerm b) } | b <- blocksFrom bs1 us ] (nub [ x | (_, _, x) <- hidden ])
+               (M.fromList [ (AS.rgName g, fromInteger (8 * AS.bytesOf (AS.rgW g))) | g <- usedRegions us ])
+               (M.fromList [ (AS.rgName g, AS.rgOff g) | g <- usedRegions us ])
                [] atEntry Nothing range [] escaped
        Nothing ->
         Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
