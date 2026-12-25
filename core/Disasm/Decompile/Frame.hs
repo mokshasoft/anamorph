@@ -340,7 +340,8 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
             | Just s <- writePart e c = Just [s]
             | inside@(_ : _) <- [ (nm, x) | (x, nm) <- M.toList locals, holds slot x ], sets variables slot =
                 -- (the value once: it may read memory, or the variables)
-                let v       = Reg (slotName rm c ++ "_w") (widthOf e)
+                -- (named by its width too: one width per name, plan 0.16 item 6)
+                let v       = Reg (slotName rm c ++ "_w" ++ show (bitsW (widthOf e))) (widthOf e)
                     (s0, u) = case e of { Const _ -> ([], e); _ -> ([Set v e], RegE v) }
                 in Just (s0 ++ [ Set (Reg nm w) (resize w (Shift Shr u (bitNo (fromInteger (c' - c) * unitBits))))
                                | (nm, (c', n)) <- inside, Just (SomeW w) <- [someW n] ])

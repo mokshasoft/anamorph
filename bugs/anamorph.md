@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-228 root causes. A row with two finders counts for the first, which found
+229 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 59, lift 54, pass 44, print 30, test 28, simp 6, build 5,
+By place: conv 59, lift 54, pass 45, print 30, test 28, simp 6, build 5,
 struct 2.
 
-By what found them: trip 67, random 30, cpu 22, prop 22, replace 20, read
+By what found them: trip 67, random 31, cpu 22, prop 22, replace 20, read
 15, proof 20, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 63, missing 43, width 40, extent 24, name 17, order 12,
+By kind: assume 63, missing 43, width 41, extent 24, name 17, order 12,
 unknown 10, twice 7, cost 6, undefined 6.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 24; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 25; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 76, all 69, Thumb-2 35, x86 32, Hexagon 23, ARMv7-A 5.
+By architecture: C28x 76, all 70, Thumb-2 35, x86 32, Hexagon 23, ARMv7-A 5.
 
 Place and what found them:
 
@@ -35,13 +35,13 @@ Place and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 7 | 59 |
-| pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 11 | 44 |
+| pass | 16 | 5 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 11 | 45 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 9 | 6 | 3 | 1 | 9 |  |  |  |  |  |  |  | 28 |
-| all | 67 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 20 | 228 |
+| all | 67 | 31 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 20 | 229 |
 
 Kind and what found them:
 
@@ -49,7 +49,7 @@ Kind and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
 | assume | 14 | 7 | 9 | 3 | 7 | 4 | 2 |  | 3 |  |  | 14 | 63 |
-| width | 9 | 4 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 40 |
+| width | 9 | 5 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 41 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
 | order | 4 |  | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 12 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 20 | 228 |
+| all | 67 | 31 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 20 | 229 |
 
 What they say:
 
@@ -290,6 +290,7 @@ What they say:
 | pass | all | proof | assume | 0.16 | dse dropped a call's result that gives a machine register to another variable (`r1 := r0` after the call) as one that gives a register to itself, when the register was not live after: the variable, live, kept the value from before the call. Only a result given to itself changes nothing; no output had another (the round trips give the same C). Found proving the call once the semantics' call set its results (`Flow.Sem` had left them out, so the proofs were in a meaning that is not the program's). Such a result is now kept (`keptRes`, a test now) |
 | pass | all | proof | name | 0.16 | the name propagation gave a flag's copy (`flagVar`: the flag, its dots made `_`) could be a name of the program: a local's flag `local.10` was copied to `local_10`, a frame slot's variable, and propagation took the slot for its own copy and did not keep it equal (Keeps leaves its fresh names free). No round trip output had a flag of such a name; found proving the call rule, where no name of the program may be propagation's. A copy's name now ends in `_` (`cc_eq_`), which no name of the program does (`freshShaped`, the Props tests' expected copies changed) |
 | pass | all | proof, trip | assume | 0.16 | a frame whose address escapes was printed as a C array of its own (`frame[...]`), right only if no pointer into it ever left it, which the binary does not promise: a function's stack arguments were the slots it read at `sp0 + c`, but `va_arg` reads them through a pointer, so a variadic callee's were too few and its caller dropped the stores of the rest (x86 8 builds of 8). Found planning the convention's check (item 5: a pointer made of sp0 may reach anything), the round trip of a variadic program written for it (`61_varargs_sum`) failed. The stack where a frame's address escapes, or a callee's does, is now one C array laid out as the machine's (`stack.c`, `stack_sp` told at each call, plan 0.16 item 5) |
+| pass | all | random | width | 0.16 | framePass's temporary for a write that covers several slot variables (`local_18_w`) had one name at every width the slot was written at: a frame written there at 64 bits and at 32 had one name of two widths, which the typed IR forbids (the proofs take one width per name) and an interpreter that wraps at a name's width read wrong. No round trip output had such a temporary (later passes fold it). Found by a random interpreter test of framePass written before proving its step 3 (`propFrame`). The temporary's name now says its width (`local_18_w32`) |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |
 | conv | all | proof | assume | 0.16 | after a call that clobbers a part of a register but not the register it is part of, `separate` held the part as in both variables, as for a part clobbered with its whole: a read of the whole after the call read the whole's variable, the part's bits in it from before the call, not what the callee left. The models' conventions clobber every part of a register when they clobber one, so only bits that hold no value differed, and no output showed one; found proving the call. Such a part is now held in its own variable (a test now) |

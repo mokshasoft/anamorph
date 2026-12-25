@@ -52,6 +52,11 @@ import           Disasm.Decompile.Flow
   , stmtNames
   , threadJumps
   )
+import           Disasm.Decompile.Frame
+  ( Frame(frBlocks, frNote, frSaved)
+  , OnStack(OnStack)
+  , framePass
+  )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.RunC (runC)
 import           Disasm.Decompile.Storage (separate, separateSigs)
@@ -113,6 +118,7 @@ import           Test.Tasty.QuickCheck
   , elements
   , forAll
   , frequency
+  , label
   , listOf1
   , oneof
   , shrinkList
@@ -128,6 +134,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   [ adjustOption (max (QuickCheckTests 20000)) (testProperty "simplifyE keeps the value" propSimplify)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
+  , adjustOption (max (QuickCheckTests 3000))  (testProperty "framePass keeps the meaning of a frame that never escapes" propFrame)
   , testProperty "propagation stays small (doubling chain)" propChain
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "function graphs are closed" propClosed)
   , testProperty "function graphs are closed: link register returns" propLinkReturn
@@ -811,6 +818,116 @@ propPasses (TProg tbs) rs =
                        ++ [ check n (observe (runBlocks testCfg { cfgClobber = const [] } 4000 0 (map junkAfterCalls b)
                                                     (if n `elem` overlapping then st else apartSt st))) | (n, b) <- blockStages ]
                        ++ [ check n (observe (runC testCfg 40000 c (apartSt st))) | (n, c) <- cStages ] )
+       _ -> property Discard
+
+-- ---------------------------------------------------------------------------
+-- framePass (plan 0.16, item 5, before its step 3 is proved): random code
+-- with a frame whose address never escapes, its slots read and written at
+-- widths that overlap, run before and after; the frame's memory is not
+-- seen (the slots become variables), all else is
+-- ---------------------------------------------------------------------------
+
+newtype FProg = FProg [TBlock]
+instance Show FProg where
+  show (FProg bs) = intercalate "\n" (map show bs)
+instance Arbitrary FProg where
+  arbitrary = do
+    n <- choose (1, 6)
+    body <- mapM (genFBlock n) [0 .. n - 1]
+    -- the frame filled first, so no slot is read before it is written
+    fill <- vectorOf 4 (elements tRegs)
+    -- and r3, which calls keep, saved past it and put back at each return
+    let pro = Block fEntry ([T.Set fSp (T.Bin T.Sub (T.RegE fSp) (T.cnst (fSize + 8)))]
+                            ++ [ T.Store (fSlot (8 * k)) (T.RegE r) | (k, r) <- zip [0 ..] fill ]
+                            ++ [ T.Store (fSlot fSize) (T.RegE (tRegs !! 3)) ]) (TTFall (addr 0))
+        epi b = case bTerm b of
+          TTRet _ -> b { bStmts = bStmts b ++ [ T.Set (tRegs !! 3) (T.MemE (fSlot fSize))
+                                                , T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst (fSize + 8))) ] }
+          _ -> b
+    pure (FProg (pro : map epi body))
+  shrink (FProg bs) =
+    [ FProg [ if bStart b == bStart x then x { bStmts = ss } else b | b <- bs ]
+    | x <- drop 1 bs, ss <- shrinkList (const []) (bStmts x) ]
+
+fSp :: T.Reg 'T.W64
+fSp = T.Reg "sp" T.SW64
+
+fEntry :: Word64
+fEntry = 0xF000
+
+fSize :: Integer
+fSize = 32
+
+fSlot :: Integer -> T.Expr 'T.W64
+fSlot c = T.Bin T.Add (T.RegE fSp) (T.cnst c)
+
+genFBlock :: Int -> Int -> Gen TBlock
+genFBlock n i = do
+  Block a ss t <- genTBlock n i
+  extra <- choose (1, 4) >>= \k -> vectorOf k genFStmt
+  mixed <- shuffleIn ss extra
+  -- sometimes a push and a pop around it all (the frame's other slots
+  -- then 16 further from the stack pointer)
+  pushed <- frequency [(3, pure Nothing), (1, Just <$> ((,) <$> elements tRegs <*> elements tRegs))]
+  pure $ case pushed of
+    Nothing -> Block a mixed t
+    Just (r, r') ->
+      Block a ([T.Set fSp (T.Bin T.Sub (T.RegE fSp) (T.cnst 16)), T.Store (fSlot 0) (T.RegE r)]
+               ++ map (T.mapStmtExprs deeper) mixed
+               ++ [T.Set r' (T.MemE (fSlot 0)), T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst 16))]) t
+  where
+    shuffleIn xs [] = pure xs
+    shuffleIn [] ys = pure ys
+    shuffleIn (x : xs) (y : ys) = do
+      b <- choose (False, True)
+      if b then (x :) <$> shuffleIn xs (y : ys) else (y :) <$> shuffleIn (x : xs) ys
+
+-- | A slot's address with the stack pointer 16 lower.
+deeper :: T.Expr w -> T.Expr w
+deeper = T.mapExpr (\e -> case e of
+  T.Bin T.Add (T.RegE r) (T.Const c) | T.regName r == "sp" -> T.Bin T.Add (T.RegE r) (T.Const (c + 16))
+  _ -> e)
+
+-- | A slot written or read, at a width and an offset that fits the frame
+-- (aligned or not; now and then in the save's slot).
+genFStmt :: Gen T.Stmt
+genFStmt = do
+  w <- elements [1, 2, 4, 8 :: Integer]
+  c <- frequency [(6, (* w) <$> choose (0, fSize `div` w - 1)), (2, choose (0, fSize - w)), (1, choose (0, fSize + 8 - w))]
+  r <- elements tRegs
+  let at = fSlot c
+  elements $ case w of
+    1 -> [T.Store at (T.resize T.SW8 (T.RegE r)), T.Set r (T.ZExt (T.MemE at :: T.Expr 'T.W8))]
+    2 -> [T.Store at (T.resize T.SW16 (T.RegE r)), T.Set r (T.ZExt (T.MemE at :: T.Expr 'T.W16))]
+    4 -> [T.Store at (T.resize T.SW32 (T.RegE r)), T.Set r (T.ZExt (T.MemE at :: T.Expr 'T.W32))]
+    _ -> [T.Store at (T.RegE r), T.Set r (T.MemE at)]
+
+fRm :: RegModel
+fRm = testRm { rmSP = Just "sp", rmCallerSave = concatMap withParts (take 3 regNames), rmViews = views ([ (w, map T.someName ps) | (w, ps) <- tViews ] ++ [("sp", [])])
+             , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- "sp" : regNames ] ++ concatMap snd tViews) }
+
+propFrame :: FProg -> RState -> Property
+propFrame (FProg tbs) rs =
+  let fr  = framePass fRm 8 (const (OnStack [] [])) [] fEntry tbs
+      out = frBlocks fr
+      st0 = toSt rs
+      spV = 0x100000
+      st  = st0 { stRegInit = \r -> if r == "sp" || r == "sp0" then spV else stRegInit st0 r }
+      -- (the lowered IR wraps a value at its register's width: a slot's
+      -- variable has its own)
+      widths = M.fromList [ (T.regName r, T.bitsW (T.regW r)) | b <- out, T.Set r _ <- bStmts b ]
+      cfg = testCfg { cfgBits = \r -> M.findWithDefault (cfgBits testCfg r) r widths }
+      -- (after it, what a call destroys holds junk, read or not, as in
+      -- 'propPasses': a part's write merges into its destroyed whole)
+      run c bs = case runBlocks c 400 fEntry bs st of
+        Done st' evs vs -> Obs vs evs [ m | m@(a, _) <- M.toList (stMem st'), a < spV - fSize - 128 || a >= spV + 64 ]
+        o -> observe o
+      ref = run cfg (map (lowered . onWholes) tbs)
+      after = run cfg { cfgClobber = const [] } (map (junkAfterCalls . lowered . onWholes) out)
+  in case ref of
+       Obs{} -> label (maybe (if null (frSaved fr) then "slots variables" else "slots variables, a save hidden") (const "frame left as memory") (frNote fr))
+              $ counterexample (maybe "" ("frame: " ++) (frNote fr) ++ "\noutput:\n" ++ intercalate "\n" (map show out)
+                                ++ "\nbefore: " ++ show ref ++ "\nafter:  " ++ show after) (after == ref)
        _ -> property Discard
 
 -- ---------------------------------------------------------------------------
