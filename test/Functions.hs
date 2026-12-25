@@ -26,7 +26,11 @@ import           Disasm.Decompile
 import           Disasm.Decompile.Bridge (blockU)
 import           Disasm.Decompile.CFG (BlockOf(Block), TBlock, TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Flow (widthsOneOf)
-import           Disasm.Decompile.Frame (Frame(frBlocks, frEscaped, frIncoming, frNote), OnStack(OnStack), framePass)
+import           Disasm.Decompile.Frame
+  ( Frame(frBlocks, frEscaped, frIncoming, frNote)
+  , OnStack(OnStack)
+  , framePass
+  )
 import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refOld))
 import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name), todo)
