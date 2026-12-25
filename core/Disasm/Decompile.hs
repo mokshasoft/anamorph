@@ -81,6 +81,7 @@ import           Disasm.Decompile.Frame
   , isStackArg
   , slotName
   , stackArg
+  , stackSpAt
   )
 import           Disasm.Decompile.Pointers
   ( Kind(Floating, Signed, Unsigned)
@@ -102,6 +103,7 @@ import           Disasm.Decompile.Print
   , cExprs
   , ctype
   , floatVotes
+  , frameExtent
   , frameStorage
   , globalsOf
   , hexA
@@ -566,9 +568,15 @@ decompileWith isa sem img valid prog entry =
       sharedDecl
         | frEscaped frame || any telling (concatMap bStmts bs3) =
             [ "extern uint" ++ show unitBits ++ "_t stack_[];"
-            , "extern " ++ ctype (rmAddrBits rm) ++ " stack_sp;"
-            , ctype (rmAddrBits rm) ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack */" ]
+            , "extern volatile " ++ ctype (rmAddrBits rm) ++ " stack_sp;"
+            , ctype (rmAddrBits rm) ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack */"
+            -- past the whole frame, as the machine's stack pointer is at
+            -- its farthest: what interrupts it (or what it calls before it
+            -- says where) is beyond it
+            , stackSpAt (if rmStackDown rm then fst extent else snd extent) ++ ";" ]
         | otherwise = []
+      extent = frameExtent unitBits (frSpRange frame)
+                 ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
       telling st = case st of { T.Intrinsic t -> "stack_sp = " `isPrefixOf` t; _ -> False }
       -- what the C does not do
       unsaid   = listToMaybe ([ maybe "its stack" id (frNote frame) | null (frAtEntry frame), not (null ann) ]

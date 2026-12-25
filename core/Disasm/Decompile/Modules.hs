@@ -51,7 +51,7 @@ files isa notes ps =
       [ "#include <stdint.h>"
       , "/* the program's stack, as the machine's: every frame whose address escapes is in it */"
       , unitT ++ " stack_[0x" ++ showHex stackUnits "" ++ "];"
-      , addrT ++ " stack_sp = (" ++ addrT ++ ")(uintptr_t)&stack_[" ++ (if rmStackDown rm then "0x" ++ showHex stackUnits "" else "0") ++ "];" ]
+      , "volatile " ++ addrT ++ " stack_sp = (" ++ addrT ++ ")(uintptr_t)&stack_[" ++ (if rmStackDown rm then "0x" ++ showHex stackUnits "" else "0") ++ "];" ]
       where addrT = "uint" ++ show (head ([ n | n <- [8, 16, 32], rmAddrBits rm <= n ] ++ [64 :: Int])) ++ "_t"
     unitT = case isaUnit isa of { ByteAddressed -> "uint8_t"; WordAddressed n -> "uint" ++ show n ++ "_t" }
     stackUnits = case isaUnit isa of { ByteAddressed -> 0x10000; WordAddressed _ -> 0x800 } :: Integer

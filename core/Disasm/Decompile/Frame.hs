@@ -406,7 +406,7 @@ framePassS shared rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> r
           -- a function that tells its callees their stack pointer puts the
           -- shared stack's back as it found it when it returns, for a
           -- caller that does not tell (one not decompiled)
-          tells = shared && or [ True | b <- bs1, Call _ _ args _ <- bStmts b, Arg r _ <- args, regName r == "@sp" ]
+          tells = shared && (escaped || or [ True | b <- bs1, Call _ _ args _ <- bStmts b, Arg r _ <- args, regName r == "@sp" ])
           restore t = case t of { TTRet _ | tells -> [Intrinsic "stack_sp = sp0"]; _ -> [] }
       in Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])

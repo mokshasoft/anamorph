@@ -31,6 +31,7 @@ module Disasm.Decompile.Print
   , viaPointers
   , arraysOf
   , arrayDecls
+  , frameExtent
   , frameStorage
   , cWidth
   , ctype
@@ -152,10 +153,27 @@ frameStorage addrBits unitBits down (spLo, spHi) es
       Bin Sub (RegE "sp0") (Const k) -> Just (negate (signed64 k))
       _ -> Nothing
     signed64 k = let m = k `mod` 2 ^ (64 :: Int) in if m >= 2 ^ (63 :: Int) then m - 2 ^ (64 :: Int) else m
-    lo0  = minimum (0 : spLo : [ k | (k, _) <- offs ])
-    hi0  = maximum (0 : spHi : [ k + n | (k, n) <- offs ])
+    (lo0, hi0) = frameExtent unitBits (spLo, spHi) es
     lo   = if down then lo0 - (lo0 `mod` 16) else lo0
     size = (hi0 - lo + 15) `div` 16 * 16
+
+-- | The frame's extent from the stack pointer on entry: the lowest and
+-- highest offset the stack pointer takes or an access through @sp0@ reaches.
+frameExtent :: Int -> (Integer, Integer) -> [Expr] -> (Integer, Integer)
+frameExtent unitBits (spLo, spHi) es =
+  (minimum (0 : spLo : [ k | (k, _) <- offs ]), maximum (0 : spHi : [ k + n | (k, n) <- offs ]))
+  where
+    offs  = [ (k, n) | e <- es, x <- universeE e, Just (k, n) <- [access x] ]
+    access x = case x of
+      MemE a n | Just k <- off a -> Just (k, unitsIn unitBits n)
+      _ | Just k <- off x -> Just (k, 1)
+      _ -> Nothing
+    off a = case a of
+      RegE "sp0" -> Just 0
+      Bin Add (RegE "sp0") (Const k) -> Just (signed64 k)
+      Bin Sub (RegE "sp0") (Const k) -> Just (negate (signed64 k))
+      _ -> Nothing
+    signed64 k = let m = k `mod` 2 ^ (64 :: Int) in if m >= 2 ^ (63 :: Int) then m - 2 ^ (64 :: Int) else m
 
 -- | What the functions printed together say about memory, so that they all
 -- declare it the same way: the widest access to each global, and the
