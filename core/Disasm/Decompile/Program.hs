@@ -27,6 +27,7 @@ module Disasm.Decompile.Program
   , Sig(..)
   , sigOf
   , callersOf
+  , pShared
   , buildProgram
   , paramsOf
   ) where
@@ -115,9 +116,12 @@ data Program = Program
   , pKept  :: M.Map Word64 [String]   -- ^ caller-save registers that a caller in code
                                       --   no known function contains reads after
                                       --   calling it, as they were: it leaves them alone
-  , pShared :: Bool                   -- ^ a function's frame address escapes: the
-                                      --   program's stack is the shared stack, laid
-                                      --   out as the machine's (plan 0.16, item 5)
+  , pReached :: S.Set Word64          -- ^ the functions whose frame is reached from
+                                      --   outside it: its address escapes, or a
+                                      --   callee's does (whose stack pointer is made
+                                      --   of its own). Their frames are on the shared
+                                      --   stack, laid out as the machine's (plan 0.16,
+                                      --   item 5)
   } deriving (Eq, Read, Show)
 
 data Sig = Sig
@@ -146,14 +150,20 @@ data Evidence = Seen | Possible
 sigOf :: Program -> Word64 -> Maybe Sig
 sigOf p f = M.lookup f (pSigs p)
 
+-- | The program's stack is the shared stack (plan 0.16, item 5).
+pShared :: Program -> Bool
+pShared = not . S.null . pReached
+
 -- | The functions that call this one by its address.
 callersOf :: Program -> Word64 -> [Word64]
 callersOf p f = [ c | (c, gs) <- M.toList (pCalls p), f `elem` gs, c /= f ]
 
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs shared
+buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached
   where
-    shared = any (\f -> frEscaped (frameWith taken f)) (M.keys blocksOf)
+    reached = grow (S.fromList [ f | f <- M.keys blocksOf, frEscaped (frameWith taken f) ])
+    grow r = let r' = S.union r (S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ])
+             in if r' == r then r else grow r'
     -- what a caller reads after a call that the callee does not change, at
     -- the calls in code no known function contains (code only reached
     -- through a pointer, say): such a caller is not printed, so the check of

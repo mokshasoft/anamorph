@@ -480,7 +480,9 @@ def main():
     a = ap.parse_args()
     if not os.path.exists(os.path.join(a.cgt, 'bin', 'cl2000')):
         sys.exit("no cl2000: give --cgt DIR (nix build .#c2000-cgt) or $C2000_CGT")
-    files = a.files or common.corpus('') + common.corpus('c28x')
+    # (not a variadic program: the reference is clang's for the MSP430 run on
+    # the host, and a va_list is not the same on both)
+    files = a.files or [f for f in common.corpus('') + common.corpus('c28x') if '<stdarg.h>' not in open(f).read()]
     # (TI's fpu32 computes doubles in software)
     files = [f for f in files if not common.needs_doubles(open(f).read())]
     files = [os.path.abspath(f) for f in files]

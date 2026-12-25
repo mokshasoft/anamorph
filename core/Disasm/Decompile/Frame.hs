@@ -154,13 +154,16 @@ data OnStack = OnStack
 -- it leaves results in are written with those after it. @leaves@ are the
 -- results the function itself returns there.
 framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePass = framePassS False
+framePass = framePassS False False
 
 -- | 'framePass', in a program whose stack is the shared stack (plan 0.16,
 -- item 5) or not: in one, each call is told its callee's entry stack
 -- pointer (@stack_sp = sp0 + k@, the stack laid out as the machine's).
-framePassS :: Bool -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePassS shared rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
+-- And with the frame reached from outside it or not: the frame of a
+-- function whose callee's frame address escapes is, the callee's stack
+-- pointer being made of its own (what @va_arg@ reads so).
+framePassS :: Bool -> Bool -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
   Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0) [] False
   Just (SomeReg sp) -> withSp sp
   where
@@ -270,7 +273,7 @@ framePassS shared rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> r
           accesses = concat [ accs (bStart b) i s | b <- bs1, (i, s) <- zip [0 :: Int ..] (bStmts b) ]
                      ++ [ (c, bitsW (widthOf m), (bStart b, length (bStmts b), Load Nothing))
                         | b <- bs1, SomeExpr e <- ttermExprs (bTerm b), SomeExpr m@(MemE x) <- subExprs e, Just c <- [slotOff x] ]
-          escaped  = any escapes (concatMap bStmts bs1)
+          escaped  = reached || any escapes (concatMap bStmts bs1)
                      || any (\b -> or [ exprEscapes e | SomeExpr e <- ttermExprs (bTerm b) ]) bs1
           span' (c, n) = (c, c + unitsIn unitBits n)
           overlap x y = let (a1, b1) = span' x; (a2, b2) = span' y in a1 < b2 && a2 < b1

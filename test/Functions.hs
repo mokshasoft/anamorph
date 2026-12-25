@@ -139,8 +139,11 @@ functionTests = testGroup "whole functions"
     check "a frame in memory starts with the stack argument in it" 1 stackArg
       ["uint16_t stk_0)", "(sp0 + 0x0) = stk_0;", "uint32_t sp0 = stack_sp;"] ["frame["]
   , -- push {lr}; sub sp,#12; strh.w r1,[sp]; bl (the function above); add sp,#12; pop {pc}
+    -- The callee's frame address escapes, so this frame is reached from it
+    -- (plan 0.16, item 5): the argument is on the shared stack, where the
+    -- callee's stack pointer finds it, and passed as well.
     check "a parameter only passed on, on the stack" 0 stackArg
-      ["(uint32_t r0, uint32_t r1)", "(r0, r1 & 0xffff)"] ["r1 = 0"]
+      ["(uint32_t r0, uint32_t r1)", "*(uint16_t *)(sp0 - 0x10) = r1;", "sub_8000040(r0, *(uint16_t *)(sp0 - 0x10))"] ["r1 = 0"]
   , -- push {lr}; sub sp,#12; ldr r2,[sp,#16]; str r2,[sp]; bl (ldr r0,[sp]; bx lr); add sp,#12; pop {pc}
     -- Nothing calls it, so the registers before the stack are parameters too.
     check "a stack argument passed on as a stack argument" 0

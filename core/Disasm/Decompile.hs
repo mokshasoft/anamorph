@@ -128,11 +128,12 @@ import           Disasm.Decompile.Print
   , viaPointers
   )
 import           Disasm.Decompile.Program
-  ( Program(Program, pFuncs, pShared, pSigs)
+  ( Program(Program, pFuncs, pReached, pSigs)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
   , buildProgram
+  , pShared
   , sigOf
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
@@ -246,7 +247,7 @@ decompileInSteps form isa img notes entries = decompileFrom (analyse isa img ent
 -- | The analysis of a whole image: the functions in it, these among them,
 -- and what each takes and returns.
 analyse :: Isa -> Image -> [Word64] -> Program
-analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty False) (\sem -> buildProgram isa sem img entries) (isaSem isa)
+analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -392,7 +393,7 @@ decompileWith isa sem img valid prog entry =
       slotsOf (T.SomeExpr t) = case t of
         T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
         _         -> OnStack [] []
-      frame    = framePassS (pShared prog) rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
+      frame    = framePassS (pShared prog) (entry `S.member` pReached prog) rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
       locals   = frLocals frame
       -- (no type is narrower than what an address holds: the C28x has no uint8_t)
       stypeHere k = stype k . max unitBits
