@@ -69,7 +69,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
 
   open StoreRel cfg F RF sc gs s0 base base-at base-lim nsp gpos uniq sep ovR ovV fitsV public
-  open Syn sc gs using (L; wd-loads; slot-loads)
+  open Syn sc gs public using (L; wd-loads; slot-loads)
   open Results cfg RF using (putRes; put-same; put-frame; put-bytes; put-ok)
   module I = Run cfg F RF Wld
   module O = Run cfg F RF Wld′
