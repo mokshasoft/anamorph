@@ -23,6 +23,9 @@ module Disasm.Decompile.Flow
   , rowsOkOf
   , spPartOk
   , keptOkOf
+  , modelCfgA
+  , fnCfgA
+  , foldCfgOf
   , clobFlatDiff
   , foldCfgA
   , widthsOneOf
@@ -282,7 +285,11 @@ data LiveCfg = LiveCfg
 -- Agda takes them (formal/Anamorph/Flow/Live.agda, where it is proved; plan
 -- 0.16, section 3). Each field is the function of the same name here.
 liveCfgA :: LiveCfg -> A.LiveCfg
-liveCfgA cfg = AC.liveCfgOf (modelCfgA (lcRm cfg) (lcUnit cfg)) AC.MkFnCfg
+liveCfgA cfg = AC.liveCfgOf (modelCfgA (lcRm cfg) (lcUnit cfg)) (fnCfgA cfg)
+
+-- | What of a configuration is the function's.
+fnCfgA :: LiveCfg -> AC.FnCfg
+fnCfgA cfg = AC.MkFnCfg
   { AC.fnAll     = lcAll cfg
   , AC.fnAtRet   = lcAtRet cfg . map argB
   , AC.fnCallRd  = lcCallRd cfg . exprB
@@ -395,13 +402,16 @@ foldTemps cfg bs = blocksFrom bs (FT.foldTemps (foldCfgA cfg) (map blockU bs))
 
 -- | foldTemps's configuration, as the compiled code takes it.
 foldCfgA :: LiveCfg -> FT.FoldCfg
-foldCfgA cfg = FT.MkFoldCfg
-  { FT.fcLive    = liveCfgA cfg
+foldCfgA cfg = foldCfgOf (lcRm cfg) (liveCfgA cfg)
+
+-- | foldTemps's configuration, of its liveness.
+foldCfgOf :: RegModel -> A.LiveCfg -> FT.FoldCfg
+foldCfgOf rm live = FT.MkFoldCfg
+  { FT.fcLive    = live
   , FT.fcVirtual = rmVirtual rm
   , FT.fcInOrder = \u gs -> case exprB u of
       SomeExpr e -> inOrder rm e [ map exprB g | g <- gs ]
   }
-  where rm = lcRm cfg
 
 -- | An address @sp0 + k@ (at any width: a 16-bit stack pointer is widened
 -- to form a 32-bit address) as k.

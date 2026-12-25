@@ -1,6 +1,7 @@
 module Anamorph.Flow.Model.Cfg where
 
 import           Anamorph.Flow.FixCall (Sigs)
+import           Anamorph.Flow.Fold (FoldCfg)
 import           Anamorph.Flow.Live (LiveCfg(MkLiveCfg))
 import           Anamorph.Flow.Model
   ( Rows
@@ -9,12 +10,15 @@ import           Anamorph.Flow.Model
   , convOwn
   , overlapsOf
   , partsOf
+  , rowsOk
   , splitOf
   )
+import           Anamorph.Flow.Pipeline (MidCfg(MkMidCfg))
+import           Anamorph.Flow.Sep (SepCfg)
 import           Anamorph.IR.EvalI (MachineI)
 import           Anamorph.IR.Expr (Expr, Reg(regName))
-import           Anamorph.IR.Stmt (Arg)
-import           Anamorph.Prim.Containers (NameSet)
+import           Anamorph.IR.Stmt (Arg, Block)
+import           Anamorph.Prim.Containers (NameSet, unionN)
 
 data ModelCfg = MkModelCfg{mdRows :: Rows, mdMach :: Rows,
                            mdRegAt :: String -> Maybe Reg, mdIO :: String -> Bool,
@@ -60,4 +64,31 @@ liveCfgOf m p
       (fnSigs p)
       (\ t live -> machResults (mdRegAt m) (fnResults p t live))
       (mdMachine m)
+
+flatOf :: ModelCfg -> ModelCfg
+flatOf m
+  = MkModelCfg [] (mdMach m) (mdRegAt m) (mdIO m) (mdIoRead m)
+      (mdKept m)
+      (mdSave m)
+      (mdRegs m)
+      (mdMachine m)
+
+progFn :: NameSet -> Sigs -> FnCfg -> FnCfg
+progFn base sg p
+  = MkFnCfg (unionN base (fnAll p)) (fnAtRet p) (fnCallRd p) sg
+      (fnResults p)
+
+midCfgOf ::
+         ModelCfg ->
+           NameSet ->
+             Sigs ->
+               FnCfg ->
+                 SepCfg -> ([Block] -> FnCfg) -> (LiveCfg -> FoldCfg) -> MidCfg
+midCfgOf md base sg pR sep pF foldOf
+  = MkMidCfg (rowsOk (mdRegAt md) (mdRows md))
+      (rowsOk (mdRegAt md) [])
+      (liveCfgOf md (progFn base sg pR))
+      sep
+      (\ bs -> liveCfgOf (flatOf md) (progFn base sg (pF bs)))
+      (\ bs -> foldOf (liveCfgOf (flatOf md) (progFn base sg (pF bs))))
 

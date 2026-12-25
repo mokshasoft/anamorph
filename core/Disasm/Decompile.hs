@@ -32,6 +32,7 @@ module Disasm.Decompile
   ) where
 
 import qualified Anamorph.Flow.FixCall as FX
+import qualified Anamorph.Flow.Model.Cfg as AC
 import qualified Anamorph.Flow.Pipeline as PL
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
@@ -61,9 +62,11 @@ import           Disasm.Decompile.Cases (casesLook, casesPick)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
-  , foldCfgA
+  , fnCfgA
+  , foldCfgOf
   , liveCfgA
   , liveIn
+  , modelCfgA
   , rowsOkA
   , someRegOf
   , stmtNames
@@ -154,6 +157,7 @@ import           Disasm.IR
           rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , flatModel
   , isPair
+  , keptNames
   , pairSecond
   , rmIO
   , rmOverlaps
@@ -476,8 +480,11 @@ decompileWith isa sem img valid prog entry =
       cfgR     = liveCfg rm bs2
       cfgOf bs = liveCfg (flatModel rm) bs
       cfg      = cfgOf bsC
-      midCfg   = PL.MkMidCfg (rowsOkA cfgR) (rowsOkA (cfgOf [])) (liveCfgA cfgR) (sepCfgA rm sigsU params entry)
-                   (liveCfgA . cfgOf . map blockB) (foldCfgA . cfgOf . map blockB)
+      -- of the model (formal/Anamorph/Flow/Model/Cfg.agda, midCfgOf): each
+      -- configuration named as the semantics', reading at unknown code at
+      -- least the machine's registers, the stack pointer and sp0
+      midCfg   = AC.midCfgOf (modelCfgA rm unitBits) (S.fromList (keptNames rm ++ M.keys (rmRegs rm))) sigsU
+                   (fnCfgA cfgR) (sepCfgA rm sigsU params entry) (fnCfgA . cfgOf . map blockB) (foldCfgOf rm)
       (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg rets (toInteger entry) (map blockU bs2)) of
         [a, b, c, d, e, f, g] -> (a, b, c, d, e, f, g)
         _ -> error "midVersions: seven versions"

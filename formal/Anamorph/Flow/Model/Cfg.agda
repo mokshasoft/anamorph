@@ -15,18 +15,21 @@
 module Anamorph.Flow.Model.Cfg where
 
 open import Haskell.Prelude hiding (Eq)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; subst)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; subst; sym)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 import Haskell.Prim.Maybe as HM
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.EvalI using (MachineI)
-open import Anamorph.Prim.Names using (NameSet)
-open import Anamorph.Prim.Names.Laws using (_∈N_; eqS)
+open import Anamorph.Prim.Names using (NameSet; unionN)
+open import Anamorph.Prim.Names.Laws using (_∈N_; eqS; ∈-unionˡ)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.FixCall using (Sigs)
-open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; clobbersOf; convOwn; convKeeps)
+open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; clobbersOf; convOwn; convKeeps; rowsOk)
+open import Anamorph.Flow.Pipeline using (MidCfg; MkMidCfg; mcLiveR; mcLiveF; mcFold)
+open import Anamorph.Flow.Sep using (SepCfg)
+open import Anamorph.Flow.Fold using (FoldCfg)
 open import Anamorph.Flow.Live using (LiveCfg; MkLiveCfg; lcClobbers; lcAll; lcSigs; lcResults; lcRegAt)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Sem.CfgTr using (Names)
@@ -111,6 +114,7 @@ clob-of m p c = refl
 -- overlap (core: flatModel, which keeps the machine's rows).
 flatOf : ModelCfg → ModelCfg
 flatOf m = MkModelCfg [] (mdMach m) (mdRegAt m) (mdIO m) (mdIoRead m) (mdKept m) (mdSave m) (mdRegs m) (mdMachine m)
+{-# COMPILE AGDA2HS flatOf #-}
 
 -- ---------------------------------------------------------------------------
 -- A call's results are the machine's registers (Live.Back's ResRegsOf)
@@ -137,3 +141,41 @@ mach-results at (r ∷ rs) q i = ok-or at r rs q (in-consM q (machRes r (at (reg
 
 res-regs : ∀ m p → ResRegsOf (liveCfgOf m p)
 res-regs m p t L q i = mach-results (mdRegAt m) (fnResults p t L) q i
+
+-- ---------------------------------------------------------------------------
+-- The pipeline's configurations (Pipeline.MidCfg), of the model: the
+-- machine's before storage, flatOf's after it, each reading at unknown
+-- code at least the model's names (`base`: the machine's registers, the
+-- stack pointer and sp0) and with the program's signatures. So each is
+-- named as the semantics' (`names-R`, `names-F`). (Core:
+-- Disasm.Decompile, midCfg; its configurations read all that already.)
+
+progFn : NameSet → Sigs → FnCfg → FnCfg
+progFn base sg p = MkFnCfg (unionN base (fnAll p)) (fnAtRet p) (fnCallRd p) sg (fnResults p)
+{-# COMPILE AGDA2HS progFn #-}
+
+midCfgOf : ModelCfg → NameSet → Sigs → FnCfg → SepCfg → (List Block → FnCfg) → (LiveCfg → FoldCfg) → MidCfg
+midCfgOf md base sg pR sep pF foldOf = MkMidCfg
+  (rowsOk (mdRegAt md) (mdRows md)) (rowsOk (mdRegAt md) [])
+  (liveCfgOf md (progFn base sg pR)) sep
+  (λ bs → liveCfgOf (flatOf md) (progFn base sg (pF bs)))
+  (λ bs → foldOf (liveCfgOf (flatOf md) (progFn base sg (pF bs))))
+{-# COMPILE AGDA2HS midCfgOf #-}
+
+module MidOf (md : ModelCfg) (base : NameSet) (sg : Sigs) (pR : FnCfg) (sep : SepCfg)
+             (pF : List Block → FnCfg) (foldOf : LiveCfg → FoldCfg) where
+
+  mc : MidCfg
+  mc = midCfgOf md base sg pR sep pF foldOf
+
+  -- a semantics' configuration of the model: the program's signatures,
+  -- unknown code reading no more than the model's names
+  names-R : ∀ p → fnSigs p ≡ sg → (∀ n → n ∈N fnAll p → n ∈N base) → Names (liveCfgOf md p) (mcLiveR mc)
+  names-R p s a = names-of md p (progFn base sg pR) (sym s) (λ n h → ∈-unionˡ n base (fnAll pR) (a n h))
+
+  names-F : ∀ p bs → fnSigs p ≡ sg → (∀ n → n ∈N fnAll p → n ∈N base) → Names (liveCfgOf (flatOf md) p) (mcLiveF mc bs)
+  names-F p bs s a = names-of (flatOf md) p (progFn base sg (pF bs)) (sym s) (λ n h → ∈-unionˡ n base (fnAll (pF bs)) (a n h))
+
+  -- foldTemps's liveness: the variables'
+  fold-live : ∀ bs → mcFold mc bs ≡ foldOf (mcLiveF mc bs)
+  fold-live bs = refl
