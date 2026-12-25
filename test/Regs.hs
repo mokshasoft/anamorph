@@ -29,7 +29,7 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
-import           Disasm.Decompile.Flow (keptOkOf, rowsOkOf, spPartOk)
+import           Disasm.Decompile.Flow (clobFlatDiff, keptOkOf, rowsOkOf, spPartOk)
 import           Disasm.IR
   ( RegModel
         ( rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP, rmViews, rmVirtual )
@@ -66,6 +66,8 @@ regTests = testGroup "register files"
                 (once (spPartOk rm))
             , testProperty (isaName isa ++ " no caller-save register meets the stack pointer or sp0 (the proved spKept's keptOk)")
                 (once (keptOkOf rm))
+            , testProperty (isaName isa ++ " a call's clobbers the same with the rows and without (clobOF)")
+                (once (clobFlatDiff rm === []))
             , testProperty (isaName isa ++ " no call of its own convention changes the stack pointer")
                 (once (all (\n -> n `notElem` callClobbers rm (T.Own [])) (catMaybes [rmSP rm] ++ concatMap (rmOverlaps rm) (catMaybes [rmSP rm]))))
             , testProperty (isaName isa ++ " register names are C identifiers")

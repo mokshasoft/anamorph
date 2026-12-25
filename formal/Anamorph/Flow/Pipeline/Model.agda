@@ -22,7 +22,7 @@ open import Data.Empty using (⊥; ⊥-elim)
 open import Data.Maybe.Base using (Maybe; just)
 open import Data.Nat.Base using (ℕ)
 open import Data.Integer.Base using (ℤ)
-open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂; [_,_])
 open import Data.Product.Base using (Σ; proj₁; proj₂)
 open import Anamorph.IR.Typing using (bits)
 import Data.Bool.Base as DB
@@ -38,7 +38,7 @@ open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
-open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; rowsOk)
+open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; rowsOk; keepOne; without; apart; meets; clobbersOf; convOwn; convKeeps)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Model.Conv using (module Selves; module Flat; flat-of)
 open import Anamorph.Flow.Sem using (RegFile; module RegFile; Name; Floats; mach)
@@ -50,10 +50,29 @@ open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.Pipeline.Sound using (module MidReal)
 open import Anamorph.Prim.Names using (memberN; AddrMap)
 open import Anamorph.Prim.Names.Laws using (eqS; _∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
 -- Booleans
+
+-- What a call clobbers: a caller-save register or a machine register.
+in-keep : ∀ (b : Bool) (x : String) r m → In m (keepOne b x r) → In m (x ∷ r)
+in-keep True  x r m i = i
+in-keep False x r m i = in-there i
+
+in-cons : ∀ {m n : String} {ns r} → (In m r → In m ns) → In m (n ∷ r) → In m (n ∷ ns)
+in-cons f in-here      = in-here
+in-cons f (in-there i) = in-there (f i)
+
+in-without : ∀ ks ns m → In m (without ks ns) → In m ns
+in-without ks (n ∷ ns) m i = in-cons (in-without ks ns m) (in-keep (not (elem n ks)) n (without ks ns) m i)
+
+in-apart : ∀ rs kept ns m → In m (apart rs kept ns) → In m ns
+in-apart rs kept (n ∷ ns) m i = in-cons (in-apart rs kept ns m) (in-keep (not (meets rs kept n)) n (apart rs kept ns) m i)
+
+in-clob : ∀ rs kept save regs (o : Bool) ks m → In m (clobbersOf rs kept save regs o ks) → In m save ⊎ In m regs
+in-clob rs kept save regs False ks m i = inj₁ (in-without ks save m i)
+in-clob rs kept save regs True  ks m i = inj₂ (in-apart rs kept regs m (in-without ks (apart rs kept regs) m i))
 
 or-case : ∀ (a b : Bool) → (a || b) ≡ True → (a ≡ True) ⊎ (b ≡ True)
 or-case True  b h = inj₁ refl
@@ -149,7 +168,9 @@ module Files (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Mayb
 -- ---------------------------------------------------------------------------
 -- The pipeline theorem of the code that runs (Pipeline.Sound's MidReal)
 -- over these files: their laws given, the rest of its premises those of
--- the configurations (allSub, clobOF, clobFitF) and of the passes.
+-- the configurations (allSub; clobOF and clobFitF given by both
+-- configurations' clobbers being clobbersOf of the machine's rows) and of
+-- the passes.
 
 module MidModel (P : Proto) (E : Env)
   (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Maybe ℕ)
@@ -185,9 +206,30 @@ module MidModel (P : Proto) (E : Env)
   module M = MidReal F P E cfgO cfgF RFo RFf FOo FOf mcAt L lookAt pickAt wcAt bcAt kAt progLift pc seedsOf sigs
                      spMachO spMachF spNV raO raF selfPartO selfPartF
 
+  -- What a call clobbers, of both configurations Model's clobbersOf of the
+  -- machine's rows (core: viewMach, which flatModel keeps; test/Regs.hs,
+  -- clobOF): machine registers, of the caller-save and the machine's.
+  module ClobOf (mrows : Rows) (kept save regs : List String)
+              (clobO : ∀ c → lcClobbers cfgO c ≡ clobbersOf mrows kept save regs (convOwn c) (convKeeps c))
+              (clobF : ∀ c → lcClobbers cfgF c ≡ clobbersOf mrows kept save regs (convOwn c) (convKeeps c))
+              (machS : ∀ m → In m save → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q))
+              (machR : ∀ m → In m regs → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q)) where
+
+    clobOF : ∀ c → lcClobbers cfgO c ≡ lcClobbers cfgF c
+    clobOF c = trans (clobO c) (sym (clobF c))
+
+    clobMach : ∀ c m → In m (lcClobbers cfgF c) → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q)
+    clobMach c m i = [ machS m , machR m ] (in-clob mrows kept save regs (convOwn c) (convKeeps c) m (subst (In m) (clobF c) i))
+
+    clobFitF : ∀ k c m → In m (lcClobbers cfgF c) → RegFile.Fits (RFf k) (MkReg m (HM.maybe W64 regW (lcRegAt cfgF m)))
+    clobFitF k c m i = clobFit k m (proj₁ (clobMach c m i)) (proj₂ (clobMach c m i))
+
   -- what is left of the files' premises: of the configurations
   module Thm (allSub : ∀ n → n ∈N lcAll cfgF → n ∈N lcAll cfgO)
-             (clobOF : ∀ c → lcClobbers cfgO c ≡ lcClobbers cfgF c)
-             -- (what a call clobbers, machine registers)
-             (clobMach : ∀ c m → In m (lcClobbers cfgF c) → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q)) =
-    M.Files okOF okMixF allSub clobOF listedF touchF (λ k c m i → clobFit k m (proj₁ (clobMach c m i)) (proj₂ (clobMach c m i))) wFrameF touchF
+             (mrows : Rows) (kept save regs : List String)
+             (clobO : ∀ c → lcClobbers cfgO c ≡ clobbersOf mrows kept save regs (convOwn c) (convKeeps c))
+             (clobF : ∀ c → lcClobbers cfgF c ≡ clobbersOf mrows kept save regs (convOwn c) (convKeeps c))
+             (machS : ∀ m → In m save → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q))
+             (machR : ∀ m → In m regs → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q)) =
+    M.Files okOF okMixF allSub (ClobOf.clobOF mrows kept save regs clobO clobF machS machR) listedF touchF
+            (ClobOf.clobFitF mrows kept save regs clobO clobF machS machR) wFrameF touchF

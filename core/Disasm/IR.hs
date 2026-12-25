@@ -17,6 +17,7 @@ module Disasm.IR
   , Views
   , views
   , viewRows
+  , viewMach
   , unitsIn
   , atDevice
   , callChanges
@@ -416,10 +417,14 @@ data Views = Views
   { viewRows :: ![(String, [String])]   -- ^ the whole, and its parts from the low bits up
   , viewsOf  :: M.Map String ([String], [String])
                                         -- ^ what overlaps a register, and its parts
+  , viewMach :: ![(String, [String])]   -- ^ the machine's rows: 'viewRows', but
+                                        --   'flatModel' keeps them; what a call
+                                        --   changes is of the machine, so the same
+                                        --   with the rows and without
   }
 
 views :: [(String, [String])] -> Views
-views rows = Views rows (M.fromList (concat [ (w, (w : ps, ps)) : [ (p, ([p, w], [])) | p <- ps ] | (w, ps) <- rows ]))
+views rows = Views rows (M.fromList (concat [ (w, (w : ps, ps)) : [ (p, ([p, w], [])) | p <- ps ] | (w, ps) <- rows ])) rows
 
 viewParts :: RegModel -> String -> [String]
 viewParts rm r = maybe [] snd (M.lookup r (viewsOf (rmViews rm)))
@@ -443,7 +448,7 @@ rmSplit rm r = case viewParts rm r of
 -- | The same machine with every register name a variable of its own: what
 -- holds after "Disasm.Decompile.Storage", and in C.
 flatModel :: RegModel -> RegModel
-flatModel rm = rm { rmViews = views [] }
+flatModel rm = rm { rmViews = (views []) { viewMach = viewMach (rmViews rm) } }
 
 -- | Are these result registers together one integer ('rmPair')?
 isPair :: RegModel -> [String] -> Bool
@@ -487,7 +492,7 @@ callClobbers rm c = case c of
 
 -- | 'callClobbers' of a convention its own or not, and the names it keeps.
 clobbersBy :: RegModel -> Bool -> [String] -> [String]
-clobbersBy rm = AM.clobbersOf (viewRows (rmViews rm)) (keptNames rm) (rmCallerSave rm) (M.keys (rmRegs rm))
+clobbersBy rm = AM.clobbersOf (viewMach (rmViews rm)) (keptNames rm) (rmCallerSave rm) (M.keys (rmRegs rm))
 
 -- | What every call keeps: the stack pointer and sp0.
 keptNames :: RegModel -> [String]

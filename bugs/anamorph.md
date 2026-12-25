@@ -10,38 +10,38 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-226 root causes. A row with two finders counts for the first, which found
+227 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 58, lift 54, pass 43, print 30, test 28, simp 6, build 5,
+By place: conv 59, lift 54, pass 43, print 30, test 28, simp 6, build 5,
 struct 2.
 
 By what found them: trip 67, random 30, cpu 22, prop 22, replace 20, read
-15, proof 18, survey 11, use 11, image 6, type 3, objdump 1.
+15, proof 19, survey 11, use 11, image 6, type 3, objdump 1.
 
 By kind: assume 62, missing 43, width 40, extent 24, name 17, order 12,
-unknown 10, cost 6, undefined 6, twice 6.
+unknown 10, twice 7, cost 6, undefined 6.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 22; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 23; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 76, all 68, Thumb-2 35, x86 32, Hexagon 22, ARMv7-A 5.
+By architecture: C28x 76, all 68, Thumb-2 35, x86 32, Hexagon 23, ARMv7-A 5.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
-| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 6 | 58 |
+| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 7 | 59 |
 | pass | 16 | 4 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 10 | 43 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 9 | 6 | 3 | 1 | 9 |  |  |  |  |  |  |  | 28 |
-| all | 67 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 18 | 226 |
+| all | 67 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 19 | 227 |
 
 Kind and what found them:
 
@@ -55,9 +55,9 @@ Kind and what found them:
 | order | 4 |  | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 12 |
 | unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  |  | 10 |
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
-| twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 1 | 6 |
+| twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 18 | 226 |
+| all | 67 | 30 | 22 | 22 | 20 | 15 | 11 | 11 | 6 | 3 | 1 | 19 | 227 |
 
 What they say:
 
@@ -297,6 +297,7 @@ What they say:
 | conv | all | proof | assume | 0.16 | what a call reads for `splitPointers` (Decompile's `callRd`) did not name the stack pointer or sp0 either: a stack pointer set from another register (an epilogue's `sp = fp`), memory accessed at it, was split into a variable of its own (`r3_2`), and a call after it read the stack pointer's old value, which moves the callee's frame. No output changed; found proving splitPointers's call premise from the program's semantics. A call now reads both (`websCallRd`, a test now) |
 | conv | Hexagon | proof | assume | 0.16 | the formal semantics (`Flow.Sem.Prog`, the meaning the proofs are in, not the decompiler) returned from a call with every register the convention neither lists nor holds as a part of a listed one kept from the caller: on Hexagon the pairs (`r29:28`, `r31:30`) are wholes of halves listed one by one, so the pair was kept and with it the clobbered half (`r28`, `r31`), and the semantics had no run of nearly any Hexagon call. Every theorem was silent there; the C was unchanged. Found instantiating the law the proofs took (`clobClosed`) on the models. A return now writes each clobbered register by the register file's own write (`clobWrites`), and the law is gone |
 | conv | C28x | proof | twice | 0.16 | a call with a convention of its own (`FFC`, `Own [dp]`) was taken to change the stack pointer by what reads the convention (`callClobbers`: liveness, propagation), while framePass kept the stack pointer's offset across every call: one fact in two places that disagreed, and framePass's theorem held of no C28x function with such a call. No output changed (the C28x round trip the same). A call now returns with the stack pointer and sp0 as they were: `callClobbers` is the proved `Model.clobbersOf`, and `spKept` is proved of every model that passes `keptOk` (tests now) |
+| conv | Hexagon | proof | twice | 0.16 | what a call of its own convention clobbers was worked out from the rows of the model at hand: the passes before storage had the model's, those after it `flatModel`'s (no rows), so on Hexagon the pair `r29_r28`, which meets the stack pointer `r29`, was kept by the one and changed by the other. The pipeline's theorem takes the two to agree (`clobOF`), false there. No output changed (only the C28x makes such calls, and its two agree). Found by a test of that premise written before proving it. The clobbers are now of the machine's rows, which `flatModel` keeps (`viewMach`), and the test is of both configurations |
 | test | C28x | replace | assume | 0.9 | the comparison took the library's division, linked in with a function put back, for a call the C does not make |
 | test | x86 | trip | assume | 0.1 | code pointers led to the original code |
 | test | C28x | trip | undefined | 0.7 | program read bytes it never set |

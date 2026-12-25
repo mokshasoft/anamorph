@@ -23,6 +23,7 @@ module Disasm.Decompile.Flow
   , rowsOkOf
   , spPartOk
   , keptOkOf
+  , clobFlatDiff
   , foldCfgA
   , widthsOneOf
   , liveness
@@ -77,7 +78,6 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.IR
   ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmViews, rmVirtual)
-  , Views(viewRows)
   , atDevice
   , callClobbers
   , keptNames
@@ -87,6 +87,8 @@ import           Disasm.IR
   , rmParts
   , rmSplit
   , usualArgs
+  , viewMach
+  , viewRows
   )
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
@@ -288,7 +290,7 @@ liveCfgA cfg = A.MkLiveCfg
   , A.lcIO       = rmIO rm
   , A.lcIoRead   = \u -> case exprB u of SomeExpr e -> ioRead rm (lcUnit cfg) (Lo.exact e)
   , A.lcDrop     = \_ _ -> True
-  , A.lcClobbers = \c -> AM.clobbersOf rows (keptNames rm) (rmCallerSave rm) (M.keys (rmRegs rm)) (AM.convOwn c) (AM.convKeeps c)
+  , A.lcClobbers = \c -> AM.clobbersOf (viewMach (rmViews rm)) (keptNames rm) (rmCallerSave rm) (M.keys (rmRegs rm)) (AM.convOwn c) (AM.convKeeps c)
   , A.lcAll      = lcAll cfg
   , A.lcAtRet    = lcAtRet cfg . map argB
   , A.lcCallRd   = lcCallRd cfg . exprB
@@ -330,6 +332,16 @@ spPartOk rm = and [ not (null sp') && w `notElem` sp' && "sp0" `notElem` sp'
 -- spKept and sp0Kept).
 keptOkOf :: RegModel -> Bool
 keptOkOf rm = AM.keptOk (viewRows (rmViews rm)) (keptNames rm) (rmCallerSave rm)
+
+-- | The registers a call of its own convention clobbers with the model's
+-- rows and not with flatModel's, or the other way: none, the clobbers are
+-- of the machine's rows ('viewMach'), so the passes before storage and
+-- after it agree on what a call changes (formal/Anamorph/Flow/Pipeline/
+-- Model.agda, clobOF). (With the rows of each, Hexagon's r29_r28, which
+-- meets the stack pointer r29, was kept by one and changed by the other.)
+clobFlatDiff :: RegModel -> [String]
+clobFlatDiff rm = filter (\n -> (n `elem` own rm) /= (n `elem` own (L.flatModel rm))) (M.keys (rmRegs rm))
+  where own m = A.lcClobbers (liveCfgA (LiveCfg m S.empty (const S.empty) (const S.empty) (\_ _ -> []) 8 [])) (U.Own [])
 
 -- | One width per name over a function's versions and the names propagation
 -- may make of their registers and the machine's, the machine's registers
