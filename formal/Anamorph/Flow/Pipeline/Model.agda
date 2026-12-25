@@ -1,0 +1,177 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
+--
+-- The pipeline theorem over the model's files (plan 0.16, section 3, item
+-- 6): each function's register file the one the rows give
+-- (Model.RegFile's `Proved.regFile`, its widths the function's table), in
+-- the machine's model and in the flat one (separation's output), so the
+-- theorem's laws of the files are theorems: that a state of the machine's
+-- file is one of the flat file's (`okOF`), mixing two states (`okMixF`), a
+-- flat write changing its own name alone (`wFrameF`), a call's writes in
+-- the flat file reaching what it lists (`touchF`, `listedF`), every name a
+-- part of itself (`selfPartO`, `selfPartF`). What is left of them is of
+-- the configurations: their views are the rows' (liveCfgA makes them so),
+-- the flat one's machine registers the machine's.
+module Anamorph.Flow.Pipeline.Model where
+
+open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; ⊥)
+open import Data.Empty using (⊥; ⊥-elim)
+open import Data.Maybe.Base using (Maybe; just)
+open import Data.Nat.Base using (ℕ)
+open import Data.Integer.Base using (ℤ)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Product.Base using (Σ; proj₁; proj₂)
+open import Anamorph.IR.Typing using (bits)
+import Data.Bool.Base as DB
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; sym; trans; subst)
+import Haskell.Prim.Maybe as HM
+import Haskell.Prim.Tuple as HT
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcClobbers; lcAll)
+open import Anamorph.Flow.Live.Back using (ResRegsOf)
+open import Anamorph.Flow.Live.Parts using (FloatsOK)
+open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; rowsOk)
+open import Anamorph.Flow.Model.RegFile using (module ModelRF)
+open import Anamorph.Flow.Model.Conv using (module Selves; module Flat; flat-of)
+open import Anamorph.Flow.Sem using (RegFile; module RegFile; Name; Floats)
+open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Flow.Pipeline using (MidCfg)
+open import Anamorph.Flow.Webs using (WebCfg)
+open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
+open import Anamorph.Flow.FixCall using (Sigs)
+open import Anamorph.Flow.Pipeline.Sound using (module MidReal)
+open import Anamorph.Prim.Names using (memberN; AddrMap)
+open import Anamorph.Prim.Names.Laws using (eqS; _∈N_)
+open import Anamorph.Prim.Names.Maps using (In)
+
+-- ---------------------------------------------------------------------------
+-- Booleans
+
+or-case : ∀ (a b : Bool) → (a || b) ≡ True → (a ≡ True) ⊎ (b ≡ True)
+or-case True  b h = inj₁ refl
+or-case False b h = inj₂ h
+
+or-r : ∀ (a : Bool) {b : Bool} → b ≡ True → (a || b) ≡ True
+or-r True  h = refl
+or-r False h = h
+
+or-F : ∀ {b : Bool} → (b || False) ≡ True → b ≡ True
+or-F {True} h = refl
+
+mem1-b : ∀ m n (b : Bool) → (m == n) ≡ b → (b || False) ≡ True → m ≡ n
+mem1-b m n True  e h = eqS m n e
+
+-- (a name among one: that one)
+mem1 : ∀ m n → memberN m (n ∷ []) ≡ True → m ≡ n
+mem1 m n h = mem1-b m n (m == n) refl h
+
+-- ---------------------------------------------------------------------------
+-- The files, and their laws
+
+module Files (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Maybe ℕ)
+  (rokO   : rowsOk (lcRegAt cfgO) rowsO ≡ True)
+  (splitO : ∀ n → lcSplit cfgO n ≡ splitOf rowsO (lcRegAt cfgO) n)
+  (partsO : ∀ n → lcParts cfgO n ≡ partsOf rowsO n)
+  (ovO    : ∀ n → lcOverlaps cfgO n ≡ overlapsOf rowsO n)
+  (splitF : ∀ n → lcSplit cfgF n ≡ splitOf [] (lcRegAt cfgF) n)
+  (partsF : ∀ n → lcParts cfgF n ≡ partsOf [] n)
+  (ovF    : ∀ n → lcOverlaps cfgF n ≡ overlapsOf [] n)
+  (regAtOF : ∀ n → lcRegAt cfgF n ≡ lcRegAt cfgO n) where
+
+  RFo : ℕ → RegFile cfgO
+  RFo k = ModelRF.Proved.regFile cfgO rowsO (Wof k) rokO splitO partsO ovO
+
+  RFf : ℕ → RegFile cfgF
+  RFf k = ModelRF.Proved.regFile cfgF [] (Wof k) refl splitF partsF ovF
+
+  selfPartO : SelfPart cfgO
+  selfPartO = Selves.self-part cfgO rowsO partsO
+
+  selfPartF : SelfPart cfgF
+  selfPartF = Selves.self-part cfgF [] partsF
+
+  -- a name's width, the same in both files: the machine's, else the table's
+  wOf-same : ∀ k (m : HM.Maybe Reg) x → ModelRF.wOf cfgF [] (Wof k) m x ≡ ModelRF.wOf cfgO rowsO (Wof k) m x
+  wOf-same k HM.Nothing  x = refl
+  wOf-same k (HM.Just q) x = refl
+
+  nameW-eq : ∀ k n → ModelRF.nameW cfgF [] (Wof k) n ≡ ModelRF.nameW cfgO rowsO (Wof k) n
+  nameW-eq k n = trans (wOf-same k (lcRegAt cfgF n) (Wof k n)) (cong (λ m → ModelRF.wOf cfgO rowsO (Wof k) m (Wof k n)) (regAtOF n))
+
+  -- a state of the machine's file is one of the flat file's (which has no parts)
+  okOF : ∀ k ρ → RegFile.Ok (RFo k) ρ → RegFile.Ok (RFf k) ρ
+  okOF k ρ o = record
+    { ok-range = λ n w h → ModelRF.ok-range o n w (trans (sym (nameW-eq k n)) h)
+    ; ok-part  = λ n w o′ () }
+
+  -- two states of the flat file, mixed by any names: one (each name overlaps itself alone)
+  okMixF : ∀ k (S : Name → Bool) ρ₁ ρ₂ → RegFile.Ok (RFf k) ρ₁ → RegFile.Ok (RFf k) ρ₂ → RegFile.Ok (RFf k) (λ m → DB.if S m then ρ₁ m else ρ₂ m)
+  okMixF k S ρ₁ ρ₂ o₁ o₂ =
+    ModelRF.ok-mix cfgF [] (Wof k) ovF S ρ₁ ρ₂ (λ n m h → cong S (sym (mem1 m n (subst (λ l → memberN m l ≡ True) (ovF n) h)))) o₁ o₂
+
+  wFrameF : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFf k) r v ρ n ≡ ρ n
+  wFrameF k r v ρ n ne = ModelRF.flat-frame cfgF [] (Wof k) refl r v ρ n ne
+
+  touchF : ∀ c n → Clob.touchB cfgF c n ≡ True → elem n (lcClobbers cfgF c) ≡ True
+  touchF c n h = Flat.flat-touch cfgF (flat-of cfgF ovF) c n h
+
+  -- in the flat file a name is part of a register only if it is it
+  pa-cons : ∀ n r rs → (elem n (lcParts cfgF r) ≡ True) ⊎ (Clob.partOfAny cfgF n rs ≡ True) → (Clob.partOfAny cfgF n rs ≡ True → elem n rs ≡ True)
+          → elem n (r ∷ rs) ≡ True
+  pa-cons n r rs (inj₁ e) ih = cong (λ z → z || elem n rs) (or-F (subst (λ (l : List String) → elem n l ≡ True) (partsF r) e))
+  pa-cons n r rs (inj₂ e) ih = or-r (n == r) (ih e)
+
+  part-any : ∀ n rs → Clob.partOfAny cfgF n rs ≡ True → elem n rs ≡ True
+  part-any n (r ∷ rs) h = pa-cons n r rs (or-case (elem n (lcParts cfgF r)) (Clob.partOfAny cfgF n rs) h) (part-any n rs)
+
+  -- a machine register, clobbered, at its name's width
+  fit-m : ∀ k (mq : HM.Maybe Reg) x q → mq ≡ HM.Just q → ModelRF.wOf cfgF [] (Wof k) mq x ≡ just (bits (HM.maybe W64 regW mq))
+  fit-m k (HM.Just q) x .q refl = refl
+
+  clobFit : ∀ k m q → lcRegAt cfgF m ≡ HM.Just q → RegFile.Fits (RFf k) (MkReg m (HM.maybe W64 regW (lcRegAt cfgF m)))
+  clobFit k m q e = fit-m k (lcRegAt cfgF m) (Wof k m) q e
+
+  listed-or : ∀ c n → (elem n (lcClobbers cfgF c) ≡ True) ⊎ (Clob.partOfAny cfgF n (lcClobbers cfgF c) ≡ True) → elem n (lcClobbers cfgF c) ≡ True
+  listed-or c n (inj₁ e) = e
+  listed-or c n (inj₂ e) = part-any n (lcClobbers cfgF c) e
+
+  listedF : ∀ c n → Clob.clobB cfgF c n ≡ True → elem n (lcClobbers cfgF c) ≡ True
+  listedF c n h = listed-or c n (or-case (elem n (lcClobbers cfgF c)) (Clob.partOfAny cfgF n (lcClobbers cfgF c)) h)
+
+-- ---------------------------------------------------------------------------
+-- The pipeline theorem of the code that runs (Pipeline.Sound's MidReal)
+-- over these files: their laws given, the rest of its premises those of
+-- the configurations (allSub, clobOF, clobFitF) and of the passes.
+
+module MidModel (F : Floats) (P : Proto) (E : Env)
+  (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Maybe ℕ)
+  (rokO   : rowsOk (lcRegAt cfgO) rowsO ≡ True)
+  (splitO : ∀ n → lcSplit cfgO n ≡ splitOf rowsO (lcRegAt cfgO) n)
+  (partsO : ∀ n → lcParts cfgO n ≡ partsOf rowsO n)
+  (ovO    : ∀ n → lcOverlaps cfgO n ≡ overlapsOf rowsO n)
+  (splitF : ∀ n → lcSplit cfgF n ≡ splitOf [] (lcRegAt cfgF) n)
+  (partsF : ∀ n → lcParts cfgF n ≡ partsOf [] n)
+  (ovF    : ∀ n → lcOverlaps cfgF n ≡ overlapsOf [] n)
+  (regAtOF : ∀ n → lcRegAt cfgF n ≡ lcRegAt cfgO n)
+  (FOo : FloatsOK cfgO F) (FOf : FloatsOK cfgF F)
+  (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases))
+  (wcAt : Integer → List Block → WebCfg) (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer))
+  (progLift : List Func) (pc : PropCfg) (seedsOf : Func → AddrMap PEnv) (sigs : Sigs)
+  (spMachO : regName (pSp P) ∈N lcAll cfgO) (spMachF : regName (pSp P) ∈N lcAll cfgF)
+  (spNV : pVirtual P (regName (pSp P)) ≡ False)
+  (raO : ResRegsOf cfgO) (raF : ResRegsOf cfgF) where
+  open Files cfgO cfgF rowsO Wof rokO splitO partsO ovO splitF partsF ovF regAtOF public
+
+  module M = MidReal F P E cfgO cfgF RFo RFf FOo FOf mcAt L lookAt pickAt wcAt bcAt kAt progLift pc seedsOf sigs
+                     spMachO spMachF spNV raO raF selfPartO selfPartF
+
+  -- what is left of the files' premises: of the configurations
+  module Thm (allSub : ∀ n → n ∈N lcAll cfgF → n ∈N lcAll cfgO)
+             (clobOF : ∀ c → lcClobbers cfgO c ≡ lcClobbers cfgF c)
+             -- (what a call clobbers, machine registers)
+             (clobMach : ∀ c m → In m (lcClobbers cfgF c) → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q)) =
+    M.Files okOF okMixF allSub clobOF listedF touchF (λ k c m i → clobFit k m (proj₁ (clobMach c m i)) (proj₂ (clobMach c m i))) wFrameF touchF

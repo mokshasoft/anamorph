@@ -137,13 +137,16 @@ module MidSound (ps : Passes)
   scOf : Func → SepCfg
   scOf f = mcSep (mOf f)
 
-  module _ (okOF : ∀ k ρ → RegFile.Ok (RFo k) ρ → RegFile.Ok (RFf k) ρ)
+  -- the files' laws (of the model: Pipeline.Model)
+  module Files (okOF : ∀ k ρ → RegFile.Ok (RFo k) ρ → RegFile.Ok (RFf k) ρ)
            (okMixF : ∀ k (S : Name → Bool) ρ₁ ρ₂ → RegFile.Ok (RFf k) ρ₁ → RegFile.Ok (RFf k) ρ₂ → RegFile.Ok (RFf k) (λ m → DB.if S m then ρ₁ m else ρ₂ m))
            (allSub : ∀ n → n ∈N lcAll cfgF → n ∈N lcAll cfgO)
            (clobOF : ∀ c → lcClobbers cfgO c ≡ lcClobbers cfgF c)
            (listedF : ∀ c n → Prog.clobB cfgF F RFf P E progC c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
            (touchF : ∀ c n → Prog.touchB cfgF F RFf P E progC c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
-           (clobFitF : ∀ k c m → In m (lcClobbers cfgF c) → RegFile.Fits (RFf k) (Prog.clobReg cfgF F RFf P E progC m)) where
+           (clobFitF : ∀ k c m → In m (lcClobbers cfgF c) → RegFile.Fits (RFf k) (Prog.clobReg cfgF F RFf P E progC m))
+           (wFrameF : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFf k) r v ρ n ≡ ρ n)
+           (listed8 : ∀ c n → Prog.touchB cfgF F RFf P E progD8 c n ≡ True → elem n (lcClobbers cfgF c) ≡ True) where
     sepF′ : (Func → SepCfg) → Func → Func
     sepF′ = SepLink.Linked.sepF F P E progR progC cfgO cfgF RFo RFf okOF okMixF allSub clobOF listedF touchF clobFitF selfPartF
 
@@ -153,7 +156,7 @@ module MidSound (ps : Passes)
 
     sep-eq = sym (map-fuse (sepF′ scOf) vR vC sep-at prog0)
 
-    module _ (G : Good) (gOk : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → RegFile.Ok (RFf k) (regs σ))
+    module Run (G : Good) (gOk : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → RegFile.Ok (RFf k) (regs σ))
              -- the first version's tail calls return at least what their
              -- callers return (Sem.Tails): so every version's (Pipeline.Tails)
              (tailsLift : TailsOf.Of.TailsOK cfgO F RFo P E progLift)
@@ -165,8 +168,6 @@ module MidSound (ps : Passes)
                  → Prog.OkAt cfgO F RFo P E progLift k (regs σ) × (∀ r → NM.In r args → Rels.Fresh cfgO pc F (RFo 0) (regName r) → HPr.⊥))
              -- the call rule's signatures, fixCall's
              (sgO : lcSigs cfgO ≡ sigs)
-             (wFrameF : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFf k) r v ρ n ≡ ρ n)
-             (listed8 : ∀ c n → Prog.touchB cfgF F RFf P E progD8 c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
              -- each pass's premises, of each function, where its guard lets it run
              (namesB : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → Names cfgO (bcOf f))
              (factsB : ∀ tv f (e : BaseAt (+ tv) ≡ HM.Just f) → ∀ n b → In b (fBlocks f) → ∀ s → In s (bStmts b)
