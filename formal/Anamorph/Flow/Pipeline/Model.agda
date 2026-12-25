@@ -48,7 +48,7 @@ open import Anamorph.Flow.Webs using (WebCfg)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.Pipeline.Sound using (module MidReal)
-open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; flatOf; mdRows; mdRegAt; mdMach; mdKept; mdSave; mdRegs; mdMachine; fnAll)
+open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; flatOf; res-regs; mdRows; mdRegAt; mdMach; mdKept; mdSave; mdRegs; mdMachine; fnAll)
 open import Anamorph.Prim.Names using (memberN; AddrMap)
 open import Anamorph.Prim.Names.Laws using (eqS; _∈N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -307,3 +307,10 @@ module OfModel (md : ModelCfg) (pO pF : FnCfg) (cfgO cfgF : LiveCfg)
   machF : (∀ n → In n (mdSave md) ⊎ In n (mdRegs md) → Σ Reg (λ q → mdRegAt md n ≡ HM.Just q))
        → ∀ n → In n (mdSave md) ⊎ In n (mdRegs md) → Σ Reg (λ q → lcRegAt cfgF n ≡ HM.Just q)
   machF h n i = subst (λ r → Σ Reg (λ q → r n ≡ HM.Just q)) (sym regAtF) (h n i)
+
+  -- a call's results the machine's registers (Model.Cfg: by the making)
+  raO : ResRegsOf cfgO
+  raO = subst ResRegsOf (sym eO) (res-regs md pO)
+
+  raF : ResRegsOf cfgF
+  raF = subst ResRegsOf (sym eF) (res-regs (flatOf md) pF)

@@ -12,7 +12,7 @@ import           Anamorph.Flow.Model
   , splitOf
   )
 import           Anamorph.IR.EvalI (MachineI)
-import           Anamorph.IR.Expr (Expr, Reg)
+import           Anamorph.IR.Expr (Expr, Reg(regName))
 import           Anamorph.IR.Stmt (Arg)
 import           Anamorph.Prim.Containers (NameSet)
 
@@ -24,6 +24,23 @@ data ModelCfg = MkModelCfg{mdRows :: Rows, mdMach :: Rows,
 data FnCfg = MkFnCfg{fnAll :: NameSet, fnAtRet :: [Arg] -> NameSet,
                      fnCallRd :: Expr -> NameSet, fnSigs :: Sigs,
                      fnResults :: Expr -> NameSet -> [Reg]}
+
+pickR :: Bool -> Reg -> Maybe Reg
+pickR True q = Just q
+pickR False _ = Nothing
+
+machRes :: Reg -> Maybe Reg -> Maybe Reg
+machRes _ Nothing = Nothing
+machRes r (Just q) = pickR ((Prelude.==) (regName q) (regName r)) q
+
+consM :: Maybe Reg -> [Reg] -> [Reg]
+consM Nothing ys = ys
+consM (Just q) ys = q : ys
+
+machResults :: (String -> Maybe Reg) -> [Reg] -> [Reg]
+machResults _ [] = []
+machResults at (r : rs)
+  = consM (machRes r (at (regName r))) (machResults at rs)
 
 liveCfgOf :: ModelCfg -> FnCfg -> LiveCfg
 liveCfgOf m p
@@ -41,6 +58,6 @@ liveCfgOf m p
       (fnAtRet p)
       (fnCallRd p)
       (fnSigs p)
-      (fnResults p)
+      (\ t live -> machResults (mdRegAt m) (fnResults p t live))
       (mdMachine m)
 

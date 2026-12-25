@@ -15,16 +15,20 @@
 module Anamorph.Flow.Model.Cfg where
 
 open import Haskell.Prelude hiding (Eq)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; subst)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+import Haskell.Prim.Maybe as HM
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.Prim.Names using (NameSet)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Laws using (_∈N_; eqS)
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; clobbersOf; convOwn; convKeeps)
-open import Anamorph.Flow.Live using (LiveCfg; MkLiveCfg; lcClobbers; lcAll; lcSigs)
+open import Anamorph.Flow.Live using (LiveCfg; MkLiveCfg; lcClobbers; lcAll; lcSigs; lcResults; lcRegAt)
+open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Sem.CfgTr using (Names)
 
 -- Of the register model: the rows the configuration sees (none, after
@@ -59,12 +63,36 @@ record FnCfg : Set where
 open FnCfg public
 {-# COMPILE AGDA2HS FnCfg #-}
 
+-- ---------------------------------------------------------------------------
+-- A call's results: the machine's registers, by the model (each result
+-- the model's register of its name, or none)
+
+pickR : Bool → Reg → Maybe Reg
+pickR True  q = Just q
+pickR False _ = Nothing
+{-# COMPILE AGDA2HS pickR #-}
+
+machRes : Reg → Maybe Reg → Maybe Reg
+machRes _ Nothing  = Nothing
+machRes r (Just q) = pickR (regName q == regName r) q
+{-# COMPILE AGDA2HS machRes #-}
+
+consM : Maybe Reg → List Reg → List Reg
+consM Nothing  ys = ys
+consM (Just q) ys = q ∷ ys
+{-# COMPILE AGDA2HS consM #-}
+
+machResults : (String → Maybe Reg) → List Reg → List Reg
+machResults _  []       = []
+machResults at (r ∷ rs) = consM (machRes r (at (regName r))) (machResults at rs)
+{-# COMPILE AGDA2HS machResults #-}
+
 liveCfgOf : ModelCfg → FnCfg → LiveCfg
 liveCfgOf m p = MkLiveCfg
   (overlapsOf (mdRows m)) (partsOf (mdRows m)) (splitOf (mdRows m) (mdRegAt m)) (map fst (mdRows m))
   (mdRegAt m) (mdIO m) (mdIoRead m) (λ _ _ → True)
   (λ c → clobbersOf (mdMach m) (mdKept m) (mdSave m) (mdRegs m) (convOwn c) (convKeeps c))
-  (fnAll p) (fnAtRet p) (fnCallRd p) (fnSigs p) (fnResults p) (mdMachine m)
+  (fnAll p) (fnAtRet p) (fnCallRd p) (fnSigs p) (λ t live → machResults (mdRegAt m) (fnResults p t live)) (mdMachine m)
 {-# COMPILE AGDA2HS liveCfgOf #-}
 
 -- ---------------------------------------------------------------------------
@@ -83,3 +111,29 @@ clob-of m p c = refl
 -- overlap (core: flatModel, which keeps the machine's rows).
 flatOf : ModelCfg → ModelCfg
 flatOf m = MkModelCfg [] (mdMach m) (mdRegAt m) (mdIO m) (mdIoRead m) (mdKept m) (mdSave m) (mdRegs m) (mdMachine m)
+
+-- ---------------------------------------------------------------------------
+-- A call's results are the machine's registers (Live.Back's ResRegsOf)
+
+ok-pick : ∀ (at : String → Maybe Reg) r q′ (b : Bool) → (regName q′ == regName r) ≡ b → at (regName r) ≡ Just q′
+        → ∀ q → pickR b q′ ≡ Just q → at (regName q) ≡ Just q
+ok-pick at r q′ True  e h .q′ refl = trans (cong at (eqS (regName q′) (regName r) e)) h
+
+ok-mr : ∀ (at : String → Maybe Reg) r (mq : Maybe Reg) → at (regName r) ≡ mq → ∀ q → machRes r mq ≡ Just q → at (regName q) ≡ Just q
+ok-mr at r (Just q′) e q h = ok-pick at r q′ (regName q′ == regName r) refl e q h
+
+in-consM : ∀ (q : Reg) (mq : Maybe Reg) ys → In q (consM mq ys) → (mq ≡ Just q) ⊎ In q ys
+in-consM q Nothing   ys i            = inj₂ i
+in-consM q (Just .q) ys in-here      = inj₁ refl
+in-consM q (Just q′) ys (in-there i) = inj₂ i
+
+ok-or : ∀ (at : String → Maybe Reg) r rs q → ((machRes r (at (regName r)) ≡ Just q) ⊎ In q (machResults at rs))
+      → (In q (machResults at rs) → at (regName q) ≡ Just q) → at (regName q) ≡ Just q
+ok-or at r rs q (inj₁ h) k = ok-mr at r (at (regName r)) refl q h
+ok-or at r rs q (inj₂ i) k = k i
+
+mach-results : ∀ (at : String → Maybe Reg) rs q → In q (machResults at rs) → at (regName q) ≡ Just q
+mach-results at (r ∷ rs) q i = ok-or at r rs q (in-consM q (machRes r (at (regName r))) (machResults at rs) i) (mach-results at rs q)
+
+res-regs : ∀ m p → ResRegsOf (liveCfgOf m p)
+res-regs m p t L q i = mach-results (mdRegAt m) (fnResults p t L) q i
