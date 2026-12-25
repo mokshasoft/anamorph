@@ -334,6 +334,9 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         sigs += [l.rstrip(';') + ';' for l in t.splitlines() if re.match(r'^(void|uint\d+_t|float|double|fw_ret) sub_[0-9a-f]+\(.*\);?$', l)]
     structs = struct_defs(bodies)
     dec_c = '#include "dec/image.h"\n\n' + '\n'.join(bodies)
+    # the program's stack, where a frame's address escapes (plan 0.16, item 5)
+    if os.path.exists(os.path.join(d, 'dec', 'stack.c')):
+        dec_c += '\n' + open(os.path.join(d, 'dec', 'stack.c')).read()
     open(os.path.join(d, 'dec.c'), 'w').write(dec_c)
     res['gotos'] = len(re.findall(r'\bgoto\b', dec_c))
     res['todo'] = dec_c.count('TODO')

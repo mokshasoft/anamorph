@@ -35,7 +35,7 @@ import qualified Anamorph.Flow.FixCall as FX
 import qualified Anamorph.Flow.Model.Cfg as AC
 import qualified Anamorph.Flow.Pipeline as PL
 import           Data.Char (isAlphaNum)
-import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
+import           Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as S
@@ -74,10 +74,10 @@ import           Disasm.Decompile.Flow
   )
 import           Disasm.Decompile.Frame
   ( Frame
-        ( frAtEntry, frBlocks, frIncoming, frLocals, frNote, frRewritten, frSaved, frSlots,
-          frSpRange )
+        ( frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frNote, frRewritten, frSaved,
+          frSlots, frSpRange )
   , OnStack(OnStack)
-  , framePass
+  , framePassS
   , isStackArg
   , slotName
   , stackArg
@@ -126,7 +126,7 @@ import           Disasm.Decompile.Print
   , viaPointers
   )
 import           Disasm.Decompile.Program
-  ( Program(Program, pFuncs, pSigs)
+  ( Program(Program, pFuncs, pShared, pSigs)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
@@ -244,7 +244,7 @@ decompileInSteps form isa img notes entries = decompileFrom (analyse isa img ent
 -- | The analysis of a whole image: the functions in it, these among them,
 -- and what each takes and returns.
 analyse :: Isa -> Image -> [Word64] -> Program
-analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
+analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty False) (\sem -> buildProgram isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -390,7 +390,7 @@ decompileWith isa sem img valid prog entry =
       slotsOf (T.SomeExpr t) = case t of
         T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
         _         -> OnStack [] []
-      frame    = framePass rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
+      frame    = framePassS (pShared prog) rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
       locals   = frLocals frame
       -- (no type is narrower than what an address holds: the C28x has no uint8_t)
       stypeHere k = stype k . max unitBits
@@ -555,8 +555,21 @@ decompileWith isa sem img valid prog entry =
       -- good as any value, and defined.
       liveAtEntry = liveIn cfg entry bs3
       -- a frame whose address escapes stays memory: give it storage
-      frameDecl = frameStorage (rmAddrBits rm) unitBits (rmStackDown rm) (frSpRange frame)
-                    ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
+      frameDecl
+        | pShared prog = sharedDecl
+        | otherwise = frameStorage (rmAddrBits rm) unitBits (rmStackDown rm) (frSpRange frame)
+                        ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
+      -- The program's stack is the shared stack, laid out as the machine's
+      -- (plan 0.16, item 5): the stack pointer on entry is what the caller
+      -- set (each call is told its callee's), a frame whose address escapes
+      -- is there, and every other frame's slots are C variables.
+      sharedDecl
+        | frEscaped frame || any telling (concatMap bStmts bs3) =
+            [ "extern uint" ++ show unitBits ++ "_t stack_[];"
+            , "extern " ++ ctype (rmAddrBits rm) ++ " stack_sp;"
+            , ctype (rmAddrBits rm) ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack */" ]
+        | otherwise = []
+      telling st = case st of { T.Intrinsic t -> "stack_sp = " `isPrefixOf` t; _ -> False }
       -- what the C does not do
       unsaid   = listToMaybe ([ maybe "its stack" id (frNote frame) | null (frAtEntry frame), not (null ann) ]
                               ++ [ t | b <- bs3, T.Todo t _ <- bStmts b ])

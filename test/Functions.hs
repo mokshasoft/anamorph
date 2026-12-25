@@ -26,13 +26,13 @@ import           Disasm.Decompile
 import           Disasm.Decompile.Bridge (blockU)
 import           Disasm.Decompile.CFG (BlockOf(Block), TBlock, TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Flow (widthsOneOf)
-import           Disasm.Decompile.Frame (Frame(frBlocks), OnStack(OnStack), framePass)
+import           Disasm.Decompile.Frame (Frame(frBlocks, frEscaped, frIncoming, frNote), OnStack(OnStack), framePass)
 import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refOld))
 import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name), todo)
 import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR.Typed
-  ( BinOp(Add, Sub)
+  ( BinOp(Add, And, Sub)
   , Expr(Bin, MemE, RegE, Rel, ZExt)
   , KnownW
   , Reg(Reg, regName)
@@ -107,6 +107,15 @@ functionTests = testGroup "whole functions"
       let fr = framePass regs 8 (const (OnStack [] [])) [(0, 32)] 0
                  [ Block 0 [Set (r32 "r0") (RegE sp)] (TTRet []) ]
       in counterexample (show (frBlocks fr)) (widthsOneOf regs [map blockU (frBlocks fr)] [])
+  , -- Plan 0.16, item 5: a frame read through a pointer made of the stack
+    -- pointer (here [sp & ~15], which may be the caller's stack arguments)
+    -- is no read at a known sp0 + c: the function's frame is on the shared
+    -- stack (its stack laid out as the machine's), not C variables with no
+    -- stack arguments
+    testProperty "a frame read through sp & ~15 is on the shared stack" $ once $
+      let fr = framePass regs 8 (const (OnStack [] [])) [] 0
+                 [ Block 0 [ Set (r32 "r0") (MemE (Bin And (RegE sp) (cnst 0xfffffff0))) ] (TTRet []) ]
+      in counterexample (show (frNote fr, frIncoming fr, frBlocks fr)) (frEscaped fr)
   , testProperty "the width check: one width per name over the versions, a machine register's its own" $ once $
       let at :: KnownW w => SW w -> String -> TBlock
           at w n = Block 0 [Set (Reg n w) (cnst 1)] (TTRet [])
@@ -124,7 +133,7 @@ functionTests = testGroup "whole functions"
       ["return r0"] ["frame["]
   , -- sub sp,#16; mov r1,sp; str r1,[r0]; ldrh.w r0,[sp,#16]; add sp,#16; bx lr
     check "a frame in memory starts with the stack argument in it" 1 stackArg
-      ["uint16_t stk_0)", "(sp0 + 0x0) = stk_0;", "uint32_t sp0 = (uint32_t)(uintptr_t)&frame["] []
+      ["uint16_t stk_0)", "(sp0 + 0x0) = stk_0;", "uint32_t sp0 = stack_sp;"] ["frame["]
   , -- push {lr}; sub sp,#12; strh.w r1,[sp]; bl (the function above); add sp,#12; pop {pc}
     check "a parameter only passed on, on the stack" 0 stackArg
       ["(uint32_t r0, uint32_t r1)", "(r0, r1 & 0xffff)"] ["r1 = 0"]

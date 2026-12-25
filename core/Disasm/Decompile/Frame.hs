@@ -8,6 +8,8 @@ module Disasm.Decompile.Frame
   ( Frame(..)
   , OnStack(..)
   , framePass
+  , framePassS
+  , stackSpAt
   , isStackArg
   , slotName
   , stackArg
@@ -59,7 +61,7 @@ import           Disasm.IR.Typed
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
   , SomeW(SomeW)
-  , Stmt(Call, Set, Store, Todo)
+  , Stmt(Call, Intrinsic, Set, Store, Todo)
   , SW(SW64)
   , W(W64, W8)
   , bitsW
@@ -98,6 +100,9 @@ data Frame = Frame
                                       --   it is reached through a pointer)
   , frRewritten :: [US.Block]         -- ^ the stack pointer's rewrite (its first
                                       --   step), as the Agda gives it
+  , frEscaped :: Bool                 -- ^ the frame's address escapes: the frame is
+                                      --   kept as memory (plan 0.16, item 5: then on
+                                      --   the shared stack)
   }
 
 -- | The variable for a stack slot, by its offset from the entry stack
@@ -149,18 +154,24 @@ data OnStack = OnStack
 -- it leaves results in are written with those after it. @leaves@ are the
 -- results the function itself returns there.
 framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0) []
+framePass = framePassS False
+
+-- | 'framePass', in a program whose stack is the shared stack (plan 0.16,
+-- item 5) or not: in one, each call is told its callee's entry stack
+-- pointer (@stack_sp = sp0 + k@, the stack laid out as the machine's).
+framePassS :: Bool -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePassS shared rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
+  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0) [] False
   Just (SomeReg sp) -> withSp sp
   where
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
-      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0) []
+      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0) [] False
       -- the rewrite is the Agda's, with the offsets checked
       -- (formal/Anamorph/Flow/Frame/Sp.agda, proved in Sp/Sound.agda)
       Right offs -> case A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (map blockU bs0) of
-        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) []
+        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False
         Just us -> (finish (spRange offs bs0) (blocksFrom bs0 (L.dse cfgD us))) { frRewritten = us }
     where
     cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
@@ -374,7 +385,9 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
             Call t ks args res ->
               let extra = concat [ stackArgs ks (SomeExpr t) (signedAt k k')
                                  | Arg r k@(Const k') <- args, regName r == "@sp" ]
-              in [mapStmtExprs toLocal (Call t ks ([ a | a@(Arg r _) <- args, regName r /= "@sp" ] ++ extra) res)]
+                  told = [ Intrinsic (stackSpAt (stackBase rm ks (signedAt k k')))
+                         | shared, Arg r k@(Const k') <- args, regName r == "@sp" ]
+              in told ++ [mapStmtExprs toLocal (Call t ks ([ a | a@(Arg r _) <- args, regName r /= "@sp" ] ++ extra) res)]
             Store a v@(RegE x) | Just c <- slotOff a, (c, bitsW (widthOf v), regName x) `elem` hidden -> []
             Set x v@(MemE a)   | Just c <- slotOff a, (c, bitsW (widthOf v), regName x) `elem` hidden -> []
             Store a e | Just c <- slotOff a, Just ss <- writeLocal (toLocal e) c -> ss
@@ -388,14 +401,19 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
             | Just res' <- intoVar v x res = given (Call t c args res' : ss)
           given (s : ss) = s : given ss
           given [] = []
-          bs2 = [ b { bStmts = given (concatMap rewrite (bStmts b))
+          bs2 = [ b { bStmts = given (concatMap rewrite (bStmts b)) ++ restore (bTerm b)
                     , bTerm  = mapTTerm toLocal (bTerm b) } | b <- bs1 ]
+          -- a function that tells its callees their stack pointer puts the
+          -- shared stack's back as it found it when it returns, for a
+          -- caller that does not tell (one not decompiled)
+          tells = shared && or [ True | b <- bs1, Call _ _ args _ <- bStmts b, Arg r _ <- args, regName r == "@sp" ]
+          restore t = case t of { TTRet _ | tells -> [Intrinsic "stack_sp = sp0"]; _ -> [] }
       in Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])
                stackRead
                atEntry
                (if escaped then Just "frame address escapes: stack slots kept as memory" else Nothing)
-               range []
+               range [] escaped
 
     -- The code without the stores of registers that only make room in the
     -- frame (@push {r3, lr}@): all of the slot is written again before
@@ -493,6 +511,11 @@ coerceW v e = case testEquality v (widthOf e) of
 
 -- | The callee's entry stack pointer, for a call made at @sp0 + o@: the call
 -- pushed its return address.
+-- | The shared stack's pointer set to a callee's entry stack pointer, an
+-- offset from the caller's (plan 0.16, item 5).
+stackSpAt :: Integer -> String
+stackSpAt k = "stack_sp = sp0 " ++ (if k < 0 then "- 0x" else "+ 0x") ++ showHex (abs k) ""
+
 stackBase :: RegModel -> Conv -> Integer -> Integer
 stackBase rm conv o = if rmStackDown rm then o - callPushes rm conv else o + callPushes rm conv
 

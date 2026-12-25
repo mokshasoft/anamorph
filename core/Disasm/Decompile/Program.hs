@@ -70,7 +70,7 @@ import           Disasm.Decompile.Flow
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frIncoming, frLocals, frSlots)
+  ( Frame(frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frSlots)
   , OnStack(OnStack)
   , framePass
   , stackResults
@@ -115,6 +115,9 @@ data Program = Program
   , pKept  :: M.Map Word64 [String]   -- ^ caller-save registers that a caller in code
                                       --   no known function contains reads after
                                       --   calling it, as they were: it leaves them alone
+  , pShared :: Bool                   -- ^ a function's frame address escapes: the
+                                      --   program's stack is the shared stack, laid
+                                      --   out as the machine's (plan 0.16, item 5)
   } deriving (Eq, Read, Show)
 
 data Sig = Sig
@@ -148,8 +151,9 @@ callersOf :: Program -> Word64 -> [Word64]
 callersOf p f = [ c | (c, gs) <- M.toList (pCalls p), f `elem` gs, c /= f ]
 
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs
+buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs shared
   where
+    shared = any (\f -> frEscaped (frameWith taken f)) (M.keys blocksOf)
     -- what a caller reads after a call that the callee does not change, at
     -- the calls in code no known function contains (code only reached
     -- through a pointer, say): such a caller is not printed, so the check of

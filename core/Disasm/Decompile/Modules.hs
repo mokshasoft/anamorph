@@ -18,18 +18,22 @@ module Disasm.Decompile.Modules
   , common
   ) where
 
-import           Data.List (nub, sortOn)
+import           Data.List (isInfixOf, nub, sortOn)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (catMaybes)
 import qualified Data.Set as S
-import           Disasm.Core (Isa(isaSem), semRegs)
+import           Disasm.Core
+  ( AddressUnit(ByteAddressed, WordAddressed)
+  , Isa(isaSem, isaUnit)
+  , semRegs
+  )
 import           Disasm.Decompile
   ( Decl(dcItem, dcName, dcText)
   , Printed(prBody, prCallees, prDecls, prEntry, prName, prNames, prProto)
   , prText
   )
 import           Disasm.Decompile.Rename (identifiers)
-import           Disasm.IR (RegModel(rmDeclares))
+import           Disasm.IR (RegModel(rmAddrBits, rmDeclares, rmStackDown))
 import           Disasm.Notes (Item(OfFunc, OfStruct), Notes(nFiles), guardOf)
 import           Numeric (showHex)
 
@@ -38,7 +42,19 @@ files :: Isa -> Notes -> [Printed] -> [(FilePath, String)]
 files isa notes ps =
   (common ++ ".h", text common) : concat [ (m ++ ".h", text m) : [ (m ++ ".c", source m) | M.member m functions ] | m <- modules ]
   ++ [ (alone p ++ ".c", concatMap (include (alone p)) (common : needs (alone p) (prText p)) ++ prText p) | p <- unplaced ]
+  ++ [ ("stack.c", stackC (semRegs sem)) | any (("stack_sp" `isInfixOf`) . prText) ps, Just sem <- [isaSem isa] ]
   where
+    -- The program's stack, where a function's frame address escapes (plan
+    -- 0.16, item 5): one C array, laid out as the machine's stack, that
+    -- each function's frame is a part of from its entry stack pointer.
+    stackC rm = unlines
+      [ "#include <stdint.h>"
+      , "/* the program's stack, as the machine's: every frame whose address escapes is in it */"
+      , unitT ++ " stack_[0x" ++ showHex stackUnits "" ++ "];"
+      , addrT ++ " stack_sp = (" ++ addrT ++ ")(uintptr_t)&stack_[" ++ (if rmStackDown rm then "0x" ++ showHex stackUnits "" else "0") ++ "];" ]
+      where addrT = "uint" ++ show (head ([ n | n <- [8, 16, 32], rmAddrBits rm <= n ] ++ [64 :: Int])) ++ "_t"
+    unitT = case isaUnit isa of { ByteAddressed -> "uint8_t"; WordAddressed n -> "uint" ++ show n ++ "_t" }
+    stackUnits = case isaUnit isa of { ByteAddressed -> 0x10000; WordAddressed _ -> 0x800 } :: Integer
     unplaced = [ p | p <- ps, moduleOf notes p == Nothing ]
     alone p = "0x" ++ showHex (prEntry p) ""
     functions = M.map (sortOn prEntry) (M.fromListWith (++) [ (m, [p]) | p <- ps, Just m <- [moduleOf notes p] ])
