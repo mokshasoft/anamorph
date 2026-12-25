@@ -89,6 +89,10 @@ import Anamorph.Flow.Frame.Slots
 import Anamorph.Flow.Frame.Slots.Bytes
 import Anamorph.Flow.Frame.Slots.Region
 import Anamorph.Flow.Frame.Slots.Merge
+import Anamorph.Flow.Frame.Slots.Ints
+import Anamorph.Flow.Frame.Slots.Expr
+import Anamorph.Flow.Frame.Slots.Store
+import Anamorph.Flow.Frame.Slots.Stmt
 import Anamorph.Flow.Rets
 import Anamorph.Flow.Rets.Sound
 import Anamorph.Flow.Model

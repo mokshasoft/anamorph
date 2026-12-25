@@ -105,18 +105,21 @@ ring-ld = solve 4 (λ b e p s → b :* p :+ (e :* p) :* s := p :* (b :+ e :* s))
 arith-ld : ∀ m p b s → p ≡ 2 ^ (8 * m) → b * p + 2 ^ (8 * suc m) * s ≡ 2 ^ (8 * m) * (b + 2 ^ 8 * s)
 arith-ld m p b s e = trans (cong₂ (λ u v → b * u + v * s) e (sym (pow8 m))) (ring-ld b (2 ^ 8) (2 ^ (8 * m)) s)
 
-ld-sum : ∀ β x (mo : MemOk β) n (f : ℕ → ℕ) m → (∀ i → f i ≡ m + i)
+-- (each byte read a byte: MemOk where it reads)
+ld-sum : ∀ β x n (f : ℕ → ℕ) m → (∀ i → i < n → β (mod2 64 (+ x ℤ.+ + f i)) ≡ + byteN β (mod2 64 (+ x ℤ.+ + f i)))
+       → (∀ i → f i ≡ m + i)
        → ldF β x (applyUpTo f n) ≡ + (2 ^ (8 * m) * sumB (byteFrom β x f) n)
-ld-sum β x mo zero f m hf = cong +_ (sym (NP.*-zeroʳ (2 ^ (8 * m))))
-ld-sum β x mo (suc n) f m hf =
-  trans (cong₂ (λ u v → u ℤ.* + (2 ^ (8 * f 0)) ℤ.+ v) (mo (mod2 64 (+ x ℤ.+ + f 0)))
-               (ld-sum β x mo n (f ∘ suc) (suc m) (λ i → trans (hf (suc i)) (NP.+-suc m i))))
+ld-sum β x zero f m mo hf = cong +_ (sym (NP.*-zeroʳ (2 ^ (8 * m))))
+ld-sum β x (suc n) f m mo hf =
+  trans (cong₂ (λ u v → u ℤ.* + (2 ^ (8 * f 0)) ℤ.+ v) (mo 0 (s≤s z≤n))
+               (ld-sum β x n (f ∘ suc) (suc m) (λ i i< → mo (suc i) (s≤s i<)) (λ i → trans (hf (suc i)) (NP.+-suc m i))))
         (trans (ld-step (byteFrom β x f 0) (2 ^ (8 * f 0)) (2 ^ (8 * suc m) * sumB (byteFrom β x (f ∘ suc)) n))
                (cong +_ (arith-ld m (2 ^ (8 * f 0)) (byteFrom β x f 0) (sumB (byteFrom β x (f ∘ suc)) n) (cong (λ z → 2 ^ (8 * z)) (trans (hf 0) (NP.+-identityʳ m))))))
 
--- A load of k bytes at x, in the frame (no address past 2^64): their sum.
-load-sum : ∀ β x (mo : MemOk β) k → ldF β x (applyUpTo (λ i → i) k) ≡ + sumB (byteFrom β x (λ i → i)) k
-load-sum β x mo k = trans (ld-sum β x mo k (λ i → i) 0 (λ i → refl)) (cong +_ (NP.*-identityˡ (sumB (byteFrom β x (λ i → i)) k)))
+-- A load of k bytes at x, each a byte: their sum.
+load-sum : ∀ β x k → (∀ i → i < k → β (mod2 64 (+ x ℤ.+ + i)) ≡ + byteN β (mod2 64 (+ x ℤ.+ + i)))
+         → ldF β x (applyUpTo (λ i → i) k) ≡ + sumB (byteFrom β x (λ i → i)) k
+load-sum β x k mo = trans (ld-sum β x k (λ i → i) 0 mo (λ i → refl)) (cong +_ (NP.*-identityˡ (sumB (byteFrom β x (λ i → i)) k)))
 
 -- ---------------------------------------------------------------------------
 -- A store (Flow.Sem's) as bytes, where its addresses do not pass 2^64
@@ -200,6 +203,7 @@ putB-ok′ a v i m x true e _ =
 putB-ok′ a v i m x false e ok =
   trans (if-F e) (trans ok (cong +_ (cong (mod2 8) (sym (if-F e)))))
 
-st-ok : ∀ a v μ (is : List ℕ) → MemOk μ → MemOk (stF a v μ is)
-st-ok a v μ []       mo x = mo x
-st-ok a v μ (i ∷ is) mo x = putB-ok′ a v i (stF a v μ is) x (x ≡ᵇ mod2 64 (+ a ℤ.+ + i)) refl (st-ok a v μ is mo x)
+-- A byte, after a store: a byte (each byte stored is one).
+st-ok : ∀ a v μ (is : List ℕ) x → μ x ≡ + byteN μ x → stF a v μ is x ≡ + byteN (stF a v μ is) x
+st-ok a v μ []       x mo = mo
+st-ok a v μ (i ∷ is) x mo = putB-ok′ a v i (stF a v μ is) x (x ≡ᵇ mod2 64 (+ a ℤ.+ + i)) refl (st-ok a v μ is x mo)
