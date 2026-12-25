@@ -26,6 +26,7 @@ open import Anamorph.IR.EvalI using (bitsI; mod2I; signedI)
 open import Anamorph.Prim using (divI; pow2)
 open import Anamorph.Flow.Live
 open import Anamorph.Flow.Prop using (regsOf; mapStmtE; mapTerm)
+open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; sp0Name; mapE; regsIn)
 
 -- A region of the frame that is a variable: sp0 + rgOff, rgW wide.
@@ -114,12 +115,13 @@ shiftUp : Integer → Expr → Expr
 shiftUp sh x = if sh == 0 then x else Shift Shl x (Const W8 sh)
 {-# COMPILE AGDA2HS shiftUp #-}
 
--- The region's bits with k bits at bit sh replaced by e's.
+-- The region's bits with e's bits at bit sh in place of its (the mask as
+-- Sep's, a whole's bits but a part's: Anamorph.Flow.Sep.keepOf).
 merged : Region → Integer → Expr → Expr
 merged g sh e =
   if eqW (widthOf e) (rgW g) then e
   else Bin Or (Bin And (RegE (rgVar g))
-                       (Const (rgW g) (pow2 (bitsI (rgW g)) - 1 - (pow2 (bitsI (widthOf e)) - 1) * pow2 sh)))
+                       (Const (rgW g) (keepOf (pow2 (bitsI (rgW g)) - 1) ((sh , MkReg "" (widthOf e)) ∷ []))))
               (shiftUp sh (ZExt (rgW g) e))
 {-# COMPILE AGDA2HS merged #-}
 

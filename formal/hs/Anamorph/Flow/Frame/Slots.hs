@@ -2,6 +2,7 @@ module Anamorph.Flow.Frame.Slots where
 
 import           Anamorph.Flow.Frame.Sp (SpCfg, mapE, regsIn, slotOff, sp0Name)
 import           Anamorph.Flow.Prop (mapStmtE, mapTerm)
+import           Anamorph.Flow.Sep (keepOf)
 import           Anamorph.IR.EvalI (bitsI, signedI)
 import           Anamorph.IR.Expr
   ( BinOp(And, Or)
@@ -94,8 +95,7 @@ merged g sh e
       Bin Or
         (Bin And (RegE (rgVar g))
            (Const (rgW g)
-              (pow2 (bitsI (rgW g)) - 1 -
-                 (pow2 (bitsI (widthOf e)) - 1) * pow2 sh)))
+              (keepOf (pow2 (bitsI (rgW g)) - 1) [(sh, MkReg "" (widthOf e))])))
         (shiftUp sh (ZExt (rgW g) e))
 
 storeOf :: Region -> Integer -> Expr -> Stmt
