@@ -158,15 +158,24 @@ def through_pointers(text):
     memory: its arguments are passed by the 16-bit unit, as the function may
     read one in two halves."""
     out, names = '', set()
+
+    def number(e, ptrs):
+        # a variable that is a pointer is a host address: its number is
+        # the C28x one (ADDR), as on_host makes it where it is read
+        v = re.fullmatch(r'(?:\(void \*\))?(\w+)', e.strip())
+        return f'(uint32_t)ADDR({v[1]})' if v and v[1] in ptrs else f'(uint32_t)(uintptr_t)({e})'
     while True:
         m = re.search(r'\(\*\((\w+) \(\*\)\(([^()]*)\)\)', text)
         if not m:
             return out + text, names
+        before = out + text[:m.start()]
+        # the pointers of the function the call is in
+        ptrs = pointers(before[before.rfind('\n}\n') + 1:])
         f, rest = closing(text[m.end():])
         args, rest = closing(rest[1:])
         pairs = re.findall(r'/\*(\w+)\*/ (.*?)(?=, /\*\w+\*/ |$)', args, re.S)
         types = m.group(2).split(', ') if m.group(2) not in ('', 'void') else [''] * len(pairs)
-        pairs = units([(n, f'as_u32({e})' if t == 'float' else f'(uint32_t)(uintptr_t)({e})' if t.endswith('*') else e)
+        pairs = units([(n, f'as_u32({e})' if t == 'float' else number(e, ptrs) if t.endswith('*') else e)
                        for (n, e), t in zip(pairs, types, strict=True)])
         names |= {n for n, _e in pairs}
         result = 'as_f32(' if m.group(1) == 'float' else f'(({m.group(1)})'
