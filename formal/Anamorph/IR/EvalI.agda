@@ -61,6 +61,24 @@ mod2I : Integer → Integer → Integer
 mod2I n x = modI x (pow2 n)
 {-# COMPILE AGDA2HS mod2I #-}
 
+-- A result at a width.
+atWidth : Integer → Maybe Integer → Maybe Integer
+atWidth _ Nothing  = Nothing
+atWidth w (Just z) = Just (mod2I w z)
+{-# COMPILE AGDA2HS atWidth #-}
+
+-- The machine with each float result at its width (an arithmetic result
+-- at the operation's, a function's at 64 bits).
+guardI : MachineI → MachineI
+guardI m = record
+  { regI     = regI m
+  ; byteI    = byteI m
+  ; fpArithI = λ o w x y → atWidth w (fpArithI m o w x y)
+  ; fpRelI   = fpRelI m
+  ; fpFunI   = λ o x → atWidth 64 (fpFunI m o x) }
+{-# COMPILE AGDA2HS guardI #-}
+
+
 -- | v, a word below m = 2^n, read as signed.
 signedOf : Integer → Integer → Integer
 signedOf m v = if leI (divI m 2) v then subI v m else v

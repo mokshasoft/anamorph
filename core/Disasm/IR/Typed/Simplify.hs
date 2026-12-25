@@ -28,7 +28,7 @@ module Disasm.IR.Typed.Simplify
   , machine
   ) where
 
-import           Anamorph.IR.EvalI (MachineI(MachineI))
+import           Anamorph.IR.EvalI (MachineI(MachineI), guardI)
 import qualified Anamorph.IR.Expr as U
 import qualified Anamorph.IR.Simplify as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
@@ -80,9 +80,10 @@ back e u = case at (widthOf e) u of
   Nothing -> error ("simplifyT: the width changed, " ++ show e)
 
 -- | What evaluates closed expressions: no register or memory is read; the
--- float operations are "Disasm.IR.Float"'s.
+-- float operations are "Disasm.IR.Float"'s, each result at its width
+-- (formal/Anamorph/IR/EvalI.agda guardI, Flow/Floats.agda: so the semantics' floats are these).
 machine :: MachineI
-machine = MachineI (const 0) (const 0)
+machine = guardI $ MachineI (const 0) (const 0)
   (\o n x y -> F.fpArith (fpOpB o) (fromInteger n) x y)
   (\o n x y -> F.fpRel (fpRelB o) (fromInteger n) x y)
   (\o x -> F.fpFun (fpFunB o) x)

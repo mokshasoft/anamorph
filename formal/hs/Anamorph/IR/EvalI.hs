@@ -41,6 +41,17 @@ bitsI W64 = 64
 mod2I :: Integer -> Integer -> Integer
 mod2I n x = modI x (pow2 n)
 
+atWidth :: Integer -> Maybe Integer -> Maybe Integer
+atWidth _ Nothing = Nothing
+atWidth w (Just z) = Just (mod2I w z)
+
+guardI :: MachineI -> MachineI
+guardI m
+  = MachineI (regI m) (byteI m)
+      (\ o w x y -> atWidth w (fpArithI m o w x y))
+      (fpRelI m)
+      (\ o x -> atWidth 64 (fpFunI m o x))
+
 signedOf :: Integer -> Integer -> Integer
 signedOf m v = if (<=) (divI m 2) v then (-) v m else v
 

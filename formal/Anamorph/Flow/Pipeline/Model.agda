@@ -11,7 +11,8 @@
 -- file is one of the flat file's (`okOF`), mixing two states (`okMixF`), a
 -- flat write changing its own name alone (`wFrameF`), a call's writes in
 -- the flat file reaching what it lists (`touchF`, `listedF`), every name a
--- part of itself (`selfPartO`, `selfPartF`). What is left of them is of
+-- part of itself (`selfPartO`, `selfPartF`); and the floats the
+-- simplifier's (Flow.Floats). What is left of them is of
 -- the configurations: their views are the rows' (liveCfgA makes them so),
 -- the flat one's machine registers the machine's.
 module Anamorph.Flow.Pipeline.Model where
@@ -31,13 +32,16 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcClobbers; lcAll)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcClobbers; lcAll; lcMachine)
+open import Anamorph.Flow.Floats using (guardI; floatsOf; floats-ok)
+open import Anamorph.IR.EvalI using (MachineI)
+open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; rowsOk)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Model.Conv using (module Selves; module Flat; flat-of)
-open import Anamorph.Flow.Sem using (RegFile; module RegFile; Name; Floats)
+open import Anamorph.Flow.Sem using (RegFile; module RegFile; Name; Floats; mach)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Pipeline using (MidCfg)
 open import Anamorph.Flow.Webs using (WebCfg)
@@ -147,7 +151,7 @@ module Files (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Mayb
 -- over these files: their laws given, the rest of its premises those of
 -- the configurations (allSub, clobOF, clobFitF) and of the passes.
 
-module MidModel (F : Floats) (P : Proto) (E : Env)
+module MidModel (P : Proto) (E : Env)
   (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Maybe ℕ)
   (rokO   : rowsOk (lcRegAt cfgO) rowsO ≡ True)
   (splitO : ∀ n → lcSplit cfgO n ≡ splitOf rowsO (lcRegAt cfgO) n)
@@ -157,7 +161,10 @@ module MidModel (F : Floats) (P : Proto) (E : Env)
   (partsF : ∀ n → lcParts cfgF n ≡ partsOf [] n)
   (ovF    : ∀ n → lcOverlaps cfgF n ≡ overlapsOf [] n)
   (regAtOF : ∀ n → lcRegAt cfgF n ≡ lcRegAt cfgO n)
-  (FOo : FloatsOK cfgO F) (FOf : FloatsOK cfgF F)
+  -- the floats: the simplifier's machine's, the guarded one (Flow.Floats),
+  -- given the float laws
+  (m : MachineI) (mO : lcMachine cfgO ≡ guardI m) (mF : lcMachine cfgF ≡ guardI m)
+  (flaws : ∀ σ → FloatLaws (mach (floatsOf (guardI m)) σ))
   (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases))
   (wcAt : Integer → List Block → WebCfg) (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer))
   (progLift : List Func) (pc : PropCfg) (seedsOf : Func → AddrMap PEnv) (sigs : Sigs)
@@ -165,6 +172,15 @@ module MidModel (F : Floats) (P : Proto) (E : Env)
   (spNV : pVirtual P (regName (pSp P)) ≡ False)
   (raO : ResRegsOf cfgO) (raF : ResRegsOf cfgF) where
   open Files cfgO cfgF rowsO Wof rokO splitO partsO ovO splitF partsF ovF regAtOF public
+
+  F : Floats
+  F = floatsOf (guardI m)
+
+  FOo : FloatsOK cfgO F
+  FOo = floats-ok cfgO m mO flaws
+
+  FOf : FloatsOK cfgF F
+  FOf = floats-ok cfgF m mF flaws
 
   module M = MidReal F P E cfgO cfgF RFo RFf FOo FOf mcAt L lookAt pickAt wcAt bcAt kAt progLift pc seedsOf sigs
                      spMachO spMachF spNV raO raF selfPartO selfPartF
