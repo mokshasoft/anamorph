@@ -98,6 +98,7 @@ import Anamorph.Flow.Pipeline.Control
 import Anamorph.Flow.Pipeline.Dse
 import Anamorph.Flow.Pipeline.Fold
 import Anamorph.Flow.Pipeline.Sound
+import Anamorph.Flow.Pipeline.Head
 import Anamorph.Flow.FixCall.Sound
 import Anamorph.Flow.FixCall.Link
 import Anamorph.Flow.Sem.Params
