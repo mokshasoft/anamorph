@@ -903,7 +903,9 @@ genFStmt = do
     1 -> [T.Store at (T.resize T.SW8 (T.RegE r)), T.Set r (T.ZExt (T.MemE at :: T.Expr 'T.W8))]
     2 -> [T.Store at (T.resize T.SW16 (T.RegE r)), T.Set r (T.ZExt (T.MemE at :: T.Expr 'T.W16))]
     4 -> [T.Store at (T.resize T.SW32 (T.RegE r)), T.Set r (T.ZExt (T.MemE at :: T.Expr 'T.W32))]
-    _ -> [T.Store at (T.RegE r), T.Set r (T.MemE at)]
+    -- (and a store through a pointer the slot holds: its address read
+    -- from the slot, which after framePass is the slot's variable)
+    _ -> [T.Store at (T.RegE r), T.Set r (T.MemE at), T.Store (T.MemE at :: T.Expr 'T.W64) (T.RegE r)]
 
 fRm :: RegModel
 fRm = testRm { rmSP = Just "sp", rmCallerSave = concatMap withParts (take 3 regNames), rmViews = views ([ (w, map T.someName ps) | (w, ps) <- tViews ] ++ [("sp", [])])

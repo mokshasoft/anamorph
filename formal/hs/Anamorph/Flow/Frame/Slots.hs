@@ -1,5 +1,6 @@
 module Anamorph.Flow.Frame.Slots where
 
+import           Anamorph.Flow.Cases (typedE)
 import           Anamorph.Flow.Frame.Sp (SpCfg, mapE, regsIn, slotOff, sp0Name)
 import           Anamorph.Flow.Prop (mapStmtE, mapTerm)
 import           Anamorph.Flow.Sep (keepOf)
@@ -34,13 +35,13 @@ bytesOf W1 = 0
 bytesOf w = divI (bitsI w) 8
 
 rgEnd :: Region -> Integer
-rgEnd g = rgOff g + bytesOf (rgW g)
+rgEnd g = (+) (rgOff g) (bytesOf (rgW g))
 
 inside :: Integer -> Integer -> Region -> Bool
-inside c n g = rgOff g <= c && c + n <= rgEnd g
+inside c n g = (<=) (rgOff g) c && (<=) ((+) c n) (rgEnd g)
 
 apart :: Integer -> Integer -> Region -> Bool
-apart c n g = c + n <= rgOff g || rgEnd g <= c
+apart c n g = (<=) ((+) c n) (rgOff g) || (<=) (rgEnd g) c
 
 regionAt :: [Region] -> Integer -> Integer -> Maybe Region
 regionAt [] _ _ = Nothing
@@ -48,15 +49,15 @@ regionAt (g : gs) c n
   = if inside c n g then Just g else regionAt gs c n
 
 shiftBy :: Integer -> Expr -> Expr
-shiftBy sh x
-  = if (Prelude.==) sh 0 then x else Shift Shr x (Const W8 sh)
+shiftBy sh x = if (==) sh 0 then x else Shift Shr x (Const W8 sh)
 
 fitTo :: W -> W -> Expr -> Expr
 fitTo w v x = if eqW w v then x else Trunc w x
 
 loadOf :: Region -> W -> Integer -> Expr
 loadOf g w c
-  = fitTo w (rgW g) (shiftBy ((c - rgOff g) * 8) (RegE (rgVar g)))
+  = fitTo w (rgW g)
+      (shiftBy ((*) ((-) c (rgOff g)) 8) (RegE (rgVar g)))
 
 loadAt :: SpCfg -> [Region] -> W -> Expr -> Maybe Expr
 loadAt sc gs w a
@@ -86,8 +87,7 @@ loads :: SpCfg -> [Region] -> Expr -> Expr
 loads sc gs e = mapE (loadNode sc gs) e
 
 shiftUp :: Integer -> Expr -> Expr
-shiftUp sh x
-  = if (Prelude.==) sh 0 then x else Shift Shl x (Const W8 sh)
+shiftUp sh x = if (==) sh 0 then x else Shift Shl x (Const W8 sh)
 
 merged :: Region -> Integer -> Expr -> Expr
 merged g sh e
@@ -95,11 +95,13 @@ merged g sh e
       Bin Or
         (Bin And (RegE (rgVar g))
            (Const (rgW g)
-              (keepOf (pow2 (bitsI (rgW g)) - 1) [(sh, MkReg "" (widthOf e))])))
+              (keepOf ((-) (pow2 (bitsI (rgW g))) 1)
+                 [(sh, MkReg "" (widthOf e))])))
         (shiftUp sh (ZExt (rgW g) e))
 
 storeOf :: Region -> Integer -> Expr -> Stmt
-storeOf g c e = Assign (rgVar g) (merged g ((c - rgOff g) * 8) e)
+storeOf g c e
+  = Assign (rgVar g) (merged g ((*) ((-) c (rgOff g)) 8) e)
 
 storeAtR :: SpCfg -> [Region] -> Expr -> Expr -> Maybe Stmt
 storeAtR sc gs a e
@@ -111,7 +113,7 @@ storeAtR sc gs a e
 
 slotStmt :: SpCfg -> [Region] -> Stmt -> Stmt
 slotStmt sc gs (Store a e)
-  = maybe (Store a (loads sc gs e)) id
+  = maybe (Store (loads sc gs a) (loads sc gs e)) id
       (storeAtR sc gs a (loads sc gs e))
 slotStmt sc gs (Assign r e) = Assign r (loads sc gs e)
 slotStmt sc gs (Call t c xs rs)
@@ -132,15 +134,21 @@ slotBlock sc gs b
 isSp0N :: Reg -> Bool
 isSp0N r = (Prelude.==) (regName r) sp0Name
 
+codeReg :: [Region] -> Reg -> Bool
+codeReg gs r
+  = not (isSp0N r) &&
+      all (\ g -> not ((Prelude.==) (regName r) (rgName g))) gs
+
 accessOk :: [Region] -> Integer -> Integer -> Bool
 accessOk gs c n
-  = 0 < n && (isJust (regionAt gs c n) || all (apart c n) gs)
+  = (<) 0 n && (isJust (regionAt gs c n) || all (apart c n) gs)
 
 exprOkS :: SpCfg -> [Region] -> Expr -> Bool
 exprOkS sc gs (MemE w a)
-  = maybe (exprOkS sc gs a) (\ c -> accessOk gs c (bytesOf w))
+  = maybe (exprOkS sc gs a)
+      (\ c -> typedE a && accessOk gs c (bytesOf w))
       (slotOff sc a)
-exprOkS _ _ (RegE r) = not (isSp0N r)
+exprOkS _ gs (RegE r) = codeReg gs r
 exprOkS _ _ (Const _ _) = True
 exprOkS sc gs (Bin _ a b) = exprOkS sc gs a && exprOkS sc gs b
 exprOkS sc gs (Shift _ a b) = exprOkS sc gs a && exprOkS sc gs b
@@ -158,12 +166,12 @@ exprOkS _ _ (Unk _ _) = True
 addrOkS :: SpCfg -> [Region] -> Expr -> Expr -> Bool
 addrOkS sc gs a e
   = maybe (exprOkS sc gs a)
-      (\ c -> accessOk gs c (bytesOf (widthOf e)))
+      (\ c -> typedE a && accessOk gs c (bytesOf (widthOf e)))
       (slotOff sc a)
 
 depthAt :: [Region] -> Expr -> Bool
 depthAt gs (Const w k)
-  = all (\ g -> signedI (bitsI w) k <= rgOff g) gs
+  = all (\ g -> (<=) (signedI (bitsI w) k) (rgOff g)) gs
 depthAt _ (RegE _) = False
 depthAt _ (MemE _ _) = False
 depthAt _ (Bin _ _ _) = False
@@ -184,8 +192,9 @@ depthOk gs x
       depthAt gs (argVal x) else True
 
 stmtOkS :: SpCfg -> [Region] -> Stmt -> Bool
-stmtOkS sc gs (Store a e) = addrOkS sc gs a e && exprOkS sc gs e
-stmtOkS sc gs (Assign r e) = not (isSp0N r) && exprOkS sc gs e
+stmtOkS sc gs (Store a e)
+  = addrOkS sc gs a e && typedE e && exprOkS sc gs e
+stmtOkS sc gs (Assign r e) = codeReg gs r && exprOkS sc gs e
 stmtOkS sc gs (Call t _ xs rs)
   = exprOkS sc gs t &&
       all
@@ -194,7 +203,7 @@ stmtOkS sc gs (Call t _ xs rs)
              ((Prelude.==) (regName (argReg x)) "@sp" ||
                 exprOkS sc gs (argVal x)))
         xs
-        && all (\ r -> not (isSp0N (resVar r))) rs
+        && all (\ r -> codeReg gs (resVar r)) rs
 stmtOkS sc gs (IfGoto c _) = exprOkS sc gs c
 stmtOkS sc gs (Switch e _) = exprOkS sc gs e
 stmtOkS _ _ Ret = True
@@ -223,9 +232,10 @@ regionsOk bs gs
   = regionsApart gs &&
       all
         (\ g ->
-           0 < bytesOf (rgW g) &&
-             not
-               (elem (rgName g) (map (\ r -> regName r) (concatMap regsIn bs))))
+           (<) 0 (bytesOf (rgW g)) &&
+             not ((Prelude.==) (rgName g) sp0Name) &&
+               not
+                 (elem (rgName g) (map (\ r -> regName r) (concatMap regsIn bs))))
         gs
 
 slotsOk :: SpCfg -> [Region] -> [Block] -> Bool

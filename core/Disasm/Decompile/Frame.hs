@@ -501,7 +501,9 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
     writtenBefore i ss = [ regName r | Set r _ <- take i ss ]
 
     accs blk i s = case s of
-      Store a e -> [ (c, bitsW (widthOf e), (blk, i, Stored i)) | Just c <- [slotOff a] ] ++ loads e
+      -- (a store through an address read from the frame reads that slot)
+      Store a e -> [ (c, bitsW (widthOf e), (blk, i, Stored i)) | Just c <- [slotOff a] ]
+                   ++ (if isJust (slotOff a) then [] else loads a) ++ loads e
       Set y v@(MemE a) | Just c <- slotOff a -> [(c, bitsW (widthOf v), (blk, i, Load (Just (regName y))))]
       _ -> concat [ loads e | SomeExpr e <- stmtExprs s ]
       where loads :: Expr v -> [(Integer, Int, (Word64, Int, Access))]

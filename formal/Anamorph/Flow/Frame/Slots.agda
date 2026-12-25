@@ -23,10 +23,11 @@ open import Haskell.Data.Maybe using (isJust)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.EvalI using (bitsI; mod2I; signedI)
-open import Anamorph.Prim using (divI; pow2)
+open import Anamorph.Prim using (divI; pow2; addI; subI; mulI; leI; ltI; eqI)
 open import Anamorph.Flow.Live
 open import Anamorph.Flow.Prop using (regsOf; mapStmtE; mapTerm)
 open import Anamorph.Flow.Sep using (keepOf)
+open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; sp0Name; mapE; regsIn)
 
 -- A region of the frame that is a variable: sp0 + rgOff, rgW wide.
@@ -51,16 +52,16 @@ bytesOf w  = divI (bitsI w) 8
 {-# COMPILE AGDA2HS bytesOf #-}
 
 rgEnd : Region → Integer
-rgEnd g = rgOff g + bytesOf (rgW g)
+rgEnd g = addI (rgOff g) (bytesOf (rgW g))
 {-# COMPILE AGDA2HS rgEnd #-}
 
 -- c .. c + n inside the region; apart from it.
 inside : Integer → Integer → Region → Bool
-inside c n g = rgOff g <= c && c + n <= rgEnd g
+inside c n g = leI (rgOff g) c && leI (addI c n) (rgEnd g)
 {-# COMPILE AGDA2HS inside #-}
 
 apart : Integer → Integer → Region → Bool
-apart c n g = c + n <= rgOff g || rgEnd g <= c
+apart c n g = leI (addI c n) (rgOff g) || leI (rgEnd g) c
 {-# COMPILE AGDA2HS apart #-}
 
 -- The region an access is inside.
@@ -73,7 +74,7 @@ regionAt (g ∷ gs) c n = if inside c n g then Just g else regionAt gs c n
 -- The rewrite
 
 shiftBy : Integer → Expr → Expr
-shiftBy sh x = if sh == 0 then x else Shift Shr x (Const W8 sh)
+shiftBy sh x = if eqI sh 0 then x else Shift Shr x (Const W8 sh)
 {-# COMPILE AGDA2HS shiftBy #-}
 
 fitTo : W → W → Expr → Expr
@@ -82,7 +83,7 @@ fitTo w v x = if eqW w v then x else Trunc w x
 
 -- A load of w bits at sp0 + c, inside g: g's bits there.
 loadOf : Region → W → Integer → Expr
-loadOf g w c = fitTo w (rgW g) (shiftBy ((c - rgOff g) * 8) (RegE (rgVar g)))
+loadOf g w c = fitTo w (rgW g) (shiftBy (mulI (subI c (rgOff g)) 8) (RegE (rgVar g)))
 {-# COMPILE AGDA2HS loadOf #-}
 
 loadAt : SpCfg → List Region → W → Expr → Maybe Expr
@@ -112,7 +113,7 @@ loads sc gs e = mapE (loadNode sc gs) e
 {-# COMPILE AGDA2HS loads #-}
 
 shiftUp : Integer → Expr → Expr
-shiftUp sh x = if sh == 0 then x else Shift Shl x (Const W8 sh)
+shiftUp sh x = if eqI sh 0 then x else Shift Shl x (Const W8 sh)
 {-# COMPILE AGDA2HS shiftUp #-}
 
 -- The region's bits with e's bits at bit sh in place of its (the mask as
@@ -121,12 +122,12 @@ merged : Region → Integer → Expr → Expr
 merged g sh e =
   if eqW (widthOf e) (rgW g) then e
   else Bin Or (Bin And (RegE (rgVar g))
-                       (Const (rgW g) (keepOf (pow2 (bitsI (rgW g)) - 1) ((sh , MkReg "" (widthOf e)) ∷ []))))
+                       (Const (rgW g) (keepOf (subI (pow2 (bitsI (rgW g))) 1) ((sh , MkReg "" (widthOf e)) ∷ []))))
               (shiftUp sh (ZExt (rgW g) e))
 {-# COMPILE AGDA2HS merged #-}
 
 storeOf : Region → Integer → Expr → Stmt
-storeOf g c e = Assign (rgVar g) (merged g ((c - rgOff g) * 8) e)
+storeOf g c e = Assign (rgVar g) (merged g (mulI (subI c (rgOff g)) 8) e)
 {-# COMPILE AGDA2HS storeOf #-}
 
 storeAtR : SpCfg → List Region → Expr → Expr → Maybe Stmt
@@ -135,7 +136,7 @@ storeAtR sc gs a e =
 {-# COMPILE AGDA2HS storeAtR #-}
 
 slotStmt : SpCfg → List Region → Stmt → Stmt
-slotStmt sc gs (Store a e)       = maybe (Store a (loads sc gs e)) id (storeAtR sc gs a (loads sc gs e))
+slotStmt sc gs (Store a e)       = maybe (Store (loads sc gs a) (loads sc gs e)) id (storeAtR sc gs a (loads sc gs e))
 slotStmt sc gs (Assign r e)      = Assign r (loads sc gs e)
 slotStmt sc gs (Call t c xs rs)  = mapStmtE (loads sc gs) (Call t c xs rs)
 slotStmt sc gs (IfGoto c g)      = IfGoto (loads sc gs c) g
@@ -158,16 +159,21 @@ isSp0N : Reg → Bool
 isSp0N r = regName r == sp0Name
 {-# COMPILE AGDA2HS isSp0N #-}
 
+-- A register the code names: neither sp0 nor a region's variable.
+codeReg : List Region → Reg → Bool
+codeReg gs r = not (isSp0N r) && all (λ g → not (regName r == rgName g)) gs
+{-# COMPILE AGDA2HS codeReg #-}
+
 -- An access of n bytes at sp0 + c is fine: inside one region, or apart
 -- from all.
 accessOk : List Region → Integer → Integer → Bool
-accessOk gs c n = 0 < n && (isJust (regionAt gs c n) || all (apart c n) gs)
+accessOk gs c n = ltI 0 n && (isJust (regionAt gs c n) || all (apart c n) gs)
 {-# COMPILE AGDA2HS accessOk #-}
 
 -- Every load in the frame fine, and sp0 read nowhere else.
 exprOkS : SpCfg → List Region → Expr → Bool
-exprOkS sc gs (MemE w a)    = maybe (exprOkS sc gs a) (λ c → accessOk gs c (bytesOf w)) (slotOff sc a)
-exprOkS _ _ (RegE r)        = not (isSp0N r)
+exprOkS sc gs (MemE w a)    = maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf w)) (slotOff sc a)
+exprOkS _ gs (RegE r)       = codeReg gs r
 exprOkS _ _ (Const _ _)     = True
 exprOkS sc gs (Bin _ a b)   = exprOkS sc gs a && exprOkS sc gs b
 exprOkS sc gs (Shift _ a b) = exprOkS sc gs a && exprOkS sc gs b
@@ -184,12 +190,12 @@ exprOkS _ _ (Unk _ _)       = True
 
 -- A store's address: in the frame and fine, or sp0 nowhere in it.
 addrOkS : SpCfg → List Region → Expr → Expr → Bool
-addrOkS sc gs a e = maybe (exprOkS sc gs a) (λ c → accessOk gs c (bytesOf (widthOf e))) (slotOff sc a)
+addrOkS sc gs a e = maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf (widthOf e))) (slotOff sc a)
 {-# COMPILE AGDA2HS addrOkS #-}
 
 -- Each region at or above a call's depth.
 depthAt : List Region → Expr → Bool
-depthAt gs (Const w k)   = all (λ g → signedI (bitsI w) k <= rgOff g) gs
+depthAt gs (Const w k)   = all (λ g → leI (signedI (bitsI w) k) (rgOff g)) gs
 depthAt _ (RegE _)       = False
 depthAt _ (MemE _ _)     = False
 depthAt _ (Bin _ _ _)    = False
@@ -210,11 +216,11 @@ depthOk gs x = if regName (argReg x) == "@sp" then depthAt gs (argVal x) else Tr
 {-# COMPILE AGDA2HS depthOk #-}
 
 stmtOkS : SpCfg → List Region → Stmt → Bool
-stmtOkS sc gs (Store a e)       = addrOkS sc gs a e && exprOkS sc gs e
-stmtOkS sc gs (Assign r e)      = not (isSp0N r) && exprOkS sc gs e
+stmtOkS sc gs (Store a e)       = addrOkS sc gs a e && typedE e && exprOkS sc gs e
+stmtOkS sc gs (Assign r e)      = codeReg gs r && exprOkS sc gs e
 stmtOkS sc gs (Call t _ xs rs)  =
   exprOkS sc gs t && all (λ x → depthOk gs x && (regName (argReg x) == "@sp" || exprOkS sc gs (argVal x))) xs
-  && all (λ r → not (isSp0N (resVar r))) rs
+  && all (λ r → codeReg gs (resVar r)) rs
 stmtOkS sc gs (IfGoto c _)      = exprOkS sc gs c
 stmtOkS sc gs (Switch e _)      = exprOkS sc gs e
 stmtOkS _ _ Ret                 = True
@@ -237,7 +243,7 @@ regionsApart (g ∷ gs) = all (λ h → apart (rgOff h) (bytesOf (rgW h)) g && n
 
 regionsOk : List Block → List Region → Bool
 regionsOk bs gs =
-  regionsApart gs && all (λ g → 0 < bytesOf (rgW g) && not (elem (rgName g) (map regName (concatMap regsIn bs)))) gs
+  regionsApart gs && all (λ g → ltI 0 (bytesOf (rgW g)) && not (rgName g == sp0Name) && not (elem (rgName g) (map regName (concatMap regsIn bs)))) gs
 {-# COMPILE AGDA2HS regionsOk #-}
 
 slotsOk : SpCfg → List Region → List Block → Bool

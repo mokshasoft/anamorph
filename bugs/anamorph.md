@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-229 root causes. A row with two finders counts for the first, which found
+231 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 59, lift 54, pass 45, print 30, test 28, simp 6, build 5,
+By place: conv 59, lift 54, pass 47, print 30, test 28, simp 6, build 5,
 struct 2.
 
-By what found them: trip 67, random 31, cpu 22, prop 22, replace 20, read
-15, proof 20, survey 11, use 11, image 6, type 3, objdump 1.
+By what found them: trip 67, random 32, cpu 22, prop 22, replace 20, read
+15, proof 21, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 63, missing 43, width 41, extent 24, name 17, order 12,
+By kind: assume 63, missing 45, width 41, extent 24, name 17, order 12,
 unknown 10, twice 7, cost 6, undefined 6.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 25; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 27; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 76, all 70, Thumb-2 35, x86 32, Hexagon 23, ARMv7-A 5.
+By architecture: C28x 76, all 72, Thumb-2 35, x86 32, Hexagon 23, ARMv7-A 5.
 
 Place and what found them:
 
@@ -291,6 +291,8 @@ What they say:
 | pass | all | proof | name | 0.16 | the name propagation gave a flag's copy (`flagVar`: the flag, its dots made `_`) could be a name of the program: a local's flag `local.10` was copied to `local_10`, a frame slot's variable, and propagation took the slot for its own copy and did not keep it equal (Keeps leaves its fresh names free). No round trip output had a flag of such a name; found proving the call rule, where no name of the program may be propagation's. A copy's name now ends in `_` (`cc_eq_`), which no name of the program does (`freshShaped`, the Props tests' expected copies changed) |
 | pass | all | proof, trip | assume | 0.16 | a frame whose address escapes was printed as a C array of its own (`frame[...]`), right only if no pointer into it ever left it, which the binary does not promise: a function's stack arguments were the slots it read at `sp0 + c`, but `va_arg` reads them through a pointer, so a variadic callee's were too few and its caller dropped the stores of the rest (x86 8 builds of 8). Found planning the convention's check (item 5: a pointer made of sp0 may reach anything), the round trip of a variadic program written for it (`61_varargs_sum`) failed. The stack where a frame's address escapes, or a callee's does, is now one C array laid out as the machine's (`stack.c`, `stack_sp` told at each call, plan 0.16 item 5) |
 | pass | all | random | width | 0.16 | framePass's temporary for a write that covers several slot variables (`local_18_w`) had one name at every width the slot was written at: a frame written there at 64 bits and at 32 had one name of two widths, which the typed IR forbids (the proofs take one width per name) and an interpreter that wraps at a name's width read wrong. No round trip output had such a temporary (later passes fold it). Found by a random interpreter test of framePass written before proving its step 3 (`propFrame`). The temporary's name now says its width (`local_18_w32`) |
+| pass | all | proof | missing | 0.16 | framePass's step 3a (the slots as variables, `Slots.agda`) rewrote a store's value but not its address: a store through a pointer read from a slot that is a variable (`*(uint64_t *)local = v`, the slot's load inside the address) still read the slot's memory, which holds what it held before the variable was written. Found writing step 3a's proof (the store's address is an expression of the run like any other). No round trip output had one: lifted code loads a pointer into a register first. `propFrame` now stores through a pointer a slot holds, and fails without the fix. The address is rewritten too |
+| pass | all | random | missing | 0.16 | framePass took the accesses of a store from its value only: a slot read inside the store's address (a pointer the slot holds, `*(uint64_t *)frame[2] = v`) was no read, so the slot looked written and never read, and a register stored there at entry was taken for a save the convention keeps and its store dropped. Found by `propFrame` once it stored through a pointer a slot holds (the case step 3a's proof raised). No round trip output had one (lifted code loads the pointer into a register first). The address's loads are accesses too |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |
 | conv | all | proof | assume | 0.16 | after a call that clobbers a part of a register but not the register it is part of, `separate` held the part as in both variables, as for a part clobbered with its whole: a read of the whole after the call read the whole's variable, the part's bits in it from before the call, not what the callee left. The models' conventions clobber every part of a register when they clobber one, so only bits that hold no value differed, and no output showed one; found proving the call. Such a part is now held in its own variable (a test now) |
