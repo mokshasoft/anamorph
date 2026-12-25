@@ -101,6 +101,7 @@ import Anamorph.Flow.Pipeline.Sound
 import Anamorph.Flow.Pipeline.Head
 import Anamorph.Flow.Pipeline.Model
 import Anamorph.Flow.Floats
+import Anamorph.Flow.Model.Cfg
 import Anamorph.Flow.FixCall.Sound
 import Anamorph.Flow.FixCall.Link
 import Anamorph.Flow.Sem.Params

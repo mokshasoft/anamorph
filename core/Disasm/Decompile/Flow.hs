@@ -48,6 +48,7 @@ import qualified Anamorph.Flow.Control as C
 import qualified Anamorph.Flow.Fold as FT
 import qualified Anamorph.Flow.Live as A
 import qualified Anamorph.Flow.Model as AM
+import qualified Anamorph.Flow.Model.Cfg as AC
 import qualified Anamorph.IR.Expr as UE
 import qualified Anamorph.IR.Stmt as U
 import           Data.List (nub)
@@ -281,25 +282,29 @@ data LiveCfg = LiveCfg
 -- Agda takes them (formal/Anamorph/Flow/Live.agda, where it is proved; plan
 -- 0.16, section 3). Each field is the function of the same name here.
 liveCfgA :: LiveCfg -> A.LiveCfg
-liveCfgA cfg = A.MkLiveCfg
-  { A.lcOverlaps = AM.overlapsOf rows
-  , A.lcParts    = AM.partsOf rows
-  , A.lcSplit    = AM.splitOf rows (regAtA rm)
-  , A.lcRows     = [ r | (r, _) <- rows ]
-  , A.lcRegAt    = regAtA rm
-  , A.lcIO       = rmIO rm
-  , A.lcIoRead   = \u -> case exprB u of SomeExpr e -> ioRead rm (lcUnit cfg) (Lo.exact e)
-  , A.lcDrop     = \_ _ -> True
-  , A.lcClobbers = \c -> AM.clobbersOf (viewMach (rmViews rm)) (keptNames rm) (rmCallerSave rm) (M.keys (rmRegs rm)) (AM.convOwn c) (AM.convKeeps c)
-  , A.lcAll      = lcAll cfg
-  , A.lcAtRet    = lcAtRet cfg . map argB
-  , A.lcCallRd   = lcCallRd cfg . exprB
-  , A.lcSigs     = lcSigs cfg
-  , A.lcResults  = \u live -> [ regU r | SomeReg r <- lcResults cfg (exprB u) live ]
-  , A.lcMachine  = machine
+liveCfgA cfg = AC.liveCfgOf (modelCfgA (lcRm cfg) (lcUnit cfg)) AC.MkFnCfg
+  { AC.fnAll     = lcAll cfg
+  , AC.fnAtRet   = lcAtRet cfg . map argB
+  , AC.fnCallRd  = lcCallRd cfg . exprB
+  , AC.fnSigs    = lcSigs cfg
+  , AC.fnResults = \u live -> [ regU r | SomeReg r <- lcResults cfg (exprB u) live ]
   }
-  where rm   = lcRm cfg
-        rows = viewRows (rmViews rm)
+
+-- | What of a configuration is the register model's
+-- (formal/Anamorph/Flow/Model/Cfg.agda): the same for every function, so
+-- every pass's configuration names the registers as the semantics'.
+modelCfgA :: RegModel -> Int -> AC.ModelCfg
+modelCfgA rm unit = AC.MkModelCfg
+  { AC.mdRows    = viewRows (rmViews rm)
+  , AC.mdMach    = viewMach (rmViews rm)
+  , AC.mdRegAt   = regAtA rm
+  , AC.mdIO      = rmIO rm
+  , AC.mdIoRead  = \u -> case exprB u of SomeExpr e -> ioRead rm unit (Lo.exact e)
+  , AC.mdKept    = keptNames rm
+  , AC.mdSave    = rmCallerSave rm
+  , AC.mdRegs    = M.keys (rmRegs rm)
+  , AC.mdMachine = machine
+  }
 
 -- | A machine register by name, as the compiled code takes it.
 regAtA :: RegModel -> String -> Maybe UE.Reg

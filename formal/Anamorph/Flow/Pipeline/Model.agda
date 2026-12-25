@@ -48,6 +48,7 @@ open import Anamorph.Flow.Webs using (WebCfg)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.Pipeline.Sound using (module MidReal)
+open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; flatOf; mdRows; mdRegAt; mdMach; mdKept; mdSave; mdRegs; mdMachine; fnAll)
 open import Anamorph.Prim.Names using (memberN; AddrMap)
 open import Anamorph.Prim.Names.Laws using (eqS; _∈N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -233,3 +234,76 @@ module MidModel (P : Proto) (E : Env)
              (machR : ∀ m → In m regs → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q)) =
     M.Files okOF okMixF allSub (ClobOf.clobOF mrows kept save regs clobO clobF machS machR) listedF touchF
             (ClobOf.clobFitF mrows kept save regs clobO clobF machS machR) wFrameF touchF
+
+-- ---------------------------------------------------------------------------
+-- The two configurations of the model (Model.Cfg, as the code makes them:
+-- the machine's rows before storage, none after it): what MidModel asks of
+-- them as configurations, from what they are. (A theorem of its own, of
+-- few parameters: MidModel is applied to these as a function, not copied
+-- with them; a copy of the pipeline's theorem with terms in place of its
+-- configuration facts does not end in 4.6 GB.)
+
+module OfModel (md : ModelCfg) (pO pF : FnCfg) (cfgO cfgF : LiveCfg)
+  (eO : cfgO ≡ liveCfgOf md pO) (eF : cfgF ≡ liveCfgOf (flatOf md) pF) where
+
+  atO : ∀ {A : Set} (f : LiveCfg → A) → f cfgO ≡ f (liveCfgOf md pO)
+  atO f = cong f eO
+
+  atF : ∀ {A : Set} (f : LiveCfg → A) → f cfgF ≡ f (liveCfgOf (flatOf md) pF)
+  atF f = cong f eF
+
+  regAtO : lcRegAt cfgO ≡ mdRegAt md
+  regAtO = atO lcRegAt
+
+  regAtF : lcRegAt cfgF ≡ mdRegAt md
+  regAtF = atF lcRegAt
+
+  rokO : rowsOk (mdRegAt md) (mdRows md) ≡ True → rowsOk (lcRegAt cfgO) (mdRows md) ≡ True
+  rokO h = trans (cong (λ r → rowsOk r (mdRows md)) regAtO) h
+
+  splitO : ∀ n → lcSplit cfgO n ≡ splitOf (mdRows md) (lcRegAt cfgO) n
+  splitO n = trans (atO (λ c → lcSplit c n)) (cong (λ r → splitOf (mdRows md) r n) (sym regAtO))
+
+  partsO : ∀ n → lcParts cfgO n ≡ partsOf (mdRows md) n
+  partsO n = atO (λ c → lcParts c n)
+
+  ovO : ∀ n → lcOverlaps cfgO n ≡ overlapsOf (mdRows md) n
+  ovO n = atO (λ c → lcOverlaps c n)
+
+  splitF : ∀ n → lcSplit cfgF n ≡ splitOf [] (lcRegAt cfgF) n
+  splitF n = trans (atF (λ c → lcSplit c n)) (cong (λ r → splitOf [] r n) (sym regAtF))
+
+  partsF : ∀ n → lcParts cfgF n ≡ partsOf [] n
+  partsF n = atF (λ c → lcParts c n)
+
+  ovF : ∀ n → lcOverlaps cfgF n ≡ overlapsOf [] n
+  ovF n = atF (λ c → lcOverlaps c n)
+
+  regAtOF : ∀ n → lcRegAt cfgF n ≡ lcRegAt cfgO n
+  regAtOF n = trans (cong (λ r → r n) regAtF) (cong (λ r → r n) (sym regAtO))
+
+  mO : ∀ m → mdMachine md ≡ guardI m → lcMachine cfgO ≡ guardI m
+  mO m h = trans (atO lcMachine) h
+
+  mF : ∀ m → mdMachine md ≡ guardI m → lcMachine cfgF ≡ guardI m
+  mF m h = trans (atF lcMachine) h
+
+  spO : ∀ n → n ∈N fnAll pO → n ∈N lcAll cfgO
+  spO n h = subst (λ c → n ∈N lcAll c) (sym eO) h
+
+  spF : ∀ n → n ∈N fnAll pF → n ∈N lcAll cfgF
+  spF n h = subst (λ c → n ∈N lcAll c) (sym eF) h
+
+  allSub : (∀ n → n ∈N fnAll pF → n ∈N fnAll pO) → ∀ n → n ∈N lcAll cfgF → n ∈N lcAll cfgO
+  allSub a n h = spO n (a n (subst (λ c → n ∈N lcAll c) eF h))
+
+  -- what a call clobbers: Model's clobbersOf of the machine's rows, in both
+  clobO : ∀ c → lcClobbers cfgO c ≡ clobbersOf (mdMach md) (mdKept md) (mdSave md) (mdRegs md) (convOwn c) (convKeeps c)
+  clobO c = atO (λ x → lcClobbers x c)
+
+  clobF : ∀ c → lcClobbers cfgF c ≡ clobbersOf (mdMach md) (mdKept md) (mdSave md) (mdRegs md) (convOwn c) (convKeeps c)
+  clobF c = atF (λ x → lcClobbers x c)
+
+  machF : (∀ n → In n (mdSave md) ⊎ In n (mdRegs md) → Σ Reg (λ q → mdRegAt md n ≡ HM.Just q))
+       → ∀ n → In n (mdSave md) ⊎ In n (mdRegs md) → Σ Reg (λ q → lcRegAt cfgF n ≡ HM.Just q)
+  machF h n i = subst (λ r → Σ Reg (λ q → r n ≡ HM.Just q)) (sym regAtF) (h n i)
