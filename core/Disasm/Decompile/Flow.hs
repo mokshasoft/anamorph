@@ -26,6 +26,7 @@ module Disasm.Decompile.Flow
   , modelCfgA
   , fnCfgA
   , foldCfgOf
+  , inOrderA
   , clobFlatDiff
   , foldCfgA
   , widthsOneOf
@@ -409,9 +410,13 @@ foldCfgOf :: RegModel -> A.LiveCfg -> FT.FoldCfg
 foldCfgOf rm live = FT.MkFoldCfg
   { FT.fcLive    = live
   , FT.fcVirtual = rmVirtual rm
-  , FT.fcInOrder = \u gs -> case exprB u of
-      SomeExpr e -> inOrder rm e [ map exprB g | g <- gs ]
+  , FT.fcInOrder = inOrderA rm
   }
+
+-- | 'inOrder', as the compiled code takes it.
+inOrderA :: RegModel -> UE.Expr -> [[UE.Expr]] -> Bool
+inOrderA rm u gs = case exprB u of
+  SomeExpr e -> inOrder rm e [ map exprB g | g <- gs ]
 
 -- | An address @sp0 + k@ (at any width: a 16-bit stack pointer is widened
 -- to form a 32-bit address) as k.

@@ -43,12 +43,16 @@ open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Model.Conv using (module Selves; module Flat; flat-of)
 open import Anamorph.Flow.Sem using (RegFile; module RegFile; Name; Floats; mach)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Pipeline using (MidCfg)
+open import Anamorph.Flow.Pipeline using (MidCfg; mcLiveR; mcLiveF; mcFold)
+open import Anamorph.Flow.Fold using (fcLive)
+open import Anamorph.Flow.Sep using (SepCfg)
+open import Anamorph.Prim.Names using (NameSet)
+open import Anamorph.Flow.Sem.CfgTr using (Names)
 open import Anamorph.Flow.Webs using (WebCfg)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.Pipeline.Sound using (module MidReal)
-open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; flatOf; res-regs; mdRows; mdRegAt; mdMach; mdKept; mdSave; mdRegs; mdMachine; fnAll)
+open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; flatOf; res-regs; progFn; midCfgOf; names-prog; fnSigs; mdRows; mdRegAt; mdMach; mdKept; mdSave; mdRegs; mdMachine; fnAll)
 open import Anamorph.Prim.Names using (memberN; AddrMap)
 open import Anamorph.Prim.Names.Laws using (eqS; _∈N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -314,3 +318,36 @@ module OfModel (md : ModelCfg) (pO pF : FnCfg) (cfgO cfgF : LiveCfg)
 
   raF : ResRegsOf cfgF
   raF = subst ResRegsOf (sym eF) (res-regs (flatOf md) pF)
+
+  -- Each configuration of the pipeline the code makes of the model
+  -- (Model.Cfg's progFn, midCfgOf: Disasm.Decompile) is named as these
+  -- (the passes' Names premises), the semantics' having the program's
+  -- signatures and unknown code reading no more than the model's names.
+  module OfProg (base : NameSet) (sg : Sigs)
+              (sO : fnSigs pO ≡ sg) (aO : ∀ n → n ∈N fnAll pO → n ∈N base)
+              (sF : fnSigs pF ≡ sg) (aF : ∀ n → n ∈N fnAll pF → n ∈N base) where
+
+    namesO : ∀ q → Names cfgO (liveCfgOf md (progFn base sg q))
+    namesO q = subst (λ c → Names c (liveCfgOf md (progFn base sg q))) (sym eO) (names-prog md base sg pO q sO aO)
+
+    namesF : ∀ q → Names cfgF (liveCfgOf (flatOf md) (progFn base sg q))
+    namesF q = subst (λ c → Names c (liveCfgOf (flatOf md) (progFn base sg q))) (sym eF) (names-prog (flatOf md) base sg pF q sF aF)
+
+    -- the bound pass's (preVersion's) configuration
+    namesB : (bcAt : Integer → List Block → LiveCfg) (pB : Integer → List Block → FnCfg)
+           → (∀ e bs → bcAt e bs ≡ liveCfgOf md (progFn base sg (pB e bs))) → ∀ e bs → Names cfgO (bcAt e bs)
+    namesB bcAt pB eB e bs = subst (Names cfgO) (sym (eB e bs)) (namesO (pB e bs))
+
+    -- the pipeline's: the machine's, the variables', foldTemps's liveness
+    module Mid (mcAt : Integer → MidCfg) (pR : Integer → FnCfg) (sep : Integer → SepCfg) (pFs : Integer → List Block → FnCfg)
+               (virt : String → Bool) (inOrd : Expr → List (List Expr) → Bool)
+               (eM : ∀ e → mcAt e ≡ midCfgOf md base sg (pR e) (sep e) (pFs e) virt inOrd) where
+
+      namesR : ∀ e → Names cfgO (mcLiveR (mcAt e))
+      namesR e = subst (λ m → Names cfgO (mcLiveR m)) (sym (eM e)) (namesO (pR e))
+
+      namesL : ∀ e bs → Names cfgF (mcLiveF (mcAt e) bs)
+      namesL e bs = subst (λ m → Names cfgF (mcLiveF m bs)) (sym (eM e)) (namesF (pFs e bs))
+
+      namesFold : ∀ e bs → Names cfgF (fcLive (mcFold (mcAt e) bs))
+      namesFold e bs = subst (λ m → Names cfgF (fcLive (mcFold m bs))) (sym (eM e)) (namesF (pFs e bs))

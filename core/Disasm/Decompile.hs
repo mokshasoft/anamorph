@@ -63,7 +63,7 @@ import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
   , fnCfgA
-  , foldCfgOf
+  , inOrderA
   , liveCfgA
   , liveIn
   , modelCfgA
@@ -410,7 +410,12 @@ decompileWith isa sem img valid prog entry =
       bs2r     = map blockB (FX.fixBlocks sigsU (map blockU bs2p))
       -- each target's parameters, as the semantics gives a call them (plan 0.16, item 4)
       sigsU    = [ (toInteger g, [ regU r | n <- sigParams sg, T.SomeReg r <- [someRegOf rm n] ]) | (g, sg) <- M.toList (pSigs prog) ]
-      bs2      = map blockB (PL.preVersion (liveCfgA (liveCfg rm bs2r)) (toInteger entry) (boundKept rm entry bs2r) (map blockU bs2r))
+      bs2      = map blockB (PL.preVersion (AC.liveCfgOf (modelCfgA rm unitBits) (AC.progFn progBase sigsU (fnCfgA (liveCfg rm bs2r))))
+                               (toInteger entry) (boundKept rm entry bs2r) (map blockU bs2r))
+      -- what unknown code reads at least: the machine's registers, the
+      -- stack pointer and sp0 (each configuration of the pipeline reads
+      -- them, so it is named as the semantics': Model/Cfg.agda)
+      progBase = S.fromList (keptNames rm ++ M.keys (rmRegs rm))
       callerSave = S.fromList (rmCallerSave rm)
       written  = nub [ T.regName r | b <- bs2, T.Set r _ <- bStmts b ]
       keptAtRet = S.fromList
@@ -483,8 +488,8 @@ decompileWith isa sem img valid prog entry =
       -- of the model (formal/Anamorph/Flow/Model/Cfg.agda, midCfgOf): each
       -- configuration named as the semantics', reading at unknown code at
       -- least the machine's registers, the stack pointer and sp0
-      midCfg   = AC.midCfgOf (modelCfgA rm unitBits) (S.fromList (keptNames rm ++ M.keys (rmRegs rm))) sigsU
-                   (fnCfgA cfgR) (sepCfgA rm sigsU params entry) (fnCfgA . cfgOf . map blockB) (foldCfgOf rm)
+      midCfg   = AC.midCfgOf (modelCfgA rm unitBits) progBase sigsU
+                   (fnCfgA cfgR) (sepCfgA rm sigsU params entry) (fnCfgA . cfgOf . map blockB) (rmVirtual rm) (inOrderA rm)
       (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg rets (toInteger entry) (map blockU bs2)) of
         [a, b, c, d, e, f, g] -> (a, b, c, d, e, f, g)
         _ -> error "midVersions: seven versions"

@@ -1,7 +1,7 @@
 module Anamorph.Flow.Model.Cfg where
 
 import           Anamorph.Flow.FixCall (Sigs)
-import           Anamorph.Flow.Fold (FoldCfg)
+import           Anamorph.Flow.Fold (FoldCfg(MkFoldCfg))
 import           Anamorph.Flow.Live (LiveCfg(MkLiveCfg))
 import           Anamorph.Flow.Model
   ( Rows
@@ -83,12 +83,16 @@ midCfgOf ::
            NameSet ->
              Sigs ->
                FnCfg ->
-                 SepCfg -> ([Block] -> FnCfg) -> (LiveCfg -> FoldCfg) -> MidCfg
-midCfgOf md base sg pR sep pF foldOf
+                 SepCfg ->
+                   ([Block] -> FnCfg) ->
+                     (String -> Bool) -> (Expr -> [[Expr]] -> Bool) -> MidCfg
+midCfgOf md base sg pR sep pF virt inOrd
   = MkMidCfg (rowsOk (mdRegAt md) (mdRows md))
       (rowsOk (mdRegAt md) [])
       (liveCfgOf md (progFn base sg pR))
       sep
       (\ bs -> liveCfgOf (flatOf md) (progFn base sg (pF bs)))
-      (\ bs -> foldOf (liveCfgOf (flatOf md) (progFn base sg (pF bs))))
+      (\ bs ->
+         MkFoldCfg (liveCfgOf (flatOf md) (progFn base sg (pF bs))) virt
+           inOrd)
 
