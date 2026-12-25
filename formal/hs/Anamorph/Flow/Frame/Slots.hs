@@ -17,7 +17,7 @@ import           Anamorph.IR.Expr
 import           Anamorph.IR.Stmt
   ( Arg(argReg, argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)
-  , Res(resVar)
+  , Res(resReg, resVar)
   , Stmt(Assign, Call, Comment, Goto, IfGoto, Intrinsic, Ret, Store, Switch, Todo)
   , termExprs
   )
@@ -191,19 +191,25 @@ depthOk gs x
   = if (Prelude.==) (regName (argReg x)) "@sp" then
       depthAt gs (argVal x) else True
 
+argOkS :: SpCfg -> [Region] -> Arg -> Bool
+argOkS sc gs x
+  = depthOk gs x &&
+      ((Prelude.==) (regName (argReg x)) "@sp" ||
+         exprOkS sc gs (argVal x))
+
+argCode :: [Region] -> Arg -> Bool
+argCode gs x = codeReg gs (argReg x)
+
+resCode :: [Region] -> Res -> Bool
+resCode gs r = codeReg gs (resVar r) && codeReg gs (resReg r)
+
 stmtOkS :: SpCfg -> [Region] -> Stmt -> Bool
 stmtOkS sc gs (Store a e)
   = addrOkS sc gs a e && typedE e && exprOkS sc gs e
 stmtOkS sc gs (Assign r e) = codeReg gs r && exprOkS sc gs e
 stmtOkS sc gs (Call t _ xs rs)
   = exprOkS sc gs t &&
-      all
-        (\ x ->
-           depthOk gs x &&
-             ((Prelude.==) (regName (argReg x)) "@sp" ||
-                exprOkS sc gs (argVal x)))
-        xs
-        && all (\ r -> codeReg gs (resVar r)) rs
+      all (argOkS sc gs) xs && all (argCode gs) xs && all (resCode gs) rs
 stmtOkS sc gs (IfGoto c _) = exprOkS sc gs c
 stmtOkS sc gs (Switch e _) = exprOkS sc gs e
 stmtOkS _ _ Ret = True

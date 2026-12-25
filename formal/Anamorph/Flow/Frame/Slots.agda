@@ -215,12 +215,25 @@ depthOk : List Region → Arg → Bool
 depthOk gs x = if regName (argReg x) == "@sp" then depthAt gs (argVal x) else True
 {-# COMPILE AGDA2HS depthOk #-}
 
+-- A call's argument: its value fine (the depth one a constant above every
+-- region); its register, and each result's two, the code's.
+argOkS : SpCfg → List Region → Arg → Bool
+argOkS sc gs x = depthOk gs x && (regName (argReg x) == "@sp" || exprOkS sc gs (argVal x))
+{-# COMPILE AGDA2HS argOkS #-}
+
+argCode : List Region → Arg → Bool
+argCode gs x = codeReg gs (argReg x)
+{-# COMPILE AGDA2HS argCode #-}
+
+resCode : List Region → Res → Bool
+resCode gs r = codeReg gs (resVar r) && codeReg gs (resReg r)
+{-# COMPILE AGDA2HS resCode #-}
+
 stmtOkS : SpCfg → List Region → Stmt → Bool
 stmtOkS sc gs (Store a e)       = addrOkS sc gs a e && typedE e && exprOkS sc gs e
 stmtOkS sc gs (Assign r e)      = codeReg gs r && exprOkS sc gs e
 stmtOkS sc gs (Call t _ xs rs)  =
-  exprOkS sc gs t && all (λ x → depthOk gs x && (regName (argReg x) == "@sp" || exprOkS sc gs (argVal x))) xs
-  && all (λ r → codeReg gs (resVar r)) rs
+  exprOkS sc gs t && all (argOkS sc gs) xs && all (argCode gs) xs && all (resCode gs) rs
 stmtOkS sc gs (IfGoto c _)      = exprOkS sc gs c
 stmtOkS sc gs (Switch e _)      = exprOkS sc gs e
 stmtOkS _ _ Ret                 = True

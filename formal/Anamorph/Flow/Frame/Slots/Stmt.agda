@@ -100,10 +100,9 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   CutS : Conv → Set
   CutS c = ∀ {tv rg avs σ τ ev} → SR σ τ → World.cut Wld tv rg avs c σ ev → World.cut Wld′ tv rg avs c τ ev
 
-  -- A call's: its world's, and its registers given and results' none of a
-  -- region's.
+  -- A call's: its world's.
   Prem : Stmt → Set
-  Prem (Call _ c xs rs) = (CallS c × CutS c) × ((∀ r → In r (HP.map argReg xs) → NotVar (regName r)) × (∀ r → In r rs → NotVar (regName (resReg r))))
+  Prem (Call _ c xs rs) = CallS c × CutS c
   Prem (Store _ _)      = ⊤
   Prem (Assign _ _)     = ⊤
   Prem (IfGoto _ _)     = ⊤
@@ -192,11 +191,11 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   arg-by R x d a (inj₁ e) = dep-c R (argVal x) (trans (sym (if-T′ (regName (argReg x) == primStringToList "@sp") e)) d)
   arg-by R x d a (inj₂ o) = At.sim-e R (argVal x) o a
 
-  arg-c : ∀ {σ τ} → SR σ τ → ∀ x → (depthOk gs x && (regName (argReg x) == primStringToList "@sp" || exprOkS sc gs (argVal x))) ≡ True → Acc σ (argVal x)
+  arg-c : ∀ {σ τ} → SR σ τ → ∀ x → argOkS sc gs x ≡ True → Acc σ (argVal x)
         → ev τ (L (argVal x)) ≡ ev σ (argVal x)
-  arg-c R x h a = arg-by R x (&&-l _ _ h) a (||-or _ _ (&&-r _ _ h))
+  arg-c R x h a = arg-by R x (&&-l (depthOk gs x) _ h) a (||-or _ _ (&&-r (depthOk gs x) _ h))
 
-  args-c : ∀ {σ τ} → SR σ τ → ∀ (xs : List Arg) → all (λ x → depthOk gs x && (regName (argReg x) == primStringToList "@sp" || exprOkS sc gs (argVal x))) xs ≡ True
+  args-c : ∀ {σ τ} → SR σ τ → ∀ (xs : List Arg) → all (argOkS sc gs) xs ≡ True
          → AccL σ (HP.map argVal xs)
          → O.evalAll τ (HP.map argVal (HP.map (λ a → MkArg (argReg a) (L (argVal a))) xs)) ≡ I.evalAll σ (HP.map argVal xs)
   args-c R []       h a = refl
@@ -240,8 +239,15 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
        (λ g gi j j< → subst (λ μ → μ (base g + j) ≡ + byteN μ (base g + j)) (sym (put-bytes σ rs σ)) (s-byte R g gi j j<))
        (put-ok σ rs σ (s-okσ R)) (put-ok τ rs τ (s-okτ R))
 
-  res-nv : ∀ (rs : List Res) → all (λ r → codeReg gs (resVar r)) rs ≡ True → ∀ r → In r rs → NotVar (regName (resVar r))
-  res-nv rs h r i = codeR-nv (resVar r) (all-in (λ r → codeReg gs (resVar r)) rs h i)
+  res-nv : ∀ (rs : List Res) → all (resCode gs) rs ≡ True → ∀ r → In r rs → NotVar (regName (resVar r))
+  res-nv rs h r i = codeR-nv (resVar r) (&&-l (codeReg gs (resVar r)) _ (all-in (resCode gs) rs h i))
+
+  rr-nv : ∀ (rs : List Res) → all (resCode gs) rs ≡ True → ∀ r → In r rs → NotVar (regName (resReg r))
+  rr-nv rs h r i = codeR-nv (resReg r) (&&-r (codeReg gs (resVar r)) _ (all-in (resCode gs) rs h i))
+
+  arg-nv : ∀ (xs : List Arg) → all (argCode gs) xs ≡ True → ∀ r → In r (HP.map argReg xs) → NotVar (regName r)
+  arg-nv (x ∷ xs) h .(argReg x) in-here      = codeR-nv (argReg x) (&&-l (argCode gs x) _ h)
+  arg-nv (x ∷ xs) h r           (in-there i) = arg-nv xs (&&-r (argCode gs x) _ h) r i
 
   -- ---------------------------------------------------------------------------
   -- A statement
@@ -254,18 +260,24 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     assign-code R r v (codeR-nv r (&&-l _ _ ok))
   sim1 {σ} {τ} R ok (aa , ac , ae) pm (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) =
     (store-m R a e x v (slotOff sc a) refl (&&-l (addrOkS sc gs a e) _ ok) (&&-l (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) (&&-r (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) aa ac ae ha he)
-  sim1 {σ} {τ} R ok (at , aas) ((cs , ct) , (an , rn)) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) =
+  sim1 {σ} {τ} R ok (at , aas) (cs , ct) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) =
     putRes (proj₁ (cs R dn)) rs (proj₁ (cs R dn)) ,
     O.xCall (trans (At.sim-e R t (&&-l (exprOkS sc gs t) _ ok) at) ht)
-            (trans (args-c R xs (&&-l _ _ (&&-r (exprOkS sc gs t) _ ok)) aas) hx)
-            (subst₂ (λ G V → World.done Wld′ tv G V c τ (proj₁ (cs R dn)) _) (gs-eq xs tv avs) (gv-eq R t xs tv avs ht an) (proj₁ (proj₂ (cs R dn))))
+            (trans (args-c R xs (&&-l (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)) aas) hx)
+            (subst₂ (λ G V → World.done Wld′ tv G V c τ (proj₁ (cs R dn)) _) (gs-eq xs tv avs)
+                    (gv-eq R t xs tv avs ht (arg-nv xs (&&-l (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)))))
+                    (proj₁ (proj₂ (cs R dn))))
             fr ,
-    after-sr (proj₂ (proj₂ (cs R dn))) rs rn (res-nv rs (&&-r _ _ (&&-r (exprOkS sc gs t) _ ok)))
+    after-sr (proj₂ (proj₂ (cs R dn))) rs
+             (rr-nv rs (&&-r (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok))))
+             (res-nv rs (&&-r (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok))))
   sim1 {σ} {τ} R ok acc pm RunCore.xComment   = τ , RunCore.xComment , R
   sim1 {σ} {τ} R ok acc pm RunCore.xIntrinsic = τ , RunCore.xIntrinsic , R
 
   cut1 : ∀ {σ τ s ev} → SR σ τ → stmtOkS sc gs s ≡ True → AccS σ s → Prem s → I.Cut1 σ s ev → O.Cut1 τ (slotStmt sc gs s) ev
-  cut1 {σ} {τ} R ok (at , aas) ((cs , ct) , (an , rn)) (RunCore.xCallCut {t = t} {c = c} {args = xs} {tv = tv} {avs = avs} ht hx k) =
+  cut1 {σ} {τ} R ok (at , aas) (cs , ct) (RunCore.xCallCut {t = t} {c = c} {args = xs} {tv = tv} {avs = avs} ht hx k) =
     O.xCallCut (trans (At.sim-e R t (&&-l (exprOkS sc gs t) _ ok) at) ht)
-               (trans (args-c R xs (&&-l _ _ (&&-r (exprOkS sc gs t) _ ok)) aas) hx)
-               (subst₂ (λ G V → World.cut Wld′ tv G V c τ _) (gs-eq xs tv avs) (gv-eq R t xs tv avs ht an) (ct R k))
+               (trans (args-c R xs (&&-l (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)) aas) hx)
+               (subst₂ (λ G V → World.cut Wld′ tv G V c τ _) (gs-eq xs tv avs)
+                       (gv-eq R t xs tv avs ht (arg-nv xs (&&-l (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)))))
+                       (ct R k))
