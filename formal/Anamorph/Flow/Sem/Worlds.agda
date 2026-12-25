@@ -18,7 +18,7 @@ import Data.Bool.Base as DB
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcCallRd; lcClobbers; lcOverlaps)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcCallRd; lcClobbers; lcOverlaps; lcSigs)
 open import Anamorph.Flow.Live.Sets using (Killed; killedBy)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
@@ -27,7 +27,7 @@ open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.CallDep
 open import Anamorph.Flow.Sem.CallSpecs using (killed-clob; or-l; tf)
-open import Anamorph.Flow.Webs using (WebCfg; wcClob; wcCallRd)
+open import Anamorph.Flow.Webs using (WebCfg; wcClob; wcCallRd; wcSigs)
 open import Anamorph.Flow.Webs.Sim using (module WebsSim)
 open import Anamorph.Prim.Names.Maps using (In)
 open import Data.Empty using (⊥)
@@ -201,6 +201,7 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P
   (wc : WebCfg)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)
   (clobEq : ∀ c → wcClob wc c ≡ lcClobbers cfg c)
+  (sigsEq : wcSigs wc ≡ lcSigs cfg)
   -- what a call's writes reach is listed (the variables' file: each name
   -- overlaps itself alone)
   (listed : ∀ c n → Prog.touchB cfg F RFof P E prog c n ≡ True → elem n (lcClobbers cfg c) ≡ True)
@@ -241,4 +242,5 @@ module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P
           (call-dep n {k} {tv} {gs} {avs} {c} {σ} {τ} {σ′} {e} (agree (proj₁ (proj₂ q) _ (spRdW t)) (proj₁ (proj₂ q) _ (sp0RdW t)) (proj₁ q)) o₂ d)
     ; w-cut   = λ {t} {tv} {gs} {avs} {c} {σ} {τ} {e} q o₂ x →
         cut-dep n {k} {tv} {gs} {avs} {c} {σ} {τ} {e} (agree (proj₁ (proj₂ q) _ (spRdW t)) (proj₁ (proj₂ q) _ (sp0RdW t)) (proj₁ q)) x
+    ; w-sigs  = sigsEq
     }

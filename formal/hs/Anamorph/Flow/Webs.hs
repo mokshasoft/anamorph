@@ -1,6 +1,7 @@
 module Anamorph.Flow.Webs where
 
 import           Anamorph.Flow.Control (fuelL)
+import           Anamorph.Flow.FixCall (Sigs, paramRegsRd)
 import           Anamorph.Flow.Live (byAddr)
 import           Anamorph.IR.Expr
   ( Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
@@ -33,7 +34,7 @@ import           Data.Maybe (fromMaybe)
 data WebCfg = MkWebCfg{wcDef ::
                        Integer -> Integer -> String -> String,
                        wcClob :: Conv -> [String], wcRegs :: [Reg],
-                       wcCallRd :: Expr -> [Reg], wcEntry :: Integer}
+                       wcCallRd :: Expr -> [Reg], wcEntry :: Integer, wcSigs :: Sigs}
 
 data Fact = Full String
           | Part String W
@@ -251,10 +252,12 @@ renS _ _ _ _ (Intrinsic s) = [Intrinsic s]
 renS _ _ _ _ (Comment s) = [Comment s]
 renS _ _ _ _ (Todo s r) = [Todo s r]
 
-callSees :: WebCfg -> Facts -> Expr -> Conv -> Bool
-callSees cfg m t (Std _) = sees m (wcCallRd cfg t)
-callSees cfg m t (Own _)
-  = sees m (wcCallRd cfg t) && sees m (wcRegs cfg)
+callSees :: WebCfg -> Facts -> Expr -> [Arg] -> Conv -> Bool
+callSees cfg m t args (Std _)
+  = sees m (wcCallRd cfg t ++ paramRegsRd (wcSigs cfg) t args)
+callSees cfg m t args (Own _)
+  = sees m (wcCallRd cfg t ++ paramRegsRd (wcSigs cfg) t args) &&
+      sees m (wcRegs cfg)
 
 okS :: WebCfg -> Facts -> Stmt -> Bool
 okS _ m (Assign r e) = isSelfE r e || okE m e
@@ -262,7 +265,7 @@ okS _ m (Store x e) = okE m x && okE m e
 okS cfg m (Call t c args rs)
   = okE m t &&
       okArgs m args &&
-        callSees cfg m t c && okRes (clobFacts (wcClob cfg c) m) rs
+        callSees cfg m t args c && okRes (clobFacts (wcClob cfg c) m) rs
 okS _ _ Ret = True
 okS _ _ (Goto _) = True
 okS _ _ (IfGoto _ _) = True

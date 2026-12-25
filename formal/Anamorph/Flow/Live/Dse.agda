@@ -239,9 +239,9 @@ module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (F
   -- states the same).
   module SS = SameW cfg F RF Wd Wd′
 
-  gives-same : ∀ {c was σ₁ σ₂ σ₁′ tv args avs ev} → SS.Sm σ₁ σ₂
-             → P.Σ St (λ σ₂′ → FS.done Wd′ tv (map argReg args) avs c σ₂ σ₂′ ev × CallGives c was σ₁ σ₂ σ₁′ σ₂′)
-             → P.Σ St (λ τ′ → FS.done Wd′ tv (map argReg args) avs c σ₂ τ′ ev P.× SS.Sm σ₁′ τ′)
+  gives-same : ∀ {c was σ₁ σ₂ σ₁′ tv gs vs ev} → SS.Sm σ₁ σ₂
+             → P.Σ St (λ σ₂′ → FS.done Wd′ tv gs vs c σ₂ σ₂′ ev × CallGives c was σ₁ σ₂ σ₁′ σ₂′)
+             → P.Σ St (λ τ′ → FS.done Wd′ tv gs vs c σ₂ τ′ ev P.× SS.Sm σ₁′ τ′)
   gives-same q (σ₂′ P., (d , g)) =
     σ₂′ P., (d P., SS.same-ok (λ n → g-regs g n (inj₂ (inj₂ (SS.s-regs q n)))) (g-mem g) (g-ok₁ g) (g-ok₂ g))
 

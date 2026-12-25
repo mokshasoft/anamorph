@@ -59,7 +59,7 @@ import           Disasm.Decompile.CFG
   , liftFunction
   )
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
   , dse
   , expandLive
@@ -726,7 +726,7 @@ paramsOf cfg notGiven full entry bs =
 -- not).
 paramCfg :: Evidence -> RegModel -> Int -> [String] -> Bool -> Maybe (S.Set String) -> [TBlock] -> LiveCfg
 paramCfg ev rm unitBits result pointed callersRead bs = LiveCfg
-  { lcRm = rm, lcAll = possibly (S.fromList (usualArgs rm)), lcAtRet = \as -> S.union atReturn (S.fromList (map someName (concat [ regsOf e | Arg _ e <- as ])))
+  { lcRm = rm, lcSigs = [], lcAll = possibly (S.fromList (usualArgs rm)), lcAtRet = \as -> S.union atReturn (S.fromList (map someName (concat [ regsOf e | Arg _ e <- as ])))
   , lcCallRd = const S.empty
   , lcResults = \_ _ -> [], lcUnit = unitBits }
   where
@@ -754,7 +754,7 @@ leftUnused rm unitBits bs r = not saved && or [ True | b <- bs, left (bStart b) 
     saved = or [ True | b <- take 1 bs, let entering = takeWhile (not . sets) (bStmts b)
                       , Store a (RegE v) <- entering, regName v `elem` parts, any (`elem` names a) (rmSP rm) ]
     sets s = case s of { Set v _ -> regName v `elem` parts; Call{} -> True; _ -> False }
-    liveOut = liveness LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (M.keysSet (rmRegs rm) S.\\ S.fromList parts)
+    liveOut = liveness LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const (M.keysSet (rmRegs rm) S.\\ S.fromList parts)
                                , lcCallRd = const (S.singleton r), lcResults = \_ _ -> [], lcUnit = unitBits } bs
     left a w [] = w && not (any (`S.member` M.findWithDefault S.empty a liveOut) parts)
     left a w (s : ss) = case s of
@@ -797,7 +797,7 @@ leavesPair rm unitBits ofCallee bs = case rmPair rm of
     withoutFlags = [ b { bStmts = [ s | s <- bStmts b, not (setsFlag s) ] } | b <- bs ]
     setsFlag s = case s of { Set f _ -> rmVirtual rm (regName f); _ -> False }
     -- without the flags nobody tests
-    tested = dse LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (S.filter (not . rmVirtual rm) (M.keysSet (rmRegs rm)))
+    tested = dse LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const (S.filter (not . rmVirtual rm) (M.keysSet (rmRegs rm)))
                          , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits } bs
     -- after the call, nothing but the restoring of registers; or the second
     -- register written and not read again (flags aside, as above: those
@@ -844,7 +844,7 @@ floatResult rm unitBits ofCallee bs0 = case filter (rmFloatReg rm) (rmRetRegs rm
       Call (Const g) _ _ _ -> ofCallee (fromInteger g) /= Nothing
       _ -> False
     -- without what is dead (flags nobody tests)
-    bs = dse LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (S.fromList (concatMap (rmOverlaps rm) (rmRetRegs rm)))
+    bs = dse LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const (S.fromList (concatMap (rmOverlaps rm) (rmRetRegs rm)))
                      , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits } bs0
     byStart = M.fromList [ (bStart b, b) | b <- bs ]
     preds = predMap bs

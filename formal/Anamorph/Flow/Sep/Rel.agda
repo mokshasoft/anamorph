@@ -36,7 +36,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt using (Conv; Std; Own)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Flow.Sep
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Live using (LiveCfg; lcSigs)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -267,6 +267,9 @@ record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
     c-step : ∀ {tv gs avs c σ τ σ′ e} → Sees sc callNames c σ τ → RegFile.Ok RFf (regs τ) → done Wo tv gs avs c σ σ′ e
            → Σ St (λ τ′ → done Wf tv gs avs c τ τ′ e × SepGives sc c σ′ τ′)
     c-cut  : ∀ {tv gs avs c σ τ e} → Sees sc callNames c σ τ → RegFile.Ok RFf (regs τ) → cut Wo tv gs avs c σ e → cut Wf tv gs avs c τ e
+    -- both models' signatures are the configuration's (what a call gives)
+    sigsO  : lcSigs cfgO ≡ scSigs sc
+    sigsF  : lcSigs cfgF ≡ scSigs sc
     c-keepF : ∀ {tv gs avs c τ τ′ e} → done Wf tv gs avs c τ τ′ e → ∀ n → K sc c n ≡ False → regs τ′ n ≡ regs τ n
     c-keepO : ∀ {tv gs avs c σ σ′ e} → done Wo tv gs avs c σ σ′ e → ∀ n → NonView sc n → K sc c n ≡ False → regs σ′ n ≡ regs σ n
     c-keepO-part : ∀ {tv gs avs c σ σ′ e} → done Wo tv gs avs c σ σ′ e → ∀ {u o p} → u ∈V viewsOf sc → In (+ o HT., p) (vParts u)

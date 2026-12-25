@@ -41,6 +41,7 @@ library formal
       Anamorph.Flow.Pipeline
       Anamorph.Flow.Rets
       Anamorph.Flow.Cases
+      Anamorph.Flow.FixCall
       Anamorph.Flow.Fold
       Anamorph.Flow.Live
       Anamorph.Flow.Prop

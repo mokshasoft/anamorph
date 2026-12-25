@@ -108,11 +108,11 @@ module CallSpecOf (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
   callSpec t c args was se sp sp0 rc rf = record
     { sees  = se
     ; resFacts = rf
-    ; stepC = λ {tv} {avs} {σ₁} {σ₂} {σ₁′} {ev} et so sm o₁ o₂ d →
-        step-of {tv} {map argReg args} {avs} {c} {was} {σ₁} {σ₂} {σ₁′} {ev} rc
-          (call-dep n {k} {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) (okTo _ o₂) d)
-    ; cutC  = λ {tv} {avs} {σ₁} {σ₂} {ev} et so sm o₁ o₂ x →
-        cut-dep n {k} {tv} {map argReg args} {avs} {c} {σ₁} {σ₂} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) x }
+    ; stepC = λ {tv} {gs} {avs} {σ₁} {σ₂} {σ₁′} {ev} et so sm o₁ o₂ d →
+        step-of {tv} {gs} {avs} {c} {was} {σ₁} {σ₂} {σ₁′} {ev} rc
+          (call-dep n {k} {tv} {gs} {avs} {c} {σ₁} {σ₂} {σ₁′} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) (okTo _ o₂) d)
+    ; cutC  = λ {tv} {gs} {avs} {σ₁} {σ₂} {ev} et so sm o₁ o₂ x →
+        cut-dep n {k} {tv} {gs} {avs} {c} {σ₁} {σ₂} {ev} (agree (cong (mod2 spW) (so _ sp)) (cong (mod2 spW) (so _ sp0)) sm) x }
 
   -- What the configuration says of each statement of a block, for
   -- liveness's premise of all of them: an assignment's types; a call's

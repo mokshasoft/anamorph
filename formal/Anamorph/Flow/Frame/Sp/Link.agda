@@ -46,9 +46,10 @@ open import Anamorph.IR.EvalI.Model using (mod2I-ok)
 open import Anamorph.Word using (mod2; signed; modulus)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<; mod2-mod2ℤ; mod2-signed)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ) renaming (mod2-mod2 to mod2-idem)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcOverlaps; lcParts; lcMachine)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcOverlaps; lcParts; lcMachine; lcSigs)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
-open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; mach; Event; ECall)
+open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; mach; Event; ECall; sigAt)
+open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
@@ -68,7 +69,11 @@ open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 
 module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
               (progP progQ : List Func) (sc : SpCfg) (mi≡ : scMachine sc ≡ lcMachine cfg)
-              (ov≡ : scOver sc ≡ lcOverlaps cfg (regName (scSp sc))) (offsOf : Func → AddrMap SpAt)
+              (ov≡ : scOver sc ≡ lcOverlaps cfg (regName (scSp sc)))
+              -- a signature's parameters: none of the stack pointer's names, nor sp0
+              (sigPlain : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps)
+                        → not (elem (regName p) (scOver sc) || regName p == sp0Name) ≡ True)
+              (offsOf : Func → AddrMap SpAt)
               (spEq : scSp sc ≡ pSp P)
               -- the stack pointer: a machine register every interface has
               (spMachP : regName (pSp P) ∈N lcAll cfg) (spNVP : pVirtual P (regName (pSp P)) ≡ False) where
@@ -419,7 +424,7 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
     -- One function, at a depth of the calls
 
     module AtDepth (n tv : ℕ) (cs : CallsSim n tv) (cc : CallsCut n tv) where
-      module SW = SpSound cfg F (RFof tv) (PP.callsAt n tv) (PQ.callsAt n tv) FO sc mi≡ ov≡
+      module SW = SpSound cfg F (RFof tv) (PP.callsAt n tv) (PQ.callsAt n tv) FO sc mi≡ ov≡ sigPlain
       open SameW cfg F (RFof tv) (PP.callsAt n tv) (PQ.callsAt n tv) using (Sm; same-ok; s-regs; s-mem; s-ok₁; s-ok₂; SameWorld; FinSm; fsRet; fsEnd; fsOut; fsCut; runs-world)
 
       told : ∀ c → SW.Told c

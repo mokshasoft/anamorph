@@ -142,12 +142,12 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   -- The target, read alike.
   t-at : ∀ t ks args {tv σ₁ σ₂} → evalS σ₁ t ≡ just tv → SameOn (callReads t (Std ks) args) σ₁ σ₂ → SameMem σ₁ σ₂ → evalS σ₂ t ≡ just tv
   t-at t ks args et sr sm =
-    trans (sym (evalS-same t (λ n u → sr n (∈-unionˡ n (argNames t args) (lcCallRd cfg t) (∈-unionˡ n (namesE t) _ u))) sm)) et
+    trans (sym (evalS-same t (λ n u → sr n (∈-unionˡ n (argNames t args) (callExtra cfg t args) (∈-unionˡ n (namesE t) _ u))) sm)) et
 
-  std-give : FoldWorld → ∀ {t ks args was tv avs σ₁ σ₂ σ₁′ ev} → CallG (Call t (Std ks) args was) → Ok (regs σ₁) → Ok (regs σ₂)
-           → done Wd tv (map′ argReg args) avs (Std ks) σ₁ σ₁′ ev
-           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Std ks) σ₂ σ₂′ ev × StdGives ks σ₁ σ₂ σ₁′ σ₂′)
-           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Std ks) σ₂ σ₂′ ev HP.× CallGives (Std ks) was σ₁ σ₂ σ₁′ σ₂′)
+  std-give : FoldWorld → ∀ {t ks args was tv gs avs σ₁ σ₂ σ₁′ ev} → CallG (Call t (Std ks) args was) → Ok (regs σ₁) → Ok (regs σ₂)
+           → done Wd tv gs avs (Std ks) σ₁ σ₁′ ev
+           → Σ St (λ σ₂′ → done Wd tv gs avs (Std ks) σ₂ σ₂′ ev × StdGives ks σ₁ σ₂ σ₁′ σ₂′)
+           → Σ St (λ σ₂′ → done Wd tv gs avs (Std ks) σ₂ σ₂′ ev HP.× CallGives (Std ks) was σ₁ σ₂ σ₁′ σ₂′)
   std-give W {ks = ks} {was = was} {σ₁ = σ₁} {σ₂} (rk , _) o₁ o₂ d (σ₂′ , d₂ , G) =
     σ₂′ , (d₂ ,ʰ gives-ok (sg-mem G) (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → sg-reg G n (std-or {ks} {was} {σ₁} {σ₂} rk n q)))
 
@@ -157,9 +157,9 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
     ; resFacts = rf
     ; stepC = λ et sr sm o₁ o₂ d →
                 std-give W {t} {ks} {args} {was} (rk , rf) o₁ o₂ d
-                  (fw-std W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm o₂ d)
+                  (fw-std W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (callExtra cfg t args) (∈-unionˡ n (lcCallRd cfg t) (paramsRd cfg t args) u))) sm o₂ d)
     ; cutC  = λ et sr sm o₁ o₂ k →
-                fw-std-cut W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (lcCallRd cfg t) u)) sm o₂ k
+                fw-std-cut W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (callExtra cfg t args) (∈-unionˡ n (lcCallRd cfg t) (paramsRd cfg t args) u))) sm o₂ k
     }
 
   own-or : ∀ {ks was σ₁ σ₂} → (∀ n → n ∈N resRegs was → n ∈N lcAll cfg) → SameOn (lcAll cfg) σ₁ σ₂ → ∀ n
@@ -168,20 +168,21 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
   own-or ra sr n (inj₂ (inj₁ ()))
   own-or ra sr n (inj₂ (inj₂ q)) = q
 
-  own-give : FoldWorld → ∀ {t ks args was tv avs σ₁ σ₂ σ₁′ ev} → CallG (Call t (Own ks) args was) → SameOn (lcAll cfg) σ₁ σ₂
-           → Ok (regs σ₁) → Ok (regs σ₂) → done Wd tv (map′ argReg args) avs (Own ks) σ₁ σ₁′ ev
-           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Own ks) σ₂ σ₂′ ev
+  own-give : FoldWorld → ∀ {t ks args was tv gs avs σ₁ σ₂ σ₁′ ev} → CallG (Call t (Own ks) args was) → SameOn (lcAll cfg) σ₁ σ₂
+           → Ok (regs σ₁) → Ok (regs σ₂) → done Wd tv gs avs (Own ks) σ₁ σ₁′ ev
+           → Σ St (λ σ₂′ → done Wd tv gs avs (Own ks) σ₂ σ₂′ ev
                            × ((∀ n → regs σ₁ n ≡ regs σ₂ n → regs σ₁′ n ≡ regs σ₂′ n) × SameMem σ₁′ σ₂′))
-           → Σ St (λ σ₂′ → done Wd tv (map′ argReg args) avs (Own ks) σ₂ σ₂′ ev HP.× CallGives (Own ks) was σ₁ σ₂ σ₁′ σ₂′)
+           → Σ St (λ σ₂′ → done Wd tv gs avs (Own ks) σ₂ σ₂′ ev HP.× CallGives (Own ks) was σ₁ σ₂ σ₁′ σ₂′)
   own-give W {ks = ks} {was = was} {σ₁ = σ₁} {σ₂} cg sr o₁ o₂ d (σ₂′ , d₂ , (rr , rm)) =
     σ₂′ , (d₂ ,ʰ gives-ok rm (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → rr n (own-or {ks} {was} {σ₁} {σ₂} (proj₁ (proj₂ cg)) sr n q)))
 
   own-spec : FoldWorld → OwnWorld → ∀ t ks args was → CallG (Call t (Own ks) args was) → CallSpec t (Own ks) args was
   own-spec W OW t ks args was cg = record
-    { sees  = proj₁ cg
+    { sees  = λ n u → ∈-unionˡ n (lcAll cfg) (paramsRd cfg t args) (proj₁ cg n u)
     ; resFacts = proj₂ (proj₂ cg)
-    ; stepC = λ et sr sm o₁ o₂ d → own-give W {t} {ks} {args} {was} cg sr o₁ o₂ d (ow-call OW sr sm o₂ d)
-    ; cutC  = λ et sr sm o₁ o₂ k → ow-cut OW sr sm o₂ k
+    ; stepC = λ et sr sm o₁ o₂ d → own-give W {t} {ks} {args} {was} cg (λ n u → sr n (∈-unionˡ n (lcAll cfg) (paramsRd cfg t args) u)) o₁ o₂ d
+                                      (ow-call OW (λ n u → sr n (∈-unionˡ n (lcAll cfg) (paramsRd cfg t args) u)) sm o₂ d)
+    ; cutC  = λ et sr sm o₁ o₂ k → ow-cut OW (λ n u → sr n (∈-unionˡ n (lcAll cfg) (paramsRd cfg t args) u)) sm o₂ k
     }
 
   good-calls : FoldWorld → OwnWorld → ∀ s → Good s → CallsOK s

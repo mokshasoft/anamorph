@@ -23,10 +23,12 @@
 -- So code that only uses ACC, or only AL, reads exactly as before.
 module Disasm.Decompile.Storage
   ( separate
+  , separateSigs
   , sepCfgA
   ) where
 
 import qualified Anamorph.Flow.Sep as SP
+import qualified Anamorph.IR.Expr as UE
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
@@ -43,11 +45,16 @@ import           Disasm.IR.Typed.Simplify (machine)
 -- end each successor gets the bits where it expects them; no liveness is
 -- asked, so the live sets are not used.
 separate :: RegModel -> [String] -> M.Map Word64 (S.Set String) -> Word64 -> [TBlock] -> [TBlock]
-separate rm params _live entry bs = blocksFrom bs (SP.separate (sepCfgA rm params entry) (map blockU bs))
+separate rm params _live entry bs = blocksFrom bs (SP.separate (sepCfgA rm [] params entry) (map blockU bs))
+
+-- | 'separate' with the signatures of the functions called (what a call
+-- gives a callee the annotation does not).
+separateSigs :: RegModel -> [(Integer, [UE.Reg])] -> [String] -> Word64 -> [TBlock] -> [TBlock]
+separateSigs rm sigs params entry bs = blocksFrom bs (SP.separate (sepCfgA rm sigs params entry) (map blockU bs))
 
 -- | Separation's configuration, as the compiled code takes it.
-sepCfgA :: RegModel -> [String] -> Word64 -> SP.SepCfg
-sepCfgA rm params entry = SP.MkSepCfg
+sepCfgA :: RegModel -> [(Integer, [UE.Reg])] -> [String] -> Word64 -> SP.SepCfg
+sepCfgA rm sigs params entry = SP.MkSepCfg
   { SP.scRows     = [ r | (r, _) <- viewRows (rmViews rm) ]
   , SP.scParts    = rmParts rm
   , SP.scRegAt    = \n -> fmap (\(SomeReg r) -> regU r) (M.lookup n (rmRegs rm))
@@ -55,4 +62,5 @@ sepCfgA rm params entry = SP.MkSepCfg
   , SP.scParams   = params
   , SP.scEntry    = toInteger entry
   , SP.scMachine  = machine
+  , SP.scSigs     = sigs
   }

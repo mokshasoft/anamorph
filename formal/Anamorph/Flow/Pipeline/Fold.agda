@@ -77,7 +77,7 @@ module FoldStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
       Wd′ = PQ.callsAt n tv
     open SameW cfg F (RFof tv) (PP.callsAt n tv) Wd′ using (Sm; s-regs; s-mem; FinSm; fsRet; fsEnd; fsOut; fsCut; evs-same; same-ok; runs-world)
     open FoldGraph fcA F rfA Wd′ FOA using (FMatch; fmRet; fmEnd; fmOut; fmCut; FDone; fdone; module Theorem)
-    open CfgTr.T cfg cA F (RFof tv) (Names.ovA N) (Names.partsA N) (Names.splitA N) (Names.regAtA N) (Names.miA N) Wd′ using (module To; module From)
+    open CfgTr.T cfg cA F (RFof tv) (Names.ovA N) (Names.partsA N) (Names.splitA N) (Names.regAtA N) (Names.miA N) Wd′ (Names.sigsA N) using (module To; module From)
     module WA = ProgWorldsA cfg F RFof P E progQ selfPart fcA N FOA (fp-spRd D) (fp-sp0Rd D) (fp-spAll D) (fp-sp0All D) n tv
 
     evR : ∀ {σ τ} → Sm σ τ → ∀ es → evalR σ es ≡ evalR τ es

@@ -27,7 +27,7 @@ open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.List.Base using (reverse) renaming (_++_ to _++ˡ_)
 open import Data.List.Properties using (++-identityʳ; ++-assoc; unfold-reverse; reverse-++)
-open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst)
+open import Relation.Binary.PropositionalEquality using (subst₂; sym; cong; cong₂; trans; subst)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 import Haskell.Prelude as HP
@@ -43,7 +43,7 @@ open import Anamorph.IR.Simplify.Typing using (eqW-sound; simplifyT-t; cnst-t)
 open import Anamorph.IR.Simplify.Value.Base using (run)
 import Anamorph.IR.Simplify.Value as V
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine; lcOverlaps; byAddr)
+open import Anamorph.Flow.Live using (lcSigs; LiveCfg; lcMachine; lcOverlaps; byAddr)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
@@ -73,7 +73,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
   open Run cfg F RF Wd
   open Graph cfg F RF Wd
   module OG = Graph cfg F RF Wd′
-  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK using (CallOK; StmtIn; ResOK; ArgsNF; Typed; t-w; t-ty; c-ok₁; c-ok₂; c-keep₁; c-keep₂; c-step; c-cut; c-reg; c-mode; Gives; g-mem; g-dep; ResAfter; kept-free; mode-free)
+  open Stmts cfg pc F RF Wd Wd′ FK FO pm SP LK using (CallOK; StmtIn; ResOK; ArgsNF; Typed; t-w; t-ty; c-ok₁; c-ok₂; c-keep₁; c-keep₂; c-step; c-cut; c-reg; c-mode; Gives; g-mem; g-dep; ResAfter; kept-free; mode-free; args-nf-gs)
   open BlockSim cfg pc F RF Wd Wd′ FK FO pm SP LK using (TermIn; InvF)
   open GraphSim cfg pc F RF Wd Wd′ FK FO pm SP LK
   open PropValues cfg pc F RF FO pm using (CA)
@@ -422,12 +422,16 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
     -- The call substituted, run from the state of the pass.
     call-emit : ∀ {σ σ′ τ0 e0 e} (s0 : State) (S : SimS σ τ0 e0 s0) (t : Expr) (c : Conv) (args : List Arg) (rs : List Res) {tv avs}
               → O.evalS (s-τ S) (substE pc (snd s0) t) ≡ just tv → O.evalAll (s-τ S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)) ≡ just avs
-              → done Wd tv (HP.map argReg args) avs c σ σ′ e → ResAfter c rs → (∀ y → MP.In y rs → Fits (resVar y))
-              → Σ St (λ τ′ → done Wd′ tv (HP.map argReg args) avs c (s-τ S) τ′ e × Same σ′ τ′)
+              → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σ′ e → ResAfter c rs → (∀ y → MP.In y rs → Fits (resVar y))
+              → Σ St (λ τ′ → done Wd′ tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c (s-τ S) τ′ e × Same σ′ τ′)
               → SimS (afterCall rs σ′) τ0 (e0 ++ˡ e) (selStep pc s0 (Call t c args rs))
-    call-emit s0 S t c args rs ht′ ha′ d RA fr (τ′ , d₂ , Sm) =
+    call-emit {σ} {e = e} s0 S t c args rs {tv} {avs} ht′ ha′ d RA fr (τ′ , d₂ , Sm) =
       emit s0 S (Call (substE pc (snd s0) t) c (HP.map (SubM.sArg (s-env S)) args) rs) _
-        (xCall ht′ ha′ (subst (λ z → done Wd′ _ z _ c (s-τ S) τ′ _) (sym (sargs-regs (s-env S) args)) d₂) fr)
+        (xCall ht′ ha′ (subst₂ (λ gs vs → done Wd′ tv gs vs c (s-τ S) τ′ e)
+                               (sym (cong (λ z → callRegs (sigAt (lcSigs cfg) tv) z avs) (sargs-regs (s-env S) args)))
+                               (sym (cong (λ z → callVals (sigAt (lcSigs cfg) tv) (regs (s-τ S)) z avs) (sargs-regs (s-env S) args)))
+                         (subst (λ vs → done Wd′ tv (callGs cfg tv args avs) vs c (s-τ S) τ′ e)
+                                (callGv-same cfg (regs σ) (regs (s-τ S)) tv args avs (s-regs (s-same S))) d₂)) fr)
         (same-after rs Sm) (call-env rs (snd s0) RA d (s-env S))
 
     -- -----------------------------------------------------------------------
@@ -450,7 +454,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
       call-emit s0 S t c args rs
         (trans (sym (ev-same (s-same S) (substE pc (snd s0) t))) (SubM.sub-v (s-env S) t (t-ty tt′) ht))
         (trans (sym (evs-same (s-same S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)))) (SubM.args-v (s-env S) args TY ha))
-        d RA fr (same-call rs RO AN (s-same S) d)
+        d RA fr (same-call rs RO (args-nf-gs CO tv args avs AN) (s-same S) d)
     sstep s0 .(Comment _) S _ xComment = emit s0 S (Comment _) (snd s0) xComment (s-same S) (s-env S)
     sstep s0 .(Intrinsic _) S _ xIntrinsic = emit s0 S (Intrinsic _) (snd s0) xIntrinsic (s-same S) (s-env S)
 
@@ -498,12 +502,16 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
     scut-here : ∀ {asg σ τ0 e0 e} (s0 : State) (s : Stmt) (ss : List Stmt) → (S : SimS σ τ0 e0 s0) → StmtIn asg s → Cut1 σ s e
               → O.ExecCut τ0 (HP.reverse (fst (foldl (selStep pc) (selStep pc s0 s) ss))) (e0 ++ˡ e)
-    scut-here s0 .(Call t c args rs) ss S (tt′ , TY , _ , AN , _) (xCallCut {t = t} {c = c} {args = args} {rs = rs} ht ha k) =
+    scut-here {σ = σ} {e = e} s0 .(Call t c args rs) ss S (tt′ , TY , _ , AN , _) (xCallCut {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha k) =
       cut-call s0 S t c args rs ss
         (xCallCut (trans (sym (ev-same (s-same S) (substE pc (snd s0) t))) (SubM.sub-v (s-env S) t (t-ty tt′) ht))
                   (trans (sym (evs-same (s-same S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)))) (SubM.args-v (s-env S) args TY ha))
-                  (subst (λ z → cut Wd′ _ z _ c (s-τ S) _) (sym (sargs-regs (s-env S) args))
-                         (c-cut CO AN (s-mem (s-same S)) (λ n _ _ → s-regs (s-same S) n) (s-ok₂ (s-same S)) k)))
+                  (subst₂ (λ gs vs → cut Wd′ tv gs vs c (s-τ S) e)
+                          (sym (cong (λ z → callRegs (sigAt (lcSigs cfg) tv) z avs) (sargs-regs (s-env S) args)))
+                          (sym (cong (λ z → callVals (sigAt (lcSigs cfg) tv) (regs (s-τ S)) z avs) (sargs-regs (s-env S) args)))
+                    (subst (λ vs → cut Wd′ tv (callGs cfg tv args avs) vs c (s-τ S) e)
+                           (callGv-same cfg (regs σ) (regs (s-τ S)) tv args avs (s-regs (s-same S)))
+                           (c-cut CO (args-nf-gs CO tv args avs AN) (s-mem (s-same S)) (λ n _ _ → s-regs (s-same S) n) (s-ok₂ (s-same S)) k))))
         (foldl-suf (selStep pc) sel-suf (selStep pc s0 (Call t c args rs)) ss)
 
     -- Statements cut inside a call.
@@ -664,8 +672,8 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
 
     same-stmt : ∀ {asg} s → StmtIn asg s → SS.SameS s
     same-stmt (Call t c args rs) (_ , _ , RO , AN , _) = record
-      { c-step = λ q ht d → same-sm (same-call rs RO AN (to-same q) d)
-      ; c-cut  = λ q ht k → c-cut CO AN (SS.s-mem q) (λ n _ _ → SS.s-regs q n) (SS.s-ok₂ q) k }
+      { c-step = λ {tv} {avs} q ht d → same-sm (same-call rs RO (args-nf-gs CO tv args avs AN) (to-same q) d)
+      ; c-cut  = λ {tv} {avs} q ht k → c-cut CO (args-nf-gs CO tv args avs AN) (SS.s-mem q) (λ n _ _ → SS.s-regs q n) (SS.s-ok₂ q) k }
     same-stmt (Assign _ _) _ = tt
     same-stmt (Store _ _) _ = tt
     same-stmt Ret _ = tt

@@ -15,7 +15,7 @@ open import Data.Product.Base using (Σ; _,_; _×_)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; dse)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; lcSigs; dse)
 open import Anamorph.Flow.Sem.CfgTr using (module CfgTr)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
@@ -63,6 +63,7 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
                (ovA : ∀ x → lcOverlaps cfgA x ≡ lcOverlaps cfg x) (partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x)
                (splitA : ∀ x → lcSplit cfgA x ≡ lcSplit cfg x) (regAtA : ∀ x → lcRegAt cfgA x ≡ lcRegAt cfg x)
                (miA : lcMachine cfgA ≡ lcMachine cfg) (clobA : ∀ c → lcClobbers cfgA c ≡ lcClobbers cfg c)
+               (sigsA : lcSigs cfgA ≡ lcSigs cfg)
                -- at a jump out it keeps at least the program's machine registers
                (allA : ∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgA)
                (raA : ResRegsOf cfgA) where
@@ -75,14 +76,14 @@ module DseLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
 
       back : ∀ n {bs′ a τ e fin} → Dse.Done cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (foA FO) bs′ a τ e fin
            → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) bs′ a τ e fin′ × Match cfgA fin fin′)
-      back n (Dse.done fin′ r m) = fin′ , T.From.runs (PQ.callsAt n tv) r , m
+      back n (Dse.done fin′ r m) = fin′ , T.From.runs (PQ.callsAt n tv) sigsA r , m
 
       dseA-fun : ∀ f → RetsKept f → RetNamesOf cfgA
                → (∀ n b → In b (fBlocks f) → Steps.AllCalls cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (bStmts b))
                → FunSim tv f (MkFunc (fEntry f) (dse cfgA (fBlocks f)) (fRets f))
       dseA-fun f K RN calls =
         match-worldOf tv f (dse cfgA (fBlocks f)) cfgA K RN allA
-          (λ n o r → back n (Dse.dse-ok cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (foA FO) raA (fBlocks f) (calls n) o (T.To.runs (PQ.callsAt n tv) r)))
+          (λ n o r → back n (Dse.dse-ok cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (foA FO) raA (fBlocks f) (calls n) o (T.To.runs (PQ.callsAt n tv) sigsA r)))
 
     -- dse, of every function: the whole program
     dseFn : Func → Func

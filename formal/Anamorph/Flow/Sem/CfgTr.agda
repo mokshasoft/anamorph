@@ -27,7 +27,7 @@ open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim using (addI)
 open import Anamorph.IR.EvalI.Closed using (FloatsAgree)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; lcClobbers; lcAll; partRegs; partsAt)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; lcClobbers; lcAll; partRegs; partsAt; lcSigs)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
@@ -39,7 +39,9 @@ open import Anamorph.Prim.Names.Maps using (In)
 module Dir (cfg₁ cfg₂ : LiveCfg) (F : Floats) (RF₁ : RegFile cfg₁) (RF₂ : RegFile cfg₂) (Wd : World)
            (set-eq : ∀ r v σ → Run.setReg cfg₂ F RF₂ Wd r v σ ≡ Run.setReg cfg₁ F RF₁ Wd r v σ)
            (put-eq : ∀ σc rs σ → Results.putRes cfg₂ RF₂ σc rs σ ≡ Results.putRes cfg₁ RF₁ σc rs σ)
-           (fit-eq : ∀ r → RegFile.Fits RF₁ r → RegFile.Fits RF₂ r) where
+           (fit-eq : ∀ r → RegFile.Fits RF₁ r → RegFile.Fits RF₂ r)
+           -- the same signatures (what a call gives its callee)
+           (sig-eq : lcSigs cfg₁ ≡ lcSigs cfg₂) where
   module R₁ = Run cfg₁ F RF₁ Wd
   module R₂ = Run cfg₂ F RF₂ Wd
   module G₁ = Graph cfg₁ F RF₁ Wd
@@ -53,7 +55,9 @@ module Dir (cfg₁ cfg₂ : LiveCfg) (F : Floats) (RF₁ : RegFile cfg₁) (RF�
   x1 {σ} (R₁.xAssign {r = r} {v = v} ev f) = subst (λ z → R₂.Exec1 σ (Assign r _) z []) (set-eq r v σ) (R₂.xAssign ev (fit-eq r f))
   x1 (R₁.xStore a b) = R₂.xStore a b
   x1 {σ} (R₁.xCall {σ′ = σ′} {t} {c} {args} {rs} {ev = ev} et ea d fr) =
-    subst (λ z → R₂.Exec1 σ (Call t c args rs) z ev) (put-eq σ′ rs σ′) (R₂.xCall et (trans (sym (evs σ (map argVal args))) ea) d (λ x i → fit-eq (resVar x) (fr x i)))
+    subst (λ z → R₂.Exec1 σ (Call t c args rs) z ev) (put-eq σ′ rs σ′) (R₂.xCall et (trans (sym (evs σ (map argVal args))) ea)
+      (subst (λ sg → done Wd _ (callRegs (sigAt sg _) (map argReg args) _) (callVals (sigAt sg _) (regs σ) (map argReg args) _) c σ σ′ ev) sig-eq d)
+      (λ x i → fit-eq (resVar x) (fr x i)))
   x1 R₁.xComment   = R₂.xComment
   x1 R₁.xIntrinsic = R₂.xIntrinsic
 
@@ -62,7 +66,9 @@ module Dir (cfg₁ cfg₂ : LiveCfg) (F : Floats) (RF₁ : RegFile cfg₁) (RF�
   xs (R₁.xCons x r)  = R₂.xCons (x1 x) (xs r)
 
   c1 : ∀ {σ s e} → R₁.Cut1 σ s e → R₂.Cut1 σ s e
-  c1 {σ} (R₁.xCallCut {args = args} et ea k) = R₂.xCallCut et (trans (sym (evs σ (map argVal args))) ea) k
+  c1 {σ} (R₁.xCallCut {c = c} {args = args} {ev = ev} et ea k) =
+    R₂.xCallCut et (trans (sym (evs σ (map argVal args))) ea)
+      (subst (λ sg → cut Wd _ (callRegs (sigAt sg _) (map argReg args) _) (callVals (sigAt sg _) (regs σ) (map argReg args) _) c σ ev) sig-eq k)
 
   xc : ∀ {σ ss e} → R₁.ExecCut σ ss e → R₂.ExecCut σ ss e
   xc (R₁.cHere k)    = R₂.cHere (c1 k)
@@ -104,10 +110,11 @@ record Names (cfg cfgA : LiveCfg) : Set where
     miA    : lcMachine cfgA ≡ lcMachine cfg
     clobA  : ∀ c → lcClobbers cfgA c ≡ lcClobbers cfg c
     allA   : ∀ m → m ∈N lcAll cfg → m ∈N lcAll cfgA
+    sigsA  : lcSigs cfgA ≡ lcSigs cfg
 
 names-refl : ∀ cfg → Names cfg cfg
 names-refl cfg = record { ovA = λ _ → refl ; partsA = λ _ → refl ; splitA = λ _ → refl ; regAtA = λ _ → refl
-                        ; miA = refl ; clobA = λ _ → refl ; allA = λ _ h → h }
+                        ; miA = refl ; clobA = λ _ → refl ; allA = λ _ h → h ; sigsA = refl }
 
 -- The analysis's configuration, naming the registers as the program's.
 module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
@@ -158,9 +165,9 @@ module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
   put-A σc (r ∷ rs) σ = put-A σc rs _
 
   -- runs, both ways
-  module T (Wd : World) where
-    module To   = Dir cfg cfgA F RF rfA Wd (λ r v σ → refl) put-A (λ r f → f)
-    module From = Dir cfgA cfg F rfA RF Wd (λ r v σ → refl) (λ σc rs σ → sym (put-A σc rs σ)) (λ r f → f)
+  module T (Wd : World) (sigsA : lcSigs cfgA ≡ lcSigs cfg) where
+    module To   = Dir cfg cfgA F RF rfA Wd (λ r v σ → refl) put-A (λ r f → f) (sym sigsA)
+    module From = Dir cfgA cfg F rfA RF Wd (λ r v σ → refl) (λ σc rs σ → sym (put-A σc rs σ)) (λ r f → f) sigsA
 
 -- The same, of a Names.
 module CfgN (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg) (N : Names cfg cfgA) where

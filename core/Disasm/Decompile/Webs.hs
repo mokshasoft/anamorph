@@ -30,6 +30,7 @@ module Disasm.Decompile.Webs
 import qualified Anamorph.Flow.Model as AM
 import qualified Anamorph.Flow.Pipeline as PL
 import qualified Anamorph.Flow.Webs as W
+import qualified Anamorph.IR.Expr as UE
 import qualified Anamorph.IR.Stmt as U
 import           Data.List (sortOn)
 import qualified Data.List as List
@@ -80,15 +81,15 @@ type Reach = M.Map String (S.Set Def)
 -- (1), 'Anamorph.Flow.Rets', the theorem's premise): else as it was.
 splitPointers :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64 -> Bool -> [TBlock] -> ([TBlock], S.Set String)
 splitPointers rm unitBits may callee callRd entry kept bs = (bs', ps')
-  where (bs', ps', _) = splitPointersB rm unitBits may callee callRd entry (\wc us -> if kept then W.webs wc us else Nothing) bs
+  where (bs', ps', _) = splitPointersB rm unitBits may callee callRd entry [] (\wc us -> if kept then W.webs wc us else Nothing) bs
 
 -- | 'splitPointers', with the names given in place of others and theirs:
 -- a definition gets one only where they list it (Anamorph.Flow.Model's
 -- guardDef), and the width check sees each at its own's width
 -- (formal/Anamorph/Flow/Model/Widths.agda, plan 0.16, item 6).
 splitPointersB :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64
-               -> (W.WebCfg -> [U.Block] -> Maybe [U.Block]) -> [TBlock] -> ([TBlock], S.Set String, [(String, String)])
-splitPointersB rm unitBits may callee callRd entry try bs = case m of
+               -> [(Integer, [UE.Reg])] -> (W.WebCfg -> [U.Block] -> Maybe [U.Block]) -> [TBlock] -> ([TBlock], S.Set String, [(String, String)])
+splitPointersB rm unitBits may callee callRd entry sigs try bs = case m of
   Just _  -> (bs', ps, bases)
   Nothing -> (bs', S.map fst ptrs, [])
   where
@@ -103,6 +104,7 @@ splitPointersB rm unitBits may callee callRd entry try bs = case m of
       , W.wcRegs   = map someRegU (M.elems (rmRegs rm) ++ sp0Of)
       , W.wcCallRd = map someRegU . callRd . exprB
       , W.wcEntry  = toInteger entry
+      , W.wcSigs   = sigs
       }
     -- and sp0, which a function jumped to is given too (plan 0.16: what
     -- leaves the function is seen at every name it is given)

@@ -29,6 +29,7 @@ open import Haskell.Prelude hiding (Eq)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (bitsI; MachineI)
 open import Anamorph.IR.Simplify using (simplifyT; cnst; resize; Fuel; Done; More)
+open import Anamorph.Flow.FixCall using (paramRegsRd; Sigs)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (addI; subI; mulI; pow2; eqI; andI; xorI)
 open import Anamorph.Prim.Names
@@ -123,6 +124,7 @@ record SepCfg : Set where
     scParams   : List String          -- ^ the variables that hold a value at entry
     scEntry    : Integer
     scMachine  : MachineI             -- ^ the simplifier's
+    scSigs     : Sigs   -- ^ each target's parameters (Flow.FixCall)
 open SepCfg public
 {-# COMPILE AGDA2HS SepCfg #-}
 
@@ -341,8 +343,27 @@ isOwn (Comment _)          = False
 isOwn (Todo _ _)           = False
 {-# COMPILE AGDA2HS isOwn #-}
 
-syncsOf : MachineI → List View → Held → Stmt → List Stmt × Held
-syncsOf mi vs h s = if isOwn s then syncAll mi vs h else syncFor mi vs h (stmtExprs s)
+-- What a statement reads besides its expressions: a call, its parameters
+-- the annotation does not give (each its register, Flow.FixCall).
+moreReads : Sigs → Stmt → List Expr
+moreReads sigs (Call t _ args _) = map RegE (paramRegsRd sigs t args)
+moreReads _    _                 = []
+{-# COMPILE AGDA2HS moreReads #-}
+
+-- A register read as the variable of its own, stale (its whole newer):
+-- one a call gives its callee (a parameter its annotation does not give)
+-- is read so, so every view is made the same first.
+staleRead : List View → Held → List Expr → Bool
+staleRead vs h es = any (λ e → any (λ q → stale vs h (regName q)) (regsOf e)) es
+{-# COMPILE AGDA2HS staleRead #-}
+
+syncsWith : MachineI → Sigs → List View → Held → Stmt → List Stmt × Held → List Stmt × Held
+syncsWith mi sigs vs h s p = if staleRead vs (snd p) (moreReads sigs s) then syncAll mi vs h else p
+{-# COMPILE AGDA2HS syncsWith #-}
+
+syncsOf : MachineI → Sigs → List View → Held → Stmt → List Stmt × Held
+syncsOf mi sigs vs h s =
+  if isOwn s then syncAll mi vs h else syncsWith mi sigs vs h s (syncFor mi vs h (stmtExprs s ++ moreReads sigs s))
 {-# COMPILE AGDA2HS syncsOf #-}
 
 stmtWith : SepCfg → List View → Stmt → List Stmt × Held → List Stmt × Held
@@ -350,7 +371,7 @@ stmtWith sc vs s p = (fst p ++ (mapStmtE (readsIn (scMachine sc) vs (snd p)) s �
 {-# COMPILE AGDA2HS stmtWith #-}
 
 stmtS : SepCfg → List View → Held → Stmt → List Stmt × Held
-stmtS sc vs h s = stmtWith sc vs s (syncsOf (scMachine sc) vs h s)
+stmtS sc vs h s = stmtWith sc vs s (syncsOf (scMachine sc) (scSigs sc) vs h s)
 {-# COMPILE AGDA2HS stmtS #-}
 
 prependS : List Stmt → List Stmt × Held → List Stmt × Held

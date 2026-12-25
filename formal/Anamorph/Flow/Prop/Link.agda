@@ -58,9 +58,10 @@ open import Relation.Binary.PropositionalEquality using (cong₂; subst₂)
 open import Anamorph.Flow.Prop using (notElem) renaming (Env to PEnv)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 import Anamorph.Prim.Names.NameMaps as NM
-open import Anamorph.Flow.Live using (lcMachine; byAddr)
+open import Anamorph.Flow.Live using (lcMachine; byAddr; lcSigs)
+open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
-open import Anamorph.Flow.Sem using (World)
+open import Anamorph.Flow.Sem using (World; sigAt)
 open import Anamorph.IR.Stmt using (Res; resVar)
 open import Anamorph.Flow.Prop using (pcClobbers; pcOverlaps; pcVirtual; pcModesAtCalls; pcMachine; changedOf; callChanges)
 open import Anamorph.Flow.Prop.Stmts using (in-cm-intro)
@@ -340,6 +341,10 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     -- the stack pointers: registers the model does not make virtual
     (spNVq  : pcVirtual pq (regName (pSp P)) ≡ False)
     (sp0NVq : pcVirtual pq sp0Name ≡ False)
+    -- what a call gives a callee (Sem's call rule): a signature's
+    -- parameters, registers the model does not make virtual, not
+    -- propagation's names
+    (sigsNV : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → (pcVirtual pq (regName p) ≡ False) × (Fresh (regName p) → ⊥))
     -- a mode the model sets at calls: one the convention fixes
     (modesAt : ∀ n v r → NM.In (n HT., v) (pcModesAtCalls pq) → pcRegAt pq n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P))
     -- its kept flags are propagation's, its registers the same
@@ -485,7 +490,8 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
       ; c-rnf   = n-rnf
       ; c-rnr   = n-rnr
       ; c-mode  = mode-at
-      ; c-fresh = λ c rs n RO fr → fresh-b c rs n RO fr (elem n (changedOf pq c rs)) refl }
+      ; c-fresh = λ c rs n RO fr → fresh-b c rs n RO fr (elem n (changedOf pq c rs)) refl
+      ; c-sigs  = sigsNV }
 
     -- ---------------------------------------------------------------------
     -- The code's checks, in this world.
@@ -616,7 +622,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   module Same (k t : ℕ) (CS : CallsSim k t) (CC : CallsCut k t) where
     module SP = SameP cfg F (RFof t) (P₀.callsAt k t) (Q₀.callsAt k t) NF
     open SP using (Sm; same-ok; s-regs; s-mem; s-ok₁; s-ok₂; FinSm; fsRet; fsEnd; fsOut; fsCut; SameWorld; runs-world; evs-same)
-    open ReadsOf NF using (ReadsOK; TermP)
+    open ReadsOf cfg NF using (ReadsOK; TermP)
 
     call-sm : ∀ {σ τ gs avs} → (∀ r → In r gs → NF (regName r)) → Sm σ τ → CallP t σ gs avs τ gs avs
     call-sm pr q =
@@ -679,6 +685,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     (virtClob : ∀ c x m → elem x (lcClobbers cfg c) ≡ True → m ∈N lcOverlaps cfg x → pcVirtual pc m ≡ True → P₀.clobB c m ≡ True)
     (spNVq  : pcVirtual pc (regName (pSp P)) ≡ False)
     (sp0NVq : pcVirtual pc sp0Name ≡ False)
+    (sigsNV : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → (pcVirtual pc (regName p) ≡ False) × NF (regName p))
     (modesAt : ∀ n v r → NM.In (n HT., v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P))
     -- a register some interface has is real
     (pvirt : ∀ n → pVirtual P n ≡ False → pcVirtual pc n ≡ False) where
@@ -698,10 +705,11 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     -- (Calls' functions applied, not Calls: an application of it would
     -- copy every module it applies.)
     sim₁ = λ k t (CS : CallsSim k t) (CC : CallsCut k t) →
-      Calls.sim-all pc FO pm LK t (FK0 t) n-reg n-rnf n-rnr clobEq clobNF virtClob spNVq sp0NVq modesAt
+      Calls.sim-all pc FO pm LK t (FK0 t) n-reg n-rnf n-rnr clobEq clobNF virtClob spNVq sp0NVq sigsNV modesAt
                     (λ k′ h → h) (λ k′ → refl) k CS CC
     sim₂ = λ k t (CS : CallsSim k t) (CC : CallsCut k t) →
-      Calls.sim-all pc′ FO pm LK′ t (FK0′ t) n-reg n-rnf n-rnr clobEq clobNF (λ c x m xi o v → virtClob c x m xi o (virtT′ m v)) (virt′ _ spNVq) (virt′ _ sp0NVq) modesAt
+      Calls.sim-all pc′ FO pm LK′ t (FK0′ t) n-reg n-rnf n-rnr clobEq clobNF (λ c x m xi o v → virtClob c x m xi o (virtT′ m v)) (virt′ _ spNVq) (virt′ _ sp0NVq)
+                    (λ tv ps p e i → virt′ (regName p) (proj₁ (sigsNV tv ps p e i)) , proj₂ (sigsNV tv ps p e i)) modesAt
                     kept′ (λ k′ → refl) k CS CC
 
     -- What a function asks of its code: typing, for both models, and that
@@ -710,7 +718,7 @@ module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
       field
         fo-ty₁  : Typing.FnTy pc FO pm bs
         fo-ty₂  : Typing.FnTy pc′ FO pm bs
-        fo-read : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → (∀ s → In s (bStmts b) → ReadsOf.ReadsOK NF s) × ReadsOf.TermP NF (bTerm b)
+        fo-read : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → (∀ s → In s (bStmts b) → ReadsOf.ReadsOK cfg NF s) × ReadsOf.TermP cfg NF (bTerm b)
     open FnOK public
 
     RetsOK : List Name → Set

@@ -3,10 +3,11 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The pipeline theorem, of its steps from dse in the machine's file to
--- foldConds (plan 0.16, section 3, item 4): of the code that runs
--- (Pipeline.midVersions, which Decompile.hs calls), each function with
--- the configurations of its entry. Each version is a program, each a map
+-- The pipeline theorem, of its steps from fixCall to splitPointers (plan
+-- 0.16, section 3, item 4): of the code that runs (Flow.FixCall's
+-- fixBlocks, Pipeline.preVersion, midVersions, tailVersions, websTry,
+-- which Decompile.hs calls), each function with the configurations of its
+-- entry. Each version is a program, each a map
 -- of the first (`Versions`); each step keeps the meaning of the whole
 -- program (its pass's theorem, of each function with its configuration,
 -- where its guard lets it run); in sequence (Sem.Compose's Chain), from
@@ -36,7 +37,7 @@ open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.Flow.Control.Sim using (CondsT)
 open import Anamorph.Flow.Fold using (FoldCfg; foldTemps)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; dse)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; dse; lcSigs)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Pipeline
@@ -65,6 +66,8 @@ open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In; keyed)
 open import Anamorph.Flow.Pipeline.Versions using (module Versions) public
 open import Anamorph.Flow.Pipeline.Tails using (module VersionsT; module TailsCfg)
+open import Anamorph.Flow.FixCall using (Sigs)
+open import Anamorph.Flow.FixCall.Link using (fixF; fix-tgt; module FixLink)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
 
 map-fuse : ∀ {A B C : Set} (h : B → C) (g : A → B) (k : A → C) → (∀ x → h (g x) ≡ k x) → ∀ xs → map h (map g xs) ≡ map k xs
@@ -87,7 +90,8 @@ module MidSound (ps : Passes)
   (FOo : FloatsOK cfgO F) (FOf : FloatsOK cfgF F)
   (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases))
   (wcAt : Integer → List Block → WebCfg) (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer))
-  (prog0 : List Func)
+  -- the functions as lifted, and each target's parameters (fixCall's)
+  (progPre : List Func) (sigs : Sigs)
   -- of the program's files: the stack pointer a machine register, not the
   -- core's own; a call's results registers of the file; names parts of
   -- themselves
@@ -96,6 +100,10 @@ module MidSound (ps : Passes)
   (raO : ResRegsOf cfgO) (raF : ResRegsOf cfgF)
   (selfPartO : SelfPart cfgO) (selfPartF : SelfPart cfgF) where
   open Versions ps mcAt L lookAt pickAt wcAt bcAt kAt public
+
+  -- the first version: fixCall's (Decompile.hs's bs2r)
+  prog0 : List Func
+  prog0 = map (fixF sigs) progPre
 
   progB progR progC progD1 progD2 progD3 progD4 progD5 progD6 progD7 progD8 : List Func
   progB  = map vB prog0
@@ -137,7 +145,9 @@ module MidSound (ps : Passes)
     module _ (G : Good) (gOk : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → RegFile.Ok (RFf k) (regs σ))
              -- the first version's tail calls return at least what their
              -- callers return (Sem.Tails): so every version's (Pipeline.Tails)
-             (tails0 : TailsOf.Of.TailsOK cfgO F RFo P E prog0)
+             (tailsPre : TailsOf.Of.TailsOK cfgO F RFo P E progPre)
+             -- the call rule's signatures, fixCall's
+             (sgO : lcSigs cfgO ≡ sigs)
              (wFrameF : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFf k) r v ρ n ≡ ρ n)
              (listed8 : ∀ c n → Prog.touchB cfgF F RFf P E progD8 c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
              -- each pass's premises, of each function, where its guard lets it run
@@ -165,6 +175,15 @@ module MidSound (ps : Passes)
 
       open VersionsT ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound mcAt L lookAt pickAt wcAt bcAt kAt
         using (aB; aR; aC; aD1; aD2; aD3; aD4; aD5; aD6; aD7)
+
+      tails0 : TailsOf.Of.TailsOK cfgO F RFo P E prog0
+      tails0 = TailsOf.Mapped.tails-map cfgO F RFo P E progPre (fixF sigs) (λ _ → refl) (λ _ → refl) (fix-tgt sigs) tailsPre
+
+      tsX : SameLink.TailSub cfgO F RFo P E progPre prog0 spMachO spNV
+      tsX {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E progPre tailsPre {n} {tv} {f} {σ} {e} {a} {σ1}
+
+      pX : Pass G _ _ _ _
+      pX = FixLink.FixWhole.asPass cfgO F RFo P E progPre prog0 spMachO spNV sigs sgO refl (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsX {n} {tv} {f} {σ} {e} {a} {σ1}) G
 
       tails0F : TailsOf.Of.TailsOK cfgF F RFf P E prog0
       tails0F = TailsCfg.tails-cfg cfgO cfgF F RFo RFf P E (clobOF (Std [])) prog0 tails0
@@ -248,18 +267,18 @@ module MidSound (ps : Passes)
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD8 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD8 G
 
       chain : Chain G _ _ _ _
-      chain = pB ▸ (pR ▸ (pC ▸ (pD1 ▸ (pD2 ▸ (pD3 ▸ (pD4 ▸ (pD5 ▸ (pD6 ▸ (pD7 ▸ only pD8)))))))))
+      chain = pX ▸ (pB ▸ (pR ▸ (pC ▸ (pD1 ▸ (pD2 ▸ (pD3 ▸ (pD4 ▸ (pD5 ▸ (pD6 ▸ (pD7 ▸ only pD8))))))))))
 
       -- From the same caller, the last version makes the same events as
       -- the first, and leaves the same memory; where the first's call is
       -- cut, so is the last's.
       mid-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs
-               → done (Prog.callsAt cfgO F RFo P E prog0 n k) tv args avs c σ σ′ ev
+               → done (Prog.callsAt cfgO F RFo P E progPre n k) tv args avs c σ σ′ ev
                → Σ St (λ ρ′ → done (Prog.callsAt cfgF F RFf P E progD8 n k) tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
       mid-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d = chain-done chain n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d
 
       mid-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs
-              → cut (Prog.callsAt cfgO F RFo P E prog0 n k) tv args avs c σ ev → cut (Prog.callsAt cfgF F RFf P E progD8 n k) tv args avs c σ ev
+              → cut (Prog.callsAt cfgO F RFo P E progPre n k) tv args avs c σ ev → cut (Prog.callsAt cfgF F RFf P E progD8 n k) tv args avs c σ ev
       mid-cut n k {tv} {args} {avs} {c} {σ} {ev} g x = chain-cut chain n k {tv} {args} {avs} {c} {σ} {ev} g x
 
 -- ---------------------------------------------------------------------------

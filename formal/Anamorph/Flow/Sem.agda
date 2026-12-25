@@ -32,6 +32,7 @@ module Anamorph.Flow.Sem where
 open import Data.Bool.Base using (Bool; true; false; if_then_else_)
 open import Data.Integer.Base as ℤ using (ℤ; +_)
 open import Data.List.Base using (List; []; _∷_; _++_; upTo; foldr)
+import Data.List.Base as DL
 open import Haskell.Prim.List using (map)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _<_; _≤_; _^_; _≡ᵇ_)
@@ -39,13 +40,14 @@ open import Data.Nat.DivMod using (_/_; _%_)
 open import Data.Nat.Properties using (m^n≢0)
 open import Data.Char.Base using (Char)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; trans)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; cong₂; trans; subst; sym)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; partsAt)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; partsAt; lcSigs)
+open import Anamorph.Flow.FixCall using (isSlot; sameReg; params; Sigs; sigLookup)
 open import Data.Empty using (⊥)
 import Haskell.Prim.Maybe as HMb
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -135,6 +137,100 @@ record RegFile (cfg : LiveCfg) : Set₁ where
 data Event : Set where
   ECall : ℕ → List ℕ → Event
 
+-- What a call gives its callee (plan 0.16, item 4, decided 2026-12-24;
+-- Flow.FixCall): a target with a signature, each parameter in its order,
+-- the annotated argument's value where the call has one of that register,
+-- else the register's at the call (what the machine passes), then the
+-- stack arguments as annotated; a target without, the annotation.
+valOf : Reg → List Reg → List ℕ → HMb.Maybe ℕ
+valOf p (g ∷ gs) (v ∷ vs) = if sameReg g p then HMb.Just v else valOf p gs vs
+valOf p (g ∷ gs) []       = HMb.Nothing
+valOf p []       _        = HMb.Nothing
+
+paramVal : (Name → ℤ) → List Reg → List ℕ → Reg → ℕ
+paramVal ρ gs vs p = HMb.maybe (mod2 (bits (regW p)) (ρ (regName p))) (λ v → v) (valOf p gs vs)
+
+slotRegs : List Reg → List ℕ → List Reg
+slotRegs (g ∷ gs) (v ∷ vs) = if isSlot (regName g) then g ∷ slotRegs gs vs else slotRegs gs vs
+slotRegs (g ∷ gs) []       = []
+slotRegs []       _        = []
+
+slotVals : List Reg → List ℕ → List ℕ
+slotVals (g ∷ gs) (v ∷ vs) = if isSlot (regName g) then v ∷ slotVals gs vs else slotVals gs vs
+slotVals (g ∷ gs) []       = []
+slotVals []       _        = []
+
+callRegs : HMb.Maybe (List Reg) → List Reg → List ℕ → List Reg
+callRegs HMb.Nothing   gs vs = gs
+callRegs (HMb.Just ps) gs vs = params ps ++ slotRegs gs vs
+
+callVals : HMb.Maybe (List Reg) → (Name → ℤ) → List Reg → List ℕ → List ℕ
+callVals HMb.Nothing   ρ gs vs = vs
+callVals (HMb.Just ps) ρ gs vs = map (paramVal ρ gs vs) (params ps) ++ slotVals gs vs
+
+-- What a call gives is the same from two register files alike on each
+-- parameter the annotation does not give.
+pv-at : ∀ (ρ ρ′ : Name → ℤ) (p : Reg) (m : HMb.Maybe ℕ)
+      → (m ≡ HMb.Nothing → mod2 (bits (regW p)) (ρ (regName p)) ≡ mod2 (bits (regW p)) (ρ′ (regName p)))
+      → HMb.maybe (mod2 (bits (regW p)) (ρ (regName p))) (λ v → v) m ≡ HMb.maybe (mod2 (bits (regW p)) (ρ′ (regName p))) (λ v → v) m
+pv-at ρ ρ′ p HMb.Nothing  h = h refl
+pv-at ρ ρ′ p (HMb.Just v) h = refl
+
+-- Alike at a parameter: its register's values, at its width.
+ParamAt : (Name → ℤ) → (Name → ℤ) → Reg → Set
+ParamAt ρ ρ′ p = mod2 (bits (regW p)) (ρ (regName p)) ≡ mod2 (bits (regW p)) (ρ′ (regName p))
+
+pvs-at : ∀ (ρ ρ′ : Name → ℤ) gs vs (ps : List Reg) → (∀ p → In p ps → valOf p gs vs ≡ HMb.Nothing → ParamAt ρ ρ′ p)
+       → map (paramVal ρ gs vs) ps ≡ map (paramVal ρ′ gs vs) ps
+pvs-at ρ ρ′ gs vs []       h = refl
+pvs-at ρ ρ′ gs vs (p ∷ ps) h =
+  cong₂ _∷_ (pv-at ρ ρ′ p (valOf p gs vs) (h p in-here)) (pvs-at ρ ρ′ gs vs ps (λ q i → h q (in-there i)))
+
+callVals-cong : ∀ sig (ρ ρ′ : Name → ℤ) gs vs → (∀ ps → sig ≡ HMb.Just ps → ∀ p → In p (params ps) → valOf p gs vs ≡ HMb.Nothing → ParamAt ρ ρ′ p)
+              → callVals sig ρ gs vs ≡ callVals sig ρ′ gs vs
+callVals-cong HMb.Nothing   ρ ρ′ gs vs h = refl
+callVals-cong (HMb.Just ps) ρ ρ′ gs vs h = cong (_++ slotVals gs vs) (pvs-at ρ ρ′ gs vs (params ps) (h ps refl))
+
+-- the signature at a target's value
+sigAt : Sigs → ℕ → HMb.Maybe (List Reg)
+sigAt sigs tv = sigLookup (+ tv) sigs
+
+-- What a call at target value tv gives, in a model: the registers and
+-- their values.
+callGs : LiveCfg → ℕ → List Arg → List ℕ → List Reg
+callGs cfg tv args avs = callRegs (sigAt (lcSigs cfg) tv) (map argReg args) avs
+
+callGv : LiveCfg → (Name → ℤ) → ℕ → List Arg → List ℕ → List ℕ
+callGv cfg ρ tv args avs = callVals (sigAt (lcSigs cfg) tv) ρ (map argReg args) avs
+
+-- From register files the same at every name, a call gives the same.
+callGv-same : ∀ cfg (ρ ρ′ : Name → ℤ) tv args avs → (∀ n → ρ n ≡ ρ′ n) → callGv cfg ρ tv args avs ≡ callGv cfg ρ′ tv args avs
+callGv-same cfg ρ ρ′ tv args avs h = callVals-cong (sigAt (lcSigs cfg) tv) ρ ρ′ (map argReg args) avs (λ _ _ p _ _ → cong (mod2 (bits (regW p))) (h (regName p)))
+
+sem-just-inj : ∀ {a b : ℕ} → just a ≡ just b → a ≡ b
+sem-just-inj refl = refl
+
+in-appˡ : ∀ {A : Set} (x : A) (xs ys : List A) → In x xs → In x (xs ++ ys)
+in-appˡ x (y ∷ xs) ys in-here     = in-here
+in-appˡ x (y ∷ xs) ys (in-there i) = in-there (in-appˡ x xs ys i)
+
+-- A call's target value, where the target is a constant.
+TgtVal : Expr → ℕ → Set
+TgtVal t tv = ∀ w k → t ≡ Const w k → tv ≡ mod2 (bits w) k
+
+-- Each register a call gives (of a target value its target can have) P
+-- holds of.
+CallP : (Name → Set) → LiveCfg → Expr → List Arg → Set
+CallP P cfg t args = ∀ tv avs → TgtVal t tv → ∀ r → In r (callGs cfg tv args avs) → P (regName r)
+
+-- From register files the same where P holds, such a call gives the same.
+callGv-P : ∀ (P : Name → Set) cfg t args tv avs (ρ ρ′ : Name → ℤ) → CallP P cfg t args → TgtVal t tv
+         → (∀ n → P n → ρ n ≡ ρ′ n) → callGv cfg ρ tv args avs ≡ callGv cfg ρ′ tv args avs
+callGv-P P cfg t args tv avs ρ ρ′ cp tg h =
+  callVals-cong (sigAt (lcSigs cfg) tv) ρ ρ′ (map argReg args) avs
+    (λ ps e p i _ → cong (mod2 (bits (regW p))) (h (regName p) (cp tv avs tg p (subst (λ s → In p (callRegs s (map argReg args) avs)) (sym e)
+                                                     (in-appˡ p (params ps) (slotRegs (map argReg args) avs) i)))))
+
 -- What calls may do: of the target, the arguments' registers (where each
 -- value goes; the `@sp` one says the callee's depth) and values, the
 -- convention and the state.
@@ -213,6 +309,19 @@ module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wher
   evalAll σ []       = just []
   evalAll σ (e ∷ es) = evalS σ e >>= λ v → evalAll σ es >>= λ vs → just (v ∷ vs)
 
+  -- Arguments evaluated: a value each.
+  evalAll-len1 : ∀ (m : Maybe ℕ) (r : Maybe (List ℕ)) (n : ℕ) → (∀ {ws} → r ≡ just ws → DL.length ws ≡ n)
+               → ∀ {vs} → (m >>= λ v → r >>= λ ws → just (v ∷ ws)) ≡ just vs → DL.length vs ≡ suc n
+  evalAll-len1 (just v) (just ws) n ih refl = cong suc (ih refl)
+
+  evalAll-len : ∀ {σ} (es : List Expr) {vs} → evalAll σ es ≡ just vs → DL.length vs ≡ DL.length es
+  evalAll-len []       refl = refl
+  evalAll-len {σ} (e ∷ es) h = evalAll-len1 (evalS σ e) (evalAll σ es) (DL.length es) (λ {ws} → evalAll-len es {ws}) h
+
+  -- A target evaluated: its value, where it is a constant.
+  tgt-of : ∀ {σ t tv} → evalS σ t ≡ just tv → TgtVal t tv
+  tgt-of h w k refl = sem-just-inj (sym h)
+
   setReg : Reg → ℕ → St → St
   setReg r v σ = st (write r v (regs σ)) (bytes σ)
 
@@ -221,7 +330,8 @@ module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wher
     xStore  : ∀ {σ a e x v} → evalS σ a ≡ just x → evalS σ e ≡ just v
             → Exec1 σ (Store a e) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) []
     xCall   : ∀ {σ σ′ t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
-            → done Wd tv (map argReg args) avs c σ σ′ ev → (∀ x → In x rs → Fits (resVar x)) → Exec1 σ (Call t c args rs) (afterCall rs σ′) ev
+            → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σ′ ev
+            → (∀ x → In x rs → Fits (resVar x)) → Exec1 σ (Call t c args rs) (afterCall rs σ′) ev
     xComment   : ∀ {σ x} → Exec1 σ (Comment x) σ []
     xIntrinsic : ∀ {σ x} → Exec1 σ (Intrinsic x) σ []
 
@@ -232,7 +342,8 @@ module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wher
   -- A statement cut inside: a call whose callee's run is cut.
   data Cut1 : St → Stmt → List Event → Set where
     xCallCut : ∀ {σ t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
-             → cut Wd tv (map argReg args) avs c σ ev → Cut1 σ (Call t c args rs) ev
+             → cut Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ ev
+             → Cut1 σ (Call t c args rs) ev
 
   -- Statements run up to one that is cut.
   data ExecCut : St → List Stmt → List Event → Set where

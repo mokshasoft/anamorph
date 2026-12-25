@@ -1,6 +1,7 @@
 module Anamorph.Flow.Sep where
 
 import           Anamorph.Flow.Control (fuelL)
+import           Anamorph.Flow.FixCall (Sigs, paramRegsRd)
 import           Anamorph.Flow.Live (partRest)
 import           Anamorph.Flow.Prop (mapStmtE, mapTerm, nubI, regsOf, substWith)
 import           Anamorph.IR.EvalI (MachineI, bitsI)
@@ -96,7 +97,7 @@ eqHeld x y = eqHL (toListNM x) (toListNM y)
 data SepCfg = MkSepCfg{scRows :: [String],
                        scParts :: String -> [String], scRegAt :: String -> Maybe Reg,
                        scClobbers :: Conv -> [String], scParams :: [String],
-                       scEntry :: Integer, scMachine :: MachineI}
+                       scEntry :: Integer, scMachine :: MachineI, scSigs :: Sigs}
 
 data View = MkView{vWhole :: Reg, vParts :: [(Integer, Reg)]}
 
@@ -314,10 +315,28 @@ isOwn (Intrinsic _) = False
 isOwn (Comment _) = False
 isOwn (Todo _ _) = False
 
-syncsOf :: MachineI -> [View] -> Held -> Stmt -> ([Stmt], Held)
-syncsOf mi vs h s
+moreReads :: Sigs -> Stmt -> [Expr]
+moreReads sigs (Call t _ args _)
+  = map RegE (paramRegsRd sigs t args)
+moreReads _ _ = []
+
+staleRead :: [View] -> Held -> [Expr] -> Bool
+staleRead vs h es
+  = any (\ e -> any (\ q -> stale vs h (regName q)) (regsOf e)) es
+
+syncsWith ::
+          MachineI ->
+            Sigs -> [View] -> Held -> Stmt -> ([Stmt], Held) -> ([Stmt], Held)
+syncsWith mi sigs vs h s p
+  = if staleRead vs (snd p) (moreReads sigs s) then syncAll mi vs h
+      else p
+
+syncsOf ::
+        MachineI -> Sigs -> [View] -> Held -> Stmt -> ([Stmt], Held)
+syncsOf mi sigs vs h s
   = if isOwn s then syncAll mi vs h else
-      syncFor mi vs h (stmtExprs s)
+      syncsWith mi sigs vs h s
+        (syncFor mi vs h (stmtExprs s ++ moreReads sigs s))
 
 stmtWith ::
          SepCfg -> [View] -> Stmt -> ([Stmt], Held) -> ([Stmt], Held)
@@ -326,7 +345,8 @@ stmtWith sc vs s p
      afterStmt sc vs (snd p) s)
 
 stmtS :: SepCfg -> [View] -> Held -> Stmt -> ([Stmt], Held)
-stmtS sc vs h s = stmtWith sc vs s (syncsOf (scMachine sc) vs h s)
+stmtS sc vs h s
+  = stmtWith sc vs s (syncsOf (scMachine sc) (scSigs sc) vs h s)
 
 prependS :: [Stmt] -> ([Stmt], Held) -> ([Stmt], Held)
 prependS xs q = (xs ++ fst q, snd q)

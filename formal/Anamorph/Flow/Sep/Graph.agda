@@ -110,13 +110,19 @@ module _ (mi : MachineI) where
   syncFor-nil : ∀ h es → fst (syncFor mi [] h es) ≡ []
   syncFor-nil h es = cong (λ (z : List View) → fst (HP.foldl (merge mi) ([] HT., h) z)) (cm-nil h (nubS [] (HP.concatMap (λ e → map regName (regsOf e)) es)))
 
-  syncs-by : ∀ h s (b : Bool) → fst (if b then syncAll mi [] h else syncFor mi [] h (stmtExprs s)) ≡ []
-  syncs-by h s True  = refl
-  syncs-by h s False = syncFor-nil h (stmtExprs s)
+  sw-nil : ∀ sigs h s (b : Bool) → fst (if b then syncAll mi [] h else syncFor mi [] h (stmtExprs s HP.++ moreReads sigs s)) ≡ []
+  sw-nil sigs h s True  = refl
+  sw-nil sigs h s False = syncFor-nil h (stmtExprs s HP.++ moreReads sigs s)
+
+  syncs-by : ∀ sigs h s (b : Bool)
+           → fst (if b then syncAll mi [] h else syncsWith mi sigs [] h s (syncFor mi [] h (stmtExprs s HP.++ moreReads sigs s))) ≡ []
+  syncs-by sigs h s True  = refl
+  syncs-by sigs h s False =
+    sw-nil sigs h s (staleRead [] (snd (syncFor mi [] h (stmtExprs s HP.++ moreReads sigs s))) (moreReads sigs s))
 
   stmtS-nil : ∀ (sc : SepCfg) → scMachine sc ≡ mi → ∀ h s → fst (stmtS sc [] h s) ≡ s ∷ []
   stmtS-nil sc refl h s =
-    cong₂ (λ x y → x HP.++ (y ∷ [])) (syncs-by h s (isOwn s)) (stmtE-nil (snd (syncsOf mi [] h s)) s)
+    cong₂ (λ x y → x HP.++ (y ∷ [])) (syncs-by (scSigs sc) h s (isOwn s)) (stmtE-nil (snd (syncsOf mi (scSigs sc) [] h s)) s)
 
 mutual
   bodyS-nil : ∀ (sc : SepCfg) h ss → fst (bodyS sc [] h ss) ≡ ss

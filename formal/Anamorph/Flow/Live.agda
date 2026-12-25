@@ -30,6 +30,7 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (MachineI; bitsI)
+open import Anamorph.Flow.FixCall using (paramRegsRd; Sigs)
 open import Anamorph.IR.Simplify using (simplifyT; cnst; resize; Fuel; Done; More; dbl)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (addI; divI; pow2; eqI; leI)
@@ -52,6 +53,7 @@ record LiveCfg : Set where
     lcAll      : NameSet                -- ^ "everything": unknown code reads this
     lcAtRet    : List Arg → NameSet     -- ^ live at a return
     lcCallRd   : Expr → NameSet         -- ^ more a call to this target reads
+    lcSigs     : Sigs     -- ^ each target's parameters, where it has a signature
     lcResults  : Expr → NameSet → List Reg  -- ^ results of a call used afterwards
     lcMachine  : MachineI               -- ^ the simplifier's
 open LiveCfg public
@@ -267,12 +269,23 @@ keptRes cfg live x =
 -- FFC) may read any machine register and need not change any; the calling
 -- convention's call reads its target, its arguments, the slots of its stack
 -- arguments, and kills what it may change.
+-- The parameters a call gives its callee that the annotation does not:
+-- each its register at the call (Flow.FixCall, the call rule).
+paramsRd : LiveCfg → Expr → List Arg → NameSet
+paramsRd cfg t args = fromListN (map regName (paramRegsRd (lcSigs cfg) t args))
+{-# COMPILE AGDA2HS paramsRd #-}
+
+-- What a call reads besides its target and its arguments' expressions.
+callExtra : LiveCfg → Expr → List Arg → NameSet
+callExtra cfg t args = unionN (lcCallRd cfg t) (paramsRd cfg t args)
+{-# COMPILE AGDA2HS callExtra #-}
+
 callBefore : LiveCfg → Conv → NameSet → Expr → List Arg → NameSet
-callBefore cfg (Own _) after _ _ = unionN after (expandLive cfg (lcAll cfg))
+callBefore cfg (Own _) after t args = unionN after (expandLive cfg (unionN (lcAll cfg) (paramsRd cfg t args)))
 callBefore cfg (Std ks) after t args =
   unionsN (killAll cfg after (lcClobbers cfg (Std ks))
            ∷ readsE cfg (t ∷ map argVal args)
-           ∷ expandLive cfg (lcCallRd cfg t) ∷ [])
+           ∷ expandLive cfg (callExtra cfg t args) ∷ [])
 {-# COMPILE AGDA2HS callBefore #-}
 
 stepCall : LiveCfg → Expr → Conv → List Arg → List Res → List Stmt × NameSet → List Stmt × NameSet

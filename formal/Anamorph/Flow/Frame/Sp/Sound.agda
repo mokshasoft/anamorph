@@ -39,7 +39,7 @@ import Data.Nat.Properties as NP
 open import Data.Integer.Base using (ℤ; +_)
 import Data.Integer.Base as ℤ
 import Data.Integer.Properties as ℤP
-open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst)
+open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst; subst₂)
 open import Haskell.Law.Eq.Def using (equality; equality')
 open import Haskell.Law.Eq.Instances using (iLawfulEqList; iLawfulEqChar; iLawfulEqInteger; iLawfulEqMaybe)
 import Haskell.Prim.Maybe as HM
@@ -85,6 +85,10 @@ open import Anamorph.Flow.Cases.Sound.Base using (all-in)
 open import Anamorph.Prim.Names.NameMaps using (look-other; look-same; lookup-insert)
 open import Anamorph.Flow.Frame.Sp
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-trans; sl-args; eval-len)
+open import Anamorph.Flow.Sem.Params using (sl-call; sl-len; callRegs-snoc; callVals-snoc)
+open import Anamorph.Flow.FixCall using (params; isSlot)
+import Data.Bool.Base as DB
+import Data.List.Base as L
 
 -- ---------------------------------------------------------------------------
 -- Words
@@ -315,6 +319,40 @@ module SpRels (cfg : LiveCfg) (RF : RegFile cfg) (sc : SpCfg) where
   NoSp : List Reg → Set
   NoSp gs = all (λ g → not (regName g == "@sp")) gs ≡ True
 
+  -- What a call gives has none either: a signature's parameters are no
+  -- slot (Flow.FixCall.params), "@sp" one; its slots are among the
+  -- arguments.
+  and-T : ∀ (a b : Bool) → a ≡ True → b ≡ True → (a && b) ≡ True
+  and-T True b refl e = e
+
+  nsp-p2 : ∀ (p : Reg) (ps : List Reg) (b : Bool) → isSlot (regName p) ≡ b
+         → NoSp (filter (λ q → not (isSlot (regName q))) ps)
+         → all (λ g → not (regName g == "@sp")) (if not b then p ∷ filter (λ q → not (isSlot (regName q))) ps else filter (λ q → not (isSlot (regName q))) ps) ≡ True
+  nsp-p2 p ps True  e h = h
+  nsp-p2 p ps False e h = and-T (not (regName p == "@sp")) _ (cong not (||-F-l (regName p == "@sp") _ e)) h
+
+  nsp-params : ∀ ps → NoSp (params ps)
+  nsp-params []       = refl
+  nsp-params (p ∷ ps) = nsp-p2 p ps (isSlot (regName p)) refl (nsp-params ps)
+
+  nsp-sl2 : ∀ (g : Reg) (gs : List Reg) (P : List Reg) (b : Bool) → NoSp (g ∷ gs) → NoSp P → NoSp (DB.if_then_else_ b (g ∷ P) P)
+  nsp-sl2 g gs P True  h r = and-T _ _ (b-&&-l (not (regName g == "@sp")) _ h) r
+  nsp-sl2 g gs P False h r = r
+
+  nsp-slots : ∀ (gs : List Reg) (vs : List ℕ) → NoSp gs → NoSp (slotRegs gs vs)
+  nsp-slots []       vs       h = refl
+  nsp-slots (g ∷ gs) []       h = refl
+  nsp-slots (g ∷ gs) (v ∷ vs) h =
+    nsp-sl2 g gs (slotRegs gs vs) (isSlot (regName g)) h (nsp-slots gs vs (b-&&-r (not (regName g == "@sp")) _ h))
+
+  nsp-app : ∀ (xs ys : List Reg) → NoSp xs → NoSp ys → NoSp (xs ++ˡ ys)
+  nsp-app []       ys hx hy = hy
+  nsp-app (x ∷ xs) ys hx hy = and-T _ _ (b-&&-l (not (regName x == "@sp")) _ hx) (nsp-app xs ys (b-&&-r (not (regName x == "@sp")) _ hx) hy)
+
+  nsp-call : ∀ sig (gs : List Reg) (vs : List ℕ) → NoSp gs → NoSp (callRegs sig gs vs)
+  nsp-call HM.Nothing   gs vs h = h
+  nsp-call (HM.Just ps) gs vs h = nsp-app (params ps) (slotRegs gs vs) (nsp-params ps) (nsp-slots gs vs h)
+
   -- An offset c whose address sp0 + c is in the address space.
   InFrame : ℕ → ℤ → Set
   InFrame s0 c = Σ ℕ (λ n → (+ s0 ℤ.+ c ≡ + n) × (n < 2 ^ B))
@@ -399,7 +437,12 @@ module SpRels (cfg : LiveCfg) (RF : RegFile cfg) (sc : SpCfg) where
   spPoints offs (b ∷ bs) = blockPts offs b ++ spPoints offs bs
 
 module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (FO : FloatsOK cfg F)
-               (sc : SpCfg) (mi≡ : scMachine sc ≡ lcMachine cfg) (ov≡ : scOver sc ≡ lcOverlaps cfg (regName (scSp sc))) where
+               (sc : SpCfg) (mi≡ : scMachine sc ≡ lcMachine cfg) (ov≡ : scOver sc ≡ lcOverlaps cfg (regName (scSp sc)))
+               -- a signature's parameters are none of the stack pointer's
+               -- names, nor sp0 (what a call gives, of a register its
+               -- annotation lacks, is the same in the output)
+               (sigPlain : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps)
+                         → not (elem (regName p) (scOver sc) || regName p == sp0Name) ≡ True) where
   open RegFile RF
   open SpRels cfg RF sc public
   open Run cfg F RF Wld
@@ -1079,35 +1122,56 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     argRegs-sp sa []       x = refl
     argRegs-sp sa (a ∷ as) x = cong (argReg a ∷_) (argRegs-sp sa as x)
 
+    -- What the output's call gives: what the input's does, and the depth.
+    gs-out : ∀ sa tv (args : List Arg) avs x → L.length avs ≡ L.length (HL.map argReg args)
+           → callGs cfg tv (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) (avs ++ˡ (x ∷ [])) ≡ callGs cfg tv args avs ++ˡ (spArgR ∷ [])
+    gs-out sa tv args avs x len =
+      trans (cong (λ z → callRegs (sigAt (lcSigs cfg) tv) z (avs ++ˡ (x ∷ []))) (argRegs-sp sa args (atSpArg (HT.fst sa))))
+            (callRegs-snoc (sigAt (lcSigs cfg) tv) (HL.map argReg args) avs spArgR x refl len)
+
+    gv-out : ∀ {sa σ τ} → SpR sa σ τ → ∀ tv (args : List Arg) avs x → L.length avs ≡ L.length (HL.map argReg args)
+           → callGv cfg (regs τ) tv (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) (avs ++ˡ (x ∷ [])) ≡ callGv cfg (regs σ) tv args avs ++ˡ (x ∷ [])
+    gv-out {sa} {σ} {τ} R tv args avs x len =
+      trans (cong (λ z → callVals (sigAt (lcSigs cfg) tv) (regs τ) z (avs ++ˡ (x ∷ []))) (argRegs-sp sa args (atSpArg (HT.fst sa))))
+        (trans (callVals-snoc (sigAt (lcSigs cfg) tv) (regs τ) (HL.map argReg args) avs spArgR x refl len)
+               (cong (_++ˡ (x ∷ [])) (callVals-cong (sigAt (lcSigs cfg) tv) (regs τ) (regs σ) (HL.map argReg args) avs
+                                        (λ ps e p i _ → cong (mod2 (bits (regW p))) (r-regs R (regName p) (sigPlain tv ps p e i))))))
+
     -- A call, told its depth (any x: its value stays folded).
     call-out : ∀ {sa σ τ σ′ t c args rs tv avs ev x} → SpR sa σ τ → Keeps c rs → ResOKs rs
              → O.evalS τ (spSubst sc sa t) ≡ just tv
              → O.evalAll τ (HL.map argVal (argS sa args ++ (atSpArg (HT.fst sa) ∷ []))) ≡ just (avs ++ˡ (x ∷ []))
-             → done Wld tv (HL.map argReg args) avs c σ σ′ ev → (∀ y → In y rs → Fits (resVar y))
-             → Σ St (λ τ′ → done Wld′ tv (HL.map argReg args ++ˡ (spArgR ∷ [])) (avs ++ˡ (x ∷ [])) c τ τ′ ev × SpRel0 s0 (HT.fst sa) σ′ τ′)
+             → L.length avs ≡ L.length (HL.map argReg args)
+             → done Wld tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σ′ ev → (∀ y → In y rs → Fits (resVar y))
+             → Σ St (λ τ′ → done Wld′ tv (callGs cfg tv args avs ++ˡ (spArgR ∷ [])) (callGv cfg (regs σ) tv args avs ++ˡ (x ∷ [])) c τ τ′ ev
+                            × SpRel0 s0 (HT.fst sa) σ′ τ′)
              → Out1 (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) (afterCall rs σ′) τ (Call (spSubst sc sa t) c (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) rs) ev
-    call-out {sa} {τ = τ} {c = c} {args} {rs} {tv = tv} {avs} {ev} {x} R kp ok et ea d fr (τ′ , d₂ , Z) =
-      out1 (afterCall rs τ′) ev (xCall et ea (subst (λ z → done Wld′ tv z (avs ++ˡ (x ∷ [])) c τ τ′ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) d₂) fr)
+    call-out {sa} {σ} {τ} {c = c} {args} {rs} {tv = tv} {avs} {ev} {x} R kp ok et ea len d fr (τ′ , d₂ , Z) =
+      out1 (afterCall rs τ′) ev
+           (xCall et ea (subst₂ (λ g v → done Wld′ tv g v c τ τ′ ev) (sym (gs-out sa tv args avs x len)) (sym (gv-out R tv args avs x len)) d₂) fr)
            refl (rel-after c rs ok (rel-callZ R kp d Z))
 
     -- A call cut inside, told its depth: cut alike.
-    call-cut2 : ∀ {sa τ t c args tv avs ev x}
+    call-cut2 : ∀ {sa σ τ t c args tv avs ev x} → SpR sa σ τ
               → O.evalS τ (spSubst sc sa t) ≡ just tv
               → O.evalAll τ (HL.map argVal (argS sa args ++ (atSpArg (HT.fst sa) ∷ []))) ≡ just (avs ++ˡ (x ∷ []))
-              → cut Wld′ tv (HL.map argReg args ++ˡ (spArgR ∷ [])) (avs ++ˡ (x ∷ [])) c τ ev
+              → L.length avs ≡ L.length (HL.map argReg args)
+              → cut Wld′ tv (callGs cfg tv args avs ++ˡ (spArgR ∷ [])) (callGv cfg (regs σ) tv args avs ++ˡ (x ∷ [])) c τ ev
               → ∀ rs → O.Cut1 τ (Call (spSubst sc sa t) c (argS sa args ++ (atSpArg (HT.fst sa) ∷ [])) rs) ev
-    call-cut2 {sa} {τ} {t} {c} {args} {tv} {avs} {ev} {x} et ea k rs =
-      xCallCut et ea (subst (λ z → cut Wld′ tv z (avs ++ˡ (x ∷ [])) c τ ev) (sym (argRegs-sp sa args (atSpArg (HT.fst sa)))) k)
+    call-cut2 {sa} {σ} {τ} {t} {c} {args} {tv} {avs} {ev} {x} R et ea len k rs =
+      xCallCut et ea (subst₂ (λ g v → cut Wld′ tv g v c τ ev) (sym (gs-out sa tv args avs x len)) (sym (gv-out R tv args avs x len)) k)
 
     call-cut : ∀ {sa σ τ t c args rs ev} → SpR sa σ τ → Ok (regs σ) → stmtOk cfg sc ws sa (Call t c args rs) ≡ True → Fz (stmtPts sa (Call t c args rs))
              → NoSp (HL.map argReg args) → ToldCut c → Cut1 σ (Call t c args rs) ev
              → O.Cut1 τ (withDepth (HT.fst sa) (mapStmtE (spSubst sc sa) (Call t c args rs))) ev
-    call-cut {sa} {σ} {τ} {t} {c} {args} {rs} {ev} R ok hok′ fz nsp tc (xCallCut {avs = avs} et ea k) =
-      call-cut2 {sa} {τ} {t} {c} {args} {x = depthV (HT.fst sa)}
+    call-cut {sa} {σ} {τ} {t} {c} {args} {rs} {ev} R ok hok′ fz nsp tc (xCallCut {tv = tv} {avs = avs} et ea k) =
+      call-cut2 {sa} {σ} {τ} {t} {c} {args} {x = depthV (HT.fst sa)} R
         (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′)) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
         (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′))
                  (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea (sp-eval τ (HT.fst sa)))
-        (tc {s0 = s0} {o = HT.fst sa} nsp (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea))
+        (sl-len (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea)))
+        (tc {s0 = s0} {o = HT.fst sa} (nsp-call (sigAt (lcSigs cfg) tv) (HL.map argReg args) avs nsp)
+            (sl-call (sigAt (lcSigs cfg) tv) (regs σ) (HL.map argReg args) avs (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea)))
             (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R) (r-spq R) ok (r-okq R)) k) rs
 
     sim-ns : ∀ {sa σ τ σ′ ev} s ss → SpR sa σ τ → Ok (regs σ) → isSpSet sc s ≡ False → stmtOk cfg sc ws sa s ≡ True
@@ -1131,7 +1195,9 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
         (proj₁ (spSubst-ok R t (b-&&-l (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′)) (fz-l (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) et))
         (args-ok R args (atSpArg (HT.fst sa) ∷ []) (b-&&-r (exprOk sc ws sa t) (all (λ a → exprOk sc ws sa (argVal a)) args) (b-&&-l (exprOk sc ws sa t && all (λ a → exprOk sc ws sa (argVal a)) args) (all (resOk cfg sc) rs) hok′))
                  (fz-r (pointsM (Sx sa t)) _ (fz-l (ptsL sa (t ∷ HL.map argVal args)) [] fz)) ea (sp-eval τ (HT.fst sa)))
-        d fr (proj₁ cf {s0 = s0} {o = HT.fst sa} nsa (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea))
+        (sl-len (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea)))
+        d fr (proj₁ cf {s0 = s0} {o = HT.fst sa} (nsp-call (sigAt (lcSigs cfg) tv) (HL.map argReg args) avs nsa)
+             (sl-call (sigAt (lcSigs cfg) tv) (regs σ) (HL.map argReg args) avs (sl-trans (sl-args args) (eval-len cfg F RF Wld σ (HL.map argVal args) avs ea)))
              (rel0 (r-regs R) (r-mem R) (r-sp R) (r-sp0 R) (r-spq R) ok (r-okq R)) d)
     sim-ns (Comment _) ss R ok nsp hok fz af xComment = out1 _ [] xComment ev-[] R
     sim-ns (Intrinsic _) ss R ok nsp hok fz af xIntrinsic = out1 _ [] xIntrinsic ev-[] R

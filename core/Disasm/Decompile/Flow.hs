@@ -272,6 +272,7 @@ data LiveCfg = LiveCfg
                                              --   (stack slots holding its stack arguments)
   , lcResults :: SomeExpr -> S.Set String -> [SomeReg]  -- ^ results of a call used afterwards
   , lcUnit    :: Int                         -- ^ bits per address unit
+  , lcSigs    :: [(Integer, [UE.Reg])]       -- ^ each target's parameters (plan 0.16, item 4)
   }
 
 -- | The register model and the 'LiveCfg', as the liveness compiled from
@@ -291,6 +292,7 @@ liveCfgA cfg = A.MkLiveCfg
   , A.lcAll      = lcAll cfg
   , A.lcAtRet    = lcAtRet cfg . map argB
   , A.lcCallRd   = lcCallRd cfg . exprB
+  , A.lcSigs     = lcSigs cfg
   , A.lcResults  = \u live -> [ regU r | SomeReg r <- lcResults cfg (exprB u) live ]
   , A.lcMachine  = machine
   }
@@ -353,7 +355,7 @@ dse cfg bs = blocksBack bs (A.dse (liveCfgA cfg) (map blockU bs))
 -- | A register that is exactly a pair of halves is live as its halves, so
 -- writing both halves kills it (C28x: MOV AL; MOV AH; then reading ACC).
 expandLive :: RegModel -> S.Set String -> S.Set String
-expandLive rm = A.expandLive (liveCfgA (LiveCfg rm S.empty (const S.empty) (const S.empty) (\_ _ -> []) 8))
+expandLive rm = A.expandLive (liveCfgA (LiveCfg rm S.empty (const S.empty) (const S.empty) (\_ _ -> []) 8 []))
 
 -- | Each call, with the registers live right after it.
 liveAfterCalls :: LiveCfg -> [TBlock] -> [(Stmt, S.Set String)]

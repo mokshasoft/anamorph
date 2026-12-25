@@ -31,13 +31,13 @@ module Disasm.Decompile
   , websCallRd
   ) where
 
+import qualified Anamorph.Flow.FixCall as FX
 import qualified Anamorph.Flow.Pipeline as PL
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as S
-import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
@@ -50,7 +50,7 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
-import           Disasm.Decompile.Bridge (blockB, blockU)
+import           Disasm.Decompile.Bridge (blockB, blockU, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
   , TTerm(TTIf, TTRet, TTSwitch)
@@ -59,7 +59,7 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Cases (casesLook, casesPick)
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
   , foldCfgA
   , liveCfgA
@@ -123,7 +123,7 @@ import           Disasm.Decompile.Print
   , viaPointers
   )
 import           Disasm.Decompile.Program
-  ( Program(Program, pFuncs)
+  ( Program(Program, pFuncs, pSigs)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
@@ -403,18 +403,10 @@ decompileWith isa sem img valid prog entry =
       -- the jump tables' cases no path takes dropped, then the blocks no
       -- longer reached: proved (formal/Anamorph/Flow/Pipeline.agda's
       -- preVersion); the analysis gives what each switch keeps
-      bs2r     = map resolved bs2p
+      bs2r     = map blockB (FX.fixBlocks sigsU (map blockU bs2p))
+      -- each target's parameters, as the semantics gives a call them (plan 0.16, item 4)
+      sigsU    = [ (toInteger g, [ regU r | n <- sigParams sg, T.SomeReg r <- [someRegOf rm n] ]) | (g, sg) <- M.toList (pSigs prog) ]
       bs2      = map blockB (PL.preVersion (liveCfgA (liveCfg rm bs2r)) (toInteger entry) (boundKept rm entry bs2r) (map blockU bs2r))
-      -- an indirect call whose target propagation made constant gets the
-      -- callee's real parameters instead of the heuristic argument list
-      resolved b = b { bStmts = map fixCall (bStmts b) }
-      fixCall (T.Call t@(T.Const g) ks args res)
-        | Just ps <- sigParams <$> sigAt (fromInteger g)
-        , let names = [ T.regName a | T.Arg a _ <- args ]
-        , not (all (`elem` ps) names && length ps == length args) =
-            T.Call t ks ([ argFor r args | n <- ps, T.SomeReg r <- [someRegOf rm n] ]
-                         ++ [ a | a@(T.Arg r _) <- args, isStackArg (T.regName r) ]) res
-      fixCall s = s
       callerSave = S.fromList (rmCallerSave rm)
       written  = nub [ T.regName r | b <- bs2, T.Set r _ <- bStmts b ]
       keptAtRet = S.fromList
@@ -448,6 +440,7 @@ decompileWith isa sem img valid prog entry =
                 part r = case filter (`S.member` live) (rmSplit rm r) of { [p] -> p; _ -> r }
             in [ someRegOf rm r | r <- cands, any (`S.member` live) (rmOverlaps m r) ]
         , lcUnit    = unitBits
+        , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
       bs3      = closed (oneWidth bsW)
@@ -459,7 +452,7 @@ decompileWith isa sem img valid prog entry =
                   | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own")
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry (PL.websTry (rowsOkA cfg) (liveCfgA cfg) rets) bsD
+      (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry sigsU (PL.websTry (rowsOkA cfg) (liveCfgA cfg) rets) bsD
       -- The passes that read a return through what is live are proved given
       -- that every return gives the function's results (check (1),
       -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): the
@@ -483,7 +476,7 @@ decompileWith isa sem img valid prog entry =
       cfgR     = liveCfg rm bs2
       cfgOf bs = liveCfg (flatModel rm) bs
       cfg      = cfgOf bsC
-      midCfg   = PL.MkMidCfg (rowsOkA cfgR) (rowsOkA (cfgOf [])) (liveCfgA cfgR) (sepCfgA rm params entry)
+      midCfg   = PL.MkMidCfg (rowsOkA cfgR) (rowsOkA (cfgOf [])) (liveCfgA cfgR) (sepCfgA rm sigsU params entry)
                    (liveCfgA . cfgOf . map blockB) (foldCfgA . cfgOf . map blockB)
       (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg rets (toInteger entry) (map blockU bs2)) of
         [a, b, c, d, e, f, g] -> (a, b, c, d, e, f, g)
@@ -611,15 +604,4 @@ decompileWith isa sem img valid prog entry =
           -- (a struct a parameter points to is defined in each text that uses it)
           proto = nub [ "struct " ++ loName l ++ ";" | r <- params, Just l <- [M.lookup r pointers], loOnly l == Nothing ] ++ [ sig ++ ";" ]
   in (unsaid, globals, rendered)
-
--- | The argument passed in a register, or the register itself.
-argFor :: forall w. T.Reg w -> [T.Arg] -> T.Arg
-argFor r args = case [ e | a <- args, Just e <- [sameArg a] ] of
-  (e : _) -> T.Arg r e
-  []      -> T.Arg r (T.RegE r)
-  where
-    sameArg :: T.Arg -> Maybe (T.Expr w)
-    sameArg (T.Arg r' e)
-      | T.regName r' == T.regName r, Just Refl <- testEquality (T.regW r) (T.widthOf e) = Just e
-      | otherwise = Nothing
 

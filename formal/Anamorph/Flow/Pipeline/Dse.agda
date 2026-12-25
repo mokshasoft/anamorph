@@ -69,7 +69,7 @@ module DseStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   dse-names : ∀ tv f cfgA → RetsKept f → (N : Names cfg cfgA) → (D : DsePrem tv f cfgA) → N ≡ dp-names D
             → FunSim tv f (MkFunc (fEntry f) (dse cfgA (fBlocks f)) (fRets f))
   dse-names tv f cfgA K N D refl =
-    ByCfg.dseA-fun cfgA (Names.ovA N) (Names.partsA N) (Names.splitA N) (Names.regAtA N) (Names.miA N) (Names.clobA N) (Names.allA N) (dp-ra D)
+    ByCfg.dseA-fun cfgA (Names.ovA N) (Names.partsA N) (Names.splitA N) (Names.regAtA N) (Names.miA N) (Names.clobA N) (Names.sigsA N) (Names.allA N) (dp-ra D)
       tv f K (dp-RN D)
       (λ n b i → CallSpecOf.all-calls cfg F RFof P E progQ selfPart cfgA tv (rfOf cfgA N tv) (λ _ o → o) (λ _ o → o) (Names.clobA N) (Names.partsA N)
                    n (bStmts b) (λ s j → dp-facts D n b i s j))

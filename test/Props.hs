@@ -24,6 +24,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile (callReadsOf, websCallRd)
+import           Disasm.Decompile.Bridge (regU)
 import           Disasm.Decompile.CFG
   ( Block
   , BlockOf(Block, bStart, bStmts, bTerm)
@@ -40,7 +41,7 @@ import           Disasm.Decompile.CFG
 import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Expr (exprSize)
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , constBranches
   , dse
   , foldConds
@@ -53,7 +54,7 @@ import           Disasm.Decompile.Flow
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.RunC (runC)
-import           Disasm.Decompile.Storage (separate)
+import           Disasm.Decompile.Storage (separate, separateSigs)
 import           Disasm.Decompile.Structure (C, structured, sugar)
 import           Disasm.Decompile.Tables (boundSwitches)
 import           Disasm.Decompile.Webs (splitPointers)
@@ -142,6 +143,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "constBranches: a constant condition by its value, not its literal" propConstLiteral
   , testProperty "separate: a whole read after a call that clobbers its part alone" propSepClobberPart
   , testProperty "separate: views synced before a helper with its own convention" propSepOwnCall
+  , testProperty "separate: a parameter the call does not annotate read as the machine has it" propSepMissingParam
   , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
   , armTests
@@ -384,6 +386,7 @@ junkAfterCalls b = b { bStmts = concatMap after (bStmts b) }
 liveCfg :: RegModel -> [TBlock] -> LiveCfg
 liveCfg rm bs = LiveCfg
   { lcRm = rm
+  , lcSigs = []
   , lcAll = S.fromList (concatMap withParts regNames ++ concat [ concatMap stmtNames (bStmts b) | b <- bs ])
   , lcAtRet = \rs -> S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
   , lcCallRd = const S.empty
@@ -643,6 +646,23 @@ propSepOwnCall = counterexample (intercalate "\n" (map show out)) (any setsR0 (t
   where
     bs = [Block 0 [ T.Set r0l (T.cnst 7), T.Call (T.cnst 0x900 :: T.Expr 'T.W64) (T.Own []) [] [] ] (TTRet [])]
     out = concatMap (bStmts . lowerBlock) (separate testRm paramNames M.empty 0 bs)
+
+-- | A call to a function with a signature gives it each parameter, the
+-- annotated argument's value or, where the annotation lacks one, the
+-- register's at the call (what the machine passes): a parameter that is a
+-- part read so (the callee's r0l, the annotation giving none) holds its
+-- whole's newest bits. 'separate' synced only what the annotation read, so
+-- the callee was given r0l as it was before r0 was written (C28x, a call
+-- through a table annotated XAR4 to a function taking AR4). Found by the
+-- counterexample tests of the call semantics with a pointer to a function
+-- (plan 0.16, the audit, 51_fnptr_chain).
+propSepMissingParam :: Property
+propSepMissingParam = counterexample (intercalate "\n" (map show out)) (any setsR0l (takeWhile (not . isCall) out))
+  where
+    r0 = head tRegs
+    bs = [Block 0 [ T.Set r0 (T.cnst 5), T.Call (T.cnst 0x940 :: T.Expr 'T.W64) T.std [] [] ] (TTRet [])]
+    out = concatMap (bStmts . lowerBlock) (separateSigs testRm [(0x940, [regU r0l])] paramNames 0 bs)
+    setsR0l s' = case s' of { Set "r0l" _ -> True; _ -> False }
 
 setsR0 :: Stmt -> Bool
 setsR0 s = case s of { Set "r0" _ -> True; _ -> False }

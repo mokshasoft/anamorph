@@ -45,7 +45,7 @@ import           Disasm.Decompile.CFG
   , liftInsns
   )
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
   , liveAfterCalls
   )
@@ -160,7 +160,7 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
     -- what is read after the call comes from it, or from before it
     given s n = let in' rs = any (`elem` concatMap (rmOverlaps rm) rs) (rmOverlaps rm n) in in' (sigRets s) || not (in' (sigClobbers s))
     cfg = LiveCfg
-      { lcRm = rm, lcAll = S.empty, lcUnit = 8
+      { lcRm = rm, lcSigs = [], lcAll = S.empty, lcUnit = 8
       -- (what its C returns: of a function nobody calls, a guess)
       , lcAtRet = const (S.fromList (maybe [] sigRets (sigAt entry)))
       , lcCallRd = const S.empty

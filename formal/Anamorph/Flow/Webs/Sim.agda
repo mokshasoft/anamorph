@@ -26,7 +26,7 @@ open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
 open import Data.Nat.Base as ℕ using (ℕ; _<_; _^_)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst; subst₂)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt hiding (module Reads)
@@ -36,7 +36,9 @@ open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-<; mod2-id)
-open import Anamorph.Flow.Live using (LiveCfg; byAddr)
+open import Anamorph.Flow.Live using (LiveCfg; byAddr; lcSigs)
+open import Anamorph.Flow.FixCall using (paramRegsRd)
+open import Anamorph.Flow.Sem.Params using (params-same-at)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem; >>=-cong; map-cong; module Ops; load-eq)
 open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut; module Graph)
@@ -97,6 +99,8 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       w-step  : ∀ {t tv gs avs c σ τ σ′ e} → Sees t c σ τ → Ok (regs τ) → done Wd tv gs avs c σ σ′ e
               → Σ St (λ τ′ → done Wd tv gs avs c τ τ′ e × WebGives c σ′ τ′)
       w-cut   : ∀ {t tv gs avs c σ τ e} → Sees t c σ τ → Ok (regs τ) → cut Wd tv gs avs c σ e → cut Wd tv gs avs c τ e
+      -- the webs' signatures are the program's
+      w-sigs  : wcSigs wc ≡ lcSigs cfg
 
   record WR (m : Facts) (σ τ : St) : Set where
     field
@@ -395,10 +399,34 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
       cong₂ (λ p q → p >>= λ v → q >>= λ vs → just (v ∷ vs))
             (Ev.ev R (argVal x) (&&-l {okE m (argVal x)} ok)) (args-ev R xs (&&-r {okE m (argVal x)} ok))
 
-    sees-call : ∀ {m σ τ} (t : Expr) (c : Conv) → WR m σ τ → callSees wc m t c ≡ True → Sees t c σ τ
-    sees-call t (Std ks) R s = r-mem R , sees-at (wcCallRd wc t) R s , λ ()
-    sees-call {m} t (Own ks) R s =
-      r-mem R , sees-at (wcCallRd wc t) R (&&-l {sees m (wcCallRd wc t)} s) , λ _ → sees-at (wcRegs wc) R (&&-r {sees m (wcCallRd wc t)} s)
+    sees-l : ∀ m (xs ys : List Reg) → sees m (xs HP.++ ys) ≡ True → sees m xs ≡ True
+    sees-l m []       ys h = refl
+    sees-l m (r ∷ rs) ys h = &&-I (&&-l {sameAt (regName r) (regW r) (factOf m (regName r))} h) (sees-l m rs ys (&&-r {sameAt (regName r) (regW r) (factOf m (regName r))} h))
+
+    sees-r : ∀ m (xs ys : List Reg) → sees m (xs HP.++ ys) ≡ True → sees m ys ≡ True
+    sees-r m []       ys h = h
+    sees-r m (r ∷ rs) ys h = sees-r m rs ys (&&-r {sameAt (regName r) (regW r) (factOf m (regName r))} h)
+
+    -- What the call reads: its convention's, and the parameters its
+    -- annotation does not give.
+    call-reads : ∀ m t args c → callSees wc m t args c ≡ True → sees m (wcCallRd wc t HP.++ paramRegsRd (wcSigs wc) t args) ≡ True
+    call-reads m t args (Std ks) s = s
+    call-reads m t args (Own ks) s = &&-l {sees m (wcCallRd wc t HP.++ paramRegsRd (wcSigs wc) t args)} s
+
+    sees-call : ∀ {m σ τ} (t : Expr) args (c : Conv) → WR m σ τ → callSees wc m t args c ≡ True → Sees t c σ τ
+    sees-call {m} t args (Std ks) R s = r-mem R , sees-at (wcCallRd wc t) R (sees-l m (wcCallRd wc t) _ s) , λ ()
+    sees-call {m} t args (Own ks) R s =
+      r-mem R , sees-at (wcCallRd wc t) R (sees-l m (wcCallRd wc t) _ (call-reads m t args (Own ks) s)) ,
+      λ _ → sees-at (wcRegs wc) R (&&-r {sees m (wcCallRd wc t HP.++ paramRegsRd (wcSigs wc) t args)} s)
+
+    -- What the call gives its callee, alike.
+    call-vals : ∀ {m σ τ tv avs} t args c → WR m σ τ → callSees wc m t args c ≡ True → evalS σ t ≡ just tv
+              → evalAll σ (HP.map argVal args) ≡ just avs → callGv cfg (regs σ) tv args avs ≡ callGv cfg (regs τ) tv args avs
+    call-vals {m} {σ} {τ} {tv} {avs} t args c R s ht ha =
+      params-same-at cfg t args tv avs (regs σ) (regs τ)
+        (λ p i → sees-at (paramRegsRd (wcSigs wc) t args) R (sees-r m (wcCallRd wc t) _ (call-reads m t args c s)) p
+                         (subst (λ sg → In p (paramRegsRd sg t args)) (sym w-sigs) i))
+        (tgt-of ht) (evalAll-len (HP.map argVal args) ha)
 
     asg-self : ∀ {m σ τ v} (r : Reg) (e : Expr) → WR m σ τ → isSelfE r e ≡ True → evalS σ e ≡ just v → Fits r
              → Σ St (λ τ′ → Exec τ [] τ′ [] × WR (selfE r e m) (setReg r v σ) τ′)
@@ -436,15 +464,19 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
 
     call-sim : ∀ (ba i : Integer) {m σ τ σc ev tv avs} → WR m σ τ → ∀ t c args rs → okE m t ≡ True → okArgs m args ≡ True
              → okRes (clobFacts (wcClob wc c) m) rs ≡ True → evalS σ t ≡ just tv → evalAll σ (HP.map argVal args) ≡ just avs
-             → done Wd tv (HP.map argReg args) avs c σ σc ev → (∀ y → In y rs → Fits (resVar y))
-             → Σ St (λ τc → done Wd tv (HP.map argReg args) avs c τ τc ev × WebGives c σc τc)
+             → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σc ev → (∀ y → In y rs → Fits (resVar y))
+             → callGv cfg (regs σ) tv args avs ≡ callGv cfg (regs τ) tv args avs
+             → Σ St (λ τc → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c τ τc ev × WebGives c σc τc)
              → Σ St (λ τ′ → Exec τ (Call (renE m t) c (HP.map (renArg m) args) (HP.map (renRes wc ba i) rs) ∷ []) τ′ ev
                             × WR (resFacts wc ba i rs (clobFacts (wcClob wc c) m)) (afterCall rs σc) τ′)
-    call-sim ba i {m} {σ} {τ} {σc} {ev} {tv} {avs} R t c args rs okt oka okr ht ha d F (τc , d₂ , G) =
+    call-sim ba i {m} {σ} {τ} {σc} {ev} {tv} {avs} R t c args rs okt oka okr ht ha d F ve (τc , d₂ , G) =
       afterCall (HP.map (renRes wc ba i) rs) τc ,
       subst (Exec τ _ _) (++-identityʳ ev)
         (xCons (xCall (trans (sym (Ev.ev R t okt)) ht) (trans (sym (args-ev R args oka)) ha)
-                      (subst (λ z → done Wd tv z avs c τ τc ev) (sym (regs-ren m args)) d₂) (ren-fits ba i rs F)) xNil) ,
+                      (subst₂ (λ gs vs → done Wd tv gs vs c τ τc ev)
+                              (sym (cong (λ z → callRegs (sigAt (lcSigs cfg) tv) z avs) (regs-ren m args)))
+                              (sym (cong (λ z → callVals (sigAt (lcSigs cfg) tv) (regs τ) z avs) (regs-ren m args)))
+                              (subst (λ vs → done Wd tv (callGs cfg tv args avs) vs c τ τc ev) ve d₂)) (ren-fits ba i rs F)) xNil) ,
       res-rel ba i σc τc rs (clob-rel R d d₂ G) (res-eq rs (clob-rel R d d₂ G) okr) F
 
     stmt-sim : ∀ (ba i : Integer) {m σ τ s σ′ ev} → WR m σ τ → okS wc m s ≡ True → STyped s → Exec1 σ s σ′ ev
@@ -456,8 +488,9 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
     stmt-sim ba i {m} {σ} {τ} R ok _ (xCall {t = t} {c} {args} {rs} {tv} {avs} ht ha d F) =
       call-sim ba i R t c args rs (&&-l {okE m t} ok)
         (&&-l {okArgs m args} (&&-r {okE m t} ok))
-        (&&-r {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))
-        ht ha d F (w-step (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) d)
+        (&&-r {callSees wc m t args c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))
+        ht ha d F (call-vals t args c R (&&-l {callSees wc m t args c} (&&-r {okArgs m args} (&&-r {okE m t} ok))) ht ha)
+        (w-step (sees-call t args c R (&&-l {callSees wc m t args c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) d)
     stmt-sim ba i R ok _ xComment   = _ , xCons xComment xNil , R
     stmt-sim ba i R ok _ xIntrinsic = _ , xCons xIntrinsic xNil , R
 
@@ -494,8 +527,12 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
     stmt-cut ba i {m} {σ} {τ} {ev = ev} R ok (xCallCut {t = t} {c} {args} {tv = tv} {avs} ht ha k) =
       cHere (xCallCut (trans (sym (Ev.ev R t (&&-l {okE m t} ok))) ht)
                       (trans (sym (args-ev R args (&&-l {okArgs m args} (&&-r {okE m t} ok)))) ha)
-                      (subst (λ z → cut Wd tv z avs c τ ev) (sym (regs-ren m args))
-                             (w-cut (sees-call t c R (&&-l {callSees wc m t c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) k)))
+                      (subst₂ (λ gs vs → cut Wd tv gs vs c τ ev)
+                              (sym (cong (λ z → callRegs (sigAt (lcSigs cfg) tv) z avs) (regs-ren m args)))
+                              (sym (cong (λ z → callVals (sigAt (lcSigs cfg) tv) (regs τ) z avs) (regs-ren m args)))
+                        (subst (λ vs → cut Wd tv (callGs cfg tv args avs) vs c τ ev)
+                               (call-vals t args c R (&&-l {callSees wc m t args c} (&&-r {okArgs m args} (&&-r {okE m t} ok))) ht ha)
+                               (w-cut (sees-call t args c R (&&-l {callSees wc m t args c} (&&-r {okArgs m args} (&&-r {okE m t} ok)))) (r-ok₂ R) k))))
 
     exec-cut-h : ∀ {τ τ₁ xs ys e₁ e₂} → Exec τ xs τ₁ e₁ → ExecCut τ₁ ys e₂ → ExecCut τ (xs HP.++ ys) (e₁ ++ˡ e₂)
     exec-cut-h xNil y = y

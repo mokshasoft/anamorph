@@ -9,7 +9,8 @@
 -- Sep.afterStmt gives.
 module Anamorph.Flow.Sep.Stmt where
 
-open import Haskell.Prelude using (Bool; True; False; String; any; map; fst; snd)
+open import Haskell.Prelude using (Bool; True; False; String; Integer; any; map; fst; snd; _&&_; _||_)
+open import Haskell.Data.Maybe using (isJust)
 import           Haskell.Prelude as HP
 import           Haskell.Prim.Maybe as HM
 import           Haskell.Prim.Tuple as HT
@@ -41,7 +42,9 @@ open import Anamorph.Flow.Sep.Assign using (module Assigns)
 open import Anamorph.Flow.Sep.Call using (module Calls)
 open import Anamorph.Flow.Sep.Sync using (module Syncs; delsR-in)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Live using (LiveCfg; lcSigs)
+open import Anamorph.Flow.FixCall using (paramRegsRd)
+open import Anamorph.Flow.Sem.Params using (params-same-at)
 open import Anamorph.Flow.Prop using (substWith; regsOf; mapStmtE)
 open import Anamorph.Flow.Prop.Block using (foldl-same)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; subst-t)
@@ -73,6 +76,7 @@ module StmtOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile c
   StmtOK (Store a e)        = EOK a × EOK e
   StmtOK (Call t c args rs) = EOK t × (∀ e → In e (map argVal args) → EOK e)
                             × (∀ x → In x rs → WOK (resVar x) × (WOK (resReg x) × K sc c (regName (resReg x)) ≡ True))
+                            × (∀ q → In q (paramRegsRd (scSigs sc) t args) → WOK q)
   StmtOK Ret                = ⊤
   StmtOK (Goto _)           = ⊤
   StmtOK (IfGoto _ _)       = ⊤
@@ -84,7 +88,7 @@ module StmtOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile c
 module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
-  open Reads sc F (SepWorld.model SW) using (E; CA; WOK; w-part; w-whole; WholeOK; readsIn-v; fvOf; fv-t)
+  open Reads sc F (SepWorld.model SW) using (E; CA; WOK; w-part; w-whole; WholeOK; readsIn-v; fvOf; fv-t; reg-same; stale-no)
   open StmtOKs sc F (SepWorld.model SW) public
   open Merges sc F SW using (exec-++; SyncOK; s-τ; s-ex; s-rel; sync-ok; sync-whole; in-cmap)
   module RO = Run cfgO F RFo Wo
@@ -138,6 +142,71 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
     ; p-ex  = a-ex (sync-all R)
     ; p-rel = a-rel (sync-all R)
     ; p-wh  = λ e te q tq {u} lw {o} {p} t → all-np h (proj₁ (lookupWhole-in VS (regName q) lw)) t }
+
+  -- What a call reads: its expressions, and the parameters its annotation
+  -- does not give (Sep.moreReads).
+  callEs : Expr → Conv → List Arg → List Res → List Expr
+  callEs t c args rs = stmtExprs (Call t c args rs) HP.++ moreReads (scSigs sc) (Call t c args rs)
+
+  inH-l : ∀ {A : Set} {x : A} (xs ys : List A) → In x xs → In x (xs HP.++ ys)
+  inH-l (_ ∷ xs) ys in-here      = in-here
+  inH-l (_ ∷ xs) ys (in-there i) = in-there (inH-l xs ys i)
+
+  inH-r : ∀ {A : Set} {x : A} (xs ys : List A) → In x ys → In x (xs HP.++ ys)
+  inH-r []       ys i = i
+  inH-r (_ ∷ xs) ys i = in-there (inH-r xs ys i)
+
+  pre-sw-by : ∀ {h σ τ} → SRel h σ τ → ∀ s es (b : Bool) → staleRead VS (snd (syncFor mi VS h es)) (moreReads (scSigs sc) s) ≡ b
+            → Pre σ τ es (syncsWith mi (scSigs sc) VS h s (syncFor mi VS h es))
+  pre-sw-by {h} {σ} {τ} R s es True  eb = subst (Pre σ τ es) (sym (if-T eb)) (pre-all R es)
+  pre-sw-by {h} {σ} {τ} R s es False eb = subst (Pre σ τ es) (sym (if-F eb)) (pre-for R es)
+
+  pre-sw : ∀ {h σ τ} → SRel h σ τ → ∀ t ks args rs → Pre σ τ (callEs t (Std ks) args rs) (syncsOf mi (scSigs sc) VS h (Call t (Std ks) args rs))
+  pre-sw {h} R t ks args rs =
+    pre-sw-by R (Call t (Std ks) args rs) (callEs t (Std ks) args rs)
+      (staleRead VS (snd (syncFor mi VS h (callEs t (Std ks) args rs))) (moreReads (scSigs sc) (Call t (Std ks) args rs))) refl
+
+  -- After every view is made the same, no name is stale.
+  stale-all-by : ∀ h n (m : HM.Maybe (View HT.× (Integer HT.× Reg))) → lookupPart VS n ≡ m → stale VS (snd (syncAll mi VS h)) n ≡ False
+  stale-all-by h n HM.Nothing e = cong (λ z → isJust z && isWhole (heldAt (snd (syncAll mi VS h)) n)) e
+  stale-all-by h n (HM.Just (u HT., op)) e =
+    trans (cong (λ z → isJust z && isWhole (heldAt (snd (syncAll mi VS h)) n)) e)
+      (cong isWhole (subst (λ k → heldAt (snd (syncAll mi VS h)) k ≡ InBoth) (proj₂ (proj₂ (lookupPart-in VS n e)))
+        (delsR-in (HP.concatMap partNames VS) _ (regName (HT.snd op))
+          (in-cmap partNames VS (vin (proj₁ (lookupPart-in VS n e))) (in-mapH (λ op′ → regName (HT.snd op′)) (vParts u) (proj₁ (proj₂ (lookupPart-in VS n e))))))))
+
+  stale-all : ∀ h n → stale VS (snd (syncAll mi VS h)) n ≡ False
+  stale-all h n = stale-all-by h n (lookupPart VS n) refl
+
+  or-F1 : ∀ a b → (a || b) ≡ False → a ≡ False
+  or-F1 True  b ()
+  or-F1 False b e = refl
+
+  or-F2 : ∀ a b → (a || b) ≡ False → b ≡ False
+  or-F2 True  b ()
+  or-F2 False b e = e
+
+  -- Where no read of the parameters is stale, none of them is.
+  stale-more : ∀ h (xs : List Reg) q → any (λ e → any (λ r → stale VS h (regName r)) (regsOf e)) (map RegE xs) ≡ False → In q xs
+             → stale VS h (regName q) ≡ False
+  stale-more h (x ∷ xs) _ e in-here      = or-F1 (stale VS h (regName x)) False (or-F1 (stale VS h (regName x) || False) _ e)
+  stale-more h (x ∷ xs) q e (in-there i) = stale-more h xs q (or-F2 (stale VS h (regName x) || False) _ e) i
+
+  ParamsFresh : Held → Expr → List Arg → Set
+  ParamsFresh h t args = ∀ q → In q (paramRegsRd (scSigs sc) t args) → stale VS h (regName q) ≡ False
+
+  sw-stale-by : ∀ h t c args rs (b : Bool)
+              → staleRead VS (snd (syncFor mi VS h (callEs t c args rs))) (moreReads (scSigs sc) (Call t c args rs)) ≡ b
+              → ParamsFresh (snd (syncsWith mi (scSigs sc) VS h (Call t c args rs) (syncFor mi VS h (callEs t c args rs)))) t args
+  sw-stale-by h t c args rs True  eb q i =
+    subst (λ P → stale VS (snd P) (regName q) ≡ False) (sym (if-T eb)) (stale-all h (regName q))
+  sw-stale-by h t c args rs False eb q i =
+    subst (λ P → stale VS (snd P) (regName q) ≡ False) (sym (if-F eb)) (stale-more (snd (syncFor mi VS h (callEs t c args rs))) _ q eb i)
+
+  stale-sw : ∀ h t ks args rs → ParamsFresh (snd (syncsOf mi (scSigs sc) VS h (Call t (Std ks) args rs))) t args
+  stale-sw h t ks args rs =
+    sw-stale-by h t (Std ks) args rs
+      (staleRead VS (snd (syncFor mi VS h (callEs t (Std ks) args rs))) (moreReads (scSigs sc) (Call t (Std ks) args rs))) refl
 
   -- -------------------------------------------------------------------------
   -- The step
@@ -227,6 +296,34 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   rdArg-regs h []       = refl
   rdArg-regs h (a ∷ as) = cong (argReg a ∷_) (rdArg-regs h as)
 
+  sigs-FO : lcSigs cfgF ≡ lcSigs cfgO
+  sigs-FO = trans sigsF (sym sigsO)
+
+  gs-rd : ∀ h tv args avs → callGs cfgF tv (map (rdArg h) args) avs ≡ callGs cfgO tv args avs
+  gs-rd h tv args avs = cong₂ (λ sg as → callRegs (sigAt sg tv) as avs) sigs-FO (rdArg-regs h args)
+
+  gv-rd : ∀ h ρ tv args avs → callGv cfgF ρ tv (map (rdArg h) args) avs ≡ callGv cfgO ρ tv args avs
+  gv-rd h ρ tv args avs = cong₂ (λ sg as → callVals (sigAt sg tv) ρ as avs) sigs-FO (rdArg-regs h args)
+
+  -- A parameter the annotation does not give, read where it is not stale:
+  -- the machine's value.
+  param-at : ∀ {h σ τ} → SRel h σ τ → ∀ q → WOK q → WholeOK h q → stale VS h (regName q) ≡ False → ParamAt (regs σ) (regs τ) q
+  param-at R q wk wh sf = sym (sem-just-inj (reg-same R q wk wh (stale-no R q sf)))
+
+  -- What the call gives the callee: what the machine's gives.
+  call-gv : ∀ {h1 σ τ1} t c args rs tv avs → SRel h1 σ τ1 → StmtOK (Call t c args rs)
+          → (∀ e → In e (callEs t c args rs) → ∀ q → q ∈R regsOf e → WholeOK h1 q) → ParamsFresh h1 t args
+          → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs
+          → callGv cfgF (regs τ1) tv (map (rdArg h1) args) avs ≡ callGv cfgO (regs σ) tv args avs
+  call-gv {h1} {σ} {τ1} t c args rs tv avs R (_ , _ , _ , okp) wh fr et ea =
+    trans (gv-rd h1 (regs τ1) tv args avs)
+      (sym (params-same-at cfgO t args tv avs (regs σ) (regs τ1)
+              (λ p i → param-at R p (okp p (subst (λ sg → In p (paramRegsRd sg t args)) sigsO i))
+                         (wh (RegE p) (in-there (inH-r (map argVal args) _ (in-mapH RegE _ (subst (λ sg → In p (paramRegsRd sg t args)) sigsO i)))) p here)
+                         (fr p (subst (λ sg → In p (paramRegsRd sg t args)) sigsO i)))
+              (RO.tgt-of et) (RO.evalAll-len (map argVal args) ea)))
+
+
   -- A result's register, read at its width: alike after a callee both
   -- worlds give alike, of a register the call changes (by the view it
   -- is: a whole, a part, or none).
@@ -269,29 +366,34 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   -- A call: the relation after the clobbers (Calls.call-rel), then after
   -- the results, set alike in both (res-sets).
   st-call2 : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
-           → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
+           → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs
+           → done Wo tv (callGs cfgO tv args avs) (callGv cfgO (regs σ) tv args avs) c σ σ′ ev
            → (∀ y → In y rs → RegFile.Fits RFo (resVar y))
-           → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs)))
-           → Σ St (λ τ′ → done Wf tv (map argReg args) avs c (p-τ P) τ′ ev × SepGives sc c σ′ τ′)
+           → (P : Pre σ τ (callEs t c args rs) (syncsOf mi (scSigs sc) VS h (Call t c args rs)))
+           → ParamsFresh (snd (syncsOf mi (scSigs sc) VS h (Call t c args rs))) t args
+           → Σ St (λ τ′ → done Wf tv (callGs cfgO tv args avs) (callGv cfgO (regs σ) tv args avs) c (p-τ P) τ′ ev × SepGives sc c σ′ τ′)
            → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
-  st-call2 {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {σ′} {ev} R (okt , oka , okr) et ea d F P (τ′ , dF , G) = record
+  st-call2 {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {σ′} {ev} R ok@(okt , oka , okr , okp) et ea d F P fr (τ′ , dF , G) = record
     { t-τ   = RF.afterCall rs τ′
     ; t-ex  = fin-ex (p-ex P) (RF.xCall (rd-v (p-rel P) t okt (p-wh P t in-here) et)
-                                        (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea)
-                                        (subst (λ z → done Wf tv z avs c (p-τ P) τ′ ev)
-                                               (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) dF)
+                                        (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there (inH-l (map argVal args) _ te))) ea)
+                                        (subst₂ (λ g v → done Wf tv g v c (p-τ P) τ′ ev)
+                                                (sym (gs-rd (snd (syncsOf mi (scSigs sc) VS h (Call t c args rs))) tv args avs))
+                                                (sym (call-gv t c args rs tv avs (p-rel P) ok (p-wh P) fr et ea)) dF)
                                         (λ y i → f-fit (resVar y) (F y i)))
     ; t-rel = subst (λ z → SRel z (RO.afterCall rs σ′) (RF.afterCall rs τ′))
-                (sym (foldl-same (wrote VS) (clobbered VS (scClobbers sc c) (snd (syncsOf mi VS h (Call t c args rs))))
+                (sym (foldl-same (wrote VS) (clobbered VS (scClobbers sc c) (snd (syncsOf mi (scSigs sc) VS h (Call t c args rs))))
                                  (map (λ x → regName (resVar x)) rs)))
                 (res-sets G rs σ′ τ′ (call-rel (p-rel P) d dF G) okr F) }
 
   st-call : ∀ {h σ τ t c args rs tv avs σ′ ev} → SRel h σ τ → StmtOK (Call t c args rs)
-          → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → done Wo tv (map argReg args) avs c σ σ′ ev
+          → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs
+          → done Wo tv (callGs cfgO tv args avs) (callGv cfgO (regs σ) tv args avs) c σ σ′ ev
           → (∀ y → In y rs → RegFile.Fits RFo (resVar y))
-          → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc callNames c σ (p-τ P)
+          → (P : Pre σ τ (callEs t c args rs) (syncsOf mi (scSigs sc) VS h (Call t c args rs)))
+          → ParamsFresh (snd (syncsOf mi (scSigs sc) VS h (Call t c args rs))) t args → Sees sc callNames c σ (p-τ P)
           → StOK (RO.afterCall rs σ′) τ (stmtS sc VS h (Call t c args rs)) ev
-  st-call R ok et ea d F P sees = st-call2 R ok et ea d F P (c-step sees (r-okF (p-rel P)) d)
+  st-call R ok et ea d F P fr sees = st-call2 R ok et ea d F P fr (c-step sees (r-okF (p-rel P)) d)
 
   -- A call cut inside: what Sep.stmtS gives for it is cut alike.
   record CutOK (τ : St) (q : List Stmt HT.× Held) (ev : List Event) : Set where
@@ -300,15 +402,19 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   open CutOK public
 
   st-cut : ∀ {h σ τ t c args rs tv avs ev} → SRel h σ τ → StmtOK (Call t c args rs)
-         → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs → cut Wo tv (map argReg args) avs c σ ev
-         → (P : Pre σ τ (t ∷ map argVal args) (syncsOf mi VS h (Call t c args rs))) → Sees sc callNames c σ (p-τ P)
+         → RO.evalS σ t ≡ just tv → RO.evalAll σ (map argVal args) ≡ just avs
+         → cut Wo tv (callGs cfgO tv args avs) (callGv cfgO (regs σ) tv args avs) c σ ev
+         → (P : Pre σ τ (callEs t c args rs) (syncsOf mi (scSigs sc) VS h (Call t c args rs)))
+         → ParamsFresh (snd (syncsOf mi (scSigs sc) VS h (Call t c args rs))) t args → Sees sc callNames c σ (p-τ P)
          → CutOK τ (stmtS sc VS h (Call t c args rs)) ev
-  st-cut {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {ev} R (okt , oka , okr) et ea k P sees = record
+  st-cut {h} {σ} {τ} {t} {c} {args} {rs} {tv} {avs} {ev} R ok@(okt , oka , okr , okp) et ea k P fr sees = record
     { c-ex = exec-cut-h (p-ex P)
                (RF.cHere (RF.xCallCut (rd-v (p-rel P) t okt (p-wh P t in-here) et)
-                                      (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there te)) ea)
-                                      (subst (λ z → cut Wf tv z avs c (p-τ P) ev)
-                                             (sym (rdArg-regs (snd (syncsOf mi VS h (Call t c args rs))) args)) (c-cut sees (r-okF (p-rel P)) k)))) }
+                                      (args-v (p-rel P) args oka (λ e te → p-wh P e (in-there (inH-l (map argVal args) _ te))) ea)
+                                      (subst₂ (λ g v → cut Wf tv g v c (p-τ P) ev)
+                                              (sym (gs-rd (snd (syncsOf mi (scSigs sc) VS h (Call t c args rs))) tv args avs))
+                                              (sym (call-gv t c args rs tv avs (p-rel P) ok (p-wh P) fr et ea))
+                                              (c-cut sees (r-okF (p-rel P)) k)))) }
 
   -- A comment or an intrinsic: nothing runs, nothing changes.
   st-nop : ∀ {h σ τ s} → SRel h σ τ → (P : Pre σ τ [] (syncFor mi VS h [])) → RF.Exec1 (p-τ P) s (p-τ P) []
@@ -324,16 +430,20 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   stmt-ok : ∀ {h σ τ s σ′ ev} → SRel h σ τ → StmtOK s → RO.Exec1 σ s σ′ ev → StOK σ′ τ (stmtS sc VS h s) ev
   stmt-ok R ok (RO.xAssign {e = e} ev fo) = st-assign R ok ev fo (pre-for R (e ∷ []))
   stmt-ok R ok (RO.xStore {a = a} {e = e} ea ee) = st-store R ok ea ee (pre-for R (a ∷ e ∷ []))
-  stmt-ok R ok (RO.xCall {t = t} {c = Std ks} {args = args} et ea d F) =
-    st-call R ok et ea d F (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , call-eq (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
-  stmt-ok R ok (RO.xCall {t = t} {c = Own ks} {args = args} et ea d F) =
-    st-call R ok et ea d F (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , call-eq (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
+  stmt-ok {h} R ok (RO.xCall {t = t} {c = Std ks} {args = args} {rs = rs} et ea d F) =
+    st-call R ok et ea d F (pre-sw R t ks args rs) (stale-sw h t ks args rs)
+      (r-mem (p-rel (pre-sw R t ks args rs)) , call-eq (p-rel (pre-sw R t ks args rs)) , λ ())
+  stmt-ok {h} R ok (RO.xCall {t = t} {c = Own ks} {args = args} {rs = rs} et ea d F) =
+    st-call R ok et ea d F (pre-all R (callEs t (Own ks) args rs)) (λ q _ → stale-all h (regName q))
+      (r-mem (p-rel (pre-all R (callEs t (Own ks) args rs))) , call-eq (p-rel (pre-all R (callEs t (Own ks) args rs))) , λ _ → a-full (sync-all R))
   stmt-ok R ok RO.xComment   = st-nop R (pre-for R []) RF.xComment
   stmt-ok R ok RO.xIntrinsic = st-nop R (pre-for R []) RF.xIntrinsic
 
   -- One statement cut inside a call: what Sep.stmtS gives for it is cut alike.
   stmt-cut : ∀ {h σ τ s ev} → SRel h σ τ → StmtOK s → RO.Cut1 σ s ev → CutOK τ (stmtS sc VS h s) ev
-  stmt-cut R ok (RO.xCallCut {t = t} {c = Std ks} {args = args} et ea k) =
-    st-cut R ok et ea k (pre-for R (t ∷ map argVal args)) (r-mem (p-rel (pre-for R (t ∷ map argVal args))) , call-eq (p-rel (pre-for R (t ∷ map argVal args))) , λ ())
-  stmt-cut R ok (RO.xCallCut {t = t} {c = Own ks} {args = args} et ea k) =
-    st-cut R ok et ea k (pre-all R (t ∷ map argVal args)) (r-mem (p-rel (pre-all R (t ∷ map argVal args))) , call-eq (p-rel (pre-all R (t ∷ map argVal args))) , λ _ → a-full (sync-all R))
+  stmt-cut {h} R ok (RO.xCallCut {t = t} {c = Std ks} {args = args} {rs = rs} et ea k) =
+    st-cut R ok et ea k (pre-sw R t ks args rs) (stale-sw h t ks args rs)
+      (r-mem (p-rel (pre-sw R t ks args rs)) , call-eq (p-rel (pre-sw R t ks args rs)) , λ ())
+  stmt-cut {h} R ok (RO.xCallCut {t = t} {c = Own ks} {args = args} {rs = rs} et ea k) =
+    st-cut R ok et ea k (pre-all R (callEs t (Own ks) args rs)) (λ q _ → stale-all h (regName q))
+      (r-mem (p-rel (pre-all R (callEs t (Own ks) args rs))) , call-eq (p-rel (pre-all R (callEs t (Own ks) args rs))) , λ _ → a-full (sync-all R))

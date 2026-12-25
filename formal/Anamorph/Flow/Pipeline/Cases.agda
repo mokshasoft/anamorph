@@ -130,7 +130,7 @@ module CasesStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
     -- one step
     step-done : ∀ n {us σ e fin} → Dse.Done cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (foA FO) us (fEntry f) σ e fin
               → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) (pruneUnreachable (fEntry f) us) (fEntry f) σ e fin′ × Match cfgA fin fin′)
-    step-done n (Dse.done fin′ r m) = fin′ , T.From.runs (PQ.callsAt n tv) (Sim.prune-sim cfgA F rfA (PQ.callsAt n tv) (foA FO) r) , m
+    step-done n (Dse.done fin′ r m) = fin′ , T.From.runs (PQ.callsAt n tv) (Names.sigsA N) (Sim.prune-sim cfgA F rfA (PQ.callsAt n tv) (foA FO) r) , m
 
     calls-of : ∀ n bs → (∀ b → In b bs → ∀ s → In s (bStmts b) → Facts n s)
              → ∀ b → In b bs → Steps.AllCalls cfgA F rfA (PQ.callsAt n tv) (PQ.callsAt n tv) (bStmts b)
@@ -146,7 +146,7 @@ module CasesStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
     step-sim : ∀ bs a x cs us → casesStep cfgA bs a x cs ≡ HM.Just us → (∀ n b → In b bs → ∀ s → In s (bStmts b) → Facts n s)
              → Sim1 bs (pruneUnreachable (fEntry f) us)
     step-sim bs a x cs us h fs n {σ} {e} {fin} o r =
-      step-done n {us} {σ} {e} {fin} (case-run n bs a x cs us h (fs n) {σ} {e} {fin} o (T.To.runs (PQ.callsAt n tv) {bs} {fEntry f} {σ} {e} {fin} r))
+      step-done n {us} {σ} {e} {fin} (case-run n bs a x cs us h (fs n) {σ} {e} {fin} o (T.To.runs (PQ.callsAt n tv) (Names.sigsA N) {bs} {fEntry f} {σ} {e} {fin} r))
 
     Reach : List Block → Set
     Reach = ReachFrom (casesStep cfgA) (pruneUnreachable (fEntry f)) (fBlocks f)

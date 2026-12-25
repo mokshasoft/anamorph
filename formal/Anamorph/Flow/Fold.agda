@@ -194,7 +194,7 @@ mutual
     else if fullW fc rn w then True
     else walkDead fc out rn more t
   stepDead fc out rn (Call g (Std ks) args was) more t =
-    if readsR fc rn (Call g (Std ks) args was) || anyLive (lcCallRd (fcLive fc) g) (ovs fc rn) then False
+    if readsR fc rn (Call g (Std ks) args was) || anyLive (callExtra (fcLive fc) g args) (ovs fc rn) then False
     else if killsAll fc rn (Std ks) then True
     else walkDead fc out rn more t
   stepDead _  _   _  (Call _ (Own _) _ _) _ _ = False
@@ -239,7 +239,7 @@ readOnce fc r ns =
 -- What a call that is the use asks: no helper with its own convention, and
 -- the slots of its stack arguments (by the target folded) overlap no r.
 callUse : FoldCfg → Reg → Expr → Stmt → Bool
-callUse fc r e (Call g (Std _) _ _) = not (anyLive (lcCallRd (fcLive fc) (subF fc r e g)) (ovs fc (regName r)))
+callUse fc r e (Call g (Std _) args _) = not (anyLive (callExtra (fcLive fc) (subF fc r e g) args) (ovs fc (regName r)))
 callUse _  _ _ (Call _ (Own _) _ _) = False
 callUse _  _ _ (Assign _ _)  = True
 callUse _  _ _ (Store _ _)   = True

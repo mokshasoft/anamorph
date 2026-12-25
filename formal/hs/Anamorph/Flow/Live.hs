@@ -1,5 +1,6 @@
 module Anamorph.Flow.Live where
 
+import           Anamorph.Flow.FixCall (Sigs, paramRegsRd)
 import           Anamorph.IR.EvalI (MachineI, bitsI)
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
@@ -57,8 +58,8 @@ data LiveCfg = MkLiveCfg{lcOverlaps :: String -> [String],
                          lcIO :: String -> Bool, lcIoRead :: Expr -> Bool,
                          lcDrop :: Reg -> Expr -> Bool, lcClobbers :: Conv -> [String],
                          lcAll :: NameSet, lcAtRet :: [Arg] -> NameSet,
-                         lcCallRd :: Expr -> NameSet, lcResults :: Expr -> NameSet -> [Reg],
-                         lcMachine :: MachineI}
+                         lcCallRd :: Expr -> NameSet, lcSigs :: Sigs,
+                         lcResults :: Expr -> NameSet -> [Reg], lcMachine :: MachineI}
 
 countF :: [String] -> Fuel
 countF [] = Done
@@ -244,15 +245,25 @@ keptRes cfg live x
   = (isNothing (lcRegAt cfg (regName (resReg x))) || not (selfRes x))
       && anyLive live (lcOverlaps cfg (regName (resVar x)))
 
+paramsRd :: LiveCfg -> Expr -> [Arg] -> NameSet
+paramsRd cfg t args
+  = fromListN
+      (map (\ r -> regName r) (paramRegsRd (lcSigs cfg) t args))
+
+callExtra :: LiveCfg -> Expr -> [Arg] -> NameSet
+callExtra cfg t args
+  = unionN (lcCallRd cfg t) (paramsRd cfg t args)
+
 callBefore ::
            LiveCfg -> Conv -> NameSet -> Expr -> [Arg] -> NameSet
-callBefore cfg (Own _) after _ _
-  = unionN after (expandLive cfg (lcAll cfg))
+callBefore cfg (Own _) after t args
+  = unionN after
+      (expandLive cfg (unionN (lcAll cfg) (paramsRd cfg t args)))
 callBefore cfg (Std ks) after t args
   = unionsN
       [killAll cfg after (lcClobbers cfg (Std ks)),
        readsE cfg (t : map (\ r -> argVal r) args),
-       expandLive cfg (lcCallRd cfg t)]
+       expandLive cfg (callExtra cfg t args)]
 
 stepCall ::
          LiveCfg ->

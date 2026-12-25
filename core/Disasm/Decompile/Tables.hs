@@ -32,7 +32,7 @@ import           Disasm.Decompile.CFG
   , lowerBlock
   )
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , liveCfgA
   , predMap
   , pruneUnreachable
@@ -73,7 +73,7 @@ boundSwitches rm entry bs =
   blocksFrom bs (A.boundStep (liveCfgA plain) (toInteger entry) (boundKept rm entry bs) (map blockU bs))
   where
     -- (the check reads only the registers' overlaps and the machine)
-    plain = LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
+    plain = LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                     , lcResults = \_ _ -> [], lcUnit = 8 }
 
 -- | What each switch keeps, by its block (the analysis's: the step drops

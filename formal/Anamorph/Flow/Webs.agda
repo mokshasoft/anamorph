@@ -31,6 +31,7 @@ module Anamorph.Flow.Webs where
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
+open import Anamorph.Flow.FixCall using (paramRegsRd; Sigs)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (eqI; addI)
 open import Anamorph.Prim.Names
@@ -57,6 +58,7 @@ record WebCfg : Set where
     -- call: the frame's slots that are variables)
     wcCallRd : Expr → List Reg
     wcEntry  : Integer
+    wcSigs   : Sigs   -- ^ each target's parameters (Flow.FixCall)
 open WebCfg public
 {-# COMPILE AGDA2HS WebCfg #-}
 
@@ -308,9 +310,9 @@ renS _ _ _ _ (Comment s)        = Comment s ∷ []
 renS _ _ _ _ (Todo s r)         = Todo s r ∷ []
 {-# COMPILE AGDA2HS renS #-}
 
-callSees : WebCfg → Facts → Expr → Conv → Bool
-callSees cfg m t (Std _) = sees m (wcCallRd cfg t)
-callSees cfg m t (Own _) = sees m (wcCallRd cfg t) && sees m (wcRegs cfg)
+callSees : WebCfg → Facts → Expr → List Arg → Conv → Bool
+callSees cfg m t args (Std _) = sees m (wcCallRd cfg t ++ paramRegsRd (wcSigs cfg) t args)
+callSees cfg m t args (Own _) = sees m (wcCallRd cfg t ++ paramRegsRd (wcSigs cfg) t args) && sees m (wcRegs cfg)
 {-# COMPILE AGDA2HS callSees #-}
 
 -- Can the statement be said in the output?
@@ -318,7 +320,7 @@ okS : WebCfg → Facts → Stmt → Bool
 okS _ m (Assign r e)       = isSelfE r e || okE m e
 okS _ m (Store x e)        = okE m x && okE m e
 okS cfg m (Call t c args rs) =
-  okE m t && okArgs m args && callSees cfg m t c && okRes (clobFacts (wcClob cfg c) m) rs
+  okE m t && okArgs m args && callSees cfg m t args c && okRes (clobFacts (wcClob cfg c) m) rs
 okS _ _ Ret                = True
 okS _ _ (Goto _)           = True
 okS _ _ (IfGoto _ _)       = True

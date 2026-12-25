@@ -36,7 +36,7 @@ open import Anamorph.IR.Stmt hiding (module Reads)
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Bits using (bitAt)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; byAddr; lcOverlaps)
+open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; byAddr; lcOverlaps; lcSigs)
 open import Anamorph.Flow.Sem using (World; done; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same; mach)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
@@ -45,7 +45,7 @@ open import Anamorph.Flow.Sem.Link using (module Link2)
 open import Anamorph.Flow.Sem.Worlds using (module ProgKeep)
 open import Anamorph.Flow.Sem.CallSpecs using (or-l)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons; retR-len; eval-world; runs-ret)
-open import Anamorph.Flow.Sep using (SepCfg; scClobbers; View; vParts; viewsOf; Held; Holder; InPart; InWhole; InBoth; heldAt; isWhole; isPart; wrote; wroteBy; setAll; partNames; lookupWhole; lookupPart; separate; rewriteB; insAt; atEntry; start; scEntry)
+open import Anamorph.Flow.Sep using (SepCfg; scClobbers; View; vParts; viewsOf; Held; Holder; InPart; InWhole; InBoth; heldAt; isWhole; isPart; wrote; wroteBy; setAll; partNames; lookupWhole; lookupPart; separate; rewriteB; insAt; atEntry; start; scEntry; scSigs)
 open import Anamorph.Flow.Sep.Held using (held-ins-same; held-ins-other; set-or; set-in)
 open import Anamorph.Flow.Sep.Step using (in-mapH; in-mapH-inv)
 open import Anamorph.Flow.Sep.Assign using (module Assigns)
@@ -78,12 +78,12 @@ import           Haskell.Prim.Tuple as HT
 world⊥ : World
 world⊥ = record { done = λ _ _ _ _ _ _ _ → ⊥ ; cut = λ _ _ _ _ _ _ → ⊥ }
 
-bare : ∀ {sc F cfgO cfgF RFo RFf} → SepModel sc F cfgO cfgF RFo RFf → SepWorld sc F
-bare {cfgO = cO} {cF} {rO} {rF} M = record
+bare : ∀ {sc F cfgO cfgF RFo RFf} → SepModel sc F cfgO cfgF RFo RFf → lcSigs cfgO ≡ scSigs sc → lcSigs cfgF ≡ scSigs sc → SepWorld sc F
+bare {cfgO = cO} {cF} {rO} {rF} M so sf = record
   { cfgO = cO ; cfgF = cF ; RFo = rO ; RFf = rF ; model = M ; Wo = world⊥ ; Wf = world⊥
   ; c-okO = λ () ; c-okF = λ () ; callNames = [] ; call-nv = λ _ ()
   ; c-step = λ _ _ () ; c-cut = λ _ _ () ; c-keepF = λ () ; c-keepO = λ ()
-  ; c-keepO-part = λ () ; c-keepO-bits = λ () }
+  ; c-keepO-part = λ () ; c-keepO-bits = λ () ; sigsO = so ; sigsF = sf }
 
 -- ---------------------------------------------------------------------------
 -- The relations: of the two register files, whatever function
@@ -360,6 +360,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
 
     module PerFun (tv : ℕ) (sc : SepCfg) (M : SepModel sc F cfgO cfgF (RFo tv) (RFf tv))
       (clobS : ∀ c → scClobbers sc c ≡ lcClobbers cfgF c)
+      (sigsO : lcSigs cfgO ≡ scSigs sc) (sigsF : lcSigs cfgF ≡ scSigs sc)
       -- what the machine's call writes reaches: a name no view lists, only
       -- by its own write; a view's part, by its own or its whole's; a
       -- view's whole, by its own or a part's
@@ -486,13 +487,14 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
           ; c-keepO-part = λ {t} {gs} {avs} {c} d {u} {o} {p} iu t kw kp →
               cong (mod2 (bits (regW p))) (keepO n (regName p) d (kOp-by c (PO.touchB c (regName p)) refl iu t kw kp))
           ; c-keepO-bits = λ {t} {gs} {avs} {c} {σ} {σ′} d {u} iu kw i H →
-              keep-bits {c} {σ} {σ′} (regsO n d) iu kw i H }
+              keep-bits {c} {σ} {σ′} (regsO n d) iu kw i H
+          ; sigsO = sigsO ; sigsF = sigsF }
 
       -- -----------------------------------------------------------------------
       -- A return: its registers written in both register files, each
       -- separation's assignment (Sep.Assign), in the world with no calls
 
-      open Assigns sc F (bare M) using (asg-rel)
+      open Assigns sc F (bare M sigsO sigsF) using (asg-rel)
 
       -- the holders after a return's writes
       hw : List Reg → List ℕ → Held → Held
@@ -806,6 +808,8 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
         sf-M       : SepModel sc F cfgO cfgF (RFo tv) (RFf tv)
         sf-entry   : scEntry sc ≡ fEntry f
         sf-clob    : ∀ c → scClobbers sc c ≡ lcClobbers cfgF c
+        sf-sigsO   : lcSigs cfgO ≡ scSigs sc
+        sf-sigsF   : lcSigs cfgF ≡ scSigs sc
         sf-touchNV : ∀ c n → NonView sc n → PO.touchB c n ≡ True → K sc c n ≡ True
         sf-touchPart : ∀ c {u o p} → u ∈V viewsOf sc → In (+ o HT., p) (vParts u) → PO.touchB c (regName p) ≡ True
                      → K sc c (wn u) ≡ True ⊎ K sc c (regName p) ≡ True
@@ -835,7 +839,7 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
 
       fun-of : ∀ tv f → SepFn tv (scOf f) f → FunSim tv f (sepF scOf f)
       fun-of tv f S =
-        PerFun.sep-fun tv (scOf f) (SepFn.sf-M S) (SepFn.sf-clob S) (SepFn.sf-touchNV S) (SepFn.sf-touchPart S) (SepFn.sf-touchWhole S) (SepFn.sf-partBits S)
+        PerFun.sep-fun tv (scOf f) (SepFn.sf-M S) (SepFn.sf-clob S) (SepFn.sf-sigsO S) (SepFn.sf-sigsF S) (SepFn.sf-touchNV S) (SepFn.sf-touchPart S) (SepFn.sf-touchWhole S) (SepFn.sf-partBits S)
           (SepFn.sf-rangeOp S) (SepFn.sf-rangeOw S) (SepFn.sf-rangeFp S) (SepFn.sf-rangeFw S) (SepFn.sf-spNV S) (SepFn.sf-sp0NV S)
           f (SepFn.sf-entry S) (SepFn.sf-oks S) (SepFn.sf-rets S)
 

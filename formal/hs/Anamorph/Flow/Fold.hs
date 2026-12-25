@@ -2,9 +2,10 @@ module Anamorph.Flow.Fold where
 
 import           Anamorph.Flow.Control (fuelL)
 import           Anamorph.Flow.Live
-  ( LiveCfg(lcAll, lcAtRet, lcCallRd, lcClobbers, lcMachine, lcOverlaps, lcParts, lcSplit)
+  ( LiveCfg(lcAll, lcAtRet, lcClobbers, lcMachine, lcOverlaps, lcParts, lcSplit)
   , anyLive
   , byAddr
+  , callExtra
   , dseWith
   , liveness
   , startsOf
@@ -190,7 +191,7 @@ stepDead fc out rn (Assign w e) more t
 stepDead fc out rn (Call g (Std ks) args was) more t
   = if
       readsR fc rn (Call g (Std ks) args was) ||
-        anyLive (lcCallRd (fcLive fc) g) (ovs fc rn)
+        anyLive (callExtra (fcLive fc) g args) (ovs fc rn)
       then False else
       if killsAll fc rn (Std ks) then True else walkDead fc out rn more t
 stepDead _ _ _ (Call _ (Own _) _ _) _ _ = False
@@ -234,9 +235,9 @@ readOnce fc r ns
         elem (regName r) (ovs fc (regName r)) && onlyR fc (regName r) ns
 
 callUse :: FoldCfg -> Reg -> Expr -> Stmt -> Bool
-callUse fc r e (Call g (Std _) _ _)
+callUse fc r e (Call g (Std _) args _)
   = not
-      (anyLive (lcCallRd (fcLive fc) (subF fc r e g))
+      (anyLive (callExtra (fcLive fc) (subF fc r e g) args)
          (ovs fc (regName r)))
 callUse _ _ _ (Call _ (Own _) _ _) = False
 callUse _ _ _ (Assign _ _) = True

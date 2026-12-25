@@ -63,10 +63,10 @@ module BoundStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
     pre-fun .(fEntry f) kept refl fs =
       one-world tv f (pruneUnreachable (fEntry f) (boundStep cfgA (fEntry f) kept (fBlocks f)))
         (λ n {σ} {e} {fin} o r →
-          T.From.runs (PQ.callsAt n tv)
+          T.From.runs (PQ.callsAt n tv) (Names.sigsA N)
             (Sim.prune-sim cfgA F rfA (PQ.callsAt n tv) (foA FO)
               (BoundSound.bound-sound cfgA F rfA (PQ.callsAt n tv) (foA FO) (fBlocks f) (fEntry f) kept (calls-of n (fs n)) {σ} {e} {fin} o
-                (T.To.runs (PQ.callsAt n tv) {fBlocks f} {fEntry f} {σ} {e} {fin} r))))
+                (T.To.runs (PQ.callsAt n tv) (Names.sigsA N) {fBlocks f} {fEntry f} {σ} {e} {fin} r))))
 
   sim-at : ∀ {tv f bs bs′} → bs ≡ bs′ → FunSim tv f (MkFunc (fEntry f) bs (fRets f)) → FunSim tv f (MkFunc (fEntry f) bs′ (fRets f))
   sim-at refl S = S

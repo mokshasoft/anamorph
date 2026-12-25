@@ -34,7 +34,7 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , liveCfgA
   , slotOff
   , someRegOf
@@ -163,7 +163,7 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
         Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) []
         Just us -> (finish (spRange offs bs0) (blocksFrom bs0 (L.dse cfgD us))) { frRewritten = us }
     where
-    cfgA = liveCfgA LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
+    cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                             , lcResults = \_ _ -> [], lcUnit = unitBits }
     scA = A.MkSpCfg (L.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
     -- Every use of a register that holds a frame address now says so itself.
@@ -176,7 +176,7 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
     -- what it expects to be kept.
     everything = M.keysSet (rmRegs rm)
     atReturn = S.fromList (rmRetRegs rm ++ rmRareRets rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
-    cfgD = (liveCfgA LiveCfg { lcRm = rm, lcAll = everything, lcAtRet = const atReturn, lcCallRd = const S.empty
+    cfgD = (liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = everything, lcAtRet = const atReturn, lcCallRd = const S.empty
                              , lcResults = \_ _ -> [], lcUnit = unitBits })
              { L.lcDrop = \_ e -> isJust (A.slotOff scA e) || case e of { AE.MemE _ a -> isJust (A.slotOff scA a); _ -> False } }
     offsetsA offs = M.fromList [ (toInteger a, st) | (a, st) <- M.toList offs ]

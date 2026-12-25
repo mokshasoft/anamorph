@@ -37,7 +37,7 @@ open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 
 -- What the code reads, P holds of (of no world).
-module ReadsOf (P : Name → Set) where
+module ReadsOf (cfg : LiveCfg) (P : Name → Set) where
   -- An expression that reads only such names.
   ReadP : Expr → Set
   ReadP e = ∀ n → n ∈N namesE e → P n
@@ -61,12 +61,12 @@ module ReadsOf (P : Name → Set) where
   ReadsOK : Stmt → Set
   ReadsOK (Assign _ e)      = ReadP e
   ReadsOK (Store a e)       = ReadP a × ReadP e
-  ReadsOK (Call t c args rs) = ReadP t × (ReadsP (map argVal args) × ((∀ r → In r (map argReg args) → P (regName r)) × ResP rs))
+  ReadsOK (Call t c args rs) = ReadP t × (ReadsP (map argVal args) × (CallP P cfg t args × ResP rs))
   ReadsOK _                 = ⊤
 
 module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (P : Name → Set) where
   open RegFile RF
-  open ReadsOf P public
+  open ReadsOf cfg P public
   module S  = Run cfg F RF Wd
   module SG = Graph cfg F RF Wd
   module T  = Run cfg F RF Wd′
@@ -85,9 +85,10 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   -- What each call needs, of the statement.
   record SameCall (t : Expr) (c : Conv) (args : List Arg) : Set where
     field
-      c-step : ∀ {tv avs σ τ σ′ ev} → Sm σ τ → S.evalS σ t ≡ just tv → done Wd tv (map argReg args) avs c σ σ′ ev
-             → Σ St (λ τ′ → done Wd′ tv (map argReg args) avs c τ τ′ ev × Sm σ′ τ′)
-      c-cut  : ∀ {tv avs σ τ ev} → Sm σ τ → S.evalS σ t ≡ just tv → cut Wd tv (map argReg args) avs c σ ev → cut Wd′ tv (map argReg args) avs c τ ev
+      c-reads : CallP P cfg t args
+      c-step : ∀ {tv gs vs σ τ σ′ ev} → (∀ r → In r gs → P (regName r)) → Sm σ τ → S.evalS σ t ≡ just tv → done Wd tv gs vs c σ σ′ ev
+             → Σ St (λ τ′ → done Wd′ tv gs vs c τ τ′ ev × Sm σ′ τ′)
+      c-cut  : ∀ {tv gs vs σ τ ev} → (∀ r → In r gs → P (regName r)) → Sm σ τ → S.evalS σ t ≡ just tv → cut Wd tv gs vs c σ ev → cut Wd′ tv gs vs c τ ev
   open SameCall public
 
   -- What each statement needs: it reads only such names; a call, its calls.
@@ -126,7 +127,7 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
             (S.put-ok σ rs σ (s-ok₁ q)) (S.put-ok τ rs τ (s-ok₂ q))
 
   call-fin : ∀ {τ t c args rs tv avs σ′ ev} → ResP rs → T.evalS τ t ≡ just tv → T.evalAll τ (map argVal args) ≡ just avs
-           → Σ St (λ τ′ → done Wd′ tv (map argReg args) avs c τ τ′ ev × Sm σ′ τ′) → (∀ x → In x rs → Fits (resVar x))
+           → Σ St (λ τ′ → done Wd′ tv (callGs cfg tv args avs) (callGv cfg (regs τ) tv args avs) c τ τ′ ev × Sm σ′ τ′) → (∀ x → In x rs → Fits (resVar x))
            → Σ St (λ τ′ → T.Exec1 τ (Call t c args rs) τ′ ev × Sm (S.afterCall rs σ′) τ′)
   call-fin {rs = rs} rp ht ha (τ′ , d , q′) fr = T.afterCall rs τ′ , T.xCall ht ha d fr , after-same rs rp q′
 
@@ -134,8 +135,11 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   stmt-same q pe (S.xAssign {r = r} {e} {v} h f) = _ , T.xAssign (trans (sym (ev-same q e pe)) h) f , set-same r v q
   stmt-same q (pa , pe) (S.xStore {a = a} {e} {x} {v} ha he) =
     _ , T.xStore (trans (sym (ev-same q a pa)) ha) (trans (sym (ev-same q e pe)) he) , store-same (bits (widthOf e)) x v q
-  stmt-same q (pt , pas , sc , rp) (S.xCall {t = t} {args = args} ht ha d fr) =
-    call-fin rp (trans (sym (ev-same q t pt)) ht) (trans (sym (evs-same q (map argVal args) pas)) ha) (c-step sc q ht d) fr
+  stmt-same {σ} {τ} q (pt , pas , sc , rp) (S.xCall {σ′ = σ′} {t = t} {c = c} {args = args} {tv = tv} {avs = avs} {ev = ev} ht ha d fr) =
+    call-fin rp (trans (sym (ev-same q t pt)) ht) (trans (sym (evs-same q (map argVal args) pas)) ha)
+      (subst (λ vs → Σ St (λ τ′ → done Wd′ tv (callGs cfg tv args avs) vs c τ τ′ ev × Sm σ′ τ′))
+             (callGv-P P cfg t args tv avs (regs σ) (regs τ) (c-reads sc) (S.tgt-of ht) (s-regs q))
+             (c-step sc (c-reads sc tv avs (S.tgt-of ht)) q ht d)) fr
   stmt-same q sc S.xComment   = _ , T.xComment , q
   stmt-same q sc S.xIntrinsic = _ , T.xIntrinsic , q
 
@@ -153,8 +157,11 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
     exec-two (τ₁ , x₁ , q₁) sc′ xs′ = exec-fin x₁ (exec-same q₁ sc′ xs′)
 
   cut1-same : ∀ {σ τ s e} → Sm σ τ → SameS s → S.Cut1 σ s e → T.Cut1 τ s e
-  cut1-same q (pt , pas , sc , rp) (S.xCallCut {t = t} {args = args} ht ha k) =
-    T.xCallCut (trans (sym (ev-same q t pt)) ht) (trans (sym (evs-same q (map argVal args) pas)) ha) (c-cut sc q ht k)
+  cut1-same {σ} {τ} q (pt , pas , sc , rp) (S.xCallCut {t = t} {c = c} {args = args} {tv = tv} {avs = avs} {ev = ev} ht ha k) =
+    T.xCallCut (trans (sym (ev-same q t pt)) ht) (trans (sym (evs-same q (map argVal args) pas)) ha)
+      (subst (λ vs → cut Wd′ tv (callGs cfg tv args avs) vs c τ ev)
+             (callGv-P P cfg t args tv avs (regs σ) (regs τ) (c-reads sc) (S.tgt-of ht) (s-regs q))
+             (c-cut sc (c-reads sc tv avs (S.tgt-of ht)) q ht k))
 
   cut-fin : ∀ {τ s ss τ₁ e e′} → T.Exec1 τ s τ₁ e → T.ExecCut τ₁ ss e′ → T.ExecCut τ (s ∷ ss) (e ++ˡ e′)
   cut-fin x₁ y = T.cThere x₁ y
@@ -228,7 +235,7 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   open SameWorld public
 
   world-calls : SameWorld → ∀ s → ReadsOK s → SameS s
-  world-calls W (Call t c args _) (pt , pas , pr , rp) = pt , pas , record { c-step = λ q _ d → w-step W pr q d ; c-cut = λ q _ k → w-cut W pr q k } , rp
+  world-calls W (Call t c args _) (pt , pas , pr , rp) = pt , pas , record { c-reads = pr ; c-step = λ g q _ d → w-step W g q d ; c-cut = λ g q _ k → w-cut W g q k } , rp
   world-calls W (Assign _ _)  h = h
   world-calls W (Store _ _)   h = h
   world-calls W Ret           h = tt
