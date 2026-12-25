@@ -41,6 +41,9 @@ open import Anamorph.Word.Insert using (ltb-t)
 byteN : (ℕ → ℤ) → ℕ → ℕ
 byteN μ a = mod2 8 (μ a)
 
+byte< : ∀ μ a → byteN μ a < 2 ^ 8
+byte< μ a = mod2-< 8 (μ a)
+
 -- The memory holds bytes.
 MemOk : (ℕ → ℤ) → Set
 MemOk μ = ∀ a → μ a ≡ + byteN μ a

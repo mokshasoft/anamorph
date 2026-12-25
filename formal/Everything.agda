@@ -87,6 +87,7 @@ import Anamorph.Flow.Bound.Link
 import Anamorph.Flow.Frame.Sp
 import Anamorph.Flow.Frame.Slots
 import Anamorph.Flow.Frame.Slots.Bytes
+import Anamorph.Flow.Frame.Slots.Region
 import Anamorph.Flow.Rets
 import Anamorph.Flow.Rets.Sound
 import Anamorph.Flow.Model
