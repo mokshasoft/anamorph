@@ -16,11 +16,12 @@ module Disasm.Decompile.Frame
   , stackResults
   ) where
 
+import qualified Anamorph.Flow.Frame.Slots as AS
 import qualified Anamorph.Flow.Frame.Sp as A
 import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine), dse)
-import qualified Anamorph.IR.Expr as AE (Expr(MemE))
+import qualified Anamorph.IR.Expr as AE (Expr(MemE), W(W16, W32, W64, W8))
 import qualified Anamorph.IR.Stmt as US (Block)
-import           Data.List (nub, tails)
+import           Data.List (nub, sortOn, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
@@ -412,7 +413,30 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
           -- caller that does not tell (one not decompiled)
           tells = shared && (escaped || or [ True | b <- bs1, Call _ _ args _ <- bStmts b, Arg r _ <- args, regName r == "@sp" ])
           restore t = case t of { TTRet _ | tells -> [Intrinsic "stack_sp = sp0"]; _ -> [] }
-      in Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
+          -- Step 3a, the Agda's (formal/Anamorph/Flow/Frame/Slots.agda,
+          -- plan 0.16): where the frame is plain (no save hidden, no stack
+          -- argument or result, in bytes, growing down), its regions are
+          -- the slots that overlap one another, each a variable where its
+          -- bytes make a width; the Agda checks them and rewrites.
+          plain = not escaped && unitBits == 8 && rmStackDown rm && null hidden && null passed && null stackRead && null leaves
+                  && and [ null (osLeaves (onStack (SomeExpr t))) | b <- bs1, Call t _ _ _ <- bStmts b ]
+                  && not (any (\(c, _, _) -> isIncoming rm c) accesses)
+          regionsA = [ AS.MkRegion c w (slotName rm c) | (c, e) <- components [ (c, c + unitsIn 8 n) | (c, n, _) <- accesses ]
+                                                       , Just w <- [lookup (e - c) [(1, AE.W8), (2, AE.W16), (4, AE.W32), (8, AE.W64)]] ]
+          viaAgda = if plain then AS.slotsRewrite scA regionsA (map blockU bs1) else Nothing
+          callsOnly st = case st of
+            Call t ks args res ->
+              [ Intrinsic (stackSpAt (stackBase rm ks (signedAt k k'))) | shared, Arg r k@(Const k') <- args, regName r == "@sp" ]
+              ++ [Call t ks [ a | a@(Arg r _) <- args, regName r /= "@sp" ] res]
+            _ -> [st]
+      in case viaAgda of
+       Just us ->
+         Frame [ b { bStmts = concatMap callsOnly (bStmts b) ++ restore (bTerm b) } | b <- blocksFrom bs1 us ] []
+               (M.fromList [ (AS.rgName g, fromInteger (8 * AS.bytesOf (AS.rgW g))) | g <- regionsA ])
+               (M.fromList [ (AS.rgName g, AS.rgOff g) | g <- regionsA ])
+               [] atEntry Nothing range [] escaped
+       Nothing ->
+        Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])
                stackRead
                atEntry
@@ -496,6 +520,13 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
       MemE a | isJust (slotOff a) -> False
       RegE r -> regName r == "sp0"
       _ -> or [ exprEscapes x | SomeExpr x <- children e ]
+
+-- | Intervals that overlap, joined: each (start, end) of a group.
+components :: [(Integer, Integer)] -> [(Integer, Integer)]
+components = foldr join [] . sortOn fst . nub
+  where
+    join (a, b) ((c, d) : rest) | c < b = (a, max b d) : rest
+    join x rest = x : rest
 
 -- | The pseudo-register a call carries its stack depth in, until the frame
 -- pass turns that into the call's stack arguments.

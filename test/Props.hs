@@ -53,9 +53,11 @@ import           Disasm.Decompile.Flow
   , threadJumps
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frBlocks, frNote, frSaved)
+  ( Frame(frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots)
   , OnStack(OnStack)
   , framePass
+  , slotName
+  , stackArg
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.RunC (runC)
@@ -85,7 +87,7 @@ import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
   , Event
   , Outcome(Done, OutOfFuel, Undefined)
-  , St(stMem, stRegInit)
+  , St(stMem, stMemInit, stRegInit)
   , evalE
   , initSt
   , runBlocks
@@ -836,13 +838,14 @@ instance Arbitrary FProg where
     body <- mapM (genFBlock n) [0 .. n - 1]
     -- the frame filled first, so no slot is read before it is written
     fill <- vectorOf 4 (elements tRegs)
+    saving <- choose (False, True)
     -- and r3, which calls keep, saved past it and put back at each return
     let pro = Block fEntry ([T.Set fSp (T.Bin T.Sub (T.RegE fSp) (T.cnst (fSize + 8)))]
                             ++ [ T.Store (fSlot (8 * k)) (T.RegE r) | (k, r) <- zip [0 ..] fill ]
-                            ++ [ T.Store (fSlot fSize) (T.RegE (tRegs !! 3)) ]) (TTFall (addr 0))
+                            ++ [ T.Store (fSlot fSize) (T.RegE (tRegs !! 3)) | saving ]) (TTFall (addr 0))
         epi b = case bTerm b of
-          TTRet _ -> b { bStmts = bStmts b ++ [ T.Set (tRegs !! 3) (T.MemE (fSlot fSize))
-                                                , T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst (fSize + 8))) ] }
+          TTRet _ -> b { bStmts = bStmts b ++ [ T.Set (tRegs !! 3) (T.MemE (fSlot fSize)) | saving ]
+                                           ++ [ T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst (fSize + 8))) ] }
           _ -> b
     pure (FProg (pro : map epi body))
   shrink (FProg bs) =
@@ -912,7 +915,13 @@ propFrame (FProg tbs) rs =
       out = frBlocks fr
       st0 = toSt rs
       spV = 0x100000
-      st  = st0 { stRegInit = \r -> if r == "sp" || r == "sp0" then spV else stRegInit st0 r }
+      -- (a slot's variable starts as the bytes there, as the slot did, read
+      -- before written or not; a stack argument read is a parameter after,
+      -- the bytes the caller left there)
+      bytesAt c n = sum [ stMemInit st0 (spV + c + i) `mod` 256 * 256 ^ i | i <- [0 .. toInteger n `div` 8 - 1] ]
+      initial = M.fromList ([ (nm, bytesAt c n) | (nm, c) <- M.toList (frSlots fr), Just n <- [M.lookup nm (frLocals fr)] ]
+                            ++ [ (stackArg (slotName fRm c), bytesAt c n) | (c, n) <- frIncoming fr ])
+      st  = st0 { stRegInit = \r -> if r == "sp" || r == "sp0" then spV else M.findWithDefault (stRegInit st0 r) r initial }
       -- (the lowered IR wraps a value at its register's width: a slot's
       -- variable has its own)
       widths = M.fromList [ (T.regName r, T.bitsW (T.regW r)) | b <- out, T.Set r _ <- bStmts b ]
@@ -925,7 +934,9 @@ propFrame (FProg tbs) rs =
       ref = run cfg (map (lowered . onWholes) tbs)
       after = run cfg { cfgClobber = const [] } (map (junkAfterCalls . lowered . onWholes) out)
   in case ref of
-       Obs{} -> label (maybe (if null (frSaved fr) then "slots variables" else "slots variables, a save hidden") (const "frame left as memory") (frNote fr))
+       Obs{} -> label (maybe (if not (null (frSaved fr)) then "slots variables, a save hidden"
+                              else if all (\b -> null [ () | T.Set r (T.Bin T.Or _ _) <- bStmts b, take 6 (T.regName r) == "local_" ]) out
+                                   then "slots variables, no merge" else "slots variables, merged (the Agda's)") (const "frame left as memory") (frNote fr))
               $ counterexample (maybe "" ("frame: " ++) (frNote fr) ++ "\noutput:\n" ++ intercalate "\n" (map show out)
                                 ++ "\nbefore: " ++ show ref ++ "\nafter:  " ++ show after) (after == ref)
        _ -> property Discard
