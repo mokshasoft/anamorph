@@ -88,9 +88,13 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   (ovR      : ∀ g r → In g gs → (regName r ≡ rgName g → ⊥) → rgName g ∉N lcOverlaps cfg (regName r))
   (ovV      : ∀ g n → In g gs → (n ≡ rgName g → ⊥) → n ∉N lcOverlaps cfg (rgName g))
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
-  (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
+  (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
+  -- what the run gives of each call's result (the link's: the callee's
+  -- run under the stack discipline, an external call's footprint)
+  (AccW : ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
+  (AccK : ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
 
-  open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV sigNV public
+  open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV sigNV AccW AccK public
   open Graph cfg F RF Wld
   module OG = Graph cfg F RF Wld′
 
@@ -106,11 +110,11 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
 
   AccX : ∀ {σ ss σ″ e} → I.Exec σ ss σ″ e → Set
   AccX RunCore.xNil = ⊤
-  AccX (RunCore.xCons {σ = σ} {s = s} x xs) = AccS σ s × AccX xs
+  AccX (RunCore.xCons {σ = σ} {s = s} x xs) = AccS σ s × (AccE x × AccX xs)
 
   AccC : ∀ {σ ss e} → I.ExecCut σ ss e → Set
-  AccC (RunCore.cHere {σ = σ} {s = s} c)      = AccS σ s
-  AccC (RunCore.cThere {σ = σ} {s = s} x xs) = AccS σ s × AccC xs
+  AccC (RunCore.cHere {σ = σ} {s = s} c)      = AccS σ s × AccE1 c
+  AccC (RunCore.cThere {σ = σ} {s = s} x xs) = AccS σ s × (AccE x × AccC xs)
 
   consX : ∀ {τ s′ ss′ σ′ σ″ e₁ e₂ d₁ d₂} → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e₁ × SR d₁ σ′ τ′)
         → (∀ {τ′} → SR d₁ σ′ τ′ → Σ St (λ τ″ → O.Exec τ′ ss′ τ″ e₂ × SR d₂ σ″ τ″))
@@ -134,15 +138,15 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
        → (x : I.Exec σ ss σ″ e) → AccX x
        → Σ St (λ τ″ → O.Exec τ (HP.map (slotStmt sc gs so) ss) τ″ e × SR (endD ds ss) σ″ τ″)
   simX {τ = τ} t R ok lv pl RunCore.xNil tt = τ , RunCore.xNil , R
-  simX t R ok lv (p , pl) (RunCore.xCons {s = s} {ss = ss} x xs) (a , ax) =
-    consX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p x)
+  simX t R ok lv (p , pl) (RunCore.xCons {s = s} {ss = ss} x xs) (a , aw , ax) =
+    consX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p x aw)
           (λ R′ → simX t R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) (&&-r _ _ lv) pl xs ax)
 
   cutX : ∀ {ds σ τ} {ss : List Stmt} {e} t → SR ds σ τ → all (stmtOkS sc gs so) ss ≡ True → liveRun sc gs so ds ss t ≡ True → PremL ss
        → (c : I.ExecCut σ ss e) → AccC c → O.ExecCut τ (HP.map (slotStmt sc gs so) ss) e
-  cutX t R ok lv (p , pl) (RunCore.cHere {s = s} c) a = RunCore.cHere (cut1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p c)
-  cutX t R ok lv (p , pl) (RunCore.cThere {s = s} {ss = ss} x xs) (a , ax) =
-    thereX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p x)
+  cutX t R ok lv (p , pl) (RunCore.cHere {s = s} c) (a , ak) = RunCore.cHere (cut1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p c ak)
+  cutX t R ok lv (p , pl) (RunCore.cThere {s = s} {ss = ss} x xs) (a , aw , ax) =
+    thereX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p x aw)
            (λ R′ → cutX t R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) (&&-r _ _ lv) pl xs ax)
 
   -- ---------------------------------------------------------------------------

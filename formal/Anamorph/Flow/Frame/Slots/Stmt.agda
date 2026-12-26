@@ -107,7 +107,11 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   (ovV      : ∀ g n → In g gs → (n ≡ rgName g → ⊥) → n ∉N lcOverlaps cfg (rgName g))
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   -- a signature's parameters none of the regions' variables
-  (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
+  (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
+  -- what the run gives of each call's result (the link's: the callee's
+  -- run under the stack discipline, an external call's footprint)
+  (AccW : ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
+  (AccK : ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
 
   open StoreRel cfg F RF sc gs s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV public
   open Syn sc gs public using (L; wd-loads; slot-loads)
@@ -145,15 +149,26 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   CallS : Expr → Conv → List Arg → Set
   CallS t c xs = ∀ {ds tv avs avs′ σ τ σ′ ev} → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
-          → World.done Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ σ′ ev
+          → (dn : World.done Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ σ′ ev) → AccW dn
           → Σ St (λ τ′ → World.done Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′)
                                        (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ τ′ ev × SR (ds HP.++ slotRegions gs so t c xs) σ′ τ′ × GotV t c xs σ′ τ′)
 
   CutS : Expr → Conv → List Arg → Set
   CutS t c xs = ∀ {ds tv avs avs′ σ τ ev} → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
-          → World.cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev
+          → (k : World.cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev) → AccK k
           → World.cut Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′) (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ ev
+
+  -- What the run gives of a statement's call.
+  AccE : ∀ {σ s σ′ ev} → I.Exec1 σ s σ′ ev → Set
+  AccE (RunCore.xCall _ _ dn _) = AccW dn
+  AccE (RunCore.xAssign _ _)    = ⊤
+  AccE (RunCore.xStore _ _)     = ⊤
+  AccE RunCore.xComment         = ⊤
+  AccE RunCore.xIntrinsic       = ⊤
+
+  AccE1 : ∀ {σ s ev} → I.Cut1 σ s ev → Set
+  AccE1 (RunCore.xCallCut _ _ k) = AccK k
 
   -- A call's: its world's.
   Prem : Stmt → Set
@@ -376,35 +391,35 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
         → SR (deadStore sc gs ds a e) σ′ τ′
   ds-of {σ′} {τ′} ds a e R = subst (λ w → SR (HP.maybe ds (λ c → dsR ds w (regionAt gs c (bytesOf w))) (slotOff sc a)) σ′ τ′) (wd-loads e) R
 
-  sim1 : ∀ {ds σ τ s σ′ ev} → SR ds σ τ → stmtOkS sc gs so s ≡ True → stmtLive sc gs so ds s ≡ True → AccS σ s → Prem s → I.Exec1 σ s σ′ ev
+  sim1 : ∀ {ds σ τ s σ′ ev} → SR ds σ τ → stmtOkS sc gs so s ≡ True → stmtLive sc gs so ds s ≡ True → AccS σ s → Prem s → (x : I.Exec1 σ s σ′ ev) → AccE x
        → Σ St (λ τ′ → O.Exec1 τ (slotStmt sc gs so s) τ′ ev × SR (slotDead sc gs so ds s) σ′ τ′)
-  sim1 {ds} {σ} {τ} R ok lv acc pm (RunCore.xAssign {r = r} {e = e} {v = v} h fr) =
+  sim1 {ds} {σ} {τ} R ok lv acc pm (RunCore.xAssign {r = r} {e = e} {v = v} h fr) _ =
     st (RegFile.write RF r v (regs τ)) (bytes τ) ,
     O.xAssign (trans (At.sim-e R e (&&-r _ _ ok) lv acc) h) fr ,
     assign-code R r v (codeR-nv r (&&-l _ _ ok))
-  sim1 {ds} {σ} {τ} R ok lv (aa , ac , ae) pm (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) =
+  sim1 {ds} {σ} {τ} R ok lv (aa , ac , ae) pm (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) _ =
     sr-map (ds-of ds a e)
       (store-m R a e x v (slotOff sc a) refl (&&-l (addrOkS sc gs a e) _ ok) (&&-l (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) (&&-r (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok))
                (lm-of ds a e lv) (&&-r _ _ lv) aa ac ae ha he)
-  sim1 {ds} {σ} {τ} R ok lv (at , aas , avs′ , hy) (cs , ct) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) =
-    putRes (proj₁ (cs R hx hy dn)) (rs HP.++ gotRes gs so t c xs) (proj₁ (cs R hx hy dn)) ,
+  sim1 {ds} {σ} {τ} R ok lv (at , aas , avs′ , hy) (cs , ct) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) aw =
+    putRes (proj₁ (cs R hx hy dn aw)) (rs HP.++ gotRes gs so t c xs) (proj₁ (cs R hx hy dn aw)) ,
     O.xCall (trans (At.sim-e R t (ok-t t c xs rs ok) (&&-l _ _ lv) at) ht)
             (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) (&&-r _ _ lv) aas) hy)
-            (subst₂ (λ G V → World.done Wld′ tv G V c τ (proj₁ (cs R hx hy dn)) _) (gs-eq (xs HP.++ stkArgs sc so t c xs) tv avs′)
+            (subst₂ (λ G V → World.done Wld′ tv G V c τ (proj₁ (cs R hx hy dn aw)) _) (gs-eq (xs HP.++ stkArgs sc so t c xs) tv avs′)
                     (gv-eq R (xs HP.++ stkArgs sc so t c xs) tv avs′)
-                    (proj₁ (proj₂ (cs R hx hy dn))))
+                    (proj₁ (proj₂ (cs R hx hy dn aw))))
             (fits-got t c xs rs fr) ,
-    subst (SR (slotDead sc gs so ds (Call t c xs rs)) (putRes σ′ rs σ′)) (sym (put-app (proj₁ (cs R hx hy dn)) rs (gotRes gs so t c xs) (proj₁ (cs R hx hy dn))))
-          (got-sr (proj₁ (cs R hx hy dn)) (gotRes gs so t c xs)
-                  (after-sr (proj₁ (proj₂ (proj₂ (cs R hx hy dn)))) rs (rr-nv rs (ok-r t c xs rs ok)) (res-nv rs (ok-r t c xs rs ok)))
-                  (got-h {σ′} {proj₁ (cs R hx hy dn)} t c xs rs (proj₂ (proj₂ (proj₂ (cs R hx hy dn))))))
-  sim1 {ds} {σ} {τ} R ok lv acc pm RunCore.xComment   = τ , RunCore.xComment , R
-  sim1 {ds} {σ} {τ} R ok lv acc pm RunCore.xIntrinsic = τ , RunCore.xIntrinsic , R
+    subst (SR (slotDead sc gs so ds (Call t c xs rs)) (putRes σ′ rs σ′)) (sym (put-app (proj₁ (cs R hx hy dn aw)) rs (gotRes gs so t c xs) (proj₁ (cs R hx hy dn aw))))
+          (got-sr (proj₁ (cs R hx hy dn aw)) (gotRes gs so t c xs)
+                  (after-sr (proj₁ (proj₂ (proj₂ (cs R hx hy dn aw)))) rs (rr-nv rs (ok-r t c xs rs ok)) (res-nv rs (ok-r t c xs rs ok)))
+                  (got-h {σ′} {proj₁ (cs R hx hy dn aw)} t c xs rs (proj₂ (proj₂ (proj₂ (cs R hx hy dn aw))))))
+  sim1 {ds} {σ} {τ} R ok lv acc pm RunCore.xComment _   = τ , RunCore.xComment , R
+  sim1 {ds} {σ} {τ} R ok lv acc pm RunCore.xIntrinsic _ = τ , RunCore.xIntrinsic , R
 
-  cut1 : ∀ {ds σ τ s ev} → SR ds σ τ → stmtOkS sc gs so s ≡ True → stmtLive sc gs so ds s ≡ True → AccS σ s → Prem s → I.Cut1 σ s ev → O.Cut1 τ (slotStmt sc gs so s) ev
-  cut1 {ds} {σ} {τ} R ok lv (at , aas , avs′ , hy) (cs , ct) (RunCore.xCallCut {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx k) =
+  cut1 : ∀ {ds σ τ s ev} → SR ds σ τ → stmtOkS sc gs so s ≡ True → stmtLive sc gs so ds s ≡ True → AccS σ s → Prem s → (k : I.Cut1 σ s ev) → AccE1 k → O.Cut1 τ (slotStmt sc gs so s) ev
+  cut1 {ds} {σ} {τ} R ok lv (at , aas , avs′ , hy) (cs , ct) (RunCore.xCallCut {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx k) ak =
     O.xCallCut (trans (At.sim-e R t (ok-t t c xs rs ok) (&&-l _ _ lv) at) ht)
                (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) (&&-r _ _ lv) aas) hy)
                (subst₂ (λ G V → World.cut Wld′ tv G V c τ _) (gs-eq (xs HP.++ stkArgs sc so t c xs) tv avs′)
                        (gv-eq R (xs HP.++ stkArgs sc so t c xs) tv avs′)
-                       (ct R hx hy k))
+                       (ct R hx hy k ak))

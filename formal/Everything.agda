@@ -124,6 +124,7 @@ import Anamorph.Flow.Frame.Sp.Sound
 import Anamorph.Flow.Frame.Sp.Link
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
+import Anamorph.Flow.Sem.LinkP
 import Anamorph.Flow.Sem.Ret
 import Anamorph.Flow.Sem.SameLink
 import Anamorph.Flow.Sem.CallDep
