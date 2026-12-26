@@ -110,8 +110,8 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
   -- what the run gives of each call's result (the link's: the callee's
   -- run under the stack discipline, an external call's footprint)
-  (AccW : ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
-  (AccK : ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
+  (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
 
   open StoreRel cfg F RF sc gs s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV public
   open Syn sc gs public using (L; wd-loads; slot-loads)
@@ -149,26 +149,26 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   CallS : Expr → Conv → List Arg → Set
   CallS t c xs = ∀ {ds tv avs avs′ σ τ σ′ ev} → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
-          → (dn : World.done Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ σ′ ev) → AccW dn
+          → (dn : World.done Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ σ′ ev) → AccW t c xs dn
           → Σ St (λ τ′ → World.done Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′)
                                        (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ τ′ ev × SR (ds HP.++ slotRegions gs so t c xs) σ′ τ′ × GotV t c xs σ′ τ′)
 
   CutS : Expr → Conv → List Arg → Set
   CutS t c xs = ∀ {ds tv avs avs′ σ τ ev} → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
-          → (k : World.cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev) → AccK k
+          → (k : World.cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev) → AccK t c xs k
           → World.cut Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′) (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ ev
 
   -- What the run gives of a statement's call.
   AccE : ∀ {σ s σ′ ev} → I.Exec1 σ s σ′ ev → Set
-  AccE (RunCore.xCall _ _ dn _) = AccW dn
+  AccE (RunCore.xCall {t = t} {c = c} {args = xs} _ _ dn _) = AccW t c xs dn
   AccE (RunCore.xAssign _ _)    = ⊤
   AccE (RunCore.xStore _ _)     = ⊤
   AccE RunCore.xComment         = ⊤
   AccE RunCore.xIntrinsic       = ⊤
 
   AccE1 : ∀ {σ s ev} → I.Cut1 σ s ev → Set
-  AccE1 (RunCore.xCallCut _ _ k) = AccK k
+  AccE1 (RunCore.xCallCut {t = t} {c = c} {args = xs} _ _ k) = AccK t c xs k
 
   -- A call's: its world's.
   Prem : Stmt → Set

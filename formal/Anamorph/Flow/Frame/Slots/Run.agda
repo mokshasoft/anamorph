@@ -91,8 +91,8 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
   -- what the run gives of each call's result (the link's: the callee's
   -- run under the stack discipline, an external call's footprint)
-  (AccW : ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
-  (AccK : ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
+  (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
 
   open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV sigNV AccW AccK public
   open Graph cfg F RF Wld

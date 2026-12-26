@@ -53,8 +53,8 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
   -- what the run gives of each call's result
-  (AccW : ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
-  (AccK : ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
+  (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
 
   sok : slotsOk sc gs so bs ≡ True
   sok = proj₁ (rw-b (slotsOk sc gs so bs) hr)

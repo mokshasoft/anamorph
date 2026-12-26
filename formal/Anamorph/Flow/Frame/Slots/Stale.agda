@@ -116,12 +116,12 @@ open import Anamorph.Flow.Live using (byAddr)
 
 module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (g : ℕ → Bool)
   -- what the run gives of each call's result
-  (AccW : ∀ {tv gs avs c σ σ′ ev} → done Wld tv gs avs c σ σ′ ev → Set)
-  (AccK : ∀ {tv gs avs c σ ev} → cut Wld tv gs avs c σ ev → Set)
+  (AccW : Expr → Conv → List Arg → ∀ {tv gs avs c σ σ′ ev} → done Wld tv gs avs c σ σ′ ev → Set)
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs avs c σ ev} → cut Wld tv gs avs c σ ev → Set)
   -- a call from states alike: alike after, the same events
-  (callA : ∀ {tv gs vs c σ τ σ′ ev} → StaleE.Alike F g σ τ → (d : done Wld tv gs vs c σ σ′ ev) → AccW d
+  (callA : ∀ {t xs tv gs vs c σ τ σ′ ev} → StaleE.Alike F g σ τ → (d : done Wld tv gs vs c σ σ′ ev) → AccW t c xs d
          → Σ St (λ τ′ → done Wld′ tv gs vs c τ τ′ ev × StaleE.Alike F g σ′ τ′))
-  (cutA  : ∀ {tv gs vs c σ τ ev} → StaleE.Alike F g σ τ → (k : cut Wld tv gs vs c σ ev) → AccK k → cut Wld′ tv gs vs c τ ev) where
+  (cutA  : ∀ {t xs tv gs vs c σ τ ev} → StaleE.Alike F g σ τ → (k : cut Wld tv gs vs c σ ev) → AccK t c xs k → cut Wld′ tv gs vs c τ ev) where
 
   open StaleE F g
   open RegFile RF
@@ -148,14 +148,14 @@ module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   AvS σ (Todo _ _)       = ⊤
 
   AccE : ∀ {σ s σ′ ev} → I.Exec1 σ s σ′ ev → Set
-  AccE (RunCore.xCall _ _ dn _) = AccW dn
+  AccE (RunCore.xCall {t = t} {c = c} {args = xs} _ _ dn _) = AccW t c xs dn
   AccE (RunCore.xAssign _ _)    = ⊤
   AccE (RunCore.xStore _ _)     = ⊤
   AccE RunCore.xComment         = ⊤
   AccE RunCore.xIntrinsic       = ⊤
 
   AccE1 : ∀ {σ s ev} → I.Cut1 σ s ev → Set
-  AccE1 (RunCore.xCallCut _ _ k) = AccK k
+  AccE1 (RunCore.xCallCut {t = t} {c = c} {args = xs} _ _ k) = AccK t c xs k
 
   put-alike : ∀ {σc τc} → Alike σc τc → ∀ rs → Alike (I.putRes σc rs σc) (O.putRes τc rs τc)
   put-alike {σc} {τc} R rs =
