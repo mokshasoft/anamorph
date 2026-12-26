@@ -44,7 +44,7 @@ the library; there is none. Each entry says how it is tested.
   (`Flow.Bound`), and framePass's first step, the stack pointer as sp0 plus
   an offset (`Flow.Frame.Sp`). The
   other passes, the lifters, and the C printer are tested by the round
-  trips and the property tests, not proved (plan 0.16, sections 3 to 5).
+  trips and the property tests, not proved (plan 0.16, sections 3 and 4; the lifters, plan 0.18).
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
   `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate`, `Webs.hs`'s
   `splitPointers`, `Cases.hs`'s `casesFromTests`, `Tables.hs`'s
@@ -396,7 +396,7 @@ in a state whose registers are in range (`Ok`).
 
 The same trimming in `functionCode`, which decides where a function's
 code ends (a table read past its end), is not checked: it is part of
-the lifting, before the IR the passes are proved on (section 5).
+the lifting, before the IR the passes are proved on (plan 0.18).
 
 ## framePass, the stack pointer: premises of its theorem
 
@@ -689,4 +689,4 @@ listed; and a function's results are among what a call to it clobbers.
   printer: section 4). Where a
   function's code ends (`functionCode`, with its table bounds).
 - The C semantics and the printer (section 4), the bytes to the IR
-  (section 5).
+  (plan 0.18).
