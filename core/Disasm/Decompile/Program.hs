@@ -72,7 +72,7 @@ import           Disasm.Decompile.Flow
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frSlots)
+  ( Frame(frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frSlotCheck, frSlots)
   , OnStack(OnStack)
   , framePass
   , stackResults
@@ -169,10 +169,20 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- through one may reach any function whose address is taken: step 3's
     -- link, 4), and checked so by the Agda (if not, every frame is the
     -- shared stack's)
-    reached = let r = grow (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra, frEscaped (frameWith taken f) ])
+    -- (seeded too by a function whose calls' slots fail the program's
+    -- check: a callee's own slots not among those it passes and takes back,
+    -- step 3's link; checked again of the functions left, every frame the
+    -- shared stack's if not)
+    reached = let r = grow (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
+                                           , frEscaped (frameWith taken f) || not (slotsOkAt ownAll f) ])
+                  ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
               in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
                                  (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
+                    && and [ slotsOkAt (ownIn r) f | f <- M.keys blocksOf, f `S.notMember` r ]
                    then r else M.keysSet blocksOf
+    slotsOkAt own f = maybe True (\(chk, _) -> chk (map toInteger (S.toList pointedTo)) own) (frSlotCheck (frameWith taken f))
+    ownAll e = maybe [] snd (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
+    justKey f = if f `M.member` blocksOf then Just f else Nothing
     grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]
                                , if any (`S.member` r) pointedTo then indirect else S.empty ]
              in if r' == r then r else grow r'

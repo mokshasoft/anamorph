@@ -11,6 +11,37 @@ import           Anamorph.IR.Stmt
 isSlot :: String -> Bool
 isSlot n = (Prelude.==) n "@sp" || (Prelude.==) (take 4 n) "stk."
 
+hexDigit :: Char -> Maybe Integer
+hexDigit '0' = Just 0
+hexDigit '1' = Just 1
+hexDigit '2' = Just 2
+hexDigit '3' = Just 3
+hexDigit '4' = Just 4
+hexDigit '5' = Just 5
+hexDigit '6' = Just 6
+hexDigit '7' = Just 7
+hexDigit '8' = Just 8
+hexDigit '9' = Just 9
+hexDigit 'a' = Just 10
+hexDigit 'b' = Just 11
+hexDigit 'c' = Just 12
+hexDigit 'd' = Just 13
+hexDigit 'e' = Just 14
+hexDigit 'f' = Just 15
+hexDigit _ = Nothing
+
+hexNum :: Integer -> [Char] -> Maybe Integer
+hexNum acc [] = Just acc
+hexNum acc (c : cs)
+  = maybe Nothing (\ d -> hexNum (acc * 16 + d) cs) (hexDigit c)
+
+nameOff :: String -> Maybe Integer
+nameOff ('s' : ('t' : ('k' : ('.' : ('m' : (d : ds))))))
+  = maybe Nothing (\ n -> Just (negate n)) (hexNum 0 (d : ds))
+nameOff ('s' : ('t' : ('k' : ('.' : (d : ds)))))
+  = hexNum 0 (d : ds)
+nameOff _ = Nothing
+
 sameReg :: Reg -> Reg -> Bool
 sameReg r s
   = (Prelude.==) (regName r) (regName s) && eqW (regW r) (regW s)

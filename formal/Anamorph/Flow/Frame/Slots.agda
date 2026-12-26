@@ -29,6 +29,7 @@ open import Anamorph.Flow.Prop using (regsOf; mapStmtE; mapTerm)
 open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; sp0Name; sp0Of; constOf; mapE; regsIn)
+open import Anamorph.Flow.FixCall using (nameOff)
 
 -- A region of the frame that is a variable: sp0 + rgOff, rgW wide.
 record Region : Set where
@@ -534,3 +535,50 @@ reachedOk calls indirect pointed reached =
   all (λ fc → elem (fst fc) reached || not (any (λ g → elem g reached) (snd fc))) calls
   && (not (any (λ g → elem g reached) pointed) || all (λ f → elem f reached) indirect)
 {-# COMPILE AGDA2HS reachedOk #-}
+
+-- ---------------------------------------------------------------------------
+-- The program's (plan 0.16, step 3's link): a callee writes its own slots,
+-- its caller counts dead after the call those it passes and takes back.
+-- At each call of a function of (1): (a) each such slot's name gives its
+-- offset from the callee's entry stack pointer (the caller's offset less
+-- the call's base: its depth and the convention's push, toward the
+-- stack's growth); (b) the callee's own slots (a call by address), or
+-- those of every function whose address is taken (through a pointer), are
+-- among them. `own` gives the own slots of the functions of (1).
+
+slotName1 : (Conv → Integer) → Bool → Integer → Conv → Integer × Reg → Bool
+slotName1 push down k c oc =
+  maybe False (λ n → n == fst oc - (if down then k - push c else k + push c)) (nameOff (regName (snd oc)))
+{-# COMPILE AGDA2HS slotName1 #-}
+
+coversOwn : List (Integer × Reg) → Integer × W → Bool
+coversOwn ps cw = any (λ oc → nameOff (regName (snd oc)) == Just (fst cw) && eqW (regW (snd oc)) (snd cw)) ps
+{-# COMPILE AGDA2HS coversOwn #-}
+
+callTargets : List Integer → Expr → List Integer
+callTargets _       (Const _ v) = v ∷ []
+callTargets pointed _           = pointed
+{-# COMPILE AGDA2HS callTargets #-}
+
+callSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → FrameIO → Expr → Conv → Integer → Bool
+callSlotsOk push down pointed own so t c k =
+  all (slotName1 push down k c) (fiStk so t c k ++ fiGot so t c k)
+  && all (λ e → all (coversOwn (fiStk so t c k ++ fiGot so t c k)) (own e)) (callTargets pointed t)
+{-# COMPILE AGDA2HS callSlotsOk #-}
+
+stmtSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → FrameIO → Stmt → Bool
+stmtSlotsOk push down pointed own so (Call t c xs _) = maybe True (callSlotsOk push down pointed own so t c) (depthOf xs)
+stmtSlotsOk _    _    _       _   _  (Assign _ _)    = True
+stmtSlotsOk _    _    _       _   _  (Store _ _)     = True
+stmtSlotsOk _    _    _       _   _  (IfGoto _ _)    = True
+stmtSlotsOk _    _    _       _   _  (Switch _ _)    = True
+stmtSlotsOk _    _    _       _   _  Ret             = True
+stmtSlotsOk _    _    _       _   _  (Goto _)        = True
+stmtSlotsOk _    _    _       _   _  (Intrinsic _)   = True
+stmtSlotsOk _    _    _       _   _  (Comment _)     = True
+stmtSlotsOk _    _    _       _   _  (Todo _ _)      = True
+{-# COMPILE AGDA2HS stmtSlotsOk #-}
+
+callerSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → FrameIO → List Block → Bool
+callerSlotsOk push down pointed own so bs = all (λ b → all (stmtSlotsOk push down pointed own so) (bStmts b)) bs
+{-# COMPILE AGDA2HS callerSlotsOk #-}

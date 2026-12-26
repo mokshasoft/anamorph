@@ -61,7 +61,7 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Agda.Builtin.Char using (Char; primCharToNat)
 open import Data.Maybe.Base using () renaming (maybe′ to maybeD)
-open import Anamorph.Flow.FixCall using (isSlot)
+open import Anamorph.Flow.FixCall using (isSlot; nameOff)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcParts; lcAll; lcOverlaps; lcRegAt)
 open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; eqS)
 open import Anamorph.Prim.Names using (memberN)
@@ -120,22 +120,10 @@ sp0Name = "sp0"
 
 -- A slot argument's offset from the callee's entry stack pointer: its name
 -- says it (`stk.<hex>`, `stk.m<hex>` below it: Frame.hs's `stackArg` of
--- `slotName`, the convention's naming).
-hexOf : Char → Maybe ℕ
-hexOf ch = DB.if (48 ℕ.≤ᵇ primCharToNat ch) DB.∧ (primCharToNat ch ℕ.≤ᵇ 57) then just (primCharToNat ch ℕ.∸ 48)
-           else (DB.if (97 ℕ.≤ᵇ primCharToNat ch) DB.∧ (primCharToNat ch ℕ.≤ᵇ 102) then just (primCharToNat ch ℕ.∸ 87) else nothing)
-
-hexNum : ℕ → List Char → Maybe ℕ
-hexNum acc []       = just acc
-hexNum acc (c ∷ cs) = hexOf c >>= λ d → hexNum (acc ℕ.* 16 ℕ.+ d) cs
-
-slotChars : List Char → Maybe ℤ
-slotChars ('s' ∷ 't' ∷ 'k' ∷ '.' ∷ 'm' ∷ d ∷ ds) = hexNum 0 (d ∷ ds) >>= λ n → just (ℤ.- (+ n))
-slotChars ('s' ∷ 't' ∷ 'k' ∷ '.' ∷ d ∷ ds)       = hexNum 0 (d ∷ ds) >>= λ n → just (+ n)
-slotChars _                                      = nothing
-
+-- `slotName`, the convention's naming; FixCall's nameOff, compiled: the
+-- check of the program reads it alike).
 slotOffOf : Name → Maybe ℤ
-slotOffOf n = slotChars n
+slotOffOf n = HM.maybe nothing just (nameOff n)
 
 -- A call's slot arguments, each in its slot from the callee's entry stack
 -- pointer (of w bits), as the machine's caller leaves them (plan 0.16, step

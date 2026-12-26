@@ -1,6 +1,7 @@
 module Anamorph.Flow.Frame.Slots where
 
 import           Anamorph.Flow.Cases (typedE)
+import           Anamorph.Flow.FixCall (nameOff)
 import           Anamorph.Flow.Frame.Sp
   ( SpCfg(scSp)
   , constOf
@@ -537,4 +538,65 @@ reachedOk calls indirect pointed reached
       &&
       (not (any (\ g -> elem g reached) pointed) ||
          all (\ f -> elem f reached) indirect)
+
+slotName1 ::
+          (Conv -> Integer) ->
+            Bool -> Integer -> Conv -> (Integer, Reg) -> Bool
+slotName1 push down k c oc
+  = maybe False
+      (\ n ->
+         (Prelude.==) n (fst oc - if down then k - push c else k + push c))
+      (nameOff (regName (snd oc)))
+
+coversOwn :: [(Integer, Reg)] -> (Integer, W) -> Bool
+coversOwn ps cw
+  = any
+      (\ oc ->
+         (Prelude.==) (nameOff (regName (snd oc))) (Just (fst cw)) &&
+           eqW (regW (snd oc)) (snd cw))
+      ps
+
+callTargets :: [Integer] -> Expr -> [Integer]
+callTargets _ (Const _ v) = [v]
+callTargets pointed _ = pointed
+
+callSlotsOk ::
+            (Conv -> Integer) ->
+              Bool ->
+                [Integer] ->
+                  (Integer -> [(Integer, W)]) ->
+                    FrameIO -> Expr -> Conv -> Integer -> Bool
+callSlotsOk push down pointed own so t c k
+  = all (slotName1 push down k c) (fiStk so t c k ++ fiGot so t c k)
+      &&
+      all
+        (\ e -> all (coversOwn (fiStk so t c k ++ fiGot so t c k)) (own e))
+        (callTargets pointed t)
+
+stmtSlotsOk ::
+            (Conv -> Integer) ->
+              Bool ->
+                [Integer] -> (Integer -> [(Integer, W)]) -> FrameIO -> Stmt -> Bool
+stmtSlotsOk push down pointed own so (Call t c xs _)
+  = maybe True (callSlotsOk push down pointed own so t c)
+      (depthOf xs)
+stmtSlotsOk _ _ _ _ _ (Assign _ _) = True
+stmtSlotsOk _ _ _ _ _ (Store _ _) = True
+stmtSlotsOk _ _ _ _ _ (IfGoto _ _) = True
+stmtSlotsOk _ _ _ _ _ (Switch _ _) = True
+stmtSlotsOk _ _ _ _ _ Ret = True
+stmtSlotsOk _ _ _ _ _ (Goto _) = True
+stmtSlotsOk _ _ _ _ _ (Intrinsic _) = True
+stmtSlotsOk _ _ _ _ _ (Comment _) = True
+stmtSlotsOk _ _ _ _ _ (Todo _ _) = True
+
+callerSlotsOk ::
+              (Conv -> Integer) ->
+                Bool ->
+                  [Integer] ->
+                    (Integer -> [(Integer, W)]) -> FrameIO -> [Block] -> Bool
+callerSlotsOk push down pointed own so bs
+  = all
+      (\ b -> all (stmtSlotsOk push down pointed own so) (bStmts b))
+      bs
 
