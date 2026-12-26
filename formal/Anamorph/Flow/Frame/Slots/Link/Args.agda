@@ -17,7 +17,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; cong
 open import Anamorph.IR.Expr
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Prim.Names.Laws using (eqS)
-open import Anamorph.Flow.FixCall using (isSlot; nameOff; params)
+open import Anamorph.Flow.FixCall using (isSlot; nameOff; offOf; params)
 open import Anamorph.Flow.Sem using (slotRegs; slotVals; callRegs; callVals; paramVal)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 open import Anamorph.Flow.Sem.Params using (sl-if; slot-in)
@@ -101,3 +101,54 @@ or-lF False b _ = refl
 
 nslot-nsp : ∀ n → isSlot n ≡ False → (n == "@sp") ≡ False
 nslot-nsp n h = or-lF (n == "@sp") _ h
+
+-- ---------------------------------------------------------------------------
+-- A name with an offset is a slot's; one of no slot's has none
+
+or-T : ∀ (a : Bool) → (a || True) ≡ True
+or-T True  = refl
+or-T False = refl
+
+or-rF : ∀ (a b : Bool) → (a || b) ≡ False → b ≡ False
+or-rF False b h = h
+
+ns-b : ∀ n o (b : Bool) → (take 4 n == "stk.") ≡ b → (if b then offOf (drop 4 n) else Nothing) ≡ Just o → isSlot n ≡ True
+ns-b n o True  e h = trans (cong (λ z → (n == "@sp") || z) e) (or-T (n == "@sp"))
+ns-b n o False e h = ⊥-elim (nj h)
+
+noff-slot : ∀ n o → nameOff n ≡ Just o → isSlot n ≡ True
+noff-slot n o h = ns-b n o (take 4 n == "stk.") refl h
+
+nn-b : ∀ n (b : Bool) → b ≡ False → (if b then offOf (drop 4 n) else Nothing) ≡ Nothing
+nn-b n False refl = refl
+
+nslot-noff : ∀ n → isSlot n ≡ False → nameOff n ≡ Nothing
+nslot-noff n h = nn-b n (take 4 n == "stk.") (or-rF (n == "@sp") _ h)
+
+-- ---------------------------------------------------------------------------
+-- The depth of a call's slot arguments alone (`@sp` is a slot's name)
+
+ds-b : ∀ g gs v vs (b : Bool) → isSlot (regName g) ≡ b
+     → depthOf (DB.if b then g ∷ slotRegs gs vs else slotRegs gs vs) (DB.if b then v ∷ slotVals gs vs else slotVals gs vs) ≡ depthOf (g ∷ gs) (v ∷ vs)
+depth-slot : ∀ gs vs → depthOf (slotRegs gs vs) (slotVals gs vs) ≡ depthOf gs vs
+ds-b g gs v vs True  e = cong (λ X → if regName g == "@sp" then Just v else X) (depth-slot gs vs)
+ds-b g gs v vs False e = trans (depth-slot gs vs) (sym (cong (λ c → if c then Just v else depthOf gs vs) (nslot-nsp (regName g) e)))
+depth-slot []       vs       = refl
+depth-slot (g ∷ gs) []       = refl
+depth-slot (g ∷ gs) (v ∷ vs) = ds-b g gs v vs (isSlot (regName g)) refl
+
+-- registers all of slot names: kept whole
+sr-all : ∀ hs ws → SameLen hs ws → (∀ h → In h hs → isSlot (regName h) ≡ True) → slotRegs hs ws ≡ hs
+sr-all []       []       sl-nil      h = refl
+sr-all (g ∷ hs) (w ∷ ws) (sl-cons l) h =
+  trans (cong (λ b → DB.if b then g ∷ slotRegs hs ws else slotRegs hs ws) (h g in-here)) (cong (g ∷_) (sr-all hs ws l (λ q i → h q (in-there i))))
+
+sv-all : ∀ hs ws → SameLen hs ws → (∀ h → In h hs → isSlot (regName h) ≡ True) → slotVals hs ws ≡ ws
+sv-all []       []       sl-nil      h = refl
+sv-all (g ∷ hs) (w ∷ ws) (sl-cons l) h =
+  trans (cong (λ b → DB.if b then w ∷ slotVals hs ws else slotVals hs ws) (h g in-here)) (cong (w ∷_) (sv-all hs ws l (λ q i → h q (in-there i))))
+
+-- the two appends
+hl-app : ∀ {A : Set} (xs ys : List A) → (xs ++ ys) ≡ (xs L.++ ys)
+hl-app []       ys = refl
+hl-app (x ∷ xs) ys = cong (x ∷_) (hl-app xs ys)

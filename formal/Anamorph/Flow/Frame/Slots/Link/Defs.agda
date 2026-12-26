@@ -123,7 +123,7 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
 
   StatC : ℕ → Site → Set
   StatC k (t , c , xs) =
-    ArgsFresh xs × HM.maybe ⊤ (λ r → (noStkArgs xs ≡ True) × (HP.maybe True (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r)) t c) (depthOf xs) ≡ True)) (case1 k)
+    ArgsFresh xs × HM.maybe ⊤ (λ r → (noStkArgs xs ≡ True) × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r)) t c) (depthOf xs) ≡ True)) (case1 k)
 
   -- ---------------------------------------------------------------------------
   -- The stale set of a callee
@@ -210,6 +210,17 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   EntryR : ℕ → G → St → St → Set
   EntryR tv g σ τ = EntryAt (case1 tv) tv g σ τ
 
+  -- a function of (1)'s frame in the address space, from s0
+  FrameFits : ℕ → List Region → Set
+  FrameFits s0 gs = (∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + baseOf s0 g) × (∀ g → In g gs → baseOf s0 g ℕ.+ nB (rgW g) ℕ.≤ 2 ℕ.^ 64)
+
+  -- what the run gives of a call's slot arguments in a function of (1)
+  -- (the bytes its callee reads, RunAcc's AccAt of each load): each at its
+  -- address s0 + c, not past 2^64
+  SlotAcc : C1 → ℕ → Site → St → Set
+  SlotAcc r s0 (t , c , xs) σ = ∀ k → depthOf xs ≡ HM.Just k → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c k)
+    → Σ ℕ (λ y → (Meaning.eval (mach F σ) (spPlus sc (HT.fst cr)) ≡ just y) × ((+ s0 ℤ.+ HT.fst cr ≡ + y) × (y ℕ.+ nB (regW (HT.snd cr)) ℕ.≤ 2 ℕ.^ 64)))
+
   -- a call: from one of (1), its SR (some dead set) and the call's
   -- arguments and slot arguments evaluated; from one of (2), alike and the
   -- same arguments
@@ -218,7 +229,7 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   CallAt HM.Nothing  k g (t , c′ , xs) tv c σ args avs τ args′ avs′ =
     Alike k (Dof g) σ τ × ((args′ ≡ args) × (avs′ ≡ avs)) × StatC k (t , c′ , xs) × Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
   CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′ =
-    StatC k (t , c′ , xs) × (c′ ≡ c) × Σ (List String) (λ ds → SRk k (HT.fst r) (s0g g) (Dof g) ds σ τ)
+    StatC k (t , c′ , xs) × (c′ ≡ c) × (FrameFits (s0g g) (HT.fst r) × SlotAcc r (s0g g) (t , c′ , xs) σ) × Σ (List String) (λ ds → SRk k (HT.fst r) (s0g g) (Dof g) ds σ τ)
     × Σ (List ℕ) (λ ve → Σ (List ℕ) (λ ve′ →
         (PP.evalR σ (HP.map argVal xs) ≡ just ve)
         × (PP.evalR σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) ≡ just ve′)
@@ -295,9 +306,6 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   c1-rok : ∀ tv r → case1 tv ≡ HM.Just r → Σ Func (λ f → (lookupM (+ tv) PP.byEntry ≡ HM.Just f) × (regionsOk (fBlocks f) (HT.fst r) ≡ True))
   c1-rok tv r e = c1-rok2 r (mb-just (lookupM (+ tv) PP.byEntry) r e)
 
-  -- a function of (1)'s frame in the address space, from s0
-  FrameFits : ℕ → List Region → Set
-  FrameFits s0 gs = (∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + baseOf s0 g) × (∀ g → In g gs → baseOf s0 g ℕ.+ nB (rgW g) ℕ.≤ 2 ℕ.^ 64)
 
   -- ---------------------------------------------------------------------------
   -- The run's premise

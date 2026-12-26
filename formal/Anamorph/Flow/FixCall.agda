@@ -54,10 +54,16 @@ hexNum acc []       = Just acc
 hexNum acc (c ∷ cs) = maybe Nothing (λ d → hexNum (acc * 16 + d) cs) (hexDigit c)
 {-# COMPILE AGDA2HS hexNum #-}
 
+-- the offset after the prefix
+offOf : List Char → Maybe Integer
+offOf ('m' ∷ d ∷ ds) = maybe Nothing (λ n → Just (negate n)) (hexNum 0 (d ∷ ds))
+offOf (d ∷ ds)       = hexNum 0 (d ∷ ds)
+offOf []             = Nothing
+{-# COMPILE AGDA2HS offOf #-}
+
+-- (the prefix tested as isSlot tests it: a name with an offset is a slot's)
 nameOff : String → Maybe Integer
-nameOff ('s' ∷ 't' ∷ 'k' ∷ '.' ∷ 'm' ∷ d ∷ ds) = maybe Nothing (λ n → Just (negate n)) (hexNum 0 (d ∷ ds))
-nameOff ('s' ∷ 't' ∷ 'k' ∷ '.' ∷ d ∷ ds)       = hexNum 0 (d ∷ ds)
-nameOff _                                      = Nothing
+nameOff n = if take 4 n == "stk." then offOf (drop 4 n) else Nothing
 {-# COMPILE AGDA2HS nameOff #-}
 
 -- The same register: the name and the width.

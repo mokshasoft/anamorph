@@ -23,7 +23,14 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Sem using (storeAt)
 open import Anamorph.Flow.Sem.Prog using (putSlotsW; slotOffOf)
 open import Anamorph.Flow.Frame.Slots.Bytes using (byteN)
-open import Anamorph.Flow.Frame.Slots.Store using (puts-at; store-hb)
+open import Anamorph.Flow.Frame.Slots.Store using (puts-at; puts-miss; store-hb)
+open import Anamorph.Flow.FixCall using (nameOff)
+open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+import Haskell.Prim.Maybe as HM
+import Data.List.Base as L
+open import Data.Empty using (⊥)
+open import Relation.Binary.PropositionalEquality using (trans)
 
 -- ---------------------------------------------------------------------------
 -- Pointwise: two memories the same at a, the same at a after it
@@ -62,3 +69,33 @@ ps-hb w s []       _        μ h = h
 push-hb : ∀ (b : DB.Bool) w x v (μ : ℕ → ℤ) → (∀ a → μ a ≡ + byteN μ a) → ∀ a → (DB.if b then storeAt w x v μ else μ) a ≡ + byteN (DB.if b then storeAt w x v μ else μ) a
 push-hb DB.true  w x v μ h = store-hb w x v μ h
 push-hb DB.false w x v μ h = h
+
+-- ---------------------------------------------------------------------------
+-- Lists of slots, appended; registers of no offset skipped; stores missing
+
+ps-app : ∀ w s (A B : List Reg) (V X : List ℕ) (μ : ℕ → ℤ) a → SameLen A V
+       → putSlotsW w s (A L.++ B) (V L.++ X) μ a ≡ putSlotsW w s A V (putSlotsW w s B X μ) a
+ps-app w s []      B []      X μ a sl-nil      = refl
+ps-app w s (g ∷ A) B (v ∷ V) X μ a (sl-cons l) =
+  psm-pt w s g v (slotOffOf (regName g)) (putSlotsW w s (A L.++ B) (V L.++ X) μ) (putSlotsW w s A V (putSlotsW w s B X μ)) a (ps-app w s A B V X μ a l)
+
+psm-none : ∀ w s (g : Reg) v (m : HM.Maybe ℤ) (ν : ℕ → ℤ) a → m ≡ HM.Nothing
+         → maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν) ν (HM.maybe nothing just m) a ≡ ν a
+psm-none w s g v HM.Nothing ν a refl = refl
+
+ps-skip : ∀ w s (ps R : List Reg) (V X : List ℕ) (μ : ℕ → ℤ) a → (∀ p → In p ps → nameOff (regName p) ≡ HM.Nothing) → SameLen ps V
+        → putSlotsW w s (ps L.++ R) (V L.++ X) μ a ≡ putSlotsW w s R X μ a
+ps-skip w s []       R []      X μ a h sl-nil      = refl
+ps-skip w s (p ∷ ps) R (v ∷ V) X μ a h (sl-cons l) =
+  trans (psm-none w s p v (nameOff (regName p)) (putSlotsW w s (ps L.++ R) (V L.++ X) μ) a (h p in-here)) (ps-skip w s ps R V X μ a (λ q i → h q (in-there i)) l)
+
+psm-miss : ∀ w s (g : Reg) v (m : Maybe ℤ) (ν : ℕ → ℤ) a
+         → (∀ o → m ≡ just o → ∀ i → In i (upTo (ℕ._⊔_ 1 (bits (regW g) ℕ./ 8))) → a ≡ mod2 64 (+ mod2 w (+ s ℤ.+ o) ℤ.+ + i) → ⊥)
+         → maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν) ν m a ≡ ν a
+psm-miss w s g v nothing  ν a h = refl
+psm-miss w s g v (just o) ν a h = puts-miss (mod2 w (+ s ℤ.+ o)) v ν (upTo (ℕ._⊔_ 1 (bits (regW g) ℕ./ 8))) a (h o refl)
+
+push-miss : ∀ (b : DB.Bool) w x v (μ : ℕ → ℤ) a → (b ≡ DB.true → ∀ i → In i (upTo (ℕ._⊔_ 1 (w ℕ./ 8))) → a ≡ mod2 64 (+ x ℤ.+ + i) → ⊥)
+          → (DB.if b then storeAt w x v μ else μ) a ≡ μ a
+push-miss DB.true  w x v μ a h = puts-miss x v μ (upTo (ℕ._⊔_ 1 (w ℕ./ 8))) a (h refl)
+push-miss DB.false w x v μ a h = refl

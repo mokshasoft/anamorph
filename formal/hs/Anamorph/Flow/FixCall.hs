@@ -35,12 +35,16 @@ hexNum acc [] = Just acc
 hexNum acc (c : cs)
   = maybe Nothing (\ d -> hexNum (acc * 16 + d) cs) (hexDigit c)
 
-nameOff :: String -> Maybe Integer
-nameOff ('s' : ('t' : ('k' : ('.' : ('m' : (d : ds))))))
+offOf :: [Char] -> Maybe Integer
+offOf ('m' : (d : ds))
   = maybe Nothing (\ n -> Just (negate n)) (hexNum 0 (d : ds))
-nameOff ('s' : ('t' : ('k' : ('.' : (d : ds)))))
-  = hexNum 0 (d : ds)
-nameOff _ = Nothing
+offOf (d : ds) = hexNum 0 (d : ds)
+offOf [] = Nothing
+
+nameOff :: String -> Maybe Integer
+nameOff n
+  = if (Prelude.==) (take 4 n) "stk." then offOf (drop 4 n) else
+      Nothing
 
 sameReg :: Reg -> Reg -> Bool
 sameReg r s

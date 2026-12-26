@@ -165,12 +165,18 @@ record FrameIO : Set where
 open FrameIO public
 {-# COMPILE AGDA2HS FrameIO #-}
 
--- A call's depth: its `@sp` argument's constant.
+-- A call's depth: its `@sp` argument's constant, of 64 bits (Frame.Sp's:
+-- the callee's entry is the depth's 64-bit value from sp0, which the
+-- slots' offsets are from).
+depthW : W → Integer → Maybe Integer
+depthW w k = if eqW w W64 then Just (signedI (bitsI w) k) else Nothing
+{-# COMPILE AGDA2HS depthW #-}
+
 depthOf : List Arg → Maybe Integer
 depthOf []       = Nothing
 depthOf (x ∷ xs) =
   if regName (argReg x) == "@sp"
-  then maybe Nothing (λ wk → Just (signedI (bitsI (fst wk)) (snd wk))) (constOf (argVal x))
+  then maybe Nothing (λ wk → depthW (fst wk) (snd wk)) (constOf (argVal x))
   else depthOf xs
 {-# COMPILE AGDA2HS depthOf #-}
 
@@ -556,7 +562,7 @@ reachedOk calls indirect pointed reached =
 
 slotName1 : (Conv → Integer) → Bool → Integer → Conv → Integer × Reg → Bool
 slotName1 push down k c oc =
-  maybe False (λ n → n == fst oc - (if down then k - push c else k + push c)) (nameOff (regName (snd oc)))
+  maybe False (λ n → eqI n (subI (fst oc) (if down then subI k (push c) else addI k (push c)))) (nameOff (regName (snd oc)))
 {-# COMPILE AGDA2HS slotName1 #-}
 
 coversOwn : List (Integer × Reg) → Integer × W → Bool
@@ -586,11 +592,25 @@ ptrOk _       _    (Const _ _) = True
 ptrOk pointed isC2 _           = not (any isC2 pointed)
 {-# COMPILE AGDA2HS ptrOk #-}
 
+-- a slot argument a callee can be given: of whole bytes, not far above the
+-- call's stack pointer (its bytes, past the return address the call
+-- pushes, wrap no stack pointer's address space of 32 bits or more)
+slotFits : (Conv → Integer) → Integer → Conv → Integer × Reg → Bool
+slotFits push k c cr = not (eqW (regW (snd cr)) W1) && leI 0 (push c) && ltI (addI (subI (fst cr) k) (push c)) 1048576
+{-# COMPILE AGDA2HS slotFits #-}
+
+-- a call of no depth: no callee has slots of its own (none could be
+-- given their bytes)
+noOwnCall : List Integer → (Integer → List (Integer × W)) → Expr → Bool
+noOwnCall pointed own t = all (λ e → null (own e)) (callTargets pointed t)
+{-# COMPILE AGDA2HS noOwnCall #-}
+
 callSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → Expr → Conv → Integer → Bool
 callSlotsOk push down pointed own isC2 so t c k =
   all (slotName1 push down k c) (fiStk so t c k ++ fiGot so t c k)
   && null (fiGot so t c k)
   && all (λ cr → leI k (fst cr)) (fiStk so t c k)
+  && all (slotFits push k c) (fiStk so t c k)
   && offsetsUniq (fiStk so t c k)
   && (null (fiStk so t c k) || ptrOk pointed isC2 t)
   && all (λ e → all (coversOwn (fiStk so t c k ++ fiGot so t c k)) (own e)) (callTargets pointed t)
@@ -602,7 +622,7 @@ noStkArgs xs = all (λ x → not (isJust (nameOff (regName (argReg x))))) xs
 {-# COMPILE AGDA2HS noStkArgs #-}
 
 stmtSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → Stmt → Bool
-stmtSlotsOk push down pointed own isC2 so (Call t c xs _) = noStkArgs xs && maybe True (callSlotsOk push down pointed own isC2 so t c) (depthOf xs)
+stmtSlotsOk push down pointed own isC2 so (Call t c xs _) = noStkArgs xs && maybe (noOwnCall pointed own t) (callSlotsOk push down pointed own isC2 so t c) (depthOf xs)
 stmtSlotsOk _    _    _       _   _    _  (Assign _ _)    = True
 stmtSlotsOk _    _    _       _   _    _  (Store _ _)     = True
 stmtSlotsOk _    _    _       _   _    _  (IfGoto _ _)    = True

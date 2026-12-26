@@ -310,7 +310,7 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
 
       sr-of : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
             → Σ (List String) (λ ds → SRk k (HT.fst r) (s0g g) (Dof g) ds σ τ)
-      sr-of C = proj₁ (proj₂ (proj₂ (Call1.un1 C)))
+      sr-of C = proj₁ (proj₂ (proj₂ (proj₂ (Call1.un1 C))))
 
       ρ1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
          → (σi : St) → PP.OkAt tv (regs σi) → PP.ArgsIn args avs σi → Name → ℤ

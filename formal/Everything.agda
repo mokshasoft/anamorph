@@ -102,6 +102,8 @@ import Anamorph.Flow.Frame.Slots.Link.Args
 import Anamorph.Flow.Frame.Slots.Link.Defs
 import Anamorph.Flow.Frame.Slots.Link.Entry
 import Anamorph.Flow.Frame.Slots.Link.Ent1
+import Anamorph.Flow.Frame.Slots.Link.Mem
+import Anamorph.Flow.Frame.Slots.Link.Disj
 import Anamorph.Flow.Frame.Slots.Link
 import Anamorph.Flow.Rets
 import Anamorph.Flow.Rets.Sound

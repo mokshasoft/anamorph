@@ -172,7 +172,8 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     CaseP n tv g DW DK (HM.Just r) e {bs} run =
       FrameFits (s0g g) (HT.fst r)
       × RunAcc.BlocksA.AccR cfg F (RFof tv) (PP.callsAt n tv) sc (HT.fst r) (HT.fst (HT.snd r)) (s0g g) (baseOf (s0g g)) (Dof g)
-                            (λ t c xs dn → DW (t , c , xs) dn × StatC tv (t , c , xs)) (λ t c xs k → DK (t , c , xs) k × StatC tv (t , c , xs)) bs run
+                            (λ t c xs {σ = σ} dn → DW (t , c , xs) dn × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ))
+                            (λ t c xs {σ = σ} k → DK (t , c , xs) k × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ)) bs run
 
     RunP : ∀ n tv → G
          → (Site → ∀ {t args avs c σ σ′ ev} → done (PP.callsAt n tv) t args avs c σ σ′ ev → Set)
@@ -387,25 +388,25 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
       erw = trans (sym (c1-of tv f hf)) e1
 
       AW : Expr → Conv → List Arg → ∀ {t gs′ avs c σ σ′ ev} → done (PP.callsAt n tv) t gs′ avs c σ σ′ ev → Set
-      AW t c xs dn = LP.DoneP n tv g (t , c , xs) dn × StatC tv (t , c , xs)
+      AW t c xs {σ = σ} dn = LP.DoneP n tv g (t , c , xs) dn × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ)
 
       AK : Expr → Conv → List Arg → ∀ {t gs′ avs c σ ev} → cut (PP.callsAt n tv) t gs′ avs c σ ev → Set
-      AK t c xs k = LP.CutP n tv g (t , c , xs) k × StatC tv (t , c , xs)
+      AK t c xs {σ = σ} k = LP.CutP n tv g (t , c , xs) k × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ)
 
       open SlotsSound cfg F (RFof tv) (PP.callsAt n tv) (PQ.callsAt n tv) sc (HT.fst r) (HT.fst (HT.snd r)) (fBlocks f) (HT.snd (HT.snd r))
                       (rw-just f r erw) (s0g g) (baseOf (s0g g)) (proj₁ ff) (proj₂ ff) (Dof g)
                       (ovR tv r e1) (ovV tv r e1) (fitsV tv r e1) (sigNV tv r e1) sigNS AW AK
 
       -- a call: CallsSim's, its relations read as SlotsSound's
-      cr1 : ∀ {t c xs ds t′ avs avs′ σ τ} → StatC tv (t , c , xs) → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
+      cr1 : ∀ {t c xs ds t′ avs avs′ σ τ} → StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) ≡ just avs′
           → CallR tv g (t , c , xs) t′ c σ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs) τ
                   (callGs cfg t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′) (callGv cfg (regs σ) t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′)
-      cr1 {t} {c} {xs} {ds} {t′} {avs} {avs′} {σ} {τ} stc R h1 h2 =
+      cr1 {t} {c} {xs} {ds} {t′} {avs} {avs′} {σ} {τ} (stc , sa) R h1 h2 =
         subst (λ m → CallAt m tv g (t , c , xs) t′ c σ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs) τ
                               (callGs cfg t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′) (callGv cfg (regs σ) t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′))
               (sym e1)
-              (stc , refl , (ds , R) , avs , avs′ , trans (evalR-all n tv σ (HP.map argVal xs)) h1 , trans (evalR-all n tv σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs))) h2 , refl , refl , refl , refl)
+              (stc , refl , (ff , sa) , (ds , R) , avs , avs′ , trans (evalR-all n tv σ (HP.map argVal xs)) h1 , trans (evalR-all n tv σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs))) h2 , refl , refl , refl , refl)
 
       af1′ : ∀ {t c xs ds σ τ σ′ τ′} → SR ds σ τ → AfterAt (HM.Just r) tv g (t , c , xs) c σ τ σ′ τ′
            → SR (ds ++ slotRegions (HT.fst r) (HT.fst (HT.snd r)) t c xs) σ′ τ′ × GotV t c xs σ′ τ′

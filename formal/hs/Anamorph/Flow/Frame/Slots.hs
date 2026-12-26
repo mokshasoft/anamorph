@@ -20,7 +20,7 @@ import           Anamorph.IR.Expr
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , Reg(MkReg, regName, regW)
   , ShOp(Shl, Shr)
-  , W(W1, W8)
+  , W(W1, W64, W8)
   , eqW
   , widthOf
   )
@@ -132,11 +132,15 @@ data FrameIO = MkFrameIO{fiStk :: StkOf, fiGot :: StkOf,
                          fiLeaves :: [(Integer, Reg)], fiDead :: [(Integer, [String])],
                          fiOwn :: [(Integer, W)]}
 
+depthW :: W -> Integer -> Maybe Integer
+depthW w k
+  = if eqW w W64 then Just (signedI (bitsI w) k) else Nothing
+
 depthOf :: [Arg] -> Maybe Integer
 depthOf [] = Nothing
 depthOf (x : xs)
   = if (Prelude.==) (regName (argReg x)) "@sp" then
-      maybe Nothing (\ wk -> Just (signedI (bitsI (fst wk)) (snd wk)))
+      maybe Nothing (\ wk -> depthW (fst wk) (snd wk))
         (constOf (argVal x))
       else depthOf xs
 
@@ -551,7 +555,8 @@ slotName1 ::
 slotName1 push down k c oc
   = maybe False
       (\ n ->
-         (Prelude.==) n (fst oc - if down then k - push c else k + push c))
+         (==) n
+           ((-) (fst oc) (if down then (-) k (push c) else (+) k (push c))))
       (nameOff (regName (snd oc)))
 
 coversOwn :: [(Integer, Reg)] -> (Integer, W) -> Bool
@@ -575,6 +580,17 @@ ptrOk :: [Integer] -> (Integer -> Bool) -> Expr -> Bool
 ptrOk _ _ (Const _ _) = True
 ptrOk pointed isC2 _ = not (any isC2 pointed)
 
+slotFits ::
+         (Conv -> Integer) -> Integer -> Conv -> (Integer, Reg) -> Bool
+slotFits push k c cr
+  = not (eqW (regW (snd cr)) W1) &&
+      (<=) 0 (push c) && (<) ((+) ((-) (fst cr) k) (push c)) 1048576
+
+noOwnCall ::
+          [Integer] -> (Integer -> [(Integer, W)]) -> Expr -> Bool
+noOwnCall pointed own t
+  = all (\ e -> null (own e)) (callTargets pointed t)
+
 callSlotsOk ::
             (Conv -> Integer) ->
               Bool ->
@@ -586,11 +602,12 @@ callSlotsOk push down pointed own isC2 so t c k
       &&
       null (fiGot so t c k) &&
         all (\ cr -> (<=) k (fst cr)) (fiStk so t c k) &&
-          offsetsUniq (fiStk so t c k) &&
-            (null (fiStk so t c k) || ptrOk pointed isC2 t) &&
-              all
-                (\ e -> all (coversOwn (fiStk so t c k ++ fiGot so t c k)) (own e))
-                (callTargets pointed t)
+          all (slotFits push k c) (fiStk so t c k) &&
+            offsetsUniq (fiStk so t c k) &&
+              (null (fiStk so t c k) || ptrOk pointed isC2 t) &&
+                all
+                  (\ e -> all (coversOwn (fiStk so t c k ++ fiGot so t c k)) (own e))
+                  (callTargets pointed t)
 
 noStkArgs :: [Arg] -> Bool
 noStkArgs xs
@@ -604,7 +621,8 @@ stmtSlotsOk ::
                     (Integer -> Bool) -> FrameIO -> Stmt -> Bool
 stmtSlotsOk push down pointed own isC2 so (Call t c xs _)
   = noStkArgs xs &&
-      maybe True (callSlotsOk push down pointed own isC2 so t c)
+      maybe (noOwnCall pointed own t)
+        (callSlotsOk push down pointed own isC2 so t c)
         (depthOf xs)
 stmtSlotsOk _ _ _ _ _ _ (Assign _ _) = True
 stmtSlotsOk _ _ _ _ _ _ (Store _ _) = True
