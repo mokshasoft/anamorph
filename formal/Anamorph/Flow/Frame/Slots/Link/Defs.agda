@@ -22,7 +22,7 @@ import Data.Bool.Base as DB
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
-open import Anamorph.Prim using (leI; ltI; addI)
+open import Anamorph.Prim using (leI; ltI; addI; eqI)
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
@@ -214,6 +214,11 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   FrameFits : ℕ → List Region → Set
   FrameFits s0 gs = (∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + baseOf s0 g) × (∀ g → In g gs → baseOf s0 g ℕ.+ nB (rgW g) ℕ.≤ 2 ℕ.^ 64)
 
+  -- (the discipline: the stack not wrapping) a function of (1)'s regions
+  -- below its sp0, below its caller's base too
+  LocalsBelow : ℕ → ℕ → List Region → Set
+  LocalsBelow s0 fl gs = ∀ gr → In gr gs → leI (rgEnd gr) (+ 0) ≡ True → baseOf s0 gr ℕ.+ nB (rgW gr) ℕ.≤ fl
+
   -- what the run gives of a call's slot arguments in a function of (1)
   -- (the bytes its callee reads, RunAcc's AccAt of each load): each at its
   -- address s0 + c, not past 2^64
@@ -263,11 +268,28 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   ownRegion tv s0 y = HM.maybe False (λ r → isJust (regionAt (HT.fst r) (+ y ℤ.- + s0) (+ 1))) (case1 tv)
 
   -- a function's end: alike at or above the floor, outside D and its own
-  -- regions; the registers it returns the same
+  -- regions; the registers it returns the same (but slot names: no
+  -- machine register, and no caller reads one after a call: Alike, SR)
   RetR : ℕ → G → List Name → St → St → Set
   RetR tv g rs σe τe =
     (∀ y → Dof g y ≡ False → aboveN (flo g) y ≡ True → ownRegion tv (s0g g) y ≡ False → bytes τe y ≡ bytes σe y)
-    × (∀ n → HP.elem n rs ≡ True → regs τe n ≡ regs σe n) × Both tv σe τe
+    × (∀ n → HP.elem n rs ≡ True → isSlot n ≡ False → regs τe n ≡ regs σe n) × Both tv σe τe
+
+  -- a return: from one of (1), SR and the values it returns (its leaf
+  -- slots' too) read alike; from one of (2), alike and the values
+  -- read in no stale byte
+  RetFAt : HM.Maybe C1 → ℕ → G → List Name → List Arg → St → List Arg → St → Set
+  RetFAt HM.Nothing  tv g rs xs σ xs′ τ =
+    Alike tv (Dof g) σ τ × ((xs′ ≡ xs) × StaleE.AvL F (PP.OkAt tv) (Dof g) σ (HP.map argVal xs))
+  RetFAt (HM.Just r) tv g rs xs σ xs′ τ =
+    FrameFits (s0g g) (HT.fst r) × Σ (List String) (λ ds → SRk tv (HT.fst r) (s0g g) (Dof g) ds σ τ)
+    × (∀ n → HP.elem n rs ≡ True → isSlot n ≡ False → ∀ gr → In gr (HT.fst r) → n ≡ rgName gr → ⊥)
+    × ((xs′ ≡ HP.map (λ a → MkArg (argReg a) (Syn.L sc (HT.fst r) (argVal a))) (xs ++ leafArgs sc (fiLeaves (HT.fst (HT.snd r)))))
+    × (∀ a → In a (xs ++ leafArgs sc (fiLeaves (HT.fst (HT.snd r))))
+           → StaleE.ev F (PP.OkAt tv) (Dof g) τ (Syn.L sc (HT.fst r) (argVal a)) ≡ StaleE.ev F (PP.OkAt tv) (Dof g) σ (argVal a)))
+
+  RetFR : ℕ → G → List Name → List Arg → St → List Arg → St → Set
+  RetFR tv g rs xs σ xs′ τ = RetFAt (case1 tv) tv g rs xs σ xs′ τ
 
   -- an external call (plan 0.16, decision A): K at or above its base, kept
   -- by it; and what it gives, the same from memories alike but on its
@@ -317,6 +339,28 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   -- the regions' checks, of a function of (1)
   c1-rok2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → Σ Func (λ f → (m ≡ HM.Just f) × (regionsOk (fBlocks f) (HT.fst r) ≡ True))
   c1-rok2 r (f , h , e) = f , h , &&-l (regionsOk (fBlocks f) (HT.fst r)) _ (proj₁ (rw-b (slotsOk sc (HT.fst r) (HT.fst (HT.snd r)) (fBlocks f)) (rw-just f r e)))
+
+  -- the slots it leaves results in, of a function of (1): slot names
+  c1-lo2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → (leavesOk (HT.fst (HT.snd r)) && ownRegs (HT.fst (HT.snd r)) (HT.fst r)) ≡ True
+  c1-lo2 r (f , h , e) =
+    &&-r (all (blockOwn sc (HT.fst r) (HT.fst (HT.snd r))) (fBlocks f)) _
+      (&&-r (all (blockLive sc (HT.fst r) (HT.fst (HT.snd r))) (fBlocks f)) _
+        (&&-r (all (blockOkS sc (HT.fst r) (HT.fst (HT.snd r))) (fBlocks f)) _
+          (&&-r (regionsOk (fBlocks f) (HT.fst r)) _ (proj₁ (rw-b (slotsOk sc (HT.fst r) (HT.fst (HT.snd r)) (fBlocks f)) (rw-just f r e))))))
+
+  c1-lv2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → leavesOk (HT.fst (HT.snd r)) ≡ True
+  c1-lv2 r p = &&-l (leavesOk (HT.fst (HT.snd r))) _ (c1-lo2 r p)
+
+  c1-or2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → ownRegs (HT.fst (HT.snd r)) (HT.fst r) ≡ True
+  c1-or2 r p = &&-r (leavesOk (HT.fst (HT.snd r))) _ (c1-lo2 r p)
+
+  -- a region of a function of (1) at or above its sp0: an own slot
+  or-own : ∀ tv r → case1 tv ≡ HM.Just r → ∀ gr → In gr (HT.fst r)
+         → (leI (rgEnd gr) (+ 0) || any (λ cw → eqI (HT.fst cw) (rgOff gr) && eqW (HT.snd cw) (rgW gr)) (fiOwn (HT.fst (HT.snd r)))) ≡ True
+  or-own tv r e gr i = all-in _ (HT.fst r) (c1-or2 r (mb-just (lookupM (+ tv) PP.byEntry) r e)) i
+
+  lv-slot : ∀ tv r → case1 tv ≡ HM.Just r → ∀ l → In l (fiLeaves (HT.fst (HT.snd r))) → isSlot (regName (HT.snd l)) ≡ True
+  lv-slot tv r e l i = all-in (λ l′ → isSlot (regName (HT.snd l′))) (fiLeaves (HT.fst (HT.snd r))) (c1-lv2 r (mb-just (lookupM (+ tv) PP.byEntry) r e)) i
 
   c1-rok : ∀ tv r → case1 tv ≡ HM.Just r → Σ Func (λ f → (lookupM (+ tv) PP.byEntry ≡ HM.Just f) × (regionsOk (fBlocks f) (HT.fst r) ≡ True))
   c1-rok tv r e = c1-rok2 r (mb-just (lookupM (+ tv) PP.byEntry) r e)

@@ -530,8 +530,20 @@ blockOwn : SpCfg → List Region → FrameIO → Block → Bool
 blockOwn sc gs so b = all (stmtOwn sc gs so) (bStmts b) && all (ownE sc gs so) (termExprs (leafT sc (fiLeaves so) (bTerm b)))
 {-# COMPILE AGDA2HS blockOwn #-}
 
+-- The slots a function leaves results in: each named as a slot (its
+-- register no machine register, none a caller reads: Link's retR).
+leavesOk : FrameIO → Bool
+leavesOk so = all (λ l → isSlot (regName (snd l))) (fiLeaves so)
+{-# COMPILE AGDA2HS leavesOk #-}
+
+-- Each region at or above sp0 one of its own slots (offset and width):
+-- a caller passes it (coversOwn), in the caller's regions (Link's leaveR).
+ownRegs : FrameIO → List Region → Bool
+ownRegs so gs = all (λ g → leI (rgEnd g) 0 || any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (fiOwn so)) gs
+{-# COMPILE AGDA2HS ownRegs #-}
+
 slotsOk : SpCfg → List Region → FrameIO → List Block → Bool
-slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs && all (blockLive sc gs so) bs && all (blockOwn sc gs so) bs
+slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs && all (blockLive sc gs so) bs && (all (blockOwn sc gs so) bs && (leavesOk so && ownRegs so gs))
 {-# COMPILE AGDA2HS slotsOk #-}
 
 -- The step: checked, or the blocks as they were.

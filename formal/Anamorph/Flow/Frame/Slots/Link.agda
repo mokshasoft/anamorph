@@ -157,7 +157,10 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     (spNS : isSlot (regName (pSp P)) ≡ False)
     -- nor the link register's, nor a mode register's
     (lkNS : ∀ l → pLink P ≡ HM.Just l → isSlot (regName l) ≡ False)
-    (mdNS : ∀ m v → In (m HT., v) (pModes P) → isSlot (regName m) ≡ False) where
+    (mdNS : ∀ m v → In (m HT., v) (pModes P) → isSlot (regName m) ≡ False)
+    -- the names a function returns in none of its regions' (but slots)
+    (retNV : ∀ tv r → case1 tv ≡ HM.Just r → ∀ f → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+           → ∀ n → HP.elem n (fRets f) ≡ True → isSlot n ≡ False → ∀ gr → In gr (HT.fst r) → n ≡ rgName gr → ⊥) where
 
     open SlotsEntry.Prem cfg F RFof P E progP sc frOf closed push pointed own isC2 ovV fitsV sigNV pfresh spNS lkNS mdNS public
 
@@ -170,7 +173,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     CaseP n tv g DW DK HM.Nothing  _ {bs} run =
       StaleP.BlocksP.AvR cfg F (RFof tv) (PP.callsAt n tv) (Dof g) (λ t c xs dn → DW (t , c , xs) dn × StatC tv (t , c , xs)) (λ t c xs k → DK (t , c , xs) k × StatC tv (t , c , xs)) bs run
     CaseP n tv g DW DK (HM.Just r) e {bs} run =
-      FrameFits (s0g g) (HT.fst r)
+      FrameFits (s0g g) (HT.fst r) × LocalsBelow (s0g g) (flo g) (HT.fst r)
       × RunAcc.BlocksA.AccR cfg F (RFof tv) (PP.callsAt n tv) sc (HT.fst r) (HT.fst (HT.snd r)) (s0g g) (baseOf (s0g g)) (Dof g)
                             (λ t c xs {σ = σ} dn → DW (t , c , xs) dn × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ))
                             (λ t c xs {σ = σ} k → DK (t , c , xs) k × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ)) bs run
@@ -187,21 +190,6 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     -- no run ends in a jump out (closedOk, of every function)
     OutR : ℕ → G → St → St → Set
     OutR _ _ _ _ = ⊥
-
-    -- a return: from one of (1), SR and the values it returns (its leaf
-    -- slots' too) read alike; from one of (2), alike and the values
-    -- read in no stale byte
-    RetFAt : HM.Maybe C1 → ℕ → G → List Name → List Arg → St → List Arg → St → Set
-    RetFAt HM.Nothing  tv g rs xs σ xs′ τ =
-      Alike tv (Dof g) σ τ × ((xs′ ≡ xs) × StaleE.AvL F (PP.OkAt tv) (Dof g) σ (HP.map argVal xs))
-    RetFAt (HM.Just r) tv g rs xs σ xs′ τ =
-      Σ (List String) (λ ds → SRk tv (HT.fst r) (s0g g) (Dof g) ds σ τ)
-      × ((xs′ ≡ HP.map (λ a → MkArg (argReg a) (Syn.L sc (HT.fst r) (argVal a))) (xs ++ leafArgs sc (fiLeaves (HT.fst (HT.snd r)))))
-      × (∀ a → In a (xs ++ leafArgs sc (fiLeaves (HT.fst (HT.snd r))))
-             → StaleE.ev F (PP.OkAt tv) (Dof g) τ (Syn.L sc (HT.fst r) (argVal a)) ≡ StaleE.ev F (PP.OkAt tv) (Dof g) σ (argVal a)))
-
-    RetFR : ℕ → G → List Name → List Arg → St → List Arg → St → Set
-    RetFR tv g rs xs σ xs′ τ = RetFAt (case1 tv) tv g rs xs σ xs′ τ
 
     -- a body outside the program (reached only by a jump out): none
     ExtTailP : ℕ → G → St → St → Set
@@ -443,7 +431,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
                                      (&&-r (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf)) tt)
       fin1 run (f-end R) = LP.fr-end
       fin1 run (f-ret {xs} {ds} {σ} {τ} R evs) =
-        LP.fr-ret (subst (λ m → RetFAt m tv g (fRets f) xs σ (HP.map argL (xs ++ lvs)) τ) (sym e1) ((ds , R) , refl , evs))
+        LP.fr-ret (subst (λ m → RetFAt m tv g (fRets f) xs σ (HP.map argL (xs ++ lvs)) τ) (sym e1) (ff , (ds , R) , retNV tv r e1 f hf , refl , evs))
 
       sim1′ : ∀ {σ τ e fin} → (run : Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e fin)
             → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) (HT.snd (HT.snd r)) (fEntry f) τ e fin′ × FinR fin fin′)
@@ -458,7 +446,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
           → ∀ {g σ τ e fin} → EntryR tv g σ τ → (run : Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e fin)
           → CaseP n tv g (LP.DoneP n tv g) (LP.CutP n tv g) (HM.Just r) e1 run
           → Σ Final (λ fin′ → Graph.Runs cfg F (RFof tv) (PQ.callsAt n tv) (HT.snd (HT.snd r)) (fEntry f) τ e fin′ × LP.FinR tv g (fRets f) fin fin′)
-    sim1b n tv f hf r e1 cs ck {g} {σ} {τ} R run (ff , ac) =
+    sim1b n tv f hf r e1 cs ck {g} {σ} {τ} R run (ff , _ , ac) =
       Case1.simF n tv f hf r e1 cs ck g ff (proj₁ (subst (λ m → EntryAt m tv g σ τ) e1 R)) run ac
 
     sim1 : ∀ n tv f (hf : lookupM (+ tv) PP.byEntry ≡ HM.Just f) r (e1 : case1 tv ≡ HM.Just r) (cs : LP.CallsSim n tv) (ck : LP.CallsCut n tv)

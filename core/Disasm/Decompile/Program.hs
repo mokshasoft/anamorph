@@ -180,7 +180,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                   -- (to a fixpoint: a function whose check fails against
                   -- those reached so far is reached too, and its callers)
                   fixR r' = let r'' = grow (S.union r' (S.fromList [ f | f <- M.keys blocksOf, f `S.notMember` r'
-                                                                       , not (slotsOkAt (ownIn r') (inR r') f) ]))
+                                                                       , not (slotsOkAt (ownIn r') (inR r') f) || ownCalled2 r' f ]))
                             in if r'' == r' then r' else fixR r''
                   r = fixR r0
               in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
@@ -188,6 +188,13 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                     && and [ slotsOkAt (ownIn r) (inR r) f | f <- M.keys blocksOf, f `S.notMember` r ]
                     && and [ frClosed (frameWith taken f) | f <- M.keys blocksOf ]
                    then r else M.keysSet blocksOf
+    -- a function with slots of its own (stack arguments it reads, results
+    -- it leaves) called by one of (2), or by one through a pointer: of (2)
+    -- too (step 3's link, D10: such a caller passes no slot and reads what
+    -- the callee leaves in memory)
+    ownCalled2 r' f = not (null (ownAll (toInteger f)))
+                      && (any (two r') [ g | (g, gs) <- M.toList calls, f `elem` gs ] || any (two r') (S.toList indirect))
+    two r' g = g `S.member` r' || noCheck (toInteger g)
     -- (a call through a pointer may reach any function of the program:
     -- pointedTo is the analysis's, not trusted here)
     slotsOkAt own isC2 f = maybe True (\(chk, _) -> chk (map toInteger (M.keys blocksOf)) own isC2) (frSlotCheck (frameWith taken f))

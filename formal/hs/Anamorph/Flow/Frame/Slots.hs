@@ -524,11 +524,24 @@ blockOwn sc gs so b
   = all (stmtOwn sc gs so) (bStmts b) &&
       all (ownE sc gs so) (termExprs (leafT sc (fiLeaves so) (bTerm b)))
 
+leavesOk :: FrameIO -> Bool
+leavesOk so = all (\ l -> isSlot (regName (snd l))) (fiLeaves so)
+
+ownRegs :: FrameIO -> [Region] -> Bool
+ownRegs so gs
+  = all
+      (\ g ->
+         (<=) (rgEnd g) 0 ||
+           any (\ cw -> (==) (fst cw) (rgOff g) && eqW (snd cw) (rgW g))
+             (fiOwn so))
+      gs
+
 slotsOk :: SpCfg -> [Region] -> FrameIO -> [Block] -> Bool
 slotsOk sc gs so bs
   = regionsOk bs gs &&
       all (blockOkS sc gs so) bs &&
-        all (blockLive sc gs so) bs && all (blockOwn sc gs so) bs
+        all (blockLive sc gs so) bs &&
+          all (blockOwn sc gs so) bs && leavesOk so && ownRegs so gs
 
 slotsRewrite ::
              SpCfg -> [Region] -> FrameIO -> [Block] -> Maybe [Block]
