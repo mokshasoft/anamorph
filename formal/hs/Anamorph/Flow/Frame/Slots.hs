@@ -29,6 +29,7 @@ import           Anamorph.IR.Stmt
   , Res(MkRes, resReg, resVar)
   , Stmt(Assign, Call, Comment, Goto, IfGoto, Intrinsic, Ret, Store, Switch, Todo)
   , Term(TEnd, TFall, TGoto, TIf, TRet, TSwitch)
+  , succsOf
   , termExprs
   )
 import           Anamorph.Prim.GHC (divI, pow2)
@@ -124,7 +125,8 @@ storeAtR sc gs a e
 type StkOf = Expr -> Conv -> Integer -> [(Integer, Reg)]
 
 data FrameIO = MkFrameIO{fiStk :: StkOf, fiGot :: StkOf,
-                         fiLeaves :: [(Integer, Reg)]}
+                         fiLeaves :: [(Integer, Reg)], fiDead :: [(Integer, [String])],
+                         fiOwn :: [(Integer, W)]}
 
 depthOf :: [Arg] -> Maybe Integer
 depthOf [] = Nothing
@@ -257,8 +259,7 @@ addrOkS sc gs a e
       (slotOff sc a)
 
 depthAt :: [Region] -> Expr -> Bool
-depthAt gs (Const w k)
-  = all (\ g -> (<=) (signedI (bitsI w) k) (rgOff g)) gs
+depthAt _ (Const _ _) = True
 depthAt _ (RegE _) = False
 depthAt _ (MemE _ _) = False
 depthAt _ (Bin _ _ _) = False
@@ -307,15 +308,14 @@ stmtOkS sc gs _ (Assign r e) = codeReg gs r && exprOkS sc gs e
 stmtOkS sc gs so (Call t c xs rs)
   = exprOkS sc gs t &&
       all (argOkS sc gs) (xs ++ stkArgs sc so t c xs) &&
-        all (argCode gs) (xs ++ stkArgs sc so t c xs) &&
-          all (resCode gs) rs && stkOk sc so t c xs && gotOk gs so t c xs
+        all (resCode gs) rs && stkOk sc so t c xs && gotOk gs so t c xs
 stmtOkS sc gs _ (IfGoto c _) = exprOkS sc gs c
 stmtOkS sc gs _ (Switch e _) = exprOkS sc gs e
 stmtOkS _ _ _ Ret = True
 stmtOkS _ _ _ (Goto _) = True
 stmtOkS _ _ _ (Intrinsic _) = True
 stmtOkS _ _ _ (Comment _) = True
-stmtOkS _ _ _ (Todo _ _) = False
+stmtOkS _ _ _ (Todo _ _) = True
 
 blockOkS :: SpCfg -> [Region] -> FrameIO -> Block -> Bool
 blockOkS sc gs so b
@@ -343,12 +343,199 @@ regionsOk bs gs
                  (elem (rgName g) (map (\ r -> regName r) (concatMap regsIn bs))))
         gs
 
+deadAt :: FrameIO -> Integer -> [String]
+deadAt so a = maybe [] id (lookup a (fiDead so))
+
+liveAt :: [Region] -> [String] -> Integer -> Integer -> Bool
+liveAt gs ds c n
+  = maybe True (\ g -> not (elem (rgName g) ds)) (regionAt gs c n)
+
+readsLive :: SpCfg -> [Region] -> [String] -> Expr -> Bool
+readsLive sc gs ds (MemE w a)
+  = maybe (readsLive sc gs ds a) (\ c -> liveAt gs ds c (bytesOf w))
+      (slotOff sc a)
+readsLive _ _ _ (RegE _) = True
+readsLive _ _ _ (Const _ _) = True
+readsLive sc gs ds (Bin _ a b)
+  = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Shift _ a b)
+  = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Rel _ a b)
+  = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Logic _ a b)
+  = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Not a) = readsLive sc gs ds a
+readsLive sc gs ds (Un _ a) = readsLive sc gs ds a
+readsLive sc gs ds (ZExt _ a) = readsLive sc gs ds a
+readsLive sc gs ds (SExt _ a) = readsLive sc gs ds a
+readsLive sc gs ds (Trunc _ a) = readsLive sc gs ds a
+readsLive sc gs ds (Sel c a b)
+  = readsLive sc gs ds c &&
+      readsLive sc gs ds a && readsLive sc gs ds b
+readsLive _ _ _ (Unk _ _) = True
+
+storeLive :: SpCfg -> [Region] -> [String] -> Expr -> Expr -> Bool
+storeLive sc gs ds a e
+  = maybe (readsLive sc gs ds a)
+      (\ c ->
+         maybe True
+           (\ g -> eqW (widthOf e) (rgW g) || not (elem (rgName g) ds))
+           (regionAt gs c (bytesOf (widthOf e))))
+      (slotOff sc a)
+      && readsLive sc gs ds e
+
+slotRegions ::
+            [Region] -> FrameIO -> Expr -> Conv -> [Arg] -> [String]
+slotRegions gs so t c xs
+  = maybe []
+      (\ k ->
+         map (\ r -> rgName r)
+           (filter
+              (\ g ->
+                 any (\ cr -> not (apart (fst cr) (bytesOf (regW (snd cr))) g))
+                   (fiStk so t c k)
+                   || (<) (rgOff g) k)
+              gs))
+      (depthOf xs)
+
+dropName :: String -> [String] -> [String]
+dropName n ds = filter (\ m -> not ((Prelude.==) m n)) ds
+
+dropAll :: [String] -> [String] -> [String]
+dropAll [] ds = ds
+dropAll (n : ns) ds = dropAll ns (dropName n ds)
+
+deadStore ::
+          SpCfg -> [Region] -> [String] -> Expr -> Expr -> [String]
+deadStore sc gs ds a e
+  = maybe ds
+      (\ c ->
+         maybe ds
+           (\ g ->
+              if eqW (widthOf e) (rgW g) then dropName (rgName g) ds else ds)
+           (regionAt gs c (bytesOf (widthOf e))))
+      (slotOff sc a)
+
+slotDead ::
+         SpCfg -> [Region] -> FrameIO -> [String] -> Stmt -> [String]
+slotDead sc gs _ ds (Store a e) = deadStore sc gs ds a e
+slotDead _ gs so ds (Call t c xs _)
+  = dropAll (map (\ x -> regName (resVar x)) (gotRes gs so t c xs))
+      (ds ++ slotRegions gs so t c xs)
+slotDead _ _ _ ds (Assign _ _) = ds
+slotDead _ _ _ ds (IfGoto _ _) = ds
+slotDead _ _ _ ds (Switch _ _) = ds
+slotDead _ _ _ ds Ret = ds
+slotDead _ _ _ ds (Goto _) = ds
+slotDead _ _ _ ds (Intrinsic _) = ds
+slotDead _ _ _ ds (Comment _) = ds
+slotDead _ _ _ ds (Todo _ _) = ds
+
+stmtLive ::
+         SpCfg -> [Region] -> FrameIO -> [String] -> Stmt -> Bool
+stmtLive sc gs _ ds (Store a e) = storeLive sc gs ds a e
+stmtLive sc gs _ ds (Assign _ e) = readsLive sc gs ds e
+stmtLive sc gs so ds (Call t c xs _)
+  = readsLive sc gs ds t &&
+      all (\ x -> readsLive sc gs ds (argVal x))
+        (xs ++ stkArgs sc so t c xs)
+stmtLive sc gs _ ds (IfGoto c _) = readsLive sc gs ds c
+stmtLive sc gs _ ds (Switch e _) = readsLive sc gs ds e
+stmtLive _ _ _ _ Ret = True
+stmtLive _ _ _ _ (Goto _) = True
+stmtLive _ _ _ _ (Intrinsic _) = True
+stmtLive _ _ _ _ (Comment _) = True
+stmtLive _ _ _ _ (Todo _ _) = True
+
+subsetS :: [String] -> [String] -> Bool
+subsetS ds es = all (\ n -> elem n es) ds
+
+liveRun ::
+        SpCfg -> [Region] -> FrameIO -> [String] -> [Stmt] -> Term -> Bool
+liveRun sc gs so ds [] t
+  = all (readsLive sc gs ds) (termExprs (leafT sc (fiLeaves so) t))
+      && all (\ a -> subsetS ds (deadAt so a)) (succsOf t)
+liveRun sc gs so ds (s : ss) t
+  = stmtLive sc gs so ds s &&
+      liveRun sc gs so (slotDead sc gs so ds s) ss t
+
+blockLive :: SpCfg -> [Region] -> FrameIO -> Block -> Bool
+blockLive sc gs so b
+  = liveRun sc gs so (deadAt so (bStart b)) (bStmts b) (bTerm b)
+
+ownAt :: FrameIO -> [Region] -> Integer -> Integer -> Bool
+ownAt so gs c n
+  = (<=) ((+) c n) 0 ||
+      maybe False
+        (\ g ->
+           any (\ cw -> (==) (fst cw) (rgOff g) && eqW (snd cw) (rgW g))
+             (fiOwn so))
+        (regionAt gs c n)
+
+ownE :: SpCfg -> [Region] -> FrameIO -> Expr -> Bool
+ownE sc gs so (MemE w a)
+  = maybe (ownE sc gs so a) (\ c -> ownAt so gs c (bytesOf w))
+      (slotOff sc a)
+ownE _ _ _ (RegE _) = True
+ownE _ _ _ (Const _ _) = True
+ownE sc gs so (Bin _ a b) = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Shift _ a b) = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Rel _ a b) = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Logic _ a b) = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Not a) = ownE sc gs so a
+ownE sc gs so (Un _ a) = ownE sc gs so a
+ownE sc gs so (ZExt _ a) = ownE sc gs so a
+ownE sc gs so (SExt _ a) = ownE sc gs so a
+ownE sc gs so (Trunc _ a) = ownE sc gs so a
+ownE sc gs so (Sel c a b)
+  = ownE sc gs so c && ownE sc gs so a && ownE sc gs so b
+ownE _ _ _ (Unk _ _) = True
+
+stmtOwn :: SpCfg -> [Region] -> FrameIO -> Stmt -> Bool
+stmtOwn sc gs so (Store a e)
+  = maybe (ownE sc gs so a)
+      (\ c -> ownAt so gs c (bytesOf (widthOf e)))
+      (slotOff sc a)
+      && ownE sc gs so e
+stmtOwn sc gs so (Assign _ e) = ownE sc gs so e
+stmtOwn sc gs so (Call t c xs _)
+  = ownE sc gs so t &&
+      all (\ x -> ownE sc gs so (argVal x)) (xs ++ stkArgs sc so t c xs)
+stmtOwn sc gs so (IfGoto c _) = ownE sc gs so c
+stmtOwn sc gs so (Switch e _) = ownE sc gs so e
+stmtOwn _ _ _ Ret = True
+stmtOwn _ _ _ (Goto _) = True
+stmtOwn _ _ _ (Intrinsic _) = True
+stmtOwn _ _ _ (Comment _) = True
+stmtOwn _ _ _ (Todo _ _) = True
+
+blockOwn :: SpCfg -> [Region] -> FrameIO -> Block -> Bool
+blockOwn sc gs so b
+  = all (stmtOwn sc gs so) (bStmts b) &&
+      all (ownE sc gs so) (termExprs (leafT sc (fiLeaves so) (bTerm b)))
+
 slotsOk :: SpCfg -> [Region] -> FrameIO -> [Block] -> Bool
-slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs
+slotsOk sc gs so bs
+  = regionsOk bs gs &&
+      all (blockOkS sc gs so) bs &&
+        all (blockLive sc gs so) bs && all (blockOwn sc gs so) bs
 
 slotsRewrite ::
              SpCfg -> [Region] -> FrameIO -> [Block] -> Maybe [Block]
 slotsRewrite sc gs so bs
   = if slotsOk sc gs so bs then Just (map (slotBlock sc gs so) bs)
       else Nothing
+
+reachedOk ::
+          [(Integer, [Integer])] ->
+            [Integer] -> [Integer] -> [Integer] -> Bool
+reachedOk calls indirect pointed reached
+  = all
+      (\ fc ->
+         elem (fst fc) reached ||
+           not (any (\ g -> elem g reached) (snd fc)))
+      calls
+      &&
+      (not (any (\ g -> elem g reached) pointed) ||
+         all (\ f -> elem f reached) indirect)
 

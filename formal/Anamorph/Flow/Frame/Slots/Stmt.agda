@@ -12,7 +12,7 @@
 -- a call is given and gives are none of the regions' variables.
 module Anamorph.Flow.Frame.Slots.Stmt where
 
-open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; List; []; _∷_; String; _==_; id; iFoldableList)
+open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; if_then_else_; List; []; _∷_; String; _==_; id; iFoldableList)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -142,14 +142,14 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   GotV t c xs σ′ τ′ = ∀ x → In x (gotRes gs so t c xs) → ∀ g → In g gs → resVar x ≡ rgVar g → resVal τ′ x ≡ valR σ′ g
 
   CallS : Expr → Conv → List Arg → Set
-  CallS t c xs = ∀ {tv avs avs′ σ τ σ′ ev} → SR σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
+  CallS t c xs = ∀ {ds tv avs avs′ σ τ σ′ ev} → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
           → World.done Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ σ′ ev
           → Σ St (λ τ′ → World.done Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′)
-                                       (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ τ′ ev × SR σ′ τ′ × GotV t c xs σ′ τ′)
+                                       (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ τ′ ev × SR (ds HP.++ slotRegions gs so t c xs) σ′ τ′ × GotV t c xs σ′ τ′)
 
   CutS : Expr → Conv → List Arg → Set
-  CutS t c xs = ∀ {tv avs avs′ σ τ ev} → SR σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
+  CutS t c xs = ∀ {ds tv avs avs′ σ τ ev} → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
           → World.cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev
           → World.cut Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′) (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ ev
@@ -170,30 +170,48 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   -- ---------------------------------------------------------------------------
   -- Stores
 
-  st-plain : ∀ {σ τ} → SR σ τ → ∀ a′ e x v → ev τ a′ ≡ just x → ev τ (L e) ≡ just v
+  st-plain : ∀ {ds σ τ} → SR ds σ τ → ∀ a′ e x v → ev τ a′ ≡ just x → ev τ (L e) ≡ just v
            → (∀ i → In i (accIdx (widthOf e)) → Out (mod2 64 (+ x ℤ.+ + i)))
-           → Σ St (λ τ′ → O.Exec1 τ (Store a′ (L e)) τ′ [] × SR (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
-  st-plain {σ} {τ} R a′ e x v ha he out =
+           → Σ St (λ τ′ → O.Exec1 τ (Store a′ (L e)) τ′ [] × SR ds (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+  st-plain {ds} {σ} {τ} R a′ e x v ha he out =
     st (regs τ) (storeAt (bits (widthOf e)) x v (bytes τ)) ,
     subst (λ u → O.Exec1 τ (Store a′ (L e)) (st (regs τ) (storeAt (bits u) x v (bytes τ))) []) (wd-loads e) (O.xStore ha he) ,
     store-out R (widthOf e) x v out
 
-  store-reg : ∀ {σ τ} → SR σ τ → ∀ g c e x v → In g gs → (iv : Inside c (nB (widthOf e)) g) → + s0 ℤ.+ c ≡ + x → 0 < nB (widthOf e)
-            → ev τ (L e) ≡ just v → v < 2 ^ bits (widthOf e)
-            → Σ St (λ τ′ → O.Exec1 τ (storeOf g c (L e)) τ′ [] × SR (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
-  store-reg {σ} {τ} R g c e x v gi iv es pos hv v< =
+  -- The regions dead after a store into one, and its check (deadStore's,
+  -- storeLive's): a store of the whole makes it live, a part merges into
+  -- a live one.
+  dsR : List String → W → HM.Maybe Region → List String
+  dsR ds w r = HP.maybe ds (λ g → if eqW w (rgW g) then dropName (rgName g) ds else ds) r
+
+  lvR : List String → W → HM.Maybe Region → Bool
+  lvR ds w r = HP.maybe True (λ g → eqW w (rgW g) || not (elem (rgName g) ds)) r
+
+  wk-if : ∀ {σ τ} ds n b → SR (dropName n ds) σ τ → SR (if b then dropName n ds else ds) σ τ
+  wk-if ds n True  R = R
+  wk-if ds n False R = sr-weak R (λ m h → filt-F (λ k → not (k == n)) m ds h)
+
+  sr-map : ∀ {τ σ′ ds es} {s′ : Stmt} {e} → (∀ {τ′} → SR ds σ′ τ′ → SR es σ′ τ′)
+         → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e × SR ds σ′ τ′) → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e × SR es σ′ τ′)
+  sr-map f (τ′ , x , R) = τ′ , x , f R
+
+  store-reg : ∀ {ds σ τ} → SR ds σ τ → ∀ g c e x v → In g gs → (iv : Inside c (nB (widthOf e)) g) → + s0 ℤ.+ c ≡ + x → 0 < nB (widthOf e)
+            → ev τ (L e) ≡ just v → v < 2 ^ bits (widthOf e) → (eqW (widthOf (L e)) (rgW g) || not (elem (rgName g) ds)) ≡ True
+            → Σ St (λ τ′ → O.Exec1 τ (storeOf g c (L e)) τ′ []
+                         × SR (if eqW (widthOf (L e)) (rgW g) then dropName (rgName g) ds else ds) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+  store-reg {ds} {σ} {τ} R g c e x v gi iv es pos hv v< lv =
     st (RegFile.write RF (rgVar g) (insert (8 * in-d iv) (8 * nB (widthOf (L e))) v (valR σ g)) (regs τ)) (bytes τ) ,
     O.xAssign (trans (cong (λ z → ev τ (merged g z (L e))) (sh-eq g c (in-d iv) (in-at iv)))
                      (Merged.merged-ev R g (in-d iv) (L e) v gi hv
                         (subst (λ u → v < 2 ^ bits u) (sym (wd-loads e)) v<)
                         (subst (λ u → in-d iv + nB u ≤ nB (rgW g)) (sym (wd-loads e)) (in-le iv))
                         (subst (λ u → 0 < nB u) (sym (wd-loads e)) pos)
-                        (eqW (widthOf (L e)) (rgW g)) refl))
+                        (eqW (widthOf (L e)) (rgW g)) refl lv))
               (fitsV g gi) ,
-    subst₂ (λ M V → SR (st (regs σ) M) (st (RegFile.write RF (rgVar g) V (regs τ)) (bytes τ)))
+    wk-if ds (rgName g) (eqW (widthOf (L e)) (rgW g)) (subst₂ (λ M V → SR (dropName (rgName g) ds) (st (regs σ) M) (st (RegFile.write RF (rgVar g) V (regs τ)) (bytes τ)))
            (sym (trans (sa-in (widthOf e) x v (bytes σ) pos) (cong (λ z → stIn (bytes σ) z (nB (widthOf e)) v) (addr-at g c (in-d iv) x gi (in-at iv) es))))
            (cong (λ u → insert (8 * in-d iv) (8 * nB u) v (valR σ g)) (sym (wd-loads e)))
-           (InRegion.store-var g gi (in-d iv) (nB (widthOf e)) v (in-le iv) R)
+           (InRegion.store-var g gi (in-d iv) (nB (widthOf e)) v (in-le iv) R))
 
   -- The rewrite of a store, by where its address is.
   stO : Expr → Expr → HM.Maybe ℤ → Stmt
@@ -206,55 +224,58 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
         → regionAt gs c (bytesOf w) ≡ HM.Nothing → all (apart c (bytesOf w)) gs ≡ True
   ap-of c w h e = &&-r _ _ (subst (λ r → (ltI (+ 0) (bytesOf w) && (isJust r || all (apart c (bytesOf w)) gs)) ≡ True) e h)
 
-  store-r : ∀ {σ τ} → SR σ τ → ∀ a e x v c → slotOff sc a ≡ HM.Just c → (r : HM.Maybe Region) → regionAt gs c (bytesOf (widthOf (L e))) ≡ r
+  store-r : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v c → slotOff sc a ≡ HM.Just c → (r : HM.Maybe Region) → regionAt gs c (bytesOf (widthOf (L e))) ≡ r
           → (typedE a && accessOk gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True
           → + s0 ℤ.+ c ≡ + x → x + nB (widthOf e) ≤ 2 ^ 64 → ev σ a ≡ just x → ev σ e ≡ just v → ev τ (L e) ≡ just v
-          → Σ St (λ τ′ → O.Exec1 τ (stJ a e c r) τ′ [] × SR (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
-  store-r {σ} {τ} R a e x v c ec HM.Nothing er ok te es lim ha he hv =
+          → lvR ds (widthOf (L e)) r ≡ True
+          → Σ St (λ τ′ → O.Exec1 τ (stJ a e c r) τ′ [] × SR (dsR ds (widthOf (L e)) r) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+  store-r {ds} {σ} {τ} R a e x v c ec HM.Nothing er ok te es lim ha he hv lv =
     st-plain R (L a) e x v (trans (cong (ev τ) (slot-loads a ec)) (trans (At.chain-eq R a ec) ha)) hv
              (out-apart-at (widthOf e) c x es lim (nB-pos (widthOf e) (&&-l (ltI (+ 0) (bytesOf (widthOf e))) _ (&&-r (typedE a) _ ok)))
                            (ap-of c (widthOf e) (&&-r (typedE a) _ ok) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er)))
-  store-r {σ} {τ} R a e x v c ec (HM.Just g) er ok te es lim ha he hv =
+  store-r {ds} {σ} {τ} R a e x v c ec (HM.Just g) er ok te es lim ha he hv lv =
     store-reg R g c e x v
       (proj₁ (regionAt-ok gs c (bytesOf (widthOf e)) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er)))
       (inside-ok c (nB (widthOf e)) g (subst (λ z → inside c z g ≡ True) (bytes-nat (widthOf e))
                  (proj₂ (regionAt-ok gs c (bytesOf (widthOf e)) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er)))))
       es (nB-pos (widthOf e) (&&-l (ltI (+ 0) (bytesOf (widthOf e))) _ (&&-r (typedE a) _ ok))) hv
-      (range (mach F σ) (typedE-ok e te) he)
+      (range (mach F σ) (typedE-ok e te) he) lv
 
-  store-m : ∀ {σ τ} → SR σ τ → ∀ a e x v → (m : HM.Maybe ℤ) → slotOff sc a ≡ m
+  store-m : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v → (m : HM.Maybe ℤ) → slotOff sc a ≡ m
           → HP.maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf (widthOf e))) m ≡ True → typedE e ≡ True → exprOkS sc gs e ≡ True
+          → HP.maybe (readsLive sc gs ds a) (λ c → lvR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m ≡ True → readsLive sc gs ds e ≡ True
           → AccAt σ (widthOf e) a m → Acc σ a → Acc σ e → ev σ a ≡ just x → ev σ e ≡ just v
-          → Σ St (λ τ′ → O.Exec1 τ (stO a e m) τ′ [] × SR (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
-  store-m {σ} {τ} R a e x v HM.Nothing em ok te oe acc aa ae ha he =
-    st-plain R (L a) e x v (trans (At.sim-e R a ok aa) ha) (trans (At.sim-e R e oe ae) he) (acc x ha)
-  store-m {σ} {τ} R a e x v (HM.Just c) em ok te oe (x′ , ex′ , es , lim) aa ae ha he =
+          → Σ St (λ τ′ → O.Exec1 τ (stO a e m) τ′ []
+                       × SR (HP.maybe ds (λ c → dsR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+  store-m {ds} {σ} {τ} R a e x v HM.Nothing em ok te oe la le acc aa ae ha he =
+    st-plain R (L a) e x v (trans (At.sim-e R a ok la aa) ha) (trans (At.sim-e R e oe le ae) he) (acc x ha)
+  store-m {ds} {σ} {τ} R a e x v (HM.Just c) em ok te oe la le (x′ , ex′ , es , lim) aa ae ha he =
     store-r R a e x v c em (regionAt gs c (bytesOf (widthOf (L e)))) refl ok te
             (subst (λ z → + s0 ℤ.+ c ≡ + z) (sem-just-inj (trans (sym ex′) ha)) es)
             (subst (λ z → z + nB (widthOf e) ≤ 2 ^ 64) (sem-just-inj (trans (sym ex′) ha)) lim)
-            ha he (trans (At.sim-e R e oe ae) he)
+            ha he (trans (At.sim-e R e oe le ae) he) la
 
   -- ---------------------------------------------------------------------------
   -- Calls
 
-  dep-c : ∀ {σ τ} → SR σ τ → ∀ b → depthAt gs b ≡ True → ev τ (L b) ≡ ev σ b
+  dep-c : ∀ {ds σ τ} → SR ds σ τ → ∀ b → depthAt gs b ≡ True → ev τ (L b) ≡ ev σ b
   dep-c R (Const w k) h = refl
 
-  arg-by : ∀ {σ τ} → SR σ τ → ∀ x → depthOk gs x ≡ True → Acc σ (argVal x)
+  arg-by : ∀ {ds σ τ} → SR ds σ τ → ∀ x → depthOk gs x ≡ True → readsLive sc gs ds (argVal x) ≡ True → Acc σ (argVal x)
          → ((regName (argReg x) == primStringToList "@sp") ≡ True) ⊎ (exprOkS sc gs (argVal x) ≡ True) → ev τ (L (argVal x)) ≡ ev σ (argVal x)
-  arg-by R x d a (inj₁ e) = dep-c R (argVal x) (trans (sym (if-T′ (regName (argReg x) == primStringToList "@sp") e)) d)
-  arg-by R x d a (inj₂ o) = At.sim-e R (argVal x) o a
+  arg-by R x d l a (inj₁ e) = dep-c R (argVal x) (trans (sym (if-T′ (regName (argReg x) == primStringToList "@sp") e)) d)
+  arg-by R x d l a (inj₂ o) = At.sim-e R (argVal x) o l a
 
-  arg-c : ∀ {σ τ} → SR σ τ → ∀ x → argOkS sc gs x ≡ True → Acc σ (argVal x)
+  arg-c : ∀ {ds σ τ} → SR ds σ τ → ∀ x → argOkS sc gs x ≡ True → readsLive sc gs ds (argVal x) ≡ True → Acc σ (argVal x)
         → ev τ (L (argVal x)) ≡ ev σ (argVal x)
-  arg-c R x h a = arg-by R x (&&-l (depthOk gs x) _ h) a (||-or _ _ (&&-r (depthOk gs x) _ h))
+  arg-c R x h l a = arg-by R x (&&-l (depthOk gs x) _ h) l a (||-or _ _ (&&-r (depthOk gs x) _ h))
 
-  args-c : ∀ {σ τ} → SR σ τ → ∀ (xs : List Arg) → all (argOkS sc gs) xs ≡ True
+  args-c : ∀ {ds σ τ} → SR ds σ τ → ∀ (xs : List Arg) → all (argOkS sc gs) xs ≡ True → all (λ x → readsLive sc gs ds (argVal x)) xs ≡ True
          → AccL σ (HP.map argVal xs)
          → O.evalAll τ (HP.map argVal (HP.map (λ a → MkArg (argReg a) (L (argVal a))) xs)) ≡ I.evalAll σ (HP.map argVal xs)
-  args-c R []       h a = refl
-  args-c R (x ∷ xs) h (a , as) =
-    cong₂ (λ p q → p >>= λ v → q >>= λ vs → just (v ∷ vs)) (arg-c R x (&&-l _ _ h) a) (args-c R xs (&&-r _ _ h) as)
+  args-c R []       h l a = refl
+  args-c R (x ∷ xs) h l (a , as) =
+    cong₂ (λ p q → p >>= λ v → q >>= λ vs → just (v ∷ vs)) (arg-c R x (&&-l _ _ h) (&&-l _ _ l) a) (args-c R xs (&&-r _ _ h) (&&-r _ _ l) as)
 
   argR-map : ∀ xs → HP.map argReg (HP.map (λ a → MkArg (argReg a) (L (argVal a))) xs) ≡ HP.map argReg xs
   argR-map []       = refl
@@ -273,23 +294,26 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   call-nv : ∀ t xs → (∀ r → In r (HP.map argReg xs) → NotVar (regName r)) → CallP NotVar cfg t xs
   call-nv t xs an tv avs tg r i = call-nv′ tv r (callRegs-in (sigAt (lcSigs cfg) tv) (HP.map argReg xs) avs r i) an
 
-  gv-eq : ∀ {σ τ} → SR σ τ → ∀ t xs tv avs → ev σ t ≡ just tv → (∀ r → In r (HP.map argReg xs) → NotVar (regName r))
+  -- (what a call gives reads the caller's registers only at the
+  -- signature's parameters it does not pass: no region's variables)
+  gv-eq : ∀ {ds σ τ} → SR ds σ τ → ∀ xs tv avs
         → callGv cfg (regs σ) tv xs avs ≡ callGv cfg (regs τ) tv (HP.map (λ a → MkArg (argReg a) (L (argVal a))) xs) avs
-  gv-eq {σ} {τ} R t xs tv avs ht an =
-    trans (sym (callGv-P NotVar cfg t xs tv avs (regs τ) (regs σ) (call-nv t xs an) (tgt-of t tv ht) (s-regs R)))
+  gv-eq {ds} {σ} {τ} R xs tv avs =
+    trans (callVals-cong (sigAt (lcSigs cfg) tv) (regs σ) (regs τ) (HP.map argReg xs) avs
+             (λ ps e p i _ → cong (mod2 (bits (regW p))) (sym (s-regs R (regName p) (sigNV tv ps p e i)))))
           (cong (λ z → callVals (sigAt (lcSigs cfg) tv) (regs τ) z avs) (sym (argR-map xs)))
 
   gs-eq : ∀ xs tv avs → callGs cfg tv xs avs ≡ callGs cfg tv (HP.map (λ a → MkArg (argReg a) (L (argVal a))) xs) avs
   gs-eq xs tv avs = cong (λ z → callRegs (sigAt (lcSigs cfg) tv) z avs) (sym (argR-map xs))
 
   -- After the call, its results set alike.
-  after-sr : ∀ {σ τ} → SR σ τ → ∀ rs → (∀ r → In r rs → NotVar (regName (resReg r))) → (∀ r → In r rs → NotVar (regName (resVar r)))
-           → SR (putRes σ rs σ) (putRes τ rs τ)
-  after-sr {σ} {τ} R rs rn vn =
+  after-sr : ∀ {ds σ τ} → SR ds σ τ → ∀ rs → (∀ r → In r rs → NotVar (regName (resReg r))) → (∀ r → In r rs → NotVar (regName (resVar r)))
+           → SR ds (putRes σ rs σ) (putRes τ rs τ)
+  after-sr {ds} {σ} {τ} R rs rn vn =
     sr (put-same NotVar τ σ rs τ σ (λ r i → s-regs R _ (rn r i)) (s-regs R))
        (λ y o → trans (cong (λ f → f y) (put-bytes τ rs τ)) (trans (s-mem R y o) (sym (cong (λ f → f y) (put-bytes σ rs σ)))))
-       (λ g gi → trans (cong (mod2 (bits (rgW g))) (put-frame τ rs τ (rgName g) (λ r i → ovR g (resVar r) gi (vn r i g gi))))
-                       (trans (s-var R g gi) (sym (cong (λ μ → regionV μ (base g) (nB (rgW g))) (put-bytes σ rs σ)))))
+       (λ g gi lv → trans (cong (mod2 (bits (rgW g))) (put-frame τ rs τ (rgName g) (λ r i → ovR g (resVar r) gi (vn r i g gi))))
+                       (trans (s-var R g gi lv) (sym (cong (λ μ → regionV μ (base g) (nB (rgW g))) (put-bytes σ rs σ)))))
        (λ g gi j j< → subst (λ μ → μ (base g + j) ≡ + byteN μ (base g + j)) (sym (put-bytes σ rs σ)) (s-byte R g gi j j<))
        (put-ok σ rs σ (s-okσ R)) (put-ok τ rs τ (s-okτ R))
 
@@ -298,10 +322,6 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
   rr-nv : ∀ (rs : List Res) → all (resCode gs) rs ≡ True → ∀ r → In r rs → NotVar (regName (resReg r))
   rr-nv rs h r i = codeR-nv (resReg r) (&&-r (codeReg gs (resVar r)) _ (all-in (resCode gs) rs h i))
-
-  arg-nv : ∀ (xs : List Arg) → all (argCode gs) xs ≡ True → ∀ r → In r (HP.map argReg xs) → NotVar (regName r)
-  arg-nv (x ∷ xs) h .(argReg x) in-here      = codeR-nv (argReg x) (&&-l (argCode gs x) _ h)
-  arg-nv (x ∷ xs) h r           (in-there i) = arg-nv xs (&&-r (argCode gs x) _ h) r i
 
   -- ---------------------------------------------------------------------------
   -- A statement
@@ -314,13 +334,13 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   GotH : St → St → List Res → Set
   GotH σ τc ys = ∀ x → In x ys → Σ Region (λ g → In g gs × resVar x ≡ rgVar g × resVal τc x ≡ valR σ g)
 
-  got1 : ∀ {σ τ} τc y → SR σ τ → Σ Region (λ g → In g gs × resVar y ≡ rgVar g × resVal τc y ≡ valR σ g)
-       → SR σ (st (RegFile.write RF (resVar y) (resVal τc y) (regs τ)) (bytes τ))
-  got1 {σ} {τ} τc y R (g , gi , ev , vv) =
-    subst₂ (λ V X → SR σ (st (RegFile.write RF V X (regs τ)) (bytes τ))) (sym ev) (sym vv)
+  got1 : ∀ {ds σ τ} τc y → SR ds σ τ → Σ Region (λ g → In g gs × resVar y ≡ rgVar g × resVal τc y ≡ valR σ g)
+       → SR (dropName (regName (resVar y)) ds) σ (st (RegFile.write RF (resVar y) (resVal τc y) (regs τ)) (bytes τ))
+  got1 {ds} {σ} {τ} τc y R (g , gi , ev , vv) =
+    subst₂ (λ V X → SR (dropName (regName V) ds) σ (st (RegFile.write RF V X (regs τ)) (bytes τ))) (sym ev) (sym vv)
            (assign-var R g gi (bytes σ) (λ _ _ → refl) (λ _ _ _ → refl) (s-byte R))
 
-  got-sr : ∀ {σ τ} τc (ys : List Res) → SR σ τ → GotH σ τc ys → SR σ (putRes τc ys τ)
+  got-sr : ∀ {ds σ τ} τc (ys : List Res) → SR ds σ τ → GotH σ τc ys → SR (dropAll (HP.map (λ x → regName (resVar x)) ys) ds) σ (putRes τc ys τ)
   got-sr τc []       R H = R
   got-sr τc (y ∷ ys) R H = got-sr τc ys (got1 τc y R (H y in-here)) (λ x i → H x (in-there i))
 
@@ -345,41 +365,47 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   ok-a : ∀ t c (xs : List Arg) (rs : List Res) → stmtOkS sc gs so (Call t c xs rs) ≡ True → all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs) ≡ True
   ok-a t c xs rs ok = &&-l (all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs)) _ (&&-r (exprOkS sc gs t) _ ok)
 
-  ok-c : ∀ t c (xs : List Arg) (rs : List Res) → stmtOkS sc gs so (Call t c xs rs) ≡ True → all (argCode gs) (xs HP.++ stkArgs sc so t c xs) ≡ True
-  ok-c t c xs rs ok = &&-l (all (argCode gs) (xs HP.++ stkArgs sc so t c xs)) _
-                        (&&-r (all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs)) _ (&&-r (exprOkS sc gs t) _ ok))
-
   ok-r : ∀ t c (xs : List Arg) (rs : List Res) → stmtOkS sc gs so (Call t c xs rs) ≡ True → all (resCode gs) rs ≡ True
-  ok-r t c xs rs ok = &&-l (all (resCode gs) rs) _ (&&-r (all (argCode gs) (xs HP.++ stkArgs sc so t c xs)) _
-                        (&&-r (all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs)) _ (&&-r (exprOkS sc gs t) _ ok)))
+  ok-r t c xs rs ok = &&-l (all (resCode gs) rs) _ (&&-r (all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs)) _ (&&-r (exprOkS sc gs t) _ ok))
 
-  sim1 : ∀ {σ τ s σ′ ev} → SR σ τ → stmtOkS sc gs so s ≡ True → AccS σ s → Prem s → I.Exec1 σ s σ′ ev
-       → Σ St (λ τ′ → O.Exec1 τ (slotStmt sc gs so s) τ′ ev × SR σ′ τ′)
-  sim1 {σ} {τ} R ok acc pm (RunCore.xAssign {r = r} {e = e} {v = v} h fr) =
+  -- a store's check, at the output's width (its value's: Syn's wd-loads)
+  lm-of : ∀ ds a e → storeLive sc gs ds a e ≡ True
+        → HP.maybe (readsLive sc gs ds a) (λ c → lvR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) (slotOff sc a) ≡ True
+  lm-of ds a e h = subst (λ w → HP.maybe (readsLive sc gs ds a) (λ c → lvR ds w (regionAt gs c (bytesOf w))) (slotOff sc a) ≡ True) (sym (wd-loads e)) (&&-l _ _ h)
+
+  ds-of : ∀ {σ′ τ′} ds a e → SR (HP.maybe ds (λ c → dsR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) (slotOff sc a)) σ′ τ′
+        → SR (deadStore sc gs ds a e) σ′ τ′
+  ds-of {σ′} {τ′} ds a e R = subst (λ w → SR (HP.maybe ds (λ c → dsR ds w (regionAt gs c (bytesOf w))) (slotOff sc a)) σ′ τ′) (wd-loads e) R
+
+  sim1 : ∀ {ds σ τ s σ′ ev} → SR ds σ τ → stmtOkS sc gs so s ≡ True → stmtLive sc gs so ds s ≡ True → AccS σ s → Prem s → I.Exec1 σ s σ′ ev
+       → Σ St (λ τ′ → O.Exec1 τ (slotStmt sc gs so s) τ′ ev × SR (slotDead sc gs so ds s) σ′ τ′)
+  sim1 {ds} {σ} {τ} R ok lv acc pm (RunCore.xAssign {r = r} {e = e} {v = v} h fr) =
     st (RegFile.write RF r v (regs τ)) (bytes τ) ,
-    O.xAssign (trans (At.sim-e R e (&&-r _ _ ok) acc) h) fr ,
+    O.xAssign (trans (At.sim-e R e (&&-r _ _ ok) lv acc) h) fr ,
     assign-code R r v (codeR-nv r (&&-l _ _ ok))
-  sim1 {σ} {τ} R ok (aa , ac , ae) pm (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) =
-    (store-m R a e x v (slotOff sc a) refl (&&-l (addrOkS sc gs a e) _ ok) (&&-l (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) (&&-r (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) aa ac ae ha he)
-  sim1 {σ} {τ} R ok (at , aas , avs′ , hy) (cs , ct) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) =
+  sim1 {ds} {σ} {τ} R ok lv (aa , ac , ae) pm (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) =
+    sr-map (ds-of ds a e)
+      (store-m R a e x v (slotOff sc a) refl (&&-l (addrOkS sc gs a e) _ ok) (&&-l (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) (&&-r (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok))
+               (lm-of ds a e lv) (&&-r _ _ lv) aa ac ae ha he)
+  sim1 {ds} {σ} {τ} R ok lv (at , aas , avs′ , hy) (cs , ct) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) =
     putRes (proj₁ (cs R hx hy dn)) (rs HP.++ gotRes gs so t c xs) (proj₁ (cs R hx hy dn)) ,
-    O.xCall (trans (At.sim-e R t (ok-t t c xs rs ok) at) ht)
-            (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) aas) hy)
+    O.xCall (trans (At.sim-e R t (ok-t t c xs rs ok) (&&-l _ _ lv) at) ht)
+            (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) (&&-r _ _ lv) aas) hy)
             (subst₂ (λ G V → World.done Wld′ tv G V c τ (proj₁ (cs R hx hy dn)) _) (gs-eq (xs HP.++ stkArgs sc so t c xs) tv avs′)
-                    (gv-eq R t (xs HP.++ stkArgs sc so t c xs) tv avs′ ht (arg-nv (xs HP.++ stkArgs sc so t c xs) (ok-c t c xs rs ok)))
+                    (gv-eq R (xs HP.++ stkArgs sc so t c xs) tv avs′)
                     (proj₁ (proj₂ (cs R hx hy dn))))
             (fits-got t c xs rs fr) ,
-    subst (SR (putRes σ′ rs σ′)) (sym (put-app (proj₁ (cs R hx hy dn)) rs (gotRes gs so t c xs) (proj₁ (cs R hx hy dn))))
+    subst (SR (slotDead sc gs so ds (Call t c xs rs)) (putRes σ′ rs σ′)) (sym (put-app (proj₁ (cs R hx hy dn)) rs (gotRes gs so t c xs) (proj₁ (cs R hx hy dn))))
           (got-sr (proj₁ (cs R hx hy dn)) (gotRes gs so t c xs)
                   (after-sr (proj₁ (proj₂ (proj₂ (cs R hx hy dn)))) rs (rr-nv rs (ok-r t c xs rs ok)) (res-nv rs (ok-r t c xs rs ok)))
                   (got-h {σ′} {proj₁ (cs R hx hy dn)} t c xs rs (proj₂ (proj₂ (proj₂ (cs R hx hy dn))))))
-  sim1 {σ} {τ} R ok acc pm RunCore.xComment   = τ , RunCore.xComment , R
-  sim1 {σ} {τ} R ok acc pm RunCore.xIntrinsic = τ , RunCore.xIntrinsic , R
+  sim1 {ds} {σ} {τ} R ok lv acc pm RunCore.xComment   = τ , RunCore.xComment , R
+  sim1 {ds} {σ} {τ} R ok lv acc pm RunCore.xIntrinsic = τ , RunCore.xIntrinsic , R
 
-  cut1 : ∀ {σ τ s ev} → SR σ τ → stmtOkS sc gs so s ≡ True → AccS σ s → Prem s → I.Cut1 σ s ev → O.Cut1 τ (slotStmt sc gs so s) ev
-  cut1 {σ} {τ} R ok (at , aas , avs′ , hy) (cs , ct) (RunCore.xCallCut {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx k) =
-    O.xCallCut (trans (At.sim-e R t (ok-t t c xs rs ok) at) ht)
-               (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) aas) hy)
+  cut1 : ∀ {ds σ τ s ev} → SR ds σ τ → stmtOkS sc gs so s ≡ True → stmtLive sc gs so ds s ≡ True → AccS σ s → Prem s → I.Cut1 σ s ev → O.Cut1 τ (slotStmt sc gs so s) ev
+  cut1 {ds} {σ} {τ} R ok lv (at , aas , avs′ , hy) (cs , ct) (RunCore.xCallCut {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx k) =
+    O.xCallCut (trans (At.sim-e R t (ok-t t c xs rs ok) (&&-l _ _ lv) at) ht)
+               (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) (&&-r _ _ lv) aas) hy)
                (subst₂ (λ G V → World.cut Wld′ tv G V c τ _) (gs-eq (xs HP.++ stkArgs sc so t c xs) tv avs′)
-                       (gv-eq R t (xs HP.++ stkArgs sc so t c xs) tv avs′ ht (arg-nv (xs HP.++ stkArgs sc so t c xs) (ok-c t c xs rs ok)))
+                       (gv-eq R (xs HP.++ stkArgs sc so t c xs) tv avs′)
                        (ct R hx hy k))

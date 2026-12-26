@@ -140,6 +140,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "framePass keeps the meaning of a frame that never escapes" propFrame)
   , testProperty "framePass: a callee's stack argument is the caller's slot variable" (once propFrameStkArg)
   , testProperty "framePass: results on the stack are the slots' variables" (once propFrameGot)
+  , testProperty "framePass: a slot a call passes is not read from its variable after the call" (once propFrameDeadSlot)
   , testProperty "propagation stays small (doubling chain)" propChain
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "function graphs are closed" propClosed)
   , testProperty "function graphs are closed: link register returns" propLinkReturn
@@ -931,6 +932,27 @@ propFrameStkArg =
   in counterexample (show (frNote fr) ++ "\n" ++ intercalate "\n" (map show (frBlocks fr)))
        (frNote fr == Nothing && map (map show) calls == map (map show) want
         && M.lookup "local_20" (frLocals fr) == Just 64)
+
+-- | Step 3's link, 3: a callee may write the slot it is given (a stack
+-- parameter assigned to), so after the call the caller's variable for that
+-- slot is stale: a read of the slot then is not of the variable (the
+-- function's frame is kept as memory). A store of the whole slot before
+-- the read makes the variable right again.
+propFrameDeadSlot :: Property
+propFrameDeadSlot =
+  let r n = T.Reg n T.SW64
+      mk after = [ Block fEntry ([ T.Set fSp (T.Bin T.Sub (T.RegE fSp) (T.cnst 0x20)), T.Store (fSlot 0) (T.RegE (r "r3"))
+                                 , T.Call (T.cnst 0x5000 :: T.Expr 'T.W64) T.std [] [] ]
+                                 ++ after ++ [ T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst 0x20)) ]) (TTRet [T.Arg (r "r0") (T.RegE (r "r0"))]) ]
+      onStk t = case t of { T.SomeExpr (T.Const _) -> OnStack [(0, 64)] []; _ -> OnStack [] [] }
+      frame after = framePass fRm 8 onStk [] fEntry (mk after)
+      afterCall fr = concat [ dropWhile (not . isCall) (bStmts b) | b <- frBlocks fr ]
+      isCall st = case st of { T.Call{} -> True; _ -> False }
+      readsVar fr = any (\st -> case st of { T.Set _ e -> "local_20" `isInfixOf` show e; _ -> False }) (afterCall fr)
+      stale = frame [ T.Set (r "r0") (T.MemE (fSlot 0)) ]
+      fresh = frame [ T.Store (fSlot 0) (T.RegE (r "r5")), T.Set (r "r0") (T.MemE (fSlot 0)) ]
+  in counterexample (intercalate "\n" (map show (frBlocks stale)) ++ "\n--\n" ++ intercalate "\n" (map show (frBlocks fresh)))
+       (not (readsVar stale) && readsVar fresh)
 
 -- | Step 3c: a result a callee leaves in its caller's slot is the call's
 -- result, set to the slot's variable; one this function leaves is a

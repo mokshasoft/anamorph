@@ -141,9 +141,11 @@ functionTests = testGroup "whole functions"
   , -- push {lr}; sub sp,#12; strh.w r1,[sp]; bl (the function above); add sp,#12; pop {pc}
     -- The callee's frame address escapes, so this frame is reached from it
     -- (plan 0.16, item 5): the argument is on the shared stack, where the
-    -- callee's stack pointer finds it, and passed as well.
-    check "a parameter only passed on, on the stack" 0 stackArg
-      ["(uint32_t r0, uint32_t r1)", "*(uint16_t *)(sp0 - 0x10) = r1;", "sub_8000040(r0, *(uint16_t *)(sp0 - 0x10))"] ["r1 = 0"]
+    -- callee's stack pointer finds it, and passed as well. (Both printed:
+    -- a callee the program does not print is outside it, an external
+    -- call, and seeds no shared stack.)
+    together "a parameter only passed on, on the stack" stackArg
+      ["sub_8000000(volatile uint32_t *r0, uint32_t r1)", "*(uint16_t *)(sp0 - 0x10) = r1;", "sub_8000040(r0, *(uint16_t *)(sp0 - 0x10))"] ["r1 = 0"]
   , -- push {lr}; sub sp,#12; ldr r2,[sp,#16]; str r2,[sp]; bl (ldr r0,[sp]; bx lr); add sp,#12; pop {pc}
     -- Nothing calls it, so the registers before the stack are parameters too.
     check "a stack argument passed on as a stack argument" 0

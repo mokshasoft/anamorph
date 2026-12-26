@@ -20,8 +20,8 @@ import qualified Anamorph.Flow.Frame.Slots as AS
 import qualified Anamorph.Flow.Frame.Sp as A
 import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine), dse)
 import qualified Anamorph.IR.Expr as AE (Expr(MemE), Reg(MkReg, regName), W(W16, W32, W64, W8))
-import qualified Anamorph.IR.Stmt as US (Block)
-import           Data.List (nub, sortOn, tails)
+import qualified Anamorph.IR.Stmt as US (Block(bStart, bStmts, bTerm), namesE, succsOf)
+import           Data.List (nub, sort, sortOn, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
@@ -193,7 +193,10 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
     atReturn = S.fromList (rmRetRegs rm ++ rmRareRets rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
     cfgD = (liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = everything, lcAtRet = const atReturn, lcCallRd = const S.empty
                              , lcResults = \_ _ -> [], lcUnit = unitBits })
-             { L.lcDrop = \_ e -> isJust (A.slotOff scA e) || case e of { AE.MemE _ a -> isJust (A.slotOff scA a); _ -> False } }
+             { L.lcDrop = \_ e -> isJust (A.slotOff scA e) || case e of { AE.MemE _ a -> isJust (A.slotOff scA a); _ -> False }
+                                 -- a value made of a frame address (flags of
+                                 -- `adds r7, #12` with r7 the frame pointer)
+                                 || A.sp0Name `elem` US.namesE e }
     offsetsA offs = M.fromList [ (toInteger a, st) | (a, st) <- M.toList offs ]
     sp0 = Reg "sp0" (regW sp)
     -- sp0 + k, at the stack pointer's width
@@ -438,7 +441,15 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
           cfgS      = (liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = everything, lcAtRet = const (atReturn `S.difference` hiddenNs)
                                         , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits })
                         { L.lcDrop = \r _ -> AE.regName r `S.member` (hiddenNs `S.union` saveVars) }
-          viaAgda = if plain then fmap (L.dse cfgS . L.dse cfgS) (AS.slotsRewrite scA regionsA (AS.MkFrameIO soA goA lsA) (map blockU bs1A)) else Nothing
+          viaAgda = if plain then fmap (L.dse cfgS . L.dse cfgS) (AS.slotsRewrite scA regionsA (AS.MkFrameIO soA goA lsA deadA ownA) bsA) else Nothing
+          bsA = map blockU bs1A
+          -- the regions dead at each block's start (step 3's link, 3): the
+          -- least sets the Agda's check takes, by iterating its own step
+          deadA = M.toList (deadFix (M.fromList [ (US.bStart b, []) | b <- bsA ]))
+          deadFix m =
+            let endOf b = foldl (AS.slotDead scA regionsA (AS.MkFrameIO soA goA lsA [] ownA)) (M.findWithDefault [] (US.bStart b) m) (US.bStmts b)
+                m' = M.map (sort . nub) (M.unionWith (++) m (M.fromListWith (++) [ (a, endOf b) | b <- bsA, a <- US.succsOf (US.bTerm b) ]))
+            in if m' == m then m else deadFix m'
           -- Step 3c: the slots each call's callee reads, at the caller's
           -- offsets, and the argument each is given as (stackArgs' list)
           soA t ks o = [ (stackBase rm (convB ks) o + c, AE.MkReg (stackArg (slotName rm c)) w)
@@ -448,6 +459,8 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
           -- this function's ('withResults')
           goA t ks o = [ (stackBase rm (convB ks) o + a, AE.MkReg (stackArg (slotName rm a)) w)
                        | (a, n) <- osLeaves (onStack (exprB t)), Just w <- [wA n] ]
+          -- (its own slots: the stack arguments it reads, the results it leaves)
+          ownA = [ (c, w) | (c, n) <- calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64)) ++ leaves, Just w <- [wA n] ]
           lsA = [ (c, AE.MkReg (stackArg (slotName rm c)) w) | (c, n) <- leaves, Just w <- [wA n] ]
           wA n = lookup n [(8, AE.W8), (16, AE.W16), (32, AE.W32), (64, AE.W64)]
           -- (a save's variable, its save and restores gone, is none)
@@ -464,6 +477,13 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
                (M.fromList [ (AS.rgName g, fromInteger (8 * AS.bytesOf (AS.rgW g))) | g <- usedRegions us ])
                (M.fromList [ (AS.rgName g, AS.rgOff g) | g <- usedRegions us ])
                [] atEntry Nothing range [] escaped
+       -- A plain function the Agda's check refuses (a slot read after a
+       -- call that may have written it, step 3's link, 3) has no proved
+       -- rewrite: its frame is the shared stack's, as an escaped one's
+       -- (in pReached; here, the pass again as reached: not plain then).
+       Nothing | plain ->
+        (framePassS shared True rm unitBits onStack leaves entry bs0)
+          { frNote = Just "the frame's slots fail the proved check: kept as memory" }
        Nothing ->
         Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])
@@ -554,10 +574,12 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
 
 -- | Intervals that overlap, joined: each (start, end) of a group.
 components :: [(Integer, Integer)] -> [(Integer, Integer)]
-components = foldr join [] . sortOn fst . nub
+components = reverse . foldl join [] . sortOn fst . nub
   where
-    join (a, b) ((c, d) : rest) | c < b = (a, max b d) : rest
-    join x rest = x : rest
+    -- (left to right, by start: an access that spans several later ones
+    -- takes them all, not only the first: [-8,-4) with [-8,-7), [-7,-6))
+    join ((a, b) : done) (c, d) | c < b = (a, max b d) : done
+    join done x = x : done
 
 -- | The pseudo-register a call carries its stack depth in, until the frame
 -- pass turns that into the call's stack arguments.

@@ -32,6 +32,7 @@ module Disasm.Decompile.Program
   , paramsOf
   ) where
 
+import qualified Anamorph.Flow.Frame.Slots as AS (reachedOk)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
@@ -161,9 +162,24 @@ callersOf p f = [ c | (c, gs) <- M.toList (pCalls p), f `elem` gs, c /= f ]
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
 buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached
   where
-    reached = grow (S.fromList [ f | f <- M.keys blocksOf, frEscaped (frameWith taken f) ])
-    grow r = let r' = S.union r (S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ])
+    -- (seeded by the program's own functions, those it prints: a function
+    -- only found by the analysis is outside the output program, an
+    -- external call at the convention's boundary, whatever its frame)
+    -- closed under callers, by address or through a pointer (a call
+    -- through one may reach any function whose address is taken: step 3's
+    -- link, 4), and checked so by the Agda (if not, every frame is the
+    -- shared stack's)
+    reached = let r = grow (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra, frEscaped (frameWith taken f) ])
+              in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
+                                 (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
+                   then r else M.keysSet blocksOf
+    grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]
+                               , if any (`S.member` r) pointedTo then indirect else S.empty ]
              in if r' == r then r else grow r'
+    -- the functions that call through a pointer
+    indirect = S.fromList [ f | (f, bs) <- M.toList blocksOf, or [ True | b <- bs, Call t _ _ _ <- bStmts b, notConst t ] ]
+    notConst :: Expr w -> Bool
+    notConst e = case e of { Const _ -> False; _ -> True }
     -- what a caller reads after a call that the callee does not change, at
     -- the calls in code no known function contains (code only reached
     -- through a pointer, say): such a caller is not printed, so the check of

@@ -14,7 +14,7 @@
 -- by no other pointer).
 module Anamorph.Flow.Frame.Slots.Expr where
 
-open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; List; []; _∷_; String; if_then_else_; id; _==_)
+open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; List; []; _∷_; String; if_then_else_; id; _==_)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -274,12 +274,14 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
   NotVar : String → Set
   NotVar n = ∀ g → In g gs → (n ≡ rgName g → ⊥)
 
-  record SR (σ τ : St) : Set where
+  -- (ds: the regions dead here, step 3's link, 3: a call's slots after
+  -- it; their variables need not hold their bytes)
+  record SR (ds : List String) (σ τ : St) : Set where
     constructor sr
     field
       s-regs : ∀ n → NotVar n → regs τ n ≡ regs σ n
       s-mem  : ∀ y → Out y → bytes τ y ≡ bytes σ y
-      s-var  : ∀ g → In g gs → mod2 (bits (rgW g)) (regs τ (rgName g)) ≡ valR σ g
+      s-var  : ∀ g → In g gs → elem (rgName g) ds ≡ False → mod2 (bits (rgW g)) (regs τ (rgName g)) ≡ valR σ g
       s-byte : ∀ g → In g gs → ∀ j → j < nB (rgW g) → bytes σ (base g + j) ≡ + byteN (bytes σ) (base g + j)
       s-okσ  : Ok (regs σ)
       s-okτ  : Ok (regs τ)
@@ -387,7 +389,10 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
           (out-apart g c (nB w) x i gi es (subst (i <_) (idx-nB w pos) (in-upTo _ t))
                      (apart-ok c (nB w) g (subst (λ z → apart c z g ≡ True) (bytes-nat w) (all-in (apart c (bytesOf w)) gs allap gi))))
 
-  module At {σ τ : St} (R : SR σ τ) where
+  nt : ∀ b → not b ≡ True → b ≡ False
+  nt False _ = refl
+
+  module At {ds : List String} {σ τ : St} (R : SR ds σ τ) where
 
     open import Anamorph.Flow.Sem.Eval using (module Ops)
     open Ops F τ σ using (binOp-eq; relOp-eq; unOp-eq)
@@ -485,60 +490,62 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
             (NP.≤-<-trans (m/n≤m (Vτ g) (2 ^ m) ⦃ m^n≢0 2 m ⦄) (mod2-< (bits (rgW g)) (regs τ (rgName g))))
 
     -- A load inside a region, from its variable: the region's bits there.
-    var-load : ∀ g w c (iv : Inside c (nB w) g) → In g gs → 0 < nB w
+    var-load : ∀ g w c (iv : Inside c (nB w) g) → In g gs → elem (rgName g) ds ≡ False → 0 < nB w
              → ev τ (loadOf g w c) ≡ just (slice (8 * in-d iv) (8 * nB w) (valR σ g))
-    var-load g w c iv gi pos =
+    var-load g w c iv gi lv pos =
       trans (cong (λ z → ev τ (fitTo w (rgW g) (shiftBy z (RegE (rgVar g))))) (sh-eq g c (in-d iv) (in-at iv)))
             (trans (fitv w (shiftBy (+ (in-d iv * 8)) (RegE (rgVar g))) (shiftRℕ (Vτ g) (in-d iv * 8)) (eqW w (rgW g))
                          (shv g (in-d iv * 8) (eqI (+ (in-d iv * 8)) (+ 0)) refl (m-lt g w c iv pos)
                               (NP.<-≤-trans (m-lt g w c iv pos) (NP.≤-trans (bits-64 (rgW g)) (NP.m≤m+n 64 192))))
                          (shr-lt g w (in-d iv * 8)))
                    (cong just (cong₂ (λ u v → mod2 u (+ v)) (bits-nB w pos)
-                                     (cong₂ shiftRℕ (s-var R g gi) (NP.*-comm (in-d iv) 8)))))
+                                     (cong₂ shiftRℕ (s-var R g gi lv) (NP.*-comm (in-d iv) 8)))))
 
     -- An expression's value.
     mem-in : ∀ w a c x → slotOff sc a ≡ HM.Just c → ev σ a ≡ just x → + s0 ℤ.+ c ≡ + x → (r : HM.Maybe Region) → regionAt gs c (bytesOf w) ≡ r
            → (ltI (+ 0) (bytesOf w) && (isJust r || all (apart c (bytesOf w)) gs)) ≡ True → x + nB w ≤ 2 ^ 64
+           → HP.maybe True (λ g → not (elem (rgName g) ds)) r ≡ True
            → ev τ (HP.maybe (MemE w a) id (HP.maybe HM.Nothing (λ g → HM.Just (loadOf g w c)) r)) ≡ ev σ (MemE w a)
-    mem-in w a c x e ex es (HM.Just g) er ok lim =
+    mem-in w a c x e ex es (HM.Just g) er ok lim lv =
       trans (var-load g w c (inside-ok c (nB w) g (subst (λ z → inside c z g ≡ True) (bytes-nat w) (proj₂ (regionAt-ok gs c (bytesOf w) er))))
-                      (proj₁ (regionAt-ok gs c (bytesOf w) er)) (nB-pos w (&&-l _ _ ok)))
+                      (proj₁ (regionAt-ok gs c (bytesOf w) er)) (nt _ lv) (nB-pos w (&&-l _ _ ok)))
             (sym (trans (cong (map (λ y → mod2 (bits w) (Eσ.load (bits w) y))) ex)
                         (cong just (load-in g w c (inside-ok c (nB w) g (subst (λ z → inside c z g ≡ True) (bytes-nat w) (proj₂ (regionAt-ok gs c (bytesOf w) er))))
                                             x (proj₁ (regionAt-ok gs c (bytesOf w) er)) (nB-pos w (&&-l _ _ ok)) es))))
-    mem-in w a c x e ex es HM.Nothing er ok lim =
+    mem-in w a c x e ex es HM.Nothing er ok lim lv =
       trans (cong (map (λ y → mod2 (bits w) (Eτ.load (bits w) y))) (trans (chain-eq a e) ex))
             (trans (cong just (cong (mod2 (bits w)) (load-out w x (out-apart-at w c x es lim (nB-pos w (&&-l _ _ ok)) (&&-r _ _ ok)))))
                    (sym (cong (map (λ y → mod2 (bits w) (Eσ.load (bits w) y))) ex)))
 
     mem-sim : ∀ w a (m : HM.Maybe ℤ) → slotOff sc a ≡ m
             → HP.maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf w)) m ≡ True
-            → AccAt σ w a m → (exprOkS sc gs a ≡ True → ev τ (L a) ≡ ev σ a)
+            → HP.maybe (readsLive sc gs ds a) (λ c → liveAt gs ds c (bytesOf w)) m ≡ True
+            → AccAt σ w a m → (exprOkS sc gs a ≡ True → readsLive sc gs ds a ≡ True → ev τ (L a) ≡ ev σ a)
             → ev τ (L (MemE w a)) ≡ ev σ (MemE w a)
-    mem-sim w a HM.Nothing e h acc ih =
+    mem-sim w a HM.Nothing e h lv acc ih =
       trans (cong (λ z → ev τ (HP.maybe (MemE w (L a)) id z)) (loadAt-none w (L a) (trans (slot-eq a) e)))
-            (trans (cong (map (λ y → mod2 (bits w) (Eτ.load (bits w) y))) (ih h))
+            (trans (cong (map (λ y → mod2 (bits w) (Eτ.load (bits w) y))) (ih h lv))
                    (map-cong′ (ev σ a) (λ y ey → cong (mod2 (bits w)) (load-out w y (acc y ey)))))
-    mem-sim w a (HM.Just c) e h (x , ex , es , lim) ih =
+    mem-sim w a (HM.Just c) e h lv (x , ex , es , lim) ih =
       subst (λ z → ev τ (HP.maybe (MemE w z) id (loadAt sc gs w z)) ≡ ev σ (MemE w a)) (sym (slot-loads a e))
             (trans (cong (λ z → ev τ (HP.maybe (MemE w a) id z)) (loadAt-just w a e))
-                   (mem-in w a c x e ex es (regionAt gs c (bytesOf w)) refl (&&-r (typedE a) (accessOk gs c (bytesOf w)) h) lim))
+                   (mem-in w a c x e ex es (regionAt gs c (bytesOf w)) refl (&&-r (typedE a) (accessOk gs c (bytesOf w)) h) lim lv))
 
-    sim-e : ∀ e → exprOkS sc gs e ≡ True → Acc σ e → ev τ (L e) ≡ ev σ e
-    sim-e (Const w k)   h A = refl
-    sim-e (RegE r)      h A = cong (λ z → just (mod2 (bits (regW r)) z)) (s-regs R (regName r) (codeR-nv r h))
-    sim-e (MemE w a)    h A = mem-sim w a (slotOff sc a) refl h (proj₁ A) (λ ha → sim-e a ha (proj₂ A))
-    sim-e (Bin o a b)   h A = bin-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (proj₁ A)) (sim-e b (&&-r _ _ h) (proj₂ A))
-    sim-e (Shift o a b) h A = shift-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (proj₁ A)) (sim-e b (&&-r _ _ h) (proj₂ A))
-    sim-e (Rel o a b)   h A = rel-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (proj₁ A)) (sim-e b (&&-r _ _ h) (proj₂ A))
-    sim-e (Logic o a b) h A = logic-c o a (L a) b (L b) (sim-e a (&&-l _ _ h) (proj₁ A)) (sim-e b (&&-r _ _ h) (proj₂ A))
-    sim-e (Not a)       h A = cong (map (λ x → Eτ.bool (x ℕ.≡ᵇ 0))) (sim-e a h A)
-    sim-e (Un o a)      h A = un-c o a (L a) (wd-loads a) (sim-e a h A)
-    sim-e (ZExt w a)    h A = sim-e a h A
-    sim-e (SExt w a)    h A = sext-c w a (L a) (wd-loads a) (sim-e a h A)
-    sim-e (Trunc w a)   h A = trunc-c w a (L a) (wd-loads a) (sim-e a h A)
-    sim-e (Sel c a b)   h A =
-      sel-c c (L c) a (L a) b (L b) (sim-e c (&&-l (exprOkS sc gs c) _ h) (proj₁ A))
-            (sim-e a (&&-l (exprOkS sc gs a) (exprOkS sc gs b) (&&-r (exprOkS sc gs c) _ h)) (proj₁ (proj₂ A)))
-            (sim-e b (&&-r (exprOkS sc gs a) (exprOkS sc gs b) (&&-r (exprOkS sc gs c) _ h)) (proj₂ (proj₂ A)))
-    sim-e (Unk w t)     h A = refl
+    sim-e : ∀ e → exprOkS sc gs e ≡ True → readsLive sc gs ds e ≡ True → Acc σ e → ev τ (L e) ≡ ev σ e
+    sim-e (Const w k)   h l A = refl
+    sim-e (RegE r)      h l A = cong (λ z → just (mod2 (bits (regW r)) z)) (s-regs R (regName r) (codeR-nv r h))
+    sim-e (MemE w a)    h l A = mem-sim w a (slotOff sc a) refl h l (proj₁ A) (λ ha la → sim-e a ha la (proj₂ A))
+    sim-e (Bin o a b)   h l A = bin-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (&&-l _ _ l) (proj₁ A)) (sim-e b (&&-r _ _ h) (&&-r _ _ l) (proj₂ A))
+    sim-e (Shift o a b) h l A = shift-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (&&-l _ _ l) (proj₁ A)) (sim-e b (&&-r _ _ h) (&&-r _ _ l) (proj₂ A))
+    sim-e (Rel o a b)   h l A = rel-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (&&-l _ _ l) (proj₁ A)) (sim-e b (&&-r _ _ h) (&&-r _ _ l) (proj₂ A))
+    sim-e (Logic o a b) h l A = logic-c o a (L a) b (L b) (sim-e a (&&-l _ _ h) (&&-l _ _ l) (proj₁ A)) (sim-e b (&&-r _ _ h) (&&-r _ _ l) (proj₂ A))
+    sim-e (Not a)       h l A = cong (map (λ x → Eτ.bool (x ℕ.≡ᵇ 0))) (sim-e a h l A)
+    sim-e (Un o a)      h l A = un-c o a (L a) (wd-loads a) (sim-e a h l A)
+    sim-e (ZExt w a)    h l A = sim-e a h l A
+    sim-e (SExt w a)    h l A = sext-c w a (L a) (wd-loads a) (sim-e a h l A)
+    sim-e (Trunc w a)   h l A = trunc-c w a (L a) (wd-loads a) (sim-e a h l A)
+    sim-e (Sel c a b)   h l A =
+      sel-c c (L c) a (L a) b (L b) (sim-e c (&&-l (exprOkS sc gs c) _ h) (&&-l (readsLive sc gs ds c) _ l) (proj₁ A))
+            (sim-e a (&&-l (exprOkS sc gs a) (exprOkS sc gs b) (&&-r (exprOkS sc gs c) _ h)) (&&-l (readsLive sc gs ds a) (readsLive sc gs ds b) (&&-r (readsLive sc gs ds c) _ l)) (proj₁ (proj₂ A)))
+            (sim-e b (&&-r (exprOkS sc gs a) (exprOkS sc gs b) (&&-r (exprOkS sc gs c) _ h)) (&&-r (readsLive sc gs ds a) (readsLive sc gs ds b) (&&-r (readsLive sc gs ds c) _ l)) (proj₂ (proj₂ A)))
+    sim-e (Unk w t)     h l A = refl

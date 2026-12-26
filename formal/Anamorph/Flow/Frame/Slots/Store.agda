@@ -12,7 +12,7 @@
 -- parameters, as the regions' being apart, each its own name.
 module Anamorph.Flow.Frame.Slots.Store where
 
-open import Haskell.Prelude using (Bool; True; False; _&&_; not; List; []; _∷_; String; _==_)
+open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; elem; filter; if_then_else_; List; []; _∷_; String; _==_)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -128,6 +128,41 @@ ltd-of d w W pw le = NP.<-≤-trans (NP.m<m+n (d * 8) (pos-bits w pw)) le
 vW-of : ∀ v d w W → v < 2 ^ bits w → d * 8 + bits w ≤ bits W → v < 2 ^ bits W
 vW-of v d w W v< le = NP.<-≤-trans v< (NP.^-monoʳ-≤ 2 (NP.≤-trans (NP.m≤n+m (bits w) (d * 8)) le))
 
+||-F′ : ∀ a {b} → (a || b) ≡ False → a ≡ False HT.× b ≡ False
+||-F′ False h = refl HT., h
+
+-- ---------------------------------------------------------------------------
+-- Names dead (step 3's link, 3): a list's, filtered
+
+tf : True ≡ False → ⊥
+tf ()
+
+ne-p : ∀ (p : String → Bool) v y → p v ≡ True → p y ≡ False → ∀ b → (v == y) ≡ b → b ≡ False
+ne-p p v y pv py True  q = ⊥-elim (tf (trans (sym pv) (trans (cong p (eqS v y q)) py)))
+ne-p p v y pv py False q = refl
+
+-- a name the filter keeps is in it as in the list
+ef-by : ∀ (p : String → Bool) (v y : String) (ys : List String) → p v ≡ True
+      → elem v (filter p ys) ≡ elem v ys → (b : Bool) → p y ≡ b → elem v (filter p (y ∷ ys)) ≡ elem v (y ∷ ys)
+ef-by p v y ys pv ih True  e = subst (λ z → elem v (if z then y ∷ filter p ys else filter p ys) ≡ elem v (y ∷ ys)) (sym e) (cong ((v == y) ||_) ih)
+ef-by p v y ys pv ih False e =
+  subst (λ z → elem v (if z then y ∷ filter p ys else filter p ys) ≡ elem v (y ∷ ys)) (sym e) (trans ih (cong (_|| elem v ys) (sym (ne-p p v y pv e (v == y) refl))))
+
+elem-filt : ∀ (p : String → Bool) (v : String) (ys : List String) → p v ≡ True → elem v (filter p ys) ≡ elem v ys
+elem-filt p v []       pv = refl
+elem-filt p v (y ∷ ys) pv = ef-by p v y ys pv (elem-filt p v ys pv) (p y) refl
+
+-- a name not in the list is in no filter of it
+fF-by : ∀ (p : String → Bool) (v y : String) (ys : List String) → ((v == y) || elem v ys) ≡ False
+      → (elem v ys ≡ False → elem v (filter p ys) ≡ False) → (b : Bool) → p y ≡ b → elem v (filter p (y ∷ ys)) ≡ False
+fF-by p v y ys h ih True  e = subst (λ z → elem v (if z then y ∷ filter p ys else filter p ys) ≡ False) (sym e)
+                                    (cong₂ _||_ (HT.fst (||-F′ (v == y) h)) (ih (HT.snd (||-F′ (v == y) h))))
+fF-by p v y ys h ih False e = subst (λ z → elem v (if z then y ∷ filter p ys else filter p ys) ≡ False) (sym e) (ih (HT.snd (||-F′ (v == y) h)))
+
+filt-F : ∀ (p : String → Bool) (v : String) (ys : List String) → elem v ys ≡ False → elem v (filter p ys) ≡ False
+filt-F p v []       h = refl
+filt-F p v (y ∷ ys) h = fF-by p v y ys h (filt-F p v ys) (p y) refl
+
 -- ---------------------------------------------------------------------------
 -- The relation, a statement's effect
 
@@ -157,23 +192,23 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
           → storeAt (bits w) x v μ (base g + j) ≡ μ (base g + j)
   st-miss w x v out μ g j gi j< = puts-miss x v μ (accIdx w) (base g + j) (λ i t e → in-out g j gi j< (subst Out (sym e) (out i t)))
 
-  store-out : ∀ {σ τ} → SR σ τ → ∀ w x v → (∀ i → In i (accIdx w) → Out (mod2 64 (+ x ℤ.+ + i)))
-            → SR (st (regs σ) (storeAt (bits w) x v (bytes σ))) (st (regs τ) (storeAt (bits w) x v (bytes τ)))
-  store-out {σ} {τ} R w x v out =
+  store-out : ∀ {ds σ τ} → SR ds σ τ → ∀ w x v → (∀ i → In i (accIdx w) → Out (mod2 64 (+ x ℤ.+ + i)))
+            → SR ds (st (regs σ) (storeAt (bits w) x v (bytes σ))) (st (regs τ) (storeAt (bits w) x v (bytes τ)))
+  store-out {ds} {σ} {τ} R w x v out =
     sr (s-regs R)
        (λ y o → puts-at x v (bytes τ) (bytes σ) (accIdx w) y (s-mem R y o))
-       (λ g gi → trans (s-var R g gi) (sym (sumB-cong _ _ (nB (rgW g)) (λ j j< → cong (mod2 8) (st-miss w x v out (bytes σ) g j gi j<)))))
+       (λ g gi lv → trans (s-var R g gi lv) (sym (sumB-cong _ _ (nB (rgW g)) (λ j j< → cong (mod2 8) (st-miss w x v out (bytes σ) g j gi j<)))))
        (λ g gi j j< → trans (st-miss w x v out (bytes σ) g j gi j<)
                             (trans (s-byte R g gi j j<) (cong (λ z → + mod2 8 z) (sym (st-miss w x v out (bytes σ) g j gi j<)))))
        (s-okσ R) (s-okτ R)
 
   -- A register the code names, set alike.
-  assign-code : ∀ {σ τ} → SR σ τ → ∀ r v → NotVar (regName r)
-              → SR (st (write r v (regs σ)) (bytes σ)) (st (write r v (regs τ)) (bytes τ))
-  assign-code {σ} {τ} R r v nv =
+  assign-code : ∀ {ds σ τ} → SR ds σ τ → ∀ r v → NotVar (regName r)
+              → SR ds (st (write r v (regs σ)) (bytes σ)) (st (write r v (regs τ)) (bytes τ))
+  assign-code {ds} {σ} {τ} R r v nv =
     sr (λ n nn → local r v (regs τ) (regs σ) n (s-regs R n nn))
        (s-mem R)
-       (λ g gi → trans (cong (mod2 (bits (rgW g))) (frame r v (regs τ) (rgName g) (ovR g r gi (nv g gi)))) (s-var R g gi))
+       (λ g gi lv → trans (cong (mod2 (bits (rgW g))) (frame r v (regs τ) (rgName g) (ovR g r gi (nv g gi)))) (s-var R g gi lv))
        (s-byte R) (write-ok r v (regs σ) (s-okσ R)) (write-ok r v (regs τ) (s-okτ R))
 
   -- A region's variable set to its bytes in new memory, the others' kept.
@@ -186,26 +221,27 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
   ne-of : ∀ a b → (a == b) ≡ False → a ≡ b → ⊥
   ne-of a b e q = magic (neqS a b (cong not e) (sym q))
 
-  var-by : ∀ {σ τ} → SR σ τ → ∀ g → In g gs → (μ : ℕ → ℤ)
+  var-by : ∀ {ds σ τ} → SR ds σ τ → ∀ g → In g gs → (μ : ℕ → ℤ)
          → (∀ h → In h gs → (rgName h ≡ rgName g → ⊥) → regionV μ (base h) (nB (rgW h)) ≡ valR σ h)
-         → ∀ h → In h gs → (b : Bool) → (rgName h == rgName g) ≡ b
+         → ∀ h → In h gs → elem (rgName h) (dropName (rgName g) ds) ≡ False → (b : Bool) → (rgName h == rgName g) ≡ b
          → mod2 (bits (rgW h)) (write (rgVar g) (regionV μ (base g) (nB (rgW g))) (regs τ) (rgName h)) ≡ regionV μ (base h) (nB (rgW h))
-  var-by {σ} {τ} R g gi μ oth h hi True e =
+  var-by {ds} {σ} {τ} R g gi μ oth h hi lv True e =
     subst (λ k → mod2 (bits (rgW k)) (write (rgVar g) (regionV μ (base g) (nB (rgW g))) (regs τ) (rgName k)) ≡ regionV μ (base k) (nB (rgW k)))
           (sym (uniq h g hi gi (eqS (rgName h) (rgName g) e))) (var-at (regs τ) g gi μ (s-okτ R))
-  var-by {σ} {τ} R g gi μ oth h hi False e =
+  var-by {ds} {σ} {τ} R g gi μ oth h hi lv False e =
     trans (cong (mod2 (bits (rgW h))) (frame (rgVar g) _ (regs τ) (rgName h) (ovV g (rgName h) gi (ne-of (rgName h) (rgName g) e))))
-          (trans (s-var R h hi) (sym (oth h hi (ne-of (rgName h) (rgName g) e))))
+          (trans (s-var R h hi (trans (sym (elem-filt (λ m → not (m == rgName g)) (rgName h) ds (cong not e))) lv))
+                 (sym (oth h hi (ne-of (rgName h) (rgName g) e))))
 
-  assign-var : ∀ {σ τ} → SR σ τ → ∀ g → In g gs → (μ : ℕ → ℤ)
+  assign-var : ∀ {ds σ τ} → SR ds σ τ → ∀ g → In g gs → (μ : ℕ → ℤ)
              → (∀ y → Out y → μ y ≡ bytes σ y)
              → (∀ h → In h gs → (rgName h ≡ rgName g → ⊥) → regionV μ (base h) (nB (rgW h)) ≡ valR σ h)
              → (∀ h → In h gs → ∀ j → j < nB (rgW h) → μ (base h + j) ≡ + byteN μ (base h + j))
-             → SR (st (regs σ) μ) (st (write (rgVar g) (regionV μ (base g) (nB (rgW g))) (regs τ)) (bytes τ))
-  assign-var {σ} {τ} R g gi μ mout oth mok =
+             → SR (dropName (rgName g) ds) (st (regs σ) μ) (st (write (rgVar g) (regionV μ (base g) (nB (rgW g))) (regs τ)) (bytes τ))
+  assign-var {ds} {σ} {τ} R g gi μ mout oth mok =
     sr (λ n nn → trans (frame (rgVar g) _ (regs τ) n (ovV g n gi (nn g gi))) (s-regs R n nn))
        (λ y o → trans (s-mem R y o) (sym (mout y o)))
-       (λ h hi → var-by R g gi μ oth h hi (rgName h == rgName g) refl)
+       (λ h hi lv → var-by R g gi μ oth h hi lv (rgName h == rgName g) refl)
        mok (s-okσ R) (write-ok (rgVar g) _ (regs τ) (s-okτ R))
 
   -- A store of k bytes at d in region g, in the input's memory.
@@ -235,11 +271,11 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
     val : ∀ μ → regionV (stIn μ (base g + d) k v) (base g) (nB (rgW g)) ≡ insert (8 * d) (8 * k) v (regionV μ (base g) (nB (rgW g)))
     val μ = store-in μ (base g) (nB (rgW g)) d k v (base-lim g gi) le
 
-    store-var : ∀ {σ τ} → SR σ τ
-              → SR (st (regs σ) (stIn (bytes σ) (base g + d) k v))
+    store-var : ∀ {ds σ τ} → SR ds σ τ
+              → SR (dropName (rgName g) ds) (st (regs σ) (stIn (bytes σ) (base g + d) k v))
                    (st (write (rgVar g) (insert (8 * d) (8 * k) v (valR σ g)) (regs τ)) (bytes τ))
-    store-var {σ} {τ} R =
-      subst (λ V → SR (st (regs σ) (stIn (bytes σ) (base g + d) k v)) (st (write (rgVar g) V (regs τ)) (bytes τ))) (val (bytes σ))
+    store-var {ds} {σ} {τ} R =
+      subst (λ V → SR (dropName (rgName g) ds) (st (regs σ) (stIn (bytes σ) (base g + d) k v)) (st (write (rgVar g) V (regs τ)) (bytes τ))) (val (bytes σ))
             (assign-var R g gi (stIn (bytes σ) (base g + d) k v) (mout (bytes σ))
                         (λ h hi ne → oth (bytes σ) h hi ne)
                         (λ h hi j j< → st-ok (base g + d) v (bytes σ) (applyUpTo (λ i → i) k) (base h + j) (s-byte R h hi j j<)))
@@ -247,7 +283,11 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
   -- ---------------------------------------------------------------------------
   -- merged's value, in the output
 
-  module Merged {σ τ : St} (R : SR σ τ) where
+  -- fewer regions live
+  sr-weak : ∀ {ds es σ τ} → SR ds σ τ → (∀ n → elem n es ≡ False → elem n ds ≡ False) → SR es σ τ
+  sr-weak R w = sr (s-regs R) (s-mem R) (λ g gi lv → s-var R g gi (w (rgName g) lv)) (s-byte R) (s-okσ R) (s-okτ R)
+
+  module Merged {ds : List String} {σ τ : St} (R : SR ds σ τ) where
 
     sh-ev : ∀ W e′ v d → ev τ e′ ≡ just v → v < 2 ^ bits W → 0 < bits W → d * 8 < bits W → (b : Bool) → eqI (+ (d * 8)) (+ 0) ≡ b
           → ev τ (shiftUp (+ (d * 8)) (ZExt W e′)) ≡ just (shlN (bits W) v (d * 8))
@@ -263,18 +303,18 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
     V<-of g posG = subst (λ z → valR σ g < 2 ^ z) (sym (bits-nB (rgW g) posG)) (valR-< σ g)
 
     mv-or : ∀ g d e′ v (p : Reg) → In g gs → regW p ≡ widthOf e′ → ev τ e′ ≡ just v → v < 2 ^ bits (widthOf e′)
-          → d * 8 + bits (widthOf e′) ≤ bits (rgW g) → 0 < nB (rgW g) → 0 < nB (widthOf e′)
+          → d * 8 + bits (widthOf e′) ≤ bits (rgW g) → 0 < nB (rgW g) → 0 < nB (widthOf e′) → elem (rgName g) ds ≡ False
           → ev τ (Bin Or (Bin And (RegE (rgVar g)) (Const (rgW g) (keepOf (subI (pow2 (bitsI (rgW g))) (+ 1)) ((+ (d * 8) HT., p) ∷ []))))
                          (shiftUp (+ (d * 8)) (ZExt (rgW g) e′)))
             ≡ just (insert (d * 8) (bits (widthOf e′)) v (valR σ g))
-    mv-or g d e′ v p gi pw h v< le posG posw =
+    mv-or g d e′ v p gi pw h v< le posG posw lv =
       trans (cong (λ m → m >>= λ y → just (orW (bits (rgW g)) (andW (bits (rgW g)) (mod2 (bits (rgW g)) (regs τ (rgName g)))
                                                                    (mod2 (bits (rgW g)) (keepOf (subI (pow2 (bitsI (rgW g))) (+ 1)) ((+ (d * 8) HT., p) ∷ [])))) y))
                   (sh-ev (rgW g) e′ v d h (vW-of v d (widthOf e′) (rgW g) v< le)
                          (NP.≤-<-trans z≤n (ltd-of d (widthOf e′) (rgW g) posw le)) (ltd-of d (widthOf e′) (rgW g) posw le)
                          (eqI (+ (d * 8)) (+ 0)) refl))
             (cong just (trans (cong₂ (λ A M → orW (bits (rgW g)) (andW (bits (rgW g)) A M) (shlN (bits (rgW g)) v (d * 8)))
-                                     (s-var R g gi) (mask-eq (rgW g) (d * 8) p))
+                                     (s-var R g gi lv) (mask-eq (rgW g) (d * 8) p))
                               (subst (λ u → orW (bits (rgW g)) (andW (bits (rgW g)) (valR σ g) (maskN (bits (rgW g)) (d * 8) p)) (shlN (bits (rgW g)) v (d * 8))
                                             ≡ insert (d * 8) (bits u) v (valR σ g)) pw
                                      (merge-val (bits (rgW g)) (d * 8) p (valR σ g) v (V<-of g posG)
@@ -283,16 +323,16 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
     -- merged, at d bytes into the region: the region's number with the
     -- value's bytes there.
     merged-ev : ∀ g d e′ v → In g gs → ev τ e′ ≡ just v → v < 2 ^ bits (widthOf e′) → d + nB (widthOf e′) ≤ nB (rgW g) → 0 < nB (widthOf e′)
-              → (b : Bool) → eqW (widthOf e′) (rgW g) ≡ b
+              → (b : Bool) → eqW (widthOf e′) (rgW g) ≡ b → (b || not (elem (rgName g) ds)) ≡ True
               → ev τ (merged g (+ (d * 8)) e′) ≡ just (insert (8 * d) (8 * nB (widthOf e′)) v (valR σ g))
-    merged-ev g d e′ v gi h v< le posw True e =
+    merged-ev g d e′ v gi h v< le posw True e lv =
       trans (cong (ev τ) (if-T′ (eqW (widthOf e′) (rgW g)) e))
             (trans h (cong just (sym (subst (λ z → insert (8 * z) (8 * nB (widthOf e′)) v (valR σ g) ≡ v)
                                             (sym (cancel0 d (nB (rgW g)) (subst (λ u → d + nB u ≤ nB (rgW g)) (eqW-sound (widthOf e′) (rgW g) e) le)))
                                             (ins0 (8 * nB (widthOf e′)) v (valR σ g)
                                                   (subst (λ z → v < 2 ^ z) (bits-nB (widthOf e′) posw) v<)
                                                   (subst (λ u → valR σ g < 2 ^ (8 * nB u)) (sym (eqW-sound (widthOf e′) (rgW g) e)) (valR-< σ g)))))))
-    merged-ev g d e′ v gi h v< le posw False e =
+    merged-ev g d e′ v gi h v< le posw False e lv =
       trans (cong (ev τ) (if-F′ (eqW (widthOf e′) (rgW g)) e))
-            (trans (mv-or g d e′ v (MkReg (primStringToList "") (widthOf e′)) gi refl h v< (le8 d (widthOf e′) (rgW g) posw (gpos g gi) le) (gpos g gi) posw)
+            (trans (mv-or g d e′ v (MkReg (primStringToList "") (widthOf e′)) gi refl h v< (le8 d (widthOf e′) (rgW g) posw (gpos g gi) le) (gpos g gi) posw (nt _ lv))
                    (cong just (cong₂ (λ a b → insert a b v (valR σ g)) (NP.*-comm d 8) (bits-nB (widthOf e′) posw))))

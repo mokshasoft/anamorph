@@ -10,24 +10,27 @@
 -- at the state it is made in, as Acc says (the stack discipline).
 module Anamorph.Flow.Frame.Slots.Run where
 
-open import Haskell.Prelude using (Bool; True; False; _&&_; all; List; []; _∷_; iFoldableList; Integer)
+open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; all; elem; if_then_else_; List; []; _∷_; iFoldableList; Integer; String; _==_)
+import Haskell.Prim.Tuple as HT
+open import Haskell.Law.Eq.Def using (equality)
+open import Haskell.Law.Eq.Instances
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 open import Data.Maybe.Base using (just)
-open import Data.Empty using (⊥)
+open import Data.Empty using (⊥; ⊥-elim)
 open import Data.Unit.Base using (⊤; tt)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
-open import Data.Sum.Base using (_⊎_)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.Nat.Base as ℕ using (ℕ; _+_; _^_; _≤_; _<_)
 open import Data.Integer.Base as ℤ using (ℤ; +_)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; subst)
 import Data.List.Base as DL
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM; fromListM)
-open import Anamorph.Prim.Names.Laws using (_∉N_)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; lookup-in; lookup-keyed; lookup-keyed-just; fmapM)
+open import Anamorph.Prim.Names.Laws using (_∉N_; eqS)
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; in-rev; lookup-in; lookup-keyed; lookup-keyed-just; fmapM)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs; byAddr)
 open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Prop using (mapTerm)
@@ -38,6 +41,40 @@ open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
 open import Anamorph.Flow.Frame.Slots
 open import Anamorph.Flow.Frame.Slots.Ints
 open import Anamorph.Flow.Frame.Slots.Stmt
+open import Anamorph.Flow.Frame.Slots.Store using (tf)
+open import Anamorph.Flow.Prop.GraphSim using (go-succ)
+
+-- What a key finds is under that key (a block found at a starts at a).
+lk-kv-if : ∀ {A : Set} (a j : Integer) (v x : A) (ps : List (Integer HT.× A)) (b : Bool) → (a == j) ≡ b
+         → (lookupM a ps ≡ HM.Just x → In (a HT., x) ps)
+         → (if b then HM.Just v else lookupM a ps) ≡ HM.Just x → In (a HT., x) ((j HT., v) ∷ ps)
+lk-kv-if a j v x ps True  e ih refl = subst (λ z → In (a HT., v) ((z HT., v) ∷ ps)) (equality a j e) in-here
+lk-kv-if a j v x ps False e ih h    = in-there (ih h)
+
+lk-kv : ∀ {A : Set} (a : Integer) (ps : List (Integer HT.× A)) (x : A) → lookupM a ps ≡ HM.Just x → In (a HT., x) ps
+lk-kv a []               x ()
+lk-kv a ((j HT., v) ∷ ps) x h = lk-kv-if a j v x ps (a == j) refl (lk-kv a ps x) h
+
+in-keyed : ∀ (a : Integer) (x : Block) (bs : List Block) → In (a HT., x) (HP.map (λ b → (bStart b HT., b)) bs) → bStart x ≡ a
+in-keyed a x (b ∷ bs) in-here      = refl
+in-keyed a x (b ∷ bs) (in-there i) = in-keyed a x bs i
+
+key-or : ∀ (a : Integer) (x : Block) (bs : List Block) → In (a HT., x) [] ⊎ In (a HT., x) (HP.map (λ b → (bStart b HT., b)) bs) → bStart x ≡ a
+key-or a x bs (inj₁ ())
+key-or a x bs (inj₂ i) = in-keyed a x bs i
+
+key-of : ∀ (a : Integer) (bs : List Block) (x : Block) → lookupM a (byAddr bs) ≡ HM.Just x → bStart x ≡ a
+key-of a bs x h = key-or a x bs (in-rev (a HT., x) [] (HP.map (λ b → (bStart b HT., b)) bs) (lk-kv a (byAddr bs) x h))
+
+-- A list's names all in another's: a name not in it is in neither.
+sub-by : ∀ (n y : String) (ys es : List String) (b : Bool) → (n == y) ≡ b → elem y es ≡ True → elem n ys ≡ False → elem n es ≡ False
+       → ((n == y) || elem n ys) ≡ False
+sub-by n y ys es True  q py r e = ⊥-elim (tf (trans (sym py) (trans (cong (λ z → elem z es) (sym (eqS n y q))) e)))
+sub-by n y ys es False q py r e = trans (cong (_|| elem n ys) q) r
+
+sub-F : ∀ (n : String) (ds es : List String) → subsetS ds es ≡ True → elem n es ≡ False → elem n ds ≡ False
+sub-F n []       es h e = refl
+sub-F n (y ∷ ys) es h e = sub-by n y ys es (n == y) refl (&&-l _ _ h) (sub-F n ys es (&&-r _ _ h) e) e
 
 module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ)
@@ -74,26 +111,38 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   AccC (RunCore.cHere {σ = σ} {s = s} c)      = AccS σ s
   AccC (RunCore.cThere {σ = σ} {s = s} x xs) = AccS σ s × AccC xs
 
-  consX : ∀ {τ s′ ss′ σ′ σ″ e₁ e₂} → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e₁ × SR σ′ τ′)
-        → (∀ {τ′} → SR σ′ τ′ → Σ St (λ τ″ → O.Exec τ′ ss′ τ″ e₂ × SR σ″ τ″))
-        → Σ St (λ τ″ → O.Exec τ (s′ ∷ ss′) τ″ (e₁ DL.++ e₂) × SR σ″ τ″)
+  consX : ∀ {τ s′ ss′ σ′ σ″ e₁ e₂ d₁ d₂} → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e₁ × SR d₁ σ′ τ′)
+        → (∀ {τ′} → SR d₁ σ′ τ′ → Σ St (λ τ″ → O.Exec τ′ ss′ τ″ e₂ × SR d₂ σ″ τ″))
+        → Σ St (λ τ″ → O.Exec τ (s′ ∷ ss′) τ″ (e₁ DL.++ e₂) × SR d₂ σ″ τ″)
   consX (τ′ , x , R′) k = proj₁ (k R′) , RunCore.xCons x (proj₁ (proj₂ (k R′))) , proj₂ (proj₂ (k R′))
 
-  thereX : ∀ {τ s′ ss′ σ′ e₁ e₂} → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e₁ × SR σ′ τ′)
-         → (∀ {τ′} → SR σ′ τ′ → O.ExecCut τ′ ss′ e₂) → O.ExecCut τ (s′ ∷ ss′) (e₁ DL.++ e₂)
+  thereX : ∀ {τ s′ ss′ σ′ e₁ e₂ d₁} → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e₁ × SR d₁ σ′ τ′)
+         → (∀ {τ′} → SR d₁ σ′ τ′ → O.ExecCut τ′ ss′ e₂) → O.ExecCut τ (s′ ∷ ss′) (e₁ DL.++ e₂)
   thereX (τ′ , x , R′) k = RunCore.cThere x (k R′)
 
-  simX : ∀ {σ τ} {ss : List Stmt} {σ″ e} → SR σ τ → all (stmtOkS sc gs so) ss ≡ True → PremL ss → (x : I.Exec σ ss σ″ e) → AccX x
-       → Σ St (λ τ″ → O.Exec τ (HP.map (slotStmt sc gs so) ss) τ″ e × SR σ″ τ″)
-  simX {τ = τ} R ok pl RunCore.xNil tt = τ , RunCore.xNil , R
-  simX R ok (p , pl) (RunCore.xCons {s = s} {ss = ss} x xs) (a , ax) =
-    consX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) a p x) (λ R′ → simX R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) pl xs ax)
+  -- The regions dead after a block's statements (liveRun's).
+  endD : List String → List Stmt → List String
+  endD ds []       = ds
+  endD ds (s ∷ ss) = endD (slotDead sc gs so ds s) ss
 
-  cutX : ∀ {σ τ} {ss : List Stmt} {e} → SR σ τ → all (stmtOkS sc gs so) ss ≡ True → PremL ss → (c : I.ExecCut σ ss e) → AccC c
-       → O.ExecCut τ (HP.map (slotStmt sc gs so) ss) e
-  cutX R ok (p , pl) (RunCore.cHere {s = s} c) a = RunCore.cHere (cut1 R (&&-l (stmtOkS sc gs so s) _ ok) a p c)
-  cutX R ok (p , pl) (RunCore.cThere {s = s} {ss = ss} x xs) (a , ax) =
-    thereX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) a p x) (λ R′ → cutX R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) pl xs ax)
+  live-end : ∀ ds ss t → liveRun sc gs so ds ss t ≡ True → liveRun sc gs so (endD ds ss) [] t ≡ True
+  live-end ds []       t h = h
+  live-end ds (s ∷ ss) t h = live-end (slotDead sc gs so ds s) ss t (&&-r _ _ h)
+
+  simX : ∀ {ds σ τ} {ss : List Stmt} {σ″ e} t → SR ds σ τ → all (stmtOkS sc gs so) ss ≡ True → liveRun sc gs so ds ss t ≡ True → PremL ss
+       → (x : I.Exec σ ss σ″ e) → AccX x
+       → Σ St (λ τ″ → O.Exec τ (HP.map (slotStmt sc gs so) ss) τ″ e × SR (endD ds ss) σ″ τ″)
+  simX {τ = τ} t R ok lv pl RunCore.xNil tt = τ , RunCore.xNil , R
+  simX t R ok lv (p , pl) (RunCore.xCons {s = s} {ss = ss} x xs) (a , ax) =
+    consX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p x)
+          (λ R′ → simX t R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) (&&-r _ _ lv) pl xs ax)
+
+  cutX : ∀ {ds σ τ} {ss : List Stmt} {e} t → SR ds σ τ → all (stmtOkS sc gs so) ss ≡ True → liveRun sc gs so ds ss t ≡ True → PremL ss
+       → (c : I.ExecCut σ ss e) → AccC c → O.ExecCut τ (HP.map (slotStmt sc gs so) ss) e
+  cutX t R ok lv (p , pl) (RunCore.cHere {s = s} c) a = RunCore.cHere (cut1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p c)
+  cutX t R ok lv (p , pl) (RunCore.cThere {s = s} {ss = ss} x xs) (a , ax) =
+    thereX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) (&&-l _ _ lv) a p x)
+           (λ R′ → cutX t R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) (&&-r _ _ lv) pl xs ax)
 
   -- ---------------------------------------------------------------------------
   -- A block's end
@@ -124,14 +173,15 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   nxL (goRet xs) = goRet (HP.map argL xs)
   nxL goEnd      = goEnd
 
-  goS : ∀ {σ τ nx} t → SR σ τ → all (exprOkS sc gs) (termExprs t) ≡ True → AccT σ t → Go σ t nx → OG.Go τ (mapTerm L t) (nxL nx)
-  goS (TRet xs)      R ok a gRet          = gRet
-  goS TEnd           R ok a gEnd          = gEnd
-  goS (TFall n)      R ok a gFall         = gFall
-  goS (TGoto g)      R ok a gGoto         = gGoto
-  goS (TIf c g n)    R ok (ac , _) (gIfT h)   = gIfT (trans (At.sim-e R c (&&-l (exprOkS sc gs c) _ ok) ac) h)
-  goS (TIf c g n)    R ok (ac , _) (gIfF h)   = gIfF (trans (At.sim-e R c (&&-l (exprOkS sc gs c) _ ok) ac) h)
-  goS (TSwitch e cs) R ok (ae , _) (gSw h k) = gSw (trans (At.sim-e R e (&&-l (exprOkS sc gs e) _ ok) ae) h) k
+  goS : ∀ {ds σ τ nx} t → SR ds σ τ → all (exprOkS sc gs) (termExprs t) ≡ True → all (readsLive sc gs ds) (termExprs t) ≡ True → AccT σ t → Go σ t nx
+      → OG.Go τ (mapTerm L t) (nxL nx)
+  goS (TRet xs)      R ok l a gRet          = gRet
+  goS TEnd           R ok l a gEnd          = gEnd
+  goS (TFall n)      R ok l a gFall         = gFall
+  goS (TGoto g)      R ok l a gGoto         = gGoto
+  goS (TIf c g n)    R ok l (ac , _) (gIfT h)   = gIfT (trans (At.sim-e R c (&&-l (exprOkS sc gs c) _ ok) (&&-l _ _ l) ac) h)
+  goS (TIf c g n)    R ok l (ac , _) (gIfF h)   = gIfF (trans (At.sim-e R c (&&-l (exprOkS sc gs c) _ ok) (&&-l _ _ l) ac) h)
+  goS (TSwitch e cs) R ok l (ae , _) (gSw h k) = gSw (trans (At.sim-e R e (&&-l (exprOkS sc gs e) _ ok) (&&-l _ _ l) ae) h) k
 
   -- A return's values, the same.
   RetV : Next → St → St → Set
@@ -139,32 +189,45 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   RetV (goTo _)   σ τ = ⊤
   RetV goEnd      σ τ = ⊤
 
-  ret-v : ∀ {σ τ} → SR σ τ → ∀ xs → all (exprOkS sc gs) (HP.map argVal xs) ≡ True → AccL σ (HP.map argVal xs)
-        → ∀ x → In x xs → ev τ (L (argVal x)) ≡ ev σ (argVal x)
-  ret-v R (y ∷ ys) ok (a , as) .y in-here      = At.sim-e R (argVal y) (&&-l (exprOkS sc gs (argVal y)) _ ok) a
-  ret-v R (y ∷ ys) ok (a , as) x  (in-there i) = ret-v R ys (&&-r (exprOkS sc gs (argVal y)) _ ok) as x i
+  ret-v : ∀ {ds σ τ} → SR ds σ τ → ∀ xs → all (exprOkS sc gs) (HP.map argVal xs) ≡ True → all (readsLive sc gs ds) (HP.map argVal xs) ≡ True
+        → AccL σ (HP.map argVal xs) → ∀ x → In x xs → ev τ (L (argVal x)) ≡ ev σ (argVal x)
+  ret-v R (y ∷ ys) ok l (a , as) .y in-here      = At.sim-e R (argVal y) (&&-l (exprOkS sc gs (argVal y)) _ ok) (&&-l _ _ l) a
+  ret-v R (y ∷ ys) ok l (a , as) x  (in-there i) = ret-v R ys (&&-r (exprOkS sc gs (argVal y)) _ ok) (&&-r _ _ l) as x i
 
-  go-ret : ∀ {σ τ nx} t → SR σ τ → all (exprOkS sc gs) (termExprs t) ≡ True → AccT σ t → Go σ t nx → RetV nx σ τ
-  go-ret (TRet xs)      R ok a gRet      = ret-v R xs ok a
-  go-ret TEnd           R ok a gEnd      = tt
-  go-ret (TFall n)      R ok a gFall     = tt
-  go-ret (TGoto g)      R ok a gGoto     = tt
-  go-ret (TIf c g n)    R ok a (gIfT h)  = tt
-  go-ret (TIf c g n)    R ok a (gIfF h)  = tt
-  go-ret (TSwitch e cs) R ok a (gSw h k) = tt
+  go-ret : ∀ {ds σ τ nx} t → SR ds σ τ → all (exprOkS sc gs) (termExprs t) ≡ True → all (readsLive sc gs ds) (termExprs t) ≡ True → AccT σ t → Go σ t nx
+         → RetV nx σ τ
+  go-ret (TRet xs)      R ok l a gRet      = ret-v R xs ok l a
+  go-ret TEnd           R ok l a gEnd      = tt
+  go-ret (TFall n)      R ok l a gFall     = tt
+  go-ret (TGoto g)      R ok l a gGoto     = tt
+  go-ret (TIf c g n)    R ok l a (gIfT h)  = tt
+  go-ret (TIf c g n)    R ok l a (gIfF h)  = tt
+  go-ret (TSwitch e cs) R ok l a (gSw h k) = tt
+
+  -- A jump's target: the regions dead at its start include the end's.
+  NxW : List String → Next → Set
+  NxW D (goTo a)   = subsetS D (deadAt so a) ≡ True
+  NxW D (goRet xs) = ⊤
+  NxW D goEnd      = ⊤
+
+  nx-w : ∀ {σ} D t nx → Go σ t nx → all (λ a → subsetS D (deadAt so a)) (succsOf t) ≡ True → NxW D nx
+  nx-w D t (goTo a)   g h = all-in (λ a → subsetS D (deadAt so a)) (succsOf t) h (go-succ t g)
+  nx-w D t (goRet xs) g h = tt
+  nx-w D t goEnd      g h = tt
 
   -- How a run ends, alike.
   data FinR : Final → Final → Set where
     f-cut : FinR fCut fCut
-    f-out : ∀ {a σ τ} → SR σ τ → FinR (fOut a σ) (fOut a τ)
-    f-end : ∀ {σ τ} → SR σ τ → FinR (fEnd σ) (fEnd τ)
-    f-ret : ∀ {xs σ τ} → SR σ τ → (∀ x → In x (xs HP.++ lvs) → ev τ (L (argVal x)) ≡ ev σ (argVal x))
+    f-out : ∀ {a ds σ τ} → SR ds σ τ → FinR (fOut a σ) (fOut a τ)
+    f-end : ∀ {ds σ τ} → SR ds σ τ → FinR (fEnd σ) (fEnd τ)
+    f-ret : ∀ {xs ds σ τ} → SR ds σ τ → (∀ x → In x (xs HP.++ lvs) → ev τ (L (argVal x)) ≡ ev σ (argVal x))
           → FinR (fRet xs σ) (fRet (HP.map argL (xs HP.++ lvs)) τ)
 
   -- ---------------------------------------------------------------------------
   -- A function's blocks
 
-  module Blocks (bs : List Block) (oks : all (blockOkS sc gs so) bs ≡ True) (prems : ∀ b → In b bs → PremL (bStmts b)) where
+  module Blocks (bs : List Block) (oks : all (blockOkS sc gs so) bs ≡ True) (lives : all (blockLive sc gs so) bs ≡ True)
+                (prems : ∀ b → In b bs → PremL (bStmts b)) where
 
     us : List Block
     us = HP.map (slotBlock sc gs so) bs
@@ -188,6 +251,14 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
 
     blk-pr : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → PremL (bStmts b)
     blk-pr a b h = prems b (lookup-in bStart a bs b h)
+
+    -- its run from the regions dead at its start
+    blk-live : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → liveRun sc gs so (deadAt so a) (bStmts b) (bTerm b) ≡ True
+    blk-live a b h = subst (λ z → liveRun sc gs so (deadAt so z) (bStmts b) (bTerm b) ≡ True) (key-of a bs b h)
+                           (all-in (blockLive sc gs so) bs lives (lookup-in bStart a bs b h))
+
+    blk-end : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → liveRun sc gs so (endD (deadAt so a) (bStmts b)) [] (bTerm b) ≡ True
+    blk-end a b h = live-end (deadAt so a) (bStmts b) (bTerm b) (blk-live a b h)
 
     -- What a run must give, said of it.
     mutual
@@ -219,21 +290,23 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
     blk2 {a} {b} h x g (fin′ , th , f) = fin′ , rBlock (found a b h) x g th , f
 
     mutual
-      sim : ∀ {a σ τ e fin} → SR σ τ → (r : Runs bs a σ e fin) → AccR r → OutR a τ e fin
+      sim : ∀ {a σ τ e fin} → SR (deadAt so a) σ τ → (r : Runs bs a σ e fin) → AccR r → OutR a τ e fin
       sim R rCut tt = fCut , rCut , f-cut
       sim {a} {τ = τ} R (rOut h) tt = fOut a τ , rOut (missing a h) , f-out R
-      sim {a} R (rStop {_} {b} h x) ax = fCut , rStop (found a b h) (proj₁ (proj₂ (simX R (sts-ok a b h) (blk-pr a b h) x ax))) , f-cut
-      sim {a} R (rStopIn {_} {b} h c) ac = fCut , rStopIn (found a b h) (cutX R (sts-ok a b h) (blk-pr a b h) c ac) , f-cut
-      sim {a} R (rBlock {_} {b} h x g th) (ax , at , ath) = blk a b h g th at ath (simX R (sts-ok a b h) (blk-pr a b h) x ax)
+      sim {a} R (rStop {_} {b} h x) ax =
+        fCut , rStop (found a b h) (proj₁ (proj₂ (simX (bTerm b) R (sts-ok a b h) (blk-live a b h) (blk-pr a b h) x ax))) , f-cut
+      sim {a} R (rStopIn {_} {b} h c) ac = fCut , rStopIn (found a b h) (cutX (bTerm b) R (sts-ok a b h) (blk-live a b h) (blk-pr a b h) c ac) , f-cut
+      sim {a} R (rBlock {_} {b} h x g th) (ax , at , ath) = blk a b h g th at ath (simX (bTerm b) R (sts-ok a b h) (blk-live a b h) (blk-pr a b h) x ax)
 
       blk : ∀ {τ σ′ e e′ nx fin} a b → (h : lookupM a (byAddr bs) ≡ HM.Just b) → Go σ′ (bTerm b) nx → (th : Then bs nx σ′ e′ fin)
           → AccT σ′ (leafT sc (fiLeaves so) (bTerm b)) → AccTh th
-          → Σ St (λ τ′ → O.Exec τ (HP.map (slotStmt sc gs so) (bStmts b)) τ′ e × SR σ′ τ′) → OutR a τ (e DL.++ e′) fin
-      blk a b h g th at ath (τ′ , x′ , R′) =
-        blk2 h x′ (goS (leafT sc (fiLeaves so) (bTerm b)) R′ (term-ok a b h) at (go-leaf g))
-                  (simTh R′ (go-ret (leafT sc (fiLeaves so) (bTerm b)) R′ (term-ok a b h) at (go-leaf g)) th ath)
+          → Σ St (λ τ′ → O.Exec τ (HP.map (slotStmt sc gs so) (bStmts b)) τ′ e × SR (endD (deadAt so a) (bStmts b)) σ′ τ′) → OutR a τ (e DL.++ e′) fin
+      blk {nx = nx} a b h g th at ath (τ′ , x′ , R′) =
+        blk2 h x′ (goS (leafT sc (fiLeaves so) (bTerm b)) R′ (term-ok a b h) (&&-l _ _ (blk-end a b h)) at (go-leaf g))
+                  (simTh R′ (nx-w (endD (deadAt so a) (bStmts b)) (bTerm b) nx g (&&-r _ _ (blk-end a b h)))
+                         (go-ret (leafT sc (fiLeaves so) (bTerm b)) R′ (term-ok a b h) (&&-l _ _ (blk-end a b h)) at (go-leaf g)) th ath)
 
-      simTh : ∀ {nx σ τ e fin} → SR σ τ → RetV (leafN nx) σ τ → (th : Then bs nx σ e fin) → AccTh th → OutT nx τ e fin
-      simTh R rv (tTo r) a = to-t (sim R r a)
-      simTh {τ = τ} R rv (tRet {xs}) tt = fRet (HP.map argL (xs HP.++ lvs)) τ , tRet , f-ret R rv
-      simTh {τ = τ} R rv tEnd tt = fEnd τ , tEnd , f-end R
+      simTh : ∀ {D nx σ τ e fin} → SR D σ τ → NxW D nx → RetV (leafN nx) σ τ → (th : Then bs nx σ e fin) → AccTh th → OutT nx τ e fin
+      simTh {D} R w rv (tTo {a} r) ac = to-t (sim (sr-weak R (λ n e → sub-F n D (deadAt so a) w e)) r ac)
+      simTh {τ = τ} R w rv (tRet {xs}) tt = fRet (HP.map argL (xs HP.++ lvs)) τ , tRet , f-ret R rv
+      simTh {τ = τ} R w rv tEnd tt = fEnd τ , tEnd , f-end R

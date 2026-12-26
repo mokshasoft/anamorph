@@ -68,9 +68,11 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
               ovR ovV fitsV sigNV public
 
   module Fn (prems : ∀ b → In b bs → PremL (bStmts b)) where
-    open Blocks bs (&&-r (regionsOk bs gs) _ sok) prems public
+    open Blocks bs (&&-l (all (blockOkS sc gs so) bs) _ (&&-r (regionsOk bs gs) _ sok))
+                   (&&-l (all (blockLive sc gs so) bs) _ (&&-r (all (blockOkS sc gs so) bs) _ (&&-r (regionsOk bs gs) _ sok))) prems public
 
-    sound : ∀ {a σ τ e fin} → SR σ τ → (r : Graph.Runs cfg F RF Wld bs a σ e fin) → AccR r
+    -- from states where every region's variable holds its bytes (none dead)
+    sound : ∀ {a σ τ e fin} → SR [] σ τ → (r : Graph.Runs cfg F RF Wld bs a σ e fin) → AccR r
           → Σ Final (λ fin′ → OG.Runs outs a τ e fin′ × FinR fin fin′)
     sound {a} {σ} {τ} {e} {fin} R r ac =
-      subst (λ u → Σ Final (λ fin′ → OG.Runs u a τ e fin′ × FinR fin fin′)) (sym us≡) (sim R r ac)
+      subst (λ u → Σ Final (λ fin′ → OG.Runs u a τ e fin′ × FinR fin fin′)) (sym us≡) (sim (sr-weak R (λ n _ → refl)) r ac)

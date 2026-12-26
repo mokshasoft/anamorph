@@ -154,6 +154,12 @@ record FrameIO : Set where
     fiStk    : StkOf
     fiGot    : StkOf
     fiLeaves : List (Integer × Reg)
+    -- the regions dead at each block's start (named): a call's slots
+    -- overlap them, and nothing reads them till a store of the whole
+    fiDead   : List (Integer × List String)
+    -- its own slots, its callers': the stack arguments it reads and the
+    -- results it leaves there (offsets from sp0, widths)
+    fiOwn    : List (Integer × W)
 open FrameIO public
 {-# COMPILE AGDA2HS FrameIO #-}
 
@@ -282,9 +288,10 @@ addrOkS : SpCfg → List Region → Expr → Expr → Bool
 addrOkS sc gs a e = maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf (widthOf e))) (slotOff sc a)
 {-# COMPILE AGDA2HS addrOkS #-}
 
--- Each region at or above a call's depth.
+-- A call's depth: a constant (the regions below it are dead after the call:
+-- slotRegions).
 depthAt : List Region → Expr → Bool
-depthAt gs (Const w k)   = all (λ g → leI (signedI (bitsI w) k) (rgOff g)) gs
+depthAt _ (Const _ _)    = True
 depthAt _ (RegE _)       = False
 depthAt _ (MemE _ _)     = False
 depthAt _ (Bin _ _ _)    = False
@@ -331,7 +338,7 @@ stmtOkS : SpCfg → List Region → FrameIO → Stmt → Bool
 stmtOkS sc gs _ (Store a e)       = addrOkS sc gs a e && typedE e && exprOkS sc gs e
 stmtOkS sc gs _ (Assign r e)      = codeReg gs r && exprOkS sc gs e
 stmtOkS sc gs so (Call t c xs rs)  =
-  exprOkS sc gs t && all (argOkS sc gs) (xs ++ stkArgs sc so t c xs) && all (argCode gs) (xs ++ stkArgs sc so t c xs)
+  exprOkS sc gs t && all (argOkS sc gs) (xs ++ stkArgs sc so t c xs)
   && all (resCode gs) rs && stkOk sc so t c xs && gotOk gs so t c xs
 stmtOkS sc gs _ (IfGoto c _)      = exprOkS sc gs c
 stmtOkS sc gs _ (Switch e _)      = exprOkS sc gs e
@@ -339,7 +346,7 @@ stmtOkS _ _ _ Ret                  = True
 stmtOkS _ _ _ (Goto _)             = True
 stmtOkS _ _ _ (Intrinsic _)        = True
 stmtOkS _ _ _ (Comment _)          = True
-stmtOkS _ _ _ (Todo _ _)           = False
+stmtOkS _ _ _ (Todo _ _)           = True
 {-# COMPILE AGDA2HS stmtOkS #-}
 
 blockOkS : SpCfg → List Region → FrameIO → Block → Bool
@@ -358,11 +365,172 @@ regionsOk bs gs =
   regionsApart gs && all (λ g → ltI 0 (bytesOf (rgW g)) && not (rgName g == sp0Name) && not (elem (rgName g) (map regName (concatMap regsIn bs)))) gs
 {-# COMPILE AGDA2HS regionsOk #-}
 
+-- ---------------------------------------------------------------------------
+-- Dead regions (plan 0.16, step 3's link, 3): after a call, the regions its
+-- slots overlap hold what the callee left there, which the caller's
+-- variables do not; nothing reads one till a store of the whole region.
+
+deadAt : FrameIO → Integer → List String
+deadAt so a = maybe [] id (lookup a (fiDead so))
+{-# COMPILE AGDA2HS deadAt #-}
+
+liveAt : List Region → List String → Integer → Integer → Bool
+liveAt gs ds c n = maybe True (λ g → not (elem (rgName g) ds)) (regionAt gs c n)
+{-# COMPILE AGDA2HS liveAt #-}
+
+readsLive : SpCfg → List Region → List String → Expr → Bool
+readsLive sc gs ds (MemE w a)    = maybe (readsLive sc gs ds a) (λ c → liveAt gs ds c (bytesOf w)) (slotOff sc a)
+readsLive _  _  _  (RegE _)      = True
+readsLive _  _  _  (Const _ _)   = True
+readsLive sc gs ds (Bin _ a b)   = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Shift _ a b) = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Rel _ a b)   = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Logic _ a b) = readsLive sc gs ds a && readsLive sc gs ds b
+readsLive sc gs ds (Not a)       = readsLive sc gs ds a
+readsLive sc gs ds (Un _ a)      = readsLive sc gs ds a
+readsLive sc gs ds (ZExt _ a)    = readsLive sc gs ds a
+readsLive sc gs ds (SExt _ a)    = readsLive sc gs ds a
+readsLive sc gs ds (Trunc _ a)   = readsLive sc gs ds a
+readsLive sc gs ds (Sel c a b)   = readsLive sc gs ds c && readsLive sc gs ds a && readsLive sc gs ds b
+readsLive _  _  _  (Unk _ _)     = True
+{-# COMPILE AGDA2HS readsLive #-}
+
+-- A store into a region: of the whole, or merged into a live one.
+storeLive : SpCfg → List Region → List String → Expr → Expr → Bool
+storeLive sc gs ds a e =
+  maybe (readsLive sc gs ds a)
+        (λ c → maybe True (λ g → eqW (widthOf e) (rgW g) || not (elem (rgName g) ds)) (regionAt gs c (bytesOf (widthOf e))))
+        (slotOff sc a)
+  && readsLive sc gs ds e
+{-# COMPILE AGDA2HS storeLive #-}
+
+-- The regions a call may change: those its slots overlap, and those below
+-- its depth (in the callee's frame: clang's `push; ...; pop; call` at sp0).
+slotRegions : List Region → FrameIO → Expr → Conv → List Arg → List String
+slotRegions gs so t c xs =
+  maybe [] (λ k → map rgName (filter (λ g → any (λ cr → not (apart (fst cr) (bytesOf (regW (snd cr))) g)) (fiStk so t c k) || ltI (rgOff g) k) gs)) (depthOf xs)
+{-# COMPILE AGDA2HS slotRegions #-}
+
+dropName : String → List String → List String
+dropName n ds = filter (λ m → not (m == n)) ds
+{-# COMPILE AGDA2HS dropName #-}
+
+dropAll : List String → List String → List String
+dropAll []       ds = ds
+dropAll (n ∷ ns) ds = dropAll ns (dropName n ds)
+{-# COMPILE AGDA2HS dropAll #-}
+
+deadStore : SpCfg → List Region → List String → Expr → Expr → List String
+deadStore sc gs ds a e =
+  maybe ds (λ c → maybe ds (λ g → if eqW (widthOf e) (rgW g) then dropName (rgName g) ds else ds) (regionAt gs c (bytesOf (widthOf e))))
+        (slotOff sc a)
+{-# COMPILE AGDA2HS deadStore #-}
+
+-- After a statement: a call's slots dead (its results left in slots set
+-- their variables: live), a store of a whole region live.
+slotDead : SpCfg → List Region → FrameIO → List String → Stmt → List String
+slotDead sc gs _  ds (Store a e)      = deadStore sc gs ds a e
+slotDead _  gs so ds (Call t c xs _)  = dropAll (map (λ x → regName (resVar x)) (gotRes gs so t c xs)) (ds ++ slotRegions gs so t c xs)
+slotDead _  _  _  ds (Assign _ _)     = ds
+slotDead _  _  _  ds (IfGoto _ _)     = ds
+slotDead _  _  _  ds (Switch _ _)     = ds
+slotDead _  _  _  ds Ret              = ds
+slotDead _  _  _  ds (Goto _)         = ds
+slotDead _  _  _  ds (Intrinsic _)    = ds
+slotDead _  _  _  ds (Comment _)      = ds
+slotDead _  _  _  ds (Todo _ _)       = ds
+{-# COMPILE AGDA2HS slotDead #-}
+
+stmtLive : SpCfg → List Region → FrameIO → List String → Stmt → Bool
+stmtLive sc gs _  ds (Store a e)      = storeLive sc gs ds a e
+stmtLive sc gs _  ds (Assign _ e)     = readsLive sc gs ds e
+stmtLive sc gs so ds (Call t c xs _)  = readsLive sc gs ds t && all (λ x → readsLive sc gs ds (argVal x)) (xs ++ stkArgs sc so t c xs)
+stmtLive sc gs _  ds (IfGoto c _)     = readsLive sc gs ds c
+stmtLive sc gs _  ds (Switch e _)     = readsLive sc gs ds e
+stmtLive _  _  _  _  Ret              = True
+stmtLive _  _  _  _  (Goto _)         = True
+stmtLive _  _  _  _  (Intrinsic _)    = True
+stmtLive _  _  _  _  (Comment _)      = True
+stmtLive _  _  _  _  (Todo _ _)       = True
+{-# COMPILE AGDA2HS stmtLive #-}
+
+subsetS : List String → List String → Bool
+subsetS ds es = all (λ n → elem n es) ds
+{-# COMPILE AGDA2HS subsetS #-}
+
+-- A block run from its start's dead regions: nothing read dead, and each
+-- successor's start holds the end's.
+liveRun : SpCfg → List Region → FrameIO → List String → List Stmt → Term → Bool
+liveRun sc gs so ds []       t = all (readsLive sc gs ds) (termExprs (leafT sc (fiLeaves so) t)) && all (λ a → subsetS ds (deadAt so a)) (succsOf t)
+liveRun sc gs so ds (s ∷ ss) t = stmtLive sc gs so ds s && liveRun sc gs so (slotDead sc gs so ds s) ss t
+{-# COMPILE AGDA2HS liveRun #-}
+
+blockLive : SpCfg → List Region → FrameIO → Block → Bool
+blockLive sc gs so b = liveRun sc gs so (deadAt so (bStart b)) (bStmts b) (bTerm b)
+{-# COMPILE AGDA2HS blockLive #-}
+
+-- ---------------------------------------------------------------------------
+-- Its callers' frames (plan 0.16, step 3's link, 1): the function touches
+-- them only in its own slots, as its callers write and read them. Every
+-- access through sp0 + c not wholly below sp0 is inside a region that is
+-- one of them (the return address's slot is none).
+
+ownAt : FrameIO → List Region → Integer → Integer → Bool
+ownAt so gs c n =
+  leI (addI c n) 0
+  || maybe False (λ g → any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (fiOwn so)) (regionAt gs c n)
+{-# COMPILE AGDA2HS ownAt #-}
+
+ownE : SpCfg → List Region → FrameIO → Expr → Bool
+ownE sc gs so (MemE w a)    = maybe (ownE sc gs so a) (λ c → ownAt so gs c (bytesOf w)) (slotOff sc a)
+ownE _  _  _  (RegE _)      = True
+ownE _  _  _  (Const _ _)   = True
+ownE sc gs so (Bin _ a b)   = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Shift _ a b) = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Rel _ a b)   = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Logic _ a b) = ownE sc gs so a && ownE sc gs so b
+ownE sc gs so (Not a)       = ownE sc gs so a
+ownE sc gs so (Un _ a)      = ownE sc gs so a
+ownE sc gs so (ZExt _ a)    = ownE sc gs so a
+ownE sc gs so (SExt _ a)    = ownE sc gs so a
+ownE sc gs so (Trunc _ a)   = ownE sc gs so a
+ownE sc gs so (Sel c a b)   = ownE sc gs so c && ownE sc gs so a && ownE sc gs so b
+ownE _  _  _  (Unk _ _)     = True
+{-# COMPILE AGDA2HS ownE #-}
+
+stmtOwn : SpCfg → List Region → FrameIO → Stmt → Bool
+stmtOwn sc gs so (Store a e)      = maybe (ownE sc gs so a) (λ c → ownAt so gs c (bytesOf (widthOf e))) (slotOff sc a) && ownE sc gs so e
+stmtOwn sc gs so (Assign _ e)     = ownE sc gs so e
+stmtOwn sc gs so (Call t c xs _)  = ownE sc gs so t && all (λ x → ownE sc gs so (argVal x)) (xs ++ stkArgs sc so t c xs)
+stmtOwn sc gs so (IfGoto c _)     = ownE sc gs so c
+stmtOwn sc gs so (Switch e _)     = ownE sc gs so e
+stmtOwn _  _  _  Ret              = True
+stmtOwn _  _  _  (Goto _)         = True
+stmtOwn _  _  _  (Intrinsic _)    = True
+stmtOwn _  _  _  (Comment _)      = True
+stmtOwn _  _  _  (Todo _ _)       = True
+{-# COMPILE AGDA2HS stmtOwn #-}
+
+blockOwn : SpCfg → List Region → FrameIO → Block → Bool
+blockOwn sc gs so b = all (stmtOwn sc gs so) (bStmts b) && all (ownE sc gs so) (termExprs (leafT sc (fiLeaves so) (bTerm b)))
+{-# COMPILE AGDA2HS blockOwn #-}
+
 slotsOk : SpCfg → List Region → FrameIO → List Block → Bool
-slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs
+slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs && all (blockLive sc gs so) bs && all (blockOwn sc gs so) bs
 {-# COMPILE AGDA2HS slotsOk #-}
 
 -- The step: checked, or the blocks as they were.
 slotsRewrite : SpCfg → List Region → FrameIO → List Block → Maybe (List Block)
 slotsRewrite sc gs so bs = if slotsOk sc gs so bs then Just (map (slotBlock sc gs so) bs) else Nothing
 {-# COMPILE AGDA2HS slotsRewrite #-}
+
+-- ---------------------------------------------------------------------------
+-- The program's (plan 0.16, step 3's link, 4): the functions whose frames
+-- are on the shared stack (reached) are closed under their callers: no
+-- function outside calls one inside, by its address or through a pointer
+-- (which may reach any function whose address the program takes).
+reachedOk : List (Integer × List Integer) → List Integer → List Integer → List Integer → Bool
+reachedOk calls indirect pointed reached =
+  all (λ fc → elem (fst fc) reached || not (any (λ g → elem g reached) (snd fc))) calls
+  && (not (any (λ g → elem g reached) pointed) || all (λ f → elem f reached) indirect)
+{-# COMPILE AGDA2HS reachedOk #-}
