@@ -180,7 +180,9 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                                  (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
                     && and [ slotsOkAt (ownIn r) f | f <- M.keys blocksOf, f `S.notMember` r ]
                    then r else M.keysSet blocksOf
-    slotsOkAt own f = maybe True (\(chk, _) -> chk (map toInteger (S.toList pointedTo)) own) (frSlotCheck (frameWith taken f))
+    -- (a call through a pointer may reach any function of the program:
+    -- pointedTo is the analysis's, not trusted here)
+    slotsOkAt own f = maybe True (\(chk, _) -> chk (map toInteger (M.keys blocksOf)) own) (frSlotCheck (frameWith taken f))
     ownAll e = maybe [] snd (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
     justKey f = if f `M.member` blocksOf then Just f else Nothing
     grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]
