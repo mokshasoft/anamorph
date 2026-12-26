@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Jonas Claeson
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""How close the round trip's decompiled C is to the C written: its control
+structure, function by function.
+
+The round trips (run.py, run_c28x.py) check behaviour: the same outputs.
+This compares form. Each decompiled function is matched to the original by
+the reference binary's symbols (`sub_<addr>` to the symbol at <addr>), and
+both are reduced by clang's AST to the nesting of their control statements:
+if (with its else), loop (for, while and do alike), switch, case, default,
+return, break, continue, goto, label; `?:` counts as an if, and a return
+ending a function as none. The structure is the same when those strings
+are equal.
+
+usage:
+  structure.py OUT...            per function, tab separated: the program's
+                                 directory, the function, SAME or DIFF, the
+                                 original's structure, the decompiled one's
+  structure.py --summary OUT...  the share of functions and of programs
+                                 (every function the same), by set,
+                                 compiler and optimisation level
+
+OUT is a round trip's --out directory (one directory per program, with
+prog.c, dec.c and ref, or c28x.out on the C28x), or one program's.
+Needs clang and llvm-nm (`nix develop` has them).
+"""
+import argparse
+import collections
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KIND = {"IfStmt": "if", "ForStmt": "loop", "WhileStmt": "loop", "DoStmt": "loop",
+        "SwitchStmt": "switch", "CaseStmt": "case", "DefaultStmt": "default",
+        "ReturnStmt": "ret", "BreakStmt": "brk", "ContinueStmt": "cont",
+        "GotoStmt": "goto", "LabelStmt": "label"}
+
+
+def ast(path):
+    d = os.path.dirname(path)
+    r = subprocess.run(["clang", "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json",
+                        "-I", d, "-I", os.path.join(d, "dec"), "-I", HERE,
+                        "-I", os.path.join(HERE, "..", "include"), path],
+                       capture_output=True, text=True)
+    return json.loads(r.stdout) if r.stdout else None
+
+
+def sig(node):
+    """The control statements under a node, nested."""
+    k = node.get("kind")
+    inner = node.get("inner", []) or []
+    if k == "ConditionalOperator":
+        kids = [sig(c) for c in inner]
+        return "if(" + kids[1] + ")else(" + kids[2] + ")"
+    if k == "IfStmt":
+        kids = [sig(c) for c in inner]          # the condition, then, else
+        then_ = kids[1] if len(kids) > 1 else ""
+        return "if(" + then_ + ")" + ("else(" + kids[2] + ")" if len(kids) > 2 else "")
+    body = "".join(sig(c) for c in inner)
+    if k in KIND:
+        return KIND[k] + ("(" + body + ")" if body else "")
+    return body
+
+
+def funcs(tree):
+    return {n["name"]: re.sub(r"ret$", "", sig(n))
+            for n in tree.get("inner", [])
+            if n.get("kind") == "FunctionDecl"
+            and any(c.get("kind") == "CompoundStmt" for c in n.get("inner", []) or [])}
+
+
+def names(ref):
+    m = {}
+    out = subprocess.run(["llvm-nm", ref], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        p = line.split()
+        if len(p) == 3 and p[1] in "Tt":
+            a = int(p[0], 16)
+            m["sub_%x" % a] = p[2]
+            m["sub_%x" % (a & ~1)] = p[2]       # a Thumb function's address
+    return m
+
+
+def program(d):
+    """(function, same, original, decompiled) of one program's directory,
+    or None if it has none or does not parse."""
+    p, q, ref = (os.path.join(d, x) for x in ("prog.c", "dec.c", "ref"))
+    if not os.path.exists(ref):
+        ref = os.path.join(d, "c28x.out")
+    if not all(os.path.exists(x) for x in (p, q, ref)):
+        return None
+    tp, tq = ast(p), ast(q)
+    if tp is None or tq is None:
+        return "parse-fail"
+    fp, fq, nm = funcs(tp), funcs(tq), names(ref)
+    return [(nm[s], fp[nm[s]] == b, fp[nm[s]], b) for s, b in fq.items() if nm.get(s) in fp]
+
+
+def programs(outs):
+    for o in outs:
+        o = o.rstrip("/")
+        if os.path.exists(os.path.join(o, "dec.c")):
+            yield o
+        else:
+            for e in sorted(os.listdir(o)):
+                if os.path.isdir(os.path.join(o, e)):
+                    yield os.path.join(o, e)
+
+
+def group(d):
+    # the set (the out directory's name), then .compiler.level
+    m = re.match(r".*\.(gcc|clang)\.(O\w+)$", os.path.basename(d))
+    return os.path.basename(os.path.dirname(d)) + ("." + m.group(1) + "." + m.group(2) if m else "")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="control structure of the round trip's decompiled C vs the original")
+    ap.add_argument("--summary", action="store_true")
+    ap.add_argument("outs", nargs="+")
+    a = ap.parse_args()
+    fn, fs, pn, ps = (collections.Counter() for _ in range(4))
+    for d in programs(a.outs):
+        r = program(d)
+        if r is None:
+            continue
+        if r == "parse-fail":
+            print(f"{d}\tPARSE-FAIL", file=sys.stderr)
+            continue
+        if not a.summary:
+            for name, same, x, y in r:
+                print(f"{d}\t{name}\t{'SAME' if same else 'DIFF'}\t{x}\t{y}")
+        g = group(d)
+        fn[g] += len(r); fs[g] += sum(s for _, s, _, _ in r); pn[g] += 1; ps[g] += all(s for _, s, _, _ in r)
+    if a.summary:
+        print(f"{'group':26} {'functions the same':>20} {'programs the same':>18}")
+        t = [0, 0, 0, 0]
+        for g in sorted(fn):
+            print(f"{g:26} {fs[g]:5}/{fn[g]:<5} {100 * fs[g] / max(fn[g], 1):4.0f}%  {ps[g]:4}/{pn[g]:<4} {100 * ps[g] / max(pn[g], 1):4.0f}%")
+            t = [t[0] + fs[g], t[1] + fn[g], t[2] + ps[g], t[3] + pn[g]]
+        print(f"{'all':26} {t[0]:5}/{t[1]:<5} {100 * t[0] / max(t[1], 1):4.0f}%  {t[2]:4}/{t[3]:<4} {100 * t[2] / max(t[3], 1):4.0f}%")
+
+
+if __name__ == "__main__":
+    main()
