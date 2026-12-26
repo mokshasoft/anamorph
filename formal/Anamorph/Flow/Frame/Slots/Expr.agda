@@ -251,23 +251,11 @@ in-upTo k t = subst (_< k) (sym (proj₂ (proj₂ (in-apply (λ j → j) k t))))
 f-t : False ≡ True → ⊥
 f-t ()
 
-module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region)
-  (s0 : ℕ) (base : Region → ℕ)
-  -- each region in the address space, from base
-  (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
-  (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
-  -- the stale addresses: memory the input's run and the output's may see
-  -- apart (its callers' frames, rewritten into variables up the stack;
-  -- the function reaches its frame only in its regions)
-  (Dd : ℕ → Bool)
-  (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥)) where
+-- The relation of a function's run in the input and the output (its
+-- regions from base, the stale addresses Dd): of no fact about them.
+module SRDef (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (gs : List Region) (base : Region → ℕ) (Dd : ℕ → Bool) where
 
   open RegFile RF using (Ok)
-  open Syn sc gs
-  open NoSp0 nsp
-
-  ev : St → Expr → Maybe ℕ
-  ev σ e = Meaning.eval (mach F σ) e
 
   -- A region's bytes, as its number.
   valR : St → Region → ℕ
@@ -297,6 +285,26 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
       s-okσ  : Ok (regs σ)
       s-okτ  : Ok (regs τ)
   open SR public
+
+module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region)
+  (s0 : ℕ) (base : Region → ℕ)
+  -- each region in the address space, from base
+  (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
+  (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
+  -- the stale addresses: memory the input's run and the output's may see
+  -- apart (its callers' frames, rewritten into variables up the stack;
+  -- the function reaches its frame only in its regions)
+  (Dd : ℕ → Bool)
+  (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥)) where
+
+  open RegFile RF using (Ok)
+  open Syn sc gs
+  open SRDef cfg F RF gs base Dd public
+  open NoSp0 nsp
+
+  ev : St → Expr → Maybe ℕ
+  ev σ e = Meaning.eval (mach F σ) e
+
 
   -- What the run gives of an access: through sp0 + c, its address
   -- s0 + c in the address space; through another address, a region's
