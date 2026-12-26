@@ -209,6 +209,12 @@ named getExe = do
           -- { memb(r1+#0) = #-128; r0 = memh(r3+#0) }: slot 1 before slot 0
         , mk "a store and a load of it in one packet: the load sees the store" [0x3c016000, 0x9143c000]
             (at 1 (inData + 1) `zipAt` (3, inData)) 0 [0, 0, 0, 0]
+          -- { if (!p1) memw(r13++#12) = r10; r0 = memub(r13+r26<<#2) }: the
+          -- conditional store too comes before the load (found by the random test)
+        , mk "a conditional store and a load of it in one packet (stored)" [0xab8d6a1d, 0x3a2dfa00]
+            (at 13 inData `zipAt` (26, 0) `zipAt` (10, 0xffffffff)) 0 [0, 0, 0, 0]
+        , mk "a conditional store and a load of it in one packet (not stored)" [0xab8d6a1d, 0x3a2dfa00]
+            (at 13 inData `zipAt` (26, 0) `zipAt` (10, 0xffffffff)) 0x100 [0, 0, 0, 0]
         ] ++ floats mk base ++ others mk base
   outs <- runOracle exe cases
   pure $ conjoin (property True : [ counterexample (show c ++ "\n  " ++ why) False

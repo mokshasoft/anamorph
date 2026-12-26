@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-231 root causes. A row with two finders counts for the first, which found
+232 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 59, lift 54, pass 47, print 30, test 28, simp 6, build 5,
+By place: conv 59, lift 55, pass 47, print 30, test 28, simp 6, build 5,
 struct 2.
 
-By what found them: trip 67, random 32, cpu 22, prop 22, replace 20, read
+By what found them: trip 67, random 33, cpu 22, prop 22, replace 20, read
 15, proof 21, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 63, missing 45, width 41, extent 24, name 17, order 12,
+By kind: assume 63, missing 45, width 41, extent 24, name 17, order 13,
 unknown 10, twice 7, cost 6, undefined 6.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 27; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 28; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 76, all 72, Thumb-2 35, x86 32, Hexagon 23, ARMv7-A 5.
+By architecture: C28x 76, all 72, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
@@ -153,6 +153,7 @@ What they say:
 | lift | Hexagon | trip | missing | 0.10 | missing: `sffixupn`, `sffixupd`, `sffixupr` (the library's division and square root of singles) |
 | lift | Hexagon | cpu | assume | 0.10 | `sfmpy` `:lib` and `:scale` with a product of zero left an Rx that is a NaN as it was: the CPU makes its own NaN |
 | lift | Hexagon | cpu | assume | 0.10 | `Rx += sfmpy(Rs,Rt,Pu):scale` with a product of zero left Rx unscaled |
+| lift | Hexagon | random | order | 0.16 | a packet with a conditional store and a load of the address it stores (`if (!p1) memw(r13++#12) = r10; r0 = memub(r13+r26<<#2)`): the store, jumped over at the packet's end when its condition fails, came after the load, which read the memory before it; the CPU's load reads what the store wrote. Such a store is now written as a store of what is there unless its condition holds, before the packet's register writes |
 | conv | all | trip | unknown | 0.1 | an instruction not lifted read nothing: parameters lost |
 | conv | x86 | trip | width | 0.1 | partial register writes became parameters |
 | conv | x86 | trip | assume | 0.1 | stack arguments pushed before a call taken for saves |
