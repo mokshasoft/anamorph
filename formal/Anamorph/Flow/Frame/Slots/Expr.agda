@@ -45,7 +45,7 @@ open import Data.Bool.Base using (T)
 import Data.Bool.Base as DB
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Word.Halves using (shift-0)
-open import Anamorph.Prim using (eqI; mulI; subI; ltI)
+open import Anamorph.Prim using (eqI; mulI; subI; ltI; leI; addI)
 open import Haskell.Data.Maybe using (isJust)
 open import Anamorph.Prim.Names.Laws using (eqS; neqS)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -248,11 +248,19 @@ in-upTo k t = subst (_< k) (sym (proj₂ (proj₂ (in-apply (λ j → j) k t))))
 -- ---------------------------------------------------------------------------
 -- The relation, and an expression's value
 
+bF : ∀ (b : Bool) → (b ≡ True → ⊥) → b ≡ False
+bF False _ = refl
+bF True  h = ⊥-elim (h refl)
+
 module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region)
   (s0 : ℕ) (base : Region → ℕ)
   -- each region in the address space, from base
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
+  -- the stale addresses: memory the input's run and the output's may see
+  -- apart (its callers' frames, rewritten into variables up the stack),
+  -- all at or above sp0
+  (Dd : ℕ → Bool) (dd-lo : ∀ y → Dd y ≡ True → s0 ≤ y)
   (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥)) where
 
   open RegFile RF using (Ok)
@@ -270,6 +278,13 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
   Out : ℕ → Set
   Out y = ∀ g → In g gs → (y < base g) ⊎ (base g + nB (rgW g) ≤ y)
 
+  -- An address in no region and not stale.
+  OutD : ℕ → Set
+  OutD y = Out y × (Dd y ≡ False)
+
+  dd-F : ∀ z → z < s0 → Dd z ≡ False
+  dd-F z lt = bF (Dd z) (λ e → NP.<-irrefl refl (NP.<-≤-trans lt (dd-lo z e)))
+
   -- A name no region's.
   NotVar : String → Set
   NotVar n = ∀ g → In g gs → (n ≡ rgName g → ⊥)
@@ -280,7 +295,7 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
     constructor sr
     field
       s-regs : ∀ n → NotVar n → regs τ n ≡ regs σ n
-      s-mem  : ∀ y → Out y → bytes τ y ≡ bytes σ y
+      s-mem  : ∀ y → OutD y → bytes τ y ≡ bytes σ y
       s-var  : ∀ g → In g gs → elem (rgName g) ds ≡ False → mod2 (bits (rgW g)) (regs τ (rgName g)) ≡ valR σ g
       s-byte : ∀ g → In g gs → ∀ j → j < nB (rgW g) → bytes σ (base g + j) ≡ + byteN (bytes σ) (base g + j)
       s-okσ  : Ok (regs σ)
@@ -292,7 +307,7 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
   -- bytes not reached.
   AccAt : St → W → Expr → HM.Maybe ℤ → Set
   AccAt σ w a (HM.Just c) = Σ ℕ (λ x → (ev σ a ≡ just x) × ((+ s0 ℤ.+ c ≡ + x) × (x + nB w ≤ 2 ^ 64)))
-  AccAt σ w a HM.Nothing  = ∀ x → ev σ a ≡ just x → ∀ i → In i (accIdx w) → Out (mod2 64 (+ x ℤ.+ + i))
+  AccAt σ w a HM.Nothing  = ∀ x → ev σ a ≡ just x → ∀ i → In i (accIdx w) → OutD (mod2 64 (+ x ℤ.+ + i))
 
   Acc : St → Expr → Set
   Acc σ (Const _ _)   = ⊤
@@ -381,13 +396,24 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
   loadAt-just w a e = cong (HP.maybe HM.Nothing (λ c → HP.maybe HM.Nothing (λ g → HM.Just (loadOf g w c)) (regionAt gs c (bytesOf w)))) e
 
   -- An access in the frame apart from every region: each byte outside.
-  out-apart-at : ∀ w c x → + s0 ℤ.+ c ≡ + x → x + nB w ≤ 2 ^ 64 → 0 < nB w → all (apart c (bytesOf w)) gs ≡ True
+  out-apart-r : ∀ w c x → + s0 ℤ.+ c ≡ + x → x + nB w ≤ 2 ^ 64 → 0 < nB w → all (apart c (bytesOf w)) gs ≡ True
                → ∀ i → In i (accIdx w) → Out (mod2 64 (+ x ℤ.+ + i))
-  out-apart-at w c x es lim pos allap i t g gi =
+  out-apart-r w c x es lim pos allap i t g gi =
     subst (λ z → (z < base g) ⊎ (base g + nB (rgW g) ≤ z))
           (sym (low64 x i (NP.<-≤-trans (NP.+-monoʳ-< x (subst (i <_) (idx-nB w pos) (in-upTo _ t))) lim)))
           (out-apart g c (nB w) x i gi es (subst (i <_) (idx-nB w pos) (in-upTo _ t))
                      (apart-ok c (nB w) g (subst (λ z → apart c z g ≡ True) (bytes-nat w) (all-in (apart c (bytesOf w)) gs allap gi))))
+
+  out-apart-at : ∀ w c x → + s0 ℤ.+ c ≡ + x → x + nB w ≤ 2 ^ 64 → 0 < nB w → (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)) ≡ True
+               → ∀ i → In i (accIdx w) → OutD (mod2 64 (+ x ℤ.+ + i))
+  out-apart-at w c x es lim pos ap i t =
+    out-apart-r w c x es lim pos (&&-l _ _ ap) i t
+    , subst (λ z → Dd z ≡ False) (sym (low64 x i (NP.<-≤-trans (NP.+-monoʳ-< x (subst (i <_) (idx-nB w pos) (in-upTo _ t))) lim)))
+            (dd-F (x + i) (NP.<-≤-trans (NP.+-monoʳ-< x (subst (i <_) (idx-nB w pos) (in-upTo _ t)))
+                                        (le-s0 (c ℤ.+ + nB w) (+ 0) (x + nB w) s0
+                                               (subst (λ z → c ℤ.+ z ℤ.≤ + 0) (bytes-nat w) (le-ok (&&-r _ _ ap)))
+                                               (trans (sym (ℤP.+-assoc (+ s0) c (+ nB w))) (trans (cong (ℤ._+ + nB w) es) (sym (ℤP.pos-+ x (nB w)))))
+                                               (ℤP.+-identityʳ (+ s0)))))
 
   nt : ∀ b → not b ≡ True → b ≡ False
   nt False _ = refl
@@ -452,7 +478,7 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
     chain-eq (ZExt v a) h = chain-eq a h
 
     -- A load from bytes outside every region: the same.
-    load-out : ∀ w x → (∀ i → In i (accIdx w) → Out (mod2 64 (+ x ℤ.+ + i))) → Eτ.load (bits w) x ≡ Eσ.load (bits w) x
+    load-out : ∀ w x → (∀ i → In i (accIdx w) → OutD (mod2 64 (+ x ℤ.+ + i))) → Eτ.load (bits w) x ≡ Eσ.load (bits w) x
     load-out w x h = ld-eq (bytes τ) (bytes σ) x (accIdx w) (λ i t → s-mem R _ (h i t))
 
     -- A load inside a region: those bits of its number.
@@ -503,7 +529,7 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
 
     -- An expression's value.
     mem-in : ∀ w a c x → slotOff sc a ≡ HM.Just c → ev σ a ≡ just x → + s0 ℤ.+ c ≡ + x → (r : HM.Maybe Region) → regionAt gs c (bytesOf w) ≡ r
-           → (ltI (+ 0) (bytesOf w) && (isJust r || all (apart c (bytesOf w)) gs)) ≡ True → x + nB w ≤ 2 ^ 64
+           → (ltI (+ 0) (bytesOf w) && (isJust r || (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)))) ≡ True → x + nB w ≤ 2 ^ 64
            → HP.maybe True (λ g → not (elem (rgName g) ds)) r ≡ True
            → ev τ (HP.maybe (MemE w a) id (HP.maybe HM.Nothing (λ g → HM.Just (loadOf g w c)) r)) ≡ ev σ (MemE w a)
     mem-in w a c x e ex es (HM.Just g) er ok lim lv =
@@ -514,7 +540,7 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
                                             x (proj₁ (regionAt-ok gs c (bytesOf w) er)) (nB-pos w (&&-l _ _ ok)) es))))
     mem-in w a c x e ex es HM.Nothing er ok lim lv =
       trans (cong (map (λ y → mod2 (bits w) (Eτ.load (bits w) y))) (trans (chain-eq a e) ex))
-            (trans (cong just (cong (mod2 (bits w)) (load-out w x (out-apart-at w c x es lim (nB-pos w (&&-l _ _ ok)) (&&-r _ _ ok)))))
+            (trans (cong just (cong (mod2 (bits w)) (load-out w x (out-apart-at w c x es lim (nB-pos w (&&-l _ _ ok)) (&&-r (ltI (+ 0) (bytesOf w)) (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)) ok)))))
                    (sym (cong (map (λ y → mod2 (bits w) (Eσ.load (bits w) y))) ex)))
 
     mem-sim : ∀ w a (m : HM.Maybe ℤ) → slotOff sc a ≡ m

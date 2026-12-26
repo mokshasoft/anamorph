@@ -170,6 +170,7 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
+  (Dd : ℕ → Bool) (dd-lo : ∀ y → Dd y ≡ True → s0 ≤ y)
   (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥))
   -- each region of a width of bytes, apart from the others, its name its own
   (gpos     : ∀ g → In g gs → 0 < nB (rgW g))
@@ -182,17 +183,17 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g)) where
 
   open RegFile RF
-  open Rel cfg F RF sc gs s0 base base-at base-lim nsp public
+  open Rel cfg F RF sc gs s0 base base-at base-lim Dd dd-lo nsp public
 
   in-out : ∀ g j → In g gs → j < nB (rgW g) → Out (base g + j) → ⊥
   in-out g j gi j< o = in-out′ (base g) (nB (rgW g)) j j< (o g gi)
 
   -- A store none of whose bytes is in a region: alike on both sides.
-  st-miss : ∀ w x v (out : ∀ i → In i (accIdx w) → Out (mod2 64 (+ x ℤ.+ + i))) μ g j → In g gs → j < nB (rgW g)
+  st-miss : ∀ w x v (out : ∀ i → In i (accIdx w) → OutD (mod2 64 (+ x ℤ.+ + i))) μ g j → In g gs → j < nB (rgW g)
           → storeAt (bits w) x v μ (base g + j) ≡ μ (base g + j)
-  st-miss w x v out μ g j gi j< = puts-miss x v μ (accIdx w) (base g + j) (λ i t e → in-out g j gi j< (subst Out (sym e) (out i t)))
+  st-miss w x v out μ g j gi j< = puts-miss x v μ (accIdx w) (base g + j) (λ i t e → in-out g j gi j< (subst Out (sym e) (proj₁ (out i t))))
 
-  store-out : ∀ {ds σ τ} → SR ds σ τ → ∀ w x v → (∀ i → In i (accIdx w) → Out (mod2 64 (+ x ℤ.+ + i)))
+  store-out : ∀ {ds σ τ} → SR ds σ τ → ∀ w x v → (∀ i → In i (accIdx w) → OutD (mod2 64 (+ x ℤ.+ + i)))
             → SR ds (st (regs σ) (storeAt (bits w) x v (bytes σ))) (st (regs τ) (storeAt (bits w) x v (bytes τ)))
   store-out {ds} {σ} {τ} R w x v out =
     sr (s-regs R)
@@ -234,7 +235,7 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
                  (sym (oth h hi (ne-of (rgName h) (rgName g) e))))
 
   assign-var : ∀ {ds σ τ} → SR ds σ τ → ∀ g → In g gs → (μ : ℕ → ℤ)
-             → (∀ y → Out y → μ y ≡ bytes σ y)
+             → (∀ y → OutD y → μ y ≡ bytes σ y)
              → (∀ h → In h gs → (rgName h ≡ rgName g → ⊥) → regionV μ (base h) (nB (rgW h)) ≡ valR σ h)
              → (∀ h → In h gs → ∀ j → j < nB (rgW h) → μ (base h + j) ≡ + byteN μ (base h + j))
              → SR (dropName (rgName g) ds) (st (regs σ) μ) (st (write (rgVar g) (regionV μ (base g) (nB (rgW g))) (regs τ)) (bytes τ))
@@ -276,7 +277,7 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
                    (st (write (rgVar g) (insert (8 * d) (8 * k) v (valR σ g)) (regs τ)) (bytes τ))
     store-var {ds} {σ} {τ} R =
       subst (λ V → SR (dropName (rgName g) ds) (st (regs σ) (stIn (bytes σ) (base g + d) k v)) (st (write (rgVar g) V (regs τ)) (bytes τ))) (val (bytes σ))
-            (assign-var R g gi (stIn (bytes σ) (base g + d) k v) (mout (bytes σ))
+            (assign-var R g gi (stIn (bytes σ) (base g + d) k v) (λ y o → mout (bytes σ) y (proj₁ o))
                         (λ h hi ne → oth (bytes σ) h hi ne)
                         (λ h hi j j< → st-ok (base g + d) v (bytes σ) (applyUpTo (λ i → i) k) (base h + j) (s-byte R h hi j j<)))
 

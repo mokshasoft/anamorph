@@ -33,7 +33,7 @@ open import Anamorph.IR.Range using (range)
 open import Anamorph.Word using (mod2)
 open import Agda.Builtin.String using (primStringToList)
 open import Anamorph.Word.Insert using (insert)
-open import Anamorph.Prim using (mulI; subI; ltI; eqI)
+open import Anamorph.Prim using (mulI; subI; ltI; eqI; leI; addI)
 open import Haskell.Data.Maybe using (isJust)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -98,6 +98,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
+  (Dd : ℕ → Bool) (dd-lo : ∀ y → Dd y ≡ True → s0 ≤ y)
   (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥))
   (gpos     : ∀ g → In g gs → 0 < nB (rgW g))
   (uniq     : ∀ g h → In g gs → In h gs → rgName g ≡ rgName h → g ≡ h)
@@ -108,7 +109,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   -- a signature's parameters none of the regions' variables
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
 
-  open StoreRel cfg F RF sc gs s0 base base-at base-lim nsp gpos uniq sep ovR ovV fitsV public
+  open StoreRel cfg F RF sc gs s0 base base-at base-lim Dd dd-lo nsp gpos uniq sep ovR ovV fitsV public
   open Syn sc gs public using (L; wd-loads; slot-loads)
   open Results cfg RF using (putRes; put-same; put-frame; put-bytes; put-ok; resVal)
   module I = Run cfg F RF Wld
@@ -171,7 +172,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   -- Stores
 
   st-plain : ∀ {ds σ τ} → SR ds σ τ → ∀ a′ e x v → ev τ a′ ≡ just x → ev τ (L e) ≡ just v
-           → (∀ i → In i (accIdx (widthOf e)) → Out (mod2 64 (+ x ℤ.+ + i)))
+           → (∀ i → In i (accIdx (widthOf e)) → OutD (mod2 64 (+ x ℤ.+ + i)))
            → Σ St (λ τ′ → O.Exec1 τ (Store a′ (L e)) τ′ [] × SR ds (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
   st-plain {ds} {σ} {τ} R a′ e x v ha he out =
     st (regs τ) (storeAt (bits (widthOf e)) x v (bytes τ)) ,
@@ -220,9 +221,9 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   stJ : Expr → Expr → ℤ → HM.Maybe Region → Stmt
   stJ a e c r = HP.maybe (Store (L a) (L e)) id (HP.maybe HM.Nothing (λ g → HM.Just (storeOf g c (L e))) r)
 
-  ap-of : ∀ c w → (ltI (+ 0) (bytesOf w) && (isJust (regionAt gs c (bytesOf w)) || all (apart c (bytesOf w)) gs)) ≡ True
-        → regionAt gs c (bytesOf w) ≡ HM.Nothing → all (apart c (bytesOf w)) gs ≡ True
-  ap-of c w h e = &&-r _ _ (subst (λ r → (ltI (+ 0) (bytesOf w) && (isJust r || all (apart c (bytesOf w)) gs)) ≡ True) e h)
+  ap-of : ∀ c w → (ltI (+ 0) (bytesOf w) && (isJust (regionAt gs c (bytesOf w)) || (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)))) ≡ True
+        → regionAt gs c (bytesOf w) ≡ HM.Nothing → (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)) ≡ True
+  ap-of c w h e = &&-r (ltI (+ 0) (bytesOf w)) _ (subst (λ r → (ltI (+ 0) (bytesOf w) && (isJust r || (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)))) ≡ True) e h)
 
   store-r : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v c → slotOff sc a ≡ HM.Just c → (r : HM.Maybe Region) → regionAt gs c (bytesOf (widthOf (L e))) ≡ r
           → (typedE a && accessOk gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True

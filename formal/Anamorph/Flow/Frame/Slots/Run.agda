@@ -80,6 +80,7 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
+  (Dd : ℕ → Bool) (dd-lo : ∀ y → Dd y ≡ True → s0 ≤ y)
   (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥))
   (gpos     : ∀ g → In g gs → 0 < nB (rgW g))
   (uniq     : ∀ g h → In g gs → In h gs → rgName g ≡ rgName h → g ≡ h)
@@ -89,7 +90,7 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
 
-  open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim nsp gpos uniq sep ovR ovV fitsV sigNV public
+  open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd dd-lo nsp gpos uniq sep ovR ovV fitsV sigNV public
   open Graph cfg F RF Wld
   module OG = Graph cfg F RF Wld′
 
