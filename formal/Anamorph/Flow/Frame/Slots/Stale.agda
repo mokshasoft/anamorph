@@ -105,7 +105,8 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; module Run; module RunCore; callGs; callGv; callGv-same; Event)
 open import Anamorph.Flow.Sem.Graph
-open import Anamorph.Flow.Frame.Slots.Store using (puts-at)
+open import Anamorph.Flow.Frame.Slots.Store using (puts-at; puts-miss)
+open import Data.Empty using (⊥)
 open import Anamorph.Flow.Sem using (storeAt; st)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
@@ -267,3 +268,91 @@ module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
       simTh R At go (tTo r) A = thTo (sim R r A)
       simTh {τ = τ} R At gRet (tRet {xs}) _ = fRet xs τ , tRet , fa-ret R At
       simTh {τ = τ} R At gEnd tEnd _ = fEnd τ , tEnd , fa-end R
+
+t≢f : True ≡ False → ⊥
+t≢f ()
+
+-- ---------------------------------------------------------------------------
+-- The keep lemma's run part: a run whose stores avoid D and whose calls
+-- each keep D's bytes ends with D's bytes as it started.
+
+module Keep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (D : ℕ → Bool) where
+
+  module I = Run cfg F RF Wld
+  open Graph cfg F RF Wld
+
+  record KeptAt (σ σ′ : St) : Set where
+    constructor kept
+    field kept-at : ∀ y → D y ≡ True → bytes σ′ y ≡ bytes σ y
+  open KeptAt public
+
+  -- What the run gives: a store's bytes not in D, each call keeping D.
+  KS : ∀ {σ s σ′ ev} → I.Exec1 σ s σ′ ev → Set
+  KS (RunCore.xStore {e = e} {x = x} ha he) = ∀ i → In i (accIdx (widthOf e)) → D (mod2 64 (+ x ℤ.+ + i)) ≡ False
+  KS (RunCore.xCall {σ = σ} {σ′ = σ′} _ _ _ _) = KeptAt σ σ′
+  KS (RunCore.xAssign _ _) = ⊤
+  KS RunCore.xComment      = ⊤
+  KS RunCore.xIntrinsic    = ⊤
+
+  KX : ∀ {σ ss σ″ e} → I.Exec σ ss σ″ e → Set
+  KX RunCore.xNil         = ⊤
+  KX (RunCore.xCons x xs) = KS x × KX xs
+
+  kt-trans : ∀ {σ σ′ σ″} → KeptAt σ σ′ → KeptAt σ′ σ″ → KeptAt σ σ″
+  kt-trans h h′ = kept (λ y d → trans (kept-at h′ y d) (kept-at h y d))
+
+  d-ne : ∀ {y z} → D y ≡ True → D z ≡ False → y ≡ z → ⊥
+  d-ne {y} d dz refl = t≢f (trans (sym d) dz)
+
+  keep1 : ∀ {σ s σ′ ev} → (x : I.Exec1 σ s σ′ ev) → KS x → KeptAt σ σ′
+  keep1 (RunCore.xStore {σ = σ} {e = e} {x = x} {v = v} ha he) k =
+    kept (λ y d → puts-miss x v (bytes σ) (accIdx (widthOf e)) y (λ i t e′ → d-ne d (k i t) e′))
+  keep1 (RunCore.xCall {σ′ = σ′} {rs = rs} _ _ _ _) k = kept (λ y d → trans (cong (λ f → f y) (I.put-bytes σ′ rs σ′)) (kept-at k y d))
+  keep1 (RunCore.xAssign _ _) k = kept (λ y d → refl)
+  keep1 RunCore.xComment      k = kept (λ y d → refl)
+  keep1 RunCore.xIntrinsic    k = kept (λ y d → refl)
+
+  keepX : ∀ {σ ss σ″ e} → (x : I.Exec σ ss σ″ e) → KX x → KeptAt σ σ″
+  keepX RunCore.xNil k = kept (λ y d → refl)
+  keepX (RunCore.xCons x xs) (k , ks) = kt-trans (keep1 x k) (keepX xs ks)
+
+  -- How a run ends: D's bytes kept to its end state.
+  FinK : St → Final → Set
+  FinK σ (fRet _ σ′) = KeptAt σ σ′
+  FinK σ (fEnd σ′)   = KeptAt σ σ′
+  FinK σ (fOut _ σ′) = KeptAt σ σ′
+  FinK σ fCut        = ⊤
+
+  module KBlocks (bs : List Block) where
+
+    mutual
+      KR : ∀ {a σ e fin} → Runs bs a σ e fin → Set
+      KR rCut          = ⊤
+      KR (rStop h x)   = ⊤
+      KR (rStopIn h c) = ⊤
+      KR (rOut h)      = ⊤
+      KR (rBlock h x go th) = KX x × KTh th
+
+      KTh : ∀ {nx σ e fin} → Then bs nx σ e fin → Set
+      KTh (tTo r) = KR r
+      KTh tRet    = ⊤
+      KTh tEnd    = ⊤
+
+    fin-trans : ∀ {σ σ′} fin → KeptAt σ σ′ → FinK σ′ fin → FinK σ fin
+    fin-trans (fRet _ _) h h′ = kt-trans h h′
+    fin-trans (fEnd _)   h h′ = kt-trans h h′
+    fin-trans (fOut _ _) h h′ = kt-trans h h′
+    fin-trans fCut       h h′ = tt
+
+    mutual
+      keep : ∀ {a σ e fin} → (r : Runs bs a σ e fin) → KR r → FinK σ fin
+      keep rCut          _ = tt
+      keep (rStop h x)   _ = tt
+      keep (rStopIn h c) _ = tt
+      keep (rOut h)      _ = kept (λ y d → refl)
+      keep (rBlock {fin = fin} h x go th) (kx , kt) = fin-trans fin (keepX x kx) (keepTh th kt)
+
+      keepTh : ∀ {nx σ e fin} → (th : Then bs nx σ e fin) → KTh th → FinK σ fin
+      keepTh (tTo r) k = keep r k
+      keepTh tRet    _ = kept (λ y d → refl)
+      keepTh tEnd    _ = kept (λ y d → refl)
