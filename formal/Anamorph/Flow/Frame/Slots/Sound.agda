@@ -45,8 +45,8 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
-  -- the stale addresses (its callers' rewritten frames), at or above sp0
-  (Dd : ℕ → Bool) (dd-lo : ∀ y → Dd y ≡ True → s0 ≤ y)
+  -- the stale addresses (its callers' rewritten frames)
+  (Dd : ℕ → Bool)
   -- the register file's, of the regions' names
   (ovR      : ∀ g r → In g gs → (regName r ≡ rgName g → ⊥) → rgName g ∉N lcOverlaps cfg (regName r))
   (ovV      : ∀ g n → In g gs → (n ≡ rgName g → ⊥) → n ∉N lcOverlaps cfg (rgName g))
@@ -65,7 +65,7 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
   apartOk : regionsApart gs ≡ True
   apartOk = &&-l (regionsApart gs) _ rok
 
-  open RunSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd dd-lo
+  open RunSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd
               (λ g → nsp-of bs gs g rok) (λ g → gpos-of bs gs g rok) (uniq-of gs apartOk) (At.sep-of s0 base gs apartOk base-at)
               ovR ovV fitsV sigNV public
 

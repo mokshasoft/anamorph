@@ -170,7 +170,7 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
-  (Dd : ℕ → Bool) (dd-lo : ∀ y → Dd y ≡ True → s0 ≤ y)
+  (Dd : ℕ → Bool)
   (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥))
   -- each region of a width of bytes, apart from the others, its name its own
   (gpos     : ∀ g → In g gs → 0 < nB (rgW g))
@@ -183,7 +183,7 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g)) where
 
   open RegFile RF
-  open Rel cfg F RF sc gs s0 base base-at base-lim Dd dd-lo nsp public
+  open Rel cfg F RF sc gs s0 base base-at base-lim Dd nsp public
 
   in-out : ∀ g j → In g gs → j < nB (rgW g) → Out (base g + j) → ⊥
   in-out g j gi j< o = in-out′ (base g) (nB (rgW g)) j j< (o g gi)

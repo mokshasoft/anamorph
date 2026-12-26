@@ -17,7 +17,7 @@ import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
-open import Data.Empty using (⊥)
+open import Data.Empty using (⊥; ⊥-elim)
 open import Data.Unit.Base using (⊤; tt)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂; [_,_]; map₁)
@@ -33,7 +33,7 @@ open import Anamorph.IR.Range using (range)
 open import Anamorph.Word using (mod2)
 open import Agda.Builtin.String using (primStringToList)
 open import Anamorph.Word.Insert using (insert)
-open import Anamorph.Prim using (mulI; subI; ltI; eqI; leI; addI)
+open import Anamorph.Prim using (mulI; subI; ltI; eqI)
 open import Haskell.Data.Maybe using (isJust)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -49,7 +49,7 @@ open import Anamorph.Flow.Frame.Slots
 open import Anamorph.Flow.Frame.Slots.Ints
 open import Anamorph.Flow.Frame.Slots.Region using (regionV; stIn)
 open import Anamorph.Flow.Frame.Slots.Bytes using (byteN)
-open import Anamorph.Flow.Frame.Slots.Expr using (module Syn; accIdx)
+open import Anamorph.Flow.Frame.Slots.Expr using (module Syn; accIdx; f-t)
 open import Anamorph.Flow.Frame.Slots.Store
 
 open import Data.Product.Base using () renaming (_,_ to _,ᵖ_)
@@ -98,7 +98,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
-  (Dd : ℕ → Bool) (dd-lo : ∀ y → Dd y ≡ True → s0 ≤ y)
+  (Dd : ℕ → Bool)
   (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥))
   (gpos     : ∀ g → In g gs → 0 < nB (rgW g))
   (uniq     : ∀ g h → In g gs → In h gs → rgName g ≡ rgName h → g ≡ h)
@@ -109,7 +109,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   -- a signature's parameters none of the regions' variables
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
 
-  open StoreRel cfg F RF sc gs s0 base base-at base-lim Dd dd-lo nsp gpos uniq sep ovR ovV fitsV public
+  open StoreRel cfg F RF sc gs s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV public
   open Syn sc gs public using (L; wd-loads; slot-loads)
   open Results cfg RF using (putRes; put-same; put-frame; put-bytes; put-ok; resVal)
   module I = Run cfg F RF Wld
@@ -221,9 +221,9 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   stJ : Expr → Expr → ℤ → HM.Maybe Region → Stmt
   stJ a e c r = HP.maybe (Store (L a) (L e)) id (HP.maybe HM.Nothing (λ g → HM.Just (storeOf g c (L e))) r)
 
-  ap-of : ∀ c w → (ltI (+ 0) (bytesOf w) && (isJust (regionAt gs c (bytesOf w)) || (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)))) ≡ True
-        → regionAt gs c (bytesOf w) ≡ HM.Nothing → (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)) ≡ True
-  ap-of c w h e = &&-r (ltI (+ 0) (bytesOf w)) _ (subst (λ r → (ltI (+ 0) (bytesOf w) && (isJust r || (all (apart c (bytesOf w)) gs && leI (addI c (bytesOf w)) (+ 0)))) ≡ True) e h)
+  ap-of : ∀ c w → (ltI (+ 0) (bytesOf w) && isJust (regionAt gs c (bytesOf w))) ≡ True
+        → regionAt gs c (bytesOf w) ≡ HM.Nothing → ⊥
+  ap-of c w h e = f-t (&&-r (ltI (+ 0) (bytesOf w)) _ (subst (λ r → (ltI (+ 0) (bytesOf w) && isJust r) ≡ True) e h))
 
   store-r : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v c → slotOff sc a ≡ HM.Just c → (r : HM.Maybe Region) → regionAt gs c (bytesOf (widthOf (L e))) ≡ r
           → (typedE a && accessOk gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True
@@ -231,9 +231,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
           → lvR ds (widthOf (L e)) r ≡ True
           → Σ St (λ τ′ → O.Exec1 τ (stJ a e c r) τ′ [] × SR (dsR ds (widthOf (L e)) r) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
   store-r {ds} {σ} {τ} R a e x v c ec HM.Nothing er ok te es lim ha he hv lv =
-    st-plain R (L a) e x v (trans (cong (ev τ) (slot-loads a ec)) (trans (At.chain-eq R a ec) ha)) hv
-             (out-apart-at (widthOf e) c x es lim (nB-pos (widthOf e) (&&-l (ltI (+ 0) (bytesOf (widthOf e))) _ (&&-r (typedE a) _ ok)))
-                           (ap-of c (widthOf e) (&&-r (typedE a) _ ok) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er)))
+    ⊥-elim (ap-of c (widthOf e) (&&-r (typedE a) _ ok) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er))
   store-r {ds} {σ} {τ} R a e x v c ec (HM.Just g) er ok te es lim ha he hv lv =
     store-reg R g c e x v
       (proj₁ (regionAt-ok gs c (bytesOf (widthOf e)) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er)))

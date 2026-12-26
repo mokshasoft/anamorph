@@ -262,7 +262,7 @@ codeReg gs r = not (isSp0N r) && all (λ g → not (regName r == rgName g)) gs
 -- An access of n bytes at sp0 + c is fine: inside one region, or apart
 -- from all.
 accessOk : List Region → Integer → Integer → Bool
-accessOk gs c n = ltI 0 n && (isJust (regionAt gs c n) || (all (apart c n) gs && leI (addI c n) 0))
+accessOk gs c n = ltI 0 n && isJust (regionAt gs c n)
 {-# COMPILE AGDA2HS accessOk #-}
 
 -- Every load in the frame fine, and sp0 read nowhere else.

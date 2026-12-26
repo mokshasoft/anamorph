@@ -229,10 +229,7 @@ codeReg gs r
       all (\ g -> not ((Prelude.==) (regName r) (rgName g))) gs
 
 accessOk :: [Region] -> Integer -> Integer -> Bool
-accessOk gs c n
-  = (<) 0 n &&
-      (isJust (regionAt gs c n) ||
-         all (apart c n) gs && (<=) ((+) c n) 0)
+accessOk gs c n = (<) 0 n && isJust (regionAt gs c n)
 
 exprOkS :: SpCfg -> [Region] -> Expr -> Bool
 exprOkS sc gs (MemE w a)
