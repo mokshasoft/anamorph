@@ -203,21 +203,6 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     RetFR : ℕ → G → List Name → List Arg → St → List Arg → St → Set
     RetFR tv g rs xs σ xs′ τ = RetFAt (case1 tv) tv g rs xs σ xs′ τ
 
-    -- an external call (plan 0.16, decision A): K at or above its base, kept
-    -- by it; and what it gives, the same from memories alike but on its
-    -- callee's stale set (the caller's frame, in variables in the output)
-    extOf : ℕ → St → List Reg → List ℕ → Conv → (ℕ → ℤ) → List (Reg HT.× ℕ) HT.× (ℕ → ℤ)
-    extOf tv σ args avs c μ = ext E tv (realArgs args avs) (PP.entrySp σ args avs c) μ
-
-    ExtP : ℕ → G → Site → ℕ → List Reg → List ℕ → Conv → St → Set
-    ExtP k g x tv args avs c σ =
-      (∀ y → Kof (enterG k g x tv σ args avs c) y ≡ True → aboveB (PP.callerBase σ args avs) y ≡ True)
-      × (∀ y → Kof (enterG k g x tv σ args avs c) y ≡ True → HT.snd (extOf tv σ args avs c (PP.enterMem tv σ args avs c)) y ≡ bytes σ y)
-      × (∀ μ → (∀ y → Dof (enterG k g x tv σ args avs c) y ≡ False → μ y ≡ PP.enterMem tv σ args avs c y)
-             → (HT.fst (extOf tv σ args avs c μ) ≡ HT.fst (extOf tv σ args avs c (PP.enterMem tv σ args avs c)))
-             × (∀ y → Dof (enterG k g x tv σ args avs c) y ≡ False
-                    → HT.snd (extOf tv σ args avs c μ) y ≡ HT.snd (extOf tv σ args avs c (PP.enterMem tv σ args avs c)) y))
-
     -- a body outside the program (reached only by a jump out): none
     ExtTailP : ℕ → G → St → St → Set
     ExtTailP _ _ _ _ = ⊥

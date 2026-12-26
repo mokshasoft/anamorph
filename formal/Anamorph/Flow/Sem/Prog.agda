@@ -113,6 +113,9 @@ record Env : Set where
     -- of memory's contents
     ext-cong : ∀ tv avs s μ μ′ → (∀ a → μ a ≡ μ′ a)
              → (HT.fst (ext tv avs s μ) ≡ HT.fst (ext tv avs s μ′)) × (∀ a → HT.snd (ext tv avs s μ) a ≡ HT.snd (ext tv avs s μ′) a)
+    -- memory of bytes it leaves of bytes (the machine's memory holds
+    -- bytes: plan 0.16, framePass step 3's link, an external call)
+    ext-bytes : ∀ tv avs s μ → (∀ a → μ a ≡ + mod2 8 (μ a)) → ∀ a → HT.snd (ext tv avs s μ) a ≡ + mod2 8 (HT.snd (ext tv avs s μ) a)
 open Env public
 
 sp0Name : Name

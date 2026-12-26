@@ -105,7 +105,10 @@ open import Anamorph.Flow.Frame.Slots.Ints using (le-ok; lt-ok; bytes-nat; sub-n
 open import Anamorph.Flow.Frame.Slots.Enter using (push-miss)
 open import Anamorph.Flow.Frame.Slots.Sound using (module SRDef)
 open import Data.Nat.DivMod using (m*n/n≡m)
-open import Anamorph.Flow.Frame.Slots.Link.Args using (sr-all; sv-all; hl-app; slotRegs-app; slotVals-app; slot-len; noff-slot; nslot-noff; or-lF; or-rF)
+import Data.List.Properties as LProps
+import Data.List.Base as L
+open import Anamorph.Flow.Frame.Slots.Link.Args using (ra-app; ra-appL; ra-slot; ra-sr; map-pv;
+  sr-all; sv-all; hl-app; slotRegs-app; slotVals-app; slot-len; noff-slot; nslot-noff; or-lF; or-rF)
 open import Anamorph.Flow.Frame.Slots.Enter using (ps-app; ps-skip)
 open import Anamorph.Flow.Sem using (slotRegs; slotVals)
 
@@ -374,6 +377,22 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
         → PQ.entrySp τ args′ avs′ c ≡ PP.entrySp σ args avs c
     es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (stc , refl , _ , (ds , R) , ve , ve′ , h1 , h2 , ea , eav , ea′ , eav′) =
       es-gen {σ} {τ} args avs args′ avs′ c
+        (SRDef.s-regs R (regName (pSp P)) (λ g gi q → pfresh k r e g gi (inj₁ (sym q))) spNS)
+        (SRDef.s-regs R sp0Name (λ g gi q → nsp-of (fBlocks (proj₁ (c1-rok k r e))) (HT.fst r) g (proj₂ (proj₂ (c1-rok k r e))) gi (sym q)) refl)
+        (trans (cong₂ depthP ea′ eav′)
+               (trans (dep1 tv xs (stkArgs sc (HT.fst (HT.snd r)) t c xs) σ ve ve′ h1 h2
+                            (nosp-stk (HT.fst (HT.snd r)) t c xs
+                                      (proj₂ (subst (λ m → HM.maybe ⊤ (λ r′ → (noStkArgs xs ≡ True)
+                                                        × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r′)) t c′) (depthOf xs) ≡ True)) m)
+                                                    e (proj₂ stc)))))
+                      (sym (cong₂ depthP ea eav))))
+
+    -- the caller's base, the same
+    cb1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
+        → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
+        → PQ.callerBase τ args′ avs′ ≡ PP.callerBase σ args avs
+    cb1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (stc , refl , _ , (ds , R) , ve , ve′ , h1 , h2 , ea , eav , ea′ , eav′) =
+      cb-gen {σ} {τ} args avs args′ avs′
         (SRDef.s-regs R (regName (pSp P)) (λ g gi q → pfresh k r e g gi (inj₁ (sym q))) spNS)
         (SRDef.s-regs R sp0Name (λ g gi q → nsp-of (fBlocks (proj₁ (c1-rok k r e))) (HT.fst r) g (proj₂ (proj₂ (c1-rok k r e))) gi (sym q)) refl)
         (trans (cong₂ depthP ea′ eav′)
@@ -788,4 +807,67 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     em1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C a d =
       trans (cong (λ s → PP.putSlots s args′ avs′ (pushG tv c s τ) a) (es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C))
             (em2 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C a (or-lF (Dof g a) _ d) (or-rF (Dof g a) _ d))
+
+    -- ---------------------------------------------------------------------------
+    -- What an external callee is given: the same
+
+    ra-sig : ∀ tv (sig : HM.Maybe (List Reg)) → sigAt (lcSigs cfg) tv ≡ sig → ∀ (ρ : Name → ℤ) (A B : List Reg) (V X : List ℕ)
+           → SameLen A V → SameLen B X → (∀ h → In h B → isSlot (regName h) ≡ True)
+           → realArgs (callRegs sig (A ++ B) (V ++ X)) (callVals sig ρ (A ++ B) (V ++ X)) ≡ realArgs (callRegs sig A V) (callVals sig ρ A V)
+    ra-sig tv HM.Nothing es ρ A B V X sa sb hsl =
+      trans (ra-app A V B X sa) (trans (cong (realArgs A V L.++_) (ra-slot B X hsl)) (LProps.++-identityʳ (realArgs A V)))
+    ra-sig tv (HM.Just ps) es ρ A B V X sa sb hsl =
+      trans (ra-appL (params ps) (HP.map (paramVal ρ (A ++ B) (V ++ X)) (params ps)) (slotRegs (A ++ B) (V ++ X)) (slotVals (A ++ B) (V ++ X)) (sl-map _ (params ps)))
+        (trans (cong₂ (λ M Z → realArgs (params ps) M L.++ Z) (map-pv ρ A V B X sa hsl (params ps) (λ p i → sigNS tv ps p es i)) (ra-sr (A ++ B) (V ++ X)))
+          (sym (trans (ra-appL (params ps) (HP.map (paramVal ρ A V) (params ps)) (slotRegs A V) (slotVals A V) (sl-map _ (params ps)))
+                      (cong (λ Z → realArgs (params ps) (HP.map (paramVal ρ A V) (params ps)) L.++ Z) (ra-sr A V)))))
+
+    module Ra (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (t : Expr) (c : Conv) (xs : List Arg) (tv : ℕ) (σ : St) (ve ve′ : List ℕ)
+              (stc : StatC k (t , c , xs))
+              (h1 : PP.evalR σ (HP.map argVal xs) ≡ just ve)
+              (h2 : PP.evalR σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) ≡ just ve′) where
+
+      so : FrameIO
+      so = HT.fst (HT.snd r)
+
+      LHS : List Arg → List ℕ → List ℕ
+      LHS S v′ = realArgs (callGs cfg tv (xs ++ S) v′) (callGv cfg (regs σ) tv (xs ++ S) v′)
+
+      RHS : List ℕ
+      RHS = realArgs (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve)
+
+      raS : ∀ (S : List Arg) vb → stkArgs sc so t c xs ≡ S → ve′ ≡ ve ++ vb → SameLen (HP.map argVal xs) ve
+          → SameLen (HP.map argReg S) vb → (∀ h → In h (HP.map argReg S) → isSlot (regName h) ≡ True)
+          → LHS (stkArgs sc so t c xs) ve′ ≡ RHS
+      raS S vb hS hv slx sls hsl =
+        subst₂ (λ S′ v′ → LHS S′ v′ ≡ RHS) (sym hS) (sym hv)
+          (subst (λ G′ → realArgs (callRegs (sigAt (lcSigs cfg) tv) G′ (ve ++ vb)) (callVals (sigAt (lcSigs cfg) tv) (regs σ) G′ (ve ++ vb)) ≡ RHS)
+                 (sym (map-app argReg xs S))
+                 (ra-sig tv (sigAt (lcSigs cfg) tv) refl (regs σ) (HP.map argReg xs) (HP.map argReg S) ve vb (sl-av xs slx) sls hsl))
+
+      h2S : ∀ S → stkArgs sc so t c xs ≡ S → PP.evalR σ (HP.map argVal xs ++ HP.map argVal S) ≡ just ve′
+      h2S S hS = subst (λ z → PP.evalR σ z ≡ just ve′) (trans (cong (λ S′ → HP.map argVal (xs ++ S′)) hS) (map-app argVal xs S)) h2
+
+      raJ : ∀ kd (hk : depthOf xs ≡ HM.Just kd)
+          → Σ (List ℕ) (λ vb → (ve′ ≡ ve ++ vb) × ((PP.evalR σ (HP.map argVal (HP.map mkA (fiStk so t c kd))) ≡ just vb) × SameLen (HP.map argVal xs) ve))
+          → LHS (stkArgs sc so t c xs) ve′ ≡ RHS
+      raJ kd hk (vb , q , hev , slx) =
+        raS (HP.map mkA (fiStk so t c kd)) vb (stkE so t c xs (HM.Just kd) hk) q slx
+            (sl-av (HP.map mkA (fiStk so t c kd)) (ev-sl σ _ hev))
+            (λ h i → noff-slot (regName h) _ (proj₂ (nk-of so t c kd (cso-of k r e t c xs kd hk stc) h i)))
+
+      raN : depthOf xs ≡ HM.Nothing
+          → Σ (List ℕ) (λ vb → (ve′ ≡ ve ++ vb) × ((PP.evalR σ [] ≡ just vb) × SameLen (HP.map argVal xs) ve))
+          → LHS (stkArgs sc so t c xs) ve′ ≡ RHS
+      raN hk (vb , q , refl , slx) = raS [] [] (stkE so t c xs HM.Nothing hk) q slx sl-nil (λ h ())
+
+      raM : ∀ (m : HM.Maybe Integer) → depthOf xs ≡ m → LHS (stkArgs sc so t c xs) ve′ ≡ RHS
+      raM (HM.Just kd) hk = raJ kd hk (ev-app σ (HP.map argVal xs) (HP.map argVal (HP.map mkA (fiStk so t c kd))) (h2S _ (stkE so t c xs (HM.Just kd) hk)) h1)
+      raM HM.Nothing   hk = raN hk (ev-app σ (HP.map argVal xs) [] (h2S [] (stkE so t c xs HM.Nothing hk)) h1)
+
+    ra1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
+        → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
+        → realArgs args′ avs′ ≡ realArgs args avs
+    ra1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , _ , _ , ve , ve′ , h1 , h2 , refl , refl , refl , refl) =
+      Ra.raM k r e t c xs tv σ ve ve′ stc h1 h2 (depthOf xs) refl
 
