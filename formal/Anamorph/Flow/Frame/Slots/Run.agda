@@ -39,7 +39,7 @@ open import Anamorph.Flow.Frame.Slots
 open import Anamorph.Flow.Frame.Slots.Ints
 open import Anamorph.Flow.Frame.Slots.Stmt
 
-module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region)
+module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
@@ -52,7 +52,7 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
 
-  open StmtSim cfg F RF Wld Wld′ sc gs s0 base base-at base-lim nsp gpos uniq sep ovR ovV fitsV sigNV public
+  open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim nsp gpos uniq sep ovR ovV fitsV sigNV public
   open Graph cfg F RF Wld
   module OG = Graph cfg F RF Wld′
 
@@ -83,23 +83,41 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
          → (∀ {τ′} → SR σ′ τ′ → O.ExecCut τ′ ss′ e₂) → O.ExecCut τ (s′ ∷ ss′) (e₁ DL.++ e₂)
   thereX (τ′ , x , R′) k = RunCore.cThere x (k R′)
 
-  simX : ∀ {σ τ} {ss : List Stmt} {σ″ e} → SR σ τ → all (stmtOkS sc gs) ss ≡ True → PremL ss → (x : I.Exec σ ss σ″ e) → AccX x
-       → Σ St (λ τ″ → O.Exec τ (HP.map (slotStmt sc gs) ss) τ″ e × SR σ″ τ″)
+  simX : ∀ {σ τ} {ss : List Stmt} {σ″ e} → SR σ τ → all (stmtOkS sc gs so) ss ≡ True → PremL ss → (x : I.Exec σ ss σ″ e) → AccX x
+       → Σ St (λ τ″ → O.Exec τ (HP.map (slotStmt sc gs so) ss) τ″ e × SR σ″ τ″)
   simX {τ = τ} R ok pl RunCore.xNil tt = τ , RunCore.xNil , R
   simX R ok (p , pl) (RunCore.xCons {s = s} {ss = ss} x xs) (a , ax) =
-    consX (sim1 R (&&-l (stmtOkS sc gs s) _ ok) a p x) (λ R′ → simX R′ (&&-r (stmtOkS sc gs s) (all (stmtOkS sc gs) ss) ok) pl xs ax)
+    consX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) a p x) (λ R′ → simX R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) pl xs ax)
 
-  cutX : ∀ {σ τ} {ss : List Stmt} {e} → SR σ τ → all (stmtOkS sc gs) ss ≡ True → PremL ss → (c : I.ExecCut σ ss e) → AccC c
-       → O.ExecCut τ (HP.map (slotStmt sc gs) ss) e
-  cutX R ok (p , pl) (RunCore.cHere {s = s} c) a = RunCore.cHere (cut1 R (&&-l (stmtOkS sc gs s) _ ok) a p c)
+  cutX : ∀ {σ τ} {ss : List Stmt} {e} → SR σ τ → all (stmtOkS sc gs so) ss ≡ True → PremL ss → (c : I.ExecCut σ ss e) → AccC c
+       → O.ExecCut τ (HP.map (slotStmt sc gs so) ss) e
+  cutX R ok (p , pl) (RunCore.cHere {s = s} c) a = RunCore.cHere (cut1 R (&&-l (stmtOkS sc gs so s) _ ok) a p c)
   cutX R ok (p , pl) (RunCore.cThere {s = s} {ss = ss} x xs) (a , ax) =
-    thereX (sim1 R (&&-l (stmtOkS sc gs s) _ ok) a p x) (λ R′ → cutX R′ (&&-r (stmtOkS sc gs s) (all (stmtOkS sc gs) ss) ok) pl xs ax)
+    thereX (sim1 R (&&-l (stmtOkS sc gs so s) _ ok) a p x) (λ R′ → cutX R′ (&&-r (stmtOkS sc gs so s) (all (stmtOkS sc gs so) ss) ok) pl xs ax)
 
   -- ---------------------------------------------------------------------------
   -- A block's end
 
   AccT : St → Term → Set
   AccT σ t = AccL σ (termExprs t)
+
+  -- A return's values, with the slots this function leaves results in.
+  lvs : List Arg
+  lvs = leafArgs sc (fiLeaves so)
+
+  leafN : Next → Next
+  leafN (goTo a)   = goTo a
+  leafN (goRet xs) = goRet (xs HP.++ lvs)
+  leafN goEnd      = goEnd
+
+  go-leaf : ∀ {σ t nx} → Go σ t nx → Go σ (leafT sc (fiLeaves so) t) (leafN nx)
+  go-leaf gRet      = gRet
+  go-leaf gEnd      = gEnd
+  go-leaf gFall     = gFall
+  go-leaf gGoto     = gGoto
+  go-leaf (gIfT h)  = gIfT h
+  go-leaf (gIfF h)  = gIfF h
+  go-leaf (gSw h k) = gSw h k
 
   nxL : Next → Next
   nxL (goTo a)   = goTo a
@@ -140,32 +158,33 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
     f-cut : FinR fCut fCut
     f-out : ∀ {a σ τ} → SR σ τ → FinR (fOut a σ) (fOut a τ)
     f-end : ∀ {σ τ} → SR σ τ → FinR (fEnd σ) (fEnd τ)
-    f-ret : ∀ {xs σ τ} → SR σ τ → (∀ x → In x xs → ev τ (L (argVal x)) ≡ ev σ (argVal x)) → FinR (fRet xs σ) (fRet (HP.map argL xs) τ)
+    f-ret : ∀ {xs σ τ} → SR σ τ → (∀ x → In x (xs HP.++ lvs) → ev τ (L (argVal x)) ≡ ev σ (argVal x))
+          → FinR (fRet xs σ) (fRet (HP.map argL (xs HP.++ lvs)) τ)
 
   -- ---------------------------------------------------------------------------
   -- A function's blocks
 
-  module Blocks (bs : List Block) (oks : all (blockOkS sc gs) bs ≡ True) (prems : ∀ b → In b bs → PremL (bStmts b)) where
+  module Blocks (bs : List Block) (oks : all (blockOkS sc gs so) bs ≡ True) (prems : ∀ b → In b bs → PremL (bStmts b)) where
 
     us : List Block
-    us = HP.map (slotBlock sc gs) bs
+    us = HP.map (slotBlock sc gs so) bs
 
-    found : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → lookupM a (byAddr us) ≡ HM.Just (slotBlock sc gs b)
-    found a b h = trans (cong (λ m → lookupM a (fromListM m)) (keys-trim (slotBlock sc gs) (λ _ → refl) bs))
-                        (lookup-keyed-just bStart (slotBlock sc gs) a bs b h)
+    found : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → lookupM a (byAddr us) ≡ HM.Just (slotBlock sc gs so b)
+    found a b h = trans (cong (λ m → lookupM a (fromListM m)) (keys-trim (slotBlock sc gs so) (λ _ → refl) bs))
+                        (lookup-keyed-just bStart (slotBlock sc gs so) a bs b h)
 
     missing : ∀ a → lookupM a (byAddr bs) ≡ HM.Nothing → lookupM a (byAddr us) ≡ HM.Nothing
-    missing a h = trans (cong (λ m → lookupM a (fromListM m)) (keys-trim (slotBlock sc gs) (λ _ → refl) bs))
-                        (trans (lookup-keyed bStart (slotBlock sc gs) a bs) (cong (fmapM (slotBlock sc gs)) h))
+    missing a h = trans (cong (λ m → lookupM a (fromListM m)) (keys-trim (slotBlock sc gs so) (λ _ → refl) bs))
+                        (trans (lookup-keyed bStart (slotBlock sc gs so) a bs) (cong (fmapM (slotBlock sc gs so)) h))
 
-    blk-ok : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → blockOkS sc gs b ≡ True
-    blk-ok a b h = all-in (blockOkS sc gs) bs oks (lookup-in bStart a bs b h)
+    blk-ok : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → blockOkS sc gs so b ≡ True
+    blk-ok a b h = all-in (blockOkS sc gs so) bs oks (lookup-in bStart a bs b h)
 
-    sts-ok : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → all (stmtOkS sc gs) (bStmts b) ≡ True
-    sts-ok a b h = &&-l (all (stmtOkS sc gs) (bStmts b)) _ (blk-ok a b h)
+    sts-ok : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → all (stmtOkS sc gs so) (bStmts b) ≡ True
+    sts-ok a b h = &&-l (all (stmtOkS sc gs so) (bStmts b)) _ (blk-ok a b h)
 
-    term-ok : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → all (exprOkS sc gs) (termExprs (bTerm b)) ≡ True
-    term-ok a b h = &&-r (all (stmtOkS sc gs) (bStmts b)) _ (blk-ok a b h)
+    term-ok : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → all (exprOkS sc gs) (termExprs (leafT sc (fiLeaves so) (bTerm b))) ≡ True
+    term-ok a b h = &&-r (all (stmtOkS sc gs so) (bStmts b)) _ (blk-ok a b h)
 
     blk-pr : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → PremL (bStmts b)
     blk-pr a b h = prems b (lookup-in bStart a bs b h)
@@ -177,7 +196,7 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
       AccR (rStop h x)         = AccX x
       AccR (rStopIn h c)       = AccC c
       AccR (rOut h)            = ⊤
-      AccR (rBlock {_} {b} {_} {σ′} h x g th) = AccX x × (AccT σ′ (bTerm b) × AccTh th)
+      AccR (rBlock {_} {b} {_} {σ′} h x g th) = AccX x × (AccT σ′ (leafT sc (fiLeaves so) (bTerm b)) × AccTh th)
 
       AccTh : ∀ {nx σ e fin} → Then bs nx σ e fin → Set
       AccTh (tTo r) = AccR r
@@ -188,13 +207,14 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
     OutR a τ e fin = Σ Final (λ fin′ → OG.Runs us a τ e fin′ × FinR fin fin′)
 
     OutT : Next → St → List Event → Final → Set
-    OutT nx τ e fin = Σ Final (λ fin′ → OG.Then us (nxL nx) τ e fin′ × FinR fin fin′)
+    OutT nx τ e fin = Σ Final (λ fin′ → OG.Then us (nxL (leafN nx)) τ e fin′ × FinR fin fin′)
 
     to-t : ∀ {a τ e fin} → OutR a τ e fin → OutT (goTo a) τ e fin
     to-t (fin′ , r , f) = fin′ , tTo r , f
 
     blk2 : ∀ {a b τ τ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b
-         → O.Exec τ (HP.map (slotStmt sc gs) (bStmts b)) τ′ e → OG.Go τ′ (mapTerm L (bTerm b)) (nxL nx) → OutT nx τ′ e′ fin
+         → O.Exec τ (HP.map (slotStmt sc gs so) (bStmts b)) τ′ e → OG.Go τ′ (mapTerm L (leafT sc (fiLeaves so) (bTerm b))) (nxL (leafN nx))
+         → OutT nx τ′ e′ fin
          → OutR a τ (e DL.++ e′) fin
     blk2 {a} {b} h x g (fin′ , th , f) = fin′ , rBlock (found a b h) x g th , f
 
@@ -207,12 +227,13 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
       sim {a} R (rBlock {_} {b} h x g th) (ax , at , ath) = blk a b h g th at ath (simX R (sts-ok a b h) (blk-pr a b h) x ax)
 
       blk : ∀ {τ σ′ e e′ nx fin} a b → (h : lookupM a (byAddr bs) ≡ HM.Just b) → Go σ′ (bTerm b) nx → (th : Then bs nx σ′ e′ fin)
-          → AccT σ′ (bTerm b) → AccTh th
-          → Σ St (λ τ′ → O.Exec τ (HP.map (slotStmt sc gs) (bStmts b)) τ′ e × SR σ′ τ′) → OutR a τ (e DL.++ e′) fin
+          → AccT σ′ (leafT sc (fiLeaves so) (bTerm b)) → AccTh th
+          → Σ St (λ τ′ → O.Exec τ (HP.map (slotStmt sc gs so) (bStmts b)) τ′ e × SR σ′ τ′) → OutR a τ (e DL.++ e′) fin
       blk a b h g th at ath (τ′ , x′ , R′) =
-        blk2 h x′ (goS (bTerm b) R′ (term-ok a b h) at g) (simTh R′ (go-ret (bTerm b) R′ (term-ok a b h) at g) th ath)
+        blk2 h x′ (goS (leafT sc (fiLeaves so) (bTerm b)) R′ (term-ok a b h) at (go-leaf g))
+                  (simTh R′ (go-ret (leafT sc (fiLeaves so) (bTerm b)) R′ (term-ok a b h) at (go-leaf g)) th ath)
 
-      simTh : ∀ {nx σ τ e fin} → SR σ τ → RetV nx σ τ → (th : Then bs nx σ e fin) → AccTh th → OutT nx τ e fin
+      simTh : ∀ {nx σ τ e fin} → SR σ τ → RetV (leafN nx) σ τ → (th : Then bs nx σ e fin) → AccTh th → OutT nx τ e fin
       simTh R rv (tTo r) a = to-t (sim R r a)
-      simTh {τ = τ} R rv (tRet {xs}) tt = fRet (HP.map argL xs) τ , tRet , f-ret R rv
+      simTh {τ = τ} R rv (tRet {xs}) tt = fRet (HP.map argL (xs HP.++ lvs)) τ , tRet , f-ret R rv
       simTh {τ = τ} R rv tEnd tt = fEnd τ , tEnd , f-end R

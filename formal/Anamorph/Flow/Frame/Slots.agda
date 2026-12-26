@@ -28,7 +28,7 @@ open import Anamorph.Flow.Live
 open import Anamorph.Flow.Prop using (regsOf; mapStmtE; mapTerm)
 open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Cases using (typedE)
-open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; sp0Name; mapE; regsIn)
+open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; sp0Name; sp0Of; constOf; mapE; regsIn)
 
 -- A region of the frame that is a variable: sp0 + rgOff, rgW wide.
 record Region : Set where
@@ -135,21 +135,110 @@ storeAtR sc gs a e =
   maybe Nothing (λ c → maybe Nothing (λ g → Just (storeOf g c e)) (regionAt gs c (bytesOf (widthOf e)))) (slotOff sc a)
 {-# COMPILE AGDA2HS storeAtR #-}
 
-slotStmt : SpCfg → List Region → Stmt → Stmt
-slotStmt sc gs (Store a e)       = maybe (Store (loads sc gs a) (loads sc gs e)) id (storeAtR sc gs a (loads sc gs e))
-slotStmt sc gs (Assign r e)      = Assign r (loads sc gs e)
-slotStmt sc gs (Call t c xs rs)  = mapStmtE (loads sc gs) (Call t c xs rs)
-slotStmt sc gs (IfGoto c g)      = IfGoto (loads sc gs c) g
-slotStmt sc gs (Switch e ts)     = Switch (loads sc gs e) ts
-slotStmt _ _ Ret                 = Ret
-slotStmt _ _ (Goto g)            = Goto g
-slotStmt _ _ (Intrinsic t)       = Intrinsic t
-slotStmt _ _ (Comment t)         = Comment t
-slotStmt _ _ (Todo t rd)         = Todo t rd
+-- The slots a call's callee reads, by its target, convention and depth:
+-- each at sp0 plus an offset of the caller's, and the argument register
+-- it is given as (step 3c; Frame.hs's, Link checks them against the
+-- callee's reads).
+StkOf : Set
+StkOf = Expr → Conv → Integer → List (Integer × Reg)
+{-# COMPILE AGDA2HS StkOf #-}
+
+-- Frame.hs's three lists (step 3c): a call's slot arguments; the slots a
+-- call's callee leaves results in, at the caller's offsets, and the
+-- result register each is (a hand written helper's, the C28x's); the
+-- slots this function leaves results in, each a return's value.
+record FrameIO : Set where
+  no-eta-equality
+  constructor MkFrameIO
+  field
+    fiStk    : StkOf
+    fiGot    : StkOf
+    fiLeaves : List (Integer × Reg)
+open FrameIO public
+{-# COMPILE AGDA2HS FrameIO #-}
+
+-- A call's depth: its `@sp` argument's constant.
+depthOf : List Arg → Maybe Integer
+depthOf []       = Nothing
+depthOf (x ∷ xs) =
+  if regName (argReg x) == "@sp"
+  then maybe Nothing (λ wk → Just (signedI (bitsI (fst wk)) (snd wk))) (constOf (argVal x))
+  else depthOf xs
+{-# COMPILE AGDA2HS depthOf #-}
+
+spPlus : SpCfg → Integer → Expr
+spPlus sc m = Bin Add (RegE (sp0Of sc)) (Const (regW (scSp sc)) (mod2I (bitsI (regW (scSp sc))) m))
+{-# COMPILE AGDA2HS spPlus #-}
+
+-- The slot arguments of a call, as loads of the input.
+stkArgs : SpCfg → FrameIO → Expr → Conv → List Arg → List Arg
+stkArgs sc so t c xs =
+  maybe [] (λ k → map (λ cr → MkArg (snd cr) (MemE (regW (snd cr)) (spPlus sc (fst cr)))) (fiStk so t c k)) (depthOf xs)
+{-# COMPILE AGDA2HS stkArgs #-}
+
+slotArg : SpCfg → List Region → Arg → Arg
+slotArg sc gs a = MkArg (argReg a) (loads sc gs (argVal a))
+{-# COMPILE AGDA2HS slotArg #-}
+
+pick : Bool → Region → Maybe Region → Maybe Region
+pick True  g _ = Just g
+pick False _ r = r
+{-# COMPILE AGDA2HS pick #-}
+
+-- The region that is exactly c's n bytes.
+regionIs : List Region → Integer → W → Maybe Region
+regionIs []       _ _ = Nothing
+regionIs (g ∷ gs) c w = pick (eqI (rgOff g) c && eqW (rgW g) w) g (regionIs gs c w)
+{-# COMPILE AGDA2HS regionIs #-}
+
+gotOne : List Region → Integer × Reg → List Res
+gotOne gs cr = maybe [] (λ g → MkRes (snd cr) (rgVar g) ∷ []) (regionIs gs (fst cr) (regW (snd cr)))
+{-# COMPILE AGDA2HS gotOne #-}
+
+-- A call's results left in the caller's slots: each set to the slot's
+-- variable.
+gotAll : List Region → List (Integer × Reg) → List Res
+gotAll _  []         = []
+gotAll gs (cr ∷ crs) = gotOne gs cr ++ gotAll gs crs
+{-# COMPILE AGDA2HS gotAll #-}
+
+gotRes : List Region → FrameIO → Expr → Conv → List Arg → List Res
+gotRes gs so t c xs = maybe [] (λ k → gotAll gs (fiGot so t c k)) (depthOf xs)
+{-# COMPILE AGDA2HS gotRes #-}
+
+gotOk : List Region → FrameIO → Expr → Conv → List Arg → Bool
+gotOk gs so t c xs = maybe True (λ k → all (λ cr → isJust (regionIs gs (fst cr) (regW (snd cr)))) (fiGot so t c k)) (depthOf xs)
+{-# COMPILE AGDA2HS gotOk #-}
+
+-- A return's values: also the slots this function leaves results in.
+leafArgs : SpCfg → List (Integer × Reg) → List Arg
+leafArgs sc ls = map (λ l → MkArg (snd l) (MemE (regW (snd l)) (spPlus sc (fst l)))) ls
+{-# COMPILE AGDA2HS leafArgs #-}
+
+leafT : SpCfg → List (Integer × Reg) → Term → Term
+leafT sc ls (TRet xs)     = TRet (xs ++ leafArgs sc ls)
+leafT _  _  (TFall a)     = TFall a
+leafT _  _  (TGoto a)     = TGoto a
+leafT _  _  (TIf c a b)   = TIf c a b
+leafT _  _  (TSwitch e k) = TSwitch e k
+leafT _  _  TEnd          = TEnd
+{-# COMPILE AGDA2HS leafT #-}
+
+slotStmt : SpCfg → List Region → FrameIO → Stmt → Stmt
+slotStmt sc gs _ (Store a e)       = maybe (Store (loads sc gs a) (loads sc gs e)) id (storeAtR sc gs a (loads sc gs e))
+slotStmt sc gs _ (Assign r e)      = Assign r (loads sc gs e)
+slotStmt sc gs so (Call t c xs rs)  = Call (loads sc gs t) c (map (slotArg sc gs) (xs ++ stkArgs sc so t c xs)) (rs ++ gotRes gs so t c xs)
+slotStmt sc gs _ (IfGoto c g)      = IfGoto (loads sc gs c) g
+slotStmt sc gs _ (Switch e ts)     = Switch (loads sc gs e) ts
+slotStmt _ _ _ Ret                  = Ret
+slotStmt _ _ _ (Goto g)             = Goto g
+slotStmt _ _ _ (Intrinsic t)        = Intrinsic t
+slotStmt _ _ _ (Comment t)          = Comment t
+slotStmt _ _ _ (Todo t rd)          = Todo t rd
 {-# COMPILE AGDA2HS slotStmt #-}
 
-slotBlock : SpCfg → List Region → Block → Block
-slotBlock sc gs b = MkBlock (bStart b) (map (slotStmt sc gs) (bStmts b)) (mapTerm (loads sc gs) (bTerm b))
+slotBlock : SpCfg → List Region → FrameIO → Block → Block
+slotBlock sc gs so b = MkBlock (bStart b) (map (slotStmt sc gs so) (bStmts b)) (mapTerm (loads sc gs) (leafT sc (fiLeaves so) (bTerm b)))
 {-# COMPILE AGDA2HS slotBlock #-}
 
 -- ---------------------------------------------------------------------------
@@ -229,22 +318,32 @@ resCode : List Region → Res → Bool
 resCode gs r = codeReg gs (resVar r) && codeReg gs (resReg r)
 {-# COMPILE AGDA2HS resCode #-}
 
-stmtOkS : SpCfg → List Region → Stmt → Bool
-stmtOkS sc gs (Store a e)       = addrOkS sc gs a e && typedE e && exprOkS sc gs e
-stmtOkS sc gs (Assign r e)      = codeReg gs r && exprOkS sc gs e
-stmtOkS sc gs (Call t _ xs rs)  =
-  exprOkS sc gs t && all (argOkS sc gs) xs && all (argCode gs) xs && all (resCode gs) rs
-stmtOkS sc gs (IfGoto c _)      = exprOkS sc gs c
-stmtOkS sc gs (Switch e _)      = exprOkS sc gs e
-stmtOkS _ _ Ret                 = True
-stmtOkS _ _ (Goto _)            = True
-stmtOkS _ _ (Intrinsic _)       = True
-stmtOkS _ _ (Comment _)         = True
-stmtOkS _ _ (Todo _ _)          = False
+-- A slot argument's address is sp0 plus its offset (for Link).
+stkAt : SpCfg → Integer → Bool
+stkAt sc m = maybe False (λ c → eqI c m) (slotOff sc (spPlus sc m))
+{-# COMPILE AGDA2HS stkAt #-}
+
+stkOk : SpCfg → FrameIO → Expr → Conv → List Arg → Bool
+stkOk sc so t c xs = maybe True (λ k → all (λ cr → stkAt sc (fst cr)) (fiStk so t c k)) (depthOf xs)
+{-# COMPILE AGDA2HS stkOk #-}
+
+stmtOkS : SpCfg → List Region → FrameIO → Stmt → Bool
+stmtOkS sc gs _ (Store a e)       = addrOkS sc gs a e && typedE e && exprOkS sc gs e
+stmtOkS sc gs _ (Assign r e)      = codeReg gs r && exprOkS sc gs e
+stmtOkS sc gs so (Call t c xs rs)  =
+  exprOkS sc gs t && all (argOkS sc gs) (xs ++ stkArgs sc so t c xs) && all (argCode gs) (xs ++ stkArgs sc so t c xs)
+  && all (resCode gs) rs && stkOk sc so t c xs && gotOk gs so t c xs
+stmtOkS sc gs _ (IfGoto c _)      = exprOkS sc gs c
+stmtOkS sc gs _ (Switch e _)      = exprOkS sc gs e
+stmtOkS _ _ _ Ret                  = True
+stmtOkS _ _ _ (Goto _)             = True
+stmtOkS _ _ _ (Intrinsic _)        = True
+stmtOkS _ _ _ (Comment _)          = True
+stmtOkS _ _ _ (Todo _ _)           = False
 {-# COMPILE AGDA2HS stmtOkS #-}
 
-blockOkS : SpCfg → List Region → Block → Bool
-blockOkS sc gs b = all (stmtOkS sc gs) (bStmts b) && all (exprOkS sc gs) (termExprs (bTerm b))
+blockOkS : SpCfg → List Region → FrameIO → Block → Bool
+blockOkS sc gs so b = all (stmtOkS sc gs so) (bStmts b) && all (exprOkS sc gs) (termExprs (leafT sc (fiLeaves so) (bTerm b)))
 {-# COMPILE AGDA2HS blockOkS #-}
 
 -- The regions apart, each of a width of bytes, their names one each and
@@ -259,11 +358,11 @@ regionsOk bs gs =
   regionsApart gs && all (λ g → ltI 0 (bytesOf (rgW g)) && not (rgName g == sp0Name) && not (elem (rgName g) (map regName (concatMap regsIn bs)))) gs
 {-# COMPILE AGDA2HS regionsOk #-}
 
-slotsOk : SpCfg → List Region → List Block → Bool
-slotsOk sc gs bs = regionsOk bs gs && all (blockOkS sc gs) bs
+slotsOk : SpCfg → List Region → FrameIO → List Block → Bool
+slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs
 {-# COMPILE AGDA2HS slotsOk #-}
 
 -- The step: checked, or the blocks as they were.
-slotsRewrite : SpCfg → List Region → List Block → Maybe (List Block)
-slotsRewrite sc gs bs = if slotsOk sc gs bs then Just (map (slotBlock sc gs) bs) else Nothing
+slotsRewrite : SpCfg → List Region → FrameIO → List Block → Maybe (List Block)
+slotsRewrite sc gs so bs = if slotsOk sc gs so bs then Just (map (slotBlock sc gs so) bs) else Nothing
 {-# COMPILE AGDA2HS slotsRewrite #-}

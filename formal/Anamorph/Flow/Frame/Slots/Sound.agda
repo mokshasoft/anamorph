@@ -39,8 +39,8 @@ open import Anamorph.Flow.Frame.Slots.Run
 rw-b : ∀ {A : Set} (b : Bool) {x u : A} → (if b then HM.Just x else HM.Nothing) ≡ HM.Just u → (b ≡ True) × (u ≡ x)
 rw-b True refl = refl , refl
 
-module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region)
-  (bs outs : List Block) (hr : slotsRewrite sc gs bs ≡ HM.Just outs)
+module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+  (bs outs : List Block) (hr : slotsRewrite sc gs so bs ≡ HM.Just outs)
   -- the frame in the address space
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
@@ -51,11 +51,11 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥)) where
 
-  sok : slotsOk sc gs bs ≡ True
-  sok = proj₁ (rw-b (slotsOk sc gs bs) hr)
+  sok : slotsOk sc gs so bs ≡ True
+  sok = proj₁ (rw-b (slotsOk sc gs so bs) hr)
 
-  us≡ : outs ≡ HP.map (slotBlock sc gs) bs
-  us≡ = proj₂ (rw-b (slotsOk sc gs bs) hr)
+  us≡ : outs ≡ HP.map (slotBlock sc gs so) bs
+  us≡ = proj₂ (rw-b (slotsOk sc gs so bs) hr)
 
   rok : regionsOk bs gs ≡ True
   rok = &&-l (regionsOk bs gs) _ sok
@@ -63,7 +63,7 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
   apartOk : regionsApart gs ≡ True
   apartOk = &&-l (regionsApart gs) _ rok
 
-  open RunSim cfg F RF Wld Wld′ sc gs s0 base base-at base-lim
+  open RunSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim
               (λ g → nsp-of bs gs g rok) (λ g → gpos-of bs gs g rok) (uniq-of gs apartOk) (At.sep-of s0 base gs apartOk base-at)
               ovR ovV fitsV sigNV public
 

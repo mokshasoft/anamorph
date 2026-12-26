@@ -54,9 +54,11 @@ import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
 import           Disasm.Decompile.Bridge (blockB, blockU, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
+  , TBlock
   , TTerm(TTIf, TTRet, TTSwitch)
   , checkFunction
   , liftInsns
+  , mapTTerm
   )
 import           Disasm.Decompile.Cases (casesLook, casesPick)
 import           Disasm.Decompile.Flow
@@ -455,7 +457,10 @@ decompileWith isa sem img valid prog entry =
         , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = closed (oneWidth bsW)
+      bs3      = map stkPrinted (closed (oneWidth bsW))
+      -- the frame's variables as printed (an incoming slot's `stk.c` is
+      -- `stk_c`, 'stkPrinted')
+      localsP  = M.mapKeys printedName locals
       -- every version of the function at one width per name, the machine's
       -- registers at the model's: the register file the passes are proved
       -- over gives each name one (plan 0.16, item 6)
@@ -527,7 +532,7 @@ decompileWith isa sem img valid prog entry =
       -- register of the function's typed IR (machine registers, the core's
       -- temporaries, flag copies) or one of the register file's (a
       -- parameter, a result)
-      widths   = M.unions [ locals, M.fromList [ (nm, n) | (nm, _, n) <- stkInMemory ]
+      widths   = M.unions [ localsP, M.fromList [ (nm, n) | (nm, _, n) <- stkInMemory ]
                           , M.fromListWith max [ (T.someName x, T.someBits x) | b <- bs3, x <- blockRegs b ]
                           , M.map T.someBits (rmRegs rm) ]
       blockRegs b = concatMap T.stmtRegs (bStmts b) ++ case bTerm b of
@@ -608,19 +613,19 @@ decompileWith isa sem img valid prog entry =
                      ++ (if null params then "void" else intercalate ", " [ declared r | r <- params ])
                      ++ ")"
           declared r = maybe (typeOf r (varBits r) ++ " ") pointerType (M.lookup r pointers) ++ r
-          decls = [ declared v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | v <- M.keys locals, v `S.member` used'
+          decls = [ declared v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | v <- M.keys localsP, v `S.member` used'
                                                 , v `notElem` stkParams ]
           -- registers used as variables, by width
-          regVars = [ (typeOf r (varBits r), r) | r <- S.toList used', not (M.member r pointers), r `notElem` params, not (M.member r locals)
+          regVars = [ (typeOf r (varBits r), r) | r <- S.toList used', not (M.member r pointers), r `notElem` params, not (M.member r localsP)
                                            , r /= "sp0", not (rmIO rm r), all (\c -> c == '_' || isAlphaNum c) r ]
           regDecls = [ t ++ " " ++ intercalate ", " [ r ++ (if r `S.member` liveAtEntry then " = 0" else "")
                                                            | (t', r) <- regVars, t' == t ] ++ ";"
                      | t <- nub (sortOn (\t -> (length t, t)) (map fst regVars)) ]
-            ++ [ declared r ++ (if r `S.member` liveAtEntry then " = 0;" else ";") | r <- M.keys pointers, r `S.member` used', r `notElem` params, not (M.member r locals) ]
+            ++ [ declared r ++ (if r `S.member` liveAtEntry then " = 0;" else ";") | r <- M.keys pointers, r `S.member` used', r `notElem` params, not (M.member r localsP) ]
           -- (all volatile: the text of one function cannot tell what an
           -- interrupt handler or another task changes)
           variables = S.toList (S.unions [ S.fromList (params ++ stkParams ++ map snd regVars)
-                                         , S.intersection used' (S.union (M.keysSet locals) (M.keysSet pointers)) ])
+                                         , S.intersection used' (S.union (M.keysSet localsP) (M.keysSet pointers)) ])
           declared1 = [ Decl (ofGlobal g) g (unlines ["extern volatile " ++ typeOf g n ++ " " ++ g ++ ";" ++ maybe "" (' ' :) (M.lookup g aboutGlobal)]) | (g, _) <- M.toList (M.union (gSizes globals) pointed)
                                , let n = M.findWithDefault 8 g (sizes) ]
                  -- a CPU control register is the machine's, not the function's
@@ -639,3 +644,21 @@ decompileWith isa sem img valid prog entry =
           proto = nub [ "struct " ++ loName l ++ ";" | r <- params, Just l <- [M.lookup r pointers], loOnly l == Nothing ] ++ [ sig ++ ";" ]
   in (unsaid, globals, rendered)
 
+-- | The printer's name of an incoming slot's variable: `stk.c` in the IR
+-- (as a call names the slot: the callee's entry binds it, Enter's ArgsIn),
+-- `stk_c` in C. A call's arguments and a return's values keep their
+-- registers' names (the printer reads those by 'paramName').
+printedName :: String -> String
+printedName n = if isStackArg n then map (\ch -> if ch == '.' then '_' else ch) n else n
+
+stkPrinted :: TBlock -> TBlock
+stkPrinted b = b { bStmts = map st (bStmts b), bTerm = mapTTerm (T.mapExpr ex) (bTerm b) }
+  where
+    nm :: T.Reg w -> T.Reg w
+    nm r = r { T.regName = printedName (T.regName r) }
+    ex :: T.Expr v -> T.Expr v
+    ex e = case e of { T.RegE r -> T.RegE (nm r); _ -> e }
+    st s = case T.mapStmtExprs (T.mapExpr ex) s of
+      T.Set r e        -> T.Set (nm r) e
+      T.Call t c as rs -> T.Call t c as [ T.Res m (nm v) | T.Res m v <- rs ]
+      s'               -> s'

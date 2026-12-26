@@ -20,7 +20,7 @@ open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
 open import Data.Empty using (⊥)
 open import Data.Unit.Base using (⊤; tt)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
-open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂; [_,_]; map₁)
 open import Data.Nat.Base as ℕ using (ℕ; _+_; _*_; _^_; _≤_; _<_)
 open import Data.Integer.Base as ℤ using (ℤ; +_)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst; subst₂)
@@ -33,7 +33,7 @@ open import Anamorph.IR.Range using (range)
 open import Anamorph.Word using (mod2)
 open import Agda.Builtin.String using (primStringToList)
 open import Anamorph.Word.Insert using (insert)
-open import Anamorph.Prim using (mulI; subI; ltI)
+open import Anamorph.Prim using (mulI; subI; ltI; eqI)
 open import Haskell.Data.Maybe using (isJust)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -54,7 +54,47 @@ open import Anamorph.Flow.Frame.Slots.Store
 
 open import Data.Product.Base using () renaming (_,_ to _,ᵖ_)
 
-module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region)
+-- ---------------------------------------------------------------------------
+-- Lists and the results left in slots
+
+in-app : ∀ {A : Set} {y : A} (xs ys : List A) → In y (xs HP.++ ys) → In y xs ⊎ In y ys
+in-app []       ys i            = inj₂ i
+in-app (x ∷ xs) ys in-here      = inj₁ in-here
+in-app (x ∷ xs) ys (in-there i) = map₁ in-there (in-app xs ys i)
+
+pick-in : ∀ b (h : Region) r {g} → pick b h r ≡ HM.Just g → (h ≡ g) ⊎ (r ≡ HM.Just g)
+pick-in True  h r refl = inj₁ refl
+pick-in False h r e    = inj₂ e
+
+regionIs-in : ∀ (gs : List Region) c w g → regionIs gs c w ≡ HM.Just g → In g gs
+regionIs-in []       c w g ()
+regionIs-in (h ∷ gs) c w g e =
+  [ (λ q → subst (λ k → In k (h ∷ gs)) q in-here) , (λ e′ → in-there (regionIs-in gs c w g e′)) ]
+    (pick-in (eqI (rgOff h) c && eqW (rgW h) w) h (regionIs gs c w) e)
+
+RegOf : List Region → Res → Set
+RegOf gs x = Σ Region (λ g → In g gs × resVar x ≡ rgVar g)
+
+one-in : ∀ (gs : List Region) (r : Reg) (m : HM.Maybe Region) → (∀ g → m ≡ HM.Just g → In g gs)
+       → ∀ x → In x (HP.maybe [] (λ g → MkRes r (rgVar g) ∷ []) m) → RegOf gs x
+one-in gs r HM.Nothing  f x ()
+one-in gs r (HM.Just g) f .(MkRes r (rgVar g)) in-here = g , f g refl , refl
+
+gotAll-in : ∀ (gs : List Region) (crs : List (HP.Integer HT.× Reg)) x → In x (gotAll gs crs) → RegOf gs x
+gotAll-in gs []         x ()
+gotAll-in gs (cr ∷ crs) x i =
+  [ one-in gs (HT.snd cr) (regionIs gs (HT.fst cr) (regW (HT.snd cr))) (regionIs-in gs (HT.fst cr) (regW (HT.snd cr))) x
+  , gotAll-in gs crs x ] (in-app (gotOne gs cr) (gotAll gs crs) i)
+
+gotM-in : ∀ (gs : List Region) (f : HP.Integer → List (HP.Integer HT.× Reg)) (m : HM.Maybe HP.Integer) x
+        → In x (HP.maybe [] (λ k → gotAll gs (f k)) m) → RegOf gs x
+gotM-in gs f HM.Nothing  x ()
+gotM-in gs f (HM.Just k) x i = gotAll-in gs (f k) x i
+
+gotRes-in : ∀ (gs : List Region) so t c (xs : List Arg) x → In x (gotRes gs so t c xs) → RegOf gs x
+gotRes-in gs so t c xs x i = gotM-in gs (fiGot so t c) (depthOf xs) x i
+
+module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
@@ -70,7 +110,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
   open StoreRel cfg F RF sc gs s0 base base-at base-lim nsp gpos uniq sep ovR ovV fitsV public
   open Syn sc gs public using (L; wd-loads; slot-loads)
-  open Results cfg RF using (putRes; put-same; put-frame; put-bytes; put-ok)
+  open Results cfg RF using (putRes; put-same; put-frame; put-bytes; put-ok; resVal)
   module I = Run cfg F RF Wld
   module O = Run cfg F RF Wld′
 
@@ -84,7 +124,8 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   AccS : St → Stmt → Set
   AccS σ (Store a e)      = AccAt σ (widthOf e) a (slotOff sc a) × (Acc σ a × Acc σ e)
   AccS σ (Assign r e)     = Acc σ e
-  AccS σ (Call t c xs rs) = Acc σ t × AccL σ (HP.map argVal xs)
+  AccS σ (Call t c xs rs) = Acc σ t × AccL σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs))
+                          × Σ (List ℕ) (λ vs → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just vs)
   AccS σ (IfGoto c _)     = Acc σ c
   AccS σ (Switch e _)     = Acc σ e
   AccS σ Ret              = ⊤
@@ -93,16 +134,29 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   AccS σ (Comment _)      = ⊤
   AccS σ (Todo _ _)       = ⊤
 
-  CallS : Conv → Set
-  CallS c = ∀ {tv rg avs σ τ σ′ ev} → SR σ τ → World.done Wld tv rg avs c σ σ′ ev
-          → Σ St (λ τ′ → World.done Wld′ tv rg avs c τ τ′ ev × SR σ′ τ′)
+  -- The output's call is also given the slots its callee reads (step 3c),
+  -- their values the input's bytes there.
+  -- The results a callee leaves in the caller's slots: each region's
+  -- variable is given the value the callee wrote there.
+  GotV : Expr → Conv → List Arg → St → St → Set
+  GotV t c xs σ′ τ′ = ∀ x → In x (gotRes gs so t c xs) → ∀ g → In g gs → resVar x ≡ rgVar g → resVal τ′ x ≡ valR σ′ g
 
-  CutS : Conv → Set
-  CutS c = ∀ {tv rg avs σ τ ev} → SR σ τ → World.cut Wld tv rg avs c σ ev → World.cut Wld′ tv rg avs c τ ev
+  CallS : Expr → Conv → List Arg → Set
+  CallS t c xs = ∀ {tv avs avs′ σ τ σ′ ev} → SR σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
+          → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
+          → World.done Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ σ′ ev
+          → Σ St (λ τ′ → World.done Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′)
+                                       (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ τ′ ev × SR σ′ τ′ × GotV t c xs σ′ τ′)
+
+  CutS : Expr → Conv → List Arg → Set
+  CutS t c xs = ∀ {tv avs avs′ σ τ ev} → SR σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
+          → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
+          → World.cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev
+          → World.cut Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′) (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ ev
 
   -- A call's: its world's.
   Prem : Stmt → Set
-  Prem (Call _ c xs rs) = CallS c × CutS c
+  Prem (Call t c xs rs) = CallS t c xs × CutS t c xs
   Prem (Store _ _)      = ⊤
   Prem (Assign _ _)     = ⊤
   Prem (IfGoto _ _)     = ⊤
@@ -252,32 +306,80 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   -- ---------------------------------------------------------------------------
   -- A statement
 
-  sim1 : ∀ {σ τ s σ′ ev} → SR σ τ → stmtOkS sc gs s ≡ True → AccS σ s → Prem s → I.Exec1 σ s σ′ ev
-       → Σ St (λ τ′ → O.Exec1 τ (slotStmt sc gs s) τ′ ev × SR σ′ τ′)
+  -- Results put in turn, and a region's variable set to its value.
+  put-app : ∀ σc (rs ys : List Res) σ → putRes σc (rs HP.++ ys) σ ≡ putRes σc ys (putRes σc rs σ)
+  put-app σc []       ys σ = refl
+  put-app σc (r ∷ rs) ys σ = put-app σc rs ys _
+
+  GotH : St → St → List Res → Set
+  GotH σ τc ys = ∀ x → In x ys → Σ Region (λ g → In g gs × resVar x ≡ rgVar g × resVal τc x ≡ valR σ g)
+
+  got1 : ∀ {σ τ} τc y → SR σ τ → Σ Region (λ g → In g gs × resVar y ≡ rgVar g × resVal τc y ≡ valR σ g)
+       → SR σ (st (RegFile.write RF (resVar y) (resVal τc y) (regs τ)) (bytes τ))
+  got1 {σ} {τ} τc y R (g , gi , ev , vv) =
+    subst₂ (λ V X → SR σ (st (RegFile.write RF V X (regs τ)) (bytes τ))) (sym ev) (sym vv)
+           (assign-var R g gi (bytes σ) (λ _ _ → refl) (λ _ _ _ → refl) (s-byte R))
+
+  got-sr : ∀ {σ τ} τc (ys : List Res) → SR σ τ → GotH σ τc ys → SR σ (putRes τc ys τ)
+  got-sr τc []       R H = R
+  got-sr τc (y ∷ ys) R H = got-sr τc ys (got1 τc y R (H y in-here)) (λ x i → H x (in-there i))
+
+  got-h : ∀ {σ′ τ′} t c (xs : List Arg) (rs : List Res) → GotV t c xs σ′ τ′ → GotH (putRes σ′ rs σ′) τ′ (gotRes gs so t c xs)
+  got-h {σ′} {τ′} t c xs rs G x i =
+    proj₁ (gotRes-in gs so t c xs x i) , proj₁ (proj₂ (gotRes-in gs so t c xs x i)) , proj₂ (proj₂ (gotRes-in gs so t c xs x i)) ,
+    trans (G x i (proj₁ (gotRes-in gs so t c xs x i)) (proj₁ (proj₂ (gotRes-in gs so t c xs x i))) (proj₂ (proj₂ (gotRes-in gs so t c xs x i))))
+          (cong (λ μ → regionV μ (base (proj₁ (gotRes-in gs so t c xs x i))) (nB (rgW (proj₁ (gotRes-in gs so t c xs x i)))))
+                (sym (put-bytes σ′ rs σ′)))
+
+  fits-got : ∀ t c (xs : List Arg) (rs : List Res) → (∀ x → In x rs → RegFile.Fits RF (resVar x))
+           → ∀ x → In x (rs HP.++ gotRes gs so t c xs) → RegFile.Fits RF (resVar x)
+  fits-got t c xs rs fr x i =
+    [ fr x , (λ j → subst (RegFile.Fits RF) (sym (proj₂ (proj₂ (gotRes-in gs so t c xs x j))))
+                          (fitsV (proj₁ (gotRes-in gs so t c xs x j)) (proj₁ (proj₂ (gotRes-in gs so t c xs x j))))) ]
+      (in-app rs (gotRes gs so t c xs) i)
+
+  -- The call's check, by conjunct.
+  ok-t : ∀ t c (xs : List Arg) (rs : List Res) → stmtOkS sc gs so (Call t c xs rs) ≡ True → exprOkS sc gs t ≡ True
+  ok-t t c xs rs ok = &&-l (exprOkS sc gs t) _ ok
+
+  ok-a : ∀ t c (xs : List Arg) (rs : List Res) → stmtOkS sc gs so (Call t c xs rs) ≡ True → all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs) ≡ True
+  ok-a t c xs rs ok = &&-l (all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs)) _ (&&-r (exprOkS sc gs t) _ ok)
+
+  ok-c : ∀ t c (xs : List Arg) (rs : List Res) → stmtOkS sc gs so (Call t c xs rs) ≡ True → all (argCode gs) (xs HP.++ stkArgs sc so t c xs) ≡ True
+  ok-c t c xs rs ok = &&-l (all (argCode gs) (xs HP.++ stkArgs sc so t c xs)) _
+                        (&&-r (all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs)) _ (&&-r (exprOkS sc gs t) _ ok))
+
+  ok-r : ∀ t c (xs : List Arg) (rs : List Res) → stmtOkS sc gs so (Call t c xs rs) ≡ True → all (resCode gs) rs ≡ True
+  ok-r t c xs rs ok = &&-l (all (resCode gs) rs) _ (&&-r (all (argCode gs) (xs HP.++ stkArgs sc so t c xs)) _
+                        (&&-r (all (argOkS sc gs) (xs HP.++ stkArgs sc so t c xs)) _ (&&-r (exprOkS sc gs t) _ ok)))
+
+  sim1 : ∀ {σ τ s σ′ ev} → SR σ τ → stmtOkS sc gs so s ≡ True → AccS σ s → Prem s → I.Exec1 σ s σ′ ev
+       → Σ St (λ τ′ → O.Exec1 τ (slotStmt sc gs so s) τ′ ev × SR σ′ τ′)
   sim1 {σ} {τ} R ok acc pm (RunCore.xAssign {r = r} {e = e} {v = v} h fr) =
     st (RegFile.write RF r v (regs τ)) (bytes τ) ,
     O.xAssign (trans (At.sim-e R e (&&-r _ _ ok) acc) h) fr ,
     assign-code R r v (codeR-nv r (&&-l _ _ ok))
   sim1 {σ} {τ} R ok (aa , ac , ae) pm (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) =
     (store-m R a e x v (slotOff sc a) refl (&&-l (addrOkS sc gs a e) _ ok) (&&-l (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) (&&-r (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) aa ac ae ha he)
-  sim1 {σ} {τ} R ok (at , aas) (cs , ct) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) =
-    putRes (proj₁ (cs R dn)) rs (proj₁ (cs R dn)) ,
-    O.xCall (trans (At.sim-e R t (&&-l (exprOkS sc gs t) _ ok) at) ht)
-            (trans (args-c R xs (&&-l (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)) aas) hx)
-            (subst₂ (λ G V → World.done Wld′ tv G V c τ (proj₁ (cs R dn)) _) (gs-eq xs tv avs)
-                    (gv-eq R t xs tv avs ht (arg-nv xs (&&-l (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)))))
-                    (proj₁ (proj₂ (cs R dn))))
-            fr ,
-    after-sr (proj₂ (proj₂ (cs R dn))) rs
-             (rr-nv rs (&&-r (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok))))
-             (res-nv rs (&&-r (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok))))
+  sim1 {σ} {τ} R ok (at , aas , avs′ , hy) (cs , ct) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) =
+    putRes (proj₁ (cs R hx hy dn)) (rs HP.++ gotRes gs so t c xs) (proj₁ (cs R hx hy dn)) ,
+    O.xCall (trans (At.sim-e R t (ok-t t c xs rs ok) at) ht)
+            (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) aas) hy)
+            (subst₂ (λ G V → World.done Wld′ tv G V c τ (proj₁ (cs R hx hy dn)) _) (gs-eq (xs HP.++ stkArgs sc so t c xs) tv avs′)
+                    (gv-eq R t (xs HP.++ stkArgs sc so t c xs) tv avs′ ht (arg-nv (xs HP.++ stkArgs sc so t c xs) (ok-c t c xs rs ok)))
+                    (proj₁ (proj₂ (cs R hx hy dn))))
+            (fits-got t c xs rs fr) ,
+    subst (SR (putRes σ′ rs σ′)) (sym (put-app (proj₁ (cs R hx hy dn)) rs (gotRes gs so t c xs) (proj₁ (cs R hx hy dn))))
+          (got-sr (proj₁ (cs R hx hy dn)) (gotRes gs so t c xs)
+                  (after-sr (proj₁ (proj₂ (proj₂ (cs R hx hy dn)))) rs (rr-nv rs (ok-r t c xs rs ok)) (res-nv rs (ok-r t c xs rs ok)))
+                  (got-h {σ′} {proj₁ (cs R hx hy dn)} t c xs rs (proj₂ (proj₂ (proj₂ (cs R hx hy dn))))))
   sim1 {σ} {τ} R ok acc pm RunCore.xComment   = τ , RunCore.xComment , R
   sim1 {σ} {τ} R ok acc pm RunCore.xIntrinsic = τ , RunCore.xIntrinsic , R
 
-  cut1 : ∀ {σ τ s ev} → SR σ τ → stmtOkS sc gs s ≡ True → AccS σ s → Prem s → I.Cut1 σ s ev → O.Cut1 τ (slotStmt sc gs s) ev
-  cut1 {σ} {τ} R ok (at , aas) (cs , ct) (RunCore.xCallCut {t = t} {c = c} {args = xs} {tv = tv} {avs = avs} ht hx k) =
-    O.xCallCut (trans (At.sim-e R t (&&-l (exprOkS sc gs t) _ ok) at) ht)
-               (trans (args-c R xs (&&-l (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)) aas) hx)
-               (subst₂ (λ G V → World.cut Wld′ tv G V c τ _) (gs-eq xs tv avs)
-                       (gv-eq R t xs tv avs ht (arg-nv xs (&&-l (all (argCode gs) xs) _ (&&-r (all (argOkS sc gs) xs) _ (&&-r (exprOkS sc gs t) _ ok)))))
-                       (ct R k))
+  cut1 : ∀ {σ τ s ev} → SR σ τ → stmtOkS sc gs so s ≡ True → AccS σ s → Prem s → I.Cut1 σ s ev → O.Cut1 τ (slotStmt sc gs so s) ev
+  cut1 {σ} {τ} R ok (at , aas , avs′ , hy) (cs , ct) (RunCore.xCallCut {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx k) =
+    O.xCallCut (trans (At.sim-e R t (ok-t t c xs rs ok) at) ht)
+               (trans (args-c R (xs HP.++ stkArgs sc so t c xs) (ok-a t c xs rs ok) aas) hy)
+               (subst₂ (λ G V → World.cut Wld′ tv G V c τ _) (gs-eq (xs HP.++ stkArgs sc so t c xs) tv avs′)
+                       (gv-eq R t (xs HP.++ stkArgs sc so t c xs) tv avs′ ht (arg-nv (xs HP.++ stkArgs sc so t c xs) (ok-c t c xs rs ok)))
+                       (ct R hx hy k))

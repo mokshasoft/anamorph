@@ -122,6 +122,7 @@ import           Test.Tasty.QuickCheck
   , frequency
   , label
   , listOf1
+  , once
   , oneof
   , shrinkList
   , sized
@@ -137,6 +138,8 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "framePass keeps the meaning of a frame that never escapes" propFrame)
+  , testProperty "framePass: a callee's stack argument is the caller's slot variable" (once propFrameStkArg)
+  , testProperty "framePass: results on the stack are the slots' variables" (once propFrameGot)
   , testProperty "propagation stays small (doubling chain)" propChain
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "function graphs are closed" propClosed)
   , testProperty "function graphs are closed: link register returns" propLinkReturn
@@ -896,7 +899,9 @@ deeper = T.mapExpr (\e -> case e of
 genFStmt :: Gen T.Stmt
 genFStmt = do
   w <- elements [1, 2, 4, 8 :: Integer]
-  c <- frequency [(6, (* w) <$> choose (0, fSize `div` w - 1)), (2, choose (0, fSize - w)), (1, choose (0, fSize + 8 - w))]
+  -- (now and then above sp0, in the caller's stack arguments: step 3c)
+  c <- frequency [(6, (* w) <$> choose (0, fSize `div` w - 1)), (2, choose (0, fSize - w)), (1, choose (0, fSize + 8 - w))
+                 , (1, (\k -> fSize + 8 + w * k) <$> choose (0, 16 `div` w - 1))]
   r <- elements tRegs
   let at = fSlot c
   elements $ case w of
@@ -910,6 +915,40 @@ genFStmt = do
 fRm :: RegModel
 fRm = testRm { rmSP = Just "sp", rmCallerSave = concatMap withParts (take 3 regNames), rmViews = views ([ (w, map T.someName ps) | (w, ps) <- tViews ] ++ [("sp", [])])
              , rmRegs = T.regFile ([ T.SomeReg (T.Reg n T.SW64) | n <- "sp" : regNames ] ++ concatMap snd tViews) }
+
+-- | Step 3c: a call whose callee reads a slot is given it, by the Agda's
+-- rewrite (the frame never escapes), as the variable the slot is now.
+propFrameStkArg :: Property
+propFrameStkArg =
+  let r n = T.Reg n T.SW64
+      b0 = Block fEntry [ T.Set fSp (T.Bin T.Sub (T.RegE fSp) (T.cnst 0x20)), T.Store (fSlot 0) (T.RegE (r "r3"))
+                        , T.Call (T.cnst 0x5000 :: T.Expr 'T.W64) T.std [] []
+                        , T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst 0x20)) ] (TTRet [])
+      onStk t = case t of { T.SomeExpr (T.Const _) -> OnStack [(0, 64)] []; _ -> OnStack [] [] }
+      fr = framePass fRm 8 onStk [] fEntry [b0]
+      calls = [ args | b <- frBlocks fr, T.Call _ _ args _ <- bStmts b ]
+      want = [[ T.Arg (r "stk.0") (T.RegE (r "local_20")) ]]
+  in counterexample (show (frNote fr) ++ "\n" ++ intercalate "\n" (map show (frBlocks fr)))
+       (frNote fr == Nothing && map (map show) calls == map (map show) want
+        && M.lookup "local_20" (frLocals fr) == Just 64)
+
+-- | Step 3c: a result a callee leaves in its caller's slot is the call's
+-- result, set to the slot's variable; one this function leaves is a
+-- return's value, the slot's variable (an incoming slot's named as a call names it).
+propFrameGot :: Property
+propFrameGot =
+  let r n = T.Reg n T.SW64
+      b0 = Block fEntry [ T.Set fSp (T.Bin T.Sub (T.RegE fSp) (T.cnst 0x20))
+                        , T.Call (T.cnst 0x5000 :: T.Expr 'T.W64) T.std [] []
+                        , T.Set (r "r3") (T.MemE (fSlot 0)), T.Store (fSlot 0x28) (T.RegE (r "r3"))
+                        , T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst 0x20)) ] (TTRet [])
+      onStk t = case t of { T.SomeExpr (T.Const _) -> OnStack [] [(0, 64)]; _ -> OnStack [] [] }
+      fr = framePass fRm 8 onStk [(8, 64)] fEntry [b0]
+      shown = map show (frBlocks fr)
+  in counterexample (show (frNote fr) ++ "\n" ++ intercalate "\n" shown)
+       (frNote fr == Nothing && M.member "local_20" (frLocals fr)
+        && any (\b -> [ map show res | T.Call _ _ _ res <- bStmts b ] == [[show (T.Res (r "stk.0") (r "local_20"))]]) (frBlocks fr)
+        && any (\b -> case bTerm b of { TTRet as -> map show as == [show (T.Arg (r "stk.8") (T.RegE (r "stk.8")))]; _ -> False }) (frBlocks fr))
 
 propFrame :: FProg -> RState -> Property
 propFrame (FProg tbs) rs =

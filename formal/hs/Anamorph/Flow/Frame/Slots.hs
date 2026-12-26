@@ -1,24 +1,34 @@
 module Anamorph.Flow.Frame.Slots where
 
 import           Anamorph.Flow.Cases (typedE)
-import           Anamorph.Flow.Frame.Sp (SpCfg, mapE, regsIn, slotOff, sp0Name)
-import           Anamorph.Flow.Prop (mapStmtE, mapTerm)
+import           Anamorph.Flow.Frame.Sp
+  ( SpCfg(scSp)
+  , constOf
+  , mapE
+  , regsIn
+  , slotOff
+  , sp0Name
+  , sp0Of
+  )
+import           Anamorph.Flow.Prop (mapTerm)
 import           Anamorph.Flow.Sep (keepOf)
-import           Anamorph.IR.EvalI (bitsI, signedI)
+import           Anamorph.IR.EvalI (bitsI, mod2I, signedI)
 import           Anamorph.IR.Expr
-  ( BinOp(And, Or)
+  ( BinOp(Add, And, Or)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
-  , Reg(MkReg, regName)
+  , Reg(MkReg, regName, regW)
   , ShOp(Shl, Shr)
   , W(W1, W8)
   , eqW
   , widthOf
   )
 import           Anamorph.IR.Stmt
-  ( Arg(argReg, argVal)
+  ( Arg(MkArg, argReg, argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)
-  , Res(resReg, resVar)
+  , Conv
+  , Res(MkRes, resReg, resVar)
   , Stmt(Assign, Call, Comment, Goto, IfGoto, Intrinsic, Ret, Store, Switch, Todo)
+  , Term(TEnd, TFall, TGoto, TIf, TRet, TSwitch)
   , termExprs
   )
 import           Anamorph.Prim.GHC (divI, pow2)
@@ -111,25 +121,102 @@ storeAtR sc gs a e
            (regionAt gs c (bytesOf (widthOf e))))
       (slotOff sc a)
 
-slotStmt :: SpCfg -> [Region] -> Stmt -> Stmt
-slotStmt sc gs (Store a e)
+type StkOf = Expr -> Conv -> Integer -> [(Integer, Reg)]
+
+data FrameIO = MkFrameIO{fiStk :: StkOf, fiGot :: StkOf,
+                         fiLeaves :: [(Integer, Reg)]}
+
+depthOf :: [Arg] -> Maybe Integer
+depthOf [] = Nothing
+depthOf (x : xs)
+  = if (Prelude.==) (regName (argReg x)) "@sp" then
+      maybe Nothing (\ wk -> Just (signedI (bitsI (fst wk)) (snd wk)))
+        (constOf (argVal x))
+      else depthOf xs
+
+spPlus :: SpCfg -> Integer -> Expr
+spPlus sc m
+  = Bin Add (RegE (sp0Of sc))
+      (Const (regW (scSp sc)) (mod2I (bitsI (regW (scSp sc))) m))
+
+stkArgs :: SpCfg -> FrameIO -> Expr -> Conv -> [Arg] -> [Arg]
+stkArgs sc so t c xs
+  = maybe []
+      (\ k ->
+         map
+           (\ cr ->
+              MkArg (snd cr) (MemE (regW (snd cr)) (spPlus sc (fst cr))))
+           (fiStk so t c k))
+      (depthOf xs)
+
+slotArg :: SpCfg -> [Region] -> Arg -> Arg
+slotArg sc gs a = MkArg (argReg a) (loads sc gs (argVal a))
+
+pick :: Bool -> Region -> Maybe Region -> Maybe Region
+pick True g _ = Just g
+pick False _ r = r
+
+regionIs :: [Region] -> Integer -> W -> Maybe Region
+regionIs [] _ _ = Nothing
+regionIs (g : gs) c w
+  = pick ((==) (rgOff g) c && eqW (rgW g) w) g (regionIs gs c w)
+
+gotOne :: [Region] -> (Integer, Reg) -> [Res]
+gotOne gs cr
+  = maybe [] (\ g -> [MkRes (snd cr) (rgVar g)])
+      (regionIs gs (fst cr) (regW (snd cr)))
+
+gotAll :: [Region] -> [(Integer, Reg)] -> [Res]
+gotAll _ [] = []
+gotAll gs (cr : crs) = gotOne gs cr ++ gotAll gs crs
+
+gotRes :: [Region] -> FrameIO -> Expr -> Conv -> [Arg] -> [Res]
+gotRes gs so t c xs
+  = maybe [] (\ k -> gotAll gs (fiGot so t c k)) (depthOf xs)
+
+gotOk :: [Region] -> FrameIO -> Expr -> Conv -> [Arg] -> Bool
+gotOk gs so t c xs
+  = maybe True
+      (\ k ->
+         all (\ cr -> isJust (regionIs gs (fst cr) (regW (snd cr))))
+           (fiGot so t c k))
+      (depthOf xs)
+
+leafArgs :: SpCfg -> [(Integer, Reg)] -> [Arg]
+leafArgs sc ls
+  = map
+      (\ l -> MkArg (snd l) (MemE (regW (snd l)) (spPlus sc (fst l))))
+      ls
+
+leafT :: SpCfg -> [(Integer, Reg)] -> Term -> Term
+leafT sc ls (TRet xs) = TRet (xs ++ leafArgs sc ls)
+leafT _ _ (TFall a) = TFall a
+leafT _ _ (TGoto a) = TGoto a
+leafT _ _ (TIf c a b) = TIf c a b
+leafT _ _ (TSwitch e k) = TSwitch e k
+leafT _ _ TEnd = TEnd
+
+slotStmt :: SpCfg -> [Region] -> FrameIO -> Stmt -> Stmt
+slotStmt sc gs _ (Store a e)
   = maybe (Store (loads sc gs a) (loads sc gs e)) id
       (storeAtR sc gs a (loads sc gs e))
-slotStmt sc gs (Assign r e) = Assign r (loads sc gs e)
-slotStmt sc gs (Call t c xs rs)
-  = mapStmtE (loads sc gs) (Call t c xs rs)
-slotStmt sc gs (IfGoto c g) = IfGoto (loads sc gs c) g
-slotStmt sc gs (Switch e ts) = Switch (loads sc gs e) ts
-slotStmt _ _ Ret = Ret
-slotStmt _ _ (Goto g) = Goto g
-slotStmt _ _ (Intrinsic t) = Intrinsic t
-slotStmt _ _ (Comment t) = Comment t
-slotStmt _ _ (Todo t rd) = Todo t rd
+slotStmt sc gs _ (Assign r e) = Assign r (loads sc gs e)
+slotStmt sc gs so (Call t c xs rs)
+  = Call (loads sc gs t) c
+      (map (slotArg sc gs) (xs ++ stkArgs sc so t c xs))
+      (rs ++ gotRes gs so t c xs)
+slotStmt sc gs _ (IfGoto c g) = IfGoto (loads sc gs c) g
+slotStmt sc gs _ (Switch e ts) = Switch (loads sc gs e) ts
+slotStmt _ _ _ Ret = Ret
+slotStmt _ _ _ (Goto g) = Goto g
+slotStmt _ _ _ (Intrinsic t) = Intrinsic t
+slotStmt _ _ _ (Comment t) = Comment t
+slotStmt _ _ _ (Todo t rd) = Todo t rd
 
-slotBlock :: SpCfg -> [Region] -> Block -> Block
-slotBlock sc gs b
-  = MkBlock (bStart b) (map (slotStmt sc gs) (bStmts b))
-      (mapTerm (loads sc gs) (bTerm b))
+slotBlock :: SpCfg -> [Region] -> FrameIO -> Block -> Block
+slotBlock sc gs so b
+  = MkBlock (bStart b) (map (slotStmt sc gs so) (bStmts b))
+      (mapTerm (loads sc gs) (leafT sc (fiLeaves so) (bTerm b)))
 
 isSp0N :: Reg -> Bool
 isSp0N r = (Prelude.==) (regName r) sp0Name
@@ -203,25 +290,37 @@ argCode gs x = codeReg gs (argReg x)
 resCode :: [Region] -> Res -> Bool
 resCode gs r = codeReg gs (resVar r) && codeReg gs (resReg r)
 
-stmtOkS :: SpCfg -> [Region] -> Stmt -> Bool
-stmtOkS sc gs (Store a e)
-  = addrOkS sc gs a e && typedE e && exprOkS sc gs e
-stmtOkS sc gs (Assign r e) = codeReg gs r && exprOkS sc gs e
-stmtOkS sc gs (Call t _ xs rs)
-  = exprOkS sc gs t &&
-      all (argOkS sc gs) xs && all (argCode gs) xs && all (resCode gs) rs
-stmtOkS sc gs (IfGoto c _) = exprOkS sc gs c
-stmtOkS sc gs (Switch e _) = exprOkS sc gs e
-stmtOkS _ _ Ret = True
-stmtOkS _ _ (Goto _) = True
-stmtOkS _ _ (Intrinsic _) = True
-stmtOkS _ _ (Comment _) = True
-stmtOkS _ _ (Todo _ _) = False
+stkAt :: SpCfg -> Integer -> Bool
+stkAt sc m
+  = maybe False (\ c -> (==) c m) (slotOff sc (spPlus sc m))
 
-blockOkS :: SpCfg -> [Region] -> Block -> Bool
-blockOkS sc gs b
-  = all (stmtOkS sc gs) (bStmts b) &&
-      all (exprOkS sc gs) (termExprs (bTerm b))
+stkOk :: SpCfg -> FrameIO -> Expr -> Conv -> [Arg] -> Bool
+stkOk sc so t c xs
+  = maybe True
+      (\ k -> all (\ cr -> stkAt sc (fst cr)) (fiStk so t c k))
+      (depthOf xs)
+
+stmtOkS :: SpCfg -> [Region] -> FrameIO -> Stmt -> Bool
+stmtOkS sc gs _ (Store a e)
+  = addrOkS sc gs a e && typedE e && exprOkS sc gs e
+stmtOkS sc gs _ (Assign r e) = codeReg gs r && exprOkS sc gs e
+stmtOkS sc gs so (Call t c xs rs)
+  = exprOkS sc gs t &&
+      all (argOkS sc gs) (xs ++ stkArgs sc so t c xs) &&
+        all (argCode gs) (xs ++ stkArgs sc so t c xs) &&
+          all (resCode gs) rs && stkOk sc so t c xs && gotOk gs so t c xs
+stmtOkS sc gs _ (IfGoto c _) = exprOkS sc gs c
+stmtOkS sc gs _ (Switch e _) = exprOkS sc gs e
+stmtOkS _ _ _ Ret = True
+stmtOkS _ _ _ (Goto _) = True
+stmtOkS _ _ _ (Intrinsic _) = True
+stmtOkS _ _ _ (Comment _) = True
+stmtOkS _ _ _ (Todo _ _) = False
+
+blockOkS :: SpCfg -> [Region] -> FrameIO -> Block -> Bool
+blockOkS sc gs so b
+  = all (stmtOkS sc gs so) (bStmts b) &&
+      all (exprOkS sc gs) (termExprs (leafT sc (fiLeaves so) (bTerm b)))
 
 regionsApart :: [Region] -> Bool
 regionsApart [] = True
@@ -244,11 +343,12 @@ regionsOk bs gs
                  (elem (rgName g) (map (\ r -> regName r) (concatMap regsIn bs))))
         gs
 
-slotsOk :: SpCfg -> [Region] -> [Block] -> Bool
-slotsOk sc gs bs = regionsOk bs gs && all (blockOkS sc gs) bs
+slotsOk :: SpCfg -> [Region] -> FrameIO -> [Block] -> Bool
+slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs
 
-slotsRewrite :: SpCfg -> [Region] -> [Block] -> Maybe [Block]
-slotsRewrite sc gs bs
-  = if slotsOk sc gs bs then Just (map (slotBlock sc gs) bs) else
-      Nothing
+slotsRewrite ::
+             SpCfg -> [Region] -> FrameIO -> [Block] -> Maybe [Block]
+slotsRewrite sc gs so bs
+  = if slotsOk sc gs so bs then Just (map (slotBlock sc gs so) bs)
+      else Nothing
 
