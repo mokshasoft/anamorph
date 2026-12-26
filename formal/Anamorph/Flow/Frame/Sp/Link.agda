@@ -49,7 +49,7 @@ open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ) renaming (mod2-mod2 t
 open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcOverlaps; lcParts; lcMachine; lcSigs)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; mach; Event; ECall; sigAt)
-open import Anamorph.Flow.FixCall using (params)
+open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
@@ -170,9 +170,12 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
   real-sp : ∀ gs avs d → NoSp gs → SameLen gs avs → realArgs gs avs ≡ realArgs (gs ++ˡ (spArgR ∷ [])) (avs ++ˡ (d ∷ []))
   real-sp []       []       d h sl-nil      = refl
   real-sp (g ∷ gs) (v ∷ vs) d h (sl-cons l) =
-    trans (cong (λ b → if b then realArgs gs vs else v ∷ realArgs gs vs) (nosp-hd g gs h))
-      (trans (cong (v ∷_) (real-sp gs vs d (nosp-tl g gs h) l))
-             (sym (cong (λ b → if b then realArgs (gs ++ˡ (spArgR ∷ [])) (vs ++ˡ (d ∷ [])) else v ∷ realArgs (gs ++ˡ (spArgR ∷ [])) (vs ++ˡ (d ∷ []))) (nosp-hd g gs h))))
+    cong (λ X → if isSlot (regName g) then X else v ∷ X) (real-sp gs vs d (nosp-tl g gs h) l)
+
+  -- the depth's argument is no slot's: it writes nothing at the entry
+  ps-sp : ∀ w s gs avs d (μ : ℕ → ℤ) → SameLen gs avs → ∀ a → putSlotsW w s (gs ++ˡ (spArgR ∷ [])) (avs ++ˡ (d ∷ [])) μ a ≡ putSlotsW w s gs avs μ a
+  ps-sp w s []       []       d μ sl-nil      a = refl
+  ps-sp w s (g ∷ gs) (v ∷ vs) d μ (sl-cons l) a = ps-m w s g v (slotOffOf (regName g)) (ps-sp w s gs vs d μ l) a
 
   args-sp : ∀ gs avs d σ → SameLen gs avs → PP.ArgsIn gs avs σ → PQ.ArgsIn (gs ++ˡ (spArgR ∷ [])) (avs ++ˡ (d ∷ [])) σ
   args-sp []       []       d σ sl-nil      _       = tt , tt
@@ -315,8 +318,14 @@ module SpLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
     es-of : ∀ {k σ τ gs avs gs′ avs′} c → CallR k σ gs avs τ gs′ avs′ → PP.entrySp σ gs avs c ≡ PQ.entrySp τ gs′ avs′ c
     es-of {k} {σ} {τ} {gs} {avs} {gs′} {avs′} c R = es-b (pDown P) {PP.callerBase σ gs avs} {PQ.callerBase τ gs′ avs′} (+ pPush P c) (base-of {k} R)
 
+    ps-of : ∀ {k σ τ gs avs gs′ avs′} → CallR k σ gs avs τ gs′ avs′ → ∀ s (μ : ℕ → ℤ) a → putSlotsW PP.spW s gs avs μ a ≡ putSlotsW PP.spW s gs′ avs′ μ a
+    ps-of {gs = gs} {avs} (inj₁ (s0 , o , R , refl , refl , nsp , sl)) s μ a = sym (ps-sp PP.spW s gs avs (depthV o) μ sl a)
+    ps-of (inj₂ ((_ , refl , refl) , _)) s μ a = refl
+
     em-of : ∀ {k σ τ gs avs gs′ avs′} tv c → CallR k σ gs avs τ gs′ avs′ → ∀ a → PP.enterMem tv σ gs avs c a ≡ PQ.enterMem tv τ gs′ avs′ c a
-    em-of {k} tv c R a = store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (es-of {k} c R) (memC {k} R) a
+    em-of {k} {σ} {τ} {gs} {avs} {gs′} {avs′} tv c R a =
+      trans (putSlots-cong PP.spW gs avs (es-of {k} c R) (store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (es-of {k} c R) (memC {k} R)) a)
+            (ps-of {k} R (PQ.entrySp τ gs′ avs′ c) _ a)
 
     -- -----------------------------------------------------------------------
     -- The premises of the linking theorem

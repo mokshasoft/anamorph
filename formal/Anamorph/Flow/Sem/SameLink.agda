@@ -109,7 +109,8 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
 
   enterMem-same : ∀ tv args avs c {σ τ} → Eqv σ τ → ∀ a → PP.enterMem tv σ args avs c a ≡ PP.enterMem tv τ args avs c a
   enterMem-same tv args avs c {σ} {τ} (hc , hm) a =
-    store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-same {σ} {τ} args avs c hc) hm a
+    putSlots-cong PP.spW args avs (entrySp-same {σ} {τ} args avs c hc)
+      (store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-same {σ} {τ} args avs c hc) hm) a
 
   sp-same : ∀ {σ τ} → Eqv σ τ → mod2 PP.spW (PP.spOf σ) ≡ mod2 PP.spW (PP.spOf τ)
   sp-same (hc , hm) = cong (mod2 PP.spW) (hc (regName (pSp P)))

@@ -44,7 +44,7 @@ open import Haskell.Prim.List using (map; filter)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
-open import Relation.Binary.PropositionalEquality using (trans; subst; sym; cong)
+open import Relation.Binary.PropositionalEquality using (trans; subst; sym; cong; refl)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.Empty using (⊥)
 open import Data.Unit.Base using (⊤; tt)
@@ -59,10 +59,13 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
+open import Agda.Builtin.Char using (Char; primCharToNat)
+open import Data.Maybe.Base using () renaming (maybe′ to maybeD)
+open import Anamorph.Flow.FixCall using (isSlot)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcParts; lcAll; lcOverlaps; lcRegAt)
 open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; eqS)
 open import Anamorph.Prim.Names using (memberN)
-open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; Name; module RunCore; mach)
+open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Event; ECall; storeAt; storeAt-same; Name; module RunCore; mach)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
 open import Anamorph.Prim.Names.Maps using (keyed; In; in-here; in-there)
@@ -115,14 +118,57 @@ open Env public
 sp0Name : Name
 sp0Name = "sp0"
 
+-- A slot argument's offset from the callee's entry stack pointer: its name
+-- says it (`stk.<hex>`, `stk.m<hex>` below it: Frame.hs's `stackArg` of
+-- `slotName`, the convention's naming).
+hexOf : Char → Maybe ℕ
+hexOf ch = DB.if (48 ℕ.≤ᵇ primCharToNat ch) DB.∧ (primCharToNat ch ℕ.≤ᵇ 57) then just (primCharToNat ch ℕ.∸ 48)
+           else (DB.if (97 ℕ.≤ᵇ primCharToNat ch) DB.∧ (primCharToNat ch ℕ.≤ᵇ 102) then just (primCharToNat ch ℕ.∸ 87) else nothing)
+
+hexNum : ℕ → List Char → Maybe ℕ
+hexNum acc []       = just acc
+hexNum acc (c ∷ cs) = hexOf c >>= λ d → hexNum (acc ℕ.* 16 ℕ.+ d) cs
+
+slotChars : List Char → Maybe ℤ
+slotChars ('s' ∷ 't' ∷ 'k' ∷ '.' ∷ 'm' ∷ d ∷ ds) = hexNum 0 (d ∷ ds) >>= λ n → just (ℤ.- (+ n))
+slotChars ('s' ∷ 't' ∷ 'k' ∷ '.' ∷ d ∷ ds)       = hexNum 0 (d ∷ ds) >>= λ n → just (+ n)
+slotChars _                                      = nothing
+
+slotOffOf : Name → Maybe ℤ
+slotOffOf n = slotChars n
+
+-- A call's slot arguments, each in its slot from the callee's entry stack
+-- pointer (of w bits), as the machine's caller leaves them (plan 0.16, step
+-- 3's link, 2).
+putSlotsW : ℕ → ℕ → List Reg → List ℕ → (ℕ → ℤ) → (ℕ → ℤ)
+putSlotsW w s (g ∷ gs) (v ∷ vs) μ = maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v (putSlotsW w s gs vs μ)) (putSlotsW w s gs vs μ) (slotOffOf (regName g))
+putSlotsW w s (g ∷ gs) []       μ = μ
+putSlotsW w s []       _        μ = μ
+
+ps-m : ∀ w s (g : Reg) v (m : Maybe ℤ) {ν ν′ : ℕ → ℤ} → (∀ a → ν a ≡ ν′ a)
+     → ∀ a → maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν) ν m a
+           ≡ maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν′) ν′ m a
+ps-m w s g v nothing  h a = h a
+ps-m w s g v (just o) h a = storeAt-same _ _ h (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v a
+
+-- of memory's contents
+putSlots-cong : ∀ w {s s′} (gs : List Reg) (vs : List ℕ) {μ μ′ : ℕ → ℤ} → s ≡ s′ → (∀ a → μ a ≡ μ′ a)
+              → ∀ a → putSlotsW w s gs vs μ a ≡ putSlotsW w s′ gs vs μ′ a
+putSlots-cong w {s} (g ∷ gs) (v ∷ vs) refl h a = ps-m w s g v (slotOffOf (regName g)) (putSlots-cong w gs vs refl h) a
+putSlots-cong w (g ∷ gs) []       refl h a = h a
+putSlots-cong w []       _        refl h a = h a
+
+
 -- The `@sp` argument's value, and the arguments without it.
 depthOf : List Reg → List ℕ → HM.Maybe ℕ
 depthOf (a ∷ as) (v ∷ vs) = if regName a == "@sp" then HM.Just v else depthOf as vs
 depthOf (a ∷ as) []       = HM.Nothing
 depthOf [] _              = HM.Nothing
 
+-- (a call's slot arguments are in memory at the callee's entry, not
+-- among the values an external call is given: `putSlots`)
 realArgs : List Reg → List ℕ → List ℕ
-realArgs (a ∷ as) (v ∷ vs) = if regName a == "@sp" then realArgs as vs else v ∷ realArgs as vs
+realArgs (a ∷ as) (v ∷ vs) = if isSlot (regName a) then realArgs as vs else v ∷ realArgs as vs
 realArgs (a ∷ as) []       = []
 realArgs [] _              = []
 
@@ -258,10 +304,14 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   LinkIn : ℕ → St → Set
   LinkIn tv σ = HM.maybe ⊤ (λ l → ReadsAs l (raOf E tv) σ) (pLink P)
 
-  -- memory at the callee's entry: the return address pushed
+  putSlots : ℕ → List Reg → List ℕ → (ℕ → ℤ) → (ℕ → ℤ)
+  putSlots = putSlotsW spW
+
+  -- memory at the callee's entry: the return address pushed, the slot
+  -- arguments in their slots
   enterMem : ℕ → St → List Reg → List ℕ → Conv → ℕ → ℤ
-  enterMem tv σ args avs c =
-    DB.if 0 <ᵇ pPush P c then storeAt (8 ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ
+  enterMem tv σ args avs c = putSlots (entrySp σ args avs c) args avs
+    (DB.if 0 <ᵇ pPush P c then storeAt (8 ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ)
 
   -- What a callee starts from: its arguments, the stack pointer and sp0 at
   -- its entry stack pointer, the link register at the return address;
