@@ -48,7 +48,7 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
             (CallR   : ℕ → G → Site → ℕ → Conv → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
             (EntryR  : ℕ → G → St → St → Set)
             (OutR    : ℕ → G → St → St → Set)
-            (RetR    : ℕ → List Name → St → St → Set)
+            (RetR    : ℕ → G → List Name → St → St → Set)
             (RetFR   : ℕ → G → List Name → List Arg → St → List Arg → St → Set)
             (AfterR  : ℕ → G → Site → Conv → St → St → St → St → Set)
             -- a callee's index: from its caller's (k, g) at a call, from
@@ -115,9 +115,9 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
                 → (r : Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e fin) → RunP n tv g (DoneP n tv g) (CutP n tv g) r
                 → Σ Final (λ fin′ → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e fin′ × FinR tv g (fRets f) fin fin′)
 
-  data ResR (tv : ℕ) (rs : List Name) : HM.Maybe St → HM.Maybe St → Set where
-    rr-just : ∀ {σ τ} → RetR tv rs σ τ → ResR tv rs (HM.Just σ) (HM.Just τ)
-    rr-none : ResR tv rs HM.Nothing HM.Nothing
+  data ResR (tv : ℕ) (g : G) (rs : List Name) : HM.Maybe St → HM.Maybe St → Set where
+    rr-just : ∀ {σ τ} → RetR tv g rs σ τ → ResR tv g rs (HM.Just σ) (HM.Just τ)
+    rr-none : ResR tv g rs HM.Nothing HM.Nothing
 
   record Found (tv : ℕ) (f : Func) : Set where
     constructor found
@@ -155,7 +155,7 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     (leaveR  : ∀ {n k g tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ x} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → CallR k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
              → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → BodyP n tv (enterG k g x tv σ args avs c) b
-             → RetR tv (fRets f) σe τe
+             → RetR tv (enterG k g x tv σ args avs c) (fRets f) σe τe
              → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
              → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g x c σ τ σ′ τ′))
     (extR    : ∀ {k g tv args avs args′ avs′ c σ τ σ′ ev x} → CallR k g x tv c σ args avs τ args′ avs′
@@ -163,14 +163,14 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
              → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′))
     (extTail : ∀ {tv g σ τ σe} → EntryR tv g σ τ → PP.ExtLeave tv (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) (PP.spOf σ) σ σe
              → ExtTailP tv g σ σe
-             → Σ St (λ τe → PQ.ExtLeave tv (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR tv (lcClobbers cfg (Std [])) σe τe))
+             → Σ St (λ τe → PQ.ExtLeave tv (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR tv g (lcClobbers cfg (Std [])) σe τe))
     (retR    : ∀ {tv g rs xs xs′ σ τ vs} → RetFR tv g rs xs σ xs′ τ → PP.evalR σ (map argVal xs) ≡ just vs
              → Σ (List ℕ) (λ vs′ → PQ.evalR τ (map argVal xs′) ≡ just vs′
-                                 × RetR tv rs (PP.retSt tv (map argReg xs) vs σ) (PQ.retSt tv (map argReg xs′) vs′ τ)))
+                                 × RetR tv g rs (PP.retSt tv (map argReg xs) vs σ) (PQ.retSt tv (map argReg xs′) vs′ τ)))
     (tailE   : ∀ {tv g a σ τ σ′} → OutR tv g σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a (tailG tv g σ) σ′ τ′))
-    (tailR   : ∀ {n tv f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+    (tailR   : ∀ {n tv g f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
-             → RetR a (PP.bodyRets a) σe τe → RetR tv (fRets f) σe τe) where
+             → RetR a (tailG tv g σ1) (PP.bodyRets a) σe τe → RetR tv g (fRets f) σe τe) where
 
     rets-at : ∀ {tv f} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → PP.bodyRets tv ≡ fRets f
     rets-at {tv} {f} h = cong (HM.maybe (lcClobbers cfg (Std [])) fRets) h
@@ -178,54 +178,54 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     rets-out : ∀ {tv} → lookupM (+ tv) PP.byEntry ≡ HM.Nothing → PP.bodyRets tv ≡ lcClobbers cfg (Std [])
     rets-out {tv} h = cong (HM.maybe (lcClobbers cfg (Std [])) fRets) h
 
-    res-tail : ∀ {n tv f σ e a σ1 r r′} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+    res-tail : ∀ {n tv g f σ e a σ1 r r′} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
-             → ResR a (PP.bodyRets a) r r′ → ResR tv (fRets f) r r′
-    res-tail {n} h q (rr-just R) = rr-just (tailR {n} h q R)
+             → ResR a (tailG tv g σ1) (PP.bodyRets a) r r′ → ResR tv g (fRets f) r r′
+    res-tail {n} {tv} {g} h q (rr-just R) = rr-just (tailR {n} {tv} {g} h q R)
     res-tail h q rr-none = rr-none
 
-    body-ext : ∀ n {tv τ σe} → lookupM (+ tv) PP.byEntry ≡ HM.Nothing
-             → Σ St (λ τe → PQ.ExtLeave tv (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR tv (lcClobbers cfg (Std [])) σe τe)
-             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (ECall tv [] ∷ []) r′ × ResR tv (PP.bodyRets tv) (HM.Just σe) r′)
-    body-ext n {tv} {σe = σe} h (τe , X , RR) = HM.Just τe , PQ.Body.bExt (outside _ h) X , rr-just (subst (λ z → RetR tv z σe τe) (sym (rets-out h)) RR)
+    body-ext : ∀ n {tv g τ σe} → lookupM (+ tv) PP.byEntry ≡ HM.Nothing
+             → Σ St (λ τe → PQ.ExtLeave tv (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR tv g (lcClobbers cfg (Std [])) σe τe)
+             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (ECall tv [] ∷ []) r′ × ResR tv g (PP.bodyRets tv) (HM.Just σe) r′)
+    body-ext n {tv} {g} {σe = σe} h (τe , X , RR) = HM.Just τe , PQ.Body.bExt (outside _ h) X , rr-just (subst (λ z → RetR tv g z σe τe) (sym (rets-out h)) RR)
 
     body : ∀ n → Calls n → ∀ {tv g σ τ e r} → EntryR tv g σ τ
          → (b : PP.Body.Body (PP.callsAt n) tv σ e r) → BodyP n tv g b
-         → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv (PP.bodyRets tv) r r′)
+         → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv g (PP.bodyRets tv) r r′)
 
-    body-ret2 : ∀ n {tv f h τ e xs xs′ σe τe vs} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
+    body-ret2 : ∀ n {tv g f h τ e xs xs′ σe τe vs} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
               → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e (fRet xs′ τe)
               → Σ (List ℕ) (λ vs′ → PQ.evalR τe (map argVal xs′) ≡ just vs′
-                                  × RetR tv (fRets f) (PP.retSt tv (map argReg xs) vs σe) (PQ.retSt tv (map argReg xs′) vs′ τe))
-              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv (PP.bodyRets tv) (HM.Just (PP.retSt tv (map argReg xs) vs σe)) r′)
-    body-ret2 n {tv} {xs = xs} {xs′} {σe} {τe} {vs} hf hg r (vs′ , ev′ , R) =
+                                  × RetR tv g (fRets f) (PP.retSt tv (map argReg xs) vs σe) (PQ.retSt tv (map argReg xs′) vs′ τe))
+              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv g (PP.bodyRets tv) (HM.Just (PP.retSt tv (map argReg xs) vs σe)) r′)
+    body-ret2 n {tv} {g} {xs = xs} {xs′} {σe} {τe} {vs} hf hg r (vs′ , ev′ , R) =
       HM.Just (PQ.retSt tv (map argReg xs′) vs′ τe) , PQ.Body.bRet hg r ev′ ,
-      rr-just (subst (λ z → RetR tv z (PP.retSt tv (map argReg xs) vs σe) (PQ.retSt tv (map argReg xs′) vs′ τe)) (sym (rets-at hf)) R)
+      rr-just (subst (λ z → RetR tv g z (PP.retSt tv (map argReg xs) vs σe) (PQ.retSt tv (map argReg xs′) vs′ τe)) (sym (rets-at hf)) R)
 
     body-ret : ∀ n {tv g f h τ e xs σe vs} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
              → PP.evalR σe (map argVal xs) ≡ just vs
              → Σ Final (λ fin′ → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e fin′ × FinR tv g (fRets f) (fRet xs σe) fin′)
-             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv (PP.bodyRets tv) (HM.Just (PP.retSt tv (map argReg xs) vs σe)) r′)
+             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv g (PP.bodyRets tv) (HM.Just (PP.retSt tv (map argReg xs) vs σe)) r′)
     body-ret n {tv} {g} {xs = xs} {σe} {vs} hf hg ev (fRet xs′ τe , r , fr-ret R) =
-      body-ret2 n {tv} {xs = xs} {xs′} {σe} {τe} {vs} hf hg r (retR {tv} {g} {xs = xs} {xs′} {σe} {τe} {vs} R ev)
+      body-ret2 n {tv} {g} {xs = xs} {xs′} {σe} {τe} {vs} hf hg r (retR {tv} {g} {xs = xs} {xs′} {σe} {τe} {vs} R ev)
 
     body-cut : ∀ n {tv g f h τ e} → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
              → Σ Final (λ fin′ → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e fin′ × FinR tv g (fRets f) fCut fin′)
-             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv (PP.bodyRets tv) HM.Nothing r′)
+             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv g (PP.bodyRets tv) HM.Nothing r′)
     body-cut n hg (fCut , r , fr-cut) = HM.Nothing , PQ.Body.bCut hg r , rr-none
 
     body-end : ∀ n {tv g f h τ e σe} → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
              → Σ Final (λ fin′ → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e fin′ × FinR tv g (fRets f) (fEnd σe) fin′)
-             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv (PP.bodyRets tv) HM.Nothing r′)
+             → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ e r′ × ResR tv g (PP.bodyRets tv) HM.Nothing r′)
     body-end n hg (fEnd τe , r , fr-end) = HM.Nothing , PQ.Body.bEnd hg r , rr-none
 
-    body-tail2 : ∀ n {tv f σ σ0 h τ e e0 e′ a τ1 τ1′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
+    body-tail2 : ∀ n {tv g f σ σ0 h τ e e0 e′ a τ1 τ1′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
                → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ)
                → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e (fOut (+ a) τ1) → PQ.TailEnter a τ1 τ1′
-               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) a τ1′ e′ r′ × ResR a (PP.bodyRets a) r r′)
-               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR tv (PP.bodyRets tv) r r′)
-    body-tail2 n {tv} {r = r} hf hg p q te (r′ , b , rr) =
-      r′ , PQ.Body.bTail hg q te b , subst (λ z → ResR tv z r r′) (sym (rets-at hf)) (res-tail {n} hf p rr)
+               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) a τ1′ e′ r′ × ResR a (tailG tv g σ) (PP.bodyRets a) r r′)
+               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR tv g (PP.bodyRets tv) r r′)
+    body-tail2 n {tv} {g} {r = r} hf hg p q te (r′ , b , rr) =
+      r′ , PQ.Body.bTail hg q te b , subst (λ z → ResR tv g z r r′) (sym (rets-at hf)) (res-tail {n} {tv} {g} hf p rr)
 
     body-tail3 : ∀ n → Calls n → ∀ {tv g f σ0 e0 h τ e a σ1 σ1′ τ1 e′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
                → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
@@ -233,22 +233,22 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
                → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e (fOut (+ a) τ1)
                → (b2 : PP.Body.Body (PP.callsAt n) a σ1′ e′ r) → BodyP n a (tailG tv g σ1) b2
                → Σ St (λ τ1′ → PQ.TailEnter a τ1 τ1′ × EntryR a (tailG tv g σ1) σ1′ τ1′)
-               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR tv (PP.bodyRets tv) r r′)
-    body-tail3 n cs hf hg p q b2 p2 (τ1′ , te′ , R′) = body-tail2 n hf hg p q te′ (body n cs R′ b2 p2)
+               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR tv g (PP.bodyRets tv) r r′)
+    body-tail3 n cs {tv} {g} hf hg p q b2 p2 (τ1′ , te′ , R′) = body-tail2 n {tv} {g} hf hg p q te′ (body n cs R′ b2 p2)
 
     body-tail : ∀ n → Calls n → ∀ {tv g f σ0 e0 h τ e a σ1 σ1′ e′ r} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
               → lookupM (+ tv) PQ.byEntry ≡ HM.Just h
               → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ0 e0 (fOut (+ a) σ1)
               → Σ Final (λ fin′ → Graph.Runs cfgQ F (RFQof tv) (PQ.callsAt n tv) (fBlocks h) (fEntry h) τ e fin′ × FinR tv g (fRets f) (fOut (+ a) σ1) fin′)
               → PP.TailEnter a σ1 σ1′ → (b2 : PP.Body.Body (PP.callsAt n) a σ1′ e′ r) → BodyP n a (tailG tv g σ1) b2
-              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR tv (PP.bodyRets tv) r r′)
-    body-tail n cs {tv} {g} {a = a} hf hg p (fOut _ τ1 , q , fr-out R) te b2 p2 = body-tail3 n cs hf hg p q b2 p2 (tailE {tv} {g} {a} R te)
+              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τ (e ++ˡ e′) r′ × ResR tv g (PP.bodyRets tv) r r′)
+    body-tail n cs {tv} {g} {a = a} hf hg p (fOut _ τ1 , q , fr-out R) te b2 p2 = body-tail3 n cs {tv} {g} hf hg p q b2 p2 (tailE {tv} {g} {a} R te)
 
     body n cs {tv} R (PP.Body.bRet {f = f} h r ev) p = body-ret n h (fd-at (funs _ f h)) ev (fd-sim (funs _ f h) n (proj₁ (cs tv)) (proj₂ (cs tv)) R r p)
     body n cs {tv} {g} R (PP.Body.bCut {f = f} h r) p = body-cut n {g = g} {f = f} (fd-at (funs _ f h)) (fd-sim (funs _ f h) n (proj₁ (cs tv)) (proj₂ (cs tv)) R r p)
     body n cs {tv} {g} R (PP.Body.bEnd {f = f} h r) p = body-end n {g = g} {f = f} (fd-at (funs _ f h)) (fd-sim (funs _ f h) n (proj₁ (cs tv)) (proj₂ (cs tv)) R r p)
     body n cs {tv} R (PP.Body.bTail {f = f} h r te b2) (p , p2) = body-tail n cs h (fd-at (funs _ f h)) r (fd-sim (funs _ f h) n (proj₁ (cs tv)) (proj₂ (cs tv)) R r p) te b2 p2
-    body n cs {σ = σ} {τ} R (PP.Body.bExt {tv} {σe = σe} h X) p = body-ext n {tv} {σe = σe} h (extTail R X p)
+    body n cs {g = g} {σ = σ} {τ} R (PP.Body.bExt {tv} {σe = σe} h X) p = body-ext n {tv} {g} {σe = σe} h (extTail R X p)
 
     -- Every call keeps the relations, at every depth.
     calls : ∀ n → Calls n
@@ -265,12 +265,12 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
               → PP.Enter tv σ args avs c σi → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → BodyP n tv (enterG k g x tv σ args avs c) b
               → PQ.Enter tv τ args′ avs′ c τi
               → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
-              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τi ev r′ × ResR tv (PP.bodyRets tv) (HM.Just σe) r′)
+              → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τi ev r′ × ResR tv (enterG k g x tv σ args avs c) (PP.bodyRets tv) (HM.Just σe) r′)
               → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
     calls-int n {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe = σe} {σ′} {x} h R Ep b pb Ei L (HM.Just τe , b′ , rr-just RR) =
       calls-int2 n {k} {g} {tv} {fd-g (funs tv f h)} {args′} {avs′} {c} (fd-at (funs tv f h)) Ei b′
         (subst (λ z → Σ St (λ τ′ → PQ.Leave k c z (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g x c σ τ σ′ τ′)) (sym (fd-rets (funs tv f h)))
-               (leaveR {n} {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ep b pb (subst (λ z → RetR tv z σe τe) (rets-at h) RR) L))
+               (leaveR {n} {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ep b pb (subst (λ z → RetR tv (enterG k g x tv σ args avs c) z σe τe) (rets-at h) RR) L))
 
     calls-in : ∀ n → Calls n → ∀ {k g tv f args avs args′ avs′ c σ τ ev σi σe σ′ x} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f)
              → CallR k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
@@ -281,15 +281,15 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     calls-in n cs {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ep L b pb (τi , Ei , Ri) =
       calls-int n {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ep b pb Ei L (body n cs Ri b pb)
 
-    calls-cut2 : ∀ n {tv τ ev τi} {args′ avs′ c} → PQ.Enter tv τ args′ avs′ c τi
-               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τi ev r′ × ResR tv (PP.bodyRets tv) HM.Nothing r′)
+    calls-cut2 : ∀ n {tv g τ ev τi} {args′ avs′ c} → PQ.Enter tv τ args′ avs′ c τi
+               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τi ev r′ × ResR tv g (PP.bodyRets tv) HM.Nothing r′)
                → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × PQ.Body.Body (PQ.callsAt n) tv τi ev HM.Nothing)
     calls-cut2 n {τi = τi} Ei (HM.Nothing , b , rr-none) = τi , Ei , b
 
     calls-cut : ∀ n → Calls n → ∀ {tv g τ ev σi} {args′ avs′ c} → (b : PP.Body.Body (PP.callsAt n) tv σi ev HM.Nothing) → BodyP n tv g b
               → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR tv g σi τi)
               → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × PQ.Body.Body (PQ.callsAt n) tv τi ev HM.Nothing)
-    calls-cut n cs {tv} {g} {τ} {args′ = args′} {avs′} {c} b pb (τi , Ei , Ri) = calls-cut2 n {tv} {τ} {args′ = args′} {avs′ = avs′} {c = c} Ei (body n cs Ri b pb)
+    calls-cut n cs {tv} {g} {τ} {args′ = args′} {avs′} {c} b pb (τi , Ei , Ri) = calls-cut2 n {tv} {g} {τ} {args′ = args′} {avs′ = avs′} {c = c} Ei (body n cs Ri b pb)
 
     ext-up : ∀ n {k g tv args′ avs′ c σ τ σ′ ev x}
            → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
@@ -311,5 +311,5 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     -- whose premise holds, is matched by a run of the output program: the
     -- same events, ending related.
     prog-sim : ∀ n {tv g σ τ e r} → EntryR tv g σ τ → (b : PP.RunsAt n tv σ e r) → BodyP n tv g b
-             → Σ (HM.Maybe St) (λ r′ → PQ.RunsAt n tv τ e r′ × ResR tv (PP.bodyRets tv) r r′)
+             → Σ (HM.Maybe St) (λ r′ → PQ.RunsAt n tv τ e r′ × ResR tv g (PP.bodyRets tv) r r′)
     prog-sim n R b p = body n (calls n) R b p

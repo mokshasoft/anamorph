@@ -104,11 +104,13 @@ data Frame = Frame
   , frEscaped :: Bool                 -- ^ the frame's address escapes: the frame is
                                       --   kept as memory (plan 0.16, item 5: then on
                                       --   the shared stack)
-  , frSlotCheck :: Maybe ([Integer] -> (Integer -> [(Integer, AE.W)]) -> Bool, [(Integer, AE.W)])
+  , frSlotCheck :: Maybe ([Integer] -> (Integer -> [(Integer, AE.W)]) -> (Integer -> Bool) -> Bool, [(Integer, AE.W)])
                                       -- ^ where its slots are variables (the Agda's
                                       --   rewrite): the program's check of its calls'
                                       --   slots (given the functions whose address is
                                       --   taken and each one's own slots), and its own
+  , frClosed :: Bool                -- ^ every terminator's target a block, the entry
+                                      --   one (the Agda's closedOk): no run jumps out
   }
 
 -- | The variable for a stack slot, by its offset from the entry stack
@@ -169,18 +171,18 @@ framePass = framePassS False False
 -- function whose callee's frame address escapes is, the callee's stack
 -- pointer being made of its own (what @va_arg@ reads so).
 framePassS :: Bool -> Bool -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0) [] False Nothing
-  Just (SomeReg sp) -> withSp sp
+framePassS shared reached rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
+  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0) [] False Nothing True
+  Just (SomeReg sp) -> withSp sp) { frClosed = AS.closedOk (toInteger entry) (map blockU bs0) }
   where
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
-      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0) [] False Nothing
+      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0) [] False Nothing True
       -- the rewrite is the Agda's, with the offsets checked
       -- (formal/Anamorph/Flow/Frame/Sp.agda, proved in Sp/Sound.agda)
       Right offs -> case A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (map blockU bs0) of
-        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing
+        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing True
         Just us -> (finish (spRange offs bs0) (blocksFrom bs0 (L.dse cfgD us))) { frRewritten = us }
     where
     cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
@@ -482,7 +484,7 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
                (M.fromList [ (AS.rgName g, fromInteger (8 * AS.bytesOf (AS.rgW g))) | g <- usedRegions us ])
                (M.fromList [ (AS.rgName g, AS.rgOff g) | g <- usedRegions us ])
                [] atEntry Nothing range [] escaped
-               (Just (\pointed own -> AS.callerSlotsOk (callPushes rm . convB) True pointed own (AS.MkFrameIO soA goA lsA deadA ownA) bsA, ownA))
+               (Just (\pointed own isC2 -> AS.linkOk (callPushes rm . convB) True pointed own isC2 regionsA (AS.MkFrameIO soA goA lsA deadA ownA) bsA, ownA)) True
        -- A plain function the Agda's check refuses (a slot read after a
        -- call that may have written it, step 3's link, 3) has no proved
        -- rewrite: its frame is the shared stack's, as an escaped one's
@@ -496,7 +498,7 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = case someRegOf 
                stackRead
                atEntry
                (if escaped then Just "frame address escapes: stack slots kept as memory" else Nothing)
-               range [] escaped Nothing
+               range [] escaped Nothing True
 
     -- The code without the stores of registers that only make room in the
     -- frame (@push {r3, lr}@): all of the slot is written again before

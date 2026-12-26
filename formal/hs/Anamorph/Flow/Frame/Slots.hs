@@ -1,7 +1,7 @@
 module Anamorph.Flow.Frame.Slots where
 
 import           Anamorph.Flow.Cases (typedE)
-import           Anamorph.Flow.FixCall (nameOff)
+import           Anamorph.Flow.FixCall (isSlot, nameOff)
 import           Anamorph.Flow.Frame.Sp
   ( SpCfg(scSp)
   , constOf
@@ -11,6 +11,7 @@ import           Anamorph.Flow.Frame.Sp
   , sp0Name
   , sp0Of
   )
+import           Anamorph.Flow.Live (byAddr)
 import           Anamorph.Flow.Prop (mapTerm)
 import           Anamorph.Flow.Sep (keepOf)
 import           Anamorph.IR.EvalI (bitsI, mod2I, signedI)
@@ -26,6 +27,7 @@ import           Anamorph.IR.Expr
 import           Anamorph.IR.Stmt
   ( Arg(MkArg, argReg, argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)
+  , Cases(MkCases)
   , Conv
   , Res(MkRes, resReg, resVar)
   , Stmt(Assign, Call, Comment, Goto, IfGoto, Intrinsic, Ret, Store, Switch, Todo)
@@ -33,6 +35,7 @@ import           Anamorph.IR.Stmt
   , succsOf
   , termExprs
   )
+import           Anamorph.Prim.Containers (memberM)
 import           Anamorph.Prim.GHC (divI, pow2)
 import           Data.Maybe (isJust)
 
@@ -229,6 +232,9 @@ codeReg gs r
   = not (isSp0N r) &&
       all (\ g -> not ((Prelude.==) (regName r) (rgName g))) gs
 
+plainReg :: [Region] -> Reg -> Bool
+plainReg gs r = codeReg gs r && not (isSlot (regName r))
+
 accessOk :: [Region] -> Integer -> Integer -> Bool
 accessOk gs c n = (<) 0 n && isJust (regionAt gs c n)
 
@@ -237,7 +243,7 @@ exprOkS sc gs (MemE w a)
   = maybe (exprOkS sc gs a)
       (\ c -> typedE a && accessOk gs c (bytesOf w))
       (slotOff sc a)
-exprOkS _ gs (RegE r) = codeReg gs r
+exprOkS _ gs (RegE r) = plainReg gs r
 exprOkS _ _ (Const _ _) = True
 exprOkS sc gs (Bin _ a b) = exprOkS sc gs a && exprOkS sc gs b
 exprOkS sc gs (Shift _ a b) = exprOkS sc gs a && exprOkS sc gs b
@@ -289,7 +295,7 @@ argCode :: [Region] -> Arg -> Bool
 argCode gs x = codeReg gs (argReg x)
 
 resCode :: [Region] -> Res -> Bool
-resCode gs r = codeReg gs (resVar r) && codeReg gs (resReg r)
+resCode gs r = plainReg gs (resVar r) && plainReg gs (resReg r)
 
 stkAt :: SpCfg -> Integer -> Bool
 stkAt sc m
@@ -304,7 +310,7 @@ stkOk sc so t c xs
 stmtOkS :: SpCfg -> [Region] -> FrameIO -> Stmt -> Bool
 stmtOkS sc gs _ (Store a e)
   = addrOkS sc gs a e && typedE e && exprOkS sc gs e
-stmtOkS sc gs _ (Assign r e) = codeReg gs r && exprOkS sc gs e
+stmtOkS sc gs _ (Assign r e) = plainReg gs r && exprOkS sc gs e
 stmtOkS sc gs so (Call t c xs rs)
   = exprOkS sc gs t &&
       all (argOkS sc gs) (xs ++ stkArgs sc so t c xs) &&
@@ -560,43 +566,99 @@ callTargets :: [Integer] -> Expr -> [Integer]
 callTargets _ (Const _ v) = [v]
 callTargets pointed _ = pointed
 
+offsetsUniq :: [(Integer, Reg)] -> Bool
+offsetsUniq [] = True
+offsetsUniq (cr : crs)
+  = not (any (\ x -> (==) (fst x) (fst cr)) crs) && offsetsUniq crs
+
+ptrOk :: [Integer] -> (Integer -> Bool) -> Expr -> Bool
+ptrOk _ _ (Const _ _) = True
+ptrOk pointed isC2 _ = not (any isC2 pointed)
+
 callSlotsOk ::
             (Conv -> Integer) ->
               Bool ->
                 [Integer] ->
                   (Integer -> [(Integer, W)]) ->
-                    FrameIO -> Expr -> Conv -> Integer -> Bool
-callSlotsOk push down pointed own so t c k
+                    (Integer -> Bool) -> FrameIO -> Expr -> Conv -> Integer -> Bool
+callSlotsOk push down pointed own isC2 so t c k
   = all (slotName1 push down k c) (fiStk so t c k ++ fiGot so t c k)
       &&
-      all
-        (\ e -> all (coversOwn (fiStk so t c k ++ fiGot so t c k)) (own e))
-        (callTargets pointed t)
+      null (fiGot so t c k) &&
+        all (\ cr -> (<=) k (fst cr)) (fiStk so t c k) &&
+          offsetsUniq (fiStk so t c k) &&
+            (null (fiStk so t c k) || ptrOk pointed isC2 t) &&
+              all
+                (\ e -> all (coversOwn (fiStk so t c k ++ fiGot so t c k)) (own e))
+                (callTargets pointed t)
+
+noStkArgs :: [Arg] -> Bool
+noStkArgs xs
+  = all (\ x -> not (isJust (nameOff (regName (argReg x))))) xs
 
 stmtSlotsOk ::
             (Conv -> Integer) ->
               Bool ->
-                [Integer] -> (Integer -> [(Integer, W)]) -> FrameIO -> Stmt -> Bool
-stmtSlotsOk push down pointed own so (Call t c xs _)
-  = maybe True (callSlotsOk push down pointed own so t c)
-      (depthOf xs)
-stmtSlotsOk _ _ _ _ _ (Assign _ _) = True
-stmtSlotsOk _ _ _ _ _ (Store _ _) = True
-stmtSlotsOk _ _ _ _ _ (IfGoto _ _) = True
-stmtSlotsOk _ _ _ _ _ (Switch _ _) = True
-stmtSlotsOk _ _ _ _ _ Ret = True
-stmtSlotsOk _ _ _ _ _ (Goto _) = True
-stmtSlotsOk _ _ _ _ _ (Intrinsic _) = True
-stmtSlotsOk _ _ _ _ _ (Comment _) = True
-stmtSlotsOk _ _ _ _ _ (Todo _ _) = True
+                [Integer] ->
+                  (Integer -> [(Integer, W)]) ->
+                    (Integer -> Bool) -> FrameIO -> Stmt -> Bool
+stmtSlotsOk push down pointed own isC2 so (Call t c xs _)
+  = noStkArgs xs &&
+      maybe True (callSlotsOk push down pointed own isC2 so t c)
+        (depthOf xs)
+stmtSlotsOk _ _ _ _ _ _ (Assign _ _) = True
+stmtSlotsOk _ _ _ _ _ _ (Store _ _) = True
+stmtSlotsOk _ _ _ _ _ _ (IfGoto _ _) = True
+stmtSlotsOk _ _ _ _ _ _ (Switch _ _) = True
+stmtSlotsOk _ _ _ _ _ _ Ret = True
+stmtSlotsOk _ _ _ _ _ _ (Goto _) = True
+stmtSlotsOk _ _ _ _ _ _ (Intrinsic _) = True
+stmtSlotsOk _ _ _ _ _ _ (Comment _) = True
+stmtSlotsOk _ _ _ _ _ _ (Todo _ _) = True
 
 callerSlotsOk ::
               (Conv -> Integer) ->
                 Bool ->
                   [Integer] ->
-                    (Integer -> [(Integer, W)]) -> FrameIO -> [Block] -> Bool
-callerSlotsOk push down pointed own so bs
+                    (Integer -> [(Integer, W)]) ->
+                      (Integer -> Bool) -> FrameIO -> [Block] -> Bool
+callerSlotsOk push down pointed own isC2 so bs
   = all
-      (\ b -> all (stmtSlotsOk push down pointed own so) (bStmts b))
+      (\ b -> all (stmtSlotsOk push down pointed own isC2 so) (bStmts b))
       bs
+
+regionsLinked :: FrameIO -> [Region] -> Bool
+regionsLinked so gs
+  = all
+      (\ g ->
+         maybe True (\ o -> (==) o (rgOff g)) (nameOff (rgName g)) &&
+           ownAt so gs (rgOff g) (bytesOf (rgW g)))
+      gs
+
+linkOk ::
+       (Conv -> Integer) ->
+         Bool ->
+           [Integer] ->
+             (Integer -> [(Integer, W)]) ->
+               (Integer -> Bool) -> [Region] -> FrameIO -> [Block] -> Bool
+linkOk push down pointed own isC2 gs so bs
+  = callerSlotsOk push down pointed own isC2 so bs &&
+      regionsLinked so gs
+
+blockAt :: [Block] -> Integer -> Bool
+blockAt bs a = memberM a (byAddr bs)
+
+termIn :: [Block] -> Term -> Bool
+termIn bs (TFall n) = blockAt bs n
+termIn bs (TGoto g) = blockAt bs g
+termIn bs (TIf _ g n) = blockAt bs g && blockAt bs n
+termIn bs (TSwitch _ (MkCases arms other))
+  = all (\ a -> blockAt bs (snd a)) arms &&
+      maybe True (blockAt bs) other
+termIn _ (TRet _) = True
+termIn _ TEnd = True
+
+closedOk :: Integer -> [Block] -> Bool
+closedOk entry bs
+  = blockAt bs entry && all (\ b -> termIn bs (bTerm b)) bs
 

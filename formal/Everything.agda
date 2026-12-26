@@ -97,6 +97,11 @@ import Anamorph.Flow.Frame.Slots.Run
 import Anamorph.Flow.Frame.Slots.Check
 import Anamorph.Flow.Frame.Slots.Sound
 import Anamorph.Flow.Frame.Slots.Stale
+import Anamorph.Flow.Frame.Slots.Enter
+import Anamorph.Flow.Frame.Slots.Link.Args
+import Anamorph.Flow.Frame.Slots.Link.Defs
+import Anamorph.Flow.Frame.Slots.Link.Entry
+import Anamorph.Flow.Frame.Slots.Link
 import Anamorph.Flow.Rets
 import Anamorph.Flow.Rets.Sound
 import Anamorph.Flow.Model

@@ -67,6 +67,10 @@ puts-miss x v μ []       y h = refl
 puts-miss x v μ (i ∷ is) y h =
   trans (if-F (eqb-f y (mod2 64 (+ x ℤ.+ + i)) (h i in-here))) (puts-miss x v μ is y (λ j t → h j (in-there t)))
 
+-- After a store the memory still holds bytes.
+store-hb : ∀ w x v μ → (∀ a → μ a ≡ + byteN μ a) → ∀ a → storeAt w x v μ a ≡ + byteN (storeAt w x v μ) a
+store-hb w x v μ h a = st-ok x v μ (upTo (ℕ._⊔_ 1 (w ℕ./ 8))) a (h a)
+
 -- A store of a width of bytes: Region's.
 sa-in : ∀ w x v μ → 0 < nB w → storeAt (bits w) x v μ ≡ stIn μ x (nB w) v
 sa-in w x v μ pos = cong (λ k → foldr (putByte x v) μ (upTo k)) (idx-nB w pos)
@@ -201,16 +205,16 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
        (λ g gi lv → trans (s-var R g gi lv) (sym (sumB-cong _ _ (nB (rgW g)) (λ j j< → cong (mod2 8) (st-miss w x v out (bytes σ) g j gi j<)))))
        (λ g gi j j< → trans (st-miss w x v out (bytes σ) g j gi j<)
                             (trans (s-byte R g gi j j<) (cong (λ z → + mod2 8 z) (sym (st-miss w x v out (bytes σ) g j gi j<)))))
-       (s-okσ R) (s-okτ R)
+       (s-okσ R) (s-okτ R) (store-hb (bits w) x v (bytes σ) (s-hbσ R)) (store-hb (bits w) x v (bytes τ) (s-hbτ R))
 
   -- A register the code names, set alike.
   assign-code : ∀ {ds σ τ} → SR ds σ τ → ∀ r v → NotVar (regName r)
               → SR ds (st (write r v (regs σ)) (bytes σ)) (st (write r v (regs τ)) (bytes τ))
   assign-code {ds} {σ} {τ} R r v nv =
-    sr (λ n nn → local r v (regs τ) (regs σ) n (s-regs R n nn))
+    sr (λ n nn ns → local r v (regs τ) (regs σ) n (s-regs R n nn ns))
        (s-mem R)
        (λ g gi lv → trans (cong (mod2 (bits (rgW g))) (frame r v (regs τ) (rgName g) (ovR g r gi (nv g gi)))) (s-var R g gi lv))
-       (s-byte R) (write-ok r v (regs σ) (s-okσ R)) (write-ok r v (regs τ) (s-okτ R))
+       (s-byte R) (write-ok r v (regs σ) (s-okσ R)) (write-ok r v (regs τ) (s-okτ R)) (s-hbσ R) (s-hbτ R)
 
   -- A region's variable set to its bytes in new memory, the others' kept.
   var-at : ∀ (ρ : Name → ℤ) g → In g gs → (μ : ℕ → ℤ) → Ok ρ
@@ -238,12 +242,13 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
              → (∀ y → OutD y → μ y ≡ bytes σ y)
              → (∀ h → In h gs → (rgName h ≡ rgName g → ⊥) → regionV μ (base h) (nB (rgW h)) ≡ valR σ h)
              → (∀ h → In h gs → ∀ j → j < nB (rgW h) → μ (base h + j) ≡ + byteN μ (base h + j))
+             → (∀ a → μ a ≡ + byteN μ a)
              → SR (dropName (rgName g) ds) (st (regs σ) μ) (st (write (rgVar g) (regionV μ (base g) (nB (rgW g))) (regs τ)) (bytes τ))
-  assign-var {ds} {σ} {τ} R g gi μ mout oth mok =
-    sr (λ n nn → trans (frame (rgVar g) _ (regs τ) n (ovV g n gi (nn g gi))) (s-regs R n nn))
+  assign-var {ds} {σ} {τ} R g gi μ mout oth mok mhb =
+    sr (λ n nn ns → trans (frame (rgVar g) _ (regs τ) n (ovV g n gi (nn g gi))) (s-regs R n nn ns))
        (λ y o → trans (s-mem R y o) (sym (mout y o)))
        (λ h hi lv → var-by R g gi μ oth h hi lv (rgName h == rgName g) refl)
-       mok (s-okσ R) (write-ok (rgVar g) _ (regs τ) (s-okτ R))
+       mok (s-okσ R) (write-ok (rgVar g) _ (regs τ) (s-okτ R)) mhb (s-hbτ R)
 
   -- A store of k bytes at d in region g, in the input's memory.
   module InRegion (g : Region) (gi : In g gs) (d k : ℕ) (v : ℕ) (le : d + k ≤ nB (rgW g)) where
@@ -279,14 +284,15 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
       subst (λ V → SR (dropName (rgName g) ds) (st (regs σ) (stIn (bytes σ) (base g + d) k v)) (st (write (rgVar g) V (regs τ)) (bytes τ))) (val (bytes σ))
             (assign-var R g gi (stIn (bytes σ) (base g + d) k v) (λ y o → mout (bytes σ) y (proj₁ o))
                         (λ h hi ne → oth (bytes σ) h hi ne)
-                        (λ h hi j j< → st-ok (base g + d) v (bytes σ) (applyUpTo (λ i → i) k) (base h + j) (s-byte R h hi j j<)))
+                        (λ h hi j j< → st-ok (base g + d) v (bytes σ) (applyUpTo (λ i → i) k) (base h + j) (s-byte R h hi j j<))
+                        (λ a → st-ok (base g + d) v (bytes σ) (applyUpTo (λ i → i) k) a (s-hbσ R a)))
 
   -- ---------------------------------------------------------------------------
   -- merged's value, in the output
 
   -- fewer regions live
   sr-weak : ∀ {ds es σ τ} → SR ds σ τ → (∀ n → elem n es ≡ False → elem n ds ≡ False) → SR es σ τ
-  sr-weak R w = sr (s-regs R) (s-mem R) (λ g gi lv → s-var R g gi (w (rgName g) lv)) (s-byte R) (s-okσ R) (s-okτ R)
+  sr-weak R w = sr (s-regs R) (s-mem R) (λ g gi lv → s-var R g gi (w (rgName g) lv)) (s-byte R) (s-okσ R) (s-okτ R) (s-hbσ R) (s-hbτ R)
 
   module Merged {ds : List String} {σ τ : St} (R : SR ds σ τ) where
 

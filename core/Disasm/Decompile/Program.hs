@@ -36,7 +36,7 @@ import qualified Anamorph.Flow.Frame.Slots as AS (reachedOk)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (listToMaybe)
+import           Data.Maybe (isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -72,7 +72,7 @@ import           Disasm.Decompile.Flow
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frSlotCheck, frSlots)
+  ( Frame(frAtEntry, frBlocks, frClosed, frEscaped, frIncoming, frLocals, frSlotCheck, frSlots)
   , OnStack(OnStack)
   , framePass
   , stackResults
@@ -173,16 +173,29 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- check: a callee's own slots not among those it passes and takes back,
     -- step 3's link; checked again of the functions left, every frame the
     -- shared stack's if not)
-    reached = let r = grow (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
-                                           , frEscaped (frameWith taken f) || not (slotsOkAt ownAll f) ])
+    reached = let r0 = grow (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
+                                            , frEscaped (frameWith taken f) || not (slotsOkAt ownAll noCheck f) ])
                   ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
+                  inR r' e = fromInteger e `S.member` r' || noCheck e
+                  -- (to a fixpoint: a function whose check fails against
+                  -- those reached so far is reached too, and its callers)
+                  fixR r' = let r'' = grow (S.union r' (S.fromList [ f | f <- M.keys blocksOf, f `S.notMember` r'
+                                                                       , not (slotsOkAt (ownIn r') (inR r') f) ]))
+                            in if r'' == r' then r' else fixR r''
+                  r = fixR r0
               in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
                                  (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
-                    && and [ slotsOkAt (ownIn r) f | f <- M.keys blocksOf, f `S.notMember` r ]
+                    && and [ slotsOkAt (ownIn r) (inR r) f | f <- M.keys blocksOf, f `S.notMember` r ]
+                    && and [ frClosed (frameWith taken f) | f <- M.keys blocksOf ]
                    then r else M.keysSet blocksOf
     -- (a call through a pointer may reach any function of the program:
     -- pointedTo is the analysis's, not trusted here)
-    slotsOkAt own f = maybe True (\(chk, _) -> chk (map toInteger (M.keys blocksOf)) own) (frSlotCheck (frameWith taken f))
+    slotsOkAt own isC2 f = maybe True (\(chk, _) -> chk (map toInteger (M.keys blocksOf)) own isC2) (frSlotCheck (frameWith taken f))
+    -- a function of the program the proved rewrite does not take (of (2)
+    -- whatever the closure: a call through a pointer passes it no slot)
+    noCheck e = case justKey (fromInteger e) of
+      Just f -> isNothing (frSlotCheck (frameWith taken f))
+      Nothing -> False
     ownAll e = maybe [] snd (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
     justKey f = if f `M.member` blocksOf then Just f else Nothing
     grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]

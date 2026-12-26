@@ -55,6 +55,7 @@ open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; constOf; addK; i
 open import Anamorph.Flow.Frame.Sp.Sound using (AddK; addK-inv; const-inv) renaming (if-just to if-just′)
 open import Anamorph.Flow.Frame.Slots
 open import Anamorph.Flow.Frame.Slots.Ints
+open import Anamorph.Flow.FixCall using (isSlot)
 open import Anamorph.Flow.Frame.Slots.Bytes using (byteN; byte<; sumB; sumB-lt; ldF; load-sum; low64)
 open import Anamorph.Flow.Frame.Slots.Region using (regionV; regB<; slice-load; sumB-cong)
 
@@ -278,29 +279,23 @@ module SRDef (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (gs : List Region) 
   record SR (ds : List String) (σ τ : St) : Set where
     constructor sr
     field
-      s-regs : ∀ n → NotVar n → regs τ n ≡ regs σ n
+      -- (a register of a slot's name: a call's slot argument, set in the
+      -- output's callee only)
+      s-regs : ∀ n → NotVar n → isSlot n ≡ False → regs τ n ≡ regs σ n
       s-mem  : ∀ y → OutD y → bytes τ y ≡ bytes σ y
       s-var  : ∀ g → In g gs → elem (rgName g) ds ≡ False → mod2 (bits (rgW g)) (regs τ (rgName g)) ≡ valR σ g
       s-byte : ∀ g → In g gs → ∀ j → j < nB (rgW g) → bytes σ (base g + j) ≡ + byteN (bytes σ) (base g + j)
       s-okσ  : Ok (regs σ)
       s-okτ  : Ok (regs τ)
+      -- both memories hold bytes (Prog's HoldsBytes)
+      s-hbσ  : ∀ a → bytes σ a ≡ + mod2 8 (bytes σ a)
+      s-hbτ  : ∀ a → bytes τ a ≡ + mod2 8 (bytes τ a)
   open SR public
 
-module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region)
-  (s0 : ℕ) (base : Region → ℕ)
-  -- each region in the address space, from base
-  (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
-  (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
-  -- the stale addresses: memory the input's run and the output's may see
-  -- apart (its callers' frames, rewritten into variables up the stack;
-  -- the function reaches its frame only in its regions)
-  (Dd : ℕ → Bool)
-  (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥)) where
-
-  open RegFile RF using (Ok)
-  open Syn sc gs
-  open SRDef cfg F RF gs base Dd public
-  open NoSp0 nsp
+-- What a run must give of its accesses (of the data only: the link states
+-- it before it has the frame's proofs).
+module AccDef (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region) (s0 : ℕ) (base : Region → ℕ) (Dd : ℕ → Bool) where
+  open SRDef cfg F RF gs base Dd
 
   ev : St → Expr → Maybe ℕ
   ev σ e = Meaning.eval (mach F σ) e
@@ -328,6 +323,24 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
   Acc σ (Trunc _ a)   = Acc σ a
   Acc σ (Sel c a b)   = Acc σ c × (Acc σ a × Acc σ b)
   Acc σ (Unk _ _)     = ⊤
+
+module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region)
+  (s0 : ℕ) (base : Region → ℕ)
+  -- each region in the address space, from base
+  (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
+  (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
+  -- the stale addresses: memory the input's run and the output's may see
+  -- apart (its callers' frames, rewritten into variables up the stack;
+  -- the function reaches its frame only in its regions)
+  (Dd : ℕ → Bool)
+  (nsp      : ∀ g → In g gs → (rgName g ≡ sp0Name → ⊥)) where
+
+  open RegFile RF using (Ok)
+  open Syn sc gs
+  open SRDef cfg F RF gs base Dd public
+  open NoSp0 nsp
+
+  open AccDef cfg F RF sc gs s0 base Dd public
 
   -- A region's number fits its width.
   valR-< : ∀ σ g → valR σ g < 2 ^ (8 * nB (rgW g))
@@ -388,6 +401,16 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
 
   codeR-nv : ∀ r → codeReg gs r ≡ True → NotVar (regName r)
   codeR-nv r h g i e = magic (neqS (regName r) (rgName g) (all-in (λ q → not (regName r == rgName q)) gs (&&-r _ _ h) i) (sym e))
+
+  not-t : ∀ (b : Bool) → not b ≡ True → b ≡ False
+  not-t False _ = refl
+
+  -- a register the code reads or writes: no region's, no slot's name
+  plain-nv : ∀ r → plainReg gs r ≡ True → NotVar (regName r)
+  plain-nv r h = codeR-nv r (&&-l (codeReg gs r) _ h)
+
+  plain-ns : ∀ r → plainReg gs r ≡ True → isSlot (regName r) ≡ False
+  plain-ns r h = not-t (isSlot (regName r)) (&&-r (codeReg gs r) _ h)
 
   map-cong′ : ∀ {A B : Set} (m : Maybe A) {f g : A → B} → (∀ x → m ≡ just x → f x ≡ g x) → map f m ≡ map g m
   map-cong′ (just x) h = cong just (h x refl)
@@ -464,7 +487,8 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
     chain-eq : ∀ a {c} → slotOff sc a ≡ HM.Just c → ev τ a ≡ ev σ a
     chain-eq (RegE r) h =
       cong (λ z → just (mod2 (bits (regW r)) z))
-           (s-regs R (regName r) (λ g i e → sp0-nv g i (trans (sym (eqS (regName r) sp0Name (&&-l _ _ (proj₁ (if-just′ (isSp0 sc r) h))))) e)))
+           (s-regs R (regName r) (λ g i e → sp0-nv g i (trans (sym (eqS (regName r) sp0Name (&&-l _ _ (proj₁ (if-just′ (isSp0 sc r) h))))) e))
+                   (subst (λ z → isSlot z ≡ False) (sym (eqS (regName r) sp0Name (&&-l _ _ (proj₁ (if-just′ (isSp0 sc r) h))))) refl))
     chain-eq (Bin o a b) h =
       bin-c o a a b b refl (chain-eq a (AddK.ak-a (addK-inv o (slotOff sc a) (constOf b) h)))
             (const-ev b (const-inv b (AddK.ak-b (addK-inv o (slotOff sc a) (constOf b) h))))
@@ -549,7 +573,7 @@ module Rel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : Li
 
     sim-e : ∀ e → exprOkS sc gs e ≡ True → readsLive sc gs ds e ≡ True → Acc σ e → ev τ (L e) ≡ ev σ e
     sim-e (Const w k)   h l A = refl
-    sim-e (RegE r)      h l A = cong (λ z → just (mod2 (bits (regW r)) z)) (s-regs R (regName r) (codeR-nv r h))
+    sim-e (RegE r)      h l A = cong (λ z → just (mod2 (bits (regW r)) z)) (s-regs R (regName r) (plain-nv r h) (plain-ns r h))
     sim-e (MemE w a)    h l A = mem-sim w a (slotOff sc a) refl h l (proj₁ A) (λ ha la → sim-e a ha la (proj₂ A))
     sim-e (Bin o a b)   h l A = bin-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (&&-l _ _ l) (proj₁ A)) (sim-e b (&&-r _ _ h) (&&-r _ _ l) (proj₂ A))
     sim-e (Shift o a b) h l A = shift-c o a (L a) b (L b) (wd-loads a) (sim-e a (&&-l _ _ h) (&&-l _ _ l) (proj₁ A)) (sim-e b (&&-r _ _ h) (&&-r _ _ l) (proj₂ A))

@@ -27,7 +27,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs)
-open import Anamorph.Flow.FixCall using (params)
+open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
@@ -52,6 +52,7 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
   (ovV      : ∀ g n → In g gs → (n ≡ rgName g → ⊥) → n ∉N lcOverlaps cfg (rgName g))
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
+  (sigNS    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → isSlot (regName p) ≡ False)
   -- what the run gives of each call's result
   (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
   (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
@@ -70,7 +71,7 @@ module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : 
 
   open RunSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd
               (λ g → nsp-of bs gs g rok) (λ g → gpos-of bs gs g rok) (uniq-of gs apartOk) (At.sep-of s0 base gs apartOk base-at)
-              ovR ovV fitsV sigNV AccW AccK public
+              ovR ovV fitsV sigNV sigNS AccW AccK public
 
   module Fn (prems : ∀ b → In b bs → PremL (bStmts b)) where
     open Blocks bs (&&-l (all (blockOkS sc gs so) bs) _ (&&-r (regionsOk bs gs) _ sok))

@@ -32,7 +32,7 @@ open import Anamorph.Prim.Names using (lookupM; fromListM)
 open import Anamorph.Prim.Names.Laws using (_∉N_; eqS)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; in-rev; lookup-in; lookup-keyed; lookup-keyed-just; fmapM)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs; byAddr)
-open import Anamorph.Flow.FixCall using (params)
+open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Prop using (mapTerm)
 open import Anamorph.Flow.Bound.Sound using (keys-trim)
 open import Anamorph.Flow.Sem
@@ -76,6 +76,43 @@ sub-F : ∀ (n : String) (ds es : List String) → subsetS ds es ≡ True → el
 sub-F n []       es h e = refl
 sub-F n (y ∷ ys) es h e = sub-by n y ys es (n == y) refl (&&-l _ _ h) (sub-F n ys es (&&-r _ _ h) e) e
 
+-- What a run must give (of the data only: the link states it before it
+-- has the frame's proofs).
+module RunAcc (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+  (s0 : ℕ) (base : Region → ℕ) (Dd : ℕ → Bool)
+  (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
+
+  open StmtAcc cfg F RF Wld sc gs so s0 base Dd AccW AccK
+  open Graph cfg F RF Wld
+
+  AccX : ∀ {σ ss σ″ e} → IA.Exec σ ss σ″ e → Set
+  AccX RunCore.xNil = ⊤
+  AccX (RunCore.xCons {σ = σ} {s = s} x xs) = AccS σ s × (AccE x × AccX xs)
+
+  AccC : ∀ {σ ss e} → IA.ExecCut σ ss e → Set
+  AccC (RunCore.cHere {σ = σ} {s = s} c)      = AccS σ s × AccE1 c
+  AccC (RunCore.cThere {σ = σ} {s = s} x xs) = AccS σ s × (AccE x × AccC xs)
+
+  AccT : St → Term → Set
+  AccT σ t = AccL σ (termExprs t)
+
+  -- What a run of a function's blocks must give, said of it (of the
+  -- blocks only: the link states it before it has the calls' premises).
+  module BlocksA (bs : List Block) where
+    mutual
+      AccR : ∀ {a σ e fin} → Runs bs a σ e fin → Set
+      AccR rCut                = ⊤
+      AccR (rStop h x)         = AccX x
+      AccR (rStopIn h c)       = AccC c
+      AccR (rOut h)            = ⊤
+      AccR (rBlock {_} {b} {_} {σ′} h x g th) = AccX x × (AccT σ′ (leafT sc (fiLeaves so) (bTerm b)) × AccTh th)
+
+      AccTh : ∀ {nx σ e fin} → Then bs nx σ e fin → Set
+      AccTh (tTo r) = AccR r
+      AccTh tRet    = ⊤
+      AccTh tEnd    = ⊤
+
 module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
@@ -89,12 +126,14 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   (ovV      : ∀ g n → In g gs → (n ≡ rgName g → ⊥) → n ∉N lcOverlaps cfg (rgName g))
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
+  (sigNS    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → isSlot (regName p) ≡ False)
   -- what the run gives of each call's result (the link's: the callee's
   -- run under the stack discipline, an external call's footprint)
   (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
   (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
 
-  open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV sigNV AccW AccK public
+  open StmtSim cfg F RF Wld Wld′ sc gs so s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV sigNV sigNS AccW AccK public
+  open RunAcc cfg F RF Wld sc gs so s0 base Dd AccW AccK public
   open Graph cfg F RF Wld
   module OG = Graph cfg F RF Wld′
 
@@ -107,14 +146,6 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   PremL : List Stmt → Set
   PremL []       = ⊤
   PremL (s ∷ ss) = Prem s × PremL ss
-
-  AccX : ∀ {σ ss σ″ e} → I.Exec σ ss σ″ e → Set
-  AccX RunCore.xNil = ⊤
-  AccX (RunCore.xCons {σ = σ} {s = s} x xs) = AccS σ s × (AccE x × AccX xs)
-
-  AccC : ∀ {σ ss e} → I.ExecCut σ ss e → Set
-  AccC (RunCore.cHere {σ = σ} {s = s} c)      = AccS σ s × AccE1 c
-  AccC (RunCore.cThere {σ = σ} {s = s} x xs) = AccS σ s × (AccE x × AccC xs)
 
   consX : ∀ {τ s′ ss′ σ′ σ″ e₁ e₂ d₁ d₂} → Σ St (λ τ′ → O.Exec1 τ s′ τ′ e₁ × SR d₁ σ′ τ′)
         → (∀ {τ′} → SR d₁ σ′ τ′ → Σ St (λ τ″ → O.Exec τ′ ss′ τ″ e₂ × SR d₂ σ″ τ″))
@@ -152,8 +183,6 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   -- ---------------------------------------------------------------------------
   -- A block's end
 
-  AccT : St → Term → Set
-  AccT σ t = AccL σ (termExprs t)
 
   -- A return's values, with the slots this function leaves results in.
   lvs : List Arg
@@ -265,19 +294,7 @@ module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
     blk-end : ∀ a b → lookupM a (byAddr bs) ≡ HM.Just b → liveRun sc gs so (endD (deadAt so a) (bStmts b)) [] (bTerm b) ≡ True
     blk-end a b h = live-end (deadAt so a) (bStmts b) (bTerm b) (blk-live a b h)
 
-    -- What a run must give, said of it.
-    mutual
-      AccR : ∀ {a σ e fin} → Runs bs a σ e fin → Set
-      AccR rCut                = ⊤
-      AccR (rStop h x)         = AccX x
-      AccR (rStopIn h c)       = AccC c
-      AccR (rOut h)            = ⊤
-      AccR (rBlock {_} {b} {_} {σ′} h x g th) = AccX x × (AccT σ′ (leafT sc (fiLeaves so) (bTerm b)) × AccTh th)
-
-      AccTh : ∀ {nx σ e fin} → Then bs nx σ e fin → Set
-      AccTh (tTo r) = AccR r
-      AccTh tRet    = ⊤
-      AccTh tEnd    = ⊤
+    open BlocksA bs public
 
     OutR : Integer → St → List Event → Final → Set
     OutR a τ e fin = Σ Final (λ fin′ → OG.Runs us a τ e fin′ × FinR fin fin′)

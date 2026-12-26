@@ -12,6 +12,7 @@ module Anamorph.Flow.Frame.Slots.Stale where
 
 open import Haskell.Prelude using (Bool; True; False; List; []; _∷_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
+open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Data.Unit.Base using (⊤; tt)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
 open import Data.Nat.Base as ℕ using (ℕ)
@@ -25,26 +26,34 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2; trunc)
 import Anamorph.Word
 open import Anamorph.Prim.Names.Maps using (In)
-open import Anamorph.Flow.Sem using (St; regs; bytes; mach; Floats)
+open import Anamorph.Flow.Sem using (St; regs; bytes; mach; Floats; Name)
 open import Anamorph.Flow.Frame.Slots.Expr using (ld-eq; accIdx; bind-cong)
 
-module StaleE (F : Floats) (g : ℕ → Bool) where
+module StaleE (F : Floats) (Ok : (Name → ℤ) → Set) (g : ℕ → Bool) where
 
   ev : St → Expr → Maybe ℕ
   ev σ e = Meaning.eval (mach F σ) e
 
-  -- Two states alike but on the stale addresses.
+  -- Two states alike but on the stale addresses (and on registers of a
+  -- slot's name: a call's slot arguments, set in the output's callee only;
+  -- the code of (2) reads none, Av).
   record Alike (σ τ : St) : Set where
     constructor alike
     field
-      a-regs : ∀ n → regs τ n ≡ regs σ n
+      a-regs : ∀ n → isSlot n ≡ False → regs τ n ≡ regs σ n
       a-mem  : ∀ a → g a ≡ False → bytes τ a ≡ bytes σ a
+      -- both memories hold bytes (Prog's HoldsBytes)
+      a-hbσ  : ∀ a → bytes σ a ≡ + mod2 8 (bytes σ a)
+      a-hbτ  : ∀ a → bytes τ a ≡ + mod2 8 (bytes τ a)
+      -- both register files well formed (the register file's Ok)
+      a-okσ  : Ok (regs σ)
+      a-okτ  : Ok (regs τ)
   open Alike public
 
   -- What the run gives of an expression: no load reaches the set.
   Av : St → Expr → Set
   Av σ (Const _ _)   = ⊤
-  Av σ (RegE _)      = ⊤
+  Av σ (RegE r)      = isSlot (regName r) ≡ False
   Av σ (MemE w a)    = (∀ x → ev σ a ≡ just x → ∀ i → In i (accIdx w) → g (mod2 64 (+ x ℤ.+ + i)) ≡ False) × Av σ a
   Av σ (Bin _ a b)   = Av σ a × Av σ b
   Av σ (Shift _ a b) = Av σ a × Av σ b
@@ -76,7 +85,7 @@ module StaleE (F : Floats) (g : ℕ → Bool) where
 
     ev-eq : ∀ e → Av σ e → ev τ e ≡ ev σ e
     ev-eq (Const w k)   A = refl
-    ev-eq (RegE r)      A = cong (λ z → just (mod2 (bits (regW r)) z)) (a-regs R (regName r))
+    ev-eq (RegE r)      A = cong (λ z → just (mod2 (bits (regW r)) z)) (a-regs R (regName r) A)
     ev-eq (MemE w a)    A =
       trans (cong (map (λ y → mod2 (bits w) (Eτ.load (bits w) y))) (ev-eq a (proj₂ A)))
             (ld-m w a (ev σ a) refl (proj₁ A))
@@ -103,9 +112,11 @@ module StaleE (F : Floats) (g : ℕ → Bool) where
 
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live using (LiveCfg)
-open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; module Run; module RunCore; callGs; callGv; callGv-same; Event)
+open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; module Run; module RunCore; callGs; callGv; callVals-cong; sigAt; Event)
+open import Anamorph.Flow.Live using (lcSigs)
+import Haskell.Prim.Maybe as HMb
 open import Anamorph.Flow.Sem.Graph
-open import Anamorph.Flow.Frame.Slots.Store using (puts-at; puts-miss)
+open import Anamorph.Flow.Frame.Slots.Store using (puts-at; puts-miss; store-hb)
 open import Data.Empty using (⊥)
 open import Anamorph.Flow.Sem using (storeAt; st)
 import Haskell.Prelude as HP
@@ -114,31 +125,25 @@ import Data.List.Base as DL
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Flow.Live using (byAddr)
 
-module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (g : ℕ → Bool)
-  -- what the run gives of each call's result
+-- What the run must give, said of it (of the run only: the link states
+-- it before it has the calls' simulations).
+module StaleP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (g : ℕ → Bool)
   (AccW : Expr → Conv → List Arg → ∀ {tv gs avs c σ σ′ ev} → done Wld tv gs avs c σ σ′ ev → Set)
-  (AccK : Expr → Conv → List Arg → ∀ {tv gs avs c σ ev} → cut Wld tv gs avs c σ ev → Set)
-  -- a call from states alike: alike after, the same events
-  (callA : ∀ {t xs tv gs vs c σ τ σ′ ev} → StaleE.Alike F g σ τ → (d : done Wld tv gs vs c σ σ′ ev) → AccW t c xs d
-         → Σ St (λ τ′ → done Wld′ tv gs vs c τ τ′ ev × StaleE.Alike F g σ′ τ′))
-  (cutA  : ∀ {t xs tv gs vs c σ τ ev} → StaleE.Alike F g σ τ → (k : cut Wld tv gs vs c σ ev) → AccK t c xs k → cut Wld′ tv gs vs c τ ev) where
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs avs c σ ev} → cut Wld tv gs avs c σ ev → Set) where
 
-  open StaleE F g
-  open RegFile RF
+  open StaleE F (RegFile.Ok RF) g
   module I = Run cfg F RF Wld
-  module O = Run cfg F RF Wld′
   open Graph cfg F RF Wld
-  module OG = Graph cfg F RF Wld′
-
-  ev-all : ∀ {σ τ} → Alike σ τ → ∀ (es : List Expr) → AvL σ es → I.evalAll τ es ≡ I.evalAll σ es
-  ev-all R []       A = refl
-  ev-all R (e ∷ es) A = cong₂ (λ p q → p >>= λ v → q >>= λ vs → just (v ∷ vs)) (At.ev-eq R e (proj₁ A)) (ev-all R es (proj₂ A))
 
   -- What the run gives of a statement.
+  -- a call's results: none of a slot's name
+  ResNS : List Res → Set
+  ResNS rs = ∀ r → In r rs → isSlot (regName (resReg r)) ≡ False
+
   AvS : St → Stmt → Set
   AvS σ (Assign _ e)     = Av σ e
   AvS σ (Store a e)      = Av σ a × Av σ e
-  AvS σ (Call t _ xs _)  = Av σ t × AvL σ (HP.map argVal xs)
+  AvS σ (Call t _ xs rs) = Av σ t × (AvL σ (HP.map argVal xs) × ResNS rs)
   AvS σ (IfGoto c _)     = Av σ c
   AvS σ (Switch e _)     = Av σ e
   AvS σ Ret              = ⊤
@@ -157,33 +162,6 @@ module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   AccE1 : ∀ {σ s ev} → I.Cut1 σ s ev → Set
   AccE1 (RunCore.xCallCut {t = t} {c = c} {args = xs} _ _ k) = AccK t c xs k
 
-  put-alike : ∀ {σc τc} → Alike σc τc → ∀ rs → Alike (I.putRes σc rs σc) (O.putRes τc rs τc)
-  put-alike {σc} {τc} R rs =
-    alike (λ n → I.put-same (λ _ → ⊤) τc σc rs τc σc (λ r _ → a-regs R (regName (resReg r))) (λ m _ → a-regs R m) n tt)
-          (λ a ga → trans (cong (λ f → f a) (I.put-bytes τc rs τc)) (trans (a-mem R a ga) (sym (cong (λ f → f a) (I.put-bytes σc rs σc)))))
-
-  sim1 : ∀ {σ τ s σ′ ev} → Alike σ τ → AvS σ s → (x : I.Exec1 σ s σ′ ev) → AccE x → Σ St (λ τ′ → O.Exec1 τ s τ′ ev × Alike σ′ τ′)
-  sim1 {σ} {τ} R A (RunCore.xAssign {r = r} {e = e} {v = v} h fr) _ =
-    st (write r v (regs τ)) (bytes τ) , O.xAssign (trans (At.ev-eq R e A) h) fr ,
-    alike (λ n → local r v (regs τ) (regs σ) n (a-regs R n)) (a-mem R)
-  sim1 {σ} {τ} R (Aa , Ae) (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) _ =
-    st (regs τ) (storeAt (bits (widthOf e)) x v (bytes τ)) , O.xStore (trans (At.ev-eq R a Aa) ha) (trans (At.ev-eq R e Ae) he) ,
-    alike (a-regs R) (λ y gy → puts-at x v (bytes τ) (bytes σ) (accIdx (widthOf e)) y (a-mem R y gy))
-  sim1 {σ} {τ} R (At , Axs) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) aw =
-    O.afterCall rs (proj₁ (callA R dn aw)) ,
-    O.xCall (trans (At.ev-eq R t At) ht) (trans (ev-all R (HP.map argVal xs) Axs) hx)
-            (subst (λ V → done Wld′ tv (callGs cfg tv xs avs) V c τ (proj₁ (callA R dn aw)) _) (callGv-same cfg (regs σ) (regs τ) tv xs avs (λ n → sym (a-regs R n)))
-                   (proj₁ (proj₂ (callA R dn aw))))
-            fr ,
-    put-alike (proj₂ (proj₂ (callA R dn aw))) rs
-  sim1 R A RunCore.xComment   _ = _ , RunCore.xComment , R
-  sim1 R A RunCore.xIntrinsic _ = _ , RunCore.xIntrinsic , R
-
-  cut1 : ∀ {σ τ s ev} → Alike σ τ → AvS σ s → (k : I.Cut1 σ s ev) → AccE1 k → O.Cut1 τ s ev
-  cut1 {σ} {τ} R (At , Axs) (RunCore.xCallCut {t = t} {c = c} {args = xs} {tv = tv} {avs = avs} ht hx k) ak =
-    O.xCallCut (trans (At.ev-eq R t At) ht) (trans (ev-all R (HP.map argVal xs) Axs) hx)
-               (subst (λ V → cut Wld′ tv (callGs cfg tv xs avs) V c τ _) (callGv-same cfg (regs σ) (regs τ) tv xs avs (λ n → sym (a-regs R n))) (cutA R k ak))
-
   AvX : ∀ {σ ss σ″ e} → I.Exec σ ss σ″ e → Set
   AvX RunCore.xNil = ⊤
   AvX (RunCore.xCons {σ = σ} {s = s} x xs) = AvS σ s × (AccE x × AvX xs)
@@ -191,6 +169,85 @@ module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   AvC : ∀ {σ ss e} → I.ExecCut σ ss e → Set
   AvC (RunCore.cHere {σ = σ} {s = s} c)      = AvS σ s × AccE1 c
   AvC (RunCore.cThere {σ = σ} {s = s} x xs) = AvS σ s × (AccE x × AvC xs)
+
+  module BlocksP (bs : List Block) where
+
+    mutual
+      AvR : ∀ {a σ e fin} → Runs bs a σ e fin → Set
+      AvR rCut                = ⊤
+      AvR (rStop h x)         = AvX x
+      AvR (rStopIn h c)       = AvC c
+      AvR (rOut h)            = ⊤
+      AvR (rBlock {_} {b} {_} {σ′} h x go th) = AvX x × (AvL σ′ (termExprs (bTerm b)) × AvTh th)
+
+      AvTh : ∀ {nx σ e fin} → Then bs nx σ e fin → Set
+      AvTh (tTo r) = AvR r
+      AvTh tRet    = ⊤
+      AvTh tEnd    = ⊤
+
+
+module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (g : ℕ → Bool)
+  -- no parameter of a signature has a slot's name
+  (sigNS : ∀ t ps p → sigAt (lcSigs cfg) t ≡ HMb.Just ps → In p (params ps) → isSlot (regName p) ≡ False)
+  -- what the run gives of each call's result
+  (AccW : Expr → Conv → List Arg → ∀ {tv gs avs c σ σ′ ev} → done Wld tv gs avs c σ σ′ ev → Set)
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs avs c σ ev} → cut Wld tv gs avs c σ ev → Set)
+  -- a call from states alike: alike after, the same events
+  (callA : ∀ {t xs tv avs c σ τ σ′ ev} → StaleE.Alike F (RegFile.Ok RF) g σ τ
+         → (d : done Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ σ′ ev) → AccW t c xs d
+         → Σ St (λ τ′ → done Wld′ tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c τ τ′ ev × StaleE.Alike F (RegFile.Ok RF) g σ′ τ′))
+  (cutA  : ∀ {t xs tv avs c σ τ ev} → StaleE.Alike F (RegFile.Ok RF) g σ τ
+         → (k : cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev) → AccK t c xs k
+         → cut Wld′ tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c τ ev) where
+
+  open StaleE F (RegFile.Ok RF) g
+  open RegFile RF
+  open StaleP cfg F RF Wld g AccW AccK public
+  module O = Run cfg F RF Wld′
+  open Graph cfg F RF Wld
+  module OG = Graph cfg F RF Wld′
+
+  -- what a call gives, from states alike: its parameters are of no slot's name
+  gv-same : ∀ {σ τ} → Alike σ τ → ∀ tv xs avs → callGv cfg (regs σ) tv xs avs ≡ callGv cfg (regs τ) tv xs avs
+  gv-same R tv xs avs = callVals-cong (sigAt (lcSigs cfg) tv) _ _ (HP.map argReg xs) avs
+                          (λ ps e p i _ → cong (mod2 (bits (regW p))) (sym (a-regs R (regName p) (sigNS tv ps p e i))))
+
+  ev-all : ∀ {σ τ} → Alike σ τ → ∀ (es : List Expr) → AvL σ es → I.evalAll τ es ≡ I.evalAll σ es
+  ev-all R []       A = refl
+  ev-all R (e ∷ es) A = cong₂ (λ p q → p >>= λ v → q >>= λ vs → just (v ∷ vs)) (At.ev-eq R e (proj₁ A)) (ev-all R es (proj₂ A))
+
+  put-alike : ∀ {σc τc} → Alike σc τc → ∀ rs → ResNS rs → Alike (I.putRes σc rs σc) (O.putRes τc rs τc)
+  put-alike {σc} {τc} R rs ns =
+    alike (λ n nn → I.put-same (λ m → isSlot m ≡ False) τc σc rs τc σc (λ r i → a-regs R (regName (resReg r)) (ns r i)) (λ m mm → a-regs R m mm) n nn)
+          (λ a ga → trans (cong (λ f → f a) (I.put-bytes τc rs τc)) (trans (a-mem R a ga) (sym (cong (λ f → f a) (I.put-bytes σc rs σc)))))
+          (λ a → subst (λ μ → μ a ≡ + mod2 8 (μ a)) (sym (I.put-bytes σc rs σc)) (a-hbσ R a))
+          (λ a → subst (λ μ → μ a ≡ + mod2 8 (μ a)) (sym (O.put-bytes τc rs τc)) (a-hbτ R a))
+          (I.put-ok σc rs σc (a-okσ R)) (O.put-ok τc rs τc (a-okτ R))
+
+  sim1 : ∀ {σ τ s σ′ ev} → Alike σ τ → AvS σ s → (x : I.Exec1 σ s σ′ ev) → AccE x → Σ St (λ τ′ → O.Exec1 τ s τ′ ev × Alike σ′ τ′)
+  sim1 {σ} {τ} R A (RunCore.xAssign {r = r} {e = e} {v = v} h fr) _ =
+    st (write r v (regs τ)) (bytes τ) , O.xAssign (trans (At.ev-eq R e A) h) fr ,
+    alike (λ n nn → local r v (regs τ) (regs σ) n (a-regs R n nn)) (a-mem R) (a-hbσ R) (a-hbτ R)
+          (write-ok r v (regs σ) (a-okσ R)) (write-ok r v (regs τ) (a-okτ R))
+  sim1 {σ} {τ} R (Aa , Ae) (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) _ =
+    st (regs τ) (storeAt (bits (widthOf e)) x v (bytes τ)) , O.xStore (trans (At.ev-eq R a Aa) ha) (trans (At.ev-eq R e Ae) he) ,
+    alike (a-regs R) (λ y gy → puts-at x v (bytes τ) (bytes σ) (accIdx (widthOf e)) y (a-mem R y gy))
+          (store-hb (bits (widthOf e)) x v (bytes σ) (a-hbσ R)) (store-hb (bits (widthOf e)) x v (bytes τ) (a-hbτ R))
+          (a-okσ R) (a-okτ R)
+  sim1 {σ} {τ} R (At , Axs , Rs) (RunCore.xCall {σ′ = σ′} {t = t} {c = c} {args = xs} {rs = rs} {tv = tv} {avs = avs} ht hx dn fr) aw =
+    O.afterCall rs (proj₁ (callA R dn aw)) ,
+    O.xCall (trans (At.ev-eq R t At) ht) (trans (ev-all R (HP.map argVal xs) Axs) hx)
+            (subst (λ V → done Wld′ tv (callGs cfg tv xs avs) V c τ (proj₁ (callA R dn aw)) _) (gv-same R tv xs avs)
+                   (proj₁ (proj₂ (callA R dn aw))))
+            fr ,
+    put-alike (proj₂ (proj₂ (callA R dn aw))) rs Rs
+  sim1 R A RunCore.xComment   _ = _ , RunCore.xComment , R
+  sim1 R A RunCore.xIntrinsic _ = _ , RunCore.xIntrinsic , R
+
+  cut1 : ∀ {σ τ s ev} → Alike σ τ → AvS σ s → (k : I.Cut1 σ s ev) → AccE1 k → O.Cut1 τ s ev
+  cut1 {σ} {τ} R (At , Axs , Rs) (RunCore.xCallCut {t = t} {c = c} {args = xs} {tv = tv} {avs = avs} ht hx k) ak =
+    O.xCallCut (trans (At.ev-eq R t At) ht) (trans (ev-all R (HP.map argVal xs) Axs) hx)
+               (subst (λ V → cut Wld′ tv (callGs cfg tv xs avs) V c τ _) (gv-same R tv xs avs) (cutA R k ak))
 
   consS : ∀ {τ σ′ σ″ s ss e e′} → Σ St (λ τ′ → O.Exec1 τ s τ′ e × Alike σ′ τ′)
         → (∀ {τ′} → Alike σ′ τ′ → Σ St (λ τ″ → O.Exec τ′ ss τ″ e′ × Alike σ″ τ″))
@@ -237,18 +294,7 @@ module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
 
   module Blocks (bs : List Block) where
 
-    mutual
-      AvR : ∀ {a σ e fin} → Runs bs a σ e fin → Set
-      AvR rCut                = ⊤
-      AvR (rStop h x)         = AvX x
-      AvR (rStopIn h c)       = AvC c
-      AvR (rOut h)            = ⊤
-      AvR (rBlock {_} {b} {_} {σ′} h x go th) = AvX x × (AvL σ′ (termExprs (bTerm b)) × AvTh th)
-
-      AvTh : ∀ {nx σ e fin} → Then bs nx σ e fin → Set
-      AvTh (tTo r) = AvR r
-      AvTh tRet    = ⊤
-      AvTh tEnd    = ⊤
+    open BlocksP bs public
 
     mutual
       sim : ∀ {a σ τ e fin} → Alike σ τ → (r : Runs bs a σ e fin) → AvR r → Σ Final (λ fin′ → OG.Runs bs a τ e fin′ × FinA fin fin′)

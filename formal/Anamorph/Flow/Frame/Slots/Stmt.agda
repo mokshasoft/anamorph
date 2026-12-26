@@ -38,7 +38,7 @@ open import Haskell.Data.Maybe using (isJust)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs)
-open import Anamorph.Flow.FixCall using (params)
+open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
 open import Anamorph.Flow.Prop using (mapStmtE)
@@ -49,7 +49,7 @@ open import Anamorph.Flow.Frame.Slots
 open import Anamorph.Flow.Frame.Slots.Ints
 open import Anamorph.Flow.Frame.Slots.Region using (regionV; stIn)
 open import Anamorph.Flow.Frame.Slots.Bytes using (byteN)
-open import Anamorph.Flow.Frame.Slots.Expr using (module Syn; accIdx; f-t)
+open import Anamorph.Flow.Frame.Slots.Expr using (module Syn; module AccDef; accIdx; f-t)
 open import Anamorph.Flow.Frame.Slots.Store
 
 open import Data.Product.Base using () renaming (_,_ to _,ᵖ_)
@@ -94,6 +94,43 @@ gotM-in gs f (HM.Just k) x i = gotAll-in gs (f k) x i
 gotRes-in : ∀ (gs : List Region) so t c (xs : List Arg) x → In x (gotRes gs so t c xs) → RegOf gs x
 gotRes-in gs so t c xs x i = gotM-in gs (fiGot so t c) (depthOf xs) x i
 
+-- What a run must give of its statements (of the data only).
+module StmtAcc (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+  (s0 : ℕ) (base : Region → ℕ) (Dd : ℕ → Bool)
+  (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
+  (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
+
+  open AccDef cfg F RF sc gs s0 base Dd public
+  module IA = Run cfg F RF Wld
+
+  AccL : St → List Expr → Set
+  AccL σ []       = ⊤
+  AccL σ (e ∷ es) = Acc σ e × AccL σ es
+
+  AccS : St → Stmt → Set
+  AccS σ (Store a e)      = AccAt σ (widthOf e) a (slotOff sc a) × (Acc σ a × Acc σ e)
+  AccS σ (Assign r e)     = Acc σ e
+  AccS σ (Call t c xs rs) = Acc σ t × AccL σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs))
+                          × Σ (List ℕ) (λ vs → IA.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just vs)
+  AccS σ (IfGoto c _)     = Acc σ c
+  AccS σ (Switch e _)     = Acc σ e
+  AccS σ Ret              = ⊤
+  AccS σ (Goto _)         = ⊤
+  AccS σ (Intrinsic _)    = ⊤
+  AccS σ (Comment _)      = ⊤
+  AccS σ (Todo _ _)       = ⊤
+
+  -- What the run gives of a statement's call.
+  AccE : ∀ {σ s σ′ ev} → IA.Exec1 σ s σ′ ev → Set
+  AccE (RunCore.xCall {t = t} {c = c} {args = xs} _ _ dn _) = AccW t c xs dn
+  AccE (RunCore.xAssign _ _)    = ⊤
+  AccE (RunCore.xStore _ _)     = ⊤
+  AccE RunCore.xComment         = ⊤
+  AccE RunCore.xIntrinsic       = ⊤
+
+  AccE1 : ∀ {σ s ev} → IA.Cut1 σ s ev → Set
+  AccE1 (RunCore.xCallCut {t = t} {c = c} {args = xs} _ _ k) = AccK t c xs k
+
 module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
@@ -108,12 +145,15 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   (fitsV    : ∀ g → In g gs → RegFile.Fits RF (rgVar g))
   -- a signature's parameters none of the regions' variables
   (sigNV    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → ∀ g → In g gs → (regName p ≡ rgName g → ⊥))
+  -- and none of a slot's name
+  (sigNS    : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → isSlot (regName p) ≡ False)
   -- what the run gives of each call's result (the link's: the callee's
   -- run under the stack discipline, an external call's footprint)
   (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
   (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
 
   open StoreRel cfg F RF sc gs s0 base base-at base-lim Dd nsp gpos uniq sep ovR ovV fitsV public
+  open StmtAcc cfg F RF Wld sc gs so s0 base Dd AccW AccK public hiding (module IA; ev; AccAt; Acc)
   open Syn sc gs public using (L; wd-loads; slot-loads)
   open Results cfg RF using (putRes; put-same; put-frame; put-bytes; put-ok; resVal)
   module I = Run cfg F RF Wld
@@ -121,23 +161,6 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
   -- ---------------------------------------------------------------------------
   -- What the run and the calls must give
-
-  AccL : St → List Expr → Set
-  AccL σ []       = ⊤
-  AccL σ (e ∷ es) = Acc σ e × AccL σ es
-
-  AccS : St → Stmt → Set
-  AccS σ (Store a e)      = AccAt σ (widthOf e) a (slotOff sc a) × (Acc σ a × Acc σ e)
-  AccS σ (Assign r e)     = Acc σ e
-  AccS σ (Call t c xs rs) = Acc σ t × AccL σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs))
-                          × Σ (List ℕ) (λ vs → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just vs)
-  AccS σ (IfGoto c _)     = Acc σ c
-  AccS σ (Switch e _)     = Acc σ e
-  AccS σ Ret              = ⊤
-  AccS σ (Goto _)         = ⊤
-  AccS σ (Intrinsic _)    = ⊤
-  AccS σ (Comment _)      = ⊤
-  AccS σ (Todo _ _)       = ⊤
 
   -- The output's call is also given the slots its callee reads (step 3c),
   -- their values the input's bytes there.
@@ -158,17 +181,6 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
           → I.evalAll σ (HP.map argVal (xs HP.++ stkArgs sc so t c xs)) ≡ just avs′
           → (k : World.cut Wld tv (callGs cfg tv xs avs) (callGv cfg (regs σ) tv xs avs) c σ ev) → AccK t c xs k
           → World.cut Wld′ tv (callGs cfg tv (xs HP.++ stkArgs sc so t c xs) avs′) (callGv cfg (regs σ) tv (xs HP.++ stkArgs sc so t c xs) avs′) c τ ev
-
-  -- What the run gives of a statement's call.
-  AccE : ∀ {σ s σ′ ev} → I.Exec1 σ s σ′ ev → Set
-  AccE (RunCore.xCall {t = t} {c = c} {args = xs} _ _ dn _) = AccW t c xs dn
-  AccE (RunCore.xAssign _ _)    = ⊤
-  AccE (RunCore.xStore _ _)     = ⊤
-  AccE RunCore.xComment         = ⊤
-  AccE RunCore.xIntrinsic       = ⊤
-
-  AccE1 : ∀ {σ s ev} → I.Cut1 σ s ev → Set
-  AccE1 (RunCore.xCallCut {t = t} {c = c} {args = xs} _ _ k) = AccK t c xs k
 
   -- A call's: its world's.
   Prem : Stmt → Set
@@ -314,28 +326,31 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
         → callGv cfg (regs σ) tv xs avs ≡ callGv cfg (regs τ) tv (HP.map (λ a → MkArg (argReg a) (L (argVal a))) xs) avs
   gv-eq {ds} {σ} {τ} R xs tv avs =
     trans (callVals-cong (sigAt (lcSigs cfg) tv) (regs σ) (regs τ) (HP.map argReg xs) avs
-             (λ ps e p i _ → cong (mod2 (bits (regW p))) (sym (s-regs R (regName p) (sigNV tv ps p e i)))))
+             (λ ps e p i _ → cong (mod2 (bits (regW p))) (sym (s-regs R (regName p) (sigNV tv ps p e i) (sigNS tv ps p e i)))))
           (cong (λ z → callVals (sigAt (lcSigs cfg) tv) (regs τ) z avs) (sym (argR-map xs)))
 
   gs-eq : ∀ xs tv avs → callGs cfg tv xs avs ≡ callGs cfg tv (HP.map (λ a → MkArg (argReg a) (L (argVal a))) xs) avs
   gs-eq xs tv avs = cong (λ z → callRegs (sigAt (lcSigs cfg) tv) z avs) (sym (argR-map xs))
 
   -- After the call, its results set alike.
-  after-sr : ∀ {ds σ τ} → SR ds σ τ → ∀ rs → (∀ r → In r rs → NotVar (regName (resReg r))) → (∀ r → In r rs → NotVar (regName (resVar r)))
+  after-sr : ∀ {ds σ τ} → SR ds σ τ → ∀ rs → (∀ r → In r rs → NotVar (regName (resReg r)) × (isSlot (regName (resReg r)) ≡ False)) → (∀ r → In r rs → NotVar (regName (resVar r)))
            → SR ds (putRes σ rs σ) (putRes τ rs τ)
   after-sr {ds} {σ} {τ} R rs rn vn =
-    sr (put-same NotVar τ σ rs τ σ (λ r i → s-regs R _ (rn r i)) (s-regs R))
+    sr (λ n nv ns → put-same (λ m → NotVar m × (isSlot m ≡ False)) τ σ rs τ σ (λ r i → s-regs R _ (proj₁ (rn r i)) (proj₂ (rn r i))) (λ m q → s-regs R m (proj₁ q) (proj₂ q)) n (nv , ns))
        (λ y o → trans (cong (λ f → f y) (put-bytes τ rs τ)) (trans (s-mem R y o) (sym (cong (λ f → f y) (put-bytes σ rs σ)))))
        (λ g gi lv → trans (cong (mod2 (bits (rgW g))) (put-frame τ rs τ (rgName g) (λ r i → ovR g (resVar r) gi (vn r i g gi))))
                        (trans (s-var R g gi lv) (sym (cong (λ μ → regionV μ (base g) (nB (rgW g))) (put-bytes σ rs σ)))))
        (λ g gi j j< → subst (λ μ → μ (base g + j) ≡ + byteN μ (base g + j)) (sym (put-bytes σ rs σ)) (s-byte R g gi j j<))
        (put-ok σ rs σ (s-okσ R)) (put-ok τ rs τ (s-okτ R))
+       (λ a → subst (λ μ → μ a ≡ + byteN μ a) (sym (put-bytes σ rs σ)) (s-hbσ R a))
+       (λ a → subst (λ μ → μ a ≡ + byteN μ a) (sym (put-bytes τ rs τ)) (s-hbτ R a))
 
   res-nv : ∀ (rs : List Res) → all (resCode gs) rs ≡ True → ∀ r → In r rs → NotVar (regName (resVar r))
-  res-nv rs h r i = codeR-nv (resVar r) (&&-l (codeReg gs (resVar r)) _ (all-in (resCode gs) rs h i))
+  res-nv rs h r i = plain-nv (resVar r) (&&-l (plainReg gs (resVar r)) _ (all-in (resCode gs) rs h i))
 
-  rr-nv : ∀ (rs : List Res) → all (resCode gs) rs ≡ True → ∀ r → In r rs → NotVar (regName (resReg r))
-  rr-nv rs h r i = codeR-nv (resReg r) (&&-r (codeReg gs (resVar r)) _ (all-in (resCode gs) rs h i))
+  rr-nv : ∀ (rs : List Res) → all (resCode gs) rs ≡ True → ∀ r → In r rs → NotVar (regName (resReg r)) × (isSlot (regName (resReg r)) ≡ False)
+  rr-nv rs h r i = plain-nv (resReg r) (&&-r (plainReg gs (resVar r)) _ (all-in (resCode gs) rs h i)) ,
+                   plain-ns (resReg r) (&&-r (plainReg gs (resVar r)) _ (all-in (resCode gs) rs h i))
 
   -- ---------------------------------------------------------------------------
   -- A statement
@@ -352,7 +367,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
        → SR (dropName (regName (resVar y)) ds) σ (st (RegFile.write RF (resVar y) (resVal τc y) (regs τ)) (bytes τ))
   got1 {ds} {σ} {τ} τc y R (g , gi , ev , vv) =
     subst₂ (λ V X → SR (dropName (regName V) ds) σ (st (RegFile.write RF V X (regs τ)) (bytes τ))) (sym ev) (sym vv)
-           (assign-var R g gi (bytes σ) (λ _ _ → refl) (λ _ _ _ → refl) (s-byte R))
+           (assign-var R g gi (bytes σ) (λ _ _ → refl) (λ _ _ _ → refl) (s-byte R) (s-hbσ R))
 
   got-sr : ∀ {ds σ τ} τc (ys : List Res) → SR ds σ τ → GotH σ τc ys → SR (dropAll (HP.map (λ x → regName (resVar x)) ys) ds) σ (putRes τc ys τ)
   got-sr τc []       R H = R
@@ -396,7 +411,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   sim1 {ds} {σ} {τ} R ok lv acc pm (RunCore.xAssign {r = r} {e = e} {v = v} h fr) _ =
     st (RegFile.write RF r v (regs τ)) (bytes τ) ,
     O.xAssign (trans (At.sim-e R e (&&-r _ _ ok) lv acc) h) fr ,
-    assign-code R r v (codeR-nv r (&&-l _ _ ok))
+    assign-code R r v (plain-nv r (&&-l _ _ ok))
   sim1 {ds} {σ} {τ} R ok lv (aa , ac , ae) pm (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) _ =
     sr-map (ds-of ds a e)
       (store-m R a e x v (slotOff sc a) refl (&&-l (addrOkS sc gs a e) _ ok) (&&-l (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok)) (&&-r (typedE e) _ (&&-r (addrOkS sc gs a e) _ ok))
