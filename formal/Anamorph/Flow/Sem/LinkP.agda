@@ -42,15 +42,19 @@ open import Data.Maybe.Base using (just)
 module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : LiveCfg) (RFQof : ℕ → RegFile cfgQ) (P : Proto) (E : Env)
              (progP progQ : List Func)
              (G : Set)
-            (CallR   : ℕ → G → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
+             -- what the pass knows of a call site (framePass's step 3: its
+             -- statement and the regions dead there)
+             (Site : Set)
+            (CallR   : ℕ → G → Site → ℕ → Conv → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
             (EntryR  : ℕ → G → St → St → Set)
             (OutR    : ℕ → G → St → St → Set)
             (RetR    : ℕ → List Name → St → St → Set)
             (RetFR   : ℕ → G → List Name → List Arg → St → List Arg → St → Set)
-            (AfterR  : ℕ → G → Conv → St → St → St → St → Set)
+            (AfterR  : ℕ → G → Site → Conv → St → St → St → St → Set)
             -- a callee's index: from its caller's (k, g) at a call, from
-            -- the function's at a tail call
-            (enterG  : ℕ → G → St → List Reg → List ℕ → G)
+            -- the function's at a tail call (a call: the caller k, its index, the
+            -- callee, the state at the call, the arguments, the convention)
+            (enterG  : ℕ → G → ℕ → St → List Reg → List ℕ → Conv → G)
             (tailG   : ℕ → G → St → G)
             -- the premise of a function's run, given what it asks of each
             -- call's result (done and cut)
@@ -71,11 +75,11 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     DoneP : ∀ n k → G → ∀ {tv args avs c σ σ′ ev} → done (PP.callsAt n k) tv args avs c σ σ′ ev → Set
     DoneP zero    k g {tv} {args} {avs} {c} {σ} d = ExtP k g tv args avs c σ
     DoneP (suc n) k g {tv} {args} {avs} {c} {σ} (inj₁ d) = ExtP k g tv args avs c σ
-    DoneP (suc n) k g {tv} {args} {avs} {c} {σ} (inj₂ (f , h , σi , Ei , σe , b , L)) = BodyP n tv (enterG k g σ args avs) b
+    DoneP (suc n) k g {tv} {args} {avs} {c} {σ} (inj₂ (f , h , σi , Ei , σe , b , L)) = BodyP n tv (enterG k g tv σ args avs c) b
 
     CutP : ∀ n k → G → ∀ {tv args avs c σ ev} → cut (PP.callsAt n k) tv args avs c σ ev → Set
     CutP zero    k g ()
-    CutP (suc n) k g {tv} {args} {avs} {c} {σ} (σi , Ei , b) = BodyP n tv (enterG k g σ args avs) b
+    CutP (suc n) k g {tv} {args} {avs} {c} {σ} (σi , Ei , b) = BodyP n tv (enterG k g tv σ args avs c) b
 
     BodyP : ∀ n tv → G → ∀ {σ e r} → PP.Body.Body (PP.callsAt n) tv σ e r → Set
     BodyP n tv g (PP.Body.bRet h r ev) = RunP n tv g (DoneP n tv g) (CutP n tv g) r
@@ -87,12 +91,12 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
   -- The calls of the function at k keep the relations, at depth n, where
   -- the run's premise holds of their results.
   CallsSim : ℕ → ℕ → Set
-  CallsSim n k = ∀ {g tv args avs args′ avs′ c σ τ σ′ ev} → CallR k g σ args avs τ args′ avs′
+  CallsSim n k = ∀ {g tv args avs args′ avs′ c σ τ σ′ ev x} → CallR k g x tv c σ args avs τ args′ avs′
                → (d : done (PP.callsAt n k) tv args avs c σ σ′ ev) → DoneP n k g d
-               → Σ St (λ τ′ → done (PQ.callsAt n k) tv args′ avs′ c τ τ′ ev × AfterR k g c σ τ σ′ τ′)
+               → Σ St (λ τ′ → done (PQ.callsAt n k) tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
 
   CallsCut : ℕ → ℕ → Set
-  CallsCut n k = ∀ {g tv args avs args′ avs′ c σ τ ev} → CallR k g σ args avs τ args′ avs′
+  CallsCut n k = ∀ {g tv args avs args′ avs′ c σ τ ev x} → CallR k g x tv c σ args avs τ args′ avs′
                → (d : cut (PP.callsAt n k) tv args avs c σ ev) → CutP n k g d → cut (PQ.callsAt n k) tv args′ avs′ c τ ev
 
   Calls : ℕ → Set
@@ -145,18 +149,18 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
   module Theorem
     (funs    : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → Found tv f)
     (outside : ∀ tv → lookupM (+ tv) PP.byEntry ≡ HM.Nothing → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing)
-    (enterR  : ∀ {k g tv args avs args′ avs′ c σ τ σi} → CallR k g σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
-             → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR tv (enterG k g σ args avs) σi τi))
+    (enterR  : ∀ {k g tv args avs args′ avs′ c σ τ σi x} → CallR k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
+             → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR tv (enterG k g tv σ args avs c) σi τi))
     -- a return: given the input callee's entry and run too (what it kept)
-    (leaveR  : ∀ {n k g tv f args avs args′ avs′ c σ τ σi ev σe τe σ′} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
-             → CallR k g σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
-             → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → BodyP n tv (enterG k g σ args avs) b
+    (leaveR  : ∀ {n k g tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ x} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+             → CallR k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
+             → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → BodyP n tv (enterG k g tv σ args avs c) b
              → RetR tv (fRets f) σe τe
              → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
-             → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g c σ τ σ′ τ′))
-    (extR    : ∀ {k g tv args avs args′ avs′ c σ τ σ′ ev} → CallR k g σ args avs τ args′ avs′
+             → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g x c σ τ σ′ τ′))
+    (extR    : ∀ {k g tv args avs args′ avs′ c σ τ σ′ ev x} → CallR k g x tv c σ args avs τ args′ avs′
              → PP.ExtDone k tv args avs c σ σ′ ev → ExtP k g tv args avs c σ → lookupM (+ tv) PQ.byEntry ≡ HM.Nothing
-             → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k g c σ τ σ′ τ′))
+             → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′))
     (extTail : ∀ {tv g σ τ σe} → EntryR tv g σ τ → PP.ExtLeave tv (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) (PP.spOf σ) σ σe
              → ExtTailP tv g σ σe
              → Σ St (λ τe → PQ.ExtLeave tv (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR tv (lcClobbers cfg (Std [])) σe τe))
@@ -251,29 +255,29 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     done-step : ∀ n → Calls n → ∀ k → CallsSim (suc n) k
     cut-step : ∀ n → Calls n → ∀ k → CallsCut (suc n) k
 
-    calls-int2 : ∀ n {k g tv h args′ avs′ c σ τ ev τi τe σ′} → lookupM (+ tv) PQ.byEntry ≡ HM.Just h → PQ.Enter tv τ args′ avs′ c τi
+    calls-int2 : ∀ n {k g tv h args′ avs′ c σ τ ev τi τe σ′ x} → lookupM (+ tv) PQ.byEntry ≡ HM.Just h → PQ.Enter tv τ args′ avs′ c τi
                → PQ.Body.Body (PQ.callsAt n) tv τi ev (HM.Just τe)
-               → Σ St (λ τ′ → PQ.Leave k c (fRets h) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g c σ τ σ′ τ′)
-               → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g c σ τ σ′ τ′)
+               → Σ St (λ τ′ → PQ.Leave k c (fRets h) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g x c σ τ σ′ τ′)
+               → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
     calls-int2 n {h = h} {τi = τi} {τe} hg Ei b (τ′ , L , A) = τ′ , inj₂ (h , hg , τi , Ei , τe , b , L) , A
 
-    calls-int : ∀ n {k g tv f args avs args′ avs′ c σ τ ev σi τi σe σ′} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f) → CallR k g σ args avs τ args′ avs′
-              → PP.Enter tv σ args avs c σi → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → BodyP n tv (enterG k g σ args avs) b
+    calls-int : ∀ n {k g tv f args avs args′ avs′ c σ τ ev σi τi σe σ′ x} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f) → CallR k g x tv c σ args avs τ args′ avs′
+              → PP.Enter tv σ args avs c σi → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → BodyP n tv (enterG k g tv σ args avs c) b
               → PQ.Enter tv τ args′ avs′ c τi
               → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
               → Σ (HM.Maybe St) (λ r′ → PQ.Body.Body (PQ.callsAt n) tv τi ev r′ × ResR tv (PP.bodyRets tv) (HM.Just σe) r′)
-              → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g c σ τ σ′ τ′)
-    calls-int n {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe = σe} {σ′} h R Ep b pb Ei L (HM.Just τe , b′ , rr-just RR) =
+              → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
+    calls-int n {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σe = σe} {σ′} {x} h R Ep b pb Ei L (HM.Just τe , b′ , rr-just RR) =
       calls-int2 n {k} {g} {tv} {fd-g (funs tv f h)} {args′} {avs′} {c} (fd-at (funs tv f h)) Ei b′
-        (subst (λ z → Σ St (λ τ′ → PQ.Leave k c z (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g c σ τ σ′ τ′)) (sym (fd-rets (funs tv f h)))
+        (subst (λ z → Σ St (λ τ′ → PQ.Leave k c z (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g x c σ τ σ′ τ′)) (sym (fd-rets (funs tv f h)))
                (leaveR {n} {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ep b pb (subst (λ z → RetR tv z σe τe) (rets-at h) RR) L))
 
-    calls-in : ∀ n → Calls n → ∀ {k g tv f args avs args′ avs′ c σ τ ev σi σe σ′} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f)
-             → CallR k g σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
+    calls-in : ∀ n → Calls n → ∀ {k g tv f args avs args′ avs′ c σ τ ev σi σe σ′ x} → (h : lookupM (+ tv) PP.byEntry ≡ HM.Just f)
+             → CallR k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
              → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′ → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe))
-             → BodyP n tv (enterG k g σ args avs) b
-             → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR tv (enterG k g σ args avs) σi τi)
-             → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g c σ τ σ′ τ′)
+             → BodyP n tv (enterG k g tv σ args avs c) b
+             → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryR tv (enterG k g tv σ args avs c) σi τi)
+             → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
     calls-in n cs {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ep L b pb (τi , Ei , Ri) =
       calls-int n {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} h R Ep b pb Ei L (body n cs Ri b pb)
 
@@ -287,9 +291,9 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
               → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × PQ.Body.Body (PQ.callsAt n) tv τi ev HM.Nothing)
     calls-cut n cs {tv} {g} {τ} {args′ = args′} {avs′} {c} b pb (τi , Ei , Ri) = calls-cut2 n {tv} {τ} {args′ = args′} {avs′ = avs′} {c = c} Ei (body n cs Ri b pb)
 
-    ext-up : ∀ n {k g tv args′ avs′ c σ τ σ′ ev}
-           → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k g c σ τ σ′ τ′)
-           → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g c σ τ σ′ τ′)
+    ext-up : ∀ n {k g tv args′ avs′ c σ τ σ′ ev x}
+           → Σ St (λ τ′ → PQ.ExtDone k tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
+           → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args′ avs′ c τ τ′ ev × AfterR k g x c σ τ σ′ τ′)
     ext-up n (τ′ , d , A) = τ′ , inj₁ d , A
 
     calls zero k = (λ {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R d p → extR {k} {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R d p (outside tv (proj₁ d))) , (λ R ())
@@ -301,7 +305,7 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
       calls-in n cc {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} h R Ei L b p (enterR {k} {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R Ei)
 
     cut-step n cc k {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R (σi , Ei , b) p =
-      calls-cut n cc {tv} {enterG k g σ args avs} {τ} {args′ = args′} {avs′ = avs′} {c = c} b p (enterR {k} {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R Ei)
+      calls-cut n cc {tv} {enterG k g tv σ args avs c} {τ} {args′ = args′} {avs′ = avs′} {c = c} b p (enterR {k} {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} R Ei)
 
     -- A run of the input program from a function, from related states,
     -- whose premise holds, is matched by a run of the output program: the
