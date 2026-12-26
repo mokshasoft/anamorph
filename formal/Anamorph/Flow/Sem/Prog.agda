@@ -322,10 +322,15 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   CallRegs : ℕ → Conv → St → St → Set
   CallRegs k c σc σ′ = Σ (Name → ℕ) (λ f → ∀ n → regs σ′ n ≡ clobWrites k c f (regs σc) n)
 
+  -- Memory holds bytes (a cell, a byte: what a callee leaves below the
+  -- caller's stack, any bytes).
+  HoldsBytes : St → Set
+  HoldsBytes σ = ∀ a → bytes σ a ≡ + mod2 8 (bytes σ a)
+
   Leave : ℕ → Conv → List Name → ℤ → St → St → St → Set
   Leave k c rs b σc σe σ′ =
     (∀ a → Above b a → bytes σ′ a ≡ bytes σe a)
-    × (OkAt k (regs σ′) × ((CallRegs k c σc σ′ × (∀ n → elem n rs ≡ True → clobB c n ≡ True → regs σ′ n ≡ regs σe n)) × ModesAfter c σ′))
+    × (OkAt k (regs σ′) × ((CallRegs k c σc σ′ × (∀ n → elem n rs ≡ True → clobB c n ≡ True → regs σ′ n ≡ regs σe n)) × (ModesAfter c σ′ × HoldsBytes σ′)))
 
   -- The registers a body from tv returns: its function's, or, run out of
   -- the program (a tail call outside it), all those an external call sets.
@@ -343,7 +348,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   ExtLeave : ℕ → Conv → List (Reg HT.× ℕ) HT.× (ℕ → ℤ) → ℤ → St → St → Set
   ExtLeave k c r b σc σ′ =
     (∀ a → Above b a → bytes σ′ a ≡ HT.snd r a) × (OkAt k (regs σ′) × (SetsIn c (HT.fst r) σ′
-    × (CallRegs k c σc σ′ × ModesAfter c σ′)))
+    × (CallRegs k c σc σ′ × (ModesAfter c σ′ × HoldsBytes σ′))))
 
   -- A call outside the program: it is given its arguments' values, its
   -- entry stack pointer and memory.
@@ -547,6 +552,12 @@ module ProgOk (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pro
 
   -- After a call the convention's mode registers it clobbers hold its modes.
   done-modes : ∀ n {k tv gs avs c σ σ′ ev} → done (callsAt n k) tv gs avs c σ σ′ ev → ModesAfter c σ′
-  done-modes zero    (_ , (_ , _ , _ , _ , mi) , _)        = mi
-  done-modes (suc n) (inj₁ (_ , (_ , _ , _ , _ , mi) , _)) = mi
-  done-modes (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , _ , mi))) = mi
+  done-modes zero    (_ , (_ , _ , _ , _ , mi , _) , _)        = mi
+  done-modes (suc n) (inj₁ (_ , (_ , _ , _ , _ , mi , _) , _)) = mi
+  done-modes (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , _ , mi , _))) = mi
+
+  -- After a call memory holds bytes.
+  done-bytes : ∀ n {k tv gs avs c σ σ′ ev} → done (callsAt n k) tv gs avs c σ σ′ ev → HoldsBytes σ′
+  done-bytes zero    (_ , (_ , _ , _ , _ , _ , hb) , _)        = hb
+  done-bytes (suc n) (inj₁ (_ , (_ , _ , _ , _ , _ , hb) , _)) = hb
+  done-bytes (suc n) (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , _ , _ , hb))) = hb

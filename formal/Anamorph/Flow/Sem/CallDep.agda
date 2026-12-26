@@ -127,12 +127,12 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
   leave-dep : ∀ {k tv f c b₁ b₂ σ₁ σ₂ σe σ₁′} → lookupM (+ tv) byEntry ≡ HM.Just f → mod2 spW b₁ ≡ mod2 spW b₂ → OkAt k (regs σ₂)
             → Leave k c (fRets f) b₁ σ₁ σe σ₁′
             → Σ St (λ σ₂′ → Leave k c (fRets f) b₂ σ₂ σe σ₂′ × Dep k c σ₁ σ₂ σ₁′ σ₂′)
-  leave-dep {k} {tv} {f} {c} {b₁} {b₂} {σ₁} {σ₂} {σe} {σ₁′} h hb ok₂ (mem , ok₁ , (R , rt) , mi) =
+  leave-dep {k} {tv} {f} {c} {b₁} {b₂} {σ₁} {σ₂} {σe} {σ₁′} h hb ok₂ (mem , ok₁ , (R , rt) , mi , hy) =
     after k c (proj₁ R) σ₂ σ₁′ ,
     ((λ a q → mem a (above-agree {b₁} {b₂} a hb q)) , after-ok k c (proj₁ R) σ₂ σ₁′ ok₂ ,
      (after-regs k c (proj₁ R) σ₂ σ₁′ ,
       (λ n e cl → trans (sym (Same.same-clob selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n cl)) (rt n e cl))) ,
-     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ mi) ,
+     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ mi , hy) ,
     dep (λ a → refl) ok₁ (after-ok k c (proj₁ R) σ₂ σ₁′ ok₂) (λ n q → Same.same-or selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n q)
 
   -- -------------------------------------------------------------------------
@@ -141,14 +141,14 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
   ext-dep : ∀ {k c tv avs s s′ μ μ′ b₁ b₂ σ₁ σ₂ σ₁′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → mod2 spW b₁ ≡ mod2 spW b₂ → OkAt k (regs σ₂)
           → ExtLeave k c (ext E tv avs s μ) b₁ σ₁ σ₁′
           → Σ St (λ σ₂′ → ExtLeave k c (ext E tv avs s′ μ′) b₂ σ₂ σ₂′ × Dep k c σ₁ σ₂ σ₁′ σ₂′)
-  ext-dep {k} {c} {tv} {avs} {s} {μ = μ} {μ′} {b₁} {b₂} {σ₁} {σ₂} {σ₁′} refl hm hb ok₂ (mem , ok₁ , si , R , mi) =
+  ext-dep {k} {c} {tv} {avs} {s} {μ = μ} {μ′} {b₁} {b₂} {σ₁} {σ₂} {σ₁′} refl hm hb ok₂ (mem , ok₁ , si , R , mi , hy) =
     after k c (proj₁ R) σ₂ σ₁′ ,
     ((λ a q → trans (mem a (above-agree {b₁} {b₂} a hb q)) (proj₂ (ext-cong E tv avs s μ μ′ hm) a)) ,
      after-ok k c (proj₁ R) σ₂ σ₁′ ok₂ ,
      Same.same-sets selfPart {k} {c} {σ₁} {σ₁′} R σ₂ (HT.fst (ext E tv avs s μ′))
        (subst (λ xs → SetsIn c xs σ₁′) (proj₁ (ext-cong E tv avs s μ μ′ hm)) si) ,
      after-regs k c (proj₁ R) σ₂ σ₁′ ,
-     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ mi) ,
+     Same.same-modes selfPart {k} {c} {σ₁} {σ₁′} R σ₂ mi , hy) ,
     dep (λ a → refl) ok₁ (after-ok k c (proj₁ R) σ₂ σ₁′ ok₂) (λ n q → Same.same-or selfPart {k} {c} {σ₁} {σ₁′} R σ₂ n q)
 
   -- -------------------------------------------------------------------------

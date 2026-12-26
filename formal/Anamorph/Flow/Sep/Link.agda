@@ -294,13 +294,13 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     -- machine's; the rest, the caller's
     ext-mix : ∀ k c tv xs {s s′ μ μ′ b b′ σ τ σ′} → s ≡ s′ → (∀ a → μ a ≡ μ′ a) → b ≡ b′ → OkF k (regs τ)
             → PO.ExtLeave k c (ext E tv xs s μ) b σ σ′ → PF.ExtLeave k c (ext E tv xs s′ μ′) b′ τ (τw k c σ′ τ)
-    ext-mix k c tv xs {s} {μ = μ} {μ′} {b} {b′} {σ} {τ} {σ′} refl hμ hb okτ (m , ok , si , _ , mi) =
+    ext-mix k c tv xs {s} {μ = μ} {μ′} {b} {b′} {σ} {τ} {σ′} refl hμ hb okτ (m , ok , si , _ , mi , hy) =
       (λ a h → trans (m a (above-FO {b} {b′} a hb h)) (proj₂ (ext-cong E tv xs s μ μ′ hμ) a)) ,
       τw-ok k c σ′ τ okτ ,
       sets c (HT.fst (ext E tv xs s μ′)) (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ))
            (subst (λ ys → PO.SetsIn c ys σ′) (proj₁ (ext-cong E tv xs s μ μ′ hμ)) si) ,
       (fv σ′ , λ n → refl) ,
-      (λ r v i cl → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) cl))) (mi r v i (clF c (regName r) cl)))
+      (λ r v i cl → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) cl))) (mi r v i (clF c (regName r) cl))) , hy
 
     extR : ∀ {k tv args avs args′ avs′ c σ τ σ′ ev} → CallR k σ args avs τ args′ avs′
          → PO.ExtDone k tv args avs c σ σ′ ev → lookupM (+ tv) PF.byEntry ≡ HM.Nothing
@@ -329,13 +329,13 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
     leaveR : ∀ {k tv f args avs args′ avs′ c σ τ σe τe σ′} → lookupM (+ tv) PO.byEntry ≡ HM.Just f
            → CallR k σ args avs τ args′ avs′ → RetR tv (fRets f) σe τe → PO.Leave k c (fRets f) (PO.callerBase σ args avs) σ σe σ′
            → Σ St (λ τ′ → PF.Leave k c (fRets f) (PF.callerBase τ args′ avs′) τ τe τ′ × AfterR k c σ τ σ′ τ′)
-    leaveR {k} {tv} {f} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} h (hm , ns , refl , refl , okτ) (hr , hme) (m , ok , (R , rt) , mi) =
+    leaveR {k} {tv} {f} {args} {avs} {c = c} {σ} {τ} {σe} {τe} {σ′} h (hm , ns , refl , refl , okτ) (hr , hme) (m , ok , (R , rt) , mi , hy) =
       τw k c σ′ τ ,
       ((λ a q → trans (m a (above-FO {PO.callerBase σ args avs} {PF.callerBase τ args avs} a (base-eq {σ} {τ} args avs (ns _ in-here) (ns _ (in-there in-here))) q)) (hme a)) ,
        τw-ok k c σ′ τ okτ ,
        ((fv σ′ , λ n → refl) ,
         (λ n e cl → trans (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) n cl)) (trans (rt n e (clF c n cl)) (hr n e)))) ,
-       (λ r v i cl → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) cl))) (mi r v i (clF c (regName r) cl)))) ,
+       (λ r v i cl → trans (cong (mod2 (bits (regW r))) (sym (τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ) (regName r) cl))) (mi r v i (clF c (regName r) cl))) , hy) ,
       (λ a → refl) , τw-cl k c σ′ τ (okMixF k (PF.clobB c) (regs σ′) (regs τ) (okOF k _ ok) okτ)
 
     tailE : ∀ {tv a σ τ σ′} → Same tv σ τ → PO.TailEnter a σ σ′ → Σ St (λ τ′ → PF.TailEnter a τ τ′ × Same a σ′ τ′)
