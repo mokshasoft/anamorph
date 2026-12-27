@@ -27,7 +27,7 @@ open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs; lcClobbers)
-open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; St; regs; done; callGs)
+open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; St; regs; done; cut; callGs)
 open import Anamorph.Flow.Frame.Slots.Stale cp dn using (module StaleE)
 open import Data.Product.Base using (Σ; _×_; _,_)
 open import Data.Unit.Base using (⊤; tt)
@@ -139,3 +139,13 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
       outE n k e {g} {tv} {args} {avs} {c} {σ} {σ′} {ev} {t , c′ , xs}
         (done-step n (calls n) k {g} {tv} {args} {avs} {args} {avs} {c} {σ} {σ} {σ′} {ev} {t , c′ , xs}
            (callN k HM.Nothing e (alikeRefl k (Dof g) σ hb ok , (refl , refl) , (statN k e t c′ xs af , neg) , ga)) d p)
+
+    -- and a run cut inside such a call: one of the output's, the same events
+    outsideCut : ∀ n k → case1 k ≡ HM.Nothing → ∀ {g tv args avs c σ ev t c′ xs}
+               → PP.HoldsBytes σ → PP.OkAt k (regs σ) → ArgsFresh xs → NegC tv → Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
+               → (d : cut (PP.callsAt (suc n) k) tv args avs c σ ev) → LP.CutP (suc n) k g (t , c′ , xs) {tv} {args} {avs} {c} {σ} {ev} d
+               → cut (PQ.callsAt (suc n) k) tv args avs c σ ev
+    outsideCut n k e {g} {tv} {args} {avs} {c} {σ} {ev} {t} {c′} {xs} hb ok af neg ga d p =
+      cut-step n (calls n) k {g} {tv} {args} {avs} {args} {avs} {c} {σ} {σ} {ev} {t , c′ , xs}
+        (callN k HM.Nothing e {g} {t , c′ , xs} {tv} {c} {σ} {args} {avs} {σ} {args} {avs}
+               (alikeRefl k (Dof g) σ hb ok , (refl , refl) , (statN k e t c′ xs af , neg) , ga)) d p

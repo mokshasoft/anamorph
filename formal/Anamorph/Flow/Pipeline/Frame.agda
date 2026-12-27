@@ -48,7 +48,8 @@ open import Anamorph.Flow.Frame.Sp.Link using (module SpLink)
 open import Anamorph.Flow.Sem using (Floats; RegFile; St; regs; sigAt; Name)
 open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; only; _▸_)
+open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; only; _▸_; Dones; Cuts; chain-done; chain-mid; chain-fin; chain-cut)
+open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 open import Anamorph.Flow.Sem.Tails using (TargetsIn; tgt-refl; module TailsOf)
 open import Anamorph.Flow.Control.Targets using (SubT)
@@ -85,6 +86,36 @@ sp-blk-at cfg sc b (HM.Just st0) x j = sp-term-sub sc (snd (rewriteStmts cfg sc 
 
 sp-blk : ∀ cfg sc offs b → SubT (bTerm b) (bTerm (rewriteBlock cfg sc offs b))
 sp-blk cfg sc offs b = sp-blk-at cfg sc b (lookupM (bStart b) offs)
+
+-- ---------------------------------------------------------------------------
+-- Two chains joined by a step that keeps the events and the memory where
+-- a premise of the call holds (step 3: from outside, at the program's
+-- entry, its stale set empty).
+
+module Join {G : Good} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts}
+  (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set)
+  (c1 : Chain G D₁ K₁ D₂ K₂)
+  (s3 : ∀ n k {tv args avs c σ σ′ ev} → Q n k tv args avs c σ → D₂ n k tv args avs c σ σ′ ev
+      → Σ St (λ τ′ → D₃ n k tv args avs c σ τ′ ev × SameMem σ′ τ′))
+  (s3cut : ∀ n k {tv args avs c σ ev} → Q n k tv args avs c σ → K₂ n k tv args avs c σ ev → K₃ n k tv args avs c σ ev)
+  (c2 : Chain G D₃ K₃ D₄ K₄) where
+
+  join-mid : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q n k tv args avs c σ
+           → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameMem σ′ τ′)
+           → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+  join-mid n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q (τ′ , d , m) =
+    chain-mid c2 n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g
+      (chain-fin {D₃} {n} {k} {tv} {args} {avs} {c} {σ} {σ′} {τ′} {ev} m (s3 n k {tv} {args} {avs} {c} {σ} {τ′} {ev} q d))
+
+  -- from the same caller, the last version makes the same events as the
+  -- first and leaves the same memory
+  join-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q n k tv args avs c σ → D₁ n k tv args avs c σ σ′ ev
+            → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+  join-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d =
+    join-mid n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q (chain-done c1 n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d)
+
+  join-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q n k tv args avs c σ → K₁ n k tv args avs c σ ev → K₄ n k tv args avs c σ ev
+  join-cut n k g q x = chain-cut c2 n k g (s3cut n k q (chain-cut c1 n k g x))
 
 -- ---------------------------------------------------------------------------
 -- framePass's steps 1 and 2, of the whole program.

@@ -56,3 +56,10 @@ module SlotsFinal (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
       N.ovR N.ovV fitsV (N.Left.sigNV sigIn protoIn retIn) N.sigNS (N.Left.pfresh sigIn protoIn retIn)
       (N.Left.spNS sigIn protoIn retIn) (N.Left.lkNS sigIn protoIn retIn) (N.Left.mdNS sigIn protoIn retIn)
       (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS allNS tails
+
+  outsideCutFinal : _
+  outsideCutFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails →
+    SlotsTopComp.OkF.outsideCutOk cfg F RFof P pd E progP sc frOf push ns ok
+      N.ovR N.ovV fitsV (N.Left.sigNV sigIn protoIn retIn) N.sigNS (N.Left.pfresh sigIn protoIn retIn)
+      (N.Left.spNS sigIn protoIn retIn) (N.Left.lkNS sigIn protoIn retIn) (N.Left.mdNS sigIn protoIn retIn)
+      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS allNS tails

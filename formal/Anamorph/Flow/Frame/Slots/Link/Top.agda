@@ -127,7 +127,7 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV allNS tails
     module WH = SlotsWhole.Whole cfg F RFof P pd E progP sc frOf closed push pointed own isC2
                  ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf roomS allNS tails
-                 using (prog-sim; outside)
+                 using (prog-sim; outside; outsideCut)
 
     -- The trusted premise of a function's run: the discipline, and of
     -- one of (1) the frame in the address space and each call's slots'
@@ -192,7 +192,7 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
       convC n tv g f hf DW₁ DW₂ DK₁ DK₂ mw mk (case1 tv) refl run cc
 
     module LM = LinkMono cfg F RFof cfg RFof P E progP progQ G Site CallR EntryR OutR RetR RetFR AfterR enterG tailG RunC RunP ExtP ExtTailP conv
-                 using (module L₁; bodyM; doneM)
+                 using (module L₁; bodyM; doneM; cutM)
 
     -- The theorem, of the trusted premise: a run of the input program
     -- from a function is matched by one of the output, the same events,
@@ -208,3 +208,10 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
              → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args avs c σ τ′ ev × Alike k (Dof g) σ′ τ′)
     outsideC n k e {g} {tv} {args} {avs} {c} {σ} {σ′} {ev} {t} {c′} {xs} hb okk af neg ga d p =
       WH.outside n k e {g} {tv} {args} {avs} {c} {σ} {σ′} {ev} {t} {c′} {xs} hb okk af neg ga d (LM.doneM (suc n) k g (t , c′ , xs) d p)
+
+    outsideCutC : ∀ n k → case1 k ≡ HM.Nothing → ∀ {g tv args avs c σ ev t c′ xs}
+                → PP.HoldsBytes σ → PP.OkAt k (regs σ) → ArgsFresh xs → NegC tv → Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
+                → (d : cut (PP.callsAt (suc n) k) tv args avs c σ ev) → LM.L₁.CutP (suc n) k g (t , c′ , xs) {tv} {args} {avs} {c} {σ} {ev} d
+                → cut (PQ.callsAt (suc n) k) tv args avs c σ ev
+    outsideCutC n k e {g} {tv} {args} {avs} {c} {σ} {ev} {t} {c′} {xs} hb okk af neg ga d p =
+      WH.outsideCut n k e {g} {tv} {args} {avs} {c} {σ} {ev} {t} {c′} {xs} hb okk af neg ga d (LM.cutM (suc n) k g (t , c′ , xs) {tv} {args} {avs} {c} {σ} {ev} d p)
