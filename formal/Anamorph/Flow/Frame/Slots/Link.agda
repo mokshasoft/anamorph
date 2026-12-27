@@ -34,7 +34,7 @@ open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
-open import Anamorph.Flow.Frame.Sp using (SpCfg)
+open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
 open import Anamorph.Flow.Frame.Slots
 open import Anamorph.Flow.Frame.Slots.Expr using (module SRDef)
 open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
@@ -78,6 +78,7 @@ open import Anamorph.Flow.Sem.LinkP using (module LinkP)
 
 open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
 open import Anamorph.Flow.Frame.Slots.Link.Entry using (module SlotsEntry)
+open import Anamorph.Flow.Frame.Slots.Link.Leave using (module SlotsLeave)
 -- ---------------------------------------------------------------------------
 -- No run of a function closedOk passes ends in a jump out.
 
@@ -171,12 +172,12 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
           → (m : HM.Maybe C1) → case1 tv ≡ m
           → ∀ {bs a σ e fin} → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) bs a σ e fin → Set
     CaseP n tv g DW DK HM.Nothing  _ {bs} run =
-      StaleP.BlocksP.AvR cfg F (RFof tv) (PP.callsAt n tv) (Dof g) (λ t c xs dn → DW (t , c , xs) dn × StatC tv (t , c , xs)) (λ t c xs k → DK (t , c , xs) k × StatC tv (t , c , xs)) bs run
+      StaleP.BlocksP.AvR cfg F (RFof tv) (PP.callsAt n tv) (Dof g) (λ t c xs {tv = t′} dn → DW (t , c , xs) dn × (StatC tv (t , c , xs) × NegC t′)) (λ t c xs {tv = t′} k → DK (t , c , xs) k × (StatC tv (t , c , xs) × NegC t′)) bs run
     CaseP n tv g DW DK (HM.Just r) e {bs} run =
-      FrameFits (s0g g) (HT.fst r) × LocalsBelow (s0g g) (flo g) (HT.fst r)
+      FrameFits (s0g g) (HT.fst r) × FrameDisc (s0g g) (flo g) (HT.fst r)
       × RunAcc.BlocksA.AccR cfg F (RFof tv) (PP.callsAt n tv) sc (HT.fst r) (HT.fst (HT.snd r)) (s0g g) (baseOf (s0g g)) (Dof g)
-                            (λ t c xs {σ = σ} dn → DW (t , c , xs) dn × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ))
-                            (λ t c xs {σ = σ} k → DK (t , c , xs) k × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ)) bs run
+                            (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} dn → DW (t , c , xs) dn × (StatC tv (t , c , xs) × (SlotAcc r (s0g g) (t , c , xs) σ × CallD r tv g (t , c , xs) t′ σ gs vs c)))
+                            (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} k → DK (t , c , xs) k × (StatC tv (t , c , xs) × (SlotAcc r (s0g g) (t , c , xs) σ × CallD r tv g (t , c , xs) t′ σ gs vs c))) bs run
 
     RunP : ∀ n tv → G
          → (Site → ∀ {t args avs c σ σ′ ev} → done (PP.callsAt n tv) t args avs c σ σ′ ev → Set)
@@ -293,12 +294,12 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     module Case2 (n tv : ℕ) (f : Func) (hf : lookupM (+ tv) PP.byEntry ≡ HM.Just f) (e2 : case1 tv ≡ HM.Nothing)
                  (cs : LP.CallsSim n tv) (ck : LP.CallsCut n tv) (g : G) where
       AW : Expr → Conv → List Arg → ∀ {t gs′ avs c σ σ′ ev} → done (PP.callsAt n tv) t gs′ avs c σ σ′ ev → Set
-      AW t c xs dn = LP.DoneP n tv g (t , c , xs) dn × StatC tv (t , c , xs)
+      AW t c xs {t = t′} dn = LP.DoneP n tv g (t , c , xs) dn × (StatC tv (t , c , xs) × NegC t′)
 
       AK : Expr → Conv → List Arg → ∀ {t gs′ avs c σ ev} → cut (PP.callsAt n tv) t gs′ avs c σ ev → Set
-      AK t c xs k = LP.CutP n tv g (t , c , xs) k × StatC tv (t , c , xs)
+      AK t c xs {t = t′} k = LP.CutP n tv g (t , c , xs) k × (StatC tv (t , c , xs) × NegC t′)
 
-      cr2 : ∀ {t c′ xs t′ c σ avs τ} → Alike tv (Dof g) σ τ → StatC tv (t , c′ , xs)
+      cr2 : ∀ {t c′ xs t′ c σ avs τ} → Alike tv (Dof g) σ τ → StatC tv (t , c′ , xs) × NegC t′
           → CallR tv g (t , c′ , xs) t′ c σ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs) τ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs)
       cr2 {t} {c′} {xs} {t′} {c} {σ} {avs} {τ} A sc′ =
         subst (λ m → CallAt m tv g (t , c′ , xs) t′ c σ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs) τ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs))
@@ -361,25 +362,25 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
       erw = trans (sym (c1-of tv f hf)) e1
 
       AW : Expr → Conv → List Arg → ∀ {t gs′ avs c σ σ′ ev} → done (PP.callsAt n tv) t gs′ avs c σ σ′ ev → Set
-      AW t c xs {σ = σ} dn = LP.DoneP n tv g (t , c , xs) dn × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ)
+      AW t c xs {t = t′} {gs′ = gs} {avs = vs} {σ = σ} dn = LP.DoneP n tv g (t , c , xs) dn × (StatC tv (t , c , xs) × (SlotAcc r (s0g g) (t , c , xs) σ × CallD r tv g (t , c , xs) t′ σ gs vs c))
 
       AK : Expr → Conv → List Arg → ∀ {t gs′ avs c σ ev} → cut (PP.callsAt n tv) t gs′ avs c σ ev → Set
-      AK t c xs {σ = σ} k = LP.CutP n tv g (t , c , xs) k × (StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ)
+      AK t c xs {t = t′} {gs′ = gs} {avs = vs} {σ = σ} k = LP.CutP n tv g (t , c , xs) k × (StatC tv (t , c , xs) × (SlotAcc r (s0g g) (t , c , xs) σ × CallD r tv g (t , c , xs) t′ σ gs vs c))
 
       open SlotsSound cfg F (RFof tv) (PP.callsAt n tv) (PQ.callsAt n tv) sc (HT.fst r) (HT.fst (HT.snd r)) (fBlocks f) (HT.snd (HT.snd r))
                       (rw-just f r erw) (s0g g) (baseOf (s0g g)) (proj₁ ff) (proj₂ ff) (Dof g)
                       (ovR tv r e1) (ovV tv r e1) (fitsV tv r e1) (sigNV tv r e1) sigNS AW AK
 
       -- a call: CallsSim's, its relations read as SlotsSound's
-      cr1 : ∀ {t c xs ds t′ avs avs′ σ τ} → StatC tv (t , c , xs) × SlotAcc r (s0g g) (t , c , xs) σ → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
+      cr1 : ∀ {t c xs ds t′ avs avs′ σ τ} → StatC tv (t , c , xs) × (SlotAcc r (s0g g) (t , c , xs) σ × CallD r tv g (t , c , xs) t′ σ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs) c) → SR ds σ τ → I.evalAll σ (HP.map argVal xs) ≡ just avs
           → I.evalAll σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) ≡ just avs′
           → CallR tv g (t , c , xs) t′ c σ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs) τ
                   (callGs cfg t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′) (callGv cfg (regs σ) t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′)
-      cr1 {t} {c} {xs} {ds} {t′} {avs} {avs′} {σ} {τ} (stc , sa) R h1 h2 =
+      cr1 {t} {c} {xs} {ds} {t′} {avs} {avs′} {σ} {τ} (stc , sa , ck1) R h1 h2 =
         subst (λ m → CallAt m tv g (t , c , xs) t′ c σ (callGs cfg t′ xs avs) (callGv cfg (regs σ) t′ xs avs) τ
                               (callGs cfg t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′) (callGv cfg (regs σ) t′ (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs) avs′))
               (sym e1)
-              (stc , refl , (ff , sa) , (ds , R) , avs , avs′ , trans (evalR-all n tv σ (HP.map argVal xs)) h1 , trans (evalR-all n tv σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs))) h2 , refl , refl , refl , refl)
+              (stc , refl , (ff , sa , ck1) , (ds , R) , avs , avs′ , trans (evalR-all n tv σ (HP.map argVal xs)) h1 , trans (evalR-all n tv σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs))) h2 , refl , refl , refl , refl)
 
       af1′ : ∀ {t c xs ds σ τ σ′ τ′} → SR ds σ τ → AfterAt (HM.Just r) tv g (t , c , xs) c σ τ σ′ τ′
            → SR (ds ++ slotRegions (HT.fst r) (HT.fst (HT.snd r)) t c xs) σ′ τ′ × GotV t c xs σ′ τ′
@@ -502,6 +503,118 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
       ⊥-elim (Closed.no-out cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) run
                 (&&-l (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf))
                 (&&-r (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf)) tt)
+
+    -- ---------------------------------------------------------------------------
+    -- leaveR: a return to the caller (Link/Leave.agda), the callee's facts
+    -- from its run's premise
+
+    nj : ∀ {f : Func} → HM.Nothing ≡ HM.Just f → ⊥
+    nj ()
+
+    -- the frame facts of case 1's premise
+    bfc : ∀ n tv g DW DK r′ (em : case1 tv ≡ HM.Just r′) {bs a σ e fin} (run : Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) bs a σ e fin)
+        → CaseP n tv g DW DK (HM.Just r′) em run → FrameFits (s0g g) (HT.fst r′) × FrameDisc (s0g g) (flo g) (HT.fst r′)
+    bfc n tv g DW DK r′ em run (ff , fd , _) = ff , fd
+
+    -- a body that ends in a state: a return (closed: no jump out)
+    bodyFC : ∀ n tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ gE {σi ev σe} → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe))
+           → LP.BodyP n tv gE b → ∀ r′ → case1 tv ≡ HM.Just r′ → FrameFits (s0g gE) (HT.fst r′) × FrameDisc (s0g gE) (flo gE) (HT.fst r′)
+    bodyFC n tv f hf gE (PP.Body.bRet h run ev) (_ , cp) r′ em =
+      bfc n tv gE (LP.DoneP n tv gE) (LP.CutP n tv gE) r′ em run (cp-at n tv gE (LP.DoneP n tv gE) (LP.CutP n tv gE) run (HM.Just r′) em cp)
+    bodyFC n tv f hf gE (PP.Body.bTail {f = f′} h run te b2) _ r′ em =
+      ⊥-elim (Closed.no-out cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f′) run
+                (&&-l (blockAt (fBlocks f′) (fEntry f′)) _ (closed tv f′ h))
+                (&&-r (blockAt (fBlocks f′) (fEntry f′)) _ (closed tv f′ h)) tt)
+    bodyFC n tv f hf gE (PP.Body.bExt h X) _ r′ em = ⊥-elim (nj (trans (sym h) hf))
+
+    -- leaveR itself, from Leave.agda's two callers
+    module LeaveAll (selfPart : SelfPart cfg)
+      (slotNC : ∀ c n → isSlot n ≡ True → PP.clobB c n ≡ False)
+      (clobNV : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g → In g (HT.fst r) → ∀ c m → In m (lcClobbers cfg c) → m ≡ rgName g → ⊥)
+      (scW    : regW (scSp sc) ≡ regW (pSp P))
+      (pushP  : ∀ c → push c ≡ + pPush P c)
+      (spW21  : 21 ℕ.≤ PP.spW)
+      (ownEq  : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv)) where
+
+      module SL = SlotsLeave cfg F RFof P E progP sc frOf closed push pointed own isC2
+      module LV = SL.LeaveR selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq
+
+      own-no : ∀ tv s y → case1 tv ≡ HM.Nothing → ownRegion tv s y ≡ False
+      own-no tv s y e = cong (HM.maybe False (λ r → isJust (regionAt (HT.fst r) (+ y ℤ.- + s) (+ 1)))) e
+
+      -- a caller of (2): the callee's regions below its sp0 (NegC)
+      ownN : ∀ tv s fl → (m : HM.Maybe C1) → case1 tv ≡ m → NegC tv
+           → (∀ r′ → case1 tv ≡ HM.Just r′ → FrameFits s (HT.fst r′) × FrameDisc s fl (HT.fst r′))
+           → ∀ y → aboveN fl y ≡ True → ownRegion tv s y ≡ False
+      ownN tv s fl HM.Nothing    em neg FC y ab = own-no tv s y em
+      ownN tv s fl (HM.Just r′) em neg FC y ab =
+        SL.ownF-of tv r′ em s fl (proj₁ (FC r′ em)) (proj₁ (proj₂ (FC r′ em))) (neg r′ em) y ab
+
+      -- a caller of (2)
+      oFN : ∀ n k g x tv f args avs c σ σi ev σe → lookupM (+ tv) PP.byEntry ≡ HM.Just f → NegC tv
+          → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → LP.BodyP n tv (enterG k g x tv σ args avs c) b
+          → ∀ y → aboveB (PP.callerBase σ args avs) y ≡ True → ownRegion tv (PP.entrySp σ args avs c) y ≡ False
+      oFN n k g x tv f args avs c σ σi ev σe hf neg b p =
+        ownN tv (PP.entrySp σ args avs c) (mod2 PP.spW (PP.callerBase σ args avs)) (case1 tv) refl neg
+             (bodyFC n tv f hf (enterG k g x tv σ args avs c) b p)
+
+      leaveN : ∀ n k (e0 : case1 k ≡ HM.Nothing) g x tv f args avs c σ τ σi ev σe τe σ′ → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+             → Alike k (Dof g) σ τ → NegC tv
+             → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → LP.BodyP n tv (enterG k g x tv σ args avs c) b
+             → RetR tv (enterG k g x tv σ args avs c) (fRets f) σe τe
+             → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
+             → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args avs) τ τe τ′ × Alike k (Dof g) σ′ τ′)
+      leaveN n k e0 g x tv f args avs c σ τ σi ev σe τe σ′ hf A neg b p RR L =
+        proj₁ (LV.LN.O k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p))
+        , proj₁ (proj₂ (LV.LN.O k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p)))
+        , LV.LN.after k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p)
+
+      -- a caller of (1): the callee keeps K (keepB and the call's CallK)
+      keptJ : ∀ n k g x tv args avs c σ σi ev σe σ′ rs → CallK k g x tv σ args avs c → PP.Enter tv σ args avs c σi
+            → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → LP.BodyP n tv (enterG k g x tv σ args avs c) b
+            → PP.Leave k c rs (PP.callerBase σ args avs) σ σe σ′
+            → ∀ y → Kof (enterG k g x tv σ args avs c) y ≡ True → bytes σ′ y ≡ bytes σ y
+      keptJ n k g x tv args avs c σ σi ev σe σ′ rs (ka , kk) Ei b p L y ky =
+        trans (proj₁ L y (above-of (PP.callerBase σ args avs) y (ka y ky)))
+              (trans (keepB n tv (enterG k g x tv σ args avs c) b p y ky) (trans (proj₁ Ei y) (kk y ky)))
+
+      leaveJ : ∀ n k r (e : case1 k ≡ HM.Just r) g t c′ xs tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+             → (C : CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′) → PP.Enter tv σ args avs c σi
+             → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → LP.BodyP n tv (enterG k g (t , c′ , xs) tv σ args avs c) b
+             → RetR tv (enterG k g (t , c′ , xs) tv σ args avs c) (fRets f) σe τe
+             → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
+             → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterAt (HM.Just r) k g (t , c′ , xs) c σ τ σ′ τ′)
+      leaveJ n k r e g t c′ xs tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ hf C Ei b p RR L =
+        LV.LJ.τ′ k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
+                 (keptJ n k g (t , c′ , xs) tv args avs c σ σi ev σe σ′ (fRets f) (proj₁ (proj₂ (proj₂ (proj₁ (proj₂ (proj₂ C)))))) Ei b p L)
+                 (LV.ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))
+        , proj₁ (proj₂ (LV.LJ.O k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
+                 (keptJ n k g (t , c′ , xs) tv args avs c σ σi ev σe σ′ (fRets f) (proj₁ (proj₂ (proj₂ (proj₁ (proj₂ (proj₂ C)))))) Ei b p L)
+                 (LV.ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))))
+        , LV.LJ.after k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
+                 (keptJ n k g (t , c′ , xs) tv args avs c σ σi ev σe σ′ (fRets f) (proj₁ (proj₂ (proj₂ (proj₁ (proj₂ (proj₂ C)))))) Ei b p L)
+                 (LV.ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))
+
+      leaveM : ∀ n k g x tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+             → (m : HM.Maybe C1) → case1 k ≡ m
+             → CallAt m k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
+             → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → LP.BodyP n tv (enterG k g x tv σ args avs c) b
+             → RetR tv (enterG k g x tv σ args avs c) (fRets f) σe τe
+             → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
+             → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterAt m k g x c σ τ σ′ τ′)
+      leaveM n k g x tv f args avs .args .avs c σ τ σi ev σe τe σ′ hf HM.Nothing e0 (A , (refl , refl) , (stc , neg) , _) Ei b p RR L =
+        leaveN n k e0 g x tv f args avs c σ τ σi ev σe τe σ′ hf A neg b p RR L
+      leaveM n k g (t , c′ , xs) tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ hf (HM.Just r) e C Ei b p RR L =
+        leaveJ n k r e g t c′ xs tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ hf C Ei b p RR L
+
+      leaveR : ∀ {n k g tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ x} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+             → CallR k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
+             → (b : PP.Body.Body (PP.callsAt n) tv σi ev (HM.Just σe)) → LP.BodyP n tv (enterG k g x tv σ args avs c) b
+             → RetR tv (enterG k g x tv σ args avs c) (fRets f) σe τe
+             → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
+             → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterR k g x c σ τ σ′ τ′)
+      leaveR {n} {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} {ev} {σe} {τe} {σ′} {x} hf C Ei b p RR L =
+        leaveM n k g x tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ hf (case1 k) refl C Ei b p RR L
 
     module Linked
       (enterR  : ∀ {k g tv args avs args′ avs′ c σ τ σi x} → CallR k g x tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi

@@ -331,11 +331,10 @@ module SlotsExt (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
                            (proj₁ (proj₂ XL)) (proj₁ (proj₂ (proj₁ (proj₂ O))))
 
     -- a caller of (1)
-    module EJ (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (g : G) (t : Expr) (c′ : Conv) (xs : List Arg) (tv : ℕ) (c : Conv) (σ : St)
-              (args : List Reg) (avs : List ℕ) (τ : St) (args′ : List Reg) (avs′ : List ℕ) (σ′ : St)
-              (C : CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′)
-              (XL : PP.ExtLeave k c (ext E tv (realArgs args avs) (PP.entrySp σ args avs c) (PP.enterMem tv σ args avs c)) (PP.callerBase σ args avs) σ σ′)
-              (EP : ExtP k g (t , c′ , xs) tv args avs c σ) where
+    -- a caller of (1): what its call gives (of the call only)
+    module EJC (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (g : G) (t : Expr) (c′ : Conv) (xs : List Arg) (tv : ℕ) (c : Conv) (σ : St)
+               (args : List Reg) (avs : List ℕ) (τ : St) (args′ : List Reg) (avs′ : List ℕ)
+               (C : CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′) where
 
       gs : List Region
       gs = HT.fst r
@@ -354,22 +353,6 @@ module SlotsExt (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
 
       R0 : SRk k gs s0 (Dof g) (proj₁ (proj₁ (proj₂ (proj₂ (proj₂ C))))) σ τ
       R0 = proj₂ (proj₁ (proj₂ (proj₂ (proj₂ C))))
-
-      D′ : ℕ → Bool
-      D′ = Dof (enterG k g x tv σ args avs c)
-
-      O = ExtD.out selfPart k c tv args avs args′ avs′ σ τ σ′ D′
-            (ra1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
-            (es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
-            (cong (mod2 PP.spW) (cb1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C))
-            (em1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
-            (proj₂ (proj₂ EP)) (SRDef.s-okτ R0) (SRDef.s-hbτ R0) XL
-
-      τ′ : St
-      τ′ = proj₁ O
-
-      hbσ′ : PP.HoldsBytes σ′
-      hbσ′ = proj₂ (proj₂ (proj₂ (proj₂ (proj₂ XL))))
 
       cpE : ∀ y → callPartD k s0 x y ≡ regPartD gs so s0 x y
       cpE y = cong (HM.maybe False (λ r′ → regPartD (HT.fst r′) (HT.fst (HT.snd r′)) s0 x y)) e
@@ -418,7 +401,7 @@ module SlotsExt (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
           → slotAt so x (cvj gr j) ≡ False
       slJ gr i kd hk nd j lt =
         trans (Call.slotAtE k r e g t c′ xs tv σ kd hk (proj₁ (proj₂ (proj₂ (proj₂ (proj₂ C))))) (proj₁ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ C)))))))
-                            (proj₁ C) (proj₂ (proj₁ (proj₂ (proj₂ C)))) (baseOf s0 gr ℕ.+ j))
+                            (proj₁ C) (proj₁ (proj₂ (proj₁ (proj₂ (proj₂ C))))) (baseOf s0 gr ℕ.+ j))
               (any-none (inSlot (cvj gr j)) (fiStk so t c′ kd) (inSF gr i kd hk nd j lt))
 
       slM : ∀ gr → In gr gs → (m : HM.Maybe Integer) → depthOf xs ≡ m
@@ -436,6 +419,46 @@ module SlotsExt (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
                   (cong₂ _&&_ (ra-just gs _ (+ 1) gr i (in-in-T s0 gr (baseOf s0 gr) j (proj₁ ff gr i) lt))
                               (cong not (slM gr i (depthOf xs) refl nd j lt)))))
               (or-T (Kof g (baseOf s0 gr ℕ.+ j)))
+
+      gotE : (m : HM.Maybe Integer) → depthOf xs ≡ m → gotRes gs so t c′ xs ≡ []
+      gotE HM.Nothing   hk = cong (HP.maybe [] (λ k′ → gotAll gs (fiGot so t c′ k′))) hk
+      gotE (HM.Just kd) hk =
+        trans (cong (HP.maybe [] (λ k′ → gotAll gs (fiGot so t c′ k′))) hk)
+              (cong (gotAll gs) (Call.gotNil k r e g t c′ xs tv σ kd hk (proj₁ (proj₂ (proj₂ (proj₂ (proj₂ C))))) (proj₁ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ C)))))))
+                                             (proj₁ C) (proj₁ (proj₂ (proj₁ (proj₂ (proj₂ C)))))))
+
+      nil-no : ∀ {y : Res} → In y [] → ⊥
+      nil-no ()
+
+      got0 : ∀ y → In y (gotRes gs so t c′ xs) → ⊥
+      got0 y i = nil-no (subst (In y) (gotE (depthOf xs) refl) i)
+
+      gotVg : ∀ σ′ τ′ → GotVk k gs so s0 x σ′ τ′
+      gotVg σ′ τ′ y i = ⊥-elim (got0 y i)
+
+    module EJ (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (g : G) (t : Expr) (c′ : Conv) (xs : List Arg) (tv : ℕ) (c : Conv) (σ : St)
+              (args : List Reg) (avs : List ℕ) (τ : St) (args′ : List Reg) (avs′ : List ℕ) (σ′ : St)
+              (C : CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′)
+              (XL : PP.ExtLeave k c (ext E tv (realArgs args avs) (PP.entrySp σ args avs c) (PP.enterMem tv σ args avs c)) (PP.callerBase σ args avs) σ σ′)
+              (EP : ExtP k g (t , c′ , xs) tv args avs c σ) where
+
+      open EJC k r e g t c′ xs tv c σ args avs τ args′ avs′ C public
+
+      D′ : ℕ → Bool
+      D′ = Dof (enterG k g x tv σ args avs c)
+
+      O = ExtD.out selfPart k c tv args avs args′ avs′ σ τ σ′ D′
+            (ra1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
+            (es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
+            (cong (mod2 PP.spW) (cb1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C))
+            (em1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
+            (proj₂ (proj₂ EP)) (SRDef.s-okτ R0) (SRDef.s-hbτ R0) XL
+
+      τ′ : St
+      τ′ = proj₁ O
+
+      hbσ′ : PP.HoldsBytes σ′
+      hbσ′ = proj₂ (proj₂ (proj₂ (proj₂ (proj₂ XL))))
 
       keptB : ∀ gr → In gr gs → HP.elem (rgName gr) (slotRegions gs so t c′ xs) ≡ False → ∀ j → j ℕ.< nB (rgW gr)
             → bytes σ′ (baseOf s0 gr ℕ.+ j) ≡ bytes σ (baseOf s0 gr ℕ.+ j)
@@ -462,21 +485,8 @@ module SlotsExt (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
         (proj₁ (proj₂ XL)) (proj₁ (proj₂ (proj₁ (proj₂ O))))
         hbσ′ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₁ (proj₂ O)))))))
 
-      gotE : (m : HM.Maybe Integer) → depthOf xs ≡ m → gotRes gs so t c′ xs ≡ []
-      gotE HM.Nothing   hk = cong (HP.maybe [] (λ k′ → gotAll gs (fiGot so t c′ k′))) hk
-      gotE (HM.Just kd) hk =
-        trans (cong (HP.maybe [] (λ k′ → gotAll gs (fiGot so t c′ k′))) hk)
-              (cong (gotAll gs) (Call.gotNil k r e g t c′ xs tv σ kd hk (proj₁ (proj₂ (proj₂ (proj₂ (proj₂ C))))) (proj₁ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ C)))))))
-                                             (proj₁ C) (proj₂ (proj₁ (proj₂ (proj₂ C))))))
-
-      nil-no : ∀ {y : Res} → In y [] → ⊥
-      nil-no ()
-
-      got0 : ∀ y → In y (gotRes gs so t c′ xs) → ⊥
-      got0 y i = nil-no (subst (In y) (gotE (depthOf xs) refl) i)
-
       gotV : GotVk k gs so s0 x σ′ τ′
-      gotV y i = ⊥-elim (got0 y i)
+      gotV = gotVg σ′ τ′
 
     -- the obligation
     extAt : ∀ (m : HM.Maybe C1) k → case1 k ≡ m → ∀ g x tv args avs args′ avs′ c σ τ σ′ ev

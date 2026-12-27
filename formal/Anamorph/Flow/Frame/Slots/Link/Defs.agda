@@ -219,6 +219,14 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   LocalsBelow : ℕ → ℕ → List Region → Set
   LocalsBelow s0 fl gs = ∀ gr → In gr gs → leI (rgEnd gr) (+ 0) ≡ True → baseOf s0 gr ℕ.+ nB (rgW gr) ℕ.≤ fl
 
+  -- (the stack not wrapping) its regions in the stack pointer's address
+  -- space
+  FrameSp : ℕ → List Region → Set
+  FrameSp s0 gs = ∀ gr → In gr gs → baseOf s0 gr ℕ.+ nB (rgW gr) ℕ.≤ 2 ℕ.^ PP.spW
+
+  FrameDisc : ℕ → ℕ → List Region → Set
+  FrameDisc s0 fl gs = LocalsBelow s0 fl gs × FrameSp s0 gs
+
   -- what the run gives of a call's slot arguments in a function of (1)
   -- (the bytes its callee reads, RunAcc's AccAt of each load): each at its
   -- address s0 + c, not past 2^64
@@ -227,14 +235,36 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     → Σ ℕ (λ y → (Meaning.eval (mach F σ) (spPlus sc (HT.fst cr)) ≡ just y) × ((+ s0 ℤ.+ HT.fst cr ≡ + y) × (y ℕ.+ nB (regW (HT.snd cr)) ℕ.≤ 2 ℕ.^ 64)))
 
   -- a call: from one of (1), its SR (some dead set) and the call's
+  -- (the discipline at a call: K at or above its base, its entry's
+  -- writes missing K)
+  CallK : ℕ → G → Site → ℕ → St → List Reg → List ℕ → Conv → Set
+  CallK k g x t σ args avs c =
+    (∀ y → Kof (enterG k g x t σ args avs c) y ≡ True → aboveB (PP.callerBase σ args avs) y ≡ True)
+    × (∀ y → Kof (enterG k g x t σ args avs c) y ≡ True → PP.enterMem t σ args avs c y ≡ bytes σ y)
+
+  -- what a call of a function of (1) gives besides: the discipline at it,
+  -- each slot it passes in one of its regions (the check's argOkS), and
+  -- the callee among the call's targets
+  SlotsIn : C1 → Site → Set
+  SlotsIn r (t , c , xs) = ∀ kd → depthOf xs ≡ HM.Just kd → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd)
+                         → accessOk (HT.fst r) (HT.fst cr) (bytesOf (regW (HT.snd cr))) ≡ True
+
+  CallD : C1 → ℕ → G → Site → ℕ → St → List Reg → List ℕ → Conv → Set
+  CallD r k g x tv σ args avs c = CallK k g x tv σ args avs c × (SlotsIn r x × In (+ tv) (callTargets pointed (proj₁ x)))
+
   -- arguments and slot arguments evaluated; from one of (2), alike and the
   -- same arguments
+  -- a callee of (1) from code of (2) (D10, Program.hs: ownCalled2): all
+  -- its regions below its sp0
+  NegC : ℕ → Set
+  NegC tv = ∀ r′ → case1 tv ≡ HM.Just r′ → ∀ gr → In gr (HT.fst r′) → leI (rgEnd gr) (+ 0) ≡ True
+
   CallAt : HM.Maybe (C1) → ℕ → G → Site → ℕ → Conv
          → St → List Reg → List ℕ → St → List Reg → List ℕ → Set
   CallAt HM.Nothing  k g (t , c′ , xs) tv c σ args avs τ args′ avs′ =
-    Alike k (Dof g) σ τ × ((args′ ≡ args) × (avs′ ≡ avs)) × StatC k (t , c′ , xs) × Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
+    Alike k (Dof g) σ τ × ((args′ ≡ args) × (avs′ ≡ avs)) × (StatC k (t , c′ , xs) × NegC tv) × Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
   CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′ =
-    StatC k (t , c′ , xs) × (c′ ≡ c) × (FrameFits (s0g g) (HT.fst r) × SlotAcc r (s0g g) (t , c′ , xs) σ) × Σ (List String) (λ ds → SRk k (HT.fst r) (s0g g) (Dof g) ds σ τ)
+    StatC k (t , c′ , xs) × (c′ ≡ c) × (FrameFits (s0g g) (HT.fst r) × (SlotAcc r (s0g g) (t , c′ , xs) σ × CallD r k g (t , c′ , xs) tv σ args avs c)) × Σ (List String) (λ ds → SRk k (HT.fst r) (s0g g) (Dof g) ds σ τ)
     × Σ (List ℕ) (λ ve → Σ (List ℕ) (λ ve′ →
         (PP.evalR σ (HP.map argVal xs) ≡ just ve)
         × (PP.evalR σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) ≡ just ve′)
@@ -371,10 +401,6 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
 
   -- a call's: its callee's K (the caller's, and the caller's own regions
   -- but the call's slots) at or above its base, its entry's writes not in it
-  CallK : ℕ → G → Site → ℕ → St → List Reg → List ℕ → Conv → Set
-  CallK k g x t σ args avs c =
-    (∀ y → Kof (enterG k g x t σ args avs c) y ≡ True → aboveB (PP.callerBase σ args avs) y ≡ True)
-    × (∀ y → Kof (enterG k g x t σ args avs c) y ≡ True → PP.enterMem t σ args avs c y ≡ bytes σ y)
 
   -- The discipline: no store reaches K; at each call K is at or above its
   -- base and its entry's writes miss K. (What each call's result must

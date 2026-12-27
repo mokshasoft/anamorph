@@ -120,7 +120,10 @@ open import Anamorph.Flow.Frame.Slots.Link.Disj using (T→≡; out-in-F; ra-not
 open import Anamorph.Flow.Frame.Slots.Link.Ent1 using (module SlotsEnt1)
 open import Anamorph.Flow.Frame.Slots.Link.Args using (or-lF; or-rF; or-T)
 open import Anamorph.Flow.Frame.Slots.Enter using (ps-pt; push-pt)
-open import Anamorph.Flow.Frame.Slots.Ints using (apart-ok; bytes-nat)
+open import Anamorph.Flow.Frame.Slots.Ints using (apart-ok; bytes-nat; inside-ok; regionAt-ok; zback; Inside; in-d; in-at; in-le)
+open import Anamorph.IR.Simplify.Typing using (eqW-sound)
+open import Anamorph.Word.Laws using (mod2-id)
+open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
 open import Anamorph.Flow.Frame.Slots.Region using (sumB-cong)
 open import Anamorph.Prim.Names.Laws using (eqS-refl)
 open import Data.Sum.Base using (inj₁; inj₂)
@@ -143,7 +146,7 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
 
 
   open SlotsDefs cfg F RFof P E progP sc frOf closed push pointed own isC2
-  open SlotsExt cfg F RFof P E progP sc frOf closed push pointed own isC2 using (ab-T; ab-back; if-hb)
+  open SlotsExt cfg F RFof P E progP sc frOf closed push pointed own isC2 using (ab-T; ab-back; if-hb; elem-app; or-Fl)
 
   module QW = ProgWrites cfg F RFof P E progQ
 
@@ -228,15 +231,20 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
 
   module LeaveR (selfPart : SelfPart cfg)
     (slotNC : ∀ c n → isSlot n ≡ True → PP.clobB c n ≡ False)
+    (ovR    : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g x → In g (HT.fst r) → (regName x ≡ rgName g → ⊥) → rgName g ∉N lcOverlaps cfg (regName x))
+    (clobNV : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g → In g (HT.fst r) → ∀ c m → In m (lcClobbers cfg c) → m ≡ rgName g → ⊥)
     (pfresh : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g → In g (HT.fst r) → ProtoNm (rgName g) → ⊥)
     (spNS   : isSlot (regName (pSp P)) ≡ False)
     (sigNS  : ∀ t ps p → sigAt (lcSigs cfg) t ≡ HM.Just ps → In p (params ps) → isSlot (regName p) ≡ False)
     (scW    : regW (scSp sc) ≡ regW (pSp P))
     (pushP  : ∀ c → push c ≡ + pPush P c)
-    (spW21  : 21 ℕ.≤ PP.spW) where
+    (spW21  : 21 ℕ.≤ PP.spW)
+    -- (the program's lists of each function's own slots: Frame.hs's own)
+    (ownEq  : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv)) where
 
     module E1 = SlotsEnt1 cfg F RFof P E progP sc frOf closed push pointed own isC2
-    open E1.Prem pfresh spNS sigNS scW pushP spW21 using (cb-gen)
+    open E1.Prem pfresh spNS sigNS scW pushP spW21 using (cb-gen; cb1; module Call)
+    module XR = SlotsExt.ExtR cfg F RFof P E progP sc frOf closed push pointed own isC2 selfPart ovR clobNV pfresh spNS sigNS scW pushP spW21
 
     module LN (k : ℕ) (e0 : case1 k ≡ HM.Nothing) (g : G) (x : Site) (tv : ℕ) (rs : List Name) (args : List Reg) (avs : List ℕ) (c : Conv)
               (σ τ σe τe σ′ : St)
@@ -262,4 +270,260 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
                            (proj₂ (proj₂ (proj₂ (proj₂ L))))
                            (proj₂ (proj₂ (proj₂ (proj₂ (proj₁ (proj₂ O))))))
                            (proj₁ (proj₂ L)) (proj₁ (proj₂ (proj₁ (proj₂ O))))
+
+    -- leaveR, a caller of (1)
+    or-r : ∀ (a b : Bool) → (a || b) ≡ False → b ≡ False
+    or-r False b h = h
+
+    and-r : ∀ (a b : Bool) → a ≡ True → (a && b) ≡ False → b ≡ False
+    and-r True b _ h = h
+
+    module LJ (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (g : G) (t : Expr) (c′ : Conv) (xs : List Arg) (tv : ℕ) (c : Conv) (σ : St)
+              (args : List Reg) (avs : List ℕ) (τ : St) (args′ : List Reg) (avs′ : List ℕ) (rs : List Name) (σe τe σ′ : St)
+              (C : CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′)
+              (RR : RetR tv (enterG k g (t , c′ , xs) tv σ args avs c) rs σe τe)
+              (L : PP.Leave k c rs (PP.callerBase σ args avs) σ σe σ′)
+              -- (the input's: the callee keeps K, Link's keepD)
+              (kept : ∀ y → Kof (enterG k g (t , c′ , xs) tv σ args avs c) y ≡ True → bytes σ′ y ≡ bytes σ y)
+              -- (the callee's regions at or above the base: the caller's)
+              (ownO : ∀ y → aboveB (PP.callerBase σ args avs) y ≡ True
+                      → (∀ gr → In gr (HT.fst r) → (y ℕ.< baseOf (s0g g) gr) ⊎ (baseOf (s0g g) gr ℕ.+ nB (rgW gr) ℕ.≤ y))
+                      → ownRegion tv (PP.entrySp σ args avs c) y ≡ False) where
+
+      open XR.EJC k r e g t c′ xs tv c σ args avs τ args′ avs′ C
+
+      cbP : ℤ
+      cbP = PP.callerBase σ args avs
+
+      sE : ℕ
+      sE = PP.entrySp σ args avs c
+
+      D″ : ℕ → Bool
+      D″ y = Dof (enterG k g x tv σ args avs c) y || (aboveB cbP y && ownRegion tv sE y)
+
+      O = LeaveD.out selfPart k c rs cbP (PQ.callerBase τ args′ avs′) σ τ σe τe σ′ D″
+            (cong (mod2 PP.spW) (cb1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)) L (proj₁ (proj₂ RR)) (slotNC c)
+            (λ a d ab → proj₁ RR a (or-Fl _ _ d) ab (and-r (aboveB cbP a) (ownRegion tv sE a) ab (or-r _ _ d)))
+            (SRDef.s-okτ R0) (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ RR)))))
+
+      τ′ : St
+      τ′ = proj₁ O
+
+      hbσ′ : PP.HoldsBytes σ′
+      hbσ′ = proj₂ (proj₂ (proj₂ (proj₂ L)))
+
+      aF : ∀ y → (∀ gr → In gr gs → (y ℕ.< baseOf s0 gr) ⊎ (baseOf s0 gr ℕ.+ nB (rgW gr) ℕ.≤ y)) → (b : Bool) → aboveB cbP y ≡ b
+         → (aboveB cbP y && ownRegion tv sE y) ≡ False
+      aF y o True  q = trans (cong (_&& ownRegion tv sE y) q) (ownO y q o)
+      aF y o False q = cong (_&& ownRegion tv sE y) q
+
+      D″F : ∀ y → (∀ gr → In gr gs → (y ℕ.< baseOf s0 gr) ⊎ (baseOf s0 gr ℕ.+ nB (rgW gr) ℕ.≤ y)) → Dof g y ≡ False → D″ y ≡ False
+      D″F y o d = cong₂ _||_ (cong₂ _||_ d (out-cp y o)) (aF y o (aboveB cbP y) refl)
+
+      vEq : ∀ gr → In gr gs → HP.elem (rgName gr) (slotRegions gs so t c′ xs) ≡ False
+          → SRDef.valR cfg F (RFof k) gs (baseOf s0) (Dof g) σ′ gr ≡ SRDef.valR cfg F (RFof k) gs (baseOf s0) (Dof g) σ gr
+      vEq gr i nd = sumB-cong (λ j → mod2 8 (bytes σ′ (baseOf s0 gr ℕ.+ j))) (λ j → mod2 8 (bytes σ (baseOf s0 gr ℕ.+ j))) (nB (rgW gr))
+                              (λ j lt → cong (mod2 8) (kept (baseOf s0 gr ℕ.+ j) (keptK gr i nd j lt)))
+
+      SRa : ∀ ds → SRk k gs s0 (Dof g) ds σ τ → SRk k gs s0 (Dof g) (ds ++ slotRegions gs so t c′ xs) σ′ τ′
+      SRa ds R1 = SRDef.sr
+        (λ n nv ns → sym (proj₁ (proj₂ (proj₂ (proj₂ O))) n (inj₂ (sym (SRDef.s-regs R1 n nv ns)))))
+        (λ y od → proj₁ (proj₂ (proj₂ O)) y (D″F y (proj₁ od) (proj₂ od)))
+        (λ gr i nd → trans (cong (mod2 (bits (rgW gr))) (proj₂ (proj₂ (proj₂ (proj₂ O))) (rgName gr) (XR.tch-F k r e gr i c)))
+                           (trans (SRDef.s-var R1 gr i (or-Fl _ _ (trans (sym (elem-app (rgName gr) ds (slotRegions gs so t c′ xs))) nd)))
+                                  (sym (vEq gr i (or-r _ _ (trans (sym (elem-app (rgName gr) ds (slotRegions gs so t c′ xs))) nd))))))
+        (λ gr i j lt → hbσ′ (baseOf s0 gr ℕ.+ j))
+        (proj₁ (proj₂ L)) (proj₁ (proj₂ (proj₁ (proj₂ O))))
+        hbσ′ (proj₂ (proj₂ (proj₂ (proj₂ (proj₁ (proj₂ O))))))
+
+      after : AfterAt (HM.Just r) k g x c σ τ σ′ τ′
+      after = SRa , gotVg σ′ τ′
+
+    -- ---------------------------------------------------------------------------
+    -- A callee's region at or above the caller's base: one of the caller's
+    -- slots, in one of the caller's regions (ownO of LJ)
+
+    isJ-T : ∀ {A : Set} (m : HM.Maybe A) → isJust m ≡ True → Σ A (λ a → m ≡ HM.Just a)
+    isJ-T (HM.Just a) _ = a , refl
+
+    mJ : ∀ (m : HM.Maybe Integer) o → (m HP.== HM.Just o) ≡ True → m ≡ HM.Just o
+    mJ (HM.Just (+ a))      (+ b)      h = cong HM.Just (eqI-ok′ (+ a) (+ b) h)
+    mJ (HM.Just ℤ.-[1+ a ]) ℤ.-[1+ b ] h = cong HM.Just (eqI-ok′ ℤ.-[1+ a ] ℤ.-[1+ b ] h)
+    mJ (HM.Just (+ a))      ℤ.-[1+ b ] ()
+    mJ (HM.Just ℤ.-[1+ a ]) (+ b)      ()
+    mJ HM.Nothing           o          ()
+
+    or-F-l : ∀ (a b : Bool) → a ≡ False → (a || b) ≡ True → b ≡ True
+    or-F-l False b _ h = h
+
+    nil-in : ∀ {A : Set} {x : A} → In x [] → ⊥
+    nil-in ()
+
+    -- an address in a region, from the region's base
+    at-base : ∀ s0 base (gr : Region) (c : ℤ) d y → + s0 ℤ.+ rgOff gr ≡ + base → c ≡ rgOff gr ℤ.+ + d → + s0 ℤ.+ c ≡ + y → y ≡ base ℕ.+ d
+    at-base s0 base gr c d y hb hc hy =
+      ℤP.+-injective (trans (sym hy) (trans (cong (λ z → + s0 ℤ.+ z) hc) (trans (sym (ℤP.+-assoc (+ s0) (rgOff gr) (+ d)))
+                     (trans (cong (ℤ._+ + d) hb) (sym (ℤP.pos-+ base d))))))
+
+    -- inside [base, base + n) and outside it: none
+    in-out : ∀ base n d y → d ℕ.< n → y ≡ base ℕ.+ d → (y ℕ.< base) ⊎ (base ℕ.+ n ℕ.≤ y) → ⊥
+    in-out base n d y lt refl (inj₁ h) = NP.<-irrefl refl (NP.≤-<-trans (NP.m≤m+n base d) h)
+    in-out base n d y lt refl (inj₂ h) = NP.<-irrefl refl (NP.<-≤-trans (NP.+-monoʳ-< base lt) h)
+
+    module OW (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (g : G) (t : Expr) (c : Conv) (xs : List Arg) (tv : ℕ) (σ : St) (ve : List ℕ)
+              (h1 : PP.evalR σ (HP.map argVal xs) ≡ just ve) (stc : StatC k (t , c , xs)) (sa : SlotAcc r (s0g g) (t , c , xs) σ)
+              (ff : FrameFits (s0g g) (HT.fst r)) (slin : SlotsIn r (t , c , xs)) (tin : In (+ tv) (callTargets pointed t))
+              (y : ℕ)
+              (o : ∀ gr → In gr (HT.fst r) → (y ℕ.< baseOf (s0g g) gr) ⊎ (baseOf (s0g g) gr ℕ.+ nB (rgW gr) ℕ.≤ y)) where
+
+      gs : List Region
+      gs = HT.fst r
+
+      so : FrameIO
+      so = HT.fst (HT.snd r)
+
+      s0 : ℕ
+      s0 = s0g g
+
+      args : List Reg
+      args = callGs cfg tv xs ve
+
+      avs : List ℕ
+      avs = callGv cfg (regs σ) tv xs ve
+
+      sE : ℕ
+      sE = PP.entrySp σ args avs c
+
+      cbP : ℤ
+      cbP = PP.callerBase σ args avs
+
+      -- y at a passed slot's byte: in the caller's region, not Out
+      yOf : ∀ kd (hk : depthOf xs ≡ HM.Just kd) oc → In oc (fiStk so t c kd) → ℕ
+      yOf kd hk oc i = Call.yOf k r e g t c xs tv σ kd hk ve h1 stc sa oc i
+
+      slotIn3 : ∀ kd (hk : depthOf xs ≡ HM.Just kd) oc (i : In oc (fiStk so t c kd)) m → m ℕ.< nB (regW (HT.snd oc))
+              → y ≡ yOf kd hk oc i ℕ.+ m → ∀ gr → In gr gs → Inside (HT.fst oc) (nB (regW (HT.snd oc))) gr → ⊥
+      slotIn3 kd hk oc i m lt ey gr gi iv =
+        in-out (baseOf s0 gr) (nB (rgW gr)) (in-d iv ℕ.+ m) y
+          (NP.<-≤-trans (NP.+-monoʳ-< (in-d iv) lt) (in-le iv))
+          (trans ey (trans (cong (ℕ._+ m) (at-base s0 (baseOf s0 gr) gr (HT.fst oc) (in-d iv) (yOf kd hk oc i) (proj₁ ff gr gi) (in-at iv)
+                                                 (Call.SlotF.sf-s0 (Call.slotF k r e g t c xs tv σ kd hk ve h1 stc sa oc i))))
+                           (NP.+-assoc (baseOf s0 gr) (in-d iv) m)))
+          (o gr gi)
+
+      slotIn2 : ∀ kd (hk : depthOf xs ≡ HM.Just kd) oc (i : In oc (fiStk so t c kd)) m → m ℕ.< nB (regW (HT.snd oc))
+              → y ≡ yOf kd hk oc i ℕ.+ m → Σ Region (λ gr → regionAt gs (HT.fst oc) (bytesOf (regW (HT.snd oc))) ≡ HM.Just gr) → ⊥
+      slotIn2 kd hk oc i m lt ey (gr , q) =
+        slotIn3 kd hk oc i m lt ey gr (proj₁ (regionAt-ok gs (HT.fst oc) (bytesOf (regW (HT.snd oc))) q))
+          (inside-ok (HT.fst oc) (nB (regW (HT.snd oc))) gr
+             (subst (λ z → inside (HT.fst oc) z gr ≡ True) (bytes-nat (regW (HT.snd oc))) (proj₂ (regionAt-ok gs (HT.fst oc) (bytesOf (regW (HT.snd oc))) q))))
+
+      slotIn : ∀ kd (hk : depthOf xs ≡ HM.Just kd) oc (i : In oc (fiStk so t c kd)) m → m ℕ.< nB (regW (HT.snd oc))
+             → y ≡ yOf kd hk oc i ℕ.+ m → ⊥
+      slotIn kd hk oc i m lt ey =
+        slotIn2 kd hk oc i m lt ey (isJ-T (regionAt gs (HT.fst oc) (bytesOf (regW (HT.snd oc))))
+                                          (&&-r (ltI (+ 0) (bytesOf (regW (HT.snd oc)))) _ (slin kd hk oc i)))
+
+      -- the call's checks: the targets' own slots among those passed (a
+      -- call of a depth), none (of none)
+      covers : ∀ kd (hk : depthOf xs ≡ HM.Just kd) → all (λ e′ → all (coversOwn (fiStk so t c kd ++ fiGot so t c kd)) (own e′)) (callTargets pointed t) ≡ True
+      covers kd hk =
+        &&-r (HP.null (fiStk so t c kd) || ptrOk pointed isC2 t) _
+          (&&-r (offsetsUniq (fiStk so t c kd)) _
+            (&&-r (all (slotFits push kd c) (fiStk so t c kd)) _
+              (&&-r (all (λ cr′ → leI kd (HT.fst cr′)) (fiStk so t c kd)) _ (Call.c3 k r e g t c xs tv σ kd hk ve h1 stc sa))))
+
+      noOwnE : depthOf xs ≡ HM.Nothing → own (+ tv) ≡ []
+      noOwnE hk =
+        null-nil (own (+ tv))
+          (all-in (λ e′ → HP.null (own e′)) (callTargets pointed t)
+             (subst (λ d → HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 so t c) d ≡ True) hk
+                (proj₂ (subst (λ m → HM.maybe ⊤ (λ r′ → (noStkArgs xs ≡ True)
+                                  × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r′)) t c) (depthOf xs) ≡ True)) m)
+                              e (proj₂ stc))))
+             tin)
+
+      jinj : ∀ {a b : Integer} → HM.Just a ≡ HM.Just b → a ≡ b
+      jinj refl = refl
+
+      -- a callee region's byte at y: at a passed slot's byte
+      pOC : (Integer HT.× W) → (Integer HT.× Reg) → Bool
+      pOC cw oc = (nameOff (regName (HT.snd oc)) HP.== HM.Just (HT.fst cw)) && eqW (regW (HT.snd oc)) (HT.snd cw)
+
+      inL : ∀ kd (hk : depthOf xs ≡ HM.Just kd) oc → In oc (fiStk so t c kd ++ fiGot so t c kd) → In oc (fiStk so t c kd)
+      inL kd hk oc oi = subst (In oc) (trans (cong (fiStk so t c kd ++_) (Call.gotNil k r e g t c xs tv σ kd hk ve h1 stc sa)) (app-nil (fiStk so t c kd))) oi
+
+      bySlot2 : ∀ (r′ : C1) → FrameFits sE (HT.fst r′) → FrameSp sE (HT.fst r′) → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′)
+              → y ≡ baseOf sE gr′ ℕ.+ d → ∀ cw → eqI (HT.fst cw) (rgOff gr′) ≡ True → eqW (HT.snd cw) (rgW gr′) ≡ True
+              → ∀ kd (hk : depthOf xs ≡ HM.Just kd)
+              → Σ (Integer HT.× Reg) (λ oc → In oc (fiStk so t c kd ++ fiGot so t c kd) × (pOC cw oc ≡ True)) → ⊥
+      bySlot2 r′ ffc fsp gr′ gi d lt yd cw pa pw kd hk (oc , oi , pq) =
+        slotIn kd hk oc (inL kd hk oc oi) d
+          (subst (λ w → d ℕ.< nB w) (sym (trans (eqW-sound _ _ (&&-r _ _ pq)) (eqW-sound _ _ pw))) lt)
+          (trans yd (cong (ℕ._+ d) (sym
+             (trans (sym (Call.SlotF.sf-at (Call.slotF k r e g t c xs tv σ kd hk ve h1 stc sa oc (inL kd hk oc oi))))
+                    (trans (cong (λ q → mod2 PP.spW (+ sE ℤ.+ q))
+                                 (trans (jinj (trans (sym (Call.SlotF.sf-no (Call.slotF k r e g t c xs tv σ kd hk ve h1 stc sa oc (inL kd hk oc oi))))
+                                                     (mJ _ _ (&&-l _ _ pq))))
+                                        (eqI-ok′ _ _ pa)))
+                           (trans (cong (mod2 PP.spW) (proj₁ ffc gr′ gi))
+                                  (mod2-id PP.spW (NP.<-≤-trans (NP.≤-<-trans (NP.m≤m+n (baseOf sE gr′) d) (NP.+-monoʳ-< (baseOf sE gr′) lt)) (fsp gr′ gi)))))))))
+
+      bySlot : ∀ (r′ : C1) → FrameFits sE (HT.fst r′) → FrameSp sE (HT.fst r′) → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′)
+             → y ≡ baseOf sE gr′ ℕ.+ d → ∀ cw → In cw (own (+ tv))
+             → eqI (HT.fst cw) (rgOff gr′) ≡ True → eqW (HT.snd cw) (rgW gr′) ≡ True → (m : HM.Maybe Integer) → depthOf xs ≡ m → ⊥
+      bySlot r′ ffc fsp gr′ gi d lt yd cw ci pa pw HM.Nothing hk = nil-in (subst (In cw) (noOwnE hk) ci)
+      bySlot r′ ffc fsp gr′ gi d lt yd cw ci pa pw (HM.Just kd) hk =
+        bySlot2 r′ ffc fsp gr′ gi d lt yd cw pa pw kd hk
+          (any-in (pOC cw) (fiStk so t c kd ++ fiGot so t c kd)
+             (all-in (coversOwn (fiStk so t c kd ++ fiGot so t c kd)) (own (+ tv))
+                (all-in (λ e′ → all (coversOwn (fiStk so t c kd ++ fiGot so t c kd)) (own e′)) (callTargets pointed t) (covers kd hk) tin) ci))
+
+      -- no callee region holds y (above the base, in no caller region)
+      noIn3 : ∀ (r′ : C1) (em′ : case1 tv ≡ HM.Just r′) → FrameFits sE (HT.fst r′) → FrameSp sE (HT.fst r′)
+            → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′) → y ≡ baseOf sE gr′ ℕ.+ d
+            → Σ (Integer HT.× W) (λ cw → In cw (fiOwn (HT.fst (HT.snd r′))) × ((eqI (HT.fst cw) (rgOff gr′) && eqW (HT.snd cw) (rgW gr′)) ≡ True)) → ⊥
+      noIn3 r′ em′ ffc fsp gr′ gi d lt yd (cw , ci , pm) =
+        bySlot r′ ffc fsp gr′ gi d lt yd cw (subst (In cw) (ownEq tv r′ em′) ci) (&&-l _ _ pm) (&&-r (eqI (HT.fst cw) (rgOff gr′)) _ pm) (depthOf xs) refl
+
+      noIn2 : ∀ (r′ : C1) (em′ : case1 tv ≡ HM.Just r′) → FrameFits sE (HT.fst r′) → FrameDisc sE (mod2 PP.spW cbP) (HT.fst r′)
+            → aboveB cbP y ≡ True → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′) → y ≡ baseOf sE gr′ ℕ.+ d
+            → (b : Bool) → leI (rgEnd gr′) (+ 0) ≡ b → ⊥
+      noIn2 r′ em′ ffc (lb , fsp) ab gr′ gi d lt yd True eb =
+        in-out (baseOf sE gr′) (nB (rgW gr′)) d y lt yd (inj₂ (NP.≤-trans (lb gr′ gi eb) (ab-dn (mod2 PP.spW cbP) y (c1-down tv r′ em′) ab)))
+      noIn2 r′ em′ ffc (lb , fsp) ab gr′ gi d lt yd False eb =
+        noIn3 r′ em′ ffc fsp gr′ gi d lt yd
+          (any-in (λ cw → eqI (HT.fst cw) (rgOff gr′) && eqW (HT.snd cw) (rgW gr′)) (fiOwn (HT.fst (HT.snd r′)))
+                  (or-F-l _ _ eb (or-own tv r′ em′ gr′ gi)))
+
+      noIn : ∀ (r′ : C1) (em′ : case1 tv ≡ HM.Just r′) → FrameFits sE (HT.fst r′) → FrameDisc sE (mod2 PP.spW cbP) (HT.fst r′)
+           → aboveB cbP y ≡ True → ∀ gr′ → In gr′ (HT.fst r′) → Inside (+ y ℤ.- + sE) 1 gr′ → ⊥
+      noIn r′ em′ ffc fd ab gr′ gi iv =
+        noIn2 r′ em′ ffc fd ab gr′ gi (in-d iv) (subst (ℕ._≤ nB (rgW gr′)) (NP.+-comm (in-d iv) 1) (in-le iv))
+              (at-base sE (baseOf sE gr′) gr′ (+ y ℤ.- + sE) (in-d iv) y (proj₁ ffc gr′ gi) (in-at iv) (zback (+ sE) (+ y)))
+              (leI (rgEnd gr′) (+ 0)) refl
+
+      inF : ∀ (r′ : C1) (em′ : case1 tv ≡ HM.Just r′) → FrameFits sE (HT.fst r′) → FrameDisc sE (mod2 PP.spW cbP) (HT.fst r′)
+          → aboveB cbP y ≡ True → ∀ gr′ → In gr′ (HT.fst r′) → (b : Bool) → inside (+ y ℤ.- + sE) (+ 1) gr′ ≡ b → inside (+ y ℤ.- + sE) (+ 1) gr′ ≡ False
+      inF r′ em′ ffc fd ab gr′ gi True  h = ⊥-elim (noIn r′ em′ ffc fd ab gr′ gi (inside-ok (+ y ℤ.- + sE) 1 gr′ h))
+      inF r′ em′ ffc fd ab gr′ gi False h = h
+
+      ownM : (m : HM.Maybe C1) → case1 tv ≡ m
+           → (∀ r′ → case1 tv ≡ HM.Just r′ → FrameFits sE (HT.fst r′) × FrameDisc sE (mod2 PP.spW cbP) (HT.fst r′))
+           → aboveB cbP y ≡ True → HM.maybe False (λ r′ → isJust (regionAt (HT.fst r′) (+ y ℤ.- + sE) (+ 1))) m ≡ False
+      ownM HM.Nothing    em FC ab = refl
+      ownM (HM.Just r′) em FC ab =
+        cong isJust (ra-nothing (HT.fst r′) (+ y ℤ.- + sE) (+ 1)
+          (λ gr′ gi → inF r′ em (proj₁ (FC r′ em)) (proj₂ (FC r′ em)) ab gr′ gi (inside (+ y ℤ.- + sE) (+ 1) gr′) refl))
+
+    -- the lemma, of a call's CallAt
+    ownO-at : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
+            → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
+            → (∀ r′ → case1 tv ≡ HM.Just r′ → FrameFits (PP.entrySp σ args avs c) (HT.fst r′)
+                                             × FrameDisc (PP.entrySp σ args avs c) (mod2 PP.spW (PP.callerBase σ args avs)) (HT.fst r′))
+            → ∀ y → aboveB (PP.callerBase σ args avs) y ≡ True
+            → (∀ gr → In gr (HT.fst r) → (y ℕ.< baseOf (s0g g) gr) ⊎ (baseOf (s0g g) gr ℕ.+ nB (rgW gr) ℕ.≤ y))
+            → ownRegion tv (PP.entrySp σ args avs c) y ≡ False
+    ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , (ff , sa , ck , slin , tin) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) FC y ab o =
+      OW.ownM k r e g t c xs tv σ ve h1 stc sa ff slin tin y o (case1 tv) refl FC ab
 

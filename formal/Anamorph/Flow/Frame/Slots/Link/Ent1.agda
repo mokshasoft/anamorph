@@ -798,7 +798,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
         → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
         → ∀ a → Dof g a ≡ False → callPartD k (s0g g) (t , c′ , xs) a ≡ False
         → PP.putSlots (PP.entrySp σ args avs c) args′ avs′ (pushG tv c (PP.entrySp σ args avs c) τ) a ≡ PP.enterMem tv σ args avs c a
-    em2 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (stc , refl , (ff , sa) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) a d hp =
+    em2 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (stc , refl , (ff , sa , _) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) a d hp =
       Em.emM k r e g t c xs tv σ τ ve ve′ stc ff sa ds R h1 h2 (depthOf xs) refl a d hp
 
     em1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r

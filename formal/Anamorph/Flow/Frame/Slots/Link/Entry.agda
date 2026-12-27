@@ -389,7 +389,7 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
       enterAt {k} {g} {t} {c′} {xs} HM.Nothing HM.Nothing e1 e2 (A , (refl , refl) , sc , ve , ea) en =
         ent22 {k} {g} {t , c′ , xs} A en
       enterAt {k} {g} {t} {c′} {xs} HM.Nothing (HM.Just r′) e1 e2 (A , (refl , refl) , sc , ve , ea) en =
-        ent21 {k} {g} {t , c′ , xs} r′ e2 xs ve (proj₁ sc) ea A en
+        ent21 {k} {g} {t , c′ , xs} r′ e2 xs ve (proj₁ (proj₁ sc)) ea A en
       enterAt {k} {g} {t} {c′} {xs} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} (HM.Just r) HM.Nothing e1 e2 C en =
         ent12 r e1 (call1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} C) en
       enterAt {k} {g} {t} {c′} {xs} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} (HM.Just r) (HM.Just r′) e1 e2 C en =
