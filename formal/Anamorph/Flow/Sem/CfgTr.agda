@@ -152,6 +152,9 @@ module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
     ; part-write = λ ρ ρ′ r o p v ok ok′ i lt → part-write ρ ρ′ r o p v ok ok′ (subst (λ l → In (+ o HT., p) l) (partsAtA r) i) lt
     ; write-read = write-read
     ; write-self = write-self
+    ; Room       = Room
+    ; fits-room  = fits-room
+    ; write-room = write-room
     ; low-read   = λ ρ w p r q ok e pin ne ra qa →
         low-read ρ w p r q ok (trans (sym (splitA w)) e) (subst (λ l → p ∈N l) (partsA w) pin) ne (trans (sym (regAtA w)) ra) (trans (sym (regAtA p)) qa)
     }

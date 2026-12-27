@@ -36,9 +36,10 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-<)
+import Anamorph.Word.Laws as LawsM
 open import Anamorph.Word.Arith using (mod2-mod2)
 open import Data.Nat.DivMod using (m<n⇒m%n≡m)
-open import Data.Nat.Properties using (m^n≢0)
+open import Data.Nat.Properties using (m^n≢0) renaming (≤-refl to nle-refl)
 open import Anamorph.Word.Slice using (slice; slice-<; slice-bit; lt-at)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.IR.EvalI.Model using (bitsI-ok)
@@ -352,6 +353,18 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
   write-read r v ρ f lt =
     trans (cong (mod2 (bits (regW r))) (trans (self-by (role (regName r)) r v ρ) (cong (λ k → + mod2 k (+ v)) (wd-fits r f))))
           (trans (mod2-mod2 (bits (regW r)) (+ v)) (mod2-small (bits (regW r)) v lt))
+
+  -- A register with room in its name: written at least its width.
+  Room : Reg → Set
+  Room r = bits (regW r) ≤ wd r
+
+  fits-room : ∀ r → Fits r → Room r
+  fits-room r h = subst (bits (regW r) ≤_) (sym (wd-fits r h)) nle-refl
+
+  write-room : ∀ r v ρ → Room r → v < 2 ^ bits (regW r) → mod2 (bits (regW r)) (write r v ρ (regName r)) ≡ v
+  write-room r v ρ h lt =
+    trans (cong (mod2 (bits (regW r))) (self-by (role (regName r)) r v ρ))
+          (trans (LawsM.mod2-mod2 h v) (mod2-small (bits (regW r)) v lt))
 
   -- -------------------------------------------------------------------------
   -- What a write gives at each name
@@ -1191,6 +1204,9 @@ module ModelRF (cfg : LiveCfg) (rows : Rows) (W : String → Maybe ℕ) where
       ; part-write = part-write
       ; write-read = λ r v ρ _ f lt → write-read r v ρ f lt
       ; write-self = write-self
+      ; Room       = Room
+      ; fits-room  = fits-room
+      ; write-room = λ r v ρ _ h lt → write-room r v ρ h lt
       ; low-read   = low-read }
 
     -- -----------------------------------------------------------------------

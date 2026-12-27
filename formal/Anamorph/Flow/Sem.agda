@@ -125,6 +125,12 @@ record RegFile (cfg : LiveCfg) : Set₁ where
     write-read : ∀ r v ρ → Ok ρ → Fits r → v < 2 ^ bits (regW r) → mod2 (bits (regW r)) (write r v ρ (regName r)) ≡ v
     -- and written what it reads, nothing changes
     write-self : ∀ r ρ v n → Ok ρ → Fits r → mod2 (bits (regW r)) (ρ (regName r)) ≡ v → write r v ρ n ≡ ρ n
+    -- a register with room in its name (the name's width at least its own,
+    -- or the name of none): written, it reads as what was written (a
+    -- passed slot argument in the callee's file)
+    Room   : Reg → Set
+    fits-room  : ∀ r → Fits r → Room r
+    write-room : ∀ r v ρ → Ok ρ → Room r → v < 2 ^ bits (regW r) → mod2 (bits (regW r)) (write r v ρ (regName r)) ≡ v
     -- a part of a register no parts exactly make up is its low bits (the
     -- C28x's ARn of XARn: the views list a register's parts from the low
     -- bits up, and one that is not a split has the one)
