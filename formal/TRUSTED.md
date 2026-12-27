@@ -473,8 +473,14 @@ each depth, so they are no longer premises. Premises:
   where the clobbers are `Model.clobbersOf`, which the configuration and
   `IR.hs`'s `callClobbers` are, and its law `keptOk` holds, asked of
   every model in `test/Regs.hs`), what a function
-  returns overlaps neither (`retsPlain`), and sp0 is no machine register
-  (`sp0Out`): the convention checker's.
+  returns overlaps neither (`retsPlain`: proved of Program.hs's program
+  check, `retsPlainIn`, `Pipeline.FrameModel`'s `retsPlain-of`).
+- **sp0 is no machine register** (`sp0Virt`): it is one of the world's
+  virtual names (`Proto`'s `pVirtual`, as the flags are), which a jump
+  does not give its target. sp0 is the C code's frame base, which the
+  rewritten code reads the stack pointer through; no machine has it.
+  (It was `sp0Out`, sp0 among no configuration's names, which
+  propagation's configuration, of the code's names, breaks.)
 - **The stack pointer is at most 64 bits** (`B64`), the depth's width.
 - **The stack keeps every frame inside the address space** (`frameIn`:
   the `InFrame` above, for every function entered at an s0 in the
@@ -654,15 +660,26 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   `modelNs`) is a slot's, and that no region of (1) is named as one of
   them. The link's premises of names are then theorems (`ovR`, `ovV`,
   `sigNV`, `sigNS`, `pfresh`, `spNS`, `lkNS`, `mdNS`, `retNV`,
-  `selfPart`, `slotNC`, `clobNV`, `slotSelf`). Left as premises: the
-  signatures' parameters, the convention's registers and each function's
-  results (but slots) among those names (`sigIn`, `protoIn`, `retIn`:
-  they are the model's machine registers); the register file's widths
-  and room for the regions and slots (`fitsV`, `roomS`); the stack
-  pointer's width and push the convention's (`scW`, `pushP`, `spW21`);
-  no name `lcAll` lists is a slot's (`allNS`: a tail call keeps those
-  registers; the configuration's, given where framePass joins the
-  pipeline's chain).
+  `selfPart`, `slotNC`, `clobNV`, `slotSelf`). So are the signatures'
+  parameters, the convention's registers and each function's results
+  (but slots) among those names (`sigIn`, `retIn` of the check's
+  `sigsIn`, `retsIn` over the signatures the semantics reads; `protoIn`,
+  the convention's names among `ns`: `Pipeline.FrameModel`), and each
+  region's variable fitting its function's file (`fitsV`: Decompile.hs
+  checks a version naming every region, `regionsVersion`, at one width
+  per name with the others). Left as premises: room in the target's
+  file for each slot a call passes (`roomS`); the stack pointer's width
+  and push the convention's (`scW`, `pushP`, `spW21`).
+- **A slot is no machine register** (`virtNS`): every slot name is one
+  of the world's virtual names (`pVirtual`), which a jump does not give
+  its target, as for sp0 above: the slots are the C code's. (It was
+  `allNS`, no slot among the configuration's names, which propagation's
+  configuration, of the code's names, breaks.)
+- **The code's configuration**: Frame.hs runs framePass with a
+  configuration of no signatures and no names (`liveCfgA`), the theorem
+  with propagation's; framePass reads the model's fields alone, the same
+  in both (`Frame.Same`, `FrameModel.framePassA-model`), so the theorem
+  is of the code as run (`FrameWhole`'s `frame-eqH`).
 - **What a tail call returns** (`tails`, `Sem.Tails`' `TailsOK` of the
   input program): as every pass's link takes it (the pipeline's one
   property of its first version's targets, above). A function of (2) may
