@@ -17,10 +17,11 @@ module Disasm.Decompile.Frame
   , stackResults
   ) where
 
+import qualified Anamorph.Flow.Frame.Pass as AF
 import qualified Anamorph.Flow.Frame.Slots as AS
 import qualified Anamorph.Flow.Frame.Slots.Types as AT
 import qualified Anamorph.Flow.Frame.Sp as A
-import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine), dse)
+import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine))
 import qualified Anamorph.IR.Expr as AE (Expr(MemE), Reg(MkReg, regName), W(W16, W32, W64, W8))
 import qualified Anamorph.IR.Stmt as US (Block(bStart, bStmts, bTerm), namesE, succsOf)
 import           Data.List (nub, sort, sortOn, tails)
@@ -166,7 +167,7 @@ data OnStack = OnStack
 -- it leaves results in are written with those after it. @leaves@ are the
 -- results the function itself returns there.
 framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePass = framePassS False False
+framePass = framePassS False False []
 
 -- | 'framePass', in a program whose stack is the shared stack (plan 0.16,
 -- item 5) or not: in one, each call is told its callee's entry stack
@@ -174,20 +175,28 @@ framePass = framePassS False False
 -- And with the frame reached from outside it or not: the frame of a
 -- function whose callee's frame address escapes is, the callee's stack
 -- pointer being made of its own (what @va_arg@ reads so).
-framePassS :: Bool -> Bool -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePassS shared reached rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0) [] False Nothing []
+-- @rets@: the function's results, which each return is given (the Agda's
+-- `retsAnn`, framePass's first step: formal/Anamorph/Flow/Frame/Pass.agda).
+framePassS :: Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
+  Nothing -> Frame annotated [] M.empty M.empty [] annotated Nothing (0, 0) [] False Nothing []
   Just (SomeReg sp) -> withSp sp) { frBlocksU = map blockU bs0 }
   where
+   -- the results, as the Agda's registers, and the blocks with each return
+   -- given them
+   rsU = [ regU r | n <- rets, SomeReg r <- [someRegOf rm n] ]
+   annotated = blocksFrom bs0 (AF.retsAnn (toInteger unitBits) (rmStackDown rm) rsU (map blockU bs0))
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
-      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0) [] False Nothing []
-      -- the rewrite is the Agda's, with the offsets checked
-      -- (formal/Anamorph/Flow/Frame/Sp.agda, proved in Sp/Sound.agda)
-      Right offs -> case A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (map blockU bs0) of
-        Nothing -> Frame bs0 [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing []
-        Just us -> (finish (spRange offs bs0) (blocksFrom bs0 (L.dse cfgD us))) { frRewritten = us }
+      Left why   -> Frame annotated [] M.empty M.empty [] [] (Just why) (0, 0) [] False Nothing []
+      -- steps 1 and 2 are the Agda's, with the offsets checked
+      -- (formal/Anamorph/Flow/Frame/Pass.agda's framePre: Sp.agda, proved in
+      -- Sp/Sound.agda; dse by the pipeline's guard)
+      Right offs -> case AF.framePre (toInteger unitBits) (rmStackDown rm) cfgA cfgD scA (toInteger entry) (offsetsA offs) rsU (map blockU bs0) of
+        Nothing -> Frame annotated [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing []
+        Just us2 -> (finish offs (spRange offs bs0) (blocksFrom bs0 us2))
+                      { frRewritten = fromMaybe [] (A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (AF.retsAnn (toInteger unitBits) (rmStackDown rm) rsU (map blockU bs0))) }
     where
     cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                             , lcResults = \_ _ -> [], lcUnit = unitBits }
@@ -283,7 +292,7 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = (case someRegOf
 
     calleeSlots = osTakes . onStack
 
-    finish range atEntry =
+    finish offs range atEntry =
       let -- (a frame that never escapes keeps every store: a store that only
           -- makes room is a dead write of a region's variable, which the
           -- Agda's dse drops, proved; one that escapes, kept as memory,
@@ -458,7 +467,11 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = (case someRegOf
           -- (any region's variable: a dead write of one is dropped, a save's
           -- and a store that only made room alike)
           regionNs  = S.fromList (map AT.rgName regionsA)
-          viaAgda = if plain then fmap (L.dse cfgS . L.dse cfgS) (AS.slotsRewrite uA dA scA regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA) else Nothing
+          -- (the output the Agda's whole pass, framePassA: its steps 1 and 2
+          -- give bsA again; step 3 and its dse where the check takes it)
+          viaAgda = if plain && isJust (AS.slotsRewrite uA dA scA regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA)
+                    then Just (AF.framePassA uA dA cfgA cfgD cfgS scA (toInteger entry) (offsetsA offs) rsU (Just (regionsA, AT.MkFrameIO soA goA lsA deadA ownA)) (map blockU bs0))
+                    else Nothing
           bsA = map blockU bs1A
           -- the regions dead at each block's start (step 3's link, 3): the
           -- least sets the Agda's check takes, by iterating its own step
@@ -495,7 +508,7 @@ framePassS shared reached rm unitBits onStack leaves entry bs0 = (case someRegOf
        -- rewrite: its frame is the shared stack's, as an escaped one's
        -- (in pReached; here, the pass again as reached: not plain then).
        Nothing | plain ->
-        (framePassS shared True rm unitBits onStack leaves entry bs0)
+        (framePassS shared True rets rm unitBits onStack leaves entry bs0)
           { frNote = Just "the frame's slots fail the proved check: kept as memory" }
        Nothing ->
         Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits

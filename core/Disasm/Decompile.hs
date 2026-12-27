@@ -396,7 +396,7 @@ decompileWith isa sem img valid prog entry =
       slotsOf (T.SomeExpr t) = case t of
         T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
         _         -> OnStack [] []
-      frame    = framePassS (pShared prog) (entry `S.member` pReached prog) rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
+      frame    = framePassS (pShared prog) (entry `S.member` pReached prog) rets rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
       locals   = frLocals frame
       -- (no type is narrower than what an address holds: the C28x has no uint8_t)
       stypeHere k = stype k . max unitBits
@@ -404,10 +404,8 @@ decompileWith isa sem img valid prog entry =
       rm       = rm0
       rets     = maybe [] sigRets (sigAt entry)
       callersKnown = maybe False (\s -> sigCalled s || sigHandler s) (sigAt entry)
-      bs1      = [ case bTerm b of
-                     TTRet onStack -> b { bTerm = TTRet ([ T.Arg r (T.RegE r) | n <- rets, T.SomeReg r <- [someRegOf rm n] ] ++ onStack) }
-                     _       -> b
-                 | b <- frBlocks frame ]
+      -- (each return given the results: framePass's first step, the Agda's)
+      bs1      = frBlocks frame
       seeds    = modeDataflow rm entry bs1
       bs2p     = propagateAll rm entry seeds bs1
       -- the jump tables' cases no path takes dropped, then the blocks no
