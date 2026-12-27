@@ -32,6 +32,7 @@ module Disasm.Decompile
   ) where
 
 import qualified Anamorph.Flow.FixCall as FX
+import qualified Anamorph.Flow.Frame.Slots.Widths as AW (regionsVersion)
 import qualified Anamorph.Flow.Model.Cfg as AC
 import qualified Anamorph.Flow.Pipeline as PL
 import           Data.Char (isAlphaNum)
@@ -77,7 +78,7 @@ import           Disasm.Decompile.Flow
 import           Disasm.Decompile.Frame
   ( Frame
         ( frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frNote, frRewritten, frSaved,
-          frSlots, frSpRange )
+          frSlotCheck, frSlots, frSpRange )
   , OnStack(OnStack)
   , framePassS
   , isStackArg
@@ -487,7 +488,10 @@ decompileWith isa sem img valid prog entry =
       -- every version of the function at one width per name, the machine's
       -- registers at the model's: the register file the passes are proved
       -- over gives each name one (plan 0.16, item 6)
-      versions = frRewritten frame : map (map blockU) [ann, frAtEntry frame, frBlocks frame, bs1, bs2p, bs2, bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5, bsD6, bsD, bsW]
+      versions = regionsV : frRewritten frame : map (map blockU) [ann, frAtEntry frame, frBlocks frame, bs1, bs2p, bs2, bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5, bsD6, bsD, bsW]
+      -- (and step 3's regions, each its variable at its width, used or not:
+      -- the file gives every one of them a width, step 3's link's fitsV)
+      regionsV = AW.regionsVersion (maybe [] (\(_, _, (gs, _, _)) -> gs) (frSlotCheck frame))
       oneWidth bs | widthsOneOf rm versions bases = bs
                   | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own")
       -- which variables are pointers is known from here: those, and those a

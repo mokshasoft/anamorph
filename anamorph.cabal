@@ -41,6 +41,7 @@ library formal
       Anamorph.Flow.Frame.Sp
       Anamorph.Flow.Frame.Slots
       Anamorph.Flow.Frame.Slots.Types
+      Anamorph.Flow.Frame.Slots.Widths
       Anamorph.Flow.Model
       Anamorph.Flow.Model.Cfg
       Anamorph.Flow.Pipeline

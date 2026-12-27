@@ -87,8 +87,10 @@ import Anamorph.Flow.Bound.Link
 import Anamorph.Flow.Frame.Sp
 import Anamorph.Flow.Frame.Pass
 import Anamorph.Flow.Frame.Rets
+import Anamorph.Flow.Frame.Same
 import Anamorph.Flow.Frame.Slots
 import Anamorph.Flow.Frame.Slots.Types
+import Anamorph.Flow.Frame.Slots.Widths
 import Anamorph.Flow.Frame.Slots.Bytes
 import Anamorph.Flow.Frame.Slots.Region
 import Anamorph.Flow.Frame.Slots.Merge
@@ -154,6 +156,7 @@ import Anamorph.Flow.Frame.Rets.Link
 import Anamorph.Flow.Pipeline.Frame
 import Anamorph.Flow.Pipeline.FrameSlots
 import Anamorph.Flow.Pipeline.FrameWhole
+import Anamorph.Flow.Pipeline.FrameModel
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP
