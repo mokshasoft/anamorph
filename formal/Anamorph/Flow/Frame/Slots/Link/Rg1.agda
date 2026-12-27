@@ -403,6 +403,6 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
          → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
          → (σi : St) → PP.OkAt tv (regs σi) → PP.ArgsIn args avs σi
          → Σ (Name → ℤ) (λ ρ → PP.OkAt tv ρ × ((∀ n → isSlot n ≡ False → ρ n ≡ regs σi n) × (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ))))
-    rg1C {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , (ff , sa , ck , slin , tin) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) σi ok ai =
+    rg1C {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , (ff , sa , ck , slin , tin , _) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) σi ok ai =
       RC.gM k r e t c xs tv σ σi ve ve′ stc tin h1 h2 ok ai (λ kd hk cr i → roomS k r e t c xs tv kd hk tin cr i) (depthOf xs) refl
 

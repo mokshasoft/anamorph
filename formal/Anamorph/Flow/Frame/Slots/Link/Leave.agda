@@ -524,6 +524,6 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
             → ∀ y → aboveB (PP.callerBase σ args avs) y ≡ True
             → (∀ gr → In gr (HT.fst r) → (y ℕ.< baseOf (s0g g) gr) ⊎ (baseOf (s0g g) gr ℕ.+ nB (rgW gr) ℕ.≤ y))
             → ownRegion tv (PP.entrySp σ args avs c) y ≡ False
-    ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , (ff , sa , ck , slin , tin) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) FC y ab o =
+    ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , (ff , sa , ck , slin , tin , _) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) FC y ab o =
       OW.ownM k r e g t c xs tv σ ve h1 stc sa ff slin tin y o (case1 tv) refl FC ab
 

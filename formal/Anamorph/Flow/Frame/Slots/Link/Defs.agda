@@ -39,7 +39,7 @@ open import Data.Unit.Base using (⊤; tt)
 open import Data.Empty using (⊥)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Flow.Live using (lcOverlaps; lcSigs; lcClobbers)
-open import Anamorph.Flow.FixCall using (params; isSlot)
+open import Anamorph.Flow.FixCall using (params; isSlot; nameOff)
 open import Anamorph.Flow.Sem using (sigAt; done; cut; module Run; module RunCore; World)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fOut; fRet; fEnd; fCut; goTo)
 open import Anamorph.Flow.Frame.Slots.Ints using (nB; &&-l; &&-r; all-in; bits-nB)
@@ -249,8 +249,15 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   SlotsIn r (t , c , xs) = ∀ kd → depthOf xs ≡ HM.Just kd → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd)
                          → accessOk (HT.fst r) (HT.fst cr) (bytesOf (regW (HT.snd cr))) ≡ True
 
+  -- (the stack not wrapping) each passed slot, from the callee's entry
+  -- stack pointer, in the stack pointer's address space
+  NoWrapS : C1 → Site → St → List Reg → List ℕ → Conv → Set
+  NoWrapS r (t , c′ , xs) σ args avs c =
+    ∀ kd → depthOf xs ≡ HM.Just kd → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c′ kd) → ∀ o → nameOff (regName (HT.snd cr)) ≡ HM.Just o
+    → Σ ℕ (λ n → (+ PP.entrySp σ args avs c ℤ.+ o ≡ + n) × (n ℕ.+ nB (regW (HT.snd cr)) ℕ.≤ 2 ℕ.^ PP.spW))
+
   CallD : C1 → ℕ → G → Site → ℕ → St → List Reg → List ℕ → Conv → Set
-  CallD r k g x tv σ args avs c = CallK k g x tv σ args avs c × (SlotsIn r x × In (+ tv) (callTargets pointed (proj₁ x)))
+  CallD r k g x tv σ args avs c = CallK k g x tv σ args avs c × (SlotsIn r x × (In (+ tv) (callTargets pointed (proj₁ x)) × NoWrapS r x σ args avs c))
 
   -- arguments and slot arguments evaluated; from one of (2), alike and the
   -- same arguments
@@ -371,7 +378,7 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   c1-rok2 r (f , h , e) = f , h , &&-l (regionsOk (fBlocks f) (HT.fst r)) _ (proj₁ (rw-b (slotsOk sc (HT.fst r) (HT.fst (HT.snd r)) (fBlocks f)) (rw-just f r e)))
 
   -- the slots it leaves results in, of a function of (1): slot names
-  c1-lo2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → (leavesOk (HT.fst (HT.snd r)) && ownRegs (HT.fst (HT.snd r)) (HT.fst r)) ≡ True
+  c1-lo2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → (leavesOk (HT.fst (HT.snd r)) && (ownRegs (HT.fst (HT.snd r)) (HT.fst r) && regionsLinked (HT.fst (HT.snd r)) (HT.fst r))) ≡ True
   c1-lo2 r (f , h , e) =
     &&-r (all (blockOwn sc (HT.fst r) (HT.fst (HT.snd r))) (fBlocks f)) _
       (&&-r (all (blockLive sc (HT.fst r) (HT.fst (HT.snd r))) (fBlocks f)) _
@@ -382,12 +389,23 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   c1-lv2 r p = &&-l (leavesOk (HT.fst (HT.snd r))) _ (c1-lo2 r p)
 
   c1-or2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → ownRegs (HT.fst (HT.snd r)) (HT.fst r) ≡ True
-  c1-or2 r p = &&-r (leavesOk (HT.fst (HT.snd r))) _ (c1-lo2 r p)
+  c1-or2 r p = &&-l (ownRegs (HT.fst (HT.snd r)) (HT.fst r)) _ (&&-r (leavesOk (HT.fst (HT.snd r))) _ (c1-lo2 r p))
+
+  c1-lk2 : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → regionsLinked (HT.fst (HT.snd r)) (HT.fst r) ≡ True
+  c1-lk2 r p = &&-r (ownRegs (HT.fst (HT.snd r)) (HT.fst r)) _ (&&-r (leavesOk (HT.fst (HT.snd r))) _ (c1-lo2 r p))
 
   -- a region of a function of (1) at or above its sp0: an own slot
   or-own : ∀ tv r → case1 tv ≡ HM.Just r → ∀ gr → In gr (HT.fst r)
          → (leI (rgEnd gr) (+ 0) || any (λ cw → eqI (HT.fst cw) (rgOff gr) && eqW (HT.snd cw) (rgW gr)) (fiOwn (HT.fst (HT.snd r)))) ≡ True
   or-own tv r e gr i = all-in _ (HT.fst r) (c1-or2 r (mb-just (lookupM (+ tv) PP.byEntry) r e)) i
+
+  -- a region of a function of (1) named as a slot: at that offset
+  nm-off : ∀ tv r → case1 tv ≡ HM.Just r → ∀ gr → In gr (HT.fst r)
+         → HP.maybe True (λ o → eqI o (rgOff gr)) (nameOff (rgName gr)) ≡ True
+  nm-off tv r e gr i =
+    &&-l (HP.maybe True (λ o → eqI o (rgOff gr)) (nameOff (rgName gr))) _
+         (all-in (λ g → HP.maybe True (λ o → eqI o (rgOff g)) (nameOff (rgName g)) && ownAt (HT.fst (HT.snd r)) (HT.fst r) (rgOff g) (bytesOf (rgW g)))
+                 (HT.fst r) (c1-lk2 r (mb-just (lookupM (+ tv) PP.byEntry) r e)) i)
 
   lv-slot : ∀ tv r → case1 tv ≡ HM.Just r → ∀ l → In l (fiLeaves (HT.fst (HT.snd r))) → isSlot (regName (HT.snd l)) ≡ True
   lv-slot tv r e l i = all-in (λ l′ → isSlot (regName (HT.snd l′))) (fiLeaves (HT.fst (HT.snd r))) (c1-lv2 r (mb-just (lookupM (+ tv) PP.byEntry) r e)) i

@@ -305,7 +305,7 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
       -- region's bytes)
       (ai11 : ∀ {k r r′ g t c′ xs tv c σ args avs τ args′ avs′ σi} → case1 k ≡ HM.Just r → case1 tv ≡ HM.Just r′
             → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
-            → ∀ (ρ : Name → ℤ) → (∀ n → isSlot n ≡ False → ρ n ≡ regs σi n) → (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ))
+            → ∀ (ρ : Name → ℤ) → PP.OkAt tv ρ → (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ))
             → PQ.ArgsIn args′ avs′ (st (putVars tv (HT.fst r′) (baseOf (PP.entrySp σ args avs c)) σi ρ) (PQ.enterMem tv τ args′ avs′ c))) where
 
       sr-of : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
@@ -358,7 +358,7 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
       ent11 {k} {g} {t} {c′} {xs} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} r r′ e e′ C (eb , ok , ai , rs , r0 , li , mi , ps) =
         τ11 e r′ C σi ok ai ,
         ((λ _ → refl) , pv-ok tv (HT.fst r′) _ σi (ρ1 e C σi ok ai) (proj₁ (proj₂ (rg1 e C σi ok ai))) ,
-         ai11 e e′ C (eb , ok , ai , rs , r0 , li , mi , ps) (ρ1 e C σi ok ai) (eq1 e C σi ok ai) (proj₂ (proj₂ (proj₂ (rg1 e C σi ok ai)))) ,
+         ai11 e e′ C (eb , ok , ai , rs , r0 , li , mi , ps) (ρ1 e C σi ok ai) (proj₁ (proj₂ (rg1 e C σi ok ai))) (proj₂ (proj₂ (proj₂ (rg1 e C σi ok ai)))) ,
          subst (λ z → PQ.ReadsAs (pSp P) z (τ11 e r′ C σi ok ai)) (sym (es1 e C))
                (ra-tr (pSp P) _ σi (τ11 e r′ C σi ok ai) (fv11 e r′ e′ C σi ok ai _ (λ h hi q → pfresh tv r′ e′ h hi (inj₁ (sym q))) spNS) rs) ,
          subst (λ z → PQ.ReadsAs PQ.sp0R z (τ11 e r′ C σi ok ai)) (sym (es1 e C))

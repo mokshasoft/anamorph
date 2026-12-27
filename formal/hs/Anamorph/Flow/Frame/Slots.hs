@@ -536,12 +536,21 @@ ownRegs so gs
              (fiOwn so))
       gs
 
+regionsLinked :: FrameIO -> [Region] -> Bool
+regionsLinked so gs
+  = all
+      (\ g ->
+         maybe True (\ o -> (==) o (rgOff g)) (nameOff (rgName g)) &&
+           ownAt so gs (rgOff g) (bytesOf (rgW g)))
+      gs
+
 slotsOk :: SpCfg -> [Region] -> FrameIO -> [Block] -> Bool
 slotsOk sc gs so bs
   = regionsOk bs gs &&
       all (blockOkS sc gs so) bs &&
         all (blockLive sc gs so) bs &&
-          all (blockOwn sc gs so) bs && leavesOk so && ownRegs so gs
+          all (blockOwn sc gs so) bs &&
+            leavesOk so && ownRegs so gs && regionsLinked so gs
 
 slotsRewrite ::
              SpCfg -> [Region] -> FrameIO -> [Block] -> Maybe [Block]
@@ -657,14 +666,6 @@ callerSlotsOk push down pointed own isC2 so bs
   = all
       (\ b -> all (stmtSlotsOk push down pointed own isC2 so) (bStmts b))
       bs
-
-regionsLinked :: FrameIO -> [Region] -> Bool
-regionsLinked so gs
-  = all
-      (\ g ->
-         maybe True (\ o -> (==) o (rgOff g)) (nameOff (rgName g)) &&
-           ownAt so gs (rgOff g) (bytesOf (rgW g)))
-      gs
 
 linkOk ::
        (Conv -> Integer) ->

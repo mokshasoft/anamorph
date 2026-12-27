@@ -542,8 +542,16 @@ ownRegs : FrameIO → List Region → Bool
 ownRegs so gs = all (λ g → leI (rgEnd g) 0 || any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (fiOwn so)) gs
 {-# COMPILE AGDA2HS ownRegs #-}
 
+-- The callee's side: a region named as a slot (`stk.c`, an incoming one)
+-- is at that offset, so a call's slot argument of its name is its bytes;
+-- and every region not wholly below sp0 is one of its own slots, which
+-- each call's slots cover (b).
+regionsLinked : FrameIO → List Region → Bool
+regionsLinked so gs = all (λ g → maybe True (λ o → eqI o (rgOff g)) (nameOff (rgName g)) && ownAt so gs (rgOff g) (bytesOf (rgW g))) gs
+{-# COMPILE AGDA2HS regionsLinked #-}
+
 slotsOk : SpCfg → List Region → FrameIO → List Block → Bool
-slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs && all (blockLive sc gs so) bs && (all (blockOwn sc gs so) bs && (leavesOk so && ownRegs so gs))
+slotsOk sc gs so bs = regionsOk bs gs && all (blockOkS sc gs so) bs && all (blockLive sc gs so) bs && (all (blockOwn sc gs so) bs && (leavesOk so && (ownRegs so gs && regionsLinked so gs)))
 {-# COMPILE AGDA2HS slotsOk #-}
 
 -- The step: checked, or the blocks as they were.
@@ -650,13 +658,6 @@ callerSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → Li
 callerSlotsOk push down pointed own isC2 so bs = all (λ b → all (stmtSlotsOk push down pointed own isC2 so) (bStmts b)) bs
 {-# COMPILE AGDA2HS callerSlotsOk #-}
 
--- The callee's side: a region named as a slot (`stk.c`, an incoming one)
--- is at that offset, so a call's slot argument of its name is its bytes;
--- and every region not wholly below sp0 is one of its own slots, which
--- each call's slots cover (b).
-regionsLinked : FrameIO → List Region → Bool
-regionsLinked so gs = all (λ g → maybe True (λ o → eqI o (rgOff g)) (nameOff (rgName g)) && ownAt so gs (rgOff g) (bytesOf (rgW g))) gs
-{-# COMPILE AGDA2HS regionsLinked #-}
 
 -- the program's check of a function of (1)
 linkOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → List Region → FrameIO → List Block → Bool
