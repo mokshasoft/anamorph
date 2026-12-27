@@ -57,9 +57,9 @@ elem-in y (z ∷ ys) in-here      = subst (λ b → (b || elem y ys) ≡ True) (
 elem-in y (z ∷ ys) (in-there i) = or-r (y HP.== z) (elem-in y ys i)
 
 module SlotsTopComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
-  (frOf : Func → Maybe (List Region HT.× FrameIO)) (push : Conv → Integer) where
+  (frOf : Func → Maybe (List Region HT.× FrameIO)) (push : Conv → Integer) (ns : List String) where
 
-  open SlotsComp cfg F RFof P E progP sc frOf push
+  open SlotsComp cfg F RFof P E progP sc frOf push ns
 
   module OkF (ok : okP ≡ True) where
     open Ok ok

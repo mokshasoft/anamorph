@@ -1,0 +1,49 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
+--
+-- framePass step 3, no frame taken (Program.hs, the program's check
+-- failing): the output program is the input, the identity. (Apart from
+-- Link/Defs.agda: what opens Defs stays as small as it was.)
+module Anamorph.Flow.Frame.Slots.Link.None where
+
+open import Haskell.Prelude using (Bool; True; False; List; []; _∷_; Integer)
+import Haskell.Prelude as HP
+import Haskell.Prim.Maybe as HM
+import Haskell.Prim.Tuple as HT
+open import Data.Nat.Base using (ℕ)
+open import Data.Integer.Base using (+_)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; cong₂)
+import Data.Bool.Base as DB
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt
+open import Anamorph.Prim.Names using (lookupM)
+open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Sem using (Floats; RegFile)
+open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Flow.Frame.Sp using (SpCfg)
+open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
+
+module SlotsNone (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+  (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
+  open SlotsDefs cfg F RFof P E progP sc frOf closed push pointed own isC2 using (slotFun; progQ)
+
+  rw-none2 : ∀ (b : Bool) f → frOf f ≡ HM.Nothing
+           → (DB.if b then HM.maybe HM.Nothing (λ gso → HM.maybe HM.Nothing (λ us → HM.Just (HT.fst gso HT., (HT.snd gso HT., us))) (slotsRewrite sc (HT.fst gso) (HT.snd gso) (fBlocks f))) (frOf f) else HM.Nothing) ≡ HM.Nothing
+  rw-none2 True  f h = cong (HM.maybe HM.Nothing (λ gso → HM.maybe HM.Nothing (λ us → HM.Just (HT.fst gso HT., (HT.snd gso HT., us))) (slotsRewrite sc (HT.fst gso) (HT.snd gso) (fBlocks f)))) h
+  rw-none2 False f h = refl
+
+  fun-none : ∀ f → frOf f ≡ HM.Nothing → slotFun f ≡ f
+  fun-none f h = cong (HM.maybe f (λ r → MkFunc (fEntry f) (HT.snd (HT.snd r)) (fRets f))) (rw-none2 (pDown P) f h)
+
+  map-none : ∀ (fs : List Func) → (∀ f → frOf f ≡ HM.Nothing) → HP.map slotFun fs ≡ fs
+  map-none []       h = refl
+  map-none (f ∷ fs) h = cong₂ _∷_ (fun-none f (h f)) (map-none fs h)
+
+  prog-none : (∀ f → frOf f ≡ HM.Nothing) → progQ ≡ progP
+  prog-none h = map-none progP h

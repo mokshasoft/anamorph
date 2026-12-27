@@ -23,6 +23,10 @@ viewOf ((w, ps) : rs) r
   = if (Prelude.==) r w then Just (w : ps, ps) else
       if elem r ps then Just ([r, w], []) else viewOf rs r
 
+rowNames :: Rows -> [String]
+rowNames [] = []
+rowNames ((w, ps) : rs) = w : (ps ++ rowNames rs)
+
 overlapsOf :: Rows -> String -> [String]
 overlapsOf rs n = maybe [n] (\ r -> fst r) (viewOf rs n)
 

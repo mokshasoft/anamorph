@@ -604,8 +604,8 @@ function's own entry and results (the versions are of the function).
 
 ## framePass, the slots to variables (step 3): premises of its theorem
 
-`Flow.Frame.Slots.Link.TopComp` (`SlotsTopComp.OkF.progSimOk`,
-`outsideOk`). Where the extracted program check `progSlotsOk` passes
+`Flow.Frame.Slots.Link.Final` (`SlotsFinal.progSimFinal`,
+`outsideFinal`; `Link.TopComp` before the names). Where the extracted program check `progSlotsOk` passes
 (Program.hs's final gate: every function closed, call targets canonical,
 no call argument named as a region, each function of (1) passing
 `linkOk` with the program's entries, own slots and functions of (2), no
@@ -629,16 +629,20 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   frame in the address space and below its callers' (`FrameFits`,
   `FrameDisc`). This is the correction of item 5's discipline for frames
   that never escape; tested by `propFrame` and the corpus round trip.
-- **The configuration's names** (to become a check, plan 0.16 §3): the
-  regions' names none of the register model's names, overlaps,
-  signatures' parameters, clobbers, the convention's registers or a
-  function's results (`ovR`, `ovV`, `sigNV`, `pfresh`, `clobNV`,
-  `retNV`); no model register a slot's name (`sigNS`, `spNS`, `lkNS`,
-  `mdNS`, `slotNC`, `slotSelf`); `selfPart`; the register file's room
-  and widths for the regions and slots (`fitsV`, `roomS`); the stack
-  pointer's width and push agreeing with the convention (`scW`,
-  `pushP`, `spW21`). Frame.hs names regions `stk.`/local names the
-  models do not use.
+- **The configuration's names** (`Link.Names`, `Link.Final`): for the
+  register model's configuration (`cfg ≡ liveCfgOf md p`, as the
+  pipeline's), the check also asks that no name of `ns` (Model.Cfg's
+  `modelNames`: the rows', the caller-save and machine registers; and the
+  convention's stack pointer, link and mode registers, Program.hs's
+  `modelNs`) is a slot's, and that no region of (1) is named as one of
+  them. The link's premises of names are then theorems (`ovR`, `ovV`,
+  `sigNV`, `sigNS`, `pfresh`, `spNS`, `lkNS`, `mdNS`, `retNV`,
+  `selfPart`, `slotNC`, `clobNV`, `slotSelf`). Left as premises: the
+  signatures' parameters, the convention's registers and each function's
+  results (but slots) among those names (`sigIn`, `protoIn`, `retIn`:
+  they are the model's machine registers); the register file's widths
+  and room for the regions and slots (`fitsV`, `roomS`); the stack
+  pointer's width and push the convention's (`scW`, `pushP`, `spW21`).
 - Where `progSlotsOk` fails, no function is of (1): the program is as it
   was (the identity).
 

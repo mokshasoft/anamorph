@@ -759,7 +759,19 @@ distinctI :: [Integer] -> Bool
 distinctI [] = True
 distinctI (x : xs) = not (elem x xs) && distinctI xs
 
-progSlotsOk :: (Conv -> Integer) -> [ProgFn] -> Bool
-progSlotsOk push fs
-  = distinctI (progKeys fs) && all (fnSlotsOk push fs) fs
+namesClean :: [String] -> Bool
+namesClean ns = all (\ n -> not (isSlot n)) ns
+
+regionsFresh :: [String] -> [Region] -> Bool
+regionsFresh ns gs = all (\ g -> not (elem (rgName g) ns)) gs
+
+fnNamesOk :: [String] -> ProgFn -> Bool
+fnNamesOk ns f
+  = maybe True (\ gso -> regionsFresh ns (fst gso)) (snd (snd f))
+
+progSlotsOk :: (Conv -> Integer) -> [String] -> [ProgFn] -> Bool
+progSlotsOk push ns fs
+  = distinctI (progKeys fs) &&
+      all (fnSlotsOk push fs) fs &&
+        namesClean ns && all (fnNamesOk ns) fs
 

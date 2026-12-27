@@ -766,6 +766,22 @@ distinctI []       = True
 distinctI (x ∷ xs) = not (elem x xs) && distinctI xs
 {-# COMPILE AGDA2HS distinctI #-}
 
-progSlotsOk : (Conv → Integer) → List ProgFn → Bool
-progSlotsOk push fs = distinctI (progKeys fs) && all (fnSlotsOk push fs) fs
+-- The names (plan 0.16 §3, the link's names): ns the register model's
+-- (Model.Cfg's modelNames: the rows', the caller-save and machine
+-- registers) and the convention's registers; none a slot's name, and none
+-- a region's of a function of (1).
+namesClean : List String → Bool
+namesClean ns = all (λ n → not (isSlot n)) ns
+{-# COMPILE AGDA2HS namesClean #-}
+
+regionsFresh : List String → List Region → Bool
+regionsFresh ns gs = all (λ g → not (elem (rgName g) ns)) gs
+{-# COMPILE AGDA2HS regionsFresh #-}
+
+fnNamesOk : List String → ProgFn → Bool
+fnNamesOk ns f = maybe True (λ gso → regionsFresh ns (fst gso)) (snd (snd f))
+{-# COMPILE AGDA2HS fnNamesOk #-}
+
+progSlotsOk : (Conv → Integer) → List String → List ProgFn → Bool
+progSlotsOk push ns fs = distinctI (progKeys fs) && (all (fnSlotsOk push fs) fs && (namesClean ns && all (fnNamesOk ns) fs))
 {-# COMPILE AGDA2HS progSlotsOk #-}

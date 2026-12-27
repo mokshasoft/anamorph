@@ -15,7 +15,7 @@
 -- a function of (1)'s own slots its frame's (`ownEq`).
 module Anamorph.Flow.Frame.Slots.Link.Comp where
 
-open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; any; elem; List; []; _∷_; Integer; Maybe; Just; Nothing; maybe; if_then_else_; _==_; iEqInteger; fst; snd; _×_; _,_)
+open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; any; elem; List; []; _∷_; Integer; String; Maybe; Just; Nothing; maybe; if_then_else_; _==_; iEqInteger; fst; snd; _×_; _,_)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -49,6 +49,7 @@ open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Anamorph.Flow.Prop.Splits using (null-nil)
 open import Anamorph.Flow.Prop.Seeds using (in-map′; pair-inj; lookup-at; pairs-keyed; lookup-key)
 open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.None using (module SlotsNone)
 import Data.Bool.Base as DB
 
 -- ---------------------------------------------------------------------------
@@ -120,7 +121,10 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   -- Program.hs's frames (Frame.hs's; none where it puts the frame on the
   -- shared stack)
   (frOf : Func → Maybe (List Region × FrameIO))
-  (push : Conv → Integer) where
+  (push : Conv → Integer)
+  -- the names no region of (1) has (Program.hs: the register model's and
+  -- the convention's registers)
+  (ns : List String) where
 
   byE : _
   byE = Prog.byEntry cfg F RFof P E progP
@@ -138,7 +142,7 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   fsP = HP.map toFn progP
 
   okP : Bool
-  okP = progSlotsOk push fsP
+  okP = progSlotsOk push ns fsP
 
   -- the frames step 3 takes: Program.hs's where the program passes
   frC : Func → Maybe (List Region × FrameIO)
@@ -192,10 +196,19 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   rwN bs True  m h = rwN2 bs m h
   rwN bs False m h = refl
 
+  -- the program's check failing: no frame taken, the output the input
+  frC-none : okP ≡ False → ∀ f → frC f ≡ Nothing
+  frC-none e f = if-F′ okP e
+
+  progId : okP ≡ False
+         → (closed′ : ∀ tv f → lookupM (+ tv) byE ≡ Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+         → SlotsDefs.progQ cfg F RFof P E progP sc frC closed′ push pointedC ownC isC2C ≡ progP
+  progId e cl = SlotsNone.prog-none cfg F RFof P E progP sc frC cl push pointedC ownC isC2C (frC-none e)
+
   module Ok (ok : okP ≡ True) where
 
     fnOk : ∀ f → In f progP → fnSlotsOk push fsP (toFn f) ≡ True
-    fnOk f i = all-in (fnSlotsOk push fsP) fsP (&&-r (distinctI (progKeys fsP)) _ ok) (in-map′ toFn f progP i)
+    fnOk f i = all-in (fnSlotsOk push fsP) fsP (&&-l (all (fnSlotsOk push fsP) fsP) _ (&&-r (distinctI (progKeys fsP)) _ ok)) (in-map′ toFn f progP i)
 
     -- every function closed
     closedC : ∀ tv f → lookupM (+ tv) byE ≡ Just f → closedOk (fEntry f) (fBlocks f) ≡ True
@@ -303,3 +316,14 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
           bi)
         si
 
+
+    -- the names: none of ns a slot's, and a function of (1)'s regions'
+    -- none of ns
+    nsClean : namesClean ns ≡ True
+    nsClean = &&-l (namesClean ns) _ (&&-r (all (fnSlotsOk push fsP) fsP) _ (&&-r (distinctI (progKeys fsP)) _ ok))
+
+    fresh1 : ∀ k r f → case1 k ≡ Just r → lookupM (+ k) byE ≡ Just f → regionsFresh ns (fst r) ≡ True
+    fresh1 k r f e h =
+      subst (λ m → maybe True (λ (gso : List Region × FrameIO) → regionsFresh ns (fst gso)) m ≡ True)
+            (rwFrJ f r (trans (sym (case1-of k f h)) e))
+            (all-in (fnNamesOk ns) fsP (&&-r (namesClean ns) _ (&&-r (all (fnSlotsOk push fsP) fsP) _ (&&-r (distinctI (progKeys fsP)) _ ok))) (in-map′ toFn f progP (inP k f h)))

@@ -33,6 +33,12 @@ viewOf ((w , ps) ∷ rs) r =
 {-# COMPILE AGDA2HS viewOf #-}
 
 -- The names sharing any bits with r (r included).
+-- every name of the rows: each row's and its parts'
+rowNames : Rows → List String
+rowNames []              = []
+rowNames ((w , ps) ∷ rs) = w ∷ ps ++ rowNames rs
+{-# COMPILE AGDA2HS rowNames #-}
+
 overlapsOf : Rows → String → List String
 overlapsOf rs n = maybe (n ∷ []) fst (viewOf rs n)
 {-# COMPILE AGDA2HS overlapsOf #-}

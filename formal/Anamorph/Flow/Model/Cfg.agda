@@ -26,7 +26,7 @@ open import Anamorph.Prim.Names using (NameSet; unionN)
 open import Anamorph.Prim.Names.Laws using (_∈N_; eqS; ∈-unionˡ)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.FixCall using (Sigs)
-open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; clobbersOf; convOwn; convKeeps; rowsOk)
+open import Anamorph.Flow.Model using (Rows; rowNames; overlapsOf; partsOf; splitOf; clobbersOf; convOwn; convKeeps; rowsOk)
 open import Anamorph.Flow.Pipeline using (MidCfg; MkMidCfg; mcLiveR; mcLiveF; mcFold)
 open import Anamorph.Flow.Sep using (SepCfg)
 open import Anamorph.Flow.Fold using (FoldCfg; MkFoldCfg; fcLive)
@@ -89,6 +89,12 @@ machResults : (String → Maybe Reg) → List Reg → List Reg
 machResults _  []       = []
 machResults at (r ∷ rs) = consM (machRes r (at (regName r))) (machResults at rs)
 {-# COMPILE AGDA2HS machResults #-}
+
+-- the model's names: its rows', and the caller-save and machine registers
+-- (a call's clobbers among the last two: clobbersOf)
+modelNames : ModelCfg → List String
+modelNames m = rowNames (mdRows m) ++ (mdSave m ++ mdRegs m)
+{-# COMPILE AGDA2HS modelNames #-}
 
 liveCfgOf : ModelCfg → FnCfg → LiveCfg
 liveCfgOf m p = MkLiveCfg

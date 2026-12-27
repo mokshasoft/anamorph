@@ -33,6 +33,7 @@ module Disasm.Decompile.Program
   ) where
 
 import qualified Anamorph.Flow.Frame.Slots as AS (progSlotsOk, reachedOk)
+import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
@@ -68,6 +69,7 @@ import           Disasm.Decompile.Flow
   , expandLive
   , liveIn
   , liveness
+  , modelCfgA
   , predMap
   , stmtNames
   , termRegs
@@ -85,7 +87,8 @@ import           Disasm.IR
   ( Handler(hdReturn, hdVector)
   , RegModel
         ( rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCodeBits, rmCodePtr, rmFloatReg,
-          rmHandler, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs, rmSP, rmVirtual )
+          rmHandler, rmLinkReg, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmVirtual )
   , callClobbers
   , callPushes
   , pairSecond
@@ -187,7 +190,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                   r = fixR r0
               in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
                                  (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
-                    && AS.progSlotsOk (callPushes rm . convB) [ progFn r f | f <- M.keys blocksOf ]
+                    && AS.progSlotsOk (callPushes rm . convB) modelNs [ progFn r f | f <- M.keys blocksOf ]
                    then r else M.keysSet blocksOf
     -- a function with slots of its own (stack arguments it reads, results
     -- it leaves) called by one of (2), or by one through a pointer: of (2)
@@ -205,6 +208,9 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
       Just f -> isNothing (frSlotCheck (frameWith taken f))
       Nothing -> False
     ownAll e = maybe [] (\(_, o, _) -> o) (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
+    -- the names no region of (1) may have (the Agda's check, step 3's
+    -- link): the register model's, and the convention's registers
+    modelNs = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure (rmSP rm) ++ maybe [] pure (rmLinkReg rm) ++ modes
     -- the program's check (the Agda's, progSlotsOk) of a choice: each
     -- function's blocks, and its regions and lists if of (1)
     progFn r f = let fr = frameWith taken f

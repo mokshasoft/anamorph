@@ -10,6 +10,7 @@ import           Anamorph.Flow.Model
   , convOwn
   , overlapsOf
   , partsOf
+  , rowNames
   , rowsOk
   , splitOf
   )
@@ -45,6 +46,9 @@ machResults :: (String -> Maybe Reg) -> [Reg] -> [Reg]
 machResults _ [] = []
 machResults at (r : rs)
   = consM (machRes r (at (regName r))) (machResults at rs)
+
+modelNames :: ModelCfg -> [String]
+modelNames m = rowNames (mdRows m) ++ mdSave m ++ mdRegs m
 
 liveCfgOf :: ModelCfg -> FnCfg -> LiveCfg
 liveCfgOf m p
