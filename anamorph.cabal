@@ -37,6 +37,7 @@ library formal
       Anamorph.Flow.Control
       Anamorph.Flow.Bound
       Anamorph.Flow.Frame.Pass
+      Anamorph.Flow.Frame.Rets
       Anamorph.Flow.Frame.Sp
       Anamorph.Flow.Frame.Slots
       Anamorph.Flow.Frame.Slots.Types

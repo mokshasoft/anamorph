@@ -5,9 +5,9 @@
 --
 -- framePass as one function (plan 0.16, section 3, "framePass into the
 -- chain"), of the steps proved each: every return given the function's
--- results (`retsAnn`, the semantics reads a return's arguments), the
--- stack pointer's rewrite (step 1, Sp), dse (step 2) by the guard the
--- pipeline's dse has (`kept`: every return gives the results, so dse's
+-- results (Rets.agda's `retsAnn`, checked: the semantics reads a
+-- return's arguments), the stack pointer's rewrite (step 1, Sp), dse
+-- (step 2) by the guard the pipeline's dse has (`kept`: every return gives the results, so dse's
 -- theorem holds without a premise of them), the slots to variables
 -- (step 3, Slots, where Frame.hs gives the frame's regions and the
 -- program's check takes the function), and dse twice (step 3b: the saves
@@ -31,24 +31,15 @@ open import Anamorph.Flow.Live using (LiveCfg; dse)
 open import Anamorph.Flow.Pipeline using (kept)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; spRewrite)
 open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
-open import Anamorph.Flow.Frame.Slots u dn using (slotsRewrite)
-
--- A return given the results, each its own register, before what it
--- gives already (the results left in stack slots).
-retTerm : List Reg → Term → Term
-retTerm rs (TRet xs) = TRet (map (λ r → MkArg r (RegE r)) rs ++ xs)
-retTerm _  t         = t
-{-# COMPILE AGDA2HS retTerm #-}
-
-retsAnn : List Reg → List Block → List Block
-retsAnn rs bs = map (λ b → MkBlock (bStart b) (bStmts b) (retTerm rs (bTerm b))) bs
-{-# COMPILE AGDA2HS retsAnn #-}
+import Anamorph.Flow.Frame.Slots as AS
+open AS u dn using (slotsRewrite)
+open import Anamorph.Flow.Frame.Rets using (retsAnn)
 
 -- Steps 1 and 2 (what Frame.hs's analysis of the slots reads), or nothing
 -- where the stack pointer's offsets fail their check.
 framePre : LiveCfg → LiveCfg → SpCfg → Integer → AddrMap SpAt → List Reg → List Block → Maybe (List Block)
 framePre cfgA cfgD sc entry offs rs bs =
-  fmap (kept True cfgD (map regName rs) (dse cfgD)) (spRewrite cfgA sc entry offs (retsAnn rs bs))
+  fmap (kept True cfgD (map regName rs) (dse cfgD)) (spRewrite cfgA sc entry offs (retsAnn cfgA rs bs))
 {-# COMPILE AGDA2HS framePre #-}
 
 -- Step 3 with its dse, where the function has a frame of its own (case
@@ -64,5 +55,5 @@ frameSlots cfgS sc rets fr b2 =
 framePassA : LiveCfg → LiveCfg → LiveCfg → SpCfg → Integer → AddrMap SpAt → List Reg
            → Maybe (List Region × FrameIO) → List Block → List Block
 framePassA cfgA cfgD cfgS sc entry offs rs fr bs =
-  maybe (retsAnn rs bs) (frameSlots cfgS sc (map regName rs) fr) (framePre cfgA cfgD sc entry offs rs bs)
+  maybe (retsAnn cfgA rs bs) (frameSlots cfgS sc (map regName rs) fr) (framePre cfgA cfgD sc entry offs rs bs)
 {-# COMPILE AGDA2HS framePassA #-}

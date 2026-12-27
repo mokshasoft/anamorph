@@ -18,6 +18,7 @@ module Disasm.Decompile.Frame
   ) where
 
 import qualified Anamorph.Flow.Frame.Pass as AF
+import qualified Anamorph.Flow.Frame.Rets as AR
 import qualified Anamorph.Flow.Frame.Slots as AS
 import qualified Anamorph.Flow.Frame.Slots.Types as AT
 import qualified Anamorph.Flow.Frame.Sp as A
@@ -176,7 +177,7 @@ framePass = framePassS False False []
 -- function whose callee's frame address escapes is, the callee's stack
 -- pointer being made of its own (what @va_arg@ reads so).
 -- @rets@: the function's results, which each return is given (the Agda's
--- `retsAnn`, framePass's first step: formal/Anamorph/Flow/Frame/Pass.agda).
+-- `retsAnn`, framePass's first step: formal/Anamorph/Flow/Frame/Rets.agda).
 framePassS :: Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
 framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
   Nothing -> Frame annotated [] M.empty M.empty [] annotated Nothing (0, 0) [] False Nothing []
@@ -185,7 +186,9 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
    -- the results, as the Agda's registers, and the blocks with each return
    -- given them
    rsU = [ regU r | n <- rets, SomeReg r <- [someRegOf rm n] ]
-   annotated = blocksFrom bs0 (AF.retsAnn (toInteger unitBits) (rmStackDown rm) rsU (map blockU bs0))
+   annotated = blocksFrom bs0 (AR.retsAnn cfgA rsU (map blockU bs0))
+   cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
+                           , lcResults = \_ _ -> [], lcUnit = unitBits }
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
@@ -196,10 +199,8 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
       Right offs -> case AF.framePre (toInteger unitBits) (rmStackDown rm) cfgA cfgD scA (toInteger entry) (offsetsA offs) rsU (map blockU bs0) of
         Nothing -> Frame annotated [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing []
         Just us2 -> (finish offs (spRange offs bs0) (blocksFrom bs0 us2))
-                      { frRewritten = fromMaybe [] (A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (AF.retsAnn (toInteger unitBits) (rmStackDown rm) rsU (map blockU bs0))) }
+                      { frRewritten = fromMaybe [] (A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (AR.retsAnn cfgA rsU (map blockU bs0))) }
     where
-    cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
-                            , lcResults = \_ _ -> [], lcUnit = unitBits }
     scA = A.MkSpCfg (L.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
     -- Every use of a register that holds a frame address now says so itself.
     -- A write of one that nothing reads any more goes, or it would count as
