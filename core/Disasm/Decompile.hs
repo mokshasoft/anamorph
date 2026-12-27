@@ -136,6 +136,7 @@ import           Disasm.Decompile.Program
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
   , buildProgram
+  , progCheck
   , pShared
   , sigOf
   )
@@ -254,13 +255,20 @@ analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
-decompileFrom prog form isa img notes entries = case isaSem isa of
+decompileFrom prog0 form isa img notes entries = case isaSem isa of
   Nothing  -> Left ("no decompiler semantics for ISA " ++ isaName isa)
   Just _ | e : _ <- filter (not . inImage img) entries -> Left ("0x" ++ showHex e " is not in the image")
-  Just _ | e : _ <- filter (`S.notMember` pFuncs prog) entries -> Left ("the analysis was not made for a function at 0x" ++ showHex e "")
-  Just sem -> do
+  Just _ | e : _ <- filter (`S.notMember` pFuncs prog0) entries -> Left ("the analysis was not made for a function at 0x" ++ showHex e "")
+  Just sem0 -> do
     valid <- checkNotes (unitOf isa) notes
-    let fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
+    let sem  = sem0
+        -- the program's check again, of the functions as they are printed
+        -- (the theorem's okP, Pipeline/FrameWhole.agda: of framePass's third
+        -- version): if it fails, no frame is step 3's (every frame the
+        -- shared stack's), as when the analysis's check fails
+        prog = if pReached prog0 == pFuncs prog0 || progCheck isa sem prog0 (snd . finalFrameAnn isa sem img prog0)
+                 then prog0 else prog0 { pReached = pFuncs prog0 }
+        fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
         gl   = mconcat [ g | (_, (_, g, _)) <- fs ]
         solved = solvedPointers (unitOf isa) (semRegs sem) (validNotes valid) gl
@@ -382,21 +390,34 @@ data Rendered = Rendered
 -- | One function: what it says about the globals it uses; and its
 -- prototype and its text, given what all the functions printed say (the
 -- globals, and 'solvedPointers').
-decompileWith :: Isa -> Semantics -> Image -> Valid -> Program -> Word64 -> (Maybe String, Globals, Globals -> Solved -> Rendered)
-decompileWith isa sem img valid prog entry =
+-- | A function's code with its calls annotated, and its frame
+-- (framePass, which decompileWith continues from): what the program's
+-- check reads ('progCheck').
+finalFrameAnn :: Isa -> Semantics -> Image -> Program -> Word64 -> ([TBlock], Frame)
+finalFrameAnn isa sem img prog entry =
   let rm0      = semRegs sem
-      notes    = validNotes valid
       unitBits = unitOf isa
       raw      = maybe id withoutOwn handler (functionCode isa sem (pFuncs prog) img entry)
       handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
       -- (what the compiler does in every interrupt handler itself)
       withoutOwn h bs = [ b { bStmts = filter (\s -> case s of { T.Intrinsic i -> i `notElem` hdReturn h : hdCompiler h; _ -> True }) (bStmts b) } | b <- bs ]
-      sigAt    = sigOf prog
       ann      = annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) raw
       slotsOf (T.SomeExpr t) = case t of
         T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
         _         -> OnStack [] []
       frame    = framePassS (pShared prog) (entry `S.member` pReached prog) rets rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
+      sigAt    = sigOf prog
+      rets     = maybe [] sigRets (sigAt entry)
+  in (ann, frame)
+
+decompileWith :: Isa -> Semantics -> Image -> Valid -> Program -> Word64 -> (Maybe String, Globals, Globals -> Solved -> Rendered)
+decompileWith isa sem img valid prog entry =
+  let rm0      = semRegs sem
+      notes    = validNotes valid
+      unitBits = unitOf isa
+      sigAt    = sigOf prog
+      (ann, frame) = finalFrameAnn isa sem img prog entry
+      handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
       locals   = frLocals frame
       -- (no type is narrower than what an address holds: the C28x has no uint8_t)
       stypeHere k = stype k . max unitBits

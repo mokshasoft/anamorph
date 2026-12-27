@@ -29,6 +29,7 @@ module Disasm.Decompile.Program
   , callersOf
   , pShared
   , buildProgram
+  , progCheck
   , paramsOf
   ) where
 
@@ -164,6 +165,27 @@ pShared = not . S.null . pReached
 callersOf :: Program -> Word64 -> [Word64]
 callersOf p f = [ c | (c, gs) <- M.toList (pCalls p), f `elem` gs, c /= f ]
 
+-- | The names no region of (1) may have (the Agda's check, step 3's
+-- link): the register model's, and the convention's registers.
+checkNames :: RegModel -> Int -> [String]
+checkNames rm unitBits = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure (rmSP rm) ++ maybe [] pure (rmLinkReg rm)
+                         ++ rmModes rm ++ map fst (rmModesAtCalls rm)
+
+-- | The program's check (the Agda's progSlotsOk, the theorem's okP) of
+-- the functions as they are printed: each function's code after
+-- framePass's first two steps ('frBlocksU', the theorem's third version)
+-- and, where step 3 takes its frame (not reached), its regions and lists.
+progCheck :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> Bool
+progCheck isa sem prog frameOf =
+  AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) [ fn f | f <- S.toList (pFuncs prog) ]
+  where
+    rm = semRegs sem
+    unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
+    fn f = let fr = frameOf f
+           in (toInteger f, (frBlocksU fr, case frSlotCheck fr of
+                                             Just (_, _, (gs, so, _)) | f `S.notMember` pReached prog -> Just (gs, so)
+                                             _ -> Nothing))
+
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
 buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached
   where
@@ -214,7 +236,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     ownAll e = maybe [] (\(_, o, _) -> o) (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
     -- the names no region of (1) may have (the Agda's check, step 3's
     -- link): the register model's, and the convention's registers
-    modelNs = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure (rmSP rm) ++ maybe [] pure (rmLinkReg rm) ++ modes
+    modelNs = checkNames rm unitBits
     -- the program's check (the Agda's, progSlotsOk) of a choice: each
     -- function's blocks, and its regions and lists if of (1)
     progFn r f = let fr = frameWith taken f
