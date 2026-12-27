@@ -180,26 +180,29 @@ framePass = framePassS False False []
 -- `retsAnn`, framePass's first step: formal/Anamorph/Flow/Frame/Rets.agda).
 framePassS :: Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
 framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame annotated [] M.empty M.empty [] annotated Nothing (0, 0) [] False Nothing []
-  Just (SomeReg sp) -> withSp sp) { frBlocksU = map blockU bs0 }
+  Nothing -> Frame annotated [] M.empty M.empty [] annotated Nothing (0, 0) [] False Nothing annotatedU
+  Just (SomeReg sp) -> withSp sp)
   where
    -- the results, as the Agda's registers, and the blocks with each return
    -- given them
    rsU = [ regU r | n <- rets, SomeReg r <- [someRegOf rm n] ]
-   annotated = blocksFrom bs0 (AR.retsAnn cfgA rsU (map blockU bs0))
+   -- (the blocks the program's check reads, as the theorem's version
+   -- after steps 1 and 2: formal/Anamorph/Flow/Pipeline/Frame.agda)
+   annotatedU = AR.retsAnn cfgA rsU (map blockU bs0)
+   annotated = blocksFrom bs0 annotatedU
    cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
                            , lcResults = \_ _ -> [], lcUnit = unitBits }
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
-      Left why   -> Frame annotated [] M.empty M.empty [] [] (Just why) (0, 0) [] False Nothing []
+      Left why   -> Frame annotated [] M.empty M.empty [] [] (Just why) (0, 0) [] False Nothing annotatedU
       -- steps 1 and 2 are the Agda's, with the offsets checked
       -- (formal/Anamorph/Flow/Frame/Pass.agda's framePre: Sp.agda, proved in
       -- Sp/Sound.agda; dse by the pipeline's guard)
       Right offs -> case AF.framePre (toInteger unitBits) (rmStackDown rm) cfgA cfgD scA (toInteger entry) (offsetsA offs) rsU (map blockU bs0) of
-        Nothing -> Frame annotated [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing []
+        Nothing -> Frame annotated [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing annotatedU
         Just us2 -> (finish offs (spRange offs bs0) (blocksFrom bs0 us2))
-                      { frRewritten = fromMaybe [] (A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) (AR.retsAnn cfgA rsU (map blockU bs0))) }
+                      { frRewritten = fromMaybe [] (A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) annotatedU), frBlocksU = us2 }
     where
     scA = A.MkSpCfg (L.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
     -- Every use of a register that holds a frame address now says so itself.
