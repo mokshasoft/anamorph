@@ -182,6 +182,11 @@ data Chain (G : Good) : Dones → Cuts → Dones → Cuts → Set₂ where
   only : ∀ {D₁ K₁ D₂ K₂} → Pass G D₁ K₁ D₂ K₂ → Chain G D₁ K₁ D₂ K₂
   _▸_  : ∀ {D₁ K₁ D₂ K₂ D₃ K₃} → Pass G D₁ K₁ D₂ K₂ → Chain G D₂ K₂ D₃ K₃ → Chain G D₁ K₁ D₃ K₃
 
+-- one chain after another
+_++C_ : ∀ {G D₁ K₁ D₂ K₂ D₃ K₃} → Chain G D₁ K₁ D₂ K₂ → Chain G D₂ K₂ D₃ K₃ → Chain G D₁ K₁ D₃ K₃
+only p  ++C c = p ▸ c
+(p ▸ q) ++C c = p ▸ (q ++C c)
+
 pass-done : ∀ {G D₁ K₁ D₂ K₂} → (p : Pass G D₁ K₁ D₂ K₂) → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → D₁ n k tv args avs c σ σ′ ev
           → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameMem σ′ τ′)
 pass-done {D₂ = D₂} p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d =
