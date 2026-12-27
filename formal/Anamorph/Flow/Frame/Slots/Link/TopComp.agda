@@ -114,3 +114,13 @@ module SlotsTopComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg)
       SlotsTop.T.outsideCutC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
         ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
         hA stat1 stat2 hT negCall
+    outsideAllOk : _
+    outsideAllOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
+      SlotsTop.T.outsideAllC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
+        hA stat1 stat2 hT negCall
+    outsideCutAllOk : _
+    outsideCutAllOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
+      SlotsTop.T.outsideCutAllC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
+        hA stat1 stat2 hT negCall

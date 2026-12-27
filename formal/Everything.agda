@@ -153,6 +153,7 @@ import Anamorph.Flow.Frame.Sp.Link
 import Anamorph.Flow.Frame.Rets.Link
 import Anamorph.Flow.Pipeline.Frame
 import Anamorph.Flow.Pipeline.FrameSlots
+import Anamorph.Flow.Pipeline.FrameWhole
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP

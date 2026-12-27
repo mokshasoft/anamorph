@@ -215,3 +215,20 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
                 → cut (PQ.callsAt (suc n) k) tv args avs c σ ev
     outsideCutC n k e {g} {tv} {args} {avs} {c} {σ} {ev} {t} {c′} {xs} hb okk af neg ga d p =
       WH.outsideCut n k e {g} {tv} {args} {avs} {c} {σ} {ev} {t} {c′} {xs} hb okk af neg ga d (LM.cutM (suc n) k g (t , c′ , xs) {tv} {args} {avs} {c} {σ} {ev} d p)
+
+    -- the same, of the trusted premise for every run of the call (a
+    -- premise its users pass whole)
+    outsideAllC : ∀ n k → case1 k ≡ HM.Nothing → ∀ {g tv args avs c σ t c′ xs}
+                → PP.HoldsBytes σ → PP.OkAt k (regs σ) → ArgsFresh xs → NegC tv → Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
+                → (∀ {σ′ ev} (d : done (PP.callsAt (suc n) k) tv args avs c σ σ′ ev) → LM.L₁.DoneP (suc n) k g (t , c′ , xs) d)
+                → ∀ {σ′ ev} → done (PP.callsAt (suc n) k) tv args avs c σ σ′ ev
+                → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args avs c σ τ′ ev × Alike k (Dof g) σ′ τ′)
+    outsideAllC n k e {g} {tv} {args} {avs} {c} {σ} {t} {c′} {xs} hb okk af neg ga rp {σ′} {ev} d =
+      outsideC n k e {g} {tv} {args} {avs} {c} {σ} {σ′} {ev} {t} {c′} {xs} hb okk af neg ga d (rp d)
+
+    outsideCutAllC : ∀ n k → case1 k ≡ HM.Nothing → ∀ {g tv args avs c σ t c′ xs}
+                   → PP.HoldsBytes σ → PP.OkAt k (regs σ) → ArgsFresh xs → NegC tv → Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
+                   → (∀ {ev} (d : cut (PP.callsAt (suc n) k) tv args avs c σ ev) → LM.L₁.CutP (suc n) k g (t , c′ , xs) {tv} {args} {avs} {c} {σ} {ev} d)
+                   → ∀ {ev} → cut (PP.callsAt (suc n) k) tv args avs c σ ev → cut (PQ.callsAt (suc n) k) tv args avs c σ ev
+    outsideCutAllC n k e {g} {tv} {args} {avs} {c} {σ} {t} {c′} {xs} hb okk af neg ga rc {ev} d =
+      outsideCutC n k e {g} {tv} {args} {avs} {c} {σ} {ev} {t} {c′} {xs} hb okk af neg ga d (rc d)
