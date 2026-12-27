@@ -89,7 +89,7 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
     (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
-    (allNS : ∀ n → n ∈N lcAll cfg → isSlot n ≡ False)
+    (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
     (tails : TailsOf.Of.TailsOK cfg F RFof P E progP)
     -- the check's facts of each call statement of a function's blocks
     (hA : ∀ k f → lookupM (+ k) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ t c xs rs → In (Call t c xs rs) (bStmts b) → ArgsFresh xs)
@@ -124,9 +124,9 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     neg′ tv f e hf b bi t c xs rs si σ t′ et r′ e′ =
       hN t t′ (h2 tv f e hf b bi (Call t c xs rs) si) (tgtIn′ tv f hf b bi t c xs rs si σ t′ et r′ e′) r′ e′
 
-    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV allNS tails
+    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV virtNS tails
     module WH = SlotsWhole.Whole cfg F RFof P pd E progP sc frOf closed push pointed own isC2
-                 ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf roomS allNS tails
+                 ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf roomS virtNS tails
                  using (prog-sim; outside; outsideCut)
 
     -- The trusted premise of a function's run: the discipline, and of

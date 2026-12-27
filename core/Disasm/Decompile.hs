@@ -52,7 +52,7 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
-import           Disasm.Decompile.Bridge (blockB, blockU, regU)
+import           Disasm.Decompile.Bridge (blockB, blockU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
   , TBlock
@@ -132,12 +132,13 @@ import           Disasm.Decompile.Print
   , viaPointers
   )
 import           Disasm.Decompile.Program
-  ( Program(Program, pFuncs, pReached, pSigs)
+  ( Program(Program, pFuncs, pReached)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
   , buildProgram
   , progCheck
+  , progSigsU
   , pShared
   , sigOf
   )
@@ -435,7 +436,7 @@ decompileWith isa sem img valid prog entry =
       -- preVersion); the analysis gives what each switch keeps
       bs2r     = map blockB (FX.fixBlocks sigsU (map blockU bs2p))
       -- each target's parameters, as the semantics gives a call them (plan 0.16, item 4)
-      sigsU    = [ (toInteger g, [ regU r | n <- sigParams sg, T.SomeReg r <- [someRegOf rm n] ]) | (g, sg) <- M.toList (pSigs prog) ]
+      sigsU    = progSigsU rm prog
       bs2      = map blockB (PL.preVersion (AC.liveCfgOf (modelCfgA rm unitBits) (AC.progFn progBase sigsU (fnCfgA (liveCfg rm bs2r))))
                                (toInteger entry) (boundKept rm entry bs2r) (map blockU bs2r))
       -- what unknown code reads at least: the machine's registers, the

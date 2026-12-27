@@ -80,12 +80,12 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     -- each slot a call of (1) passes has room in each target's file
     (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
-    -- the names unknown code reads no slot's; a tail call returns at
+    -- no slot a machine register (pVirtual); a tail call returns at
     -- least what its caller returns (D8)
-    (allNS : ∀ n → n ∈N lcAll cfg → isSlot n ≡ False)
+    (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
     (tails : TailsOf.Of.TailsOK cfg F RFof P E progP) where
 
-    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV allNS tails
+    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV virtNS tails
     open LeaveAll selfPart slotNC clobNV scW pushP spW21 ownEq using (leaveR)
 
     slotOv : ∀ s n → isSlot s ≡ True → isSlot n ≡ False → n ∉N lcOverlaps cfg s

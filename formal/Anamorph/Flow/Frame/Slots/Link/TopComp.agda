@@ -97,30 +97,30 @@ module SlotsTopComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg)
     -- the call statements' facts, given here), a run of the input program
     -- is matched by one of the output.
     progSimOk : _
-    progSimOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
+    progSimOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS virtNS tails →
       SlotsTop.T.progSimC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
-        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS virtNS tails
         hA stat1 stat2 hT negCall
 
     -- and a call into the program from outside (a caller of (2))
     outsideOk : _
-    outsideOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
+    outsideOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS virtNS tails →
       SlotsTop.T.outsideC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
-        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS virtNS tails
         hA stat1 stat2 hT negCall
 
     outsideCutOk : _
-    outsideCutOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
+    outsideCutOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS virtNS tails →
       SlotsTop.T.outsideCutC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
-        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS virtNS tails
         hA stat1 stat2 hT negCall
     outsideAllOk : _
-    outsideAllOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
+    outsideAllOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS virtNS tails →
       SlotsTop.T.outsideAllC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
-        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS virtNS tails
         hA stat1 stat2 hT negCall
     outsideCutAllOk : _
-    outsideCutAllOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
+    outsideCutAllOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS virtNS tails →
       SlotsTop.T.outsideCutAllC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
-        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS virtNS tails
         hA stat1 stat2 hT negCall

@@ -173,8 +173,9 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     -- the names a function returns in none of its regions' (but slots)
     (retNV : ∀ tv r → case1 tv ≡ HM.Just r → ∀ f → lookupM (+ tv) PP.byEntry ≡ HM.Just f
            → ∀ n → HP.elem n (fRets f) ≡ True → isSlot n ≡ False → ∀ gr → In gr (HT.fst r) → n ≡ rgName gr → ⊥)
-    -- the names unknown code reads no slot's (D8: a tail call keeps them)
-    (allNS : ∀ n → n ∈N lcAll cfg → isSlot n ≡ False)
+    -- no slot a machine register: a jump gives its target none (pVirtual, as
+    -- flags; the slots are the C code's, D8)
+    (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
     -- a tail call returns at least what its caller returns (Sem.Tails,
     -- of the input program: every pass's link takes it)
     (tails : TailsOf.Of.TailsOK cfg F RFof P E progP) where
@@ -567,7 +568,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     tailE : ∀ {tv g a σ τ σ′} → OutR tv g (+ a) σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a (tailG tv g σ) σ′ τ′)
     tailE {tv} {g} {a} {σ} {τ} {σ′} (A , t2) (tm , ok , rk , r0 , mi , ps) =
       st (regs σ′) (bytes τ) ,
-      ((λ _ → refl) , ok , (λ n i v → trans (rk n i v) (sym (StaleE.a-regs A n (allNS n i)))) ,
+      ((λ _ → refl) , ok , (λ n i v → trans (rk n i v) (sym (StaleE.a-regs A n (virtNS n v)))) ,
        subst (λ z → PP.ReadsAs PP.sp0R (mod2 PP.spW z) σ′) (sym (StaleE.a-regs A (regName (pSp P)) spNS)) r0 , mi ,
        subst (λ z → pStack P (mod2 PP.spW z) ≡ True) (sym (StaleE.a-regs A (regName (pSp P)) spNS)) ps) ,
       subst (λ m → EntryAt m a (tailG tv g σ) σ′ (st (regs σ′) (bytes τ))) (sym (tgtN a t2))

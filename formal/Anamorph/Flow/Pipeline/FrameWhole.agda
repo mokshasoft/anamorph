@@ -51,6 +51,7 @@ open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; scSp; scMachine; scOver)
 open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
 open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames)
+open import Anamorph.Flow.Pipeline.FrameModel using (framePassA-model; framePre-model)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; Name; St; bytes; Event; done; cut)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Prog
@@ -154,13 +155,13 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
     -- and laws, fresh arguments, a call of the program, the call's
     -- registers) and the trusted run premise, for every run done or cut.
     step3At : _
-    step3At = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails n k e1 (K : ℕ → Bool) (fl s0 : ℕ)
+    step3At = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails n k e1 (K : ℕ → Bool) (fl s0 : ℕ)
                 tv args avs c σ t c′ xs hb okk af neg ga
                 (rp : ∀ {σ′ : St} {ev : List Event} → OfSet _) (rc : ∀ {ev : List Event} → OfSet _) →
       asStep3 {suc n} {k} {tv} {args} {avs} {c} {σ} _ (λ al → alike-mem al)
-        (λ {σ′} {ev} d → FN.outsideAllFinal fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails n k e1
+        (λ {σ′} {ev} d → FN.outsideAllFinal fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails n k e1
                 {K , ((λ _ → False) , (fl , s0))} {tv} {args} {avs} {c} {σ} {t} {c′} {xs} hb okk af neg ga (λ {σ″} {ev″} → rp {σ″} {ev″}) {σ′} {ev} d)
-        (λ {ev} x → FN.outsideCutAllFinal fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails n k e1
+        (λ {ev} x → FN.outsideCutAllFinal fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails n k e1
                 {K , ((λ _ → False) , (fl , s0))} {tv} {args} {avs} {c} {σ} {t} {c′} {xs} hb okk af neg ga (λ {ev″} → rc {ev″}) {ev} x)
 
     -- framePass, the whole of it, where step 3 holds at the call.
@@ -211,3 +212,18 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
                   (retsAnn cfg (rsOf f) (fBlocks f)) fr
                   (FP.framePre (ℤC.+_ (suc cp)) dn cfg (cfgDOf f) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) (fBlocks f))
                   (fBlocks (FS.dseF f)) (FS.pre-eq f) e2)))
+
+    -- the same of Frame.hs's configuration (liveCfgA: the model's, of no
+    -- signatures and no names): framePass reads the model's fields alone
+    frame-eqH : ∀ (q : FnCfg) f fr → SC.frC (FS.dseF f) ≡ fr
+              → (FP.framePre (ℤC.+_ (suc cp)) dn (liveCfgOf md q) (cfgDOf f) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) (fBlocks f) ≡ HM.Nothing → fr ≡ HM.Nothing)
+              → map regName (rsOf f) ≡ fRets f
+              → fBlocks (FSL.dse6F (FS.dseF f))
+                ≡ FP.framePassA (ℤC.+_ (suc cp)) dn (liveCfgOf md q) (cfgDOf f) (cfgSOf (FS.dseF f)) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) fr (fBlocks f)
+    frame-eqH q f fr e1 e2 er =
+      trans (frame-eq f fr e1
+               (λ h → e2 (trans (sym (trans (cong (λ c → FP.framePre (ℤC.+_ (suc cp)) dn c (cfgDOf f) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) (fBlocks f)) e)
+                                           (framePre-model (ℤC.+_ (suc cp)) dn md p q (cfgDOf f) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) (fBlocks f)))) h))
+               er)
+        (trans (cong (λ c → FP.framePassA (ℤC.+_ (suc cp)) dn c (cfgDOf f) (cfgSOf (FS.dseF f)) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) fr (fBlocks f)) e)
+               (framePassA-model (ℤC.+_ (suc cp)) dn md p q (cfgDOf f) (cfgSOf (FS.dseF f)) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) fr (fBlocks f)))

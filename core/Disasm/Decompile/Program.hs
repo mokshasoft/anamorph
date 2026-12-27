@@ -30,11 +30,14 @@ module Disasm.Decompile.Program
   , pShared
   , buildProgram
   , progCheck
+  , progSigsU
   , paramsOf
   ) where
 
 import qualified Anamorph.Flow.Frame.Slots as AS (outTargets, progSlotsOk, reachedOk)
+import qualified Anamorph.Flow.Frame.Slots.Widths as AW (retsIn, sigsIn)
 import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
+import qualified Anamorph.IR.Expr as UE (Reg)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
@@ -55,7 +58,7 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
-import           Disasm.Decompile.Bridge (convB)
+import           Disasm.Decompile.Bridge (convB, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -72,6 +75,7 @@ import           Disasm.Decompile.Flow
   , liveness
   , modelCfgA
   , predMap
+  , someRegOf
   , stmtNames
   , termRegs
   )
@@ -107,6 +111,7 @@ import           Disasm.IR.Typed
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
   , SomeExpr(SomeExpr)
+  , SomeReg(SomeReg)
   , Stmt(Call, Comment, Goto, Intrinsic, Ret, Set, Store, Todo)
   , regsOf
   , someBits
@@ -154,6 +159,11 @@ data Sig = Sig
 data Evidence = Seen | Possible
 
 -- | A function's signature, if it is one of the program's.
+-- | The signatures as the semantics reads them (the configuration's,
+-- propagation's): each function's parameter registers.
+progSigsU :: RegModel -> Program -> [(Integer, [UE.Reg])]
+progSigsU rm prog = [ (toInteger g, [ regU r | n <- sigParams sg, SomeReg r <- [someRegOf rm n] ]) | (g, sg) <- M.toList (pSigs prog) ]
+
 sigOf :: Program -> Word64 -> Maybe Sig
 sigOf p f = M.lookup f (pSigs p)
 
@@ -178,7 +188,9 @@ checkNames rm unitBits = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure 
 progCheck :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> Bool
 progCheck isa sem prog frameOf =
   AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) [ fn f | f <- S.toList (pFuncs prog) ]
+    && AW.sigsIn ns (progSigsU rm prog) && AW.retsIn ns [ maybe [] sigRets (sigOf prog f) | f <- S.toList (pFuncs prog) ]
   where
+    ns = checkNames rm unitBits
     rm = semRegs sem
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
     fn f = let fr = frameOf f

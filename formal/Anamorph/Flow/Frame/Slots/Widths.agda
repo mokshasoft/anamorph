@@ -14,8 +14,28 @@ open import Haskell.Prelude
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Frame.Slots.Types using (Region; rgVar)
+open import Anamorph.Flow.FixCall using (Sigs; isSlot)
 
 -- each region's variable, written with itself
 regionsVersion : List Region → List Block
 regionsVersion gs = MkBlock 0 (map (λ g → Assign (rgVar g) (RegE (rgVar g))) gs) TEnd ∷ []
 {-# COMPILE AGDA2HS regionsVersion #-}
+
+-- The names a region may not have (the program's check, step 3's link:
+-- Link/Names.agda's sigIn and retIn): each signature's parameters and
+-- each function's results, but slots, among them.
+nameIn : List String → String → Bool
+nameIn ns n = isSlot n || elem n ns
+{-# COMPILE AGDA2HS nameIn #-}
+
+namesIn : List String → List String → Bool
+namesIn ns xs = all (nameIn ns) xs
+{-# COMPILE AGDA2HS namesIn #-}
+
+sigsIn : List String → Sigs → Bool
+sigsIn ns sigs = all (λ tp → namesIn ns (map regName (snd tp))) sigs
+{-# COMPILE AGDA2HS sigsIn #-}
+
+retsIn : List String → List (List String) → Bool
+retsIn ns rss = all (namesIn ns) rss
+{-# COMPILE AGDA2HS retsIn #-}

@@ -44,36 +44,36 @@ module SlotsFinal (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
   module N = SlotsNames.OkN cfg F RFof P pd E progP sc frOf push ns md p e extra ens ok
 
   progSimFinal : _
-  progSimFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails →
+  progSimFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails →
     SlotsTopComp.OkF.progSimOk cfg F RFof P pd E progP sc frOf push ns ok
       N.ovR N.ovV fitsV (N.Left.sigNV sigIn protoIn retIn) N.sigNS (N.Left.pfresh sigIn protoIn retIn)
       (N.Left.spNS sigIn protoIn retIn) (N.Left.lkNS sigIn protoIn retIn) (N.Left.mdNS sigIn protoIn retIn)
-      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS allNS tails
+      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS virtNS tails
 
   outsideFinal : _
-  outsideFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails →
+  outsideFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails →
     SlotsTopComp.OkF.outsideOk cfg F RFof P pd E progP sc frOf push ns ok
       N.ovR N.ovV fitsV (N.Left.sigNV sigIn protoIn retIn) N.sigNS (N.Left.pfresh sigIn protoIn retIn)
       (N.Left.spNS sigIn protoIn retIn) (N.Left.lkNS sigIn protoIn retIn) (N.Left.mdNS sigIn protoIn retIn)
-      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS allNS tails
+      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS virtNS tails
 
   outsideCutFinal : _
-  outsideCutFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails →
+  outsideCutFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails →
     SlotsTopComp.OkF.outsideCutOk cfg F RFof P pd E progP sc frOf push ns ok
       N.ovR N.ovV fitsV (N.Left.sigNV sigIn protoIn retIn) N.sigNS (N.Left.pfresh sigIn protoIn retIn)
       (N.Left.spNS sigIn protoIn retIn) (N.Left.lkNS sigIn protoIn retIn) (N.Left.mdNS sigIn protoIn retIn)
-      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS allNS tails
+      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS virtNS tails
 
   outsideAllFinal : _
-  outsideAllFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails →
+  outsideAllFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails →
     SlotsTopComp.OkF.outsideAllOk cfg F RFof P pd E progP sc frOf push ns ok
       N.ovR N.ovV fitsV (N.Left.sigNV sigIn protoIn retIn) N.sigNS (N.Left.pfresh sigIn protoIn retIn)
       (N.Left.spNS sigIn protoIn retIn) (N.Left.lkNS sigIn protoIn retIn) (N.Left.mdNS sigIn protoIn retIn)
-      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS allNS tails
+      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS virtNS tails
 
   outsideCutAllFinal : _
-  outsideCutAllFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn allNS tails →
+  outsideCutAllFinal = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails →
     SlotsTopComp.OkF.outsideCutAllOk cfg F RFof P pd E progP sc frOf push ns ok
       N.ovR N.ovV fitsV (N.Left.sigNV sigIn protoIn retIn) N.sigNS (N.Left.pfresh sigIn protoIn retIn)
       (N.Left.spNS sigIn protoIn retIn) (N.Left.lkNS sigIn protoIn retIn) (N.Left.mdNS sigIn protoIn retIn)
-      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS allNS tails
+      (N.Left.retNV sigIn protoIn retIn) N.selfPart (N.Left.slotNC sigIn protoIn retIn) N.clobNV scW pushP spW21 N.slotSelf roomS virtNS tails
