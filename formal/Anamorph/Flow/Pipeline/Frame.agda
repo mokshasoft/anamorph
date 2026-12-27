@@ -51,7 +51,7 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; only; _▸_; Dones; Cuts; chain-done; chain-mid; chain-fin; chain-cut)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
-open import Anamorph.Flow.Sem.Tails using (TargetsIn; tgt-refl; module TailsOf)
+open import Anamorph.Flow.Sem.Tails using (TargetsIn; tgt-refl; tgt-trans; module TailsOf)
 open import Anamorph.Flow.Control.Targets using (SubT)
 
 -- ---------------------------------------------------------------------------
@@ -208,6 +208,16 @@ module FrameSound {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (dn : Bool
 
   module SPL = SpLink cfg F RFof P E FO prog1 prog2 sc mi≡ ov≡ sigPlain offsOf spEq spMach spNV
   open SpRels cfg (RFof 0) sc using (B; spN; plainN; InFrame; spPoints)
+
+  -- The third version's targets are the lifted function's, so its tail
+  -- calls return what their callers return (step 3's input, Final's and
+  -- Chain3b's tails).
+  dseF-tgt : ∀ f → TargetsIn (fEntry f) (fBlocks f) (fBlocks (dseF f))
+  dseF-tgt f = tgt-trans (tgt-trans (ann-tgt cfg (rsOf f) (fEntry f) (fBlocks f)) (sp-tgt (annF f)))
+                 (kept-tgt (fEntry f) (okOf f) (cfgDOf f) (retsOf f) (dse (cfgDOf f)) (fBlocks (g2 f)) (dse-tgt (fEntry f) (cfgDOf f) (fBlocks (g2 f))))
+
+  tails3of : TailsOf.Of.TailsOK cfg F RFof P E prog0 → TailsOf.Of.TailsOK cfg F RFof P E prog3
+  tails3of = TailsOf.Mapped.tails-map cfg F RFof P E prog0 dseF g2-entry (λ f → sp-rets (annF f)) dseF-tgt
 
   module Chain1 (G : Good) (gOk : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → SPL.PP.OkAt k (regs σ))
     -- the lifted program's tail calls return what their callers return

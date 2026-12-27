@@ -100,7 +100,7 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
   (md : ModelCfg) (p : FnCfg) (e : cfg ≡ liveCfgOf md p) (extra : List String) (ens : ns ≡ modelNames md ++ extra) where
 
   module FS = FrameSound F P E dn cfg RFof FO spMach spNV ra selfPart prog0 rsOf sc mi≡ ov≡ sigPlain offsOf spEq cfgDOf
-                 using (prog3; module Chain1; pre-eq; annF; dseF; sp-rets)
+                 using (prog3; module Chain1; pre-eq; annF; dseF; sp-rets; tails3of)
 
   module SC = SlotsComp cfg F RFof P pd E FS.prog3 sc frOf push ns
                  using (okP; frC; pointedC; ownC; isC2C; module Ok; progId)
@@ -176,9 +176,10 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
     -- register files): from the same caller, the last version makes the
     -- same events as the lifted program and leaves the same memory
     -- (join-done); a run cut inside the call is one of the last's
-    -- (join-cut). (Chain1's and Chain3b's premises; MidSound's, its Files'
+    -- (join-cut). (Chain1's and Chain3b's premises, Chain3b's tails Chain1's mapped;
+    -- MidSound's, its Files'
     -- and its Run's, in their order.)
-    module Whole (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn premD tails3 retsAt3 premD5 premD6
+    module Whole (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn premD premD5 premD6
       ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound cfgF RFf FOf mcAt (L : Integer → Set) lookAt pickAt wcAt bcAt kAt
       pc seedsOf sigs spMachF raF selfPartF
       okOF okMixF allSub clobOF listedF touchF clobFitF wFrameF listed8
@@ -186,7 +187,7 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
       Join {G = G} Step3At (FS.Chain1.chain G gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn premD)
         (λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} q d → proj₁ q {σ′} {ev} d)
         (λ n k {tv} {args} {avs} {c} {σ} {ev} q x → proj₂ q {ev} x)
-        (FSL.Chain3b.chain3b G tails3 retsAt3 premD5 premD6
+        (FSL.Chain3b.chain3b G (FS.tails3of tails0) (λ _ _ _ → refl) premD5 premD6
           ++C MidSound.Files.Run.chain ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound F P E cfg cfgF RFof RFf FO FOf
                 mcAt L lookAt pickAt wcAt bcAt kAt FSL.prog6 pc seedsOf sigs spMach spMachF spNV ra raF selfPart selfPartF
                 okOF okMixF allSub clobOF listedF touchF clobFitF wFrameF listed8
