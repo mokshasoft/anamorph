@@ -602,6 +602,46 @@ named (`knownT`, in its guard; the corpus unchanged), since the
 analysis's switch could name any address. Each step is given the
 function's own entry and results (the versions are of the function).
 
+## framePass, the slots to variables (step 3): premises of its theorem
+
+`Flow.Frame.Slots.Link.TopComp` (`SlotsTopComp.OkF.progSimOk`,
+`outsideOk`). Where the extracted program check `progSlotsOk` passes
+(Program.hs's final gate: every function closed, call targets canonical,
+no call argument named as a region, each function of (1) passing
+`linkOk` with the program's entries, own slots and functions of (2), no
+call from (2) reaching a function with own slots, entries distinct),
+each function of (1) has its frame's slots made variables and each other
+function is as it was. A run of the input program from a function, and a
+call into it from outside, is matched by a run of the output: the same
+calls in the same order and the same end. Frame.hs's frames, offsets and
+choice of (1) are inputs, not trusted: the Agda checks them. What the
+link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
+`NegC`, `closed`, `ownEq`) the check gives (`Link.Comp`,
+`Link.Clean.slotsIn`, lifted to the runs by `Link.Lift`, `Link.Clean`,
+`Sem.LinkMono`). Premises:
+
+- **The stack discipline** (`Link.Top.RunC`, of each function's run):
+  no store reaches what a caller keeps of its frame, and at each call
+  what the caller keeps is at or above the callee's base and the
+  callee's entry writes miss it (`Disc`, `CallK`); of a function of (1),
+  each access through `sp0 + c` and each slot a call passes in the
+  address space and not wrapping (`AccR`, `SlotAcc`, `NoWrapS`), and its
+  frame in the address space and below its callers' (`FrameFits`,
+  `FrameDisc`). This is the correction of item 5's discipline for frames
+  that never escape; tested by `propFrame` and the corpus round trip.
+- **The configuration's names** (to become a check, plan 0.16 §3): the
+  regions' names none of the register model's names, overlaps,
+  signatures' parameters, clobbers, the convention's registers or a
+  function's results (`ovR`, `ovV`, `sigNV`, `pfresh`, `clobNV`,
+  `retNV`); no model register a slot's name (`sigNS`, `spNS`, `lkNS`,
+  `mdNS`, `slotNC`, `slotSelf`); `selfPart`; the register file's room
+  and widths for the regions and slots (`fitsV`, `roomS`); the stack
+  pointer's width and push agreeing with the convention (`scW`,
+  `pushP`, `spW21`). Frame.hs names regions `stk.`/local names the
+  models do not use.
+- Where `progSlotsOk` fails, no function is of (1): the program is as it
+  was (the identity).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,

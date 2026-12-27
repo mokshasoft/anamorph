@@ -112,6 +112,10 @@ import Anamorph.Flow.Frame.Slots.Link.Rg1
 import Anamorph.Flow.Frame.Slots.Link
 import Anamorph.Flow.Frame.Slots.Link.Whole
 import Anamorph.Flow.Frame.Slots.Link.Comp
+import Anamorph.Flow.Frame.Slots.Link.Lift
+import Anamorph.Flow.Frame.Slots.Link.Clean
+import Anamorph.Flow.Frame.Slots.Link.Top
+import Anamorph.Flow.Frame.Slots.Link.TopComp
 import Anamorph.Flow.Rets
 import Anamorph.Flow.Rets.Sound
 import Anamorph.Flow.Model
@@ -141,6 +145,7 @@ import Anamorph.Flow.Frame.Sp.Link
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP
+import Anamorph.Flow.Sem.LinkMono
 import Anamorph.Flow.Sem.Ret
 import Anamorph.Flow.Sem.SameLink
 import Anamorph.Flow.Sem.CallDep
