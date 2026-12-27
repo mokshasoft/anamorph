@@ -35,7 +35,7 @@ module Disasm.Decompile.Program
   ) where
 
 import qualified Anamorph.Flow.Frame.Slots as AS (outTargets, progSlotsOk, reachedOk)
-import qualified Anamorph.Flow.Frame.Slots.Widths as AW (retsIn, sigsIn)
+import qualified Anamorph.Flow.Frame.Slots.Widths as AW (retsIn, retsPlainIn, sigsIn)
 import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
 import qualified Anamorph.IR.Expr as UE (Reg)
 import           Data.Bits ((.|.))
@@ -188,9 +188,11 @@ checkNames rm unitBits = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure 
 progCheck :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> Bool
 progCheck isa sem prog frameOf =
   AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) [ fn f | f <- S.toList (pFuncs prog) ]
-    && AW.sigsIn ns (progSigsU rm prog) && AW.retsIn ns [ maybe [] sigRets (sigOf prog f) | f <- S.toList (pFuncs prog) ]
+    && AW.sigsIn ns (progSigsU rm prog) && AW.retsIn ns rets
+    && AW.retsPlainIn (maybe [] (rmOverlaps rm) (rmSP rm)) rets
   where
     ns = checkNames rm unitBits
+    rets = [ maybe [] sigRets (sigOf prog f) | f <- S.toList (pFuncs prog) ]
     rm = semRegs sem
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
     fn f = let fr = frameOf f

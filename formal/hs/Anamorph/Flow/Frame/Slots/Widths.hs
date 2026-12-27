@@ -2,6 +2,7 @@ module Anamorph.Flow.Frame.Slots.Widths where
 
 import           Anamorph.Flow.FixCall (Sigs, isSlot)
 import           Anamorph.Flow.Frame.Slots.Types (Region, rgVar)
+import           Anamorph.Flow.Frame.Sp (sp0Name)
 import           Anamorph.IR.Expr (Expr(RegE), Reg(regName))
 import           Anamorph.IR.Stmt (Block(MkBlock), Stmt(Assign), Term(TEnd))
 
@@ -22,4 +23,10 @@ sigsIn ns sigs
 
 retsIn :: [String] -> [[String]] -> Bool
 retsIn ns rss = all (namesIn ns) rss
+
+plainIn :: [String] -> String -> Bool
+plainIn over n = not (elem n over || (Prelude.==) n sp0Name)
+
+retsPlainIn :: [String] -> [[String]] -> Bool
+retsPlainIn over rss = all (all (plainIn over)) rss
 

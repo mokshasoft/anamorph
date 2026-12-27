@@ -219,8 +219,9 @@ module SpLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile
     -- returns overlaps neither
     (spKept : ∀ c → PP.touchB c spN ≡ False) (sp0Kept : ∀ c → PP.touchB c sp0Name ≡ False)
     (retsPlain : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → plainN n ≡ True)
-    -- sp0 is no machine register
-    (sp0Out : sp0Name ∉N lcAll cfg)
+    -- sp0 is no machine register: a jump gives its target none (the C
+    -- code's frame base, pVirtual)
+    (sp0Virt : pVirtual P sp0Name ≡ True)
     -- a state is its registers' bits: what overlaps the stack pointer is
     -- fixed by its bits and the other registers (a law of the register
     -- file, item 6)
@@ -472,16 +473,16 @@ module SpLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile
         trans (cong (mod2 B) (ℤP.+-identityʳ (+ s0))) (mod2-id B (subst (λ k → k < modulus B) (z-spq R) (mod2-< B (regs τ spN))))
 
       out-b : ∀ {s0 σ τ} → SpRel0 {tv} s0 (+ 0) σ τ → ∀ m (b1 b2 : Bool) → elem m (scOver sc) ≡ b1 → (m == sp0Name) ≡ b2
-            → m ∈N lcAll cfg → regs σ m ≡ regs τ m
-      out-b R m b1    True  e1 e2 i = ⊥-elim (tf (subst (λ z → z ∈N lcAll cfg) (equality m sp0Name e2) i) sp0Out)
-      out-b {σ = σ} {τ} R m True  False e1 e2 i =
+            → m ∈N lcAll cfg → pVirtual P m ≡ False → regs σ m ≡ regs τ m
+      out-b R m b1    True  e1 e2 i v = ⊥-elim (tf (subst (λ z → pVirtual P z ≡ True) (sym (equality m sp0Name e2)) sp0Virt) v)
+      out-b {σ = σ} {τ} R m True  False e1 e2 i v =
         spCanon tv (regs σ) (regs τ) (z-ok R) (z-okq R) (trans (z-sp R) (trans (sp00 R) (sym (z-spq R)))) (λ k p → sym (z-regs R k p)) m e1
-      out-b R m False False e1 e2 i = sym (z-regs R m (cong₂ (λ a b → not (a || b)) e1 e2))
+      out-b R m False False e1 e2 i v = sym (z-regs R m (cong₂ (λ a b → not (a || b)) e1 e2))
 
       fin-sp : ∀ {f s0 fin fin′} → lookupM (+ tv) PP.byEntry ≡ HM.Just f → SW.FinSp s0 fin fin′ → FinR tv (fRets f) fin fin′
       fin-sp h SW.f-cut         = fr-cut
       fin-sp h (SW.f-end o R)   = fr-end
-      fin-sp h (SW.f-out R)     = fr-out ((λ m i _ → out-b R m (elem m (scOver sc)) (m == sp0Name) refl refl i) , z-mem R)
+      fin-sp h (SW.f-out R)     = fr-out ((λ m i v → out-b R m (elem m (scOver sc)) (m == sp0Name) refl refl i v) , z-mem R)
       fin-sp {f} h (SW.f-ret {xs} o R ev) =
         fr-ret (refl , (λ vs e → trans (sym (evR-in xs ev)) e) , (λ m i → inj₂ (sym (z-regs R m (retsPlain tv f h m i)))) , z-mem R)
 

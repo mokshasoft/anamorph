@@ -40,7 +40,7 @@ open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcSplit; lcParts; lcOverlaps; lcClobbers)
 open import Anamorph.Flow.Sem using (RegFile)
 open import Anamorph.Flow.Frame.Slots.Types using (Region; rgVar)
-open import Anamorph.Flow.Frame.Slots.Widths using (regionsVersion; nameIn; namesIn; sigsIn; retsIn)
+open import Anamorph.Flow.Frame.Slots.Widths using (regionsVersion; nameIn; namesIn; sigsIn; retsIn; plainIn; retsPlainIn)
 open import Anamorph.Flow.FixCall using (Sigs; sigLookup; isSlot)
 open import Anamorph.Flow.Sem using (sigAt)
 open import Anamorph.Flow.Sem.Prog using (Func; fRets; Proto; pSp; pLink; pModes)
@@ -175,3 +175,10 @@ protoIn-of P ns ext n (inj₂ (inj₂ (m , v , i , refl))) =
 framePre-model : ∀ (u : Integer) (dn : Bool) (md : ModelCfg) (p q : FnCfg) cfgD sc entry offs rs bs
                → FP.framePre u dn (liveCfgOf md p) cfgD sc entry offs rs bs ≡ FP.framePre u dn (liveCfgOf md q) cfgD sc entry offs rs bs
 framePre-model u dn md p q = FrameSame.framePre-same u dn (liveCfgOf md p) (liveCfgOf md q) refl refl refl
+
+-- Each function's results plain (Frame/Sp/Link.agda's retsPlain), of the
+-- program's check (retsPlainIn).
+retsPlain-of : ∀ over (fs : List Func) → retsPlainIn over (map fRets fs) ≡ True
+             → ∀ f → In f fs → ∀ n → elem n (fRets f) ≡ True → plainIn over n ≡ True
+retsPlain-of over fs ok f i n e =
+  all-In (plainIn over) (fRets f) n (all-In (all (plainIn over)) (map fRets fs) (fRets f) ok (in-map fRets f fs i)) (elem→In n (fRets f) e)

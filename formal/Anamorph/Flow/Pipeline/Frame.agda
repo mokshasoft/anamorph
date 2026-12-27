@@ -228,7 +228,7 @@ module FrameSound {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (dn : Bool
     (ovSelf : ∀ n → n ∈N lcOverlaps cfg n)
     (spKept : ∀ c → SPL.PP.touchB c spN ≡ False) (sp0Kept : ∀ c → SPL.PP.touchB c sp0Name ≡ False)
     (retsPlain : ∀ tv f → lookupM (+ tv) SPL.PP.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → plainN n ≡ True)
-    (sp0Out : sp0Name ∉N lcAll cfg)
+    (sp0Virt : pVirtual P sp0Name ≡ True)
     (spCanon : ∀ k ρ ρ′ → SPL.PP.OkAt k ρ → SPL.PP.OkAt k ρ′ → mod2 B (ρ spN) ≡ mod2 B (ρ′ spN) → (∀ n → plainN n ≡ True → ρ n ≡ ρ′ n)
              → ∀ n → elem n (scOver sc) ≡ True → ρ n ≡ ρ′ n)
     (B64 : B ≤ 64)
@@ -259,7 +259,7 @@ module FrameSound {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (dn : Bool
            (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsR {n} {tv} {f} {σ} {e} {a} {σ1}) G
 
     pS : Pass G _ _ _ _
-    pS = SPL.Linked.Whole.asPass selfPart ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn refl
+    pS = SPL.Linked.Whole.asPass selfPart ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn refl
            (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsS {n} {tv} {f} {σ} {e} {a} {σ1}) G gOk
 
     pD : Pass G _ _ _ _

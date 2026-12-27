@@ -166,8 +166,8 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
 
     -- framePass, the whole of it, where step 3 holds at the call.
     -- (Join's join-done and join-cut, Q = Step3At.)
-    module Joined (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn premD tails3 retsAt3 premD5 premD6 =
-      Join {G = G} Step3At (FS.Chain1.chain G gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn premD)
+    module Joined (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD tails3 retsAt3 premD5 premD6 =
+      Join {G = G} Step3At (FS.Chain1.chain G gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD)
         (λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} q d → proj₁ q {σ′} {ev} d)
         (λ n k {tv} {args} {avs} {c} {σ} {ev} q x → proj₂ q {ev} x)
         (FSL.Chain3b.chain3b G tails3 retsAt3 premD5 premD6)
@@ -180,12 +180,12 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
     -- (join-cut). (Chain1's and Chain3b's premises, Chain3b's tails Chain1's mapped;
     -- MidSound's, its Files'
     -- and its Run's, in their order.)
-    module Whole (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn premD premD5 premD6
+    module Whole (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD premD5 premD6
       ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound cfgF RFf FOf mcAt (L : Integer → Set) lookAt pickAt wcAt bcAt kAt
       pc seedsOf sigs spMachF raF selfPartF
       okOF okMixF allSub clobOF listedF touchF clobFitF wFrameF listed8
       gOkF tailsLift pp fnsP gP sgO namesB factsB premR fnOK premD1 premD2 prem4 prem5 prem6 facts6 premD7 premD8 =
-      Join {G = G} Step3At (FS.Chain1.chain G gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Out spCanon B64 frameIn premD)
+      Join {G = G} Step3At (FS.Chain1.chain G gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD)
         (λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} q d → proj₁ q {σ′} {ev} d)
         (λ n k {tv} {args} {avs} {c} {σ} {ev} q x → proj₂ q {ev} x)
         (FSL.Chain3b.chain3b G (FS.tails3of tails0) (λ _ _ _ → refl) premD5 premD6

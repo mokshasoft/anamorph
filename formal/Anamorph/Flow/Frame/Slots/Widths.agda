@@ -15,6 +15,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Frame.Slots.Types using (Region; rgVar)
 open import Anamorph.Flow.FixCall using (Sigs; isSlot)
+open import Anamorph.Flow.Frame.Sp using (sp0Name)
 
 -- each region's variable, written with itself
 regionsVersion : List Region → List Block
@@ -39,3 +40,13 @@ sigsIn ns sigs = all (λ tp → namesIn ns (map regName (snd tp))) sigs
 retsIn : List String → List (List String) → Bool
 retsIn ns rss = all (namesIn ns) rss
 {-# COMPILE AGDA2HS retsIn #-}
+
+-- No function's result the stack pointer's, nor sp0 (Frame/Sp/Link.agda's
+-- retsPlain; over: the names that overlap the stack pointer).
+plainIn : List String → String → Bool
+plainIn over n = not (elem n over || n == sp0Name)
+{-# COMPILE AGDA2HS plainIn #-}
+
+retsPlainIn : List String → List (List String) → Bool
+retsPlainIn over rss = all (all (plainIn over)) rss
+{-# COMPILE AGDA2HS retsPlainIn #-}
