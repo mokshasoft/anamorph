@@ -12,8 +12,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Stale (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Stale (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; List; []; _∷_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
@@ -32,7 +33,7 @@ open import Anamorph.Word using (mod2; trunc)
 import Anamorph.Word
 open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Flow.Sem using (St; regs; bytes; mach; Floats; Name)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (ld-eq; accIdx; bind-cong)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (ld-eq; accIdx; bind-cong)
 
 module StaleE (F : Floats cp) (Ok : (Name → ℤ) → Set) (g : ℕ → Bool) where
 
@@ -121,7 +122,7 @@ open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; 
 open import Anamorph.Flow.Live using (lcSigs)
 import Haskell.Prim.Maybe as HMb
 open import Anamorph.Flow.Sem.Graph
-open import Anamorph.Flow.Frame.Slots.Store cp using (puts-at; puts-miss; store-hb)
+open import Anamorph.Flow.Frame.Slots.Store cp dn using (puts-at; puts-miss; store-hb)
 open import Data.Empty using (⊥)
 open import Anamorph.Flow.Sem using (storeAt; st)
 import Haskell.Prelude as HP

@@ -16,8 +16,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Names (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Names (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; filter; List; []; _∷_; _++_; Integer; String; Maybe; Just; Nothing; maybe; fst; snd; _==_; if_then_else_; iEqList; iEqChar; iFoldableList)
 import Haskell.Prelude as HP
@@ -39,13 +40,13 @@ open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcClobbers; 
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
 open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Model using (Rows; rowNames; overlapsOf; partsOf; viewOf; viewParts; clobbersOf; without; keepOne; convOwn; convKeeps) renaming (apart to apartM)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames; mdRows; mdSave; mdRegs; mdMach; mdKept)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (all-in)
-open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Comp cp using (module SlotsComp; nt-F)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (all-in)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Comp cp dn using (module SlotsComp; nt-F)
 open import Anamorph.Flow.Live using (lcOverlaps)
 
 -- ---------------------------------------------------------------------------
@@ -198,12 +199,12 @@ orFF refl refl = refl
 -- ---------------------------------------------------------------------------
 -- The premises
 
-module SlotsNames (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsNames (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → Maybe (List Region HT.× FrameIO)) (push : Conv → Integer) (ns : List String)
   -- the configuration the register model's, ns its names and others
   (md : ModelCfg) (p : FnCfg) (e : cfg ≡ liveCfgOf md p) (extra : List String) (ens : ns ≡ modelNames md ++ extra) where
 
-  open SlotsComp cfg F RFof P E progP sc frOf push ns
+  open SlotsComp cfg F RFof P pd E progP sc frOf push ns
 
   ovE : ∀ n → lcOverlaps cfg n ≡ overlapsOf (mdRows md) n
   ovE n = cong (λ c → lcOverlaps c n) e
@@ -226,7 +227,7 @@ module SlotsNames (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
 
   module OkN (ok : okP ≡ True) where
     open Ok ok
-    open SlotsDefs cfg F RFof P E progP sc frC closedC push pointedC ownC isC2C using (C1; case1; mb-just; ProtoNm; module PP)
+    open SlotsDefs cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C using (C1; case1; mb-just; ProtoNm; module PP)
 
     clean : ∀ n → In n ns → isSlot n ≡ False
     clean n i = notT (all-in (λ n′ → not (isSlot n′)) ns nsClean i)

@@ -11,8 +11,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Disj (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Disj (cp : ℕ) (dn : Bool) where
 
 open import Data.Nat.DivMod using (m/n≤m)
 open import Data.Nat.Base as ℕ using (ℕ; _+_; _^_; _<_; _≤_; _∸_; z≤n; s≤s)
@@ -21,14 +22,14 @@ open import Data.Integer.Base as ℤ using (ℤ; +_)
 import Data.Integer.Properties as ℤP
 open import Data.Integer.Solver using (module +-*-Solver)
 open import Data.Empty using (⊥; ⊥-elim)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; subst; subst₂)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; subst; subst₂; cong₂)
 
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-id; mod2-0) renaming (mod2-mod2 to mod2-mod2≤)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2--ˡ)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (nB)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (nB)
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; null; List; []; _∷_; _++_; iFoldableList; Maybe; Just; Nothing; if_then_else_)
 open import Haskell.Data.Maybe using (isJust)
@@ -37,10 +38,10 @@ open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 import Data.Bool.Base as DB
 open import Anamorph.Prim using (leI; ltI; addI)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) using (Region; inside; regionAt; rgOff; rgEnd; rgW; bytesOf; apart)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (bytes-nat; le-ok; lt-ok; apart-ok)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn using (Region; inside; regionAt; rgOff; rgEnd; rgW; bytesOf; apart)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (bytes-nat; le-ok; lt-ok; apart-ok)
 
-open +-*-Solver using (solve; _:+_; _:-_; _:=_; con)
+open +-*-Solver using (solve; _:+_; _:-_; :-_; _:=_; con)
 
 -- ---------------------------------------------------------------------------
 -- Widths
@@ -99,6 +100,78 @@ disj w s j o m a d w≤ ha hb hd d0 dw =
       (trans (sym (ring-mod w s o m j d hd))
         (trans (cong (λ z → mod2 w (+ z)) (sym ha))
           (trans (cong (λ z → mod2 w (+ z)) hb) (low-w w s j w≤))))))
+
+ring-u : ∀ s o m d P j → (o ℤ.+ m) ℤ.+ d ≡ (ℤ.- P) ℤ.+ j → ((s ℤ.+ o) ℤ.+ m) ℤ.+ d ≡ (s ℤ.- P) ℤ.+ j
+ring-u s o m d P j h =
+  trans (cong (ℤ._+ d) (ℤP.+-assoc s o m))
+    (trans (ℤP.+-assoc s (o ℤ.+ m) d) (trans (cong (λ z → s ℤ.+ z) h) (sym (ℤP.+-assoc s (ℤ.- P) j))))
+
+-- on a stack growing up the push is below the callee's entry stack
+-- pointer s (at s - P): the slot's byte (a = its address + m) is not the
+-- pushed one (s - P + j)
+disjU : ∀ w s j o m a d P → w ≤ 64 → a ≡ mod2 w (+ s ℤ.+ o) + m → a ≡ mod2 64 (+ mod2 w (+ s ℤ.- + P) ℤ.+ + j)
+      → (o ℤ.+ + m) ℤ.+ + d ≡ (ℤ.- + P) ℤ.+ + j → 0 < d → d < 2 ^ w → ⊥
+disjU w s j o m a d P w≤ ha hb hd d0 dw =
+  ne0 d d0 (trans (sym (mod2-id w dw))
+    (cancel w ((+ s ℤ.+ o) ℤ.+ + m) (+ d)
+      (trans (cong (mod2 w) (ring-u (+ s) o (+ m) (+ d) (+ P) (+ j) hd))
+        (trans (sym (mod2-+ˡ w (+ s ℤ.- + P) (+ j)))
+          (trans (sym (low-w w (mod2 w (+ s ℤ.- + P)) j w≤))
+            (trans (cong (λ z → mod2 w (+ z)) (sym hb))
+              (trans (cong (λ z → mod2 w (+ z)) ha)
+                (trans (cong (mod2 w) (ℤP.pos-+ (mod2 w (+ s ℤ.+ o)) m)) (mod2-+ˡ w (+ s ℤ.+ o) (+ m))))))))))
+
+-- The distance, on a stack growing up, from a slot's cell m (its slot at f,
+-- n cells, wholly below the depth k = f + n + e) to the push's cell j
+-- (just below the callee's entry stack pointer, k + P from sp0).
+dU : ℕ → ℕ → ℕ → ℕ → ℕ
+dU n e m j = n ∸ m + e + j
+
+dU-pos : ∀ n e m j → m < n → 0 < dU n e m j
+dU-pos n e m j h = NP.<-≤-trans (NP.m<n⇒0<n∸m h) (NP.≤-trans (NP.m≤m+n (n ∸ m) e) (NP.m≤m+n (n ∸ m + e) j))
+
+ringU : ∀ f m X e P j → ((f ℤ.- (((f ℤ.+ (m ℤ.+ X)) ℤ.+ e) ℤ.+ P)) ℤ.+ m) ℤ.+ ((X ℤ.+ e) ℤ.+ j) ≡ (ℤ.- P) ℤ.+ j
+ringU = solve 6 (λ f m X e P j → ((f :- (((f :+ (m :+ X)) :+ e) :+ P)) :+ m) :+ ((X :+ e) :+ j) := (:- P) :+ j) refl
+
+dU-eq2 : ∀ f e P m j X → ((f ℤ.- (((f ℤ.+ + (m + X)) ℤ.+ + e) ℤ.+ + P)) ℤ.+ + m) ℤ.+ + dU (m + X) e m j ≡ (ℤ.- + P) ℤ.+ + j
+dU-eq2 f e P m j X =
+  trans (cong₂ (λ a b → ((f ℤ.- (((f ℤ.+ a) ℤ.+ + e) ℤ.+ + P)) ℤ.+ + m) ℤ.+ b)
+               (ℤP.pos-+ m X)
+               (trans (cong (λ q → + (q + e + j)) (NP.m+n∸m≡n m X))
+                      (trans (ℤP.pos-+ (X + e) j) (cong (ℤ._+ + j) (ℤP.pos-+ X e)))))
+        (ringU f (+ m) (+ X) (+ e) (+ P) (+ j))
+
+dU-eq : ∀ f k n e P m j o → k ≡ (f ℤ.+ + n) ℤ.+ + e → o ≡ f ℤ.- (k ℤ.+ + P) → m ≤ n
+      → (o ℤ.+ + m) ℤ.+ + dU n e m j ≡ (ℤ.- + P) ℤ.+ + j
+dU-eq f k n e P m j o hk ho h =
+  trans (cong (λ z → (z ℤ.+ + m) ℤ.+ + dU n e m j) (trans ho (cong (λ q → f ℤ.- (q ℤ.+ + P)) hk)))
+        (subst (λ N → ((f ℤ.- (((f ℤ.+ + N) ℤ.+ + e) ℤ.+ + P)) ℤ.+ + m) ℤ.+ + dU N e m j ≡ (ℤ.- + P) ℤ.+ + j)
+               (NP.m+[n∸m]≡n h) (dU-eq2 f e P m j (n ∸ m)))
+
+ring-w : ∀ f n e P → ((((f ℤ.+ n) ℤ.+ e) ℤ.+ P) ℤ.- f) ≡ (n ℤ.+ e) ℤ.+ P
+ring-w = solve 4 (λ f n e P → ((((f :+ n) :+ e) :+ P) :- f) := (n :+ e) :+ P) refl
+
+dU-lim : ∀ f k n e P m j W → k ≡ (f ℤ.+ + n) ℤ.+ + e → (k ℤ.+ + P) ℤ.- f ℤ.≤ + 1048576 → j < P → 21 ≤ W → dU n e m j < 2 ^ W
+dU-lim f k n e P m j W hk h jl hW =
+  NP.<-≤-trans (NP.≤-<-trans (NP.+-monoˡ-≤ j (NP.+-monoˡ-≤ e (NP.m∸n≤m n m))) (NP.+-monoʳ-< (n + e) jl))
+    (NP.≤-trans (ℤP.drop‿+≤+ (subst (ℤ._≤ + 1048576)
+                                    (trans (cong (λ q → (q ℤ.+ + P) ℤ.- f) hk)
+                                           (trans (ring-w f (+ n) (+ e) (+ P)) (trans (cong (ℤ._+ + P) (sym (ℤP.pos-+ n e))) (sym (ℤP.pos-+ (n + e) P)))))
+                                    h))
+                (NP.≤-trans (NP.≤ᵇ⇒≤ 1048576 2097152 _) (NP.^-monoʳ-≤ 2 hW)))
+
+ring-n : ∀ f a b c → f ℤ.- (((f ℤ.+ a) ℤ.+ b) ℤ.+ c) ≡ ℤ.- ((a ℤ.+ b) ℤ.+ c)
+ring-n = solve 4 (λ f a b c → f :- (((f :+ a) :+ b) :+ c) := :- ((a :+ b) :+ c)) refl
+
+-- on a stack growing up, a slot wholly below the depth k (at f, n > 0
+-- cells) is below the callee's entry stack pointer (k + P)
+negU : ∀ f k n e P o → k ≡ (f ℤ.+ + n) ℤ.+ + e → o ≡ f ℤ.- (k ℤ.+ + P) → 0 < n → o ℤ.< + 0
+negU f k (ℕ.suc n) e P o hk ho _ =
+  subst (ℤ._< + 0)
+        (sym (trans ho (trans (cong (λ q → f ℤ.- (q ℤ.+ + P)) hk)
+                (trans (ring-n f (+ ℕ.suc n) (+ e) (+ P))
+                       (cong ℤ.-_ (trans (cong (ℤ._+ + P) (sym (ℤP.pos-+ (ℕ.suc n) e))) (sym (ℤP.pos-+ (ℕ.suc n + e) P))))))))
+        ℤ.-<+
 
 -- ---------------------------------------------------------------------------
 -- The order, as the check's Booleans

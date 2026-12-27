@@ -260,7 +260,7 @@ module SepLink {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (progP progQ 
     mem-eq : ∀ tv args avs c {σ τ} → SameMem σ τ → regs σ (regName (pSp P)) ≡ regs τ (regName (pSp P)) → regs σ sp0Name ≡ regs τ sp0Name
            → ∀ a → PO.enterMem tv σ args avs c a ≡ PF.enterMem tv τ args avs c a
     mem-eq tv args avs c {σ} {τ} hm h1 h2 a =
-      putSlots-cong cp PO.spW args avs (entry-eq {σ} {τ} args avs c h1 h2) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (entry-eq {σ} {τ} args avs c h1 h2) hm) a
+      putSlots-cong cp PO.spW args avs (entry-eq {σ} {τ} args avs c h1 h2) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (cong (PO.raAt c) (entry-eq {σ} {τ} args avs c h1 h2)) hm) a
 
     args-eq : ∀ gs vs σ → PO.ArgsIn gs vs σ → PF.ArgsIn gs vs σ
     args-eq (g ∷ gs) (v ∷ vs) σ (a , r) = a , args-eq gs vs σ r

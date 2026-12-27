@@ -11,8 +11,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Mem (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Mem (cp : ℕ) (dn : Bool) where
 
 open import Data.List.Base using (upTo)
 open import Data.Nat.Base as ℕ using (ℕ; _+_; _^_; _<_; _≤_)
@@ -27,11 +28,11 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-id)
 open import Anamorph.Word.Bits using (bitAt; bit-ext)
 open import Anamorph.Flow.Sem using (storeAt)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (nB; bits-nB)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (nB; bits-nB)
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; byte<; sumB-lt; ldF; load-sum; low64; byteOf; byteOf<)
 open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; regB<; byteOf-bit; reg-bit; above; byte-mid; stIn; sumB-cong)
-open import Anamorph.Flow.Frame.Slots.Store cp using (sa-in; store-hb)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (accIdx; idx-nB)
+open import Anamorph.Flow.Frame.Slots.Store cp dn using (sa-in; store-hb)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (accIdx; idx-nB)
 
 -- ---------------------------------------------------------------------------
 -- A region's number, byte by byte

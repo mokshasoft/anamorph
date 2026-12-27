@@ -108,7 +108,7 @@ module CallDep (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFil
 
   enterMem-agree : ∀ tv args avs c {σ₁ σ₂} → Agree σ₁ σ₂ → ∀ a → enterMem tv σ₁ args avs c a ≡ enterMem tv σ₂ args avs c a
   enterMem-agree tv args avs c A a =
-    putSlots-cong cp spW args avs (entrySp-agree args avs c A) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (entrySp-agree args avs c A) (a-mem A)) a
+    putSlots-cong cp spW args avs (entrySp-agree args avs c A) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (cong (raAt c) (entrySp-agree args avs c A)) (a-mem A)) a
 
   enter-agree : ∀ {tv args avs c σ₁ σ₂ σi} → Agree σ₁ σ₂ → Enter tv σ₁ args avs c σi → Enter tv σ₂ args avs c σi
   enter-agree {tv} {args} {avs} {c} {σi = σi} A (eb , ok , ai , rs , r0 , li , mi , ps) =

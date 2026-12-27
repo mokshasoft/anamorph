@@ -301,9 +301,16 @@ module Prog (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile c
 
   -- memory at the callee's entry: the return address pushed, the slot
   -- arguments in their slots
+  -- Where the call's push puts the return address, from the callee's entry
+  -- stack pointer s: the push's cells, between the caller's base and s (at
+  -- s on a stack growing down, below it else: the C28x's LCR writes RPC at
+  -- SP, then adds 2).
+  raAt : Conv → ℕ → ℕ
+  raAt c s = DB.if pDown P then s else mod2 spW (+ s ℤ.- + pPush P c)
+
   enterMem : ℕ → St → List Reg → List ℕ → Conv → ℕ → ℤ
   enterMem tv σ args avs c = putSlots (entrySp σ args avs c) args avs
-    (DB.if 0 <ᵇ pPush P c then storeAt cp (suc cp ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ)
+    (DB.if 0 <ᵇ pPush P c then storeAt cp (suc cp ℕ.* pPush P c) (raAt c (entrySp σ args avs c)) (raOf E tv) (bytes σ) else bytes σ)
 
   -- What a callee starts from: its arguments, the stack pointer and sp0 at
   -- its entry stack pointer, the link register at the return address;

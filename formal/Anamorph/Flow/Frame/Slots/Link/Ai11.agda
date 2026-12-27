@@ -9,10 +9,11 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Ai11 (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Ai11 (cp : ℕ) (dn : Bool) where
 
-open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; iEqChar; iEqList; iIsStringString; IsString; fromString)
+open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; iEqChar; iEqList; iIsStringString; IsString; fromString; if_then_else_)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -46,35 +47,35 @@ open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Sem.Params using (callRegs-in; ParamOf; slot-in)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Link.Out cp dn using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot; nameOff)
 open import Anamorph.IR.Eval using (module Meaning)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (nB; &&-l; &&-r; all-in; zback; bytes-nat; bits-nB; le-ok; sub-nat)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (nB; &&-l; &&-r; all-in; zback; bytes-nat; bits-nB; le-ok; sub-nat)
 open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; sumB-cong)
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; byte<; sumB; sumB-lt; ldF; load-sum; low64)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (idx-nB; accIdx)
-open import Anamorph.Flow.Frame.Slots.Check cp using (gpos-of)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (idx-nB; accIdx)
+open import Anamorph.Flow.Frame.Slots.Check cp dn using (gpos-of)
 open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
-open import Anamorph.Flow.Frame.Slots.Enter cp using (ps-skip)
-open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp using (module SlotsEnt1)
-open import Anamorph.Flow.Frame.Slots.Link.Entry cp using (module SlotsEntry)
-open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp using (module SlotsRg1)
+open import Anamorph.Flow.Frame.Slots.Enter cp dn using (ps-skip)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.Entry cp dn using (module SlotsEntry)
+open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp dn using (module SlotsRg1)
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (noff-nsp; noff-slot; nslot-noff; sl-map; slot-len)
-open import Anamorph.Flow.Frame.Slots.Link.Disj cp using (any-in; any-intro; app-nil; leI-F; o-eq; T→≡)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (module SRDef)
+open import Anamorph.Flow.Frame.Slots.Link.Disj cp dn using (any-in; any-intro; app-nil; leI-F; o-eq; T→≡; negU)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (module SRDef)
 
-module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
-  open SlotsDefs cfg F RFof P E progP sc frOf closed push pointed own isC2
-  open SlotsEnt1 cfg F RFof P E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; ev-cons; ev-app; in-app-l; sl-av; module Prem)
-  open SlotsEntry cfg F RFof P E progP sc frOf closed push pointed own isC2 using () renaming (module Prem to EPrem)
-  open SlotsRg1 cfg F RFof P E progP sc frOf closed push pointed own isC2 using (pq; ai-eq; ai-app; cg-regs; cg-len; sl-app)
+  open SlotsDefs cfg F RFof P pd E progP sc frOf closed push pointed own isC2
+  open SlotsEnt1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; ev-cons; ev-app; in-app-l; sl-av; module Prem)
+  open SlotsEntry cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using () renaming (module Prem to EPrem)
+  open SlotsRg1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (pq; ai-eq; ai-app; cg-regs; cg-len; sl-app)
 
   -- ---------------------------------------------------------------------------
   -- Lists of arguments: split, and offsets apart
@@ -141,7 +142,7 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     (mdNS : ∀ m v → In (m HT., v) (pModes P) → isSlot (regName m) ≡ False)
     (ownEq : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv)) where
 
-    open Prem pfresh spNS sigNS scW pushP spW21 using (module Call)
+    open Prem pfresh spNS sigNS scW pushP spW21 using (module Call; cb-dir)
     open EPrem ovV fitsV sigNV pfresh spNS lkNS mdNS using (putVars; pv-ok; pv-frame; rv<)
 
     -- -------------------------------------------------------------------------
@@ -236,9 +237,9 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
       ρ2 : Name → ℤ
       ρ2 = putVars tv (HT.fst r′) (baseOf sE) σi ρ
 
-      sj : (noStkArgs xs ≡ True) × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 so t c) (depthOf xs) ≡ True)
+      sj : (noStkArgs xs ≡ True) × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 so t c) (depthOf xs) ≡ True)
       sj = subst (λ m → HM.maybe ⊤ (λ r″ → (noStkArgs xs ≡ True)
-                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r″)) t c) (depthOf xs) ≡ True)) m)
+                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 (HT.fst (HT.snd r″)) t c) (depthOf xs) ≡ True)) m)
                  e (proj₂ stc)
 
       aN2 : ∀ a → Σ Arg (λ x → In x xs × (a ≡ argReg x)) → nameOff (regName a) ≡ HM.Nothing
@@ -285,24 +286,33 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
         c3 = CL.c3
 
         uq : offsetsUniq L ≡ True
-        uq = &&-l (offsetsUniq L) _ (&&-r (all (slotFits push kd c) L) _ (&&-r (all (λ cr′ → leI kd (HT.fst cr′)) L) _ c3))
+        uq = &&-l (offsetsUniq L) _ (&&-r (all (slotFits push kd c) L) _ (&&-r (all (slotSide kd) L) _ c3))
 
         covers : all (λ e″ → all (coversOwn (L ++ fiGot so t c kd)) (own e″)) (callTargets pointed t) ≡ True
         covers =
           &&-r (HP.null L || ptrOk pointed isC2 t) _
-            (&&-r (offsetsUniq L) _ (&&-r (all (slotFits push kd c) L) _ (&&-r (all (λ cr′ → leI kd (HT.fst cr′)) L) _ c3)))
+            (&&-r (offsetsUniq L) _ (&&-r (all (slotFits push kd c) L) _ (&&-r (all (slotSide kd) L) _ c3)))
 
         inL : ∀ oc → In oc (L ++ fiGot so t c kd) → In oc L
         inL oc oi = subst (In oc) (trans (cong (L ++_) CL.gotNil) (app-nil L)) oi
 
         -- the slot's offset in the callee: at or above its sp0
-        oNat2 : ∀ cr (i : In cr L) → Σ ℕ (λ e1 → HT.fst cr ≡ kd ℤ.+ + e1) → Σ ℕ (λ e1 → CL.SlotF.sf-o (SF cr i) ≡ + e1 ℤ.+ + pPush P c)
-        oNat2 cr i (e1 , hf) =
+        oNat2 : ∀ cr (i : In cr L) → dn ≡ True → Σ ℕ (λ e1 → HT.fst cr ≡ kd ℤ.+ + e1) → Σ ℕ (λ e1 → CL.SlotF.sf-o (SF cr i) ≡ + e1 ℤ.+ + pPush P c)
+        oNat2 cr i e2 (e1 , hf) =
           e1 , o-eq kd (HT.fst cr) e1 (pPush P c) (CL.SlotF.sf-o (SF cr i)) hf
-                    (trans (CL.SlotF.sf-oeq (SF cr i)) (cong (λ z → HT.fst cr ℤ.- (kd ℤ.- z)) (pushP c)))
+                    (trans (CL.SlotF.sf-oeq (SF cr i)) (cong (λ q → HT.fst cr ℤ.- q) (cb-dir True e2 kd c)))
 
-        oNat : ∀ cr (i : In cr L) → Σ ℕ (λ e1 → CL.SlotF.sf-o (SF cr i) ≡ + e1 ℤ.+ + pPush P c)
-        oNat cr i = oNat2 cr i (sub-nat kd (HT.fst cr) (le-ok (CL.SlotF.sf-le (SF cr i))))
+        oNat : ∀ cr (i : In cr L) → dn ≡ True → Σ ℕ (λ e1 → CL.SlotF.sf-o (SF cr i) ≡ + e1 ℤ.+ + pPush P c)
+        oNat cr i e2 = oNat2 cr i e2 (sub-nat kd (HT.fst cr) (le-ok (CL.sideD cr i e2)))
+
+        -- the stack growing up: the slot's offset in the callee below its sp0
+        offU2 : ∀ cr (i : In cr L) → dn ≡ False → Σ ℕ (λ e′ → kd ≡ (HT.fst cr ℤ.+ + nB (regW (HT.snd cr))) ℤ.+ + e′) → CL.SlotF.sf-o (SF cr i) ℤ.< + 0
+        offU2 cr i e2 (e′ , hk) =
+          negU (HT.fst cr) kd (nB (regW (HT.snd cr))) e′ (pPush P c) (CL.SlotF.sf-o (SF cr i)) hk
+               (trans (CL.SlotF.sf-oeq (SF cr i)) (cong (λ q → HT.fst cr ℤ.- q) (cb-dir False e2 kd c))) (CL.SlotF.sf-pos (SF cr i))
+
+        offU : ∀ cr (i : In cr L) → dn ≡ False → CL.SlotF.sf-o (SF cr i) ℤ.< + 0
+        offU cr i e2 = offU2 cr i e2 (CL.kdU cr (sub-nat (HT.fst cr ℤ.+ bytesOf (regW (HT.snd cr))) kd (le-ok (CL.sideU cr i e2))))
 
         -- a region at an offset at or above sp0: not wholly below it
         endF2 : ∀ gr → 0 ℕ.< nB (rgW gr) → ∀ e1 P′ → rgOff gr ≡ + e1 ℤ.+ + P′ → leI (rgEnd gr) (+ 0) ≡ False
@@ -319,6 +329,19 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
           sym (eqI-ok′ (CL.SlotF.sf-o (SF cr i)) (rgOff gr)
                  (subst (λ m → HP.maybe True (λ o → eqI o (rgOff gr)) m ≡ True) (trans (cong nameOff ng) (CL.SlotF.sf-no (SF cr i))) (nm-off tv r′ e′ gr gi)))
 
+        -- a region at the offset of a slot passed to the callee: not its own
+        -- (a caller's slot), either way the stack grows
+        locFg : ∀ (d : Bool) → dn ≡ d → ∀ cr (i : In cr L) gr → In gr (HT.fst r′) → rgName gr ≡ regName (HT.snd cr) → localAt (rgOff gr) (bytesOf (rgW gr)) ≡ False
+        locFg True e2 cr i gr gi ng =
+          subst (λ b → (if b then leI (addI (rgOff gr) (bytesOf (rgW gr))) (+ 0) else leI (+ 0) (rgOff gr)) ≡ False) (sym e2)
+                (endF2 gr (PVc.gpos gr gi) (proj₁ (oNat cr i e2)) (pPush P c) (trans (offE cr i gr gi ng) (proj₂ (oNat cr i e2))))
+        locFg False e2 cr i gr gi ng =
+          subst (λ b → (if b then leI (addI (rgOff gr) (bytesOf (rgW gr))) (+ 0) else leI (+ 0) (rgOff gr)) ≡ False) (sym e2)
+                (leI-F (+ 0) (rgOff gr) (subst (ℤ._< + 0) (sym (offE cr i gr gi ng)) (offU cr i e2)))
+
+        locF : ∀ cr (i : In cr L) gr → In gr (HT.fst r′) → rgName gr ≡ regName (HT.snd cr) → localAt (rgOff gr) (bytesOf (rgW gr)) ≡ False
+        locF = locFg dn refl
+
         -- its width: the slot's (an own slot, covered by the one passed)
         wid4 : ∀ cr (i : In cr L) gr → In gr (HT.fst r′) → rgName gr ≡ regName (HT.snd cr) → ∀ (cw : Integer HT.× W)
              → eqI (HT.fst cw) (rgOff gr) ≡ True → eqW (HT.snd cw) (rgW gr) ≡ True
@@ -329,7 +352,7 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
                 (trans (sym (eqW-sound _ _ (&&-r (nameOff (regName (HT.snd oc)) HP.== HM.Just (HT.fst cw)) _ pq)))
                        (cong (λ z → regW (HT.snd z))
                              (uniq-eq L oc cr uq (inL oc oi) i
-                                (zc (HT.fst oc) (HT.fst cr) (kd ℤ.- push c)
+                                (zc (HT.fst oc) (HT.fst cr) (calleeBase push kd c)
                                     (trans (sym (CL.SlotF.sf-oeq (SF oc (inL oc oi))))
                                        (trans (jinjZ (trans (sym (CL.SlotF.sf-no (SF oc (inL oc oi)))) (mJ _ _ (&&-l _ _ pq))))
                                           (trans (eqI-ok′ _ _ pa)
@@ -349,7 +372,7 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
         wid cr i gr gi ng =
           wid3 cr i gr gi ng
             (any-in (λ cw → eqI (HT.fst cw) (rgOff gr) && eqW (HT.snd cw) (rgW gr)) (fiOwn (HT.fst (HT.snd r′)))
-               (or-F-l _ _ (endF2 gr (PVc.gpos gr gi) (proj₁ (oNat cr i)) (pPush P c) (trans (offE cr i gr gi ng) (proj₂ (oNat cr i))))
+               (or-F-l _ _ (locF cr i gr gi ng)
                        (or-own tv r′ e′ gr gi)))
 
         slA : SameLen args avs

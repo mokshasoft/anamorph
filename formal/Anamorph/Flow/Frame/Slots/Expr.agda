@@ -16,8 +16,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Expr (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Expr (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; List; []; _∷_; String; if_then_else_; id; _==_)
 import Haskell.Prelude as HP
@@ -58,8 +59,8 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; bytes; mach; Floats; RegFile; Name)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; constOf; addK; isSp0; sp0Name; mapE)
 open import Anamorph.Flow.Frame.Sp.Sound using (AddK; addK-inv; const-inv) renaming (if-just to if-just′)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Ints cp dn
 open import Anamorph.Flow.FixCall using (isSlot)
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; byte<; sumB; sumB-lt; ldF; load-sum; low64)
 open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; regB<; slice-load; sumB-cong)

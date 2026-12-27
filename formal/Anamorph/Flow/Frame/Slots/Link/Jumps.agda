@@ -11,8 +11,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Jumps (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Jumps (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; List; []; _∷_; Integer)
 import Haskell.Prelude as HP
@@ -31,8 +32,8 @@ open import Anamorph.Prim.Names.Maps using (In; lookup-in)
 open import Anamorph.Flow.Live using (LiveCfg; byAddr)
 open import Anamorph.Flow.Sem using (St; Floats; RegFile; World)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fOut; fRet; fEnd; fCut; goTo)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Ints cp using (&&-l; &&-r; all-in)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (&&-l; &&-r; all-in)
 
 module Jumps (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wd : World) (ok : Integer → Bool) where
   open Graph cfg F RF Wd

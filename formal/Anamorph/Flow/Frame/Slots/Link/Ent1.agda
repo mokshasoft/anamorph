@@ -11,8 +11,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Ent1 (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Ent1 (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; if_then_else_)
 import Haskell.Prelude as HP
@@ -34,10 +35,10 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (module SRDef)
-open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleE)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Link.Out cp dn using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (module SRDef)
+open import Anamorph.Flow.Frame.Slots.Stale cp dn using (module StaleE)
 open import Anamorph.Flow.Sem.Prog using (realArgs; ext)
 open import Anamorph.Flow.Sem using (callGs; callGv; module Results)
 open import Anamorph.Prim.Names.Maps using (In; lookup-in)
@@ -49,7 +50,7 @@ open import Anamorph.Flow.Live using (lcOverlaps; lcSigs; lcClobbers)
 open import Anamorph.Flow.FixCall using (params; isSlot; nameOff)
 open import Anamorph.Flow.Sem using (sigAt; done; cut; module Run; module RunCore; World)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fOut; fRet; fEnd; fCut; goTo)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (nB; nB-pos; &&-l; &&-r; all-in; bits-nB)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (nB; nB-pos; &&-l; &&-r; all-in; bits-nB)
 open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; regB<)
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; sumB-lt)
 open import Haskell.Prim using (magic)
@@ -58,25 +59,25 @@ open import Anamorph.IR.Typing using (bits)
 open import Data.Sum.Base using (_⊎_)
 open import Anamorph.Flow.Sem.Params using (ParamOf; callRegs-in)
 open import Anamorph.Prim.Names.Maps using (in-here; in-there)
-open import Anamorph.Flow.Frame.Slots.Check cp using (nsp-of; gpos-of; uniq-of; module At)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (accIdx)
-open import Anamorph.Flow.Frame.Slots.Run cp using (module RunAcc)
-open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleP; module Keep; module StaleS)
+open import Anamorph.Flow.Frame.Slots.Check cp dn using (nsp-of; gpos-of; uniq-of; module At)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (accIdx)
+open import Anamorph.Flow.Frame.Slots.Run cp dn using (module RunAcc)
+open import Anamorph.Flow.Frame.Slots.Stale cp dn using (module StaleP; module Keep; module StaleS)
 open import Data.Empty using (⊥-elim)
 import Data.Nat.Properties as NP
 open import Data.Sum.Base using (inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (subst; subst₂; sym; trans; cong; cong₂)
 open import Anamorph.Flow.Sem.Prog using () renaming (depthOf to depthP)
-open import Anamorph.Flow.Frame.Slots.Enter cp using (ps-pt; push-pt; ps-hb; push-hb)
+open import Anamorph.Flow.Frame.Slots.Enter cp dn using (ps-pt; push-pt; ps-hb; push-hb)
 open import Anamorph.Flow.Sem using (storeAt; st)
-open import Anamorph.Flow.Frame.Slots.Sound cp using (rw-b; module SlotsSound)
+open import Anamorph.Flow.Frame.Slots.Sound cp dn using (rw-b; module SlotsSound)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.Flow.Sem using (mach; Event; Name)
 open import Data.Maybe.Base using (_>>=_)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (module Syn)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (module Syn)
 open import Anamorph.Flow.Sem.LinkP using (module LinkP)
 
-open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
 open import Agda.Builtin.String using (primStringToList)
 
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (NoSpL; depth-call; noff-nsp; nslot-nsp)
@@ -96,41 +97,41 @@ open import Anamorph.Flow.Frame.Slots.Link.Args cp using (depth-skip; depth-slot
 open import Data.Integer.Solver using (module +-*-Solver)
 open import Anamorph.Word using (add)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ)
-open import Anamorph.Flow.Frame.Slots.Link.Mem cp using (store-load)
-open import Anamorph.Flow.Frame.Slots.Enter cp using (psm-miss)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (in-upTo; idx-nB)
+open import Anamorph.Flow.Frame.Slots.Link.Mem cp dn using (store-load)
+open import Anamorph.Flow.Frame.Slots.Enter cp dn using (psm-miss)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (in-upTo; idx-nB)
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (ldF; low64)
 open import Data.List.Base using (upTo)
 open import Data.Maybe.Base using () renaming (maybe′ to maybeD)
 import Data.Maybe.Base as DM
 open import Relation.Nullary using (Dec; yes; no)
-open import Anamorph.Flow.Frame.Slots.Link.Disj cp
+open import Anamorph.Flow.Frame.Slots.Link.Disj cp dn
   using (inS-bounds; inS-back; out-of; any-in; any-intro; le-T; lt-T; tf; null-nil; app-nil; and-T2; and-TT; isJ-F; ra-none
-       ; d-of; d-pos; d-lim; od-eq; o-eq; eP-lim; disj; bits≤64; nB≤64)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (le-ok; lt-ok; bytes-nat; sub-nat)
-open import Anamorph.Flow.Frame.Slots.Enter cp using (push-miss)
-open import Anamorph.Flow.Frame.Slots.Sound cp using (module SRDef)
+       ; d-of; d-pos; d-lim; od-eq; o-eq; eP-lim; disj; disjU; dU; dU-eq; dU-pos; dU-lim; bits≤64; nB≤64)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (le-ok; lt-ok; bytes-nat; sub-nat)
+open import Anamorph.Flow.Frame.Slots.Enter cp dn using (push-miss)
+open import Anamorph.Flow.Frame.Slots.Sound cp dn using (module SRDef)
 open import Data.Nat.DivMod using (m*n/n≡m)
 import Data.List.Properties as LProps
 import Data.List.Base as L
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (ra-app; ra-appL; ra-slot; ra-sr; map-pv;
   sr-all; sv-all; hl-app; slotRegs-app; slotVals-app; slot-len; noff-slot; nslot-noff; or-lF; or-rF)
-open import Anamorph.Flow.Frame.Slots.Enter cp using (ps-app; ps-skip)
+open import Anamorph.Flow.Frame.Slots.Enter cp dn using (ps-app; ps-skip)
 open import Anamorph.Flow.Sem using (slotRegs; slotVals)
 
-module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   -- Frame.hs's choice: the regions and lists of each function it puts
   -- in case 1 (the program's checks passed: callerSlotsOk)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   -- every function closed (Program.hs: step 3 only where closedOk passes
   -- for all of them)
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   -- the program check's inputs (Program.hs: linkOk of each function of
   -- (1)): the convention's push, the functions a call through a pointer
   -- may reach, each one's own slots, and which are of (2)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
-  open SlotsDefs cfg F RFof P E progP sc frOf closed push pointed own isC2
+  open SlotsDefs cfg F RFof P pd E progP sc frOf closed push pointed own isC2
 
   -- ---------------------------------------------------------------------------
   -- Lists of arguments and their values, appended
@@ -192,17 +193,17 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
   mb-justI : ∀ (m : HM.Maybe Integer) (f : Integer → Bool) → HM.maybe False f m ≡ True → Σ Integer (λ o → m ≡ HM.Just o)
   mb-justI (HM.Just o) f h = o , refl
 
-  nk-of : ∀ so t c k → callSlotsOk push True pointed own isC2 so t c k ≡ True → ∀ x
+  nk-of : ∀ so t c k → callSlotsOk push pointed own isC2 so t c k ≡ True → ∀ x
         → In x (HP.map argReg (HP.map mkA (fiStk so t c k)))
         → Σ Integer (λ o → nameOff (regName x) ≡ HM.Just o)
   nk-of so t c k h x i =
     subst (λ y → Σ Integer (λ o → nameOff (regName y) ≡ HM.Just o)) (sym (proj₂ (proj₂ (in-stk x (fiStk so t c k) mkA (λ cr → refl) i))))
           (mb-justI (nameOff (regName (HT.snd (proj₁ (in-stk x (fiStk so t c k) mkA (λ cr → refl) i))))) _
-                   (all-in (slotName1 push True k c) (fiStk so t c k ++ fiGot so t c k)
-                           (&&-l (all (slotName1 push True k c) (fiStk so t c k ++ fiGot so t c k)) _ h)
+                   (all-in (slotName1 push k c) (fiStk so t c k ++ fiGot so t c k)
+                           (&&-l (all (slotName1 push k c) (fiStk so t c k ++ fiGot so t c k)) _ h)
                            (in-app-l (fiStk so t c k) (fiGot so t c k) (proj₁ (proj₂ (in-stk x (fiStk so t c k) mkA (λ cr → refl) i))))))
 
-  nosp-k : ∀ so t c k → callSlotsOk push True pointed own isC2 so t c k ≡ True
+  nosp-k : ∀ so t c k → callSlotsOk push pointed own isC2 so t c k ≡ True
          → NoSpL (HP.map argReg (HP.map mkA (fiStk so t c k)))
   nosp-k so t c k h x i =
     noff-nsp (regName x) (proj₁ (nk-of so t c k h x i)) (proj₂ (nk-of so t c k h x i))
@@ -210,12 +211,12 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
   stkOf : FrameIO → Expr → Conv → HM.Maybe Integer → List Arg
   stkOf so t c m = HP.maybe [] (λ k → HP.map mkA (fiStk so t c k)) m
 
-  nosp-m : ∀ so t c (m : HM.Maybe Integer) → HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 so t c) m ≡ True
+  nosp-m : ∀ so t c (m : HM.Maybe Integer) → HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 so t c) m ≡ True
          → NoSpL (HP.map argReg (stkOf so t c m))
   nosp-m so t c HM.Nothing  h x ()
   nosp-m so t c (HM.Just k) h = nosp-k so t c k h
 
-  nosp-stk : ∀ so t c xs → HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 so t c) (depthOf xs) ≡ True
+  nosp-stk : ∀ so t c xs → HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 so t c) (depthOf xs) ≡ True
            → NoSpL (HP.map argReg (stkArgs sc so t c xs))
   nosp-stk so t c xs h = nosp-m so t c (depthOf xs) h
 
@@ -286,15 +287,17 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
   y-of : ∀ σ f y → Meaning.eval (mach F σ) (spPlus sc f) ≡ just y → y ≡ mod2 (bits (regW (scSp sc))) (regs σ sp0Name ℤ.+ f)
   y-of σ f y h = trans (sym (jinj h)) (rhs-a (regW (scSp sc)) (regs σ sp0Name) f)
 
-  if-true : ∀ (b : Bool) {x : HM.Maybe C1} {r} → (DB.if b then x else HM.Nothing) ≡ HM.Just r → b ≡ True
-  if-true True e = refl
+  ring-b : ∀ R k P f → ((R ℤ.+ k) ℤ.+ P) ℤ.+ (f ℤ.- (k ℤ.+ P)) ≡ R ℤ.+ f
+  ring-b = +-*-Solver.solve 4 (λ R k P f → ((R +-*-Solver.:+ k) +-*-Solver.:+ P) +-*-Solver.:+ (f +-*-Solver.:- (k +-*-Solver.:+ P)) +-*-Solver.:= R +-*-Solver.:+ f) refl
 
-  dt-of : ∀ {m} r → Σ Func (λ f → (m ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → pDown P ≡ True
-  dt-of r (f , _ , e) = if-true (pDown P) e
+  -- the callee's base past the caller's at k, either way the stack grows
+  lhs-g : ∀ (d : Bool) w R k P f → mod2 w (+ mod2 w (DB.if d then (R ℤ.+ k) ℤ.- P else (R ℤ.+ k) ℤ.+ P) ℤ.+ (f ℤ.- (DB.if d then k ℤ.- P else k ℤ.+ P))) ≡ mod2 w (R ℤ.+ f)
+  lhs-g True  w R k P f = lhs-a w R k P f
+  lhs-g False w R k P f = trans (mod2-+ˡ w ((R ℤ.+ k) ℤ.+ P) (f ℤ.- (k ℤ.+ P))) (cong (mod2 w) (ring-b R k P f))
 
-  -- a function of (1): of a stack growing down
-  down-of : ∀ k r → case1 k ≡ HM.Just r → pDown P ≡ True
-  down-of k r e = dt-of r (mb-just (lookupM (+ k) PP.byEntry) r e)
+  -- the check's Boolean of the direction, as the direction
+  ifT : ∀ {d : Bool} (A B : Bool) → dn ≡ d → (if dn then A else B) ≡ True → (if d then A else B) ≡ True
+  ifT A B e h = subst (λ b → (if b then A else B) ≡ True) e h
 
   -- the check's equality of offsets
   eqI-ok′ : ∀ a b → eqI a b ≡ True → a ≡ b
@@ -334,20 +337,31 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
       cb-d σ (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) k
         (proj₁ (dep-x σ xs ve k h1 h2) , trans (dep-call tv xs ve (regs σ)) (proj₁ (proj₂ (dep-x σ xs ve k h1 h2))) , proj₂ (proj₂ (dep-x σ xs ve k h1 h2)))
 
-    es-d : ∀ σ args avs c (b : Bool) → pDown P ≡ b → b ≡ True
-         → PP.entrySp σ args avs c ≡ mod2 PP.spW (PP.callerBase σ args avs ℤ.- + pPush P c)
-    es-d σ args avs c True e refl = cong (λ z → mod2 PP.spW (DB.if z then PP.callerBase σ args avs ℤ.- + pPush P c else PP.callerBase σ args avs ℤ.+ + pPush P c)) e
+    -- the callee's base as the check has it, as the semantics has it
+    cb-dir : ∀ (d : Bool) → dn ≡ d → ∀ k c → calleeBase push k c ≡ (DB.if d then k ℤ.- + pPush P c else k ℤ.+ + pPush P c)
+    cb-dir True  e k c = trans (cong (λ b → if b then subI k (push c) else addI k (push c)) e) (cong (λ q → k ℤ.- q) (pushP c))
+    cb-dir False e k c = trans (cong (λ b → if b then subI k (push c) else addI k (push c)) e) (cong (λ q → k ℤ.+ q) (pushP c))
+
+    es-g : ∀ (d : Bool) → pDown P ≡ d → ∀ σ args avs c
+         → PP.entrySp σ args avs c ≡ mod2 PP.spW (DB.if d then PP.callerBase σ args avs ℤ.- + pPush P c else PP.callerBase σ args avs ℤ.+ + pPush P c)
+    es-g d e σ args avs c = cong (λ z → mod2 PP.spW (DB.if z then PP.callerBase σ args avs ℤ.- + pPush P c else PP.callerBase σ args avs ℤ.+ + pPush P c)) e
 
     -- the store's address of a slot argument is its load's
-    f1 : ∀ σ tv (xs : List Arg) ve c k o f y → pDown P ≡ True → depthOf xs ≡ HM.Just k → PP.evalR σ (HP.map argVal xs) ≡ just ve
-       → o ≡ f ℤ.- (k ℤ.- push c) → Meaning.eval (mach F σ) (spPlus sc f) ≡ just y
-       → mod2 PP.spW (+ PP.entrySp σ (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) c ℤ.+ o) ≡ y
-    f1 σ tv xs ve c k o f y dn h1 h2 ho hy =
-      trans (cong (λ z → mod2 PP.spW (+ z ℤ.+ o)) (trans (es-d σ (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) c (pDown P) refl dn)
-                                                          (cong (λ b → mod2 PP.spW (b ℤ.- + pPush P c)) (cb-k σ tv xs ve k h1 h2))))
-        (trans (cong (λ z → mod2 PP.spW (+ mod2 PP.spW ((regs σ sp0Name ℤ.+ k) ℤ.- + pPush P c) ℤ.+ z)) (trans ho (cong (λ q → f ℤ.- (k ℤ.- q)) (pushP c))))
-          (trans (lhs-a PP.spW (regs σ sp0Name) k (+ pPush P c) f)
+    f1g : ∀ (d : Bool) → dn ≡ d → pDown P ≡ d → ∀ σ tv (xs : List Arg) ve c k o f y → depthOf xs ≡ HM.Just k → PP.evalR σ (HP.map argVal xs) ≡ just ve
+        → o ≡ f ℤ.- calleeBase push k c → Meaning.eval (mach F σ) (spPlus sc f) ≡ just y
+        → mod2 PP.spW (+ PP.entrySp σ (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) c ℤ.+ o) ≡ y
+    f1g d e2 e1 σ tv xs ve c k o f y h1 h2 ho hy =
+      trans (cong (λ z → mod2 PP.spW (+ z ℤ.+ o)) (trans (es-g d e1 σ (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) c)
+                                                          (cong (λ b → mod2 PP.spW (DB.if d then b ℤ.- + pPush P c else b ℤ.+ + pPush P c)) (cb-k σ tv xs ve k h1 h2))))
+        (trans (cong (λ z → mod2 PP.spW (+ mod2 PP.spW (DB.if d then (regs σ sp0Name ℤ.+ k) ℤ.- + pPush P c else (regs σ sp0Name ℤ.+ k) ℤ.+ + pPush P c) ℤ.+ z))
+                     (trans ho (cong (λ q → f ℤ.- q) (cb-dir d e2 k c))))
+          (trans (lhs-g d PP.spW (regs σ sp0Name) k (+ pPush P c) f)
                  (sym (trans (y-of σ f y hy) (cong (λ w → mod2 (bits w) (regs σ sp0Name ℤ.+ f)) scW)))))
+
+    f1 : ∀ σ tv (xs : List Arg) ve c k o f y → depthOf xs ≡ HM.Just k → PP.evalR σ (HP.map argVal xs) ≡ just ve
+       → o ≡ f ℤ.- calleeBase push k c → Meaning.eval (mach F σ) (spPlus sc f) ≡ just y
+       → mod2 PP.spW (+ PP.entrySp σ (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) c ℤ.+ o) ≡ y
+    f1 = f1g dn refl pd
 
     -- ---------------------------------------------------------------------------
     -- es1: the callee's entry stack pointer
@@ -389,7 +403,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
                (trans (dep1 tv xs (stkArgs sc (HT.fst (HT.snd r)) t c xs) σ ve ve′ h1 h2
                             (nosp-stk (HT.fst (HT.snd r)) t c xs
                                       (proj₂ (subst (λ m → HM.maybe ⊤ (λ r′ → (noStkArgs xs ≡ True)
-                                                        × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r′)) t c′) (depthOf xs) ≡ True)) m)
+                                                        × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 (HT.fst (HT.snd r′)) t c′) (depthOf xs) ≡ True)) m)
                                                     e (proj₂ stc)))))
                       (sym (cong₂ depthP ea eav))))
 
@@ -405,7 +419,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
                (trans (dep1 tv xs (stkArgs sc (HT.fst (HT.snd r)) t c xs) σ ve ve′ h1 h2
                             (nosp-stk (HT.fst (HT.snd r)) t c xs
                                       (proj₂ (subst (λ m → HM.maybe ⊤ (λ r′ → (noStkArgs xs ≡ True)
-                                                        × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r′)) t c′) (depthOf xs) ≡ True)) m)
+                                                        × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 (HT.fst (HT.snd r′)) t c′) (depthOf xs) ≡ True)) m)
                                                     e (proj₂ stc)))))
                       (sym (cong₂ depthP ea eav))))
 
@@ -413,11 +427,11 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     -- em1: a call's slot arguments, each the input's bytes stored back
 
     cso-of : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs kd → depthOf xs ≡ HM.Just kd → StatC k (t , c , xs)
-           → callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r)) t c kd ≡ True
+           → callSlotsOk push pointed own isC2 (HT.fst (HT.snd r)) t c kd ≡ True
     cso-of k r e t c xs kd hk stc =
-      subst (λ d → HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r)) t c) d ≡ True) hk
+      subst (λ d → HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 (HT.fst (HT.snd r)) t c) d ≡ True) hk
         (proj₂ (subst (λ m → HM.maybe ⊤ (λ r′ → (noStkArgs xs ≡ True)
-                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r′)) t c) (depthOf xs) ≡ True)) m)
+                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 (HT.fst (HT.snd r′)) t c) (depthOf xs) ≡ True)) m)
                       e (proj₂ stc)))
 
     so-m : ∀ (m : HM.Maybe Integer) q → HP.maybe False (λ n → eqI n q) m ≡ True → Σ ℤ (λ o → (m ≡ HM.Just o) × (o ≡ q))
@@ -452,7 +466,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
       sE : ℕ
       sE = PP.entrySp σ (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) c
 
-      cso : callSlotsOk push True pointed own isC2 so t c kd ≡ True
+      cso : callSlotsOk push pointed own isC2 so t c kd ≡ True
       cso = cso-of k r e t c xs kd hk stc
 
       record SlotF (cr : Integer HT.× Reg) : Set where
@@ -465,39 +479,39 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
           sf-s0  : + s0g g ℤ.+ HT.fst cr ≡ + sf-y
           sf-lim : sf-y ℕ.+ nB (regW (HT.snd cr)) ℕ.≤ 2 ℕ.^ 64
           sf-pos : 0 ℕ.< nB (regW (HT.snd cr))
-          sf-oeq : sf-o ≡ HT.fst cr ℤ.- (kd ℤ.- push c)
-          sf-le  : leI kd (HT.fst cr) ≡ True
+          sf-oeq : sf-o ≡ HT.fst cr ℤ.- calleeBase push kd c
+          sf-le  : slotSide kd cr ≡ True
           sf-fit : slotFits push kd c cr ≡ True
 
-      sn1 : ∀ cr → In cr L → slotName1 push True kd c cr ≡ True
-      sn1 cr i = all-in (slotName1 push True kd c) (L ++ fiGot so t c kd) (&&-l (all (slotName1 push True kd c) (L ++ fiGot so t c kd)) _ cso) (in-app-l L (fiGot so t c kd) i)
+      sn1 : ∀ cr → In cr L → slotName1 push kd c cr ≡ True
+      sn1 cr i = all-in (slotName1 push kd c) (L ++ fiGot so t c kd) (&&-l (all (slotName1 push kd c) (L ++ fiGot so t c kd)) _ cso) (in-app-l L (fiGot so t c kd) i)
 
       R5 : Bool
       R5 = offsetsUniq L && ((HP.null L || ptrOk pointed isC2 t) && all (λ e′ → all (coversOwn (L ++ fiGot so t c kd)) (own e′)) (callTargets pointed t))
 
       fits : ∀ cr → In cr L → slotFits push kd c cr ≡ True
-      c2 : (HP.null (fiGot so t c kd) && (all (λ cr′ → leI kd (HT.fst cr′)) L && (all (slotFits push kd c) L && R5))) ≡ True
-      c2 = &&-r (all (slotName1 push True kd c) (L ++ fiGot so t c kd)) _ cso
+      c2 : (HP.null (fiGot so t c kd) && (all (slotSide kd) L && (all (slotFits push kd c) L && R5))) ≡ True
+      c2 = &&-r (all (slotName1 push kd c) (L ++ fiGot so t c kd)) _ cso
 
-      c3 : (all (λ cr′ → leI kd (HT.fst cr′)) L && (all (slotFits push kd c) L && R5)) ≡ True
+      c3 : (all (slotSide kd) L && (all (slotFits push kd c) L && R5)) ≡ True
       c3 = &&-r (HP.null (fiGot so t c kd)) _ c2
 
-      fits cr i = all-in (slotFits push kd c) L (&&-l (all (slotFits push kd c) L) _ (&&-r (all (λ cr′ → leI kd (HT.fst cr′)) L) _ c3)) i
+      fits cr i = all-in (slotFits push kd c) L (&&-l (all (slotFits push kd c) L) _ (&&-r (all (slotSide kd) L) _ c3)) i
 
-      les : ∀ cr → In cr L → leI kd (HT.fst cr) ≡ True
-      les cr i = all-in (λ cr′ → leI kd (HT.fst cr′)) L (&&-l (all (λ cr′ → leI kd (HT.fst cr′)) L) _ c3) i
+      les : ∀ cr → In cr L → slotSide kd cr ≡ True
+      les cr i = all-in (slotSide kd) L (&&-l (all (slotSide kd) L) _ c3) i
 
-      slotF2 : ∀ cr → In cr L → Σ ℤ (λ o → (nameOff (regName (HT.snd cr)) ≡ HM.Just o) × (o ≡ HT.fst cr ℤ.- (kd ℤ.- push c)))
+      slotF2 : ∀ cr → In cr L → Σ ℤ (λ o → (nameOff (regName (HT.snd cr)) ≡ HM.Just o) × (o ≡ HT.fst cr ℤ.- calleeBase push kd c))
              → Σ ℕ (λ y → (Meaning.eval (mach F σ) (spPlus sc (HT.fst cr)) ≡ just y) × ((+ s0g g ℤ.+ HT.fst cr ≡ + y) × (y ℕ.+ nB (regW (HT.snd cr)) ℕ.≤ 2 ℕ.^ 64)))
              → SlotF cr
       slotF2 cr i (o , hno , oeq) (y , ev , s0e , lim) = record
         { sf-o = o ; sf-y = y ; sf-no = hno ; sf-ev = ev
-        ; sf-at = f1 σ tv xs ve c kd o (HT.fst cr) y (down-of k r e) hk h1 oeq ev
+        ; sf-at = f1 σ tv xs ve c kd o (HT.fst cr) y hk h1 oeq ev
         ; sf-s0 = s0e ; sf-lim = lim ; sf-pos = nB-pos (regW (HT.snd cr)) (&&-l (ltI (+ 0) (bytesOf (regW (HT.snd cr)))) _ (fits cr i))
         ; sf-oeq = oeq ; sf-le = les cr i ; sf-fit = fits cr i }
 
       slotF : ∀ cr → In cr L → SlotF cr
-      slotF cr i = slotF2 cr i (so-m (nameOff (regName (HT.snd cr))) (HT.fst cr ℤ.- (kd ℤ.- push c)) (sn1 cr i)) (sa kd hk cr i)
+      slotF cr i = slotF2 cr i (so-m (nameOff (regName (HT.snd cr))) (HT.fst cr ℤ.- calleeBase push kd c) (sn1 cr i)) (sa kd hk cr i)
 
       -- the slot arguments of a part M of the call's slots
       hs : List (Integer HT.× Reg) → List Reg
@@ -659,43 +673,89 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
                               (NP.m≤n⇒m⊔n≡n (NP.<ᵇ⇒< 0 (pPush P c) (subst DB.T (sym hb) _))))
               (in-upTo _ jj)
 
-      pm3 : ∀ a cr (i : In cr L) m → m ℕ.< nB (wOf cr) → a ≡ yOf cr i ℕ.+ m → ∀ j → j ℕ.< pPush P c → a ≡ mod2 64 (+ sE ℤ.+ + j)
+      -- the stack growing down: the slot at or above the depth, the push
+      -- below the call's base, at the callee's entry stack pointer
+      pmD2 : ∀ a cr (i : In cr L) m → m ℕ.< nB (wOf cr) → a ≡ yOf cr i ℕ.+ m → ∀ j → j ℕ.< pPush P c → dn ≡ True → a ≡ mod2 64 (+ sE ℤ.+ + j)
           → Σ ℕ (λ e′ → HT.fst cr ≡ kd ℤ.+ + e′) → ⊥
-      pm3 a cr i m m< ea j jl ej (e′ , hf) =
+      pmD2 a cr i m m< ea j jl e2 ej (e′ , hf) =
         disj PP.spW sE j (SlotF.sf-o (slotF cr i)) m a (d-of e′ (pPush P c) j m) (bits≤64 (regW (pSp P)))
           (trans ea (cong (ℕ._+ m) (sym (SlotF.sf-at (slotF cr i))))) ej
           (trans (cong (ℤ._+ + m) (o-eq kd (HT.fst cr) e′ (pPush P c) (SlotF.sf-o (slotF cr i)) hf
-                                     (trans (SlotF.sf-oeq (slotF cr i)) (cong (λ z → HT.fst cr ℤ.- (kd ℤ.- z)) (pushP c)))))
+                                     (trans (SlotF.sf-oeq (slotF cr i)) (cong (λ q → HT.fst cr ℤ.- q) (cb-dir True e2 kd c)))))
                  (od-eq e′ (pPush P c) j m (NP.<⇒≤ jl)))
           (d-pos e′ (pPush P c) j m jl)
           (d-lim e′ (pPush P c) j m PP.spW
              (eP-lim kd (HT.fst cr) e′ (pPush P c) hf
                 (subst (λ z → (HT.fst cr ℤ.- kd) ℤ.+ z ℤ.< + 1048576) (pushP c)
-                   (lt-ok (&&-r (leI (+ 0) (push c)) _ (&&-r (ltI (+ 0) (bytesOf (wOf cr))) _ (SlotF.sf-fit (slotF cr i)))))))
+                   (lt-ok (ifT (ltI (addI (subI (HT.fst cr) kd) (push c)) (+ 1048576)) (leI (subI (addI kd (push c)) (HT.fst cr)) (+ 1048576)) e2
+                            (&&-r (leI (+ 0) (push c)) _ (&&-r (ltI (+ 0) (bytesOf (wOf cr))) _ (SlotF.sf-fit (slotF cr i))))))))
              (NP.<-≤-trans m< (nB≤64 (wOf cr))) spW21)
 
+      sideD : ∀ cr (i : In cr L) → dn ≡ True → leI kd (HT.fst cr) ≡ True
+      sideD cr i e2 = ifT (leI kd (HT.fst cr)) (leI (addI (HT.fst cr) (bytesOf (wOf cr))) kd) e2 (SlotF.sf-le (slotF cr i))
+
+      sideU : ∀ cr (i : In cr L) → dn ≡ False → leI (addI (HT.fst cr) (bytesOf (wOf cr))) kd ≡ True
+      sideU cr i e2 = ifT (leI kd (HT.fst cr)) (leI (addI (HT.fst cr) (bytesOf (wOf cr))) kd) e2 (SlotF.sf-le (slotF cr i))
+
+      -- the stack growing up: the slot wholly below the depth, the push
+      -- above the call's base, below the callee's entry stack pointer
+      kdU : ∀ cr → Σ ℕ (λ e′ → kd ≡ (HT.fst cr ℤ.+ bytesOf (wOf cr)) ℤ.+ + e′) → Σ ℕ (λ e′ → kd ≡ (HT.fst cr ℤ.+ + nB (wOf cr)) ℤ.+ + e′)
+      kdU cr (e′ , hk) = e′ , trans hk (cong (λ z → (HT.fst cr ℤ.+ z) ℤ.+ + e′) (bytes-nat (wOf cr)))
+
+      pmU2 : ∀ a cr (i : In cr L) m → m ℕ.< nB (wOf cr) → a ≡ yOf cr i ℕ.+ m → ∀ j → j ℕ.< pPush P c → dn ≡ False
+           → a ≡ mod2 64 (+ mod2 PP.spW (+ sE ℤ.- + pPush P c) ℤ.+ + j) → Σ ℕ (λ e′ → kd ≡ (HT.fst cr ℤ.+ + nB (wOf cr)) ℤ.+ + e′) → ⊥
+      pmU2 a cr i m m< ea j jl e2 ej (e′ , hk) =
+        disjU PP.spW sE j (SlotF.sf-o (slotF cr i)) m a (dU (nB (wOf cr)) e′ m j) (pPush P c) (bits≤64 (regW (pSp P)))
+          (trans ea (cong (ℕ._+ m) (sym (SlotF.sf-at (slotF cr i))))) ej
+          (dU-eq (HT.fst cr) kd (nB (wOf cr)) e′ (pPush P c) m j (SlotF.sf-o (slotF cr i)) hk
+                 (trans (SlotF.sf-oeq (slotF cr i)) (cong (λ q → HT.fst cr ℤ.- q) (cb-dir False e2 kd c)))
+                 (NP.<⇒≤ m<))
+          (dU-pos (nB (wOf cr)) e′ m j m<)
+          (dU-lim (HT.fst cr) kd (nB (wOf cr)) e′ (pPush P c) m j PP.spW hk
+                 (subst (λ z → (kd ℤ.+ z) ℤ.- HT.fst cr ℤ.≤ + 1048576) (pushP c)
+                    (le-ok (ifT (ltI (addI (subI (HT.fst cr) kd) (push c)) (+ 1048576)) (leI (subI (addI kd (push c)) (HT.fst cr)) (+ 1048576)) e2
+                              (&&-r (leI (+ 0) (push c)) _ (&&-r (ltI (+ 0) (bytesOf (wOf cr))) _ (SlotF.sf-fit (slotF cr i)))))))
+                 jl spW21)
+
+      ra-d : pDown P ≡ True → PP.raAt c sE ≡ sE
+      ra-d e1 = cong (λ b → DB.if b then sE else mod2 PP.spW (+ sE ℤ.- + pPush P c)) e1
+
+      ra-u : pDown P ≡ False → PP.raAt c sE ≡ mod2 PP.spW (+ sE ℤ.- + pPush P c)
+      ra-u e1 = cong (λ b → DB.if b then sE else mod2 PP.spW (+ sE ℤ.- + pPush P c)) e1
+
+      pm3g : ∀ (d : Bool) → dn ≡ d → pDown P ≡ d → ∀ a cr (i : In cr L) m → m ℕ.< nB (wOf cr) → a ≡ yOf cr i ℕ.+ m → ∀ j → j ℕ.< pPush P c
+           → a ≡ mod2 64 (+ PP.raAt c sE ℤ.+ + j) → ⊥
+      pm3g True  e2 e1 a cr i m m< ea j jl ej =
+        pmD2 a cr i m m< ea j jl e2 (trans ej (cong (λ z → mod2 64 (+ z ℤ.+ + j)) (ra-d e1))) (sub-nat kd (HT.fst cr) (le-ok (sideD cr i e2)))
+      pm3g False e2 e1 a cr i m m< ea j jl ej =
+        pmU2 a cr i m m< ea j jl e2 (trans ej (cong (λ z → mod2 64 (+ z ℤ.+ + j)) (ra-u e1)))
+             (kdU cr (sub-nat (HT.fst cr ℤ.+ bytesOf (wOf cr)) kd (le-ok (sideU cr i e2))))
+
+      pm3 : ∀ a cr (i : In cr L) m → m ℕ.< nB (wOf cr) → a ≡ yOf cr i ℕ.+ m → ∀ j → j ℕ.< pPush P c → a ≡ mod2 64 (+ PP.raAt c sE ℤ.+ + j) → ⊥
+      pm3 = pm3g dn refl pd
+
       pushMiss : ∀ a → Hit L (λ cr i → i) a
-               → (DB.if pushB then storeAt cp (ℕ.suc cp ℕ.* pPush P c) sE (raOf E tv) (bytes σ) else bytes σ) a ≡ bytes σ a
+               → (DB.if pushB then storeAt cp (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c sE) (raOf E tv) (bytes σ) else bytes σ) a ≡ bytes σ a
       pushMiss a (cr , i , m , m< , ea) =
-        push-miss pushB (ℕ.suc cp ℕ.* pPush P c) sE (raOf E tv) (bytes σ) a
-          (λ hb j jj ej → pm3 a cr i m m< ea j (j<P hb j jj) ej (sub-nat kd (HT.fst cr) (le-ok (SlotF.sf-le (slotF cr i)))))
+        push-miss pushB (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c sE) (raOf E tv) (bytes σ) a
+          (λ hb j jj ej → pm3 a cr i m m< ea j (j<P hb j jj) ej)
 
       -- ---------------------------------------------------------------------------
       -- The key: the slot arguments over the output's push read as the input's push
 
       pushM : St → ℕ → ℤ
-      pushM ν = DB.if pushB then storeAt cp (ℕ.suc cp ℕ.* pPush P c) sE (raOf E tv) (bytes ν) else bytes ν
+      pushM ν = DB.if pushB then storeAt cp (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c sE) (raOf E tv) (bytes ν) else bytes ν
 
       keyB : ∀ (τ : St) ds → SRk k (HT.fst r) (s0g g) (Dof g) ds σ τ → FrameFits (s0g g) (HT.fst r) → ∀ vb → EvM L vb
            → ∀ a → Dof g a ≡ False → callPartD k (s0g g) (t , c , xs) a ≡ False
            → (b : Bool) → slotAt so (t , c , xs) (cv a) ≡ b
            → PP.putSlots sE (hs L) vb (pushM τ) a ≡ pushM σ a
       keyB τ ds R ff vb hev a d hp True h =
-        trans (ps-hit L vb (pushM τ) a (λ cr i → i) hev (SRDef.s-hbσ R) (push-hb pushB (ℕ.suc cp ℕ.* pPush P c) sE (raOf E tv) (bytes τ) (SRDef.s-hbτ R)) (hitOf a h))
+        trans (ps-hit L vb (pushM τ) a (λ cr i → i) hev (SRDef.s-hbσ R) (push-hb pushB (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c sE) (raOf E tv) (bytes τ) (SRDef.s-hbτ R)) (hitOf a h))
               (sym (pushMiss a (hitOf a h)))
       keyB τ ds R ff vb hev a d hp False h =
         trans (ps-miss′ L vb (pushM τ) a (λ cr i → i) hev (missOf a h))
-              (push-pt pushB (ℕ.suc cp ℕ.* pPush P c) sE (raOf E tv) (bytes τ) (bytes σ) a (SRDef.s-mem R a (outOf ff a hp h , d)))
+              (push-pt pushB (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c sE) (raOf E tv) (bytes τ) (bytes σ) a (SRDef.s-mem R a (outOf ff a hp h , d)))
 
       keyM : ∀ (τ : St) ds → SRk k (HT.fst r) (s0g g) (Dof g) ds σ τ → FrameFits (s0g g) (HT.fst r) → ∀ vb → EvM L vb
            → ∀ a → Dof g a ≡ False → callPartD k (s0g g) (t , c , xs) a ≡ False
@@ -706,7 +766,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     -- em1: the callee's entry memory
 
     pushG : ℕ → Conv → ℕ → St → ℕ → ℤ
-    pushG tv c s ν = DB.if 0 ℕ.<ᵇ pPush P c then storeAt cp (ℕ.suc cp ℕ.* pPush P c) s (raOf E tv) (bytes ν) else bytes ν
+    pushG tv c s ν = DB.if 0 ℕ.<ᵇ pPush P c then storeAt cp (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c s) (raOf E tv) (bytes ν) else bytes ν
 
     ev-sl : ∀ σ (es : List Expr) {vs : List ℕ} → PP.evalR σ es ≡ just vs → SameLen es vs
     ev-sl2 : ∀ σ e (es : List Expr) {w : List ℕ}
@@ -784,7 +844,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
            → LHS (stkArgs sc so t c xs) ve′ a ≡ RHS a
       emN2 hk a d hp (vb , q , refl , slx) =
         emS [] [] a (stkE so t c xs HM.Nothing hk) q slx sl-nil (λ h ())
-            (push-pt (0 ℕ.<ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) sE (raOf E tv) (bytes τ) (bytes σ) a
+            (push-pt (0 ℕ.<ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c sE) (raOf E tv) (bytes τ) (bytes σ) a
                      (SRDef.s-mem R a (outG k r g (t , c , xs) a e ff hp (cong (HM.maybe False (λ k′ → any (inSlot (+ a ℤ.- + s0g g)) (fiStk so t c k′ ++ fiGot so t c k′))) hk) , d)))
 
       emM : ∀ (m : HM.Maybe Integer) → depthOf xs ≡ m → ∀ a → Dof g a ≡ False → callPartD k (s0g g) (t , c , xs) a ≡ False

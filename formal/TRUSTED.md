@@ -136,6 +136,13 @@ parameter of the module whose theorem needs it.
   read at cp = unitBits - 1. That the ISA's memory is so (an address a
   cell, an access of w bits its w/cell cells little-endian) is the
   lifter's model of the machine, trusted as the lifters are.
+- **The stack's direction is the convention's.** Step 3's check and
+  rewrite (the extracted `Slots`, of `down`) are run with `rmStackDown`
+  of the register model (`Frame.hs`, `Program.hs`); its link theorems take
+  `pDown P ≡ dn`, the semantics' direction (`Proto`'s `pDown`: where a
+  call's push goes, `entrySp`, `raAt`, `Above`) the check's. That the
+  register model's direction is the machine's is trusted as the
+  convention is.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which
   registers it may change, by its convention; of the function its target
   names where the target is read. For propagation (`CallOK`): a

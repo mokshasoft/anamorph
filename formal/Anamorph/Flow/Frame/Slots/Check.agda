@@ -10,8 +10,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Check (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Check (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; not; all; List; []; _∷_; _==_; iFoldableList)
 open import Haskell.Prim using (magic)
@@ -27,8 +28,8 @@ open import Anamorph.Prim using (ltI)
 open import Anamorph.Prim.Names.Laws using (neqS)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Ints cp dn
 
 gpos-of : ∀ bs gs g → regionsOk bs gs ≡ True → In g gs → 0 < nB (rgW g)
 gpos-of bs gs g ok i = nB-pos (rgW g) (&&-l _ _ (all-in _ gs (&&-r (regionsApart gs) _ ok) i))

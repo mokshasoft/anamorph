@@ -14,8 +14,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Store (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Store (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; elem; filter; if_then_else_; List; []; _∷_; String; _==_)
 import Haskell.Prelude as HP
@@ -53,12 +54,12 @@ open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Sep.Join using (keepN; keep-nat; sub1)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; mach; Floats; RegFile; Name; storeAt; putByte; putByte-cong)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Ints cp dn
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; sumB; sumB-lt; stF; st-off; st-ok; eqb-f)
 open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; regB<; sumB-cong; stIn; store-in; store-apart; above; lim-in)
 open import Anamorph.Flow.Frame.Slots.Merge cp using (maskN; mask-lt; merge-val)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (module Rel; accIdx; idx-nB)
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (module Rel; accIdx; idx-nB)
 
 -- ---------------------------------------------------------------------------
 -- Stores, byte by byte

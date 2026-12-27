@@ -8,8 +8,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Rg1 (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Rg1 (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; iEqChar; iIsStringString; IsString; fromString)
 import Haskell.Prelude as HP
@@ -42,28 +43,28 @@ open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Sem.Params using (callRegs-in; ParamOf)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Link.Out cp dn using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot; nameOff)
 open import Anamorph.IR.Eval using (module Meaning)
-open import Anamorph.Flow.Frame.Slots.Ints cp using (&&-l; &&-r; all-in; zback)
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (&&-l; &&-r; all-in; zback)
 open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
 open import Haskell.Data.Maybe using (isJust)
 open import Data.Maybe.Base using (Maybe) renaming (map to mapM)
-open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
 import Data.List.Base as L
 import Data.List.Properties as LProps
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (hl-app; slotRegs-app; slotVals-app; slot-len; sl-map; sr-all; sv-all; map-pv; noff-slot; noff-nsp)
-open import Anamorph.Flow.Frame.Slots.Link.Disj cp using (any-intro; T→≡; tf)
+open import Anamorph.Flow.Frame.Slots.Link.Disj cp dn using (any-intro; T→≡; tf)
 
-module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
-  open SlotsDefs cfg F RFof P E progP sc frOf closed push pointed own isC2
-  open SlotsEnt1 cfg F RFof P E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; sl-av; ev-cons; ev-app; nk-of; in-app-l)
+  open SlotsDefs cfg F RFof P pd E progP sc frOf closed push pointed own isC2
+  open SlotsEnt1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; sl-av; ev-cons; ev-app; nk-of; in-app-l)
 
   -- ---------------------------------------------------------------------------
   -- Lists of registers written, read and appended
@@ -288,11 +289,11 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
       so = HT.fst (HT.snd r)
 
       SJ : Set
-      SJ = (noStkArgs xs ≡ True) × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 so t c) (depthOf xs) ≡ True)
+      SJ = (noStkArgs xs ≡ True) × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 so t c) (depthOf xs) ≡ True)
 
       sj : SJ
       sj = subst (λ m → HM.maybe ⊤ (λ r′ → (noStkArgs xs ≡ True)
-                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r′)) t c) (depthOf xs) ≡ True)) m)
+                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 (HT.fst (HT.snd r′)) t c) (depthOf xs) ≡ True)) m)
                  e (proj₂ stc)
 
       aN2 : ∀ a → Σ Arg (λ x → In x xs × (a ≡ argReg x)) → nameOff (regName a) ≡ HM.Nothing
@@ -338,25 +339,25 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
         L : List (Integer HT.× Reg)
         L = fiStk so t c kd
 
-        cso : callSlotsOk push True pointed own isC2 so t c kd ≡ True
-        cso = subst (λ d → HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 so t c) d ≡ True) hk (proj₂ sj)
+        cso : callSlotsOk push pointed own isC2 so t c kd ≡ True
+        cso = subst (λ d → HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 so t c) d ≡ True) hk (proj₂ sj)
 
-        c2 : (HP.null (fiGot so t c kd) && (all (λ cr′ → leI kd (HT.fst cr′)) L && (all (slotFits push kd c) L
+        c2 : (HP.null (fiGot so t c kd) && (all (slotSide kd) L && (all (slotFits push kd c) L
                && (offsetsUniq L && ((HP.null L || ptrOk pointed isC2 t) && all (λ e′ → all (coversOwn (L ++ fiGot so t c kd)) (own e′)) (callTargets pointed t)))))) ≡ True
-        c2 = &&-r (all (slotName1 push True kd c) (L ++ fiGot so t c kd)) _ cso
+        c2 = &&-r (all (slotName1 push kd c) (L ++ fiGot so t c kd)) _ cso
 
         uq : offsetsUniq L ≡ True
-        uq = &&-l (offsetsUniq L) _ (&&-r (all (slotFits push kd c) L) _ (&&-r (all (λ cr′ → leI kd (HT.fst cr′)) L) _ (&&-r (HP.null (fiGot so t c kd)) _ c2)))
+        uq = &&-l (offsetsUniq L) _ (&&-r (all (slotFits push kd c) L) _ (&&-r (all (slotSide kd) L) _ (&&-r (HP.null (fiGot so t c kd)) _ c2)))
 
         -- a slot's name: its offset from the callee's sp0
-        nm : ∀ cr → In cr L → Σ ℤ (λ o → (nameOff (regName (HT.snd cr)) ≡ HM.Just o) × (o ≡ HT.fst cr ℤ.- (kd ℤ.- push c)))
-        nm cr i = so-m (nameOff (regName (HT.snd cr))) (HT.fst cr ℤ.- (kd ℤ.- push c))
-                       (all-in (slotName1 push True kd c) (L ++ fiGot so t c kd) (&&-l (all (slotName1 push True kd c) (L ++ fiGot so t c kd)) _ cso)
+        nm : ∀ cr → In cr L → Σ ℤ (λ o → (nameOff (regName (HT.snd cr)) ≡ HM.Just o) × (o ≡ HT.fst cr ℤ.- calleeBase push kd c))
+        nm cr i = so-m (nameOff (regName (HT.snd cr))) (HT.fst cr ℤ.- calleeBase push kd c)
+                       (all-in (slotName1 push kd c) (L ++ fiGot so t c kd) (&&-l (all (slotName1 push kd c) (L ++ fiGot so t c kd)) _ cso)
                                (in-app-l L (fiGot so t c kd) i))
 
         sameOff : ∀ cr cr′ → In cr L → In cr′ L → regName (HT.snd cr′) ≡ regName (HT.snd cr) → HT.fst cr′ ≡ HT.fst cr
         sameOff cr cr′ i i′ eq =
-          zc (HT.fst cr′) (HT.fst cr) (kd ℤ.- push c)
+          zc (HT.fst cr′) (HT.fst cr) (calleeBase push kd c)
              (trans (sym (proj₂ (proj₂ (nm cr′ i′))))
                     (trans (jinjZ (trans (sym (proj₁ (proj₂ (nm cr′ i′)))) (trans (cong nameOff eq) (proj₁ (proj₂ (nm cr i))))))
                            (proj₂ (proj₂ (nm cr i)))))

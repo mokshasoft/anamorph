@@ -11,8 +11,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Ints (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Ints (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; List; []; _∷_; Maybe; Just; Nothing; if_then_else_)
 open import Data.Empty using (⊥; ⊥-elim)
@@ -32,7 +33,7 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Prim using (leI; ltI; addI; subI; modI; divI; eqI)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) using (Region; rgOff; rgW; rgName; bytesOf; rgEnd; inside; apart; regionAt)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn using (Region; rgOff; rgW; rgName; bytesOf; rgEnd; inside; apart; regionAt)
 
 -- ---------------------------------------------------------------------------
 -- Booleans

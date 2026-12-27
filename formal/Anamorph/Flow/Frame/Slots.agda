@@ -18,10 +18,11 @@
 -- (the ISA's address unit: 8, but 16 on the word-addressed C28x).
 open import Haskell.Prelude hiding (Eq)
 
-module Anamorph.Flow.Frame.Slots (u : Integer) where
+module Anamorph.Flow.Frame.Slots (u : Integer) (down : Bool) where
 
--- (agda2hs gives every function the module's parameter, the cell's bits;
--- a clause that does not read it is no mistake of the code)
+-- (agda2hs gives every function the module's parameters, the cell's bits
+-- and whether the stack grows down; a clause that does not read them is no
+-- mistake of the code)
 {-# FOREIGN AGDA2HS
 {-# OPTIONS_GHC -Wno-unused-matches #-}
 #-}
@@ -388,9 +389,15 @@ storeLive sc gs ds a e =
 
 -- The regions a call may change: those its slots overlap, and those below
 -- its depth (in the callee's frame: clang's `push; ...; pop; call` at sp0).
+-- a region reaching the callee's side of a call's depth k (below it on a
+-- stack growing down)
+calleeSide : Integer → Region → Bool
+calleeSide k g = if down then ltI (rgOff g) k else ltI k (rgEnd g)
+{-# COMPILE AGDA2HS calleeSide #-}
+
 slotRegions : List Region → FrameIO → Expr → Conv → List Arg → List String
 slotRegions gs so t c xs =
-  maybe [] (λ k → map rgName (filter (λ g → any (λ cr → not (apart (fst cr) (bytesOf (regW (snd cr))) g)) (fiStk so t c k) || ltI (rgOff g) k) gs)) (depthOf xs)
+  maybe [] (λ k → map rgName (filter (λ g → any (λ cr → not (apart (fst cr) (bytesOf (regW (snd cr))) g)) (fiStk so t c k) || calleeSide k g) gs)) (depthOf xs)
 {-# COMPILE AGDA2HS slotRegions #-}
 
 dropName : String → List String → List String
@@ -454,12 +461,18 @@ blockLive sc gs so b = liveRun sc gs so (deadAt so (bStart b)) (bStmts b) (bTerm
 -- ---------------------------------------------------------------------------
 -- Its callers' frames (plan 0.16, step 3's link, 1): the function touches
 -- them only in its own slots, as its callers write and read them. Every
--- access through sp0 + c not wholly below sp0 is inside a region that is
+-- access through sp0 + c not wholly in its own frame (localAt) is inside a region that is
 -- one of them (the return address's slot is none).
+
+-- c .. c + n wholly in the function's own frame, on sp0's side away from
+-- its callers: below sp0 on a stack growing down, at or above it else
+localAt : Integer → Integer → Bool
+localAt c n = if down then leI (addI c n) 0 else leI 0 c
+{-# COMPILE AGDA2HS localAt #-}
 
 ownAt : FrameIO → List Region → Integer → Integer → Bool
 ownAt so gs c n =
-  leI (addI c n) 0
+  localAt c n
   || maybe False (λ g → any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (fiOwn so)) (regionAt gs c n)
 {-# COMPILE AGDA2HS ownAt #-}
 
@@ -506,12 +519,12 @@ leavesOk so = all (λ l → isSlot (regName (snd l))) (fiLeaves so)
 -- Each region at or above sp0 one of its own slots (offset and width):
 -- a caller passes it (coversOwn), in the caller's regions (Link's leaveR).
 ownRegs : FrameIO → List Region → Bool
-ownRegs so gs = all (λ g → leI (rgEnd g) 0 || any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (fiOwn so)) gs
+ownRegs so gs = all (λ g → localAt (rgOff g) (bytesOf (rgW g)) || any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (fiOwn so)) gs
 {-# COMPILE AGDA2HS ownRegs #-}
 
 -- The callee's side: a region named as a slot (`stk.c`, an incoming one)
 -- is at that offset, so a call's slot argument of its name is its bytes;
--- and every region not wholly below sp0 is one of its own slots, which
+-- and every region not wholly its own (localAt) is one of its own slots, which
 -- each call's slots cover (b).
 regionsLinked : FrameIO → List Region → Bool
 regionsLinked so gs = all (λ g → maybe True (λ o → eqI o (rgOff g)) (nameOff (rgName g)) && ownAt so gs (rgOff g) (bytesOf (rgW g))) gs
@@ -547,9 +560,15 @@ reachedOk calls indirect pointed reached =
 -- those of every function whose address is taken (through a pointer), are
 -- among them. `own` gives the own slots of the functions of (1).
 
-slotName1 : (Conv → Integer) → Bool → Integer → Conv → Integer × Reg → Bool
-slotName1 push down k c oc =
-  maybe False (λ n → eqI n (subI (fst oc) (if down then subI k (push c) else addI k (push c)))) (nameOff (regName (snd oc)))
+-- the callee's entry stack pointer, from the caller's sp0, of a call at
+-- depth k: the convention's push past the call's base, toward the callee
+calleeBase : (Conv → Integer) → Integer → Conv → Integer
+calleeBase push k c = if down then subI k (push c) else addI k (push c)
+{-# COMPILE AGDA2HS calleeBase #-}
+
+slotName1 : (Conv → Integer) → Integer → Conv → Integer × Reg → Bool
+slotName1 push k c oc =
+  maybe False (λ n → eqI n (subI (fst oc) (calleeBase push k c))) (nameOff (regName (snd oc)))
 {-# COMPILE AGDA2HS slotName1 #-}
 
 coversOwn : List (Integer × Reg) → Integer × W → Bool
@@ -583,7 +602,9 @@ ptrOk pointed isC2 _           = not (any isC2 pointed)
 -- call's stack pointer (its bytes, past the return address the call
 -- pushes, wrap no stack pointer's address space of 32 bits or more)
 slotFits : (Conv → Integer) → Integer → Conv → Integer × Reg → Bool
-slotFits push k c cr = ltI 0 (bytesOf (regW (snd cr))) && leI 0 (push c) && ltI (addI (subI (fst cr) k) (push c)) 1048576
+slotFits push k c cr =
+  ltI 0 (bytesOf (regW (snd cr))) && leI 0 (push c)
+  && (if down then ltI (addI (subI (fst cr) k) (push c)) 1048576 else leI (subI (addI k (push c)) (fst cr)) 1048576)
 {-# COMPILE AGDA2HS slotFits #-}
 
 -- a call of no depth: no callee has slots of its own (none could be
@@ -592,11 +613,17 @@ noOwnCall : List Integer → (Integer → List (Integer × W)) → Expr → Bool
 noOwnCall pointed own t = all (λ e → null (own e)) (callTargets pointed t)
 {-# COMPILE AGDA2HS noOwnCall #-}
 
-callSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → Expr → Conv → Integer → Bool
-callSlotsOk push down pointed own isC2 so t c k =
-  all (slotName1 push down k c) (fiStk so t c k ++ fiGot so t c k)
+-- a slot a call passes in the caller's live stack: at or above its depth
+-- on a stack growing down, wholly below it else
+slotSide : Integer → Integer × Reg → Bool
+slotSide k cr = if down then leI k (fst cr) else leI (addI (fst cr) (bytesOf (regW (snd cr)))) k
+{-# COMPILE AGDA2HS slotSide #-}
+
+callSlotsOk : (Conv → Integer) → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → Expr → Conv → Integer → Bool
+callSlotsOk push pointed own isC2 so t c k =
+  all (slotName1 push k c) (fiStk so t c k ++ fiGot so t c k)
   && null (fiGot so t c k)
-  && all (λ cr → leI k (fst cr)) (fiStk so t c k)
+  && all (slotSide k) (fiStk so t c k)
   && all (slotFits push k c) (fiStk so t c k)
   && offsetsUniq (fiStk so t c k)
   && (null (fiStk so t c k) || ptrOk pointed isC2 t)
@@ -608,27 +635,27 @@ noStkArgs : List Arg → Bool
 noStkArgs xs = all (λ x → not (isJust (nameOff (regName (argReg x))))) xs
 {-# COMPILE AGDA2HS noStkArgs #-}
 
-stmtSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → Stmt → Bool
-stmtSlotsOk push down pointed own isC2 so (Call t c xs _) = noStkArgs xs && maybe (noOwnCall pointed own t) (callSlotsOk push down pointed own isC2 so t c) (depthOf xs)
-stmtSlotsOk _    _    _       _   _    _  (Assign _ _)    = True
-stmtSlotsOk _    _    _       _   _    _  (Store _ _)     = True
-stmtSlotsOk _    _    _       _   _    _  (IfGoto _ _)    = True
-stmtSlotsOk _    _    _       _   _    _  (Switch _ _)    = True
-stmtSlotsOk _    _    _       _   _    _  Ret             = True
-stmtSlotsOk _    _    _       _   _    _  (Goto _)        = True
-stmtSlotsOk _    _    _       _   _    _  (Intrinsic _)   = True
-stmtSlotsOk _    _    _       _   _    _  (Comment _)     = True
-stmtSlotsOk _    _    _       _   _    _  (Todo _ _)      = True
+stmtSlotsOk : (Conv → Integer) → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → Stmt → Bool
+stmtSlotsOk push pointed own isC2 so (Call t c xs _) = noStkArgs xs && maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 so t c) (depthOf xs)
+stmtSlotsOk _    _       _   _    _  (Assign _ _)    = True
+stmtSlotsOk _    _       _   _    _  (Store _ _)     = True
+stmtSlotsOk _    _       _   _    _  (IfGoto _ _)    = True
+stmtSlotsOk _    _       _   _    _  (Switch _ _)    = True
+stmtSlotsOk _    _       _   _    _  Ret             = True
+stmtSlotsOk _    _       _   _    _  (Goto _)        = True
+stmtSlotsOk _    _       _   _    _  (Intrinsic _)   = True
+stmtSlotsOk _    _       _   _    _  (Comment _)     = True
+stmtSlotsOk _    _       _   _    _  (Todo _ _)      = True
 {-# COMPILE AGDA2HS stmtSlotsOk #-}
 
-callerSlotsOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → List Block → Bool
-callerSlotsOk push down pointed own isC2 so bs = all (λ b → all (stmtSlotsOk push down pointed own isC2 so) (bStmts b)) bs
+callerSlotsOk : (Conv → Integer) → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → FrameIO → List Block → Bool
+callerSlotsOk push pointed own isC2 so bs = all (λ b → all (stmtSlotsOk push pointed own isC2 so) (bStmts b)) bs
 {-# COMPILE AGDA2HS callerSlotsOk #-}
 
 
 -- the program's check of a function of (1)
-linkOk : (Conv → Integer) → Bool → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → List Region → FrameIO → List Block → Bool
-linkOk push down pointed own isC2 gs so bs = callerSlotsOk push down pointed own isC2 so bs && regionsLinked so gs
+linkOk : (Conv → Integer) → List Integer → (Integer → List (Integer × W)) → (Integer → Bool) → List Region → FrameIO → List Block → Bool
+linkOk push pointed own isC2 gs so bs = callerSlotsOk push pointed own isC2 so bs && regionsLinked so gs
 {-# COMPILE AGDA2HS linkOk #-}
 
 -- ---------------------------------------------------------------------------
@@ -759,7 +786,7 @@ fnSlotsOk push fs f =
   && all (λ b → all (stmtArgsFresh (regionNames fs)) (bStmts b)) (fst (snd f))
   && all (λ b → all stmtTargetOk (bStmts b)) (fst (snd f))
   && maybe (all (λ b → all (stmtNoOwn (progKeys fs) (ownOf fs)) (bStmts b)) (fst (snd f)))
-           (λ gso → linkOk push True (progKeys fs) (ownOf fs) (isC2Of fs) (fst gso) (snd gso) (fst (snd f)))
+           (λ gso → linkOk push (progKeys fs) (ownOf fs) (isC2Of fs) (fst gso) (snd gso) (fst (snd f)))
            (snd (snd f))
 {-# COMPILE AGDA2HS fnSlotsOk #-}
 

@@ -324,7 +324,7 @@ module SpLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile
 
     em-of : ∀ {k σ τ gs avs gs′ avs′} tv c → CallR k σ gs avs τ gs′ avs′ → ∀ a → PP.enterMem tv σ gs avs c a ≡ PQ.enterMem tv τ gs′ avs′ c a
     em-of {k} {σ} {τ} {gs} {avs} {gs′} {avs′} tv c R a =
-      trans (putSlots-cong cp PP.spW gs avs (es-of {k} c R) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (es-of {k} c R) (memC {k} R)) a)
+      trans (putSlots-cong cp PP.spW gs avs (es-of {k} c R) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (cong (PP.raAt c) (es-of {k} c R)) (memC {k} R)) a)
             (ps-of {k} R (PQ.entrySp τ gs′ avs′ c) _ a)
 
     -- -----------------------------------------------------------------------

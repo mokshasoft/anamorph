@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-233 root causes. A row with two finders counts for the first, which found
+234 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 59, lift 55, pass 47, print 30, test 29, simp 6, build 5,
+By place: conv 59, lift 55, pass 47, print 30, test 30, simp 6, build 5,
 struct 2.
 
 By what found them: trip 67, random 33, cpu 22, prop 22, replace 20, read
-16, proof 21, survey 11, use 11, image 6, type 3, objdump 1.
+17, proof 21, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 64, missing 45, width 41, extent 24, name 17, order 13,
+By kind: assume 65, missing 45, width 41, extent 24, name 17, order 13,
 unknown 10, twice 7, cost 6, undefined 6.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 29; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 30; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 77, all 72, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 78, all 72, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
@@ -40,15 +40,15 @@ Place and what found them:
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
-| test | 9 | 6 | 3 | 1 | 9 | 1 |  |  |  |  |  |  | 29 |
-| all | 67 | 31 | 22 | 22 | 20 | 16 | 11 | 11 | 6 | 3 | 1 | 20 | 230 |
+| test | 9 | 6 | 3 | 1 | 9 | 2 |  |  |  |  |  |  | 30 |
+| all | 67 | 31 | 22 | 22 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 231 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 14 | 7 | 9 | 3 | 7 | 5 | 2 |  | 3 |  |  | 14 | 64 |
+| assume | 14 | 7 | 9 | 3 | 7 | 6 | 2 |  | 3 |  |  | 14 | 65 |
 | width | 9 | 5 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 41 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 31 | 22 | 22 | 20 | 16 | 11 | 11 | 6 | 3 | 1 | 20 | 230 |
+| all | 67 | 31 | 22 | 22 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 231 |
 
 What they say:
 
@@ -331,3 +331,4 @@ What they say:
 | test | Thumb-2 | cpu | extent | 0.16 | the random instructions put a scaled index's address past the data area (a base at up to 188 bytes in, plus an index up to 15 shifted by 3): the IR read 0 there and the CPU what was beyond, a failure about one run in many (`ldrh.w [r0, r2, lsl #3]`). The index is now kept under 16 once shifted |
 | test | C28x | trip | assume | 0.16 | the C28x round trip passed a pointer to a call through a pointer (`rt_call`, `through_pointers`) as the host's address cut to 32 bits, `(uint32_t)(uintptr_t)(p)`, not the C28x's (`ADDR`, as `on_host` makes every other pointer read as a number): the callee saw a wrong address. It hid where no callee read the register, and showed when option A's prototype kept `XAR4` a pointer variable up to an indirect call (`38_fnptr_filters`, `chan_state`). Each call's pointers are now its own function's. |
 | test | C28x | read | assume | 0.16 | the IR's reference semantics (`IR/Eval.hs`, and the proofs' `Meaning.load`, `storeAt`) read a w-bit access as w/8 bytes at a, a + 1, ..., but the IR's addresses are in the ISA's units and the C28x's are 16-bit words: a 16-bit store at word a showed its high byte at word a + 1, and every theorem about the C28x's memory spoke of a machine that is not it (found generalising framePass step 3 to the C28x). Memory is now of cells of the ISA's unit (`Floats cp`, `stCell`) |
+| test | C28x | read | assume | 0.16 | the proofs' semantics of a call (`Sem.Prog`'s `enterMem`) put the pushed return address at the callee's entry stack pointer, as on a stack growing down; on one growing up (the C28x: LCR writes RPC at SP, then adds 2) it is below it, in the push's cells: the callee's first local held the return address in the model and the cells below sp0 the caller's old bytes (found generalising framePass step 3 to stacks growing up). Now `raAt`: the push's cells between the caller's base and the entry stack pointer, either way |

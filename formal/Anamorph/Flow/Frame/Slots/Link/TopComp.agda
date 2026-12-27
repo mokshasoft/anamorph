@@ -11,8 +11,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.TopComp (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.TopComp (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; List; []; _∷_; _++_; Integer; String; Maybe; Just; Nothing; maybe; fst; snd; concatMap; map; iFoldableList; iEqList; iEqChar)
 import Haskell.Prelude as HP
@@ -34,12 +35,12 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; RegFile; mach)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Ints cp using (all-in)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Ints cp dn using (all-in)
 open import Anamorph.Flow.Prop.Seeds using (in-map′)
-open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Comp cp using (module SlotsComp; nt-F)
-open import Anamorph.Flow.Frame.Slots.Link.Top cp using (module SlotsTop)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Comp cp dn using (module SlotsComp; nt-F)
+open import Anamorph.Flow.Frame.Slots.Link.Top cp dn using (module SlotsTop)
 
 in-app-l : ∀ {A : Set} {y : A} (xs ys : List A) → In y xs → In y (xs ++ ys)
 in-app-l (x ∷ xs) ys in-here      = in-here
@@ -61,14 +62,14 @@ elem-in : ∀ (y : String) (ys : List String) → In y ys → elem y ys ≡ True
 elem-in y (z ∷ ys) in-here      = subst (λ b → (b || elem y ys) ≡ True) (sym (eqS-refl y)) refl
 elem-in y (z ∷ ys) (in-there i) = or-r (y HP.== z) (elem-in y ys i)
 
-module SlotsTopComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsTopComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → Maybe (List Region HT.× FrameIO)) (push : Conv → Integer) (ns : List String) where
 
-  open SlotsComp cfg F RFof P E progP sc frOf push ns
+  open SlotsComp cfg F RFof P pd E progP sc frOf push ns
 
   module OkF (ok : okP ≡ True) where
     open Ok ok
-    open SlotsDefs cfg F RFof P E progP sc frC closedC push pointedC ownC isC2C using (C1; rwOf; case1; mb-just; ArgsFresh; TgtIn; module PP)
+    open SlotsDefs cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C using (C1; rwOf; case1; mb-just; ArgsFresh; TgtIn; module PP)
 
     -- a region's name of a function of (1): one of the program's
     nameIn2 : ∀ tv (r : C1) g → Σ Func (λ f → (lookupM (+ tv) PP.byEntry ≡ HM.Just f) × (rwOf f ≡ HM.Just r)) → In g (HT.fst r) → In (rgName g) (regionNames fsP)
@@ -97,13 +98,13 @@ module SlotsTopComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg)
     -- is matched by one of the output.
     progSimOk : _
     progSimOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
-      SlotsTop.T.progSimC cfg F RFof P E progP sc frC closedC push pointedC ownC isC2C
+      SlotsTop.T.progSimC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
         ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
         hA stat1 stat2 hT negCall
 
     -- and a call into the program from outside (a caller of (2))
     outsideOk : _
     outsideOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
-      SlotsTop.T.outsideC cfg F RFof P E progP sc frC closedC push pointedC ownC isC2C
+      SlotsTop.T.outsideC cfg F RFof P pd E progP sc frC closedC push pointedC ownC isC2C
         ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
         hA stat1 stat2 hT negCall

@@ -14,8 +14,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Stmt (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Stmt (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; if_then_else_; List; []; _∷_; String; _==_; id; iFoldableList)
 import Haskell.Prelude as HP
@@ -50,12 +51,12 @@ open import Anamorph.Flow.Prop using (mapStmtE)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Params using (ParamOf; callRegs-in)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name; slotOff)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Ints cp dn
 open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; stIn)
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN)
-open import Anamorph.Flow.Frame.Slots.Expr cp using (module Syn; module AccDef; accIdx; f-t)
-open import Anamorph.Flow.Frame.Slots.Store cp
+open import Anamorph.Flow.Frame.Slots.Expr cp dn using (module Syn; module AccDef; accIdx; f-t)
+open import Anamorph.Flow.Frame.Slots.Store cp dn
 
 open import Data.Product.Base using () renaming (_,_ to _,ᵖ_)
 

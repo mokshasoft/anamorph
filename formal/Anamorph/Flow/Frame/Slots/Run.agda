@@ -12,8 +12,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Run (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Run (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; all; elem; if_then_else_; List; []; _∷_; iFoldableList; Integer; String; _==_)
 import Haskell.Prim.Tuple as HT
@@ -43,10 +44,10 @@ open import Anamorph.Flow.Bound.Sound using (keys-trim)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Ints cp
-open import Anamorph.Flow.Frame.Slots.Stmt cp
-open import Anamorph.Flow.Frame.Slots.Store cp using (tf)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Ints cp dn
+open import Anamorph.Flow.Frame.Slots.Stmt cp dn
+open import Anamorph.Flow.Frame.Slots.Store cp dn using (tf)
 open import Anamorph.Flow.Prop.GraphSim using (go-succ)
 
 -- What a key finds is under that key (a block found at a starts at a).

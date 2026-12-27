@@ -8,8 +8,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Whole (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Whole (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; List; Integer)
 import Haskell.Prelude as HP
@@ -27,30 +28,30 @@ open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs; lcClobbers)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; St; regs; done; callGs)
-open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleE)
+open import Anamorph.Flow.Frame.Slots.Stale cp dn using (module StaleE)
 open import Data.Product.Base using (Σ; _×_; _,_)
 open import Data.Unit.Base using (⊤; tt)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Link.Out cp dn using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot)
-open import Anamorph.Flow.Frame.Slots.Link cp using (module SlotsLink)
+open import Anamorph.Flow.Frame.Slots.Link cp dn using (module SlotsLink)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Live using (lcAll)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp using (module SlotsEnt1)
-open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp using (module SlotsRg1)
-open import Anamorph.Flow.Frame.Slots.Link.Ai11 cp using (module SlotsAi11)
-open import Anamorph.Flow.Frame.Slots.Link.Ext cp using (module SlotsExt)
-open import Anamorph.Flow.Frame.Slots.Link.Ret cp using (module SlotsRet)
+open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp dn using (module SlotsRg1)
+open import Anamorph.Flow.Frame.Slots.Link.Ai11 cp dn using (module SlotsAi11)
+open import Anamorph.Flow.Frame.Slots.Link.Ext cp dn using (module SlotsExt)
+open import Anamorph.Flow.Frame.Slots.Link.Ret cp dn using (module SlotsRet)
 
-module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
-  open SlotsLink cfg F RFof P E progP sc frOf closed push pointed own isC2
+  open SlotsLink cfg F RFof P pd E progP sc frOf closed push pointed own isC2
 
   ft : True ≡ False → ⊥
   ft ()
@@ -90,11 +91,11 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     slotOv : ∀ s n → isSlot s ≡ True → isSlot n ≡ False → n ∉N lcOverlaps cfg s
     slotOv s n hs hn = slotSelf s n hs (λ q → ft (trans (sym hs) (trans (cong isSlot (sym q)) hn)))
 
-    module E1P = SlotsEnt1.Prem cfg F RFof P E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21
-    module RG  = SlotsRg1.RgP cfg F RFof P E progP sc frOf closed push pointed own isC2 sigNS slotSelf roomS
-    module AI  = SlotsAi11.AiP cfg F RFof P E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21 ovV fitsV sigNV lkNS mdNS ownEq
-    module XR  = SlotsExt.ExtR cfg F RFof P E progP sc frOf closed push pointed own isC2 selfPart ovR clobNV pfresh spNS sigNS scW pushP spW21
-    module RT  = SlotsRet.RetP cfg F RFof P E progP sc frOf closed push pointed own isC2 slotOv
+    module E1P = SlotsEnt1.Prem cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21
+    module RG  = SlotsRg1.RgP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 sigNS slotSelf roomS
+    module AI  = SlotsAi11.AiP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21 ovV fitsV sigNV lkNS mdNS ownEq
+    module XR  = SlotsExt.ExtR cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart ovR clobNV pfresh spNS sigNS scW pushP spW21
+    module RT  = SlotsRet.RetP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 slotOv
 
     module EN = Ent1 (λ {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C → E1P.es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (Call1.un1 C))
                      (λ {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C → E1P.em1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (Call1.un1 C))
@@ -122,7 +123,7 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     statN : ∀ k → case1 k ≡ HM.Nothing → ∀ t c′ xs → ArgsFresh xs → StatC k (t , c′ , xs)
     statN k e t c′ xs af =
       af , subst (λ m → HM.maybe ⊤ (λ r → (noStkArgs xs ≡ True)
-                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r)) t c′) (depthOf xs) ≡ True)) m)
+                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 (HT.fst (HT.snd r)) t c′) (depthOf xs) ≡ True)) m)
                  (sym e) tt
 
     outE : ∀ n k → case1 k ≡ HM.Nothing → ∀ {g tv args avs c σ σ′ ev x}

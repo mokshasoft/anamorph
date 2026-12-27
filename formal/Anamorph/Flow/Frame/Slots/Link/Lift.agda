@@ -13,8 +13,9 @@
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
+open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Lift (cp : ℕ) where
+module Anamorph.Flow.Frame.Slots.Link.Lift (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; List; []; _∷_; Integer)
 import Haskell.Prelude as HP
@@ -32,10 +33,10 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; Floats; RegFile; World; module Run; module RunCore; callGs; callGv; mach)
 open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
-open import Anamorph.Flow.Frame.Slots.Stmt cp using (module StmtAcc)
-open import Anamorph.Flow.Frame.Slots.Run cp using (module RunAcc)
-open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleP)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
+open import Anamorph.Flow.Frame.Slots.Stmt cp dn using (module StmtAcc)
+open import Anamorph.Flow.Frame.Slots.Run cp dn using (module RunAcc)
+open import Anamorph.Flow.Frame.Slots.Stale cp dn using (module StaleP)
 
 module LiftA (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ) (Dd : ℕ → Bool) (bs : List Block)
