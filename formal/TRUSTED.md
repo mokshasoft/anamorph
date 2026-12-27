@@ -606,7 +606,8 @@ function's own entry and results (the versions are of the function).
 
 `Flow.Frame.Slots.Link.Final` (`SlotsFinal.progSimFinal`,
 `outsideFinal`; `Link.TopComp` before the names). Where the extracted program check `progSlotsOk` passes
-(Program.hs's final gate: every function closed, call targets canonical,
+(Program.hs's final gate: every function's jumps out only of (2), to
+the entry of one of (2) (`closedTo` of `outOk`), call targets canonical,
 no call argument named as a region, each function of (1) passing
 `linkOk` with the program's entries, own slots and functions of (2), no
 call from (2) reaching a function with own slots, entries distinct),
@@ -642,7 +643,18 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   results (but slots) among those names (`sigIn`, `protoIn`, `retIn`:
   they are the model's machine registers); the register file's widths
   and room for the regions and slots (`fitsV`, `roomS`); the stack
-  pointer's width and push the convention's (`scW`, `pushP`, `spW21`).
+  pointer's width and push the convention's (`scW`, `pushP`, `spW21`);
+  no name `lcAll` lists is a slot's (`allNS`: a tail call keeps those
+  registers; the configuration's, given where framePass joins the
+  pipeline's chain).
+- **What a tail call returns** (`tails`, `Sem.Tails`' `TailsOK` of the
+  input program): as every pass's link takes it (the pipeline's one
+  property of its first version's targets, above). A function of (2) may
+  jump out to the entry of another of (2) (Program.hs: such functions and
+  their targets are of (2), D8); a run of the target then returns for
+  both (`Link.Jumps`, `tailE`, `tailR`). A body outside the program is
+  reached only by a jump out to a target no function's entry, which the
+  check refuses (`ExtTailP` empty).
 - Where `progSlotsOk` fails, no function is of (1): the program is as it
   was (the identity).
 

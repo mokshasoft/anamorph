@@ -687,6 +687,38 @@ closedOk : Integer → List Block → Bool
 closedOk entry bs = blockAt bs entry && all (λ b → termIn bs (bTerm b)) bs
 {-# COMPILE AGDA2HS closedOk #-}
 
+-- every target of a terminator a block or one `ok` lets a run jump out to
+-- (plan 0.16 §3, D8: a function of (2) may jump to the entry of one of
+-- (2), a tail call; one of (1) to none)
+termTo : (Integer → Bool) → List Block → Term → Bool
+termTo ok bs (TFall n)                  = blockAt bs n || ok n
+termTo ok bs (TGoto g)                  = blockAt bs g || ok g
+termTo ok bs (TIf _ g n)                = (blockAt bs g || ok g) && (blockAt bs n || ok n)
+termTo ok bs (TSwitch _ (MkCases arms other)) = all (λ a → blockAt bs (snd a) || ok (snd a)) arms && maybe True (λ o → blockAt bs o || ok o) other
+termTo _  _  (TRet _)                   = True
+termTo _  _  TEnd                       = True
+{-# COMPILE AGDA2HS termTo #-}
+
+closedTo : (Integer → Bool) → Integer → List Block → Bool
+closedTo ok entry bs = blockAt bs entry && all (λ b → termTo ok bs (bTerm b)) bs
+{-# COMPILE AGDA2HS closedTo #-}
+
+-- the targets a terminator names
+termTargets : Term → List Integer
+termTargets (TFall n)                  = n ∷ []
+termTargets (TGoto g)                  = g ∷ []
+termTargets (TIf _ g n)                = g ∷ n ∷ []
+termTargets (TSwitch _ (MkCases arms other)) = map snd arms ++ maybe [] (λ o → o ∷ []) other
+termTargets (TRet _)                   = []
+termTargets TEnd                       = []
+{-# COMPILE AGDA2HS termTargets #-}
+
+-- where a function's run may jump out to (Program.hs: such a function
+-- and its targets of (2)): its entry if no block, a target no block
+outTargets : Integer → List Block → List Integer
+outTargets entry bs = filter (λ a → not (blockAt bs a)) (entry ∷ concatMap (λ b → termTargets (bTerm b)) bs)
+{-# COMPILE AGDA2HS outTargets #-}
+
 -- ---------------------------------------------------------------------------
 -- The program's check of step 3's choice (plan 0.16 §3, the link's
 -- composition). Of each function: its entry, its blocks, and its regions
@@ -720,6 +752,12 @@ isC2Of : List ProgFn → Integer → Bool
 isC2Of fs e = maybe False (λ p → not (isJust (snd p))) (lookupFn e fs)
 {-# COMPILE AGDA2HS isC2Of #-}
 
+-- where a function's run may jump out to: of one of (2) (no frame
+-- taken), the entry of one of (2); of one of (1), nowhere
+outOk : List ProgFn → ProgFn → Integer → Bool
+outOk fs f a = not (isJust (snd (snd f))) && isC2Of fs a
+{-# COMPILE AGDA2HS outOk #-}
+
 -- a call's target by its address: a number of its width (its own
 -- reduction to it)
 targetOk : Expr → Bool
@@ -752,7 +790,7 @@ stmtArgsFresh _  _               = True
 
 fnSlotsOk : (Conv → Integer) → List ProgFn → ProgFn → Bool
 fnSlotsOk push fs f =
-  closedOk (fst f) (fst (snd f))
+  closedTo (outOk fs f) (fst f) (fst (snd f))
   && all (λ b → all (stmtArgsFresh (regionNames fs)) (bStmts b)) (fst (snd f))
   && all (λ b → all stmtTargetOk (bStmts b)) (fst (snd f))
   && maybe (all (λ b → all (stmtNoOwn (progKeys fs) (ownOf fs)) (bStmts b)) (fst (snd f)))

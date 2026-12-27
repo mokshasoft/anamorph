@@ -29,6 +29,7 @@ open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
 open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.Frame.Slots.Expr using (module SRDef)
 open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
 open import Anamorph.Flow.Sem.Prog using (realArgs; ext)
@@ -78,7 +79,7 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   -- every function closed (Program.hs: step 3 only where closedOk passes
   -- for all of them)
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   -- the program check's inputs (Program.hs: linkOk of each function of
   -- (1)): the convention's push, the functions a call through a pointer
   -- may reach, each one's own slots, and which are of (2)

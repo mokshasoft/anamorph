@@ -38,6 +38,7 @@ open import Anamorph.Flow.Sem.Params using (callRegs-in; ParamOf)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
 open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot; nameOff)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.Flow.Frame.Slots.Ints using (&&-l; &&-r; all-in; zback)
@@ -53,7 +54,7 @@ open import Anamorph.Flow.Frame.Slots.Link.Disj using (any-intro; T→≡; tf)
 
 module SlotsRg1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
   open SlotsDefs cfg F RFof P E progP sc frOf closed push pointed own isC2

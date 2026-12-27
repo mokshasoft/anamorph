@@ -29,6 +29,7 @@ open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
 open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.Frame.Slots.Expr using (module SRDef)
 open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
 open import Anamorph.Flow.Sem.Prog using (realArgs; ext)
@@ -76,7 +77,7 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   -- every function closed (Program.hs: step 3 only where closedOk passes
   -- for all of them)
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   -- the program check's inputs (Program.hs: linkOk of each function of
   -- (1)): the convention's push, the functions a call through a pointer
   -- may reach, each one's own slots, and which are of (2)
@@ -199,9 +200,11 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   Alike : ℕ → (ℕ → Bool) → St → St → Set
   Alike k D σ τ = StaleE.Alike F (PP.OkAt k) D σ τ
 
-  -- what every state of the function at tv has, in both runs
+  -- what every state of the function at tv has, in both runs: memory
+  -- holds bytes (not its register file's laws: a tail call's callee
+  -- returns with its own, D8)
   Both : ℕ → St → St → Set
-  Both tv σ τ = PP.OkAt tv (regs σ) × (PP.OkAt tv (regs τ) × (PP.HoldsBytes σ × PP.HoldsBytes τ))
+  Both tv σ τ = PP.HoldsBytes σ × PP.HoldsBytes τ
 
   EntryAt : HM.Maybe (C1) → ℕ → G → St → St → Set
   EntryAt HM.Nothing  tv g σ τ = Alike tv (Dof g) σ τ × (s0Of σ ≡ s0g g)

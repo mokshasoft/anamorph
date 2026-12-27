@@ -38,6 +38,7 @@ open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
 open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Frame.Slots.Ints using (&&-l; &&-r; all-in)
 open import Anamorph.Flow.Frame.Slots.Run using (module RunAcc)
@@ -45,16 +46,20 @@ open import Anamorph.Flow.Frame.Slots.Stale using (module StaleP)
 open import Anamorph.Flow.Sem.LinkMono using (module LinkMono)
 open import Anamorph.Flow.Frame.Slots.Link using (module SlotsLink)
 open import Anamorph.Flow.Frame.Slots.Link.Whole using (module SlotsWhole)
+open import Anamorph.Flow.Sem.Tails using (module TailsOf)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Flow.Live using (lcAll)
 open import Anamorph.Flow.Frame.Slots.Link.Lift using (module LiftA; module LiftP)
 open import Anamorph.Flow.Frame.Slots.Link.Clean using (module SlotsClean)
 
 module SlotsTop (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
   open SlotsLink cfg F RFof P E progP sc frOf closed push pointed own isC2
-  module SC = SlotsClean cfg F RFof P E progP sc frOf closed push pointed own isC2
+    using (AfterR; Alike; ArgsFresh; C1; CallD; CallK; CallR; module Disc; EntryR; ExtP; FrameDisc; FrameFits; G; NegC; NoWrapS; module PP; module PQ; ProtoNm; RetFR; RetR; Site; SlotAcc; StatC; TgtIn; baseOf; case1; enterG; progQ; tailG; Dof; flo; s0g; module Premised)
+  module SC = SlotsClean cfg F RFof P E progP sc frOf closed push pointed own isC2 using (module LiftD; slotsIn)
 
   module T
     (ovR   : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g x → In g (HT.fst r) → (regName x ≡ rgName g → ⊥) → rgName g ∉N lcOverlaps cfg (regName x))
@@ -78,6 +83,8 @@ module SlotsTop (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
     (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
+    (allNS : ∀ n → n ∈N lcAll cfg → isSlot n ≡ False)
+    (tails : TailsOf.Of.TailsOK cfg F RFof P E progP)
     -- the check's facts of each call statement of a function's blocks
     (hA : ∀ k f → lookupM (+ k) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ t c xs rs → In (Call t c xs rs) (bStmts b) → ArgsFresh xs)
     (h1 : ∀ k r f → case1 k ≡ HM.Just r → lookupM (+ k) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b)
@@ -111,9 +118,10 @@ module SlotsTop (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     neg′ tv f e hf b bi t c xs rs si σ t′ et r′ e′ =
       hN t t′ (h2 tv f e hf b bi (Call t c xs rs) si) (tgtIn′ tv f hf b bi t c xs rs si σ t′ et r′ e′) r′ e′
 
-    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV
+    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV allNS tails
     module WH = SlotsWhole.Whole cfg F RFof P E progP sc frOf closed push pointed own isC2
-                 ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf roomS
+                 ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf roomS allNS tails
+                 using (prog-sim; outside)
 
     -- The trusted premise of a function's run: the discipline, and of
     -- one of (1) the frame in the address space and each call's slots'
@@ -178,6 +186,7 @@ module SlotsTop (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
       convC n tv g f hf DW₁ DW₂ DK₁ DK₂ mw mk (case1 tv) refl run cc
 
     module LM = LinkMono cfg F RFof cfg RFof P E progP progQ G Site CallR EntryR OutR RetR RetFR AfterR enterG tailG RunC RunP ExtP ExtTailP conv
+                 using (module L₁; bodyM; doneM)
 
     -- The theorem, of the trusted premise: a run of the input program
     -- from a function is matched by one of the output, the same events,

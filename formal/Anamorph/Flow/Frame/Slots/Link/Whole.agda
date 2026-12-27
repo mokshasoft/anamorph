@@ -28,8 +28,12 @@ open import Data.Unit.Base using (⊤; tt)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
 open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Frame.Slots.Link using (module SlotsLink)
+open import Anamorph.Flow.Sem.Tails using (module TailsOf)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Flow.Live using (lcAll)
 open import Anamorph.Flow.Frame.Slots.Link.Ent1 using (module SlotsEnt1)
 open import Anamorph.Flow.Frame.Slots.Link.Rg1 using (module SlotsRg1)
 open import Anamorph.Flow.Frame.Slots.Link.Ai11 using (module SlotsAi11)
@@ -38,7 +42,7 @@ open import Anamorph.Flow.Frame.Slots.Link.Ret using (module SlotsRet)
 
 module SlotsWhole (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
   open SlotsLink cfg F RFof P E progP sc frOf closed push pointed own isC2
@@ -69,9 +73,13 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
     -- each slot a call of (1) passes has room in each target's file
     (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
-           → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr)) where
+           → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
+    -- the names unknown code reads no slot's; a tail call returns at
+    -- least what its caller returns (D8)
+    (allNS : ∀ n → n ∈N lcAll cfg → isSlot n ≡ False)
+    (tails : TailsOf.Of.TailsOK cfg F RFof P E progP) where
 
-    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV
+    open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV allNS tails
     open LeaveAll selfPart slotNC clobNV scW pushP spW21 ownEq using (leaveR)
 
     slotOv : ∀ s n → isSlot s ≡ True → isSlot n ≡ False → n ∉N lcOverlaps cfg s

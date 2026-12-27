@@ -32,7 +32,7 @@ module Disasm.Decompile.Program
   , paramsOf
   ) where
 
-import qualified Anamorph.Flow.Frame.Slots as AS (progSlotsOk, reachedOk)
+import qualified Anamorph.Flow.Frame.Slots as AS (outTargets, progSlotsOk, reachedOk)
 import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
@@ -178,14 +178,18 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- check: a callee's own slots not among those it passes and takes back,
     -- step 3's link; checked again of the functions left, every frame the
     -- shared stack's if not)
-    reached = let r0 = grow (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
-                                            , frEscaped (frameWith taken f) || not (slotsOkAt ownAll noCheck f) ])
+    -- (and by a function that jumps out, a tail call, and its targets:
+    -- step 3's link, D8, only of (2) to (2); outOk in the check)
+    reached = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
+                                                     , frEscaped (frameWith taken f) || not (slotsOkAt ownAll noCheck f) ])
+                                     (S.fromList [ f | f <- M.keys blocksOf, not (null (outsOf f)) ]))
                   ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
                   inR r' e = fromInteger e `S.member` r' || noCheck e
                   -- (to a fixpoint: a function whose check fails against
                   -- those reached so far is reached too, and its callers)
-                  fixR r' = let r'' = grow (S.union r' (S.fromList [ f | f <- M.keys blocksOf, f `S.notMember` r'
-                                                                       , not (slotsOkAt (ownIn r') (inR r') f) || ownCalled2 r' f ]))
+                  fixR r' = let r'' = grow (S.unions [ r', S.fromList [ f | f <- M.keys blocksOf, f `S.notMember` r'
+                                                                          , not (slotsOkAt (ownIn r') (inR r') f) || ownCalled2 r' f ]
+                                                     , S.fromList [ t | f <- S.toList r', t <- outsOf f, t `M.member` blocksOf ] ])
                             in if r'' == r' then r' else fixR r''
                   r = fixR r0
               in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
@@ -218,6 +222,8 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                       Just (_, _, (gs, so, bsA)) -> (toInteger f, (bsA, if f `S.member` r then Nothing else Just (gs, so)))
                       Nothing -> (toInteger f, (frBlocksU fr, Nothing))
     justKey f = if f `M.member` blocksOf then Just f else Nothing
+    -- where a function's run jumps out to (the check's blocks)
+    outsOf f = [ fromInteger t :: Word64 | t <- AS.outTargets (toInteger f) (fst (snd (progFn S.empty f))) ]
     grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]
                                , if any (`S.member` r) pointedTo then indirect else S.empty ]
              in if r' == r then r else grow r'

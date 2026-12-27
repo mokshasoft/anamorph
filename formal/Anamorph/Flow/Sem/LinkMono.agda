@@ -30,7 +30,7 @@ module LinkMono (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ 
   (progP progQ : List Func) (G : Set) (Site : Set)
   (CallR   : ℕ → G → Site → ℕ → Conv → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
   (EntryR  : ℕ → G → St → St → Set)
-  (OutR    : ℕ → G → St → St → Set)
+  (OutR    : ℕ → G → Integer → St → St → Set)
   (RetR    : ℕ → G → List Name → St → St → Set)
   (RetFR   : ℕ → G → List Name → List Arg → St → List Arg → St → Set)
   (AfterR  : ℕ → G → Site → Conv → St → St → St → St → Set)

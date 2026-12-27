@@ -91,14 +91,14 @@ module SlotsTopComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P
     -- the call statements' facts, given here), a run of the input program
     -- is matched by one of the output.
     progSimOk : _
-    progSimOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS →
+    progSimOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
       SlotsTop.T.progSimC cfg F RFof P E progP sc frC closedC push pointedC ownC isC2C
-        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
         hA stat1 stat2 hT negCall
 
     -- and a call into the program from outside (a caller of (2))
     outsideOk : _
-    outsideOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS →
+    outsideOk = λ ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 slotSelf roomS allNS tails →
       SlotsTop.T.outsideC cfg F RFof P E progP sc frC closedC push pointedC ownC isC2C
-        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS
+        ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEqC slotSelf roomS allNS tails
         hA stat1 stat2 hT negCall

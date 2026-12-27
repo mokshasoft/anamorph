@@ -47,7 +47,7 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
              (Site : Set)
             (CallR   : ℕ → G → Site → ℕ → Conv → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
             (EntryR  : ℕ → G → St → St → Set)
-            (OutR    : ℕ → G → St → St → Set)
+            (OutR    : ℕ → G → Integer → St → St → Set)
             (RetR    : ℕ → G → List Name → St → St → Set)
             (RetFR   : ℕ → G → List Name → List Arg → St → List Arg → St → Set)
             (AfterR  : ℕ → G → Site → Conv → St → St → St → St → Set)
@@ -104,7 +104,7 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
 
   data FinR (tv : ℕ) (g : G) (rs : List Name) : Final → Final → Set where
     fr-ret : ∀ {xs xs′ σ τ} → RetFR tv g rs xs σ xs′ τ → FinR tv g rs (fRet xs σ) (fRet xs′ τ)
-    fr-out : ∀ {a σ τ} → OutR tv g σ τ → FinR tv g rs (fOut a σ) (fOut a τ)
+    fr-out : ∀ {a σ τ} → OutR tv g a σ τ → FinR tv g rs (fOut a σ) (fOut a τ)
     fr-end : ∀ {σ τ} → FinR tv g rs (fEnd σ) (fEnd τ)
     fr-cut : FinR tv g rs fCut fCut
 
@@ -167,7 +167,7 @@ module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     (retR    : ∀ {tv g rs xs xs′ σ τ vs} → RetFR tv g rs xs σ xs′ τ → PP.evalR σ (map argVal xs) ≡ just vs
              → Σ (List ℕ) (λ vs′ → PQ.evalR τ (map argVal xs′) ≡ just vs′
                                  × RetR tv g rs (PP.retSt tv (map argReg xs) vs σ) (PQ.retSt tv (map argReg xs′) vs′ τ)))
-    (tailE   : ∀ {tv g a σ τ σ′} → OutR tv g σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a (tailG tv g σ) σ′ τ′))
+    (tailE   : ∀ {tv g a σ τ σ′} → OutR tv g (+ a) σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a (tailG tv g σ) σ′ τ′))
     (tailR   : ∀ {n tv g f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
              → RetR a (tailG tv g σ1) (PP.bodyRets a) σe τe → RetR tv g (fRets f) σe τe) where

@@ -16,6 +16,7 @@
 module Anamorph.Flow.Frame.Slots.Link.Comp where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; any; elem; List; []; _∷_; Integer; String; Maybe; Just; Nothing; maybe; if_then_else_; _==_; iEqInteger; fst; snd; _×_; _,_)
+open import Haskell.Data.Maybe using (isJust)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
@@ -50,6 +51,7 @@ open import Anamorph.Flow.Prop.Splits using (null-nil)
 open import Anamorph.Flow.Prop.Seeds using (in-map′; pair-inj; lookup-at; pairs-keyed; lookup-key)
 open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
 open import Anamorph.Flow.Frame.Slots.Link.None using (module SlotsNone)
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 import Data.Bool.Base as DB
 
 -- ---------------------------------------------------------------------------
@@ -164,6 +166,16 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   inP : ∀ tv f → lookupM (+ tv) byE ≡ Just f → In f progP
   inP tv f h = inP2 tv f (pairs-keyed fEntry progP (+ tv , f) (lookup-at (+ tv) byE f h))
 
+  inPI2 : ∀ a f → Σ Func (λ y → In y progP ⊗ ((a , f) ≡ (fEntry y , y))) → In f progP
+  inPI2 a f (y ⸴ i ⸴ e) = subst (λ z → In z progP) (sym (proj₂ (pair-inj e))) i
+
+  inPI : ∀ a f → lookupM a byE ≡ Just f → In f progP
+  inPI a f h = inPI2 a f (pairs-keyed fEntry progP (a , f) (lookup-at a byE f h))
+
+  nJ : ∀ {A : Set} (m : Maybe A) → not (isJust m) ≡ True → m ≡ Nothing
+  nJ Nothing  _ = refl
+  nJ (Just _) ()
+
   -- step 3 of one function (Link.Defs's rwOf), taken: its frame's
   rwG3 : ∀ (r : List Region × (FrameIO × List Block)) gso (m′ : Maybe (List Block))
        → maybe Nothing (λ us → Just (fst gso , (snd gso , us))) m′ ≡ Just r → maybe Nothing (λ _ → Just gso) m′ ≡ Just (fst r , fst (snd r))
@@ -201,7 +213,7 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   frC-none e f = if-F′ okP e
 
   progId : okP ≡ False
-         → (closed′ : ∀ tv f → lookupM (+ tv) byE ≡ Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+         → (closed′ : ∀ tv f → lookupM (+ tv) byE ≡ Just f → ClosedOut (rwFrOf (pDown P) sc frC fBlocks) byE fEntry fBlocks f)
          → SlotsDefs.progQ cfg F RFof P E progP sc frC closed′ push pointedC ownC isC2C ≡ progP
   progId e cl = SlotsNone.prog-none cfg F RFof P E progP sc frC cl push pointedC ownC isC2C (frC-none e)
 
@@ -210,12 +222,29 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     fnOk : ∀ f → In f progP → fnSlotsOk push fsP (toFn f) ≡ True
     fnOk f i = all-in (fnSlotsOk push fsP) fsP (&&-l (all (fnSlotsOk push fsP) fsP) _ (&&-r (distinctI (progKeys fsP)) _ ok)) (in-map′ toFn f progP i)
 
-    -- every function closed
-    closedC : ∀ tv f → lookupM (+ tv) byE ≡ Just f → closedOk (fEntry f) (fBlocks f) ≡ True
-    closedC tv f h = &&-l (closedOk (fEntry f) (fBlocks f)) _ (fnOk f (inP tv f h))
-
     frC-eq : ∀ f → frC f ≡ frOf f
     frC-eq f = if-T′ okP ok
+
+    -- the frame step 3 takes, of frC: rwFr's
+    rwCeq : ∀ f → rwFrOf (pDown P) sc frC fBlocks f ≡ rwFr f
+    rwCeq f = cong (λ m → if pDown P then maybe Nothing (λ (gso : List Region × FrameIO) → maybe Nothing (λ _ → Just gso) (slotsRewrite sc (fst gso) (snd gso) (fBlocks f))) m else Nothing) (frC-eq f)
+
+    -- the program's entry of a function: its own
+    fnAt : ∀ a g → lookupM a byE ≡ Just g → lookupFn a fsP ≡ Just (fBlocks g , rwFr g)
+    fnAt a g h = trans (cong (λ z → lookupFn z fsP) (sym (lookup-key fEntry progP a g h)))
+                       (lookupFn-in fsP (toFn g) (&&-l _ _ ok) (in-map′ toFn g progP (inPI a g h)))
+
+    c2At : ∀ a g → lookupM a byE ≡ Just g → isC2Of fsP a ≡ True → rwFr g ≡ Nothing
+    c2At a g h c = nJ (rwFr g) (subst (λ m → maybe False (λ (p : List Block × Maybe (List Region × FrameIO)) → not (isJust (snd p))) m ≡ True) (fnAt a g h) c)
+
+    -- every function keeps to outOk (D8): it jumps out only if of (2),
+    -- only to the entry of one of (2)
+    closedC : ∀ tv f → lookupM (+ tv) byE ≡ Just f → ClosedOut (rwFrOf (pDown P) sc frC fBlocks) byE fEntry fBlocks f
+    closedC tv f h =
+      outOk fsP (toFn f) ⸴
+      (&&-l (closedTo (outOk fsP (toFn f)) (fEntry f) (fBlocks f)) _ (fnOk f (inP tv f h)) ⸴
+       λ a oa → trans (rwCeq f) (nJ (rwFr f) (&&-l (not (isJust (rwFr f))) _ oa)) ⸴
+                λ g hg → trans (rwCeq g) (c2At a g hg (&&-r (not (isJust (rwFr f))) _ oa)))
 
     open SlotsDefs cfg F RFof P E progP sc frC closedC push pointedC ownC isC2C using (C1; rwOf; case1; mb-just; or-own; NegC)
 
@@ -265,14 +294,14 @@ module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
             (frC-eq f) (rwN (fBlocks f) (pDown P) (frC f) e)
 
     fnArgs : ∀ f → In f progP → all (λ b → all (stmtArgsFresh (regionNames fsP)) (bStmts b)) (fBlocks f) ≡ True
-    fnArgs f i = &&-l _ _ (&&-r (closedOk (fEntry f) (fBlocks f)) _ (fnOk f i))
+    fnArgs f i = &&-l _ _ (&&-r (closedTo (outOk fsP (toFn f)) (fEntry f) (fBlocks f)) _ (fnOk f i))
 
     fnRest : ∀ f → In f progP
            → (all (λ b → all stmtTargetOk (bStmts b)) (fBlocks f)
               && maybe (all (λ b → all (stmtNoOwn pointedC ownC) (bStmts b)) (fBlocks f))
                        (λ (gso : List Region × FrameIO) → linkOk push True pointedC ownC isC2C (fst gso) (snd gso) (fBlocks f)) (rwFr f)) ≡ True
     fnRest f i = &&-r (all (λ b → all (stmtArgsFresh (regionNames fsP)) (bStmts b)) (fBlocks f)) _
-                   (&&-r (closedOk (fEntry f) (fBlocks f)) _ (fnOk f i))
+                   (&&-r (closedTo (outOk fsP (toFn f)) (fEntry f) (fBlocks f)) _ (fnOk f i))
 
     -- no call's argument named as a region of (1)
     statA : ∀ k f → lookupM (+ k) byE ≡ Just f → ∀ b → In b (fBlocks f) → ∀ s → In s (bStmts b) → stmtArgsFresh (regionNames fsP) s ≡ True

@@ -34,6 +34,7 @@ open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
 open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.Frame.Slots.Expr using (module SRDef)
 open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
 open import Anamorph.Flow.Sem.Prog using (realArgs; ext)
@@ -138,7 +139,7 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   -- every function closed (Program.hs: step 3 only where closedOk passes
   -- for all of them)
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   -- the program check's inputs (Program.hs: linkOk of each function of
   -- (1)): the convention's push, the functions a call through a pointer
   -- may reach, each one's own slots, and which are of (2)
@@ -262,7 +263,7 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
       O = LeaveD.out selfPart k c rs (PP.callerBase σ args avs) (PQ.callerBase τ args avs) σ τ σe τe σ′ (Dof g)
             (cong (mod2 PP.spW) cb) L (proj₁ (proj₂ RR)) (slotNC c)
             (λ a d ab → proj₁ RR a (D′F a d) ab (ownF a ab))
-            (StaleE.a-okτ A) (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ RR)))))
+            (StaleE.a-okτ A) (proj₂ (proj₂ (proj₂ RR)))
 
       after : Alike k (Dof g) σ′ (proj₁ O)
       after = StaleE.alike (λ n ns → sym (proj₁ (proj₂ (proj₂ (proj₂ O))) n (inj₂ (sym (StaleE.a-regs A n ns)))))
@@ -304,7 +305,7 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
       O = LeaveD.out selfPart k c rs cbP (PQ.callerBase τ args′ avs′) σ τ σe τe σ′ D″
             (cong (mod2 PP.spW) (cb1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)) L (proj₁ (proj₂ RR)) (slotNC c)
             (λ a d ab → proj₁ RR a (or-Fl _ _ d) ab (and-r (aboveB cbP a) (ownRegion tv sE a) ab (or-r _ _ d)))
-            (SRDef.s-okτ R0) (proj₂ (proj₂ (proj₂ (proj₂ (proj₂ RR)))))
+            (SRDef.s-okτ R0) (proj₂ (proj₂ (proj₂ RR)))
 
       τ′ : St
       τ′ = proj₁ O

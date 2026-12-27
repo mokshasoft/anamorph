@@ -694,6 +694,35 @@ closedOk :: Integer -> [Block] -> Bool
 closedOk entry bs
   = blockAt bs entry && all (\ b -> termIn bs (bTerm b)) bs
 
+termTo :: (Integer -> Bool) -> [Block] -> Term -> Bool
+termTo ok bs (TFall n) = blockAt bs n || ok n
+termTo ok bs (TGoto g) = blockAt bs g || ok g
+termTo ok bs (TIf _ g n)
+  = (blockAt bs g || ok g) && (blockAt bs n || ok n)
+termTo ok bs (TSwitch _ (MkCases arms other))
+  = all (\ a -> blockAt bs (snd a) || ok (snd a)) arms &&
+      maybe True (\ o -> blockAt bs o || ok o) other
+termTo _ _ (TRet _) = True
+termTo _ _ TEnd = True
+
+closedTo :: (Integer -> Bool) -> Integer -> [Block] -> Bool
+closedTo ok entry bs
+  = blockAt bs entry && all (\ b -> termTo ok bs (bTerm b)) bs
+
+termTargets :: Term -> [Integer]
+termTargets (TFall n) = [n]
+termTargets (TGoto g) = [g]
+termTargets (TIf _ g n) = [g, n]
+termTargets (TSwitch _ (MkCases arms other))
+  = map (\ r -> snd r) arms ++ maybe [] (\ o -> [o]) other
+termTargets (TRet _) = []
+termTargets TEnd = []
+
+outTargets :: Integer -> [Block] -> [Integer]
+outTargets entry bs
+  = filter (\ a -> not (blockAt bs a))
+      (entry : concatMap (\ b -> termTargets (bTerm b)) bs)
+
 type ProgFn = (Integer, ([Block], Maybe ([Region], FrameIO)))
 
 progKeys :: [ProgFn] -> [Integer]
@@ -713,6 +742,9 @@ ownOf fs e
 isC2Of :: [ProgFn] -> Integer -> Bool
 isC2Of fs e
   = maybe False (\ p -> not (isJust (snd p))) (lookupFn e fs)
+
+outOk :: [ProgFn] -> ProgFn -> Integer -> Bool
+outOk fs f a = not (isJust (snd (snd f))) && isC2Of fs a
 
 targetOk :: Expr -> Bool
 targetOk (Const w v) = (Prelude.==) (mod2I (bitsI w) v) v
@@ -741,7 +773,7 @@ stmtArgsFresh _ _ = True
 
 fnSlotsOk :: (Conv -> Integer) -> [ProgFn] -> ProgFn -> Bool
 fnSlotsOk push fs f
-  = closedOk (fst f) (fst (snd f)) &&
+  = closedTo (outOk fs f) (fst f) (fst (snd f)) &&
       all (\ b -> all (stmtArgsFresh (regionNames fs)) (bStmts b))
         (fst (snd f))
         &&

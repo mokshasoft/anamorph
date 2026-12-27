@@ -36,6 +36,7 @@ open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
 open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.Frame.Slots.Expr using (module SRDef)
 open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
 open import Anamorph.Flow.Sem.Prog using (realArgs; ext)
@@ -78,6 +79,10 @@ open import Anamorph.Flow.Sem.LinkP using (module LinkP)
 
 open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
 open import Anamorph.Flow.Frame.Slots.Link.Entry using (module SlotsEntry)
+open import Anamorph.Flow.Frame.Slots.Link.Jumps using (module Jumps)
+open import Anamorph.Flow.Sem.Tails using (module TailsOf)
+open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Flow.Live using (lcAll)
 open import Anamorph.Flow.Frame.Slots.Link.Leave using (module SlotsLeave)
 -- ---------------------------------------------------------------------------
 -- No run of a function closedOk passes ends in a jump out.
@@ -135,7 +140,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   -- every function closed (Program.hs: step 3 only where closedOk passes
   -- for all of them)
-  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → closedOk (fEntry f) (fBlocks f) ≡ True)
+  (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   -- the program check's inputs (Program.hs: linkOk of each function of
   -- (1)): the convention's push, the functions a call through a pointer
   -- may reach, each one's own slots, and which are of (2)
@@ -161,7 +166,12 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     (mdNS : ∀ m v → In (m HT., v) (pModes P) → isSlot (regName m) ≡ False)
     -- the names a function returns in none of its regions' (but slots)
     (retNV : ∀ tv r → case1 tv ≡ HM.Just r → ∀ f → lookupM (+ tv) PP.byEntry ≡ HM.Just f
-           → ∀ n → HP.elem n (fRets f) ≡ True → isSlot n ≡ False → ∀ gr → In gr (HT.fst r) → n ≡ rgName gr → ⊥) where
+           → ∀ n → HP.elem n (fRets f) ≡ True → isSlot n ≡ False → ∀ gr → In gr (HT.fst r) → n ≡ rgName gr → ⊥)
+    -- the names unknown code reads no slot's (D8: a tail call keeps them)
+    (allNS : ∀ n → n ∈N lcAll cfg → isSlot n ≡ False)
+    -- a tail call returns at least what its caller returns (Sem.Tails,
+    -- of the input program: every pass's link takes it)
+    (tails : TailsOf.Of.TailsOK cfg F RFof P E progP) where
 
     open SlotsEntry.Prem cfg F RFof P E progP sc frOf closed push pointed own isC2 ovV fitsV sigNV pfresh spNS lkNS mdNS public
 
@@ -188,9 +198,74 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     -- ---------------------------------------------------------------------------
     -- The ends, and the external calls
 
-    -- no run ends in a jump out (closedOk, of every function)
-    OutR : ℕ → G → St → St → Set
-    OutR _ _ _ _ = ⊥
+    -- the jumps out (D8, the premise closed): of a function of (2)
+    -- only, to the entry of none of (1), a tail call; the states alike
+    rwF : Func → HM.Maybe (List Region HT.× FrameIO)
+    rwF = rwFrOf (pDown P) sc frOf fBlocks
+
+    TgtOk : Integer → Set
+    TgtOk a = ∀ h → lookupM a PP.byEntry ≡ HM.Just h → rwF h ≡ HM.Nothing
+
+    OutR : ℕ → G → Integer → St → St → Set
+    OutR tv g a σ τ = Alike tv (Dof g) σ τ × TgtOk a
+
+    rN3 : ∀ (gso : List Region HT.× FrameIO) (m′ : HM.Maybe (List Block))
+        → HM.maybe HM.Nothing (λ _ → HM.Just gso) m′ ≡ HM.Nothing
+        → HM.maybe HM.Nothing (λ us → HM.Just (HT.fst gso HT., (HT.snd gso HT., us))) m′ ≡ HM.Nothing
+    rN3 gso HM.Nothing  e = refl
+    rN3 gso (HM.Just _) ()
+
+    rN2 : ∀ bs (m : HM.Maybe (List Region HT.× FrameIO))
+        → HM.maybe HM.Nothing (λ (gso : List Region HT.× FrameIO) → HM.maybe HM.Nothing (λ _ → HM.Just gso) (slotsRewrite sc (HT.fst gso) (HT.snd gso) bs)) m ≡ HM.Nothing
+        → HM.maybe HM.Nothing (λ gso → HM.maybe HM.Nothing (λ us → HM.Just (HT.fst gso HT., (HT.snd gso HT., us))) (slotsRewrite sc (HT.fst gso) (HT.snd gso) bs)) m ≡ HM.Nothing
+    rN2 bs HM.Nothing    e = refl
+    rN2 bs (HM.Just gso) e = rN3 gso (slotsRewrite sc (HT.fst gso) (HT.snd gso) bs) e
+
+    rN : ∀ (b : Bool) f → rwFrOf b sc frOf fBlocks f ≡ HM.Nothing
+       → (DB.if b then HM.maybe HM.Nothing (λ gso → HM.maybe HM.Nothing (λ us → HM.Just (HT.fst gso HT., (HT.snd gso HT., us))) (slotsRewrite sc (HT.fst gso) (HT.snd gso) (fBlocks f))) (frOf f) else HM.Nothing) ≡ HM.Nothing
+    rN True  f e = rN2 (fBlocks f) (frOf f) e
+    rN False f e = refl
+
+    -- the function at tv takes no frame: of (2)
+    c1N : ∀ tv f → lookupM (+ tv) PP.byEntry ≡ HM.Just f → rwF f ≡ HM.Nothing → case1 tv ≡ HM.Nothing
+    c1N tv f hf h = trans (cong (HM.maybe HM.Nothing rwOf) hf) (rN (pDown P) f h)
+
+    jn : ∀ {r : C1} → HM.Nothing ≡ HM.Just r → ⊥
+    jn ()
+
+    -- so not of (1)
+    c1Nn : ∀ tv f r → lookupM (+ tv) PP.byEntry ≡ HM.Just f → case1 tv ≡ HM.Just r → rwF f ≡ HM.Nothing → ⊥
+    c1Nn tv f r hf e h = jn (trans (sym (c1N tv f hf h)) e)
+
+    tgtN2 : ∀ a (m : HM.Maybe Func) → lookupM (+ a) PP.byEntry ≡ m → TgtOk (+ a) → case1 a ≡ HM.Nothing
+    tgtN2 a HM.Nothing  e t = cong (HM.maybe HM.Nothing rwOf) e
+    tgtN2 a (HM.Just h) e t = c1N a h e (t h e)
+
+    tgtN : ∀ a → TgtOk (+ a) → case1 a ≡ HM.Nothing
+    tgtN a t = tgtN2 a (lookupM (+ a) PP.byEntry) refl t
+
+    or-T : ∀ b c → b ≡ True → (b || c) ≡ True
+    or-T True c refl = refl
+
+    or-FF : ∀ b c → b ≡ False → c ≡ False → (b || c) ≡ False
+    or-FF b c refl refl = refl
+
+    or-lF : ∀ b c → (b || c) ≡ False → b ≡ False
+    or-lF False c e = refl
+    or-lF True  c ()
+
+    -- where a run of the function at tv may jump out to (Jumps)
+    jump : ∀ n tv f {σ e fin} → (hf : lookupM (+ tv) PP.byEntry ≡ HM.Just f) → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e fin
+         → Jumps.OutOk cfg F (RFof tv) (PP.callsAt n tv) (proj₁ (closed tv f hf)) fin
+    jump n tv f hf r =
+      Jumps.out-ok cfg F (RFof tv) (PP.callsAt n tv) (proj₁ (closed tv f hf)) (fBlocks f) r
+        (or-T (blockAt (fBlocks f) (fEntry f)) _ (&&-l (blockAt (fBlocks f) (fEntry f)) _ (proj₁ (proj₂ (closed tv f hf)))))
+        (&&-r (blockAt (fBlocks f) (fEntry f)) _ (proj₁ (proj₂ (closed tv f hf))))
+
+    -- a run that jumps out: of a function of (2), to a target TgtOk
+    outN : ∀ n tv f {σ e a σ1} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+         → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut a σ1) → (rwF f ≡ HM.Nothing) × TgtOk a
+    outN n tv f {a = a} hf r = proj₂ (proj₂ (closed tv f hf)) a (jump n tv f hf r)
 
     -- a body outside the program (reached only by a jump out): none
     ExtTailP : ℕ → G → St → St → Set
@@ -331,9 +406,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
 
       fin2 : ∀ {σ ev fin fin′} → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ ev fin → SS.FinA fin fin′ → LP.FinR tv g (fRets f) fin fin′
       fin2 r (SS.fa-ret {xs} {σ} {τ} A av) = LP.fr-ret (subst (λ m → RetFAt m tv g (fRets f) xs σ xs τ) (sym e2) (A , refl , av))
-      fin2 r (SS.fa-out A) = ⊥-elim (Closed.no-out cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) r
-                                       (&&-l (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf))
-                                       (&&-r (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf)) tt)
+      fin2 r (SS.fa-out A) = LP.fr-out (A , proj₂ (outN n tv f hf r))
       fin2 r (SS.fa-end A) = LP.fr-end
       fin2 r SS.fa-cut     = LP.fr-cut
 
@@ -427,9 +500,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
 
       fin1 : ∀ {σ e fin fin′} → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e fin → FinR fin fin′ → LP.FinR tv g (fRets f) fin fin′
       fin1 run f-cut = LP.fr-cut
-      fin1 run (f-out R) = ⊥-elim (Closed.no-out cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) run
-                                     (&&-l (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf))
-                                     (&&-r (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf)) tt)
+      fin1 run (f-out R) = ⊥-elim (c1Nn tv f r hf e1 (proj₁ (outN n tv f hf run)))
       fin1 run (f-end R) = LP.fr-end
       fin1 run (f-ret {xs} {ds} {σ} {τ} R evs) =
         LP.fr-ret (subst (λ m → RetFAt m tv g (fRets f) xs σ (HP.map argL (xs ++ lvs)) τ) (sym e1) (ff , (ds , R) , retNV tv r e1 f hf , refl , evs))
@@ -488,21 +559,42 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     -- ---------------------------------------------------------------------------
     -- The ends that cannot happen: a jump out, a body outside the program
 
-    tailE : ∀ {tv g a σ τ σ′} → OutR tv g σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a (tailG tv g σ) σ′ τ′)
-    tailE ()
+    tailE : ∀ {tv g a σ τ σ′} → OutR tv g (+ a) σ τ → PP.TailEnter a σ σ′ → Σ St (λ τ′ → PQ.TailEnter a τ τ′ × EntryR a (tailG tv g σ) σ′ τ′)
+    tailE {tv} {g} {a} {σ} {τ} {σ′} (A , t2) (tm , ok , rk , r0 , mi , ps) =
+      st (regs σ′) (bytes τ) ,
+      ((λ _ → refl) , ok , (λ n i v → trans (rk n i v) (sym (StaleE.a-regs A n (allNS n i)))) ,
+       subst (λ z → PP.ReadsAs PP.sp0R (mod2 PP.spW z) σ′) (sym (StaleE.a-regs A (regName (pSp P)) spNS)) r0 , mi ,
+       subst (λ z → pStack P (mod2 PP.spW z) ≡ True) (sym (StaleE.a-regs A (regName (pSp P)) spNS)) ps) ,
+      subst (λ m → EntryAt m a (tailG tv g σ) σ′ (st (regs σ′) (bytes τ))) (sym (tgtN a t2))
+        (StaleE.alike (λ _ _ → refl)
+           (λ y d → trans (StaleE.a-mem A y (or-lF (Dof g y) _ d)) (sym (tm y)))
+           (λ y → trans (tm y) (trans (StaleE.a-hbσ A y) (cong (λ z → + mod2 8 z) (sym (tm y)))))
+           (StaleE.a-hbτ A) ok ok , r0)
 
     extTail : ∀ {tv g σ τ σe} → EntryR tv g σ τ → PP.ExtLeave tv (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) (PP.spOf σ) σ σe
             → ExtTailP tv g σ σe
             → Σ St (λ τe → PQ.ExtLeave tv (Std []) (ext E tv [] (mod2 PQ.spW (PQ.spOf τ)) (bytes τ)) (PQ.spOf τ) τ τe × RetR tv g (lcClobbers cfg (Std [])) σe τe)
     extTail R X ()
 
+    -- (2) to (2): the caller's frame none, the callee's regions none;
+    -- what it returns among what the callee does (tails)
+    tailR2 : ∀ {n tv g f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
+           → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
+           → (rwF f ≡ HM.Nothing) × TgtOk (+ a)
+           → RetR a (tailG tv g σ1) (PP.bodyRets a) σe τe → RetR tv g (fRets f) σe τe
+    tailR2 {n} {tv} {g} {f} {σ} {e} {a} {σ1} hf run out (rm , rr , bb) =
+      (λ y d ab _ → rm y (or-FF (Dof g y) (framePart tv σ1 y) d
+                             (cong (HM.maybe False (λ r → isJust (regionAt (HT.fst r) (+ y ℤ.- + s0Of σ1) (+ 1))))
+                                   (c1N tv f hf (proj₁ out))))
+                         ab
+                         (cong (HM.maybe False (λ r → isJust (regionAt (HT.fst r) (+ y ℤ.- + s0g (tailG tv g σ1)) (+ 1))))
+                               (tgtN a (proj₂ out)))) ,
+      (λ m i ns → rr m (TailsOf.Of.tail-sub cfg F RFof P E progP tails {n} hf run m i) ns) , bb
+
     tailR : ∀ {n tv g f σ e a σ1 σe τe} → lookupM (+ tv) PP.byEntry ≡ HM.Just f
           → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
           → RetR a (tailG tv g σ1) (PP.bodyRets a) σe τe → RetR tv g (fRets f) σe τe
-    tailR {n} {tv} {f = f} hf run R =
-      ⊥-elim (Closed.no-out cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f) run
-                (&&-l (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf))
-                (&&-r (blockAt (fBlocks f) (fEntry f)) _ (closed tv f hf)) tt)
+    tailR {n} {tv} {g} {f} {σ} {e} {a} {σ1} hf run R = tailR2 {n} {tv} {g} {f} {σ} {e} {a} {σ1} hf run (outN n tv f hf run) R
 
     -- ---------------------------------------------------------------------------
     -- leaveR: a return to the caller (Link/Leave.agda), the callee's facts
@@ -522,9 +614,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     bodyFC n tv f hf gE (PP.Body.bRet h run ev) (_ , cp) r′ em =
       bfc n tv gE (LP.DoneP n tv gE) (LP.CutP n tv gE) r′ em run (cp-at n tv gE (LP.DoneP n tv gE) (LP.CutP n tv gE) run (HM.Just r′) em cp)
     bodyFC n tv f hf gE (PP.Body.bTail {f = f′} h run te b2) _ r′ em =
-      ⊥-elim (Closed.no-out cfg F (RFof tv) (PP.callsAt n tv) (fBlocks f′) run
-                (&&-l (blockAt (fBlocks f′) (fEntry f′)) _ (closed tv f′ h))
-                (&&-r (blockAt (fBlocks f′) (fEntry f′)) _ (closed tv f′ h)) tt)
+      ⊥-elim (c1Nn tv f′ r′ h em (proj₁ (outN n tv f′ h run)))
     bodyFC n tv f hf gE (PP.Body.bExt h X) _ r′ em = ⊥-elim (nj (trans (sym h) hf))
 
     -- leaveR itself, from Leave.agda's two callers
