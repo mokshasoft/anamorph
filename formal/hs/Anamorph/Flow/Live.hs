@@ -257,8 +257,9 @@ callExtra cfg t args
 callBefore ::
            LiveCfg -> Conv -> NameSet -> Expr -> [Arg] -> NameSet
 callBefore cfg (Own _) after t args
-  = unionN after
-      (expandLive cfg (unionN (lcAll cfg) (paramsRd cfg t args)))
+  = unionsN
+      [after, readsE cfg (t : map (\ r -> argVal r) args),
+       expandLive cfg (unionN (lcAll cfg) (paramsRd cfg t args))]
 callBefore cfg (Std ks) after t args
   = unionsN
       [killAll cfg after (lcClobbers cfg (Std ks)),

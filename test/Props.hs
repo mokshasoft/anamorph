@@ -945,8 +945,9 @@ propFrameStkArg =
                         , T.Set fSp (T.Bin T.Add (T.RegE fSp) (T.cnst 0x20)) ] (TTRet [])
       onStk t = case t of { T.SomeExpr (T.Const _) -> OnStack [(0, 64)] []; _ -> OnStack [] [] }
       fr = framePass fRm 8 onStk [] fEntry [b0]
+      -- (and its depth, `@sp`, step 1's: the semantics reads it)
       calls = [ args | b <- frBlocks fr, T.Call _ _ args _ <- bStmts b ]
-      want = [[ T.Arg (r "stk.0") (T.RegE (r "local_20")) ]]
+      want = [[ T.Arg (T.Reg "@sp" T.SW64) (T.cnst (2 ^ (64 :: Int) - 0x20)), T.Arg (r "stk.0") (T.RegE (r "local_20")) ]]
   in counterexample (show (frNote fr) ++ "\n" ++ intercalate "\n" (map show (frBlocks fr)))
        (frNote fr == Nothing && map (map show) calls == map (map show) want
         && M.lookup "local_20" (frLocals fr) == Just 64)

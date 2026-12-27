@@ -82,6 +82,7 @@ import           Disasm.Decompile.Frame
   , framePassS
   , isStackArg
   , slotName
+  , spPrinted
   , stackArg
   , stackSpAt
   )
@@ -457,7 +458,10 @@ decompileWith isa sem img valid prog entry =
         , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = map stkPrinted (closed (oneWidth bsW))
+      bs3      = map (stkPrinted . spPrinted tells rm) (closed (oneWidth bsW))
+      -- (a function on the shared stack that tells its callees their stack
+      -- pointer: its frame escapes, or it calls with `@sp`)
+      tells    = pShared prog && (frEscaped frame || or [ True | b <- frBlocks frame, T.Call _ _ args _ <- bStmts b, T.Arg r _ <- args, T.regName r == "@sp" ])
       -- the frame's variables as printed (an incoming slot's `stk.c` is
       -- `stk_c`, 'stkPrinted')
       localsP  = M.mapKeys printedName locals

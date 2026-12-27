@@ -209,8 +209,12 @@ execStmt cfg st s = case s of
     pure (storeMem x n v st, [])
   Call t _ args res -> do
     tv <- val t
-    avs <- mapM (val . snd) args
-    let out r = wrap (fromIntegral (hashStr (r ++ show (tv : avs))))
+    avs0 <- mapM (val . snd) args
+    -- (an external call is given its real arguments, as Flow.Sem.Prog's
+    -- `realArgs`: not the callee's entry stack pointer, `@sp`, nor the
+    -- slot arguments, `stk.c`, which are in memory at its entry)
+    let avs = [ v | ((n, _), v) <- zip args avs0, n /= "@sp", take 4 n /= "stk." ]
+        out r = wrap (fromIntegral (hashStr (r ++ show (tv : avs))))
         st' = foldl (\acc (r, v) -> setReg cfg v (out r) acc) st results
         -- what the call destroys besides its results has no value after it
         destroyed = [ r | r <- cfgClobber cfg tv, r `notElem` map snd results ]

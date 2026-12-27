@@ -181,10 +181,10 @@ module Steps (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd W
 
   -- What a call may read: by the convention, its target, its arguments and
   -- the slots of its stack arguments; a helper with its own convention,
-  -- what unknown code reads.
+  -- its target and arguments and what unknown code reads.
   callReads : Expr → Conv → List Arg → NameSet
   callReads t (Std ks) args = unionN (argNames t args) (callExtra cfg t args)
-  callReads t (Own ks) args = unionN (lcAll cfg) (paramsRd cfg t args)
+  callReads t (Own ks) args = unionN (argNames t args) (unionN (lcAll cfg) (paramsRd cfg t args))
 
   -- What a call changes all of, from what it reads alone: by the
   -- convention, the caller-save registers (but those it keeps) and their
@@ -543,7 +543,7 @@ module Steps (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd W
   params-in : ∀ t c args n → n ∈N paramsRd cfg t args → n ∈N callReads t c args
   params-in t (Std ks) args n i =
     ∈-unionʳ n (argNames t args) (callExtra cfg t args) (∈-unionʳ n (lcCallRd cfg t) (paramsRd cfg t args) i)
-  params-in t (Own ks) args n i = ∈-unionʳ n (lcAll cfg) (paramsRd cfg t args) i
+  params-in t (Own ks) args n i = ∈-unionʳ n (argNames t args) _ (∈-unionʳ n (lcAll cfg) (paramsRd cfg t args) i)
 
   params-same : ∀ {σ₁ σ₂ tv avs} t c args → SameOn (callReads t c args) σ₁ σ₂ → evalS σ₁ t ≡ just tv → evalAll σ₁ (map argVal args) ≡ just avs
               → callGv cfg (regs σ₁) tv args avs ≡ callGv cfg (regs σ₂) tv args avs
@@ -666,11 +666,24 @@ module Steps (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd W
   -- With a convention of its own
   module _ (t : Expr) (ks : List Reg) (args : List Arg) (was : List Res) (L : NameSet) where
     private
+      R = readsE cfg (t ∷ map argVal args)
+      C = expandLive cfg (unionN (lcAll cfg) (paramsRd cfg t args))
       L′ = callBefore cfg (Own ks) (liveAfter was L) t args
 
+    own-R : ∀ n → n ∈N R → n ∈N L′
+    own-R n u = ∈-unionʳ n (liveAfter was L) _ (∈-unionˡ n R _ u)
+
+    own-C : ∀ n → n ∈N C → n ∈N L′
+    own-C n u = ∈-unionʳ n (liveAfter was L) _ (∈-unionʳ n R _ (∈-unionˡ n C [] u))
+
+    own-reads′ : ∀ {σ₁ σ₂} → Agree cfg RF L′ σ₁ σ₂ → ∀ n
+               → n ∈N argNames t args ⊎ n ∈N unionN (lcAll cfg) (paramsRd cfg t args) → regs σ₁ n ≡ regs σ₂ n
+    own-reads′ {σ₁} {σ₂} a n (inj₁ v) = reads-same (t ∷ map argVal args) (agree-sub cfg RF own-R a) n v
+    own-reads′ {σ₁} {σ₂} a n (inj₂ v) =
+      expand-same cfg RF {σ₁} {σ₂} (ok₁ a) (ok₂ a) (unionN (lcAll cfg) (paramsRd cfg t args)) (λ x w → same a x (own-C x w)) n v
+
     own-reads : ∀ {σ₁ σ₂} → Agree cfg RF L′ σ₁ σ₂ → SameOn (callReads t (Own ks) args) σ₁ σ₂
-    own-reads {σ₁} {σ₂} a = expand-same cfg RF {σ₁} {σ₂} (ok₁ a) (ok₂ a) (unionN (lcAll cfg) (paramsRd cfg t args))
-                              (λ x w → same a x (∈-unionʳ x (liveAfter was L) _ w))
+    own-reads a n u = own-reads′ a n (∈-union n (argNames t args) _ u)
 
     own-name : ∀ {σ₁ σ₂} → Agree cfg RF L′ σ₁ σ₂ → ∀ n
              → n ∈N resNames was ⊎ n ∈N liveAfter was L

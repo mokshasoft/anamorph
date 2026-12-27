@@ -266,7 +266,9 @@ keptRes cfg live x =
 {-# COMPILE AGDA2HS keptRes #-}
 
 -- What is live before a call: a helper with its own convention (C28x
--- FFC) may read any machine register and need not change any; the calling
+-- FFC) may read any machine register and need not change any, and reads
+-- its target and its arguments as any call does (a slot argument's
+-- variable, framePass's step 3: not a machine register); the calling
 -- convention's call reads its target, its arguments, the slots of its stack
 -- arguments, and kills what it may change.
 -- The parameters a call gives its callee that the annotation does not:
@@ -281,7 +283,8 @@ callExtra cfg t args = unionN (lcCallRd cfg t) (paramsRd cfg t args)
 {-# COMPILE AGDA2HS callExtra #-}
 
 callBefore : LiveCfg → Conv → NameSet → Expr → List Arg → NameSet
-callBefore cfg (Own _) after t args = unionN after (expandLive cfg (unionN (lcAll cfg) (paramsRd cfg t args)))
+callBefore cfg (Own _) after t args =
+  unionsN (after ∷ readsE cfg (t ∷ map argVal args) ∷ expandLive cfg (unionN (lcAll cfg) (paramsRd cfg t args)) ∷ [])
 callBefore cfg (Std ks) after t args =
   unionsN (killAll cfg after (lcClobbers cfg (Std ks))
            ∷ readsE cfg (t ∷ map argVal args)

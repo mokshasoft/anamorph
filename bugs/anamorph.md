@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-234 root causes. A row with two finders counts for the first, which found
+236 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 59, lift 55, pass 47, print 30, test 30, simp 6, build 5,
+By place: conv 59, lift 55, pass 48, print 30, test 31, simp 6, build 5,
 struct 2.
 
-By what found them: trip 67, random 33, cpu 22, prop 22, replace 20, read
+By what found them: trip 67, random 33, cpu 22, prop 24, replace 20, read
 17, proof 21, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 65, missing 45, width 41, extent 24, name 17, order 13,
+By kind: assume 66, missing 46, width 41, extent 24, name 17, order 13,
 unknown 10, twice 7, cost 6, undefined 6.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 30; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 32; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 78, all 72, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 79, all 73, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
@@ -35,20 +35,20 @@ Place and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 7 | 59 |
-| pass | 16 | 5 |  | 3 |  | 3 | 4 | 2 |  | 1 |  | 11 | 45 |
+| pass | 16 | 5 |  | 4 |  | 3 | 4 | 2 |  | 1 |  | 11 | 46 |
 | struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
-| test | 9 | 6 | 3 | 1 | 9 | 2 |  |  |  |  |  |  | 30 |
-| all | 67 | 31 | 22 | 22 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 231 |
+| test | 9 | 6 | 3 | 2 | 9 | 2 |  |  |  |  |  |  | 31 |
+| all | 67 | 31 | 22 | 24 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 233 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 18 | 10 | 1 | 2 | 3 | 4 | 1 | 3 | 1 |  |  |  | 43 |
-| assume | 14 | 7 | 9 | 3 | 7 | 6 | 2 |  | 3 |  |  | 14 | 65 |
+| missing | 18 | 10 | 1 | 3 | 3 | 4 | 1 | 3 | 1 |  |  |  | 44 |
+| assume | 14 | 7 | 9 | 4 | 7 | 6 | 2 |  | 3 |  |  | 14 | 66 |
 | width | 9 | 5 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 41 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 31 | 22 | 22 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 231 |
+| all | 67 | 31 | 22 | 24 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 233 |
 
 What they say:
 
@@ -287,6 +287,7 @@ What they say:
 | pass | all | proof | assume | 0.16 | the modes' check passed a block the modes' dataflow had not reached (its fuel, `visits`, ran out first) without looking at it: the blocks it jumps to start from modes nobody checked it leaves, and what it gives was not checked to read only what it may. No output had one; found proving the whole function. Such a block is now checked as starting from no modes |
 | pass | all | proof | width | 0.16 | a branch on a constant took the side of its literal, not of its value: a literal not cut to the condition's one bit (2, or -2: both false) jumped as if true. No output had one; found proving `constBranches`, which now takes the value the evaluator gives |
 | pass | C28x | proof | assume | 0.16 | foldTemps folded a frame slot written once and read once into its use, dropping the write, though an indirect call at the use or after it may read any slot of the frame (`lcCallRd`, by which dse keeps such a write): the callee would read what the slot held before. Found proving foldTemps: 5 outputs of the C28x round trip had one (`local_N = AL` before a call through a pointer). The fold is now refused there (a property test) |
+| pass | C28x | prop | missing | 0.16 | liveness (the extracted `Live`'s `callBefore`) counted a call with its own convention (the C28x's FFC) as reading every machine register but not its target and arguments, so dse could drop the write of a variable such a call is given as an argument (framePass's step 3 passes a slot as its variable: dse with framePass's configuration dropped `local_2 := ACC` before `FFC` given `stk.m2 = local_2`). dse's proof had it as a premise (`CallFacts`: the arguments' names among what the call reads), which framePass's configuration did not meet. Now such a call reads its target and arguments as any call does (found widening step 3's dse to every region's variable: the FFC unit test) |
 | pass | all | proof | assume | 0.16 | `splitPointers` renamed a register read after a call that clobbers it by the web of the register's last definition before the call: the value from before the call, not what the callee left. No output had one; found proving the call. The renaming now runs from the Agda, which knows a clobbered name as itself after a call (a test now) |
 | pass | all | proof | assume | 0.16 | dse dropped a call's result that gives a machine register to another variable (`r1 := r0` after the call) as one that gives a register to itself, when the register was not live after: the variable, live, kept the value from before the call. Only a result given to itself changes nothing; no output had another (the round trips give the same C). Found proving the call once the semantics' call set its results (`Flow.Sem` had left them out, so the proofs were in a meaning that is not the program's). Such a result is now kept (`keptRes`, a test now) |
 | pass | all | proof | name | 0.16 | the name propagation gave a flag's copy (`flagVar`: the flag, its dots made `_`) could be a name of the program: a local's flag `local.10` was copied to `local_10`, a frame slot's variable, and propagation took the slot for its own copy and did not keep it equal (Keeps leaves its fresh names free). No round trip output had a flag of such a name; found proving the call rule, where no name of the program may be propagation's. A copy's name now ends in `_` (`cc_eq_`), which no name of the program does (`freshShaped`, the Props tests' expected copies changed) |
@@ -332,3 +333,4 @@ What they say:
 | test | C28x | trip | assume | 0.16 | the C28x round trip passed a pointer to a call through a pointer (`rt_call`, `through_pointers`) as the host's address cut to 32 bits, `(uint32_t)(uintptr_t)(p)`, not the C28x's (`ADDR`, as `on_host` makes every other pointer read as a number): the callee saw a wrong address. It hid where no callee read the register, and showed when option A's prototype kept `XAR4` a pointer variable up to an indirect call (`38_fnptr_filters`, `chan_state`). Each call's pointers are now its own function's. |
 | test | C28x | read | assume | 0.16 | the IR's reference semantics (`IR/Eval.hs`, and the proofs' `Meaning.load`, `storeAt`) read a w-bit access as w/8 bytes at a, a + 1, ..., but the IR's addresses are in the ISA's units and the C28x's are 16-bit words: a 16-bit store at word a showed its high byte at word a + 1, and every theorem about the C28x's memory spoke of a machine that is not it (found generalising framePass step 3 to the C28x). Memory is now of cells of the ISA's unit (`Floats cp`, `stCell`) |
 | test | C28x | read | assume | 0.16 | the proofs' semantics of a call (`Sem.Prog`'s `enterMem`) put the pushed return address at the callee's entry stack pointer, as on a stack growing down; on one growing up (the C28x: LCR writes RPC at SP, then adds 2) it is below it, in the push's cells: the callee's first local held the return address in the model and the cells below sp0 the caller's old bytes (found generalising framePass step 3 to stacks growing up). Now `raAt`: the push's cells between the caller's base and the entry stack pointer, either way |
+| test | all | prop | assume | 0.16 | the test interpreter (`IR/Eval.hs`) gave an external call's event, and the values that stand for its results, every argument of the call: the callee's entry stack pointer (`@sp`) and the slot arguments (`stk.c`) too, where the semantics gives the real ones (`Sem.Prog`'s `realArgs`). Hidden while framePass dropped `@sp` before the passes (found keeping it, as the semantics reads it: propFrame's events differed) |
