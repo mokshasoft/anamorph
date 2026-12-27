@@ -495,5 +495,5 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
           → PQ.ArgsIn args′ avs′ (st (putVars tv (HT.fst r′) (baseOf (PP.entrySp σ args avs c)) σi ρ) (PQ.enterMem tv τ args′ avs′ c))
     ai11C {k} {r} {r′} {g} {t} {c′} {xs} {tv} {c} {σ} {τ = τ} {σi = σi} e e′
           (stc , refl , (ff , sa , ck , slin , tin , nw) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) en ρ okρ A0 =
-      AC.gM k r e g t c xs tv r′ e′ σ τ σi ve ve′ stc sa ds R h1 h2 tin nw (proj₁ en) ρ okρ (depthOf xs) refl _ A0
+      AC.gM k r e g t c xs tv r′ e′ σ τ σi ve ve′ stc sa ds R h1 h2 (tin r′ e′) nw (proj₁ en) ρ okρ (depthOf xs) refl _ A0
 

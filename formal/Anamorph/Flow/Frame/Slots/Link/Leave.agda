@@ -372,7 +372,7 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
 
     module OW (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (g : G) (t : Expr) (c : Conv) (xs : List Arg) (tv : ℕ) (σ : St) (ve : List ℕ)
               (h1 : PP.evalR σ (HP.map argVal xs) ≡ just ve) (stc : StatC k (t , c , xs)) (sa : SlotAcc r (s0g g) (t , c , xs) σ)
-              (ff : FrameFits (s0g g) (HT.fst r)) (slin : SlotsIn r (t , c , xs)) (tin : In (+ tv) (callTargets pointed t))
+              (ff : FrameFits (s0g g) (HT.fst r)) (slin : SlotsIn r (t , c , xs)) (tin : TgtIn tv t)
               (y : ℕ)
               (o : ∀ gr → In gr (HT.fst r) → (y ℕ.< baseOf (s0g g) gr) ⊎ (baseOf (s0g g) gr ℕ.+ nB (rgW gr) ℕ.≤ y)) where
 
@@ -433,15 +433,15 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
             (&&-r (all (slotFits push kd c) (fiStk so t c kd)) _
               (&&-r (all (λ cr′ → leI kd (HT.fst cr′)) (fiStk so t c kd)) _ (Call.c3 k r e g t c xs tv σ kd hk ve h1 stc sa))))
 
-      noOwnE : depthOf xs ≡ HM.Nothing → own (+ tv) ≡ []
-      noOwnE hk =
+      noOwnE : ∀ (r′ : C1) → case1 tv ≡ HM.Just r′ → depthOf xs ≡ HM.Nothing → own (+ tv) ≡ []
+      noOwnE r′ em hk =
         null-nil (own (+ tv))
           (all-in (λ e′ → HP.null (own e′)) (callTargets pointed t)
              (subst (λ d → HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 so t c) d ≡ True) hk
                 (proj₂ (subst (λ m → HM.maybe ⊤ (λ r′ → (noStkArgs xs ≡ True)
                                   × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r′)) t c) (depthOf xs) ≡ True)) m)
                               e (proj₂ stc))))
-             tin)
+             (tin r′ em))
 
       jinj : ∀ {a b : Integer} → HM.Just a ≡ HM.Just b → a ≡ b
       jinj refl = refl
@@ -469,22 +469,22 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
                            (trans (cong (mod2 PP.spW) (proj₁ ffc gr′ gi))
                                   (mod2-id PP.spW (NP.<-≤-trans (NP.≤-<-trans (NP.m≤m+n (baseOf sE gr′) d) (NP.+-monoʳ-< (baseOf sE gr′) lt)) (fsp gr′ gi)))))))))
 
-      bySlot : ∀ (r′ : C1) → FrameFits sE (HT.fst r′) → FrameSp sE (HT.fst r′) → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′)
+      bySlot : ∀ (r′ : C1) → case1 tv ≡ HM.Just r′ → FrameFits sE (HT.fst r′) → FrameSp sE (HT.fst r′) → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′)
              → y ≡ baseOf sE gr′ ℕ.+ d → ∀ cw → In cw (own (+ tv))
              → eqI (HT.fst cw) (rgOff gr′) ≡ True → eqW (HT.snd cw) (rgW gr′) ≡ True → (m : HM.Maybe Integer) → depthOf xs ≡ m → ⊥
-      bySlot r′ ffc fsp gr′ gi d lt yd cw ci pa pw HM.Nothing hk = nil-in (subst (In cw) (noOwnE hk) ci)
-      bySlot r′ ffc fsp gr′ gi d lt yd cw ci pa pw (HM.Just kd) hk =
+      bySlot r′ em ffc fsp gr′ gi d lt yd cw ci pa pw HM.Nothing hk = nil-in (subst (In cw) (noOwnE r′ em hk) ci)
+      bySlot r′ em ffc fsp gr′ gi d lt yd cw ci pa pw (HM.Just kd) hk =
         bySlot2 r′ ffc fsp gr′ gi d lt yd cw pa pw kd hk
           (any-in (pOC cw) (fiStk so t c kd ++ fiGot so t c kd)
              (all-in (coversOwn (fiStk so t c kd ++ fiGot so t c kd)) (own (+ tv))
-                (all-in (λ e′ → all (coversOwn (fiStk so t c kd ++ fiGot so t c kd)) (own e′)) (callTargets pointed t) (covers kd hk) tin) ci))
+                (all-in (λ e′ → all (coversOwn (fiStk so t c kd ++ fiGot so t c kd)) (own e′)) (callTargets pointed t) (covers kd hk) (tin r′ em)) ci))
 
       -- no callee region holds y (above the base, in no caller region)
       noIn3 : ∀ (r′ : C1) (em′ : case1 tv ≡ HM.Just r′) → FrameFits sE (HT.fst r′) → FrameSp sE (HT.fst r′)
             → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′) → y ≡ baseOf sE gr′ ℕ.+ d
             → Σ (Integer HT.× W) (λ cw → In cw (fiOwn (HT.fst (HT.snd r′))) × ((eqI (HT.fst cw) (rgOff gr′) && eqW (HT.snd cw) (rgW gr′)) ≡ True)) → ⊥
       noIn3 r′ em′ ffc fsp gr′ gi d lt yd (cw , ci , pm) =
-        bySlot r′ ffc fsp gr′ gi d lt yd cw (subst (In cw) (ownEq tv r′ em′) ci) (&&-l _ _ pm) (&&-r (eqI (HT.fst cw) (rgOff gr′)) _ pm) (depthOf xs) refl
+        bySlot r′ em′ ffc fsp gr′ gi d lt yd cw (subst (In cw) (ownEq tv r′ em′) ci) (&&-l _ _ pm) (&&-r (eqI (HT.fst cw) (rgOff gr′)) _ pm) (depthOf xs) refl
 
       noIn2 : ∀ (r′ : C1) (em′ : case1 tv ≡ HM.Just r′) → FrameFits sE (HT.fst r′) → FrameDisc sE (mod2 PP.spW cbP) (HT.fst r′)
             → aboveB cbP y ≡ True → ∀ gr′ → In gr′ (HT.fst r′) → ∀ d → d ℕ.< nB (rgW gr′) → y ≡ baseOf sE gr′ ℕ.+ d

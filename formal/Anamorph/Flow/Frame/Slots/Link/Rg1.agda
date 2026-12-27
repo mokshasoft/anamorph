@@ -167,9 +167,9 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     (sigNS : ∀ t ps p → sigAt (lcSigs cfg) t ≡ HM.Just ps → In p (params ps) → isSlot (regName p) ≡ False)
     -- a slot's name overlaps no other name (Model: no rows hold one)
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
-    -- each slot a call of (1) passes has room in the name in each target's
-    -- file (the target's width of the name at least the slot's, or none)
-    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd → In (+ tv) (callTargets pointed t)
+    -- each slot a call of (1) passes has room in the name in every
+    -- function's file (its width of the name at least the slot's, or none)
+    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr)) where
 
     module Core (tv : ℕ) (ρ0 : Name → ℤ) (A : List Reg) (V : List ℕ) (B : List Reg) (X : List ℕ)
@@ -271,7 +271,7 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     ldM σ w a h = ldB (bits w) (Meaning.load (mach F σ) (bits w)) (Meaning.eval (mach F σ) a) h
 
     module RC (k : ℕ) (r : C1) (e : case1 k ≡ HM.Just r) (t : Expr) (c : Conv) (xs : List Arg) (tv : ℕ) (σ σi : St) (ve ve′ : List ℕ)
-              (stc : StatC k (t , c , xs)) (tin : In (+ tv) (callTargets pointed t))
+              (stc : StatC k (t , c , xs)) (tin : TgtIn tv t)
               (h1 : PP.evalR σ (HP.map argVal xs) ≡ just ve)
               (h2 : PP.evalR σ (HP.map argVal (xs ++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) ≡ just ve′)
               (ok : PP.OkAt tv (regs σi)) (ai : PP.ArgsIn (callGs cfg tv xs ve) (callGv cfg (regs σ) tv xs ve) σi)
@@ -404,5 +404,5 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
          → (σi : St) → PP.OkAt tv (regs σi) → PP.ArgsIn args avs σi
          → Σ (Name → ℤ) (λ ρ → PP.OkAt tv ρ × ((∀ n → isSlot n ≡ False → ρ n ≡ regs σi n) × (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ))))
     rg1C {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , (ff , sa , ck , slin , tin , _) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) σi ok ai =
-      RC.gM k r e t c xs tv σ σi ve ve′ stc tin h1 h2 ok ai (λ kd hk cr i → roomS k r e t c xs tv kd hk tin cr i) (depthOf xs) refl
+      RC.gM k r e t c xs tv σ σi ve ve′ stc tin h1 h2 ok ai (λ kd hk cr i → roomS k r e t c xs tv kd hk cr i) (depthOf xs) refl
 

@@ -10,9 +10,9 @@ open import Haskell.Prelude using (Bool; True; False; List; Integer)
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
-open import Data.Nat.Base as ℕ using (ℕ)
+open import Data.Nat.Base as ℕ using (ℕ; suc)
 open import Data.Integer.Base as ℤ using (+_)
-open import Relation.Binary.PropositionalEquality using (_≡_; sym; trans; cong)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; sym; trans; cong)
 open import Data.Empty using (⊥)
 
 open import Anamorph.IR.Expr
@@ -21,7 +21,10 @@ open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs; lcClobbers)
-open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt)
+open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; St; regs; done; callGs)
+open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
+open import Data.Product.Base using (Σ; _×_; _,_)
+open import Data.Unit.Base using (⊤; tt)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
 open import Anamorph.Flow.Frame.Slots
@@ -65,7 +68,7 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
     -- a slot's name overlaps no other name
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
     -- each slot a call of (1) passes has room in each target's file
-    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd → In (+ tv) (callTargets pointed t)
+    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr)) where
 
     open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV
@@ -86,3 +89,39 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
                      (λ {k} {r} {r′} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} {σi} e e′ C → AI.ai11C {k} {r} {r′} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} {σi} e e′ (Call1.un1 C))
 
     open Linked EN.enterR leaveR XR.extR RT.retR public
+
+    -- -------------------------------------------------------------------------
+    -- The program from outside: a call into it by a caller of (2) (the
+    -- system's call of its entry), from one state with one list of
+    -- arguments. The output's call makes the same events and leaves a state
+    -- alike (equal but on slot names and the stale set, empty at the start).
+
+    alikeRefl : ∀ k D σ → PP.HoldsBytes σ → PP.OkAt k (regs σ) → Alike k D σ σ
+    alikeRefl k D σ hb ok = StaleE.alike (λ n _ → refl) (λ a _ → refl) hb hb ok ok
+
+    callN : ∀ k (m : HM.Maybe C1) → case1 k ≡ m → ∀ {g x tv c σ args avs τ args′ avs′}
+          → CallAt m k g x tv c σ args avs τ args′ avs′ → CallR k g x tv c σ args avs τ args′ avs′
+    callN k m e {g} {x} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} C = subst (λ z → CallAt z k g x tv c σ args avs τ args′ avs′) (sym e) C
+
+    afterN : ∀ k (m : HM.Maybe C1) → case1 k ≡ m → ∀ {g x c σ τ σ′ τ′} → AfterR k g x c σ τ σ′ τ′ → AfterAt m k g x c σ τ σ′ τ′
+    afterN k m e {g} {x} {c} {σ} {τ} {σ′} {τ′} A = subst (λ z → AfterAt z k g x c σ τ σ′ τ′) e A
+
+    statN : ∀ k → case1 k ≡ HM.Nothing → ∀ t c′ xs → ArgsFresh xs → StatC k (t , c′ , xs)
+    statN k e t c′ xs af =
+      af , subst (λ m → HM.maybe ⊤ (λ r → (noStkArgs xs ≡ True)
+                         × (HP.maybe (noOwnCall pointed own t) (callSlotsOk push True pointed own isC2 (HT.fst (HT.snd r)) t c′) (depthOf xs) ≡ True)) m)
+                 (sym e) tt
+
+    outE : ∀ n k → case1 k ≡ HM.Nothing → ∀ {g tv args avs c σ σ′ ev x}
+         → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args avs c σ τ′ ev × AfterR k g x c σ σ σ′ τ′)
+         → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args avs c σ τ′ ev × Alike k (Dof g) σ′ τ′)
+    outE n k e {g} {tv} {args} {avs} {c} {σ} {σ′} {ev} {x} (τ′ , dq , A) = τ′ , dq , afterN k HM.Nothing e {g} {x} {c} {σ} {σ} {σ′} {τ′} A
+
+    outside : ∀ n k → case1 k ≡ HM.Nothing → ∀ {g tv args avs c σ σ′ ev t c′ xs}
+            → PP.HoldsBytes σ → PP.OkAt k (regs σ) → ArgsFresh xs → NegC tv → Σ (List ℕ) (λ ve → args ≡ callGs cfg tv xs ve)
+            → (d : done (PP.callsAt (suc n) k) tv args avs c σ σ′ ev) → LP.DoneP (suc n) k g (t , c′ , xs) d
+            → Σ St (λ τ′ → done (PQ.callsAt (suc n) k) tv args avs c σ τ′ ev × Alike k (Dof g) σ′ τ′)
+    outside n k e {g} {tv} {args} {avs} {c} {σ} {σ′} {ev} {t} {c′} {xs} hb ok af neg ga d p =
+      outE n k e {g} {tv} {args} {avs} {c} {σ} {σ′} {ev} {t , c′ , xs}
+        (done-step n (calls n) k {g} {tv} {args} {avs} {args} {avs} {c} {σ} {σ} {σ′} {ev} {t , c′ , xs}
+           (callN k HM.Nothing e (alikeRefl k (Dof g) σ hb ok , (refl , refl) , (statN k e t c′ xs af , neg) , ga)) d p)

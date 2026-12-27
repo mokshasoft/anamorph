@@ -32,7 +32,7 @@ module Disasm.Decompile.Program
   , paramsOf
   ) where
 
-import qualified Anamorph.Flow.Frame.Slots as AS (reachedOk)
+import qualified Anamorph.Flow.Frame.Slots as AS (progSlotsOk, reachedOk)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
@@ -53,6 +53,7 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
+import           Disasm.Decompile.Bridge (convB)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -72,7 +73,7 @@ import           Disasm.Decompile.Flow
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frClosed, frEscaped, frIncoming, frLocals, frSlotCheck, frSlots)
+  ( Frame(frAtEntry, frBlocks, frBlocksU, frEscaped, frIncoming, frLocals, frSlotCheck, frSlots)
   , OnStack(OnStack)
   , framePass
   , stackResults
@@ -86,6 +87,7 @@ import           Disasm.IR
         ( rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCodeBits, rmCodePtr, rmFloatReg,
           rmHandler, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs, rmSP, rmVirtual )
   , callClobbers
+  , callPushes
   , pairSecond
   , rmIO
   , rmOverlaps
@@ -185,8 +187,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                   r = fixR r0
               in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
                                  (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
-                    && and [ slotsOkAt (ownIn r) (inR r) f | f <- M.keys blocksOf, f `S.notMember` r ]
-                    && and [ frClosed (frameWith taken f) | f <- M.keys blocksOf ]
+                    && AS.progSlotsOk (callPushes rm . convB) [ progFn r f | f <- M.keys blocksOf ]
                    then r else M.keysSet blocksOf
     -- a function with slots of its own (stack arguments it reads, results
     -- it leaves) called by one of (2), or by one through a pointer: of (2)
@@ -197,13 +198,19 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     two r' g = g `S.member` r' || noCheck (toInteger g)
     -- (a call through a pointer may reach any function of the program:
     -- pointedTo is the analysis's, not trusted here)
-    slotsOkAt own isC2 f = maybe True (\(chk, _) -> chk (map toInteger (M.keys blocksOf)) own isC2) (frSlotCheck (frameWith taken f))
+    slotsOkAt own isC2 f = maybe True (\(chk, _, _) -> chk (map toInteger (M.keys blocksOf)) own isC2) (frSlotCheck (frameWith taken f))
     -- a function of the program the proved rewrite does not take (of (2)
     -- whatever the closure: a call through a pointer passes it no slot)
     noCheck e = case justKey (fromInteger e) of
       Just f -> isNothing (frSlotCheck (frameWith taken f))
       Nothing -> False
-    ownAll e = maybe [] snd (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
+    ownAll e = maybe [] (\(_, o, _) -> o) (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
+    -- the program's check (the Agda's, progSlotsOk) of a choice: each
+    -- function's blocks, and its regions and lists if of (1)
+    progFn r f = let fr = frameWith taken f
+                 in case frSlotCheck fr of
+                      Just (_, _, (gs, so, bsA)) -> (toInteger f, (bsA, if f `S.member` r then Nothing else Just (gs, so)))
+                      Nothing -> (toInteger f, (frBlocksU fr, Nothing))
     justKey f = if f `M.member` blocksOf then Just f else Nothing
     grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]
                                , if any (`S.member` r) pointedTo then indirect else S.empty ]

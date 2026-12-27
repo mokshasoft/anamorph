@@ -694,3 +694,72 @@ closedOk :: Integer -> [Block] -> Bool
 closedOk entry bs
   = blockAt bs entry && all (\ b -> termIn bs (bTerm b)) bs
 
+type ProgFn = (Integer, ([Block], Maybe ([Region], FrameIO)))
+
+progKeys :: [ProgFn] -> [Integer]
+progKeys fs = map (\ r -> fst r) fs
+
+lookupFn ::
+         Integer -> [ProgFn] -> Maybe ([Block], Maybe ([Region], FrameIO))
+lookupFn _ [] = Nothing
+lookupFn e (f : fs)
+  = if (Prelude.==) (fst f) e then Just (snd f) else lookupFn e fs
+
+ownOf :: [ProgFn] -> Integer -> [(Integer, W)]
+ownOf fs e
+  = maybe [] (\ p -> maybe [] (\ gso -> fiOwn (snd gso)) (snd p))
+      (lookupFn e fs)
+
+isC2Of :: [ProgFn] -> Integer -> Bool
+isC2Of fs e
+  = maybe False (\ p -> not (isJust (snd p))) (lookupFn e fs)
+
+targetOk :: Expr -> Bool
+targetOk (Const w v) = (Prelude.==) (mod2I (bitsI w) v) v
+targetOk _ = True
+
+stmtTargetOk :: Stmt -> Bool
+stmtTargetOk (Call t _ _ _) = targetOk t
+stmtTargetOk _ = True
+
+stmtNoOwn ::
+          [Integer] -> (Integer -> [(Integer, W)]) -> Stmt -> Bool
+stmtNoOwn pointed own (Call t _ _ _) = noOwnCall pointed own t
+stmtNoOwn _ _ _ = True
+
+regionNames :: [ProgFn] -> [String]
+regionNames fs
+  = concatMap
+      (\ f ->
+         maybe [] (\ gso -> map (\ r -> rgName r) (fst gso)) (snd (snd f)))
+      fs
+
+stmtArgsFresh :: [String] -> Stmt -> Bool
+stmtArgsFresh ns (Call _ _ xs _)
+  = all (\ a -> not (elem (regName (argReg a)) ns)) xs
+stmtArgsFresh _ _ = True
+
+fnSlotsOk :: (Conv -> Integer) -> [ProgFn] -> ProgFn -> Bool
+fnSlotsOk push fs f
+  = closedOk (fst f) (fst (snd f)) &&
+      all (\ b -> all (stmtArgsFresh (regionNames fs)) (bStmts b))
+        (fst (snd f))
+        &&
+        all (\ b -> all stmtTargetOk (bStmts b)) (fst (snd f)) &&
+          maybe
+            (all (\ b -> all (stmtNoOwn (progKeys fs) (ownOf fs)) (bStmts b))
+               (fst (snd f)))
+            (\ gso ->
+               linkOk push True (progKeys fs) (ownOf fs) (isC2Of fs) (fst gso)
+                 (snd gso)
+                 (fst (snd f)))
+            (snd (snd f))
+
+distinctI :: [Integer] -> Bool
+distinctI [] = True
+distinctI (x : xs) = not (elem x xs) && distinctI xs
+
+progSlotsOk :: (Conv -> Integer) -> [ProgFn] -> Bool
+progSlotsOk push fs
+  = distinctI (progKeys fs) && all (fnSlotsOk push fs) fs
+

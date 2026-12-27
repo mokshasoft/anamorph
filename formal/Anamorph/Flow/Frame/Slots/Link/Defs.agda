@@ -256,8 +256,14 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
     ∀ kd → depthOf xs ≡ HM.Just kd → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c′ kd) → ∀ o → nameOff (regName (HT.snd cr)) ≡ HM.Just o
     → Σ ℕ (λ n → (+ PP.entrySp σ args avs c ℤ.+ o ≡ + n) × (n ℕ.+ nB (regW (HT.snd cr)) ℕ.≤ 2 ℕ.^ PP.spW))
 
+  -- a callee of (1) among the call's targets (a call by address: its
+  -- address; through a pointer: Program.hs's pointed, every function of
+  -- the program); of any other callee nothing is asked
+  TgtIn : ℕ → Expr → Set
+  TgtIn tv t = ∀ r′ → case1 tv ≡ HM.Just r′ → In (+ tv) (callTargets pointed t)
+
   CallD : C1 → ℕ → G → Site → ℕ → St → List Reg → List ℕ → Conv → Set
-  CallD r k g x tv σ args avs c = CallK k g x tv σ args avs c × (SlotsIn r x × (In (+ tv) (callTargets pointed (proj₁ x)) × NoWrapS r x σ args avs c))
+  CallD r k g x tv σ args avs c = CallK k g x tv σ args avs c × (SlotsIn r x × (TgtIn tv (proj₁ x) × NoWrapS r x σ args avs c))
 
   -- arguments and slot arguments evaluated; from one of (2), alike and the
   -- same arguments

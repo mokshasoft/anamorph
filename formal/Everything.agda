@@ -111,6 +111,7 @@ import Anamorph.Flow.Frame.Slots.Link.Ai11
 import Anamorph.Flow.Frame.Slots.Link.Rg1
 import Anamorph.Flow.Frame.Slots.Link
 import Anamorph.Flow.Frame.Slots.Link.Whole
+import Anamorph.Flow.Frame.Slots.Link.Comp
 import Anamorph.Flow.Rets
 import Anamorph.Flow.Rets.Sound
 import Anamorph.Flow.Model

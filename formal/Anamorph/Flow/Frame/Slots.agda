@@ -686,3 +686,86 @@ termIn _  TEnd                       = True
 closedOk : Integer → List Block → Bool
 closedOk entry bs = blockAt bs entry && all (λ b → termIn bs (bTerm b)) bs
 {-# COMPILE AGDA2HS closedOk #-}
+
+-- ---------------------------------------------------------------------------
+-- The program's check of step 3's choice (plan 0.16 §3, the link's
+-- composition). Of each function: its entry, its blocks, and its regions
+-- and lists if it is of (1) (checked and rewritten), none if of (2). A
+-- function's own slots: its lists', of (1); none, of (2) or outside the
+-- program. A call through a pointer may reach any function of the program
+-- (its entries: the analysis's pointedTo is not trusted). The check:
+-- every function closed; no call's argument named as a region of (1);
+-- each call's target, by its address, a number of its width; each
+-- function of (1) passes the program's check of its calls (linkOk); no call of a function of (2) reaches a function with slots of
+-- its own (a caller of (2) passes no slot and takes none back: D10); no
+-- two functions at one entry.
+ProgFn : Set
+ProgFn = Integer × (List Block × Maybe (List Region × FrameIO))
+{-# COMPILE AGDA2HS ProgFn #-}
+
+progKeys : List ProgFn → List Integer
+progKeys fs = map fst fs
+{-# COMPILE AGDA2HS progKeys #-}
+
+lookupFn : Integer → List ProgFn → Maybe (List Block × Maybe (List Region × FrameIO))
+lookupFn _ []       = Nothing
+lookupFn e (f ∷ fs) = if fst f == e then Just (snd f) else lookupFn e fs
+{-# COMPILE AGDA2HS lookupFn #-}
+
+ownOf : List ProgFn → Integer → List (Integer × W)
+ownOf fs e = maybe [] (λ p → maybe [] (λ gso → fiOwn (snd gso)) (snd p)) (lookupFn e fs)
+{-# COMPILE AGDA2HS ownOf #-}
+
+isC2Of : List ProgFn → Integer → Bool
+isC2Of fs e = maybe False (λ p → not (isJust (snd p))) (lookupFn e fs)
+{-# COMPILE AGDA2HS isC2Of #-}
+
+-- a call's target by its address: a number of its width (its own
+-- reduction to it)
+targetOk : Expr → Bool
+targetOk (Const w v) = mod2I (bitsI w) v == v
+targetOk _           = True
+{-# COMPILE AGDA2HS targetOk #-}
+
+stmtTargetOk : Stmt → Bool
+stmtTargetOk (Call t _ _ _) = targetOk t
+stmtTargetOk _              = True
+{-# COMPILE AGDA2HS stmtTargetOk #-}
+
+-- a call of a function of (2): to no function with slots of its own
+stmtNoOwn : List Integer → (Integer → List (Integer × W)) → Stmt → Bool
+stmtNoOwn pointed own (Call t _ _ _) = noOwnCall pointed own t
+stmtNoOwn _       _   _              = True
+{-# COMPILE AGDA2HS stmtNoOwn #-}
+
+-- the names of the regions of the functions of (1)
+regionNames : List ProgFn → List String
+regionNames fs = concatMap (λ f → maybe [] (λ gso → map rgName (fst gso)) (snd (snd f))) fs
+{-# COMPILE AGDA2HS regionNames #-}
+
+-- a call's arguments: none of a region's name (a region's variable is its
+-- function's alone)
+stmtArgsFresh : List String → Stmt → Bool
+stmtArgsFresh ns (Call _ _ xs _) = all (λ a → not (elem (regName (argReg a)) ns)) xs
+stmtArgsFresh _  _               = True
+{-# COMPILE AGDA2HS stmtArgsFresh #-}
+
+fnSlotsOk : (Conv → Integer) → List ProgFn → ProgFn → Bool
+fnSlotsOk push fs f =
+  closedOk (fst f) (fst (snd f))
+  && all (λ b → all (stmtArgsFresh (regionNames fs)) (bStmts b)) (fst (snd f))
+  && all (λ b → all stmtTargetOk (bStmts b)) (fst (snd f))
+  && maybe (all (λ b → all (stmtNoOwn (progKeys fs) (ownOf fs)) (bStmts b)) (fst (snd f)))
+           (λ gso → linkOk push True (progKeys fs) (ownOf fs) (isC2Of fs) (fst gso) (snd gso) (fst (snd f)))
+           (snd (snd f))
+{-# COMPILE AGDA2HS fnSlotsOk #-}
+
+-- no two functions at one entry
+distinctI : List Integer → Bool
+distinctI []       = True
+distinctI (x ∷ xs) = not (elem x xs) && distinctI xs
+{-# COMPILE AGDA2HS distinctI #-}
+
+progSlotsOk : (Conv → Integer) → List ProgFn → Bool
+progSlotsOk push fs = distinctI (progKeys fs) && all (fnSlotsOk push fs) fs
+{-# COMPILE AGDA2HS progSlotsOk #-}
