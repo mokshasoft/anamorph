@@ -201,7 +201,7 @@ argRegs-subst : ∀ pc env (args : List Arg) → HP.map argReg (HP.map (substArg
 argRegs-subst pc env []       = refl
 argRegs-subst pc env (a ∷ as) = cong (argReg a ∷_) (argRegs-subst pc env as)
 
-module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
              (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
              (SP : ∀ {asg env σ₁ σ₂} → Rels.Keeps cfg pc F RF asg env σ₁ σ₂ → Rels.Keeps cfg pc F RF asg (withSplits pc env) σ₁ σ₂)
              (LK : Links cfg pc) where
@@ -231,7 +231,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
   open Typed public
 
   stored : St → Expr → ℕ → ℕ → St
-  stored σ e x v = st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))
+  stored σ e x v = st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))
 
   -- The store: the bindings left read no memory.
   module StoreM {asg : List String} {st0 st1 : State} {σ₁ σ₂ : St} {a e : Expr} {x v : ℕ}
@@ -286,8 +286,8 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd 
     sim-store : Sim asg (stored σ₁ e x v) σ₂ [] st1 (storeAfter pc a e st1)
     sim-store =
       sim (Store a′ e′ ∷ []) refl σ₂′ (xCons (xStore ha′ he′) xNil)
-        (keeps (λ m → trans (storeAt-same (bytes σ₁) (bytes σ₂) (r-mem K) (bits (widthOf e)) x v m)
-                            (cong (λ w → storeAt (bits w) x v (bytes σ₂) m) (sym w-eq)))
+        (keeps (λ m → trans (storeAt-same cp (bytes σ₁) (bytes σ₂) (r-mem K) (bits (widthOf e)) x v m)
+                            (cong (λ w → storeAt cp (bits w) x v (bytes σ₂) m) (sym w-eq)))
                (r-ok₁ K) (r-ok₂ K) (r-real K) (r-unas K) nomem-bind
                (λ k q kf pq n → flag-st k q kf pq (lookupNM k (snd st1)) refl n))
 

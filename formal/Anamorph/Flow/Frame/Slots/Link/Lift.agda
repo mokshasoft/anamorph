@@ -9,7 +9,12 @@
 -- gives of each call statement of the function's blocks. A call a run
 -- makes is a statement of one of its blocks (its block found by its
 -- address), its target evaluated.
-module Anamorph.Flow.Frame.Slots.Link.Lift where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Lift (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; List; []; _∷_; Integer)
 import Haskell.Prelude as HP
@@ -27,12 +32,12 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; Floats; RegFile; World; module Run; module RunCore; callGs; callGv; mach)
 open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Stmt using (module StmtAcc)
-open import Anamorph.Flow.Frame.Slots.Run using (module RunAcc)
-open import Anamorph.Flow.Frame.Slots.Stale using (module StaleP)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Stmt cp using (module StmtAcc)
+open import Anamorph.Flow.Frame.Slots.Run cp using (module RunAcc)
+open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleP)
 
-module LiftA (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+module LiftA (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ) (Dd : ℕ → Bool) (bs : List Block)
   (AccW₁ AccW₂ : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
   (AccK₁ AccK₂ : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set)
@@ -100,7 +105,7 @@ module LiftA (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc :
     liftTh tRet    h = tt
     liftTh tEnd    h = tt
 
-module LiftP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (g : ℕ → Bool) (bs : List Block)
+module LiftP (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld : World) (g : ℕ → Bool) (bs : List Block)
   (AccW₁ AccW₂ : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
   (AccK₁ AccK₂ : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set)
   (cw : ∀ b → In b bs → ∀ t c xs rs → In (Call t c xs rs) (bStmts b) → ∀ {σ tv avs σ′ ev}

@@ -51,7 +51,7 @@ bind-cons (just v) (just ws) .(v ∷ ws) refl = v , ws , refl , refl
 bind-cons (just v) nothing   vs ()
 bind-cons nothing  ms        vs ()
 
-module _ (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open RunCore cfg F RF Wd using (evalAll; evalS)
   open Graph cfg F RF Wd using (Go; gRet; Runs; Then; rBlock; tTo; tRet)
 
@@ -77,7 +77,7 @@ module _ (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
   then-ret lk g (tTo r) = runs-ret r
   then-ret {bs} {a} {b} lk g tRet = b , lookup-in bStart a bs b lk , go-ret g
 
-module _ (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) where
+module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) where
   open RegFile RF
   open ProgRet cfg F RF using (retWrites; coveredB)
 

@@ -48,7 +48,7 @@ open import Anamorph.Prim.Names using (lookupM)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+module SameLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func)
                 (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False) where
   module PP = Prog cfg F RFof P E progP
   module PQ = Prog cfg F RFof P E progQ
@@ -103,14 +103,14 @@ module SameLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
     cong (λ b → mod2 PP.spW (DB.if pDown P then b ℤ.- + pPush P c else b ℤ.+ + pPush P c)) (callerBase-same {σ} {τ} args avs hc)
 
   store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
-          → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
-  store-b True  w {e} v refl hm a = storeAt-same _ _ hm w e v a
+          → ∀ a → (DB.if b then storeAt cp w e v μ else μ) a ≡ (DB.if b then storeAt cp w e′ v μ′ else μ′) a
+  store-b True  w {e} v refl hm a = storeAt-same cp _ _ hm w e v a
   store-b False w v refl hm a = hm a
 
   enterMem-same : ∀ tv args avs c {σ τ} → Eqv σ τ → ∀ a → PP.enterMem tv σ args avs c a ≡ PP.enterMem tv τ args avs c a
   enterMem-same tv args avs c {σ} {τ} (hc , hm) a =
-    putSlots-cong PP.spW args avs (entrySp-same {σ} {τ} args avs c hc)
-      (store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-same {σ} {τ} args avs c hc) hm) a
+    putSlots-cong cp PP.spW args avs (entrySp-same {σ} {τ} args avs c hc)
+      (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (entrySp-same {σ} {τ} args avs c hc) hm) a
 
   sp-same : ∀ {σ τ} → Eqv σ τ → mod2 PP.spW (PP.spOf σ) ≡ mod2 PP.spW (PP.spOf τ)
   sp-same (hc , hm) = cong (mod2 PP.spW) (hc (regName (pSp P)))

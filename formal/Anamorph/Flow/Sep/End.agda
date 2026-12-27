@@ -83,7 +83,7 @@ mutual
   fv-there : ∀ {A : Set} (P : A → Bool) (y : A) xs {x} → In x xs × P x ≡ True → In x (y ∷ xs) × P x ≡ True
   fv-there P y xs (t , e) = in-there t , e
 
-module Ends (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+module Ends (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Merges sc F SW using (exec-++; SyncOK; s-τ; s-ex; s-rel; merges-ok; merges-np; merges-keep; in-cmap)

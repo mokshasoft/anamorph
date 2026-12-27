@@ -7,7 +7,12 @@
 -- check passes: Top.agda's hypotheses (each call statement's facts) from
 -- Comp.agda's progSlotsOk, and Top's theorem applied to them (as a
 -- function: Agda's cost of a module applied to derived terms).
-module Anamorph.Flow.Frame.Slots.Link.TopComp where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.TopComp (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; List; []; _∷_; _++_; Integer; String; Maybe; Just; Nothing; maybe; fst; snd; concatMap; map; iFoldableList; iEqList; iEqChar)
 import Haskell.Prelude as HP
@@ -29,12 +34,12 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; RegFile; mach)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Ints using (all-in)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Ints cp using (all-in)
 open import Anamorph.Flow.Prop.Seeds using (in-map′)
-open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Comp using (module SlotsComp; nt-F)
-open import Anamorph.Flow.Frame.Slots.Link.Top using (module SlotsTop)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Comp cp using (module SlotsComp; nt-F)
+open import Anamorph.Flow.Frame.Slots.Link.Top cp using (module SlotsTop)
 
 in-app-l : ∀ {A : Set} {y : A} (xs ys : List A) → In y xs → In y (xs ++ ys)
 in-app-l (x ∷ xs) ys in-here      = in-here
@@ -56,7 +61,7 @@ elem-in : ∀ (y : String) (ys : List String) → In y ys → elem y ys ≡ True
 elem-in y (z ∷ ys) in-here      = subst (λ b → (b || elem y ys) ≡ True) (sym (eqS-refl y)) refl
 elem-in y (z ∷ ys) (in-there i) = or-r (y HP.== z) (elem-in y ys i)
 
-module SlotsTopComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+module SlotsTopComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → Maybe (List Region HT.× FrameIO)) (push : Conv → Integer) (ns : List String) where
 
   open SlotsComp cfg F RFof P E progP sc frOf push ns

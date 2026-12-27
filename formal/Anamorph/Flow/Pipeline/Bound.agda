@@ -38,7 +38,7 @@ open import Anamorph.Prim.Names using (AddrMap)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In)
 
-module BoundStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
+module BoundStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (FO : FloatsOK cfg F)
                   (progP progQ : List Func)
                   (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False)
                   (selfPart : SelfPart cfg) where

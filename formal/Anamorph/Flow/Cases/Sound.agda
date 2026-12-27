@@ -73,7 +73,7 @@ open import Anamorph.Flow.Cases.Env using (module CEnv)
 open import Anamorph.Flow.Cases.Sound.Base hiding (module CasesSound)
 import Anamorph.Flow.Cases.Sound.Base as B
 
-module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) (RA : ResRegsOf cfg) where
+module CasesSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) (RA : ResRegsOf cfg) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd Wd
@@ -436,7 +436,7 @@ module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (
 -- The blocks run in the input's world are run in the output's from the same
 -- state (SameWorld); there casesStep is sound (the output's world respects
 -- the convention: AllCalls, of it).
-module CasesEntry (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) (RA : ResRegsOf cfg) where
+module CasesEntry (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) (RA : ResRegsOf cfg) where
   open RegFile RF
   open SameW cfg F RF Wd Wd′ using (Sm; same-ok; FinSm; SameWorld; runs-world; module SG)
   open Dse cfg F RF Wd′ Wd′ FO using (Done)

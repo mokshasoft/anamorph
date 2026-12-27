@@ -112,7 +112,7 @@ inner-in a ks (x ∷ xs) k {op} t = ii-cons a ks x xs k t (regName (HT.snd op) =
 outer : List String → List View → Held → Held
 outer ks vs h = foldr (λ v k → innerOps (elem (regName (vWhole v)) ks) ks (vParts v) k) h vs
 
-module Calls (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+module Calls (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Merges sc F SW using () renaming (not-mine to not-mine′)

@@ -62,7 +62,7 @@ open import Anamorph.Prim.Names.Laws
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-keyed-just; lookup-keyed; lookup-in; fmapM)
 import Data.Integer.Base
 
-module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : World) (FO : FloatsOK (fcLive fc) F) where
+module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive fc)) (Wd : World) (FO : FloatsOK (fcLive fc) F) where
   private
     cfg : LiveCfg
     cfg = fcLive fc
@@ -627,7 +627,7 @@ module FoldGraph (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : Wo
 -- state (SameWorld: the worlds agree on a call from the same state); there
 -- foldTemps is sound (in the output's world, which respects the convention:
 -- FoldWorld and OwnWorld of it).
-module FoldTemps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd′ : World) (FO : FloatsOK (fcLive fc) F) where
+module FoldTemps (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive fc)) (Wd Wd′ : World) (FO : FloatsOK (fcLive fc) F) where
   private
     cfg : LiveCfg
     cfg = fcLive fc

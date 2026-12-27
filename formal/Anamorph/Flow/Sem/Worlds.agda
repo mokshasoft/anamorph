@@ -43,8 +43,8 @@ open import Anamorph.Word using (mod2)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc)) (FO : FloatsOK (fcLive fc) F)
-  (P : Proto) (E : Env) (prog : List Func)
+module ProgWorlds (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile (fcLive fc)) (FO : FloatsOK (fcLive fc) F)
+  (P : Proto) (E : Env cp) (prog : List Func)
   (selfPart : SelfPart (fcLive fc))
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)
   (sp0Rd : ∀ t → sp0Name ∈N lcCallRd (fcLive fc) t)
@@ -107,7 +107,7 @@ module ProgWorlds (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc
 -- pipeline's: each function's liveness of its own blocks), naming the
 -- registers as the program's does (Sem.CfgTr): its file the program's,
 -- the same writes.
-module ProgWorldsA (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+module ProgWorldsA (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func)
   (selfPart : SelfPart cfg)
   (fcA : FoldCfg) (N : Names cfg (fcLive fcA)) (FOA : FloatsOK (fcLive fcA) F)
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fcA) t)
@@ -181,7 +181,7 @@ module ProgWorldsA (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P 
 
 -- A call leaves what its convention does not clobber, at any depth, of
 -- any program whose functions return only what they clobber.
-module ProgKeep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+module ProgKeep (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func) where
   open Prog cfg F RFof P E prog
   open ProgWrites cfg F RFof P E prog using (regs-keep)
 
@@ -196,7 +196,7 @@ module ProgKeep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : P
   keep-done (suc d) {k} {c = c} {σ} {σ′} m (inj₁ (_ , (_ , _ , _ , R , _) , _)) h = regs-keep {k} {c} {σ} {σ′} R m h
   keep-done (suc d) {k} {c = c} {σ} {σ′} m (inj₂ (_ , _ , _ , _ , _ , _ , (_ , _ , (R , _) , _))) h = regs-keep {k} {c} {σ} {σ′} R m h
 
-module ProgWebWorld (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+module ProgWebWorld (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func)
   (selfPart : SelfPart cfg)
   (wc : WebCfg)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)

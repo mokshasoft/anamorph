@@ -39,7 +39,7 @@ import Haskell.Prim.Tuple as HT
 import Haskell.Prim.Maybe as HM
 open import Data.Maybe.Base using (just)
 
-module LinkP (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : LiveCfg) (RFQof : ℕ → RegFile cfgQ) (P : Proto) (E : Env)
+module LinkP (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (cfgQ : LiveCfg) (RFQof : ℕ → RegFile cfgQ) (P : Proto) (E : Env cp)
              (progP progQ : List Func)
              (G : Set)
              -- what the pass knows of a call site (framePass's step 3: its

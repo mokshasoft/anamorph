@@ -208,7 +208,7 @@ module Same (ρ : String → ℤ) (ps : List Reg) (args : List Arg) (avs : List 
 -- ---------------------------------------------------------------------------
 -- In a world: the arguments evaluated, and each run of a statement.
 
-module Fix (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (sigs : Sigs) (sg : lcSigs cfg ≡ sigs) where
+module Fix (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (sigs : Sigs) (sg : lcSigs cfg ≡ sigs) where
   open Run cfg F RF Wd
   open RegFile RF using (Fits)
 
@@ -407,7 +407,7 @@ found-fix sigs a b bs h = trans (cong (lookupM a) (byAddr-fix sigs bs)) (lookup-
 none-fix : ∀ sigs a bs → lookupM a (byAddr bs) ≡ HM.Nothing → lookupM a (byAddr (fixBlocks sigs bs)) ≡ HM.Nothing
 none-fix sigs a bs h = trans (cong (lookupM a) (byAddr-fix sigs bs)) (trans (lookup-keyed bStart (fixB sigs) a bs) (cong (fmapM (fixB sigs)) h))
 
-module FixGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (sigs : Sigs) (sg : lcSigs cfg ≡ sigs) where
+module FixGraph (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (sigs : Sigs) (sg : lcSigs cfg ≡ sigs) where
   open Graph cfg F RF Wd
   open Fix cfg F RF Wd sigs sg
 

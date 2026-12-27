@@ -10,6 +10,7 @@
 -- after it.
 module Anamorph.Flow.Live.Step where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_)
 open import Haskell.Prim using (magic)
 open import Haskell.Prim.List using () renaming (_++_ to _++ʰ_)
@@ -38,7 +39,7 @@ open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
 
-module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) where
+module Steps (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World) where
   open RegFile RF
   open Run cfg F RF Wd
   module O = Run cfg F RF Wd′
@@ -118,11 +119,11 @@ module Steps (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
 
   store-sim : ∀ (a e : Expr) (L : NameSet) → Sim (Store a e ∷ []) (Store a e) (unionN L (expandLive cfg (fromListN (stmtNames (Store a e))))) L
   store-sim a e L {σ₁} {σ₂} ag (xStore {x = x} {v = v} ea ee) =
-    out-ok (st (regs σ₂) (storeAt (bits (widthOf e)) x v (bytes σ₂)))
+    out-ok (st (regs σ₂) (storeAt cp (bits (widthOf e)) x v (bytes σ₂)))
       (one (xStore (trans (sym (evalS-same a (λ n t → read-same (Store a e) L ag n (∈-unionˡ n (namesE a) _ t)) (mem ag))) ea)
                    (trans (sym (evalS-same e (λ n t → read-same (Store a e) L ag n (∈-unionʳ n (namesE a) _ (∈-unionˡ n (namesE e) [] t))) (mem ag))) ee)))
       (agree (λ n t → same ag n (∈-unionˡ n L _ t))
-             (λ y → storeAt-same (bytes σ₁) (bytes σ₂) (mem ag) (bits (widthOf e)) x v y)
+             (λ y → storeAt-same cp (bytes σ₁) (bytes σ₂) (mem ag) (bits (widthOf e)) x v y)
              (ok₁ ag) (ok₂ ag))
 
   comment-sim : ∀ (x : String) (L : NameSet) → Sim (Comment x ∷ []) (Comment x) (unionN L (expandLive cfg (fromListN (stmtNames (Comment x))))) L

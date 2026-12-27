@@ -11,6 +11,7 @@
 -- at the root's end, the value it has now.
 module Anamorph.Flow.Cases.Env where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude hiding (Eq; _>>=_; Maybe; Just; Nothing; _,_; _×_; _,_,_; _<_)
 open import Data.Maybe.Base using (Maybe; just; nothing)
 open import Data.Product.Base using (Σ; _,_; _×_; proj₁; proj₂)
@@ -90,7 +91,7 @@ elem-++F n (x ∷ xs) ys h =
 
 -- ---------------------------------------------------------------------------
 
-module CEnv (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
+module CEnv (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd Wd using (CallsOK; AllCalls; calls-[]; calls-∷; CallSpec; call-ok)

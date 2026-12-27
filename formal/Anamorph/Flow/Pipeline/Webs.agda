@@ -39,7 +39,7 @@ try-sim Q True  (HM.Just us) bs q t = t refl us refl
 try-sim Q True  HM.Nothing   bs q t = q
 try-sim Q False m            bs q t = q
 
-module WebsStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+module WebsStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func)
   (selfPart : SelfPart cfg)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)
   (listed : ∀ c n → Prog.touchB cfg F RFof P E progQ c n ≡ True → elem n (lcClobbers cfg c) ≡ True)

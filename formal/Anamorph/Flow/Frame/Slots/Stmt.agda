@@ -10,7 +10,12 @@
 -- is done in the output's, ending related (it keeps the regions' bytes and
 -- variables: the frame's address never escapes); cut alike. The registers
 -- a call is given and gives are none of the regions' variables.
-module Anamorph.Flow.Frame.Slots.Stmt where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Stmt (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; if_then_else_; List; []; _∷_; String; _==_; id; iFoldableList)
 import Haskell.Prelude as HP
@@ -45,12 +50,12 @@ open import Anamorph.Flow.Prop using (mapStmtE)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Params using (ParamOf; callRegs-in)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name; slotOff)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Ints
-open import Anamorph.Flow.Frame.Slots.Region using (regionV; stIn)
-open import Anamorph.Flow.Frame.Slots.Bytes using (byteN)
-open import Anamorph.Flow.Frame.Slots.Expr using (module Syn; module AccDef; accIdx; f-t)
-open import Anamorph.Flow.Frame.Slots.Store
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; stIn)
+open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (module Syn; module AccDef; accIdx; f-t)
+open import Anamorph.Flow.Frame.Slots.Store cp
 
 open import Data.Product.Base using () renaming (_,_ to _,ᵖ_)
 
@@ -95,7 +100,7 @@ gotRes-in : ∀ (gs : List Region) so t c (xs : List Arg) x → In x (gotRes gs 
 gotRes-in gs so t c xs x i = gotM-in gs (fiGot so t c) (depthOf xs) x i
 
 -- What a run must give of its statements (of the data only).
-module StmtAcc (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+module StmtAcc (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ) (Dd : ℕ → Bool)
   (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
   (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
@@ -131,7 +136,7 @@ module StmtAcc (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc
   AccE1 : ∀ {σ s ev} → IA.Cut1 σ s ev → Set
   AccE1 (RunCore.xCallCut {t = t} {c = c} {args = xs} _ _ k) = AccK t c xs k
 
-module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+module StmtSim (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
@@ -200,10 +205,10 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
 
   st-plain : ∀ {ds σ τ} → SR ds σ τ → ∀ a′ e x v → ev τ a′ ≡ just x → ev τ (L e) ≡ just v
            → (∀ i → In i (accIdx (widthOf e)) → OutD (mod2 64 (+ x ℤ.+ + i)))
-           → Σ St (λ τ′ → O.Exec1 τ (Store a′ (L e)) τ′ [] × SR ds (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+           → Σ St (λ τ′ → O.Exec1 τ (Store a′ (L e)) τ′ [] × SR ds (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ′)
   st-plain {ds} {σ} {τ} R a′ e x v ha he out =
-    st (regs τ) (storeAt (bits (widthOf e)) x v (bytes τ)) ,
-    subst (λ u → O.Exec1 τ (Store a′ (L e)) (st (regs τ) (storeAt (bits u) x v (bytes τ))) []) (wd-loads e) (O.xStore ha he) ,
+    st (regs τ) (storeAt cp (bits (widthOf e)) x v (bytes τ)) ,
+    subst (λ u → O.Exec1 τ (Store a′ (L e)) (st (regs τ) (storeAt cp (bits u) x v (bytes τ))) []) (wd-loads e) (O.xStore ha he) ,
     store-out R (widthOf e) x v out
 
   -- The regions dead after a store into one, and its check (deadStore's,
@@ -226,9 +231,9 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
   store-reg : ∀ {ds σ τ} → SR ds σ τ → ∀ g c e x v → In g gs → (iv : Inside c (nB (widthOf e)) g) → + s0 ℤ.+ c ≡ + x → 0 < nB (widthOf e)
             → ev τ (L e) ≡ just v → v < 2 ^ bits (widthOf e) → (eqW (widthOf (L e)) (rgW g) || not (elem (rgName g) ds)) ≡ True
             → Σ St (λ τ′ → O.Exec1 τ (storeOf g c (L e)) τ′ []
-                         × SR (if eqW (widthOf (L e)) (rgW g) then dropName (rgName g) ds else ds) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+                         × SR (if eqW (widthOf (L e)) (rgW g) then dropName (rgName g) ds else ds) (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ′)
   store-reg {ds} {σ} {τ} R g c e x v gi iv es pos hv v< lv =
-    st (RegFile.write RF (rgVar g) (insert (8 * in-d iv) (8 * nB (widthOf (L e))) v (valR σ g)) (regs τ)) (bytes τ) ,
+    st (RegFile.write RF (rgVar g) (insert ((ℕ.suc cp) * in-d iv) ((ℕ.suc cp) * nB (widthOf (L e))) v (valR σ g)) (regs τ)) (bytes τ) ,
     O.xAssign (trans (cong (λ z → ev τ (merged g z (L e))) (sh-eq g c (in-d iv) (in-at iv)))
                      (Merged.merged-ev R g (in-d iv) (L e) v gi hv
                         (subst (λ u → v < 2 ^ bits u) (sym (wd-loads e)) v<)
@@ -238,7 +243,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
               (fitsV g gi) ,
     wk-if ds (rgName g) (eqW (widthOf (L e)) (rgW g)) (subst₂ (λ M V → SR (dropName (rgName g) ds) (st (regs σ) M) (st (RegFile.write RF (rgVar g) V (regs τ)) (bytes τ)))
            (sym (trans (sa-in (widthOf e) x v (bytes σ) pos) (cong (λ z → stIn (bytes σ) z (nB (widthOf e)) v) (addr-at g c (in-d iv) x gi (in-at iv) es))))
-           (cong (λ u → insert (8 * in-d iv) (8 * nB u) v (valR σ g)) (sym (wd-loads e)))
+           (cong (λ u → insert ((ℕ.suc cp) * in-d iv) ((ℕ.suc cp) * nB u) v (valR σ g)) (sym (wd-loads e)))
            (InRegion.store-var g gi (in-d iv) (nB (widthOf e)) v (in-le iv) R))
 
   -- The rewrite of a store, by where its address is.
@@ -256,7 +261,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
           → (typedE a && accessOk gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True
           → + s0 ℤ.+ c ≡ + x → x + nB (widthOf e) ≤ 2 ^ 64 → ev σ a ≡ just x → ev σ e ≡ just v → ev τ (L e) ≡ just v
           → lvR ds (widthOf (L e)) r ≡ True
-          → Σ St (λ τ′ → O.Exec1 τ (stJ a e c r) τ′ [] × SR (dsR ds (widthOf (L e)) r) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+          → Σ St (λ τ′ → O.Exec1 τ (stJ a e c r) τ′ [] × SR (dsR ds (widthOf (L e)) r) (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ′)
   store-r {ds} {σ} {τ} R a e x v c ec HM.Nothing er ok te es lim ha he hv lv =
     ⊥-elim (ap-of c (widthOf e) (&&-r (typedE a) _ ok) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er))
   store-r {ds} {σ} {τ} R a e x v c ec (HM.Just g) er ok te es lim ha he hv lv =
@@ -272,7 +277,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
           → HP.maybe (readsLive sc gs ds a) (λ c → lvR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m ≡ True → readsLive sc gs ds e ≡ True
           → AccAt σ (widthOf e) a m → Acc σ a → Acc σ e → ev σ a ≡ just x → ev σ e ≡ just v
           → Σ St (λ τ′ → O.Exec1 τ (stO a e m) τ′ []
-                       × SR (HP.maybe ds (λ c → dsR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ′)
+                       × SR (HP.maybe ds (λ c → dsR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m) (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ′)
   store-m {ds} {σ} {τ} R a e x v HM.Nothing em ok te oe la le acc aa ae ha he =
     st-plain R (L a) e x v (trans (At.sim-e R a ok la aa) ha) (trans (At.sim-e R e oe le ae) he) (acc x ha)
   store-m {ds} {σ} {τ} R a e x v (HM.Just c) em ok te oe la le (x′ , ex′ , es , lim) aa ae ha he =

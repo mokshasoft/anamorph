@@ -54,7 +54,7 @@ mentions-in : ∀ (r : Reg) (rs : List Reg) → r ∈R rs → elem (regName r) (
 mentions-in r (r ∷ rs) here      = ||-l (elem (regName r) (HP.map regName rs)) (eqS-refl (regName r))
 mentions-in r (s ∷ rs) (there i) = ||-r (regName r == regName s) (mentions-in r rs i)
 
-module BlockSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+module BlockSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
                 (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
                 (SP : ∀ {asg env σ₁ σ₂} → Rels.Keeps cfg pc F RF asg env σ₁ σ₂ → Rels.Keeps cfg pc F RF asg (withSplits pc env) σ₁ σ₂)
                 (LK : Links cfg pc) where

@@ -13,6 +13,7 @@
 -- the other, in any world (`T.runs`, both ways).
 module Anamorph.Flow.Sem.CfgTr where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _+_)
 open import Data.Integer.Base using (+_)
 open import Data.Maybe.Base using (Maybe; just; _>>=_)
@@ -36,7 +37,7 @@ open import Anamorph.Prim.Names.Maps using (In)
 
 -- A function's runs over one register file are its runs over another,
 -- where the two write alike and a call's results are set alike.
-module Dir (cfg₁ cfg₂ : LiveCfg) (F : Floats) (RF₁ : RegFile cfg₁) (RF₂ : RegFile cfg₂) (Wd : World)
+module Dir (cfg₁ cfg₂ : LiveCfg) {cp : ℕ} (F : Floats cp) (RF₁ : RegFile cfg₁) (RF₂ : RegFile cfg₂) (Wd : World)
            (set-eq : ∀ r v σ → Run.setReg cfg₂ F RF₂ Wd r v σ ≡ Run.setReg cfg₁ F RF₁ Wd r v σ)
            (put-eq : ∀ σc rs σ → Results.putRes cfg₂ RF₂ σc rs σ ≡ Results.putRes cfg₁ RF₁ σc rs σ)
            (fit-eq : ∀ r → RegFile.Fits RF₁ r → RegFile.Fits RF₂ r)
@@ -117,7 +118,7 @@ names-refl cfg = record { ovA = λ _ → refl ; partsA = λ _ → refl ; splitA 
                         ; miA = refl ; clobA = λ _ → refl ; allA = λ _ h → h ; sigsA = refl }
 
 -- The analysis's configuration, naming the registers as the program's.
-module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
+module CfgTr (cfg cfgA : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg)
              (ovA : ∀ x → lcOverlaps cfgA x ≡ lcOverlaps cfg x) (partsA : ∀ x → lcParts cfgA x ≡ lcParts cfg x)
              (splitA : ∀ x → lcSplit cfgA x ≡ lcSplit cfg x) (regAtA : ∀ x → lcRegAt cfgA x ≡ lcRegAt cfg x)
              (miA : lcMachine cfgA ≡ lcMachine cfg) where
@@ -173,6 +174,6 @@ module CfgTr (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg)
     module From = Dir cfgA cfg F rfA RF Wd (λ r v σ → refl) (λ σc rs σ → sym (put-A σc rs σ)) (λ r f → f) sigsA
 
 -- The same, of a Names.
-module CfgN (cfg cfgA : LiveCfg) (F : Floats) (RF : RegFile cfg) (N : Names cfg cfgA) where
+module CfgN (cfg cfgA : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (N : Names cfg cfgA) where
   open Names N public
   open CfgTr cfg cfgA F RF ovA partsA splitA regAtA miA public

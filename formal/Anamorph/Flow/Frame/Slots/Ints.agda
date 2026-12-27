@@ -6,14 +6,20 @@
 -- framePass's step 3a's check, as facts (plan 0.16, "How step 3 is
 -- built"): an access inside a region is at a byte offset d of it, its
 -- bytes within the region's; apart, its bytes and the region's share none;
--- a width's bytes as a natural.
-module Anamorph.Flow.Frame.Slots.Ints where
+-- a width's cells (bytes, but 16-bit words on the C28x) as a natural.
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Ints (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; List; []; _∷_; Maybe; Just; Nothing; if_then_else_)
 open import Data.Empty using (⊥; ⊥-elim)
 open import Data.Unit.Base using (tt)
 open import Data.Bool.Base using (T)
-open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _+_; _*_; _≤_; _<_; z≤n; s≤s)
+open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _+_; _*_; _≤_; _<_; z≤n; s≤s; _/_; _%_; _≡ᵇ_)
+open import Data.Nat.DivMod using (m≡m%n+[m/n]*n)
 import Data.Nat.Properties as NP
 open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 import Data.Integer.Properties as ℤP
@@ -23,9 +29,10 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans
 
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
 open import Anamorph.IR.Typing using (bits)
-open import Anamorph.Prim using (leI; ltI; addI; subI)
+open import Anamorph.Prim using (leI; ltI; addI; subI; modI; divI; eqI)
+open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Flow.Frame.Slots using (Region; rgOff; rgW; rgName; bytesOf; rgEnd; inside; apart; regionAt)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) using (Region; rgOff; rgW; rgName; bytesOf; rgEnd; inside; apart; regionAt)
 
 -- ---------------------------------------------------------------------------
 -- Booleans
@@ -62,36 +69,48 @@ le-ok {a} {b} h = ℤP.≤ᵇ⇒≤ (subst T (sym h) tt)
 lt-ok : ∀ {a b} → ltI a b ≡ True → a ℤ.< b
 lt-ok {a} {b} h = ℤP.<ᵇ⇒< (subst T (sym h) tt)
 
--- A width's bytes.
+-- A width's cells: none where its bits are not a whole number of them.
 nB : W → ℕ
-nB W1  = 0
-nB W8  = 1
-nB W16 = 2
-nB W32 = 4
-nB W64 = 8
+nB w = if (bits w % suc cp) ≡ᵇ 0 then bits w / suc cp else 0
+
+bitsI-pos : ∀ w → bitsI w ≡ + bits w
+bitsI-pos W1  = refl
+bitsI-pos W8  = refl
+bitsI-pos W16 = refl
+bitsI-pos W32 = refl
+bitsI-pos W64 = refl
+
+zminus′ : ∀ a b → (a ℤ.+ b) ℤ.- a ≡ b
+zminus′ a b = trans (cong (ℤ._- a) (ℤP.+-comm a b)) (trans (ℤP.+-assoc b a (ℤ.- a)) (trans (cong (λ zz → b ℤ.+ zz) (ℤP.+-inverseʳ a)) (ℤP.+-identityʳ b)))
+
+-- Prim's remainder, of naturals, the natural one
+modI-pos : ∀ b → modI (+ b) (+ suc cp) ≡ + (b % suc cp)
+modI-pos b =
+  trans (cong (λ z → z ℤ.- (+ suc cp ℤ.* + (b / suc cp))) (trans (cong +_ (m≡m%n+[m/n]*n b (suc cp))) (ℤP.pos-+ (b % suc cp) ((b / suc cp) * suc cp))))
+  (trans (cong (λ z → (+ (b % suc cp) ℤ.+ + ((b / suc cp) * suc cp)) ℤ.- z) (trans (sym (ℤP.pos-* (suc cp) (b / suc cp))) (cong +_ (NP.*-comm (suc cp) (b / suc cp)))))
+  (trans (cong (ℤ._- + ((b / suc cp) * suc cp)) (ℤP.+-comm (+ (b % suc cp)) (+ ((b / suc cp) * suc cp))))
+         (zminus′ (+ ((b / suc cp) * suc cp)) (+ (b % suc cp)))))
+
+if-pos : ∀ (t : Bool) x y → (if t then + x else + y) ≡ + (if t then x else y)
+if-pos True  x y = refl
+if-pos False x y = refl
 
 bytes-nat : ∀ w → bytesOf w ≡ + nB w
-bytes-nat W1  = refl
-bytes-nat W8  = refl
-bytes-nat W16 = refl
-bytes-nat W32 = refl
-bytes-nat W64 = refl
+bytes-nat w =
+  trans (cong (λ z → if eqI (modI z (+ suc cp)) (+ 0) then divI z (+ suc cp) else + 0) (bitsI-pos w))
+  (trans (cong (λ z → if eqI z (+ 0) then + (bits w / suc cp) else + 0) (modI-pos (bits w)))
+         (if-pos ((bits w % suc cp) ≡ᵇ 0) (bits w / suc cp) 0))
 
-bits-nB : ∀ w → 0 < nB w → bits w ≡ 8 * nB w
-bits-nB W8  _ = refl
-bits-nB W16 _ = refl
-bits-nB W32 _ = refl
-bits-nB W64 _ = refl
+bnB : ∀ b (t : Bool) → (b % suc cp ≡ᵇ 0) ≡ t → 0 < (if t then b / suc cp else 0) → b ≡ suc cp * (if t then b / suc cp else 0)
+bnB b True e _ =
+  trans (m≡m%n+[m/n]*n b (suc cp))
+        (trans (cong (_+ (b / suc cp) * suc cp) (NP.≡ᵇ⇒≡ (b % suc cp) 0 (subst T (sym e) tt))) (NP.*-comm (b / suc cp) (suc cp)))
+
+bits-nB : ∀ w → 0 < nB w → bits w ≡ suc cp * nB w
+bits-nB w p = bnB (bits w) ((bits w % suc cp) ≡ᵇ 0) refl p
 
 nB-pos : ∀ w → ltI (+ 0) (bytesOf w) ≡ True → 0 < nB w
 nB-pos w h = ℤP.drop‿+<+ (subst (+ 0 ℤ.<_) (bytes-nat w) (lt-ok h))
-
-nB-≤8 : ∀ w → nB w ≤ 8
-nB-≤8 W1  = z≤n
-nB-≤8 W8  = s≤s z≤n
-nB-≤8 W16 = s≤s (s≤s z≤n)
-nB-≤8 W32 = s≤s (s≤s (s≤s (s≤s z≤n)))
-nB-≤8 W64 = NP.≤-refl
 
 -- ---------------------------------------------------------------------------
 -- Inside a region: at a natural offset d of it, its bytes within.

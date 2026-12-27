@@ -78,7 +78,7 @@ nth-in (1+ v) (t ∷ ts) a h   = in-there (nth-in v ts a h)
 ∈-unions-map f (x ∷ xs) a n in-here      t = ∈-unionˡ n (f x) (unionsN (map f xs)) t
 ∈-unions-map f (x ∷ xs) a n (in-there i) t = ∈-unionʳ n (f x) (unionsN (map f xs)) (∈-unions-map f xs a n i t)
 
-module Dse (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
+module Dse (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd Wd′

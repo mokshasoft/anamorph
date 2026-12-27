@@ -9,6 +9,7 @@
 -- and end in states that agree on what was live at the end.
 module Anamorph.Flow.Live.Back where
 
+open import Data.Nat.Base using (ℕ)
 open import Data.Empty using () renaming (⊥ to Empty; ⊥-elim to emptyE)
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_)
 open import Haskell.Prim using (magic)
@@ -42,7 +43,7 @@ open UsedFacts
 ResRegsOf : LiveCfg → Set
 ResRegsOf cfg = ∀ t L r → In r (lcResults cfg t L) → lcRegAt cfg (regName r) ≡ HM.Just r
 
-module Back (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+module Back (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
             (M₀ : Machine) (C₀ : ClosedAgree M₀ (lcMachine cfg)) where
   open RegFile RF
   open Run cfg F RF Wd

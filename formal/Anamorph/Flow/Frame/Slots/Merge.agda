@@ -6,7 +6,12 @@
 -- A store into a slot's variable (plan 0.16, framePass's step 3a): the
 -- variable's bits but k from sh (Sep's mask), or'ed with the value moved
 -- to sh, is the variable with those bits replaced (`insert`).
-module Anamorph.Flow.Frame.Slots.Merge where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Merge (cp : ℕ) where
 
 open import Data.Bool.Base as B using (Bool; true; false; _∧_; _∨_; not)
 open import Data.Bool.Properties using (∧-identityʳ; ∧-zeroʳ; ∨-identityʳ; ∨-zeroʳ)
@@ -29,7 +34,7 @@ open import Anamorph.Word.BitLaws using (ones-bit; bitAt-below)
 open import Anamorph.Word.Shift using (shl-bit)
 open import Anamorph.Word.Insert using (insert; ins-lo; ins-mid; ins-hi; ltb-t; ltb-f; if-T; if-F)
 open import Anamorph.Flow.Sep.Join using (keepN; keep-bit; anyR; range-in; range-out; rangeN)
-open import Anamorph.Flow.Frame.Slots.Region using (above; ins-hi′)
+open import Anamorph.Flow.Frame.Slots.Region cp using (above; ins-hi′)
 
 -- The mask: n bits, but k from sh.
 maskN : ℕ → ℕ → (p : Reg) → ℕ

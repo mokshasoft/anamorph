@@ -85,7 +85,7 @@ ty-at : ∀ r e q → e ∶ regW r → At r e q → val (fsub r e) q ∶ regW q
 ty-at r e q te (atHit h nq wq) = subst (λ z → z ∶ regW q) (sym (val-hit r e q h)) (subst (e ∶_) (sym wq) te)
 ty-at r e q te (atMiss h ne)   = subst (λ z → z ∶ regW q) (sym (val-miss r e q h)) tReg
 
-module Sub (fc : FoldCfg) (F : Floats) (FO : FloatsOK (fcLive fc) F) where
+module Sub (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (FO : FloatsOK (fcLive fc) F) where
   E : St → Expr → Maybe ℕ
   E σ x = Meaning.eval (mach F σ) x
 

@@ -50,7 +50,7 @@ tgt-trans : ∀ {entry bs₀ bs₁ bs₂} → TargetsIn entry bs₀ bs₁ → Ta
 tgt-trans T₁ T₂ x t = tgt-or (T₂ x t) T₁
 
 -- A run's way out.
-module Out (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Out (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open Graph cfg F RF Wd
 
   or-out : ∀ {bs x a} b → In b bs → In a (succsOf (bTerm b)) → (x ≡ a) ⊎ TargetIn bs x → TargetIn bs x
@@ -67,7 +67,7 @@ module Out (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
 
 -- Of a program: each function's tail calls, to its entry or a target,
 -- return at least what it does.
-module TailsOf (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) where
+module TailsOf (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) where
   module Of (prog : List Func) where
     open Prog cfg F RFof P E prog public using (byEntry; bodyRets; callsAt)
 

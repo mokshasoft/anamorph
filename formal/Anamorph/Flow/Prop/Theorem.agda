@@ -9,6 +9,7 @@
 -- and the calls are left. Fn.propagate-checked-sim is the statement.
 module Anamorph.Flow.Prop.Theorem where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude using (_≡_)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prelude as HP
@@ -23,7 +24,7 @@ open import Anamorph.Flow.Prop.Assign using (Links)
 open import Anamorph.Flow.Prop.Splits using (module Splits)
 open import Anamorph.Flow.Prop.GraphSim using (module GraphSim)
 
-module Theorem (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+module Theorem (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
                (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
                (LK : Links cfg pc)
                (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)

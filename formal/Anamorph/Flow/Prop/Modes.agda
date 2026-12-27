@@ -10,6 +10,7 @@
 -- the same calls, and ends alike.
 module Anamorph.Flow.Prop.Modes where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude using (_≡_; Bool; True; False; if_then_else_; _&&_; all; Integer; List)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prelude as HP
@@ -33,7 +34,7 @@ open import Anamorph.Prim.Names using (AddrMap; emptyNM)
 open import Anamorph.Prim.Names.Laws using (if-T; if-F)
 open import Anamorph.Prim.Names.NameMaps using (Has)
 
-module Modes (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+module Modes (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
              (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
              (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
              -- the model as it is

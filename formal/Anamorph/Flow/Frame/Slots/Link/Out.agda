@@ -8,7 +8,12 @@
 -- program's check (closedTo of outOk, Slots.agda). A function's frame is
 -- taken where Frame.hs gives one and step 3's rewrite of it succeeds
 -- (rwFrOf, Program.hs's and Link.Comp's rwFr).
-module Anamorph.Flow.Frame.Slots.Link.Out where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Out (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; List; Integer; if_then_else_)
 import Haskell.Prim.Maybe as HM
@@ -19,7 +24,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM; AddrMap)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
 
 -- the frame step 3 takes of a function, of Frame.hs's choice
 rwFrOf : {Fn : Set} → Bool → SpCfg → (Fn → HM.Maybe (List Region HT.× FrameIO)) → (Fn → List Block) → Fn → HM.Maybe (List Region HT.× FrameIO)

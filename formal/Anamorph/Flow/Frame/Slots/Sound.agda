@@ -10,7 +10,12 @@
 -- region's offset), the register file's facts of the regions' names, the
 -- calls' (done and cut alike, as their world does), and the run's own
 -- accesses (Acc, said of the run).
-module Anamorph.Flow.Frame.Slots.Sound where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Sound (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; all; List; []; _∷_; iFoldableList; Integer; if_then_else_)
 import Haskell.Prelude as HP
@@ -31,15 +36,15 @@ open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Ints
-open import Anamorph.Flow.Frame.Slots.Check
-open import Anamorph.Flow.Frame.Slots.Run
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots.Check cp
+open import Anamorph.Flow.Frame.Slots.Run cp
 
 rw-b : ∀ {A : Set} (b : Bool) {x u : A} → (if b then HM.Just x else HM.Nothing) ≡ HM.Just u → (b ≡ True) × (u ≡ x)
 rw-b True refl = refl , refl
 
-module SlotsSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+module SlotsSound (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (bs outs : List Block) (hr : slotsRewrite sc gs so bs ≡ HM.Just outs)
   -- the frame in the address space
   (s0 : ℕ) (base : Region → ℕ)

@@ -8,7 +8,12 @@
 -- their rewrites, the same events, ending alike (a return's values the
 -- same). What the run must give is said of the run itself: each access,
 -- at the state it is made in, as Acc says (the stack discipline).
-module Anamorph.Flow.Frame.Slots.Run where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Run (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; all; elem; if_then_else_; List; []; _∷_; iFoldableList; Integer; String; _==_)
 import Haskell.Prim.Tuple as HT
@@ -38,10 +43,10 @@ open import Anamorph.Flow.Bound.Sound using (keys-trim)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Ints
-open import Anamorph.Flow.Frame.Slots.Stmt
-open import Anamorph.Flow.Frame.Slots.Store using (tf)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots.Stmt cp
+open import Anamorph.Flow.Frame.Slots.Store cp using (tf)
 open import Anamorph.Flow.Prop.GraphSim using (go-succ)
 
 -- What a key finds is under that key (a block found at a starts at a).
@@ -78,7 +83,7 @@ sub-F n (y ∷ ys) es h e = sub-by n y ys es (n == y) refl (&&-l _ _ h) (sub-F n
 
 -- What a run must give (of the data only: the link states it before it
 -- has the frame's proofs).
-module RunAcc (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+module RunAcc (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ) (Dd : ℕ → Bool)
   (AccW : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ σ′ ev} → World.done Wld tv gs′ avs c σ σ′ ev → Set)
   (AccK : Expr → Conv → List Arg → ∀ {tv gs′ avs c σ ev} → World.cut Wld tv gs′ avs c σ ev → Set) where
@@ -113,7 +118,7 @@ module RunAcc (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (sc 
       AccTh tRet    = ⊤
       AccTh tEnd    = ⊤
 
-module RunSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
+module RunSim (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : World) (sc : SpCfg) (gs : List Region) (so : FrameIO)
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)

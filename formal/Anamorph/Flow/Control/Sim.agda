@@ -278,7 +278,7 @@ pred-one bs w b pa iw is e =
                 (findWithDefault-just [] (bStart b) (predMap bs) (pa ∷ []) (equality (lookupM (bStart b) (predMap bs)) (HP.Just (pa ∷ [])) e))
                 (pred-in bs w (bStart b) iw is))
 
-module Sim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
+module Sim (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open Run cfg F RF Wd
   open Graph cfg F RF Wd
 

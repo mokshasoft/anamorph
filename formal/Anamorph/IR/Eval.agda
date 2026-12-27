@@ -40,6 +40,9 @@ record Machine : Set where
   field
     reg     : List Char → ℤ          -- by name (agda2hs: String = List Char)
     byte    : ℕ → ℤ
+    -- a memory cell's bits less one: the ISA's address unit (8 bits but
+    -- on the word-addressed C28x, 16); a cell at each address
+    cellP   : ℕ
     fpArith : FpOp → ℕ → ℕ → ℕ → Maybe ℕ
     fpRel   : FpRel → ℕ → ℕ → ℕ → Maybe Bool
     fpFun   : FpFun → ℕ → Maybe ℕ
@@ -56,11 +59,11 @@ module Meaning (M : Machine) where
   nonzero : ℕ → Bool
   nonzero x = not (x ≡ᵇ 0)
 
-  -- A w-bit load at x: w/8 bytes (at least one), little-endian, each at an
+  -- A w-bit load at x: w/c cells of c bits (at least one), little-endian, each at an
   -- address reduced to 64 bits.
   load : ℕ → ℕ → ℤ
-  load w x = foldr (λ i s → byte (mod2 64 (+ x ℤ.+ + i)) ℤ.* + (2 ^ (8 ℕ.* i)) ℤ.+ s)
-                   (+ 0) (upTo (ℕ._⊔_ 1 (w / 8)))
+  load w x = foldr (λ i s → byte (mod2 64 (+ x ℤ.+ + i)) ℤ.* + (2 ^ (suc cellP ℕ.* i)) ℤ.+ s)
+                   (+ 0) (upTo (ℕ._⊔_ 1 (w / suc cellP)))
 
   binOp : BinOp → ℕ → ℕ → ℕ → Maybe ℕ
   binOp Add    w x y = just (add w x y)

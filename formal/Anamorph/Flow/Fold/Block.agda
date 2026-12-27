@@ -111,7 +111,7 @@ regs-map f []       = refl
 regs-map f (x ∷ xs) = cong (argReg x ∷_) (regs-map f xs)
 
 -- The statements run one list after the other.
-module Execs (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Execs (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open Run cfg F RF Wd
 
   exec-app : ∀ {σ σ′ σ″ a b e e′} → Exec σ a σ′ e → Exec σ′ b σ″ e′ → Exec σ (a ++ b) σ″ (e ++ˡ e′)
@@ -127,7 +127,7 @@ module Execs (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
 -- ---------------------------------------------------------------------------
 -- The block
 
-module FoldBlock (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd : World) (FO : FloatsOK (fcLive fc) F) where
+module FoldBlock (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive fc)) (Wd : World) (FO : FloatsOK (fcLive fc) F) where
   private
     cfg : LiveCfg
     cfg = fcLive fc

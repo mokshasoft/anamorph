@@ -32,7 +32,7 @@ open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 
-module SameW (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) where
+module SameW (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World) where
   open RegFile RF
   module S  = Run cfg F RF Wd
   module SG = Graph cfg F RF Wd
@@ -81,8 +81,8 @@ module SameW (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   set-same {σ} {τ} r v q = same-ok (λ n → local r v (regs σ) (regs τ) n (s-regs q n)) (s-mem q)
                                    (write-ok r v (regs σ) (s-ok₁ q)) (write-ok r v (regs τ) (s-ok₂ q))
 
-  store-same : ∀ {σ τ} w x v → Sm σ τ → Sm (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
-  store-same {σ} {τ} w x v q = same-ok (s-regs q) (λ a → storeAt-same (bytes σ) (bytes τ) (s-mem q) w x v a) (s-ok₁ q) (s-ok₂ q)
+  store-same : ∀ {σ τ} w x v → Sm σ τ → Sm (st (regs σ) (storeAt cp w x v (bytes σ))) (st (regs τ) (storeAt cp w x v (bytes τ)))
+  store-same {σ} {τ} w x v q = same-ok (s-regs q) (λ a → storeAt-same cp (bytes σ) (bytes τ) (s-mem q) w x v a) (s-ok₁ q) (s-ok₂ q)
 
   -- A call's results, set alike.
   after-same : ∀ {σ τ} rs → Sm σ τ → Sm (S.afterCall rs σ) (S.afterCall rs τ)

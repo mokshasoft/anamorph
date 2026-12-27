@@ -192,9 +192,9 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                                                      , S.fromList [ t | f <- S.toList r', t <- outsOf f, t `M.member` blocksOf ] ])
                             in if r'' == r' then r' else fixR r''
                   r = fixR r0
-              in if AS.reachedOk [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
+              in if AS.reachedOk (toInteger unitBits) [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
                                  (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
-                    && AS.progSlotsOk (callPushes rm . convB) modelNs [ progFn r f | f <- M.keys blocksOf ]
+                    && AS.progSlotsOk (toInteger unitBits) (callPushes rm . convB) modelNs [ progFn r f | f <- M.keys blocksOf ]
                    then r else M.keysSet blocksOf
     -- a function with slots of its own (stack arguments it reads, results
     -- it leaves) called by one of (2), or by one through a pointer: of (2)
@@ -223,7 +223,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                       Nothing -> (toInteger f, (frBlocksU fr, Nothing))
     justKey f = if f `M.member` blocksOf then Just f else Nothing
     -- where a function's run jumps out to (the check's blocks)
-    outsOf f = [ fromInteger t :: Word64 | t <- AS.outTargets (toInteger f) (fst (snd (progFn S.empty f))) ]
+    outsOf f = [ fromInteger t :: Word64 | t <- AS.outTargets (toInteger unitBits) (toInteger f) (fst (snd (progFn S.empty f))) ]
     grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]
                                , if any (`S.member` r) pointedTo then indirect else S.empty ]
              in if r' == r then r else grow r'

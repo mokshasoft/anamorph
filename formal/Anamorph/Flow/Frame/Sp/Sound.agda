@@ -436,7 +436,7 @@ module SpRels (cfg : LiveCfg) (RF : RegFile cfg) (sc : SpCfg) where
   spPoints offs []       = []
   spPoints offs (b ∷ bs) = blockPts offs b ++ spPoints offs bs
 
-module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (FO : FloatsOK cfg F)
+module SpSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : World) (FO : FloatsOK cfg F)
                (sc : SpCfg) (mi≡ : scMachine sc ≡ lcMachine cfg) (ov≡ : scOver sc ≡ lcOverlaps cfg (regName (scSp sc)))
                -- a signature's parameters are none of the stack pointer's
                -- names, nor sp0 (what a call gives, of a register its
@@ -1000,9 +1000,9 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
           (trans (cong (mod2 B) (frame r v (regs τ) spN (x-sp (non-sp r nsp wok)))) (r-spq R))
           (write-ok r v (regs τ) (r-okq R))
 
-    rel-store : ∀ {sa σ τ} → SpR sa σ τ → ∀ w x v → SpR sa (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
+    rel-store : ∀ {sa σ τ} → SpR sa σ τ → ∀ w x v → SpR sa (st (regs σ) (storeAt cp w x v (bytes σ))) (st (regs τ) (storeAt cp w x v (bytes τ)))
     rel-store {sa} {σ} {τ} R w x v =
-      rel (r-regs R) (λ a → storeAt-same (bytes σ) (bytes τ) (r-mem R) w x v a) (r-sp R) (r-fr R) (r-frov R) (r-sp0 R) (r-spq R) (r-okq R)
+      rel (r-regs R) (λ a → storeAt-same cp (bytes σ) (bytes τ) (r-mem R) w x v a) (r-sp R) (r-fr R) (r-frov R) (r-sp0 R) (r-spq R) (r-okq R)
 
     rel-callZ : ∀ {sa σ τ σ′ τ′ c rs tv gs avs ev} → SpR sa σ τ → Keeps c rs → done Wld tv gs avs c σ σ′ ev → SpRel0 s0 (HT.fst sa) σ′ τ′
               → SpR (HT.fst sa HT., dropAll (callGone cfg c rs) (HT.snd sa)) σ′ τ′
@@ -1108,12 +1108,12 @@ module SpSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Wor
     sim-store : ∀ {sa σ τ} → SpR sa σ τ → ∀ a e x v
               → (evalS τ (spSubst sc sa a) ≡ just x) × (spSubst sc sa a ∶ widthOf a)
               → (evalS τ (spSubst sc sa e) ≡ just v) × (spSubst sc sa e ∶ widthOf e)
-              → Out1 sa (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ (Store (spSubst sc sa a) (spSubst sc sa e)) []
+              → Out1 sa (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ (Store (spSubst sc sa a) (spSubst sc sa e)) []
     sim-store {sa} {σ} {τ} R a e x v SA SE =
-      out1 (st (regs τ) (storeAt (bits (widthOf (spSubst sc sa e))) x v (bytes τ))) []
+      out1 (st (regs τ) (storeAt cp (bits (widthOf (spSubst sc sa e))) x v (bytes τ))) []
            (xStore (proj₁ SA) (proj₁ SE))
            ev-[]
-           (subst (λ u → SpR sa (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) (st (regs τ) (storeAt (bits u) x v (bytes τ))))
+           (subst (λ u → SpR sa (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) (st (regs τ) (storeAt cp (bits u) x v (bytes τ))))
                   (sym (widthOf-sound (proj₂ SE)))
                   (rel-store R (bits (widthOf e)) x v))
 

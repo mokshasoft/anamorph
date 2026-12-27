@@ -10,6 +10,7 @@
 -- its type.
 module Anamorph.Flow.Prop.Subst where
 
+open import Data.Nat.Base using (ℕ)
 open import Data.Bool.Base using (Bool; true; false; if_then_else_)
 open import Data.List.Base using (List; []; _∷_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
@@ -106,7 +107,7 @@ module _ (f : Reg → HM.Maybe Expr) where
   -- -------------------------------------------------------------------------
   -- Values
 
-  module Values (F : Floats) (σ₁ σ₂ : St) (hm : SameMem σ₁ σ₂) where
+  module Values {cp : ℕ} (F : Floats cp) (σ₁ σ₂ : St) (hm : SameMem σ₁ σ₂) where
     private
       module E₁ = Meaning (mach F σ₁)
       module E₂ = Meaning (mach F σ₂)

@@ -9,7 +9,12 @@
 -- (Comp.agda). This file: the discipline (Defs.Disc) of a run with a
 -- smaller predicate of each call's result, lifted as Lift.agda does
 -- RunAcc's and Stale's.
-module Anamorph.Flow.Frame.Slots.Link.Clean where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Clean (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; List; []; _∷_; Integer)
 import Haskell.Prelude as HP
@@ -32,12 +37,12 @@ open import Anamorph.Flow.Sem using (St; regs; Floats; RegFile; World; module Ru
 open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; slotOff)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
-open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Args using (noff-nsp)
-open import Anamorph.Flow.Frame.Slots.Ints using (&&-l; &&-r; all-in)
-open import Anamorph.Flow.Frame.Slots.Sound using (rw-b)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Args cp using (noff-nsp)
+open import Anamorph.Flow.Frame.Slots.Ints cp using (&&-l; &&-r; all-in)
+open import Anamorph.Flow.Frame.Slots.Sound cp using (rw-b)
 open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
 open import Anamorph.Flow.FixCall using (nameOff)
 open import Anamorph.Prim using (eqI)
@@ -66,7 +71,7 @@ allR : ∀ {A : Set} (p : A → Bool) (xs ys : List A) → HP.all p (xs HP.++ ys
 allR p []       ys h = h
 allR p (x ∷ xs) ys h = allR p xs ys (&&-r (p x) _ h)
 
-module SlotsClean (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+module SlotsClean (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where

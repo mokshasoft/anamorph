@@ -129,7 +129,7 @@ look-in : ∀ {B : Set} (h : String) (xs : List (String HT.× B)) {y : B} → lo
 look-in h []                 ()
 look-in h (HT._,_ k v ∷ xs) e = look-c h k v xs (look-in h xs) (h == k) refl e
 
-module Splits (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (LK : Links cfg pc)
+module Splits (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (LK : Links cfg pc)
               (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
               (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg pc F RF n → HP.⊥)
               (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n)

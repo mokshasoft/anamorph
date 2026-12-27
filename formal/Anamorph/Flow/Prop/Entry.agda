@@ -38,7 +38,7 @@ open import Anamorph.Prim.Names using (memberN)
 T≢F′ : True ≡ False → ⊥
 T≢F′ ()
 
-module EntryCopies (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg)
+module EntryCopies (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg)
   -- the kept flags, listed (the model's registers are finitely many)
   (flags    : List String)
   (flagsAll : ∀ k → keptFlag pc k ≡ True → In k flags)

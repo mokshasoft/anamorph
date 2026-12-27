@@ -177,7 +177,7 @@ in-map-inv f (x ∷ xs) y (in-there i) = proj₁ (in-map-inv f xs y i) , in-ther
 
 -- ---------------------------------------------------------------------------
 
-module CasesSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
+module CasesSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd Wd

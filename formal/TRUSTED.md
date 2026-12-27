@@ -127,6 +127,15 @@ parameter of the module whose theorem needs it.
   file is set to the model's with these widths in the theorem, the laws,
   and these, are premises of the theorems.
 - **Floats** (`FloatsOK`): the evaluator's float operations are the model's.
+- **The memory's cell is the ISA's address unit.** Every theorem is of a
+  machine whose memory has a cell of cp + 1 bits at each address
+  (`Floats cp`: `Meaning.load`, `storeAt`, `Env cp`); step 3's check and
+  rewrite (the extracted `Anamorph.Flow.Frame.Slots`, of the cell's bits
+  `u`) are run with `unitBits`, the ISA's `isaUnit` (8; 16 on the
+  word-addressed C28x: `Frame.hs`, `Program.hs`), and the theorems are
+  read at cp = unitBits - 1. That the ISA's memory is so (an address a
+  cell, an access of w bits its w/cell cells little-endian) is the
+  lifter's model of the machine, trusted as the lifters are.
 - **Calls.** For liveness (`CallSpec`): what a call reads and which
   registers it may change, by its convention; of the function its target
   names where the target is read. For propagation (`CallOK`): a

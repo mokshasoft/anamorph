@@ -49,7 +49,7 @@ open import Anamorph.Flow.Sem.Compose using (Keeps; CallKeeps)
 -- Each function has its own register file (`RFof`, by entry), so the
 -- relations are each function's: at a call and after it, the caller's
 -- (k); at an entry, a return and a tail call, the function's (tv).
-module Link2 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : LiveCfg) (RFQof : ℕ → RegFile cfgQ) (P : Proto) (E : Env)
+module Link2 (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (cfgQ : LiveCfg) (RFQof : ℕ → RegFile cfgQ) (P : Proto) (E : Env cp)
              (progP progQ : List Func)
             (CallR   : ℕ → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
             (EntryR  : ℕ → St → St → Set)
@@ -348,7 +348,7 @@ module Link2 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : L
     callKeeps = record { ck-done = λ n k → proj₁ (calls n k) ; ck-cut = λ n k → proj₂ (calls n k) }
 
 -- A pass that keeps the register files: both programs over them.
-module Link (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+module Link (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func)
             (CallR   : ℕ → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
             (EntryR  : ℕ → St → St → Set)
             (OutR    : ℕ → St → St → Set)

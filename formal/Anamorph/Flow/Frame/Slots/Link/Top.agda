@@ -12,7 +12,12 @@
 -- besides (StatC, SlotsIn, TgtIn of (1); StatC, NegC of (2)) the check
 -- gives of each call statement of the function's blocks (Lift.agda,
 -- Clean.agda), and LinkMono carries it through the calls' bodies.
-module Anamorph.Flow.Frame.Slots.Link.Top where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Top (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; elem; List; []; _∷_; _++_; Integer; String; Maybe; Just; Nothing; maybe; fst; snd; concatMap; map; iFoldableList; iEqList; iEqChar)
 import Haskell.Prelude as HP
@@ -37,22 +42,22 @@ open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; St; regs; done; cut
 open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot)
-open import Anamorph.Flow.Frame.Slots.Ints using (&&-l; &&-r; all-in)
-open import Anamorph.Flow.Frame.Slots.Run using (module RunAcc)
-open import Anamorph.Flow.Frame.Slots.Stale using (module StaleP)
+open import Anamorph.Flow.Frame.Slots.Ints cp using (&&-l; &&-r; all-in)
+open import Anamorph.Flow.Frame.Slots.Run cp using (module RunAcc)
+open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleP)
 open import Anamorph.Flow.Sem.LinkMono using (module LinkMono)
-open import Anamorph.Flow.Frame.Slots.Link using (module SlotsLink)
-open import Anamorph.Flow.Frame.Slots.Link.Whole using (module SlotsWhole)
+open import Anamorph.Flow.Frame.Slots.Link cp using (module SlotsLink)
+open import Anamorph.Flow.Frame.Slots.Link.Whole cp using (module SlotsWhole)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Live using (lcAll)
-open import Anamorph.Flow.Frame.Slots.Link.Lift using (module LiftA; module LiftP)
-open import Anamorph.Flow.Frame.Slots.Link.Clean using (module SlotsClean)
+open import Anamorph.Flow.Frame.Slots.Link.Lift cp using (module LiftA; module LiftP)
+open import Anamorph.Flow.Frame.Slots.Link.Clean cp using (module SlotsClean)
 
-module SlotsTop (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where

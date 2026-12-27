@@ -27,7 +27,7 @@ open import Anamorph.Prim.Names using (lookupM)
 open import Data.Integer.Base using (+_)
 import Haskell.Prim.Maybe as HM
 
-module ControlLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
+module ControlLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (FO : FloatsOK cfg F)
                    (progP progQ : List Func)
                  (spMach : regName (pSp P) ∈N lcAll cfg)
                  (spNV : pVirtual P (regName (pSp P)) ≡ False) where

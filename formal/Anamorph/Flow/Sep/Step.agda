@@ -60,7 +60,7 @@ ne-F a b e q = magic (T≢F (subst (λ z → (a == z) ≡ True) q (eqS-refl a)) 
 -- ---------------------------------------------------------------------------
 -- One merge
 
-module Merges (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+module Merges (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Joins sc F SW using (Vv; joined-v)

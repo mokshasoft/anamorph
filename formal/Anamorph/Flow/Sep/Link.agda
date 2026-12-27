@@ -78,7 +78,7 @@ import           Haskell.Prim.Tuple as HT
 world⊥ : World
 world⊥ = record { done = λ _ _ _ _ _ _ _ → ⊥ ; cut = λ _ _ _ _ _ _ → ⊥ }
 
-bare : ∀ {sc F cfgO cfgF RFo RFf} → SepModel sc F cfgO cfgF RFo RFf → lcSigs cfgO ≡ scSigs sc → lcSigs cfgF ≡ scSigs sc → SepWorld sc F
+bare : ∀ {sc cp} {F : Floats cp} {cfgO cfgF RFo RFf} → SepModel sc F cfgO cfgF RFo RFf → lcSigs cfgO ≡ scSigs sc → lcSigs cfgF ≡ scSigs sc → SepWorld sc F
 bare {cfgO = cO} {cF} {rO} {rF} M so sf = record
   { cfgO = cO ; cfgF = cF ; RFo = rO ; RFf = rF ; model = M ; Wo = world⊥ ; Wf = world⊥
   ; c-okO = λ () ; c-okF = λ () ; callNames = [] ; call-nv = λ _ ()
@@ -88,7 +88,7 @@ bare {cfgO = cO} {cF} {rO} {rF} M so sf = record
 -- ---------------------------------------------------------------------------
 -- The relations: of the two register files, whatever function
 
-module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
+module SepLink {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (progP progQ : List Func)
                (cfgO cfgF : LiveCfg) (RFo : ℕ → RegFile cfgO) (RFf : ℕ → RegFile cfgF) where
   module PO = Prog cfgO F RFo P E progP
   module PF = Prog cfgF F RFf P E progQ
@@ -253,14 +253,14 @@ module SepLink (F : Floats) (P : Proto) (E : Env) (progP progQ : List Func)
       cong (λ b → mod2 PO.spW (DB.if pDown P then b ℤ.- + pPush P c else b ℤ.+ + pPush P c)) (base-eq {σ} {τ} args avs h1 h2)
 
     store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
-            → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
-    store-b True  w {e} v refl hm a = storeAt-same _ _ hm w e v a
+            → ∀ a → (DB.if b then storeAt cp w e v μ else μ) a ≡ (DB.if b then storeAt cp w e′ v μ′ else μ′) a
+    store-b True  w {e} v refl hm a = storeAt-same cp _ _ hm w e v a
     store-b False w v refl hm a = hm a
 
     mem-eq : ∀ tv args avs c {σ τ} → SameMem σ τ → regs σ (regName (pSp P)) ≡ regs τ (regName (pSp P)) → regs σ sp0Name ≡ regs τ sp0Name
            → ∀ a → PO.enterMem tv σ args avs c a ≡ PF.enterMem tv τ args avs c a
     mem-eq tv args avs c {σ} {τ} hm h1 h2 a =
-      putSlots-cong PO.spW args avs (entry-eq {σ} {τ} args avs c h1 h2) (store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entry-eq {σ} {τ} args avs c h1 h2) hm) a
+      putSlots-cong cp PO.spW args avs (entry-eq {σ} {τ} args avs c h1 h2) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (entry-eq {σ} {τ} args avs c h1 h2) hm) a
 
     args-eq : ∀ gs vs σ → PO.ArgsIn gs vs σ → PF.ArgsIn gs vs σ
     args-eq (g ∷ gs) (v ∷ vs) σ (a , r) = a , args-eq gs vs σ r

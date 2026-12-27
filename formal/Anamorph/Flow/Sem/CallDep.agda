@@ -47,7 +47,7 @@ open import Anamorph.Prim.Names.Maps using (In)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+module CallDep (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func)
   -- each name among its own parts (the configuration's)
   (selfPart : SelfPart cfg) where
   open Prog cfg F RFof P E prog
@@ -102,13 +102,13 @@ module CallDep (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Pr
     cb-m (depthOf args avs) {spOf σ₁} {spOf σ₂} {regs σ₁ sp0Name} {regs σ₂ sp0Name} (a-sp A) (a-sp0 A)
 
   store-b : ∀ (b : Bool) w {e e′} v {μ μ′ : ℕ → ℤ} → e ≡ e′ → (∀ a → μ a ≡ μ′ a)
-          → ∀ a → (DB.if b then storeAt w e v μ else μ) a ≡ (DB.if b then storeAt w e′ v μ′ else μ′) a
-  store-b True  w {e} v refl hm a = storeAt-same _ _ hm w e v a
+          → ∀ a → (DB.if b then storeAt cp w e v μ else μ) a ≡ (DB.if b then storeAt cp w e′ v μ′ else μ′) a
+  store-b True  w {e} v refl hm a = storeAt-same cp _ _ hm w e v a
   store-b False w v refl hm a = hm a
 
   enterMem-agree : ∀ tv args avs c {σ₁ σ₂} → Agree σ₁ σ₂ → ∀ a → enterMem tv σ₁ args avs c a ≡ enterMem tv σ₂ args avs c a
   enterMem-agree tv args avs c A a =
-    putSlots-cong spW args avs (entrySp-agree args avs c A) (store-b (0 <ᵇ pPush P c) (8 ℕ.* pPush P c) (raOf E tv) (entrySp-agree args avs c A) (a-mem A)) a
+    putSlots-cong cp spW args avs (entrySp-agree args avs c A) (store-b (0 <ᵇ pPush P c) (ℕ.suc cp ℕ.* pPush P c) (raOf E tv) (entrySp-agree args avs c A) (a-mem A)) a
 
   enter-agree : ∀ {tv args avs c σ₁ σ₂ σi} → Agree σ₁ σ₂ → Enter tv σ₁ args avs c σi → Enter tv σ₂ args avs c σi
   enter-agree {tv} {args} {avs} {c} {σi = σi} A (eb , ok , ai , rs , r0 , li , mi , ps) =

@@ -5,7 +5,12 @@
 -- an own slot, so the width passed), every other argument apart from the
 -- regions' names.
 
-module Anamorph.Flow.Frame.Slots.Link.Ai11 where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Ai11 (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; iEqChar; iEqList; iIsStringString; IsString; fromString)
 import Haskell.Prelude as HP
@@ -41,27 +46,27 @@ open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Sem.Params using (callRegs-in; ParamOf; slot-in)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot; nameOff)
 open import Anamorph.IR.Eval using (module Meaning)
-open import Anamorph.Flow.Frame.Slots.Ints using (nB; &&-l; &&-r; all-in; zback; bytes-nat; bits-nB; le-ok; sub-nat)
-open import Anamorph.Flow.Frame.Slots.Region using (regionV; sumB-cong)
-open import Anamorph.Flow.Frame.Slots.Bytes using (byteN; byte<; sumB; sumB-lt; ldF; load-sum; low64)
-open import Anamorph.Flow.Frame.Slots.Expr using (idx-nB; accIdx)
-open import Anamorph.Flow.Frame.Slots.Check using (gpos-of)
+open import Anamorph.Flow.Frame.Slots.Ints cp using (nB; &&-l; &&-r; all-in; zback; bytes-nat; bits-nB; le-ok; sub-nat)
+open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; sumB-cong)
+open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; byte<; sumB; sumB-lt; ldF; load-sum; low64)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (idx-nB; accIdx)
+open import Anamorph.Flow.Frame.Slots.Check cp using (gpos-of)
 open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
-open import Anamorph.Flow.Frame.Slots.Enter using (ps-skip)
-open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 using (module SlotsEnt1)
-open import Anamorph.Flow.Frame.Slots.Link.Entry using (module SlotsEntry)
-open import Anamorph.Flow.Frame.Slots.Link.Rg1 using (module SlotsRg1)
-open import Anamorph.Flow.Frame.Slots.Link.Args using (noff-nsp; noff-slot; nslot-noff; sl-map; slot-len)
-open import Anamorph.Flow.Frame.Slots.Link.Disj using (any-in; any-intro; app-nil; leI-F; o-eq; T→≡)
-open import Anamorph.Flow.Frame.Slots.Expr using (module SRDef)
+open import Anamorph.Flow.Frame.Slots.Enter cp using (ps-skip)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.Entry cp using (module SlotsEntry)
+open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp using (module SlotsRg1)
+open import Anamorph.Flow.Frame.Slots.Link.Args cp using (noff-nsp; noff-slot; nslot-noff; sl-map; slot-len)
+open import Anamorph.Flow.Frame.Slots.Link.Disj cp using (any-in; any-intro; app-nil; leI-F; o-eq; T→≡)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (module SRDef)
 
-module SlotsAi11 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
@@ -384,7 +389,7 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
         val cr i v hv gr gi ng =
           trans (cong₂ (λ b w → regionV (bytes σi) b (nB w))
                        (baseE2 cr i gr gi ng (nw kd hk cr i (CL.SlotF.sf-o (SF cr i)) (CL.SlotF.sf-no (SF cr i)))) (wid cr i gr gi ng))
-                (trans (sumB-cong _ _ (nB (regW (HT.snd cr))) (λ j j< → cong (mod2 8) (bytesEq cr i j j<)))
+                (trans (sumB-cong _ _ (nB (regW (HT.snd cr))) (λ j j< → cong (mod2 (ℕ.suc cp)) (bytesEq cr i j j<)))
                        (sym (trans (CL.hv-of cr i v hv) (ldV cr i))))
 
         -- the slot arguments: through the regions' writes

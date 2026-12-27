@@ -7,7 +7,12 @@
 -- read writes the bytes it read. The output's call from a function of (1)
 -- gives its callee each slot argument as the input's load of the slot, and
 -- the callee's entry stores it at the same address (Ent1's em1).
-module Anamorph.Flow.Frame.Slots.Link.Mem where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Mem (cp : ℕ) where
 
 open import Data.List.Base using (upTo)
 open import Data.Nat.Base as ℕ using (ℕ; _+_; _^_; _<_; _≤_)
@@ -22,23 +27,23 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-id)
 open import Anamorph.Word.Bits using (bitAt; bit-ext)
 open import Anamorph.Flow.Sem using (storeAt)
-open import Anamorph.Flow.Frame.Slots.Ints using (nB; bits-nB)
-open import Anamorph.Flow.Frame.Slots.Bytes using (byteN; byte<; sumB-lt; ldF; load-sum; low64; byteOf; byteOf<)
-open import Anamorph.Flow.Frame.Slots.Region using (regionV; regB<; byteOf-bit; reg-bit; above; byte-mid; stIn; sumB-cong)
-open import Anamorph.Flow.Frame.Slots.Store using (sa-in; store-hb)
-open import Anamorph.Flow.Frame.Slots.Expr using (accIdx; idx-nB)
+open import Anamorph.Flow.Frame.Slots.Ints cp using (nB; bits-nB)
+open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; byte<; sumB-lt; ldF; load-sum; low64; byteOf; byteOf<)
+open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; regB<; byteOf-bit; reg-bit; above; byte-mid; stIn; sumB-cong)
+open import Anamorph.Flow.Frame.Slots.Store cp using (sa-in; store-hb)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (accIdx; idx-nB)
 
 -- ---------------------------------------------------------------------------
 -- A region's number, byte by byte
 
-br-at : ∀ β x n m → m < n → ∀ t → Dec (t < 8) → bitAt (byteOf (regionV β x n) m) t ≡ bitAt (byteN β (x + m)) t
+br-at : ∀ β x n m → m < n → ∀ t → Dec (t < ℕ.suc cp) → bitAt (byteOf (regionV β x n) m) t ≡ bitAt (byteN β (x + m)) t
 br-at β x n m m< t (yes t<) = trans (byteOf-bit (regionV β x n) m t t<) (reg-bit β x n m t m< t<)
 br-at β x n m m< t (no t≮) =
-  trans (above 8 (byteOf (regionV β x n) m) t (byteOf< (regionV β x n) m) (NP.≮⇒≥ t≮))
-        (sym (above 8 (byteN β (x + m)) t (byte< β (x + m)) (NP.≮⇒≥ t≮)))
+  trans (above (ℕ.suc cp) (byteOf (regionV β x n) m) t (byteOf< (regionV β x n) m) (NP.≮⇒≥ t≮))
+        (sym (above (ℕ.suc cp) (byteN β (x + m)) t (byte< β (x + m)) (NP.≮⇒≥ t≮)))
 
 byte-region : ∀ β x n m → m < n → byteOf (regionV β x n) m ≡ byteN β (x + m)
-byte-region β x n m m< = bit-ext _ _ (λ t → br-at β x n m m< t (t NP.<? 8))
+byte-region β x n m m< = bit-ext _ _ (λ t → br-at β x n m m< t (t NP.<? ℕ.suc cp))
 
 -- ---------------------------------------------------------------------------
 -- A load of bytes not past 2^64: the region's number
@@ -59,7 +64,7 @@ st-mid w x μ v m lim m< =
   subst (λ z → byteN (stIn μ z (nB w) v) (x + m) ≡ byteOf v m) (NP.+-identityʳ x) (byte-mid μ x (nB w) 0 (nB w) v m lim NP.≤-refl m<)
 
 store-load : ∀ w x (β μ : ℕ → ℤ) m → 0 < nB w → x + nB w ≤ 2 ^ 64 → (∀ a → β a ≡ + byteN β a) → (∀ a → μ a ≡ + byteN μ a) → m < nB w
-           → storeAt (bits w) x (mod2 (bits w) (ldF β x (accIdx w))) μ (x + m) ≡ β (x + m)
+           → storeAt cp (bits w) x (mod2 (bits w) (ldF β x (accIdx w))) μ (x + m) ≡ β (x + m)
 store-load w x β μ m pos lim hb hμ m< =
   trans (store-hb (bits w) x (mod2 (bits w) (ldF β x (accIdx w))) μ hμ (x + m))
     (trans (cong (λ f → + byteN f (x + m)) (sa-in w x (mod2 (bits w) (ldF β x (accIdx w))) μ pos))

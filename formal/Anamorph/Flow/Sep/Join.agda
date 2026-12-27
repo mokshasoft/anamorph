@@ -281,7 +281,7 @@ in-revH {x = x} xs t = rv-done (rv-l [] xs (subst (In x) (foldl-same (flip _∷_
 -- ---------------------------------------------------------------------------
 -- The merged whole's value
 
-module Joins (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+module Joins (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Reads sc F (SepWorld.model SW) using (E; CA)

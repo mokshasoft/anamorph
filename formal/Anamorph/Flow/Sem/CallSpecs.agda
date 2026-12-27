@@ -53,7 +53,7 @@ or-cases False q = inj₁ q
 tf : True ≡ False → ∀ {A : Set} → A
 tf ()
 
-module _ (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func) where
   open Prog cfg F RFof P E prog using (partOfAny; clobB)
 
   -- A part of a register among rs is a part of one of them.
@@ -69,7 +69,7 @@ module _ (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (
   killed-clob : ∀ ks n → Killed cfg n (lcClobbers cfg (Std ks)) → clobB (Std ks) n ≡ True
   killed-clob ks n (killedBy r hr hp) = or-r (elem n (lcClobbers cfg (Std ks))) (part-any n r (lcClobbers cfg (Std ks)) hr hp)
 
-module CallSpecOf (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func)
+module CallSpecOf (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func)
   (selfPart : SelfPart cfg)
   -- the liveness's own configuration (the program's, or framePass's
   -- second step's), naming what calls clobber as the program's does, and

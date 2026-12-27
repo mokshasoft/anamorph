@@ -177,7 +177,9 @@ module Files (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Mayb
 -- configurations' clobbers being clobbersOf of the machine's rows) and of
 -- the passes.
 
-module MidModel (P : Proto) (E : Env)
+module MidModel (P : Proto)
+  -- the memory's cell (its bits less one; 7, 15 on the C28x)
+  (cp : ℕ) (E : Env cp)
   (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Maybe ℕ)
   (rokO   : rowsOk (lcRegAt cfgO) rowsO ≡ True)
   (splitO : ∀ n → lcSplit cfgO n ≡ splitOf rowsO (lcRegAt cfgO) n)
@@ -190,7 +192,7 @@ module MidModel (P : Proto) (E : Env)
   -- the floats: the simplifier's machine's, the guarded one (Flow.Floats),
   -- given the float laws
   (m : MachineI) (mO : lcMachine cfgO ≡ guardI m) (mF : lcMachine cfgF ≡ guardI m)
-  (flaws : ∀ σ → FloatLaws (mach (floatsOf (guardI m)) σ))
+  (flaws : ∀ σ → FloatLaws (mach (floatsOf cp (guardI m)) σ))
   (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases))
   (wcAt : Integer → List Block → WebCfg) (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer))
   (progLift : List Func) (pc : PropCfg) (seedsOf : Func → AddrMap PEnv) (sigs : Sigs)
@@ -199,14 +201,14 @@ module MidModel (P : Proto) (E : Env)
   (raO : ResRegsOf cfgO) (raF : ResRegsOf cfgF) where
   open Files cfgO cfgF rowsO Wof rokO splitO partsO ovO splitF partsF ovF regAtOF public
 
-  F : Floats
-  F = floatsOf (guardI m)
+  F : Floats cp
+  F = floatsOf cp (guardI m)
 
   FOo : FloatsOK cfgO F
-  FOo = floats-ok cfgO m mO flaws
+  FOo = floats-ok cfgO cp m mO flaws
 
   FOf : FloatsOK cfgF F
-  FOf = floats-ok cfgF m mF flaws
+  FOf = floats-ok cfgF cp m mF flaws
 
   module M = MidReal F P E cfgO cfgF RFo RFf FOo FOf mcAt L lookAt pickAt wcAt bcAt kAt progLift pc seedsOf sigs
                      spMachO spMachF spNV raO raF selfPartO selfPartF

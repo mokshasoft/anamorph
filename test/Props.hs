@@ -89,7 +89,9 @@ import           Disasm.IR.Eval
   , Outcome(Done, OutOfFuel, Undefined)
   , St(stMem, stMemInit, stRegInit)
   , evalE
+  , execStmt
   , initSt
+  , initStCell
   , runBlocks
   , wrap
   )
@@ -113,6 +115,7 @@ import           Test.Tasty.QuickCheck
   , Property
   , QuickCheckTests(QuickCheckTests)
   , Testable(property)
+  , (.&&.)
   , (===)
   , choose
   , conjoin
@@ -135,6 +138,7 @@ import           Typed (typedTests)
 main :: IO ()
 main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests >>= \hexagonCpu -> defaultMain $ testGroup "properties"
   [ adjustOption (max (QuickCheckTests 20000)) (testProperty "simplifyE keeps the value" propSimplify)
+  , testProperty "memory of 16-bit cells: a word's store is one cell" propCells
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "framePass keeps the meaning of a frame that never escapes" propFrame)
@@ -179,6 +183,20 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , treeTests
   , hexagonTests
   ]
+
+-- | Memory of 16-bit cells (the word-addressed C28x): a 16-bit store at a
+-- is read back whole at a, and leaves the cell at a + 1 (plan 0.16: the
+-- semantics read a w-bit access as w/8 bytes at a, a + 1, ..., so the
+-- store's high byte showed at a + 1).
+propCells :: Property
+propCells = forAll (choose (0, 2 ^ (32 :: Int))) $ \a -> forAll genVal $ \v -> forAll (choose (0, 2 ^ (16 :: Int) - 1)) $ \m1 ->
+  let st0 = initStCell 16 (const 0) (\x -> if x == a + 1 then m1 else 0)
+  in case execStmt testCfg st0 (Store (Const a) 16 (Const v)) of
+       Left why -> counterexample why False
+       Right (st1, _) ->
+         evalE st1 (MemE (Const a) 16) === Just (v `mod` 2 ^ (16 :: Int))
+         .&&. evalE st1 (MemE (Const (a + 1)) 16) === Just m1
+         .&&. evalE st1 (MemE (Const a) 32) === Just (v `mod` 2 ^ (16 :: Int) + m1 * 2 ^ (16 :: Int))
 
 -- ---------------------------------------------------------------------------
 -- Random values and states

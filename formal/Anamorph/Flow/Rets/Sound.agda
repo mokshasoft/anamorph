@@ -24,7 +24,7 @@ open import Anamorph.Flow.Live.Parts using (all-In)
 open import Anamorph.Flow.Webs.Graph using (all-elem)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 
-module RetsSound (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+module RetsSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func)
                  (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False) where
   open SameLink cfg F RFof P E progP progQ spMach spNV using (RetCov; RetsKept)
   open ProgEval cfg F using (coveredB)

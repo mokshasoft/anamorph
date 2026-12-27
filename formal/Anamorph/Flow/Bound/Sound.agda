@@ -129,7 +129,7 @@ keys-trim g hg (x ∷ xs) = cong₂ (λ k r → (k HT., g x) ∷ r) (hg x) (keys
 
 -- ---------------------------------------------------------------------------
 
-module BoundSound (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
+module BoundSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd Wd

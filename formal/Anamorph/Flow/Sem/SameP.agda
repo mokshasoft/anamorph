@@ -64,7 +64,7 @@ module ReadsOf (cfg : LiveCfg) (P : Name → Set) where
   ReadsOK (Call t c args rs) = ReadP t × (ReadsP (map argVal args) × (CallP P cfg t args × ResP rs))
   ReadsOK _                 = ⊤
 
-module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (P : Name → Set) where
+module SameP (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World) (P : Name → Set) where
   open RegFile RF
   open ReadsOf cfg P public
   module S  = Run cfg F RF Wd
@@ -116,8 +116,8 @@ module SameP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) 
   set-same {σ} {τ} r v q = same-ok (λ n p → local r v (regs σ) (regs τ) n (s-regs q n p)) (s-mem q)
                                    (write-ok r v (regs σ) (s-ok₁ q)) (write-ok r v (regs τ) (s-ok₂ q))
 
-  store-same : ∀ {σ τ} w x v → Sm σ τ → Sm (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
-  store-same {σ} {τ} w x v q = same-ok (s-regs q) (λ a → storeAt-same (bytes σ) (bytes τ) (s-mem q) w x v a) (s-ok₁ q) (s-ok₂ q)
+  store-same : ∀ {σ τ} w x v → Sm σ τ → Sm (st (regs σ) (storeAt cp w x v (bytes σ))) (st (regs τ) (storeAt cp w x v (bytes τ)))
+  store-same {σ} {τ} w x v q = same-ok (s-regs q) (λ a → storeAt-same cp (bytes σ) (bytes τ) (s-mem q) w x v a) (s-ok₁ q) (s-ok₂ q)
 
   -- A call's results, set alike where they read registers P holds of.
   after-same : ∀ {σ τ} rs → ResP rs → Sm σ τ → Sm (S.afterCall rs σ) (S.afterCall rs τ)

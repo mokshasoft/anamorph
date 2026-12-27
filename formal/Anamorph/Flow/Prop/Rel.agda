@@ -16,6 +16,7 @@
 -- and a flag not bound is in its variable.
 module Anamorph.Flow.Prop.Rel where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude hiding (Eq; _>>=_; map; Maybe; Just; Nothing; _,_; _×_; _,_,_)
 open import Haskell.Prim using (magic)
 open import Data.Maybe.Base using (Maybe; just; nothing)
@@ -100,7 +101,7 @@ ends-++ []       []       = eqS-refl []
 ends-++ []       (c ∷ cs) = ||-l′ ((c ∷ cs) == (c ∷ cs)) (eqS-refl (c ∷ cs))
 ends-++ (c ∷ cs) s        = ||-r′ (s == (c ∷ cs ++ s)) (ends-++ cs s)
 
-module Rels (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) where
+module Rels (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) where
   open RegFile RF
 
   ev : St → Expr → Maybe Nat

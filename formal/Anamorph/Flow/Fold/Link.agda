@@ -39,7 +39,7 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 open import Anamorph.Prim.Names.Maps using (In)
 
-module FoldLink (fc : FoldCfg) (F : Floats) (RFof : ℕ → RegFile (fcLive fc)) (P : Proto) (E : Env) (FO : FloatsOK (fcLive fc) F)
+module FoldLink (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile (fcLive fc)) (P : Proto) (E : Env cp) (FO : FloatsOK (fcLive fc) F)
   (progP progQ : List Func)
   (selfPart : SelfPart (fcLive fc))
   (spRd  : ∀ t → regName (pSp P) ∈N lcCallRd (fcLive fc) t)

@@ -12,6 +12,7 @@
 -- ran.
 module Anamorph.Flow.Prop.GraphSim where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude hiding (Eq; _>>=_; map; Maybe; Just; Nothing; _,_; _×_; _,_,_; _<_; reverse; length)
 open import Haskell.Prim using (magic)
 open import Haskell.Law.Eq.Def using (equality; eqReflexivity)
@@ -80,7 +81,7 @@ pp-inv′ (inj₂ t) = inj₂ (n→m t)
 
 -- Where a jump goes: one of the block's successors.
 
-go-succ : ∀ {cfg F RF Wd σ} (t : Term) {a} → Graph.Go cfg F RF Wd σ t (goTo a) → In a (succsOf t)
+go-succ : ∀ {cfg cp} {F : Floats cp} {RF Wd σ} (t : Term) {a} → Graph.Go cfg F RF Wd σ t (goTo a) → In a (succsOf t)
 go-succ (TFall n)      (Graph.gFall)       = in-here
 go-succ (TGoto g)      (Graph.gGoto)       = in-here
 go-succ (TIf c g n)    (Graph.gIfT h)      = in-here
@@ -131,7 +132,7 @@ in3′ ys zs (inj₂ t) = inj₂ (pp-inv ys zs t)
 in-++-inv3 : ∀ {A : Set} {y : A} (xs ys zs : List A) → In y (xs ++ ys ++ zs) → In y xs ⊎ (In y ys ⊎ In y zs)
 in-++-inv3 xs ys zs t = in3′ ys zs (pp-inv xs (ys ++ zs) t)
 
-module GraphSim (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
                 (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
                 (SP : ∀ {asg env σ₁ σ₂} → Rels.Keeps cfg pc F RF asg env σ₁ σ₂ → Rels.Keeps cfg pc F RF asg (withSplits pc env) σ₁ σ₂)
                 (LK : Links cfg pc) where

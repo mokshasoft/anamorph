@@ -68,7 +68,7 @@ sel-by : ∀ (z : Bool) {p q p′ q′ : Maybe ℕ} → p ≡ p′ → q ≡ q�
 sel-by True  h _ = h
 sel-by False _ h = h
 
-module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc : WebCfg) where
+module WebsSim (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (wc : WebCfg) where
   open RegFile RF
   open Run cfg F RF Wd
   open Graph cfg F RF Wd
@@ -336,12 +336,12 @@ module WebsSim (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc 
 
     -- A store, at the same address, of the same value.
     st-rel : ∀ {m σ τ} → WR m σ τ → ∀ (w₁ w₂ : ℕ) x v → w₁ ≡ w₂
-           → WR m (st (regs σ) (storeAt w₁ x v (bytes σ))) (st (regs τ) (storeAt w₂ x v (bytes τ)))
+           → WR m (st (regs σ) (storeAt cp w₁ x v (bytes σ))) (st (regs τ) (storeAt cp w₂ x v (bytes τ)))
     st-rel {m} {σ} {τ} R w₁ .w₁ x v refl = record
-      { r-mem  = λ b → storeAt-same (bytes σ) (bytes τ) (r-mem R) w₁ x v b
+      { r-mem  = λ b → storeAt-same cp (bytes σ) (bytes τ) (r-mem R) w₁ x v b
       ; r-ok₁  = r-ok₁ R
       ; r-ok₂  = r-ok₂ R
-      ; r-fact = λ k → hold-st {σ} {τ} k (factOf m k) (storeAt w₁ x v (bytes σ)) (storeAt w₁ x v (bytes τ)) (r-fact R k) }
+      ; r-fact = λ k → hold-st {σ} {τ} k (factOf m k) (storeAt cp w₁ x v (bytes σ)) (storeAt cp w₁ x v (bytes τ)) (r-fact R k) }
 
     -- A call: what it changes is what it gave.
     clob-k : ∀ {m σ τ σc τc c tv gs avs e e′} → WR m σ τ → done Wd tv gs avs c σ σc e → done Wd tv gs avs c τ τc e′

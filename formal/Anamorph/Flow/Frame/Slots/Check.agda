@@ -6,7 +6,12 @@
 -- framePass's step 3a, what the check gives (plan 0.16): each region of
 -- a width of bytes, none named sp0, their names one each, those of two
 -- apart, apart in memory too (at s0 plus their offsets).
-module Anamorph.Flow.Frame.Slots.Check where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Check (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; not; all; List; []; _∷_; _==_; iFoldableList)
 open import Haskell.Prim using (magic)
@@ -22,8 +27,8 @@ open import Anamorph.Prim using (ltI)
 open import Anamorph.Prim.Names.Laws using (neqS)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Ints
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Ints cp
 
 gpos-of : ∀ bs gs g → regionsOk bs gs ≡ True → In g gs → 0 < nB (rgW g)
 gpos-of bs gs g ok i = nB-pos (rgW g) (&&-l _ _ (all-in _ gs (&&-r (regionsApart gs) _ ok) i))

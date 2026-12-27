@@ -45,7 +45,7 @@ open import Anamorph.Prim.Names.Maps using (In)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-module WebsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func)
+module WebsLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func)
   (selfPart : SelfPart cfg)
   (wFrame : ∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFof k) r v ρ n ≡ ρ n)
   -- what a call's writes reach is listed (the variables' file)

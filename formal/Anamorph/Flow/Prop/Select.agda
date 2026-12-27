@@ -64,7 +64,7 @@ open import Anamorph.Prim.Names.Laws
 open import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Maps as MP
 
-module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World)
+module Select (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
               (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
               (SP : ∀ {asg env σ₁ σ₂} → Rels.Keeps cfg pc F RF asg env σ₁ σ₂ → Rels.Keeps cfg pc F RF asg (withSplits pc env) σ₁ σ₂)
               (LK : Links cfg pc) where
@@ -446,8 +446,8 @@ module Select (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd
         (xStore (trans (sym (ev-same (s-same S) (substE pc (snd s0) a))) (SubM.sub-v (s-env S) a (t-ty ta) ha))
                 (trans (sym (ev-same (s-same S) (substE pc (snd s0) e))) (SubM.sub-v (s-env S) e (t-ty te) he)))
         (mkSame (s-regs (s-same S))
-           (λ n → trans (cong (λ w → storeAt (bits w) x v (bytes σ) n) (sym (SubM.sub-w (s-env S) e (t-ty te))))
-                        (storeAt-same (bytes σ) (bytes (s-τ S)) (s-mem (s-same S)) (bits (widthOf (substE pc (snd s0) e))) x v n))
+           (λ n → trans (cong (λ w → storeAt cp (bits w) x v (bytes σ) n) (sym (SubM.sub-w (s-env S) e (t-ty te))))
+                        (storeAt-same cp (bytes σ) (bytes (s-τ S)) (s-mem (s-same S)) (bits (widthOf (substE pc (snd s0) e))) x v n))
            (s-ok₁ (s-same S)) (s-ok₂ (s-same S)))
         (λ k b t → sb-move (s-env S k b t) refl)
     sstep s0 .(Call t c args rs) S (tt′ , TY , RO , AN , RA) (xCall {t = t} {c = c} {args = args} {rs = rs} {tv = tv} {avs = avs} ht ha d fr) =

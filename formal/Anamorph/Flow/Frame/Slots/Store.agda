@@ -10,7 +10,12 @@
 -- names, set alike. What the register file must give of the regions'
 -- variables (their names in no other's overlaps, each fitting) are
 -- parameters, as the regions' being apart, each its own name.
-module Anamorph.Flow.Frame.Slots.Store where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Store (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; elem; filter; if_then_else_; List; []; _∷_; String; _==_)
 import Haskell.Prelude as HP
@@ -48,32 +53,32 @@ open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Sep.Join using (keepN; keep-nat; sub1)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; mach; Floats; RegFile; Name; storeAt; putByte; putByte-cong)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Ints
-open import Anamorph.Flow.Frame.Slots.Bytes using (byteN; sumB; sumB-lt; stF; st-off; st-ok; eqb-f)
-open import Anamorph.Flow.Frame.Slots.Region using (regionV; regB<; sumB-cong; stIn; store-in; store-apart; above; lim-in)
-open import Anamorph.Flow.Frame.Slots.Merge using (maskN; mask-lt; merge-val)
-open import Anamorph.Flow.Frame.Slots.Expr using (module Rel; accIdx; idx-nB)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Ints cp
+open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; sumB; sumB-lt; stF; st-off; st-ok; eqb-f)
+open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; regB<; sumB-cong; stIn; store-in; store-apart; above; lim-in)
+open import Anamorph.Flow.Frame.Slots.Merge cp using (maskN; mask-lt; merge-val)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (module Rel; accIdx; idx-nB)
 
 -- ---------------------------------------------------------------------------
 -- Stores, byte by byte
 
-puts-at : ∀ x v (μ₁ μ₂ : ℕ → ℤ) is y → μ₁ y ≡ μ₂ y → foldr (putByte x v) μ₁ is y ≡ foldr (putByte x v) μ₂ is y
+puts-at : ∀ x v (μ₁ μ₂ : ℕ → ℤ) is y → μ₁ y ≡ μ₂ y → foldr (putByte cp x v) μ₁ is y ≡ foldr (putByte cp x v) μ₂ is y
 puts-at x v μ₁ μ₂ []       y h = h
-puts-at x v μ₁ μ₂ (i ∷ is) y h = putByte-cong x v i (foldr (putByte x v) μ₁ is) (foldr (putByte x v) μ₂ is) y (puts-at x v μ₁ μ₂ is y h)
+puts-at x v μ₁ μ₂ (i ∷ is) y h = putByte-cong cp x v i (foldr (putByte cp x v) μ₁ is) (foldr (putByte cp x v) μ₂ is) y (puts-at x v μ₁ μ₂ is y h)
 
-puts-miss : ∀ x v (μ : ℕ → ℤ) is y → (∀ i → In i is → y ≡ mod2 64 (+ x ℤ.+ + i) → ⊥) → foldr (putByte x v) μ is y ≡ μ y
+puts-miss : ∀ x v (μ : ℕ → ℤ) is y → (∀ i → In i is → y ≡ mod2 64 (+ x ℤ.+ + i) → ⊥) → foldr (putByte cp x v) μ is y ≡ μ y
 puts-miss x v μ []       y h = refl
 puts-miss x v μ (i ∷ is) y h =
   trans (if-F (eqb-f y (mod2 64 (+ x ℤ.+ + i)) (h i in-here))) (puts-miss x v μ is y (λ j t → h j (in-there t)))
 
 -- After a store the memory still holds bytes.
-store-hb : ∀ w x v μ → (∀ a → μ a ≡ + byteN μ a) → ∀ a → storeAt w x v μ a ≡ + byteN (storeAt w x v μ) a
-store-hb w x v μ h a = st-ok x v μ (upTo (ℕ._⊔_ 1 (w ℕ./ 8))) a (h a)
+store-hb : ∀ w x v μ → (∀ a → μ a ≡ + byteN μ a) → ∀ a → storeAt cp w x v μ a ≡ + byteN (storeAt cp w x v μ) a
+store-hb w x v μ h a = st-ok x v μ (upTo (ℕ._⊔_ 1 (w ℕ./ ℕ.suc cp))) a (h a)
 
 -- A store of a width of bytes: Region's.
-sa-in : ∀ w x v μ → 0 < nB w → storeAt (bits w) x v μ ≡ stIn μ x (nB w) v
-sa-in w x v μ pos = cong (λ k → foldr (putByte x v) μ (upTo k)) (idx-nB w pos)
+sa-in : ∀ w x v μ → 0 < nB w → storeAt cp (bits w) x v μ ≡ stIn μ x (nB w) v
+sa-in w x v μ pos = cong (λ k → foldr (putByte cp x v) μ (upTo k)) (idx-nB w pos)
 
 -- An address in a region is in it.
 in-out′ : ∀ A n j → j < n → (A + j < A) ⊎ (A + n ≤ A + j) → ⊥
@@ -117,20 +122,20 @@ mask-eq W sh p =
 eq0 : ∀ m → eqI (+ m) (+ 0) ≡ True → m ≡ 0
 eq0 m e = NP.≡ᵇ⇒≡ m 0 (subst T (sym e) tt)
 
-le8 : ∀ d w W → 0 < nB w → 0 < nB W → d + nB w ≤ nB W → d * 8 + bits w ≤ bits W
+le8 : ∀ d w W → 0 < nB w → 0 < nB W → d + nB w ≤ nB W → d * (ℕ.suc cp) + bits w ≤ bits W
 le8 d w W pw pW le =
-  subst₂ _≤_ (trans (NP.*-distribʳ-+ 8 d (nB w)) (cong (λ z → d * 8 + z) (trans (NP.*-comm (nB w) 8) (sym (bits-nB w pw)))))
-             (trans (NP.*-comm (nB W) 8) (sym (bits-nB W pW)))
-             (NP.*-monoˡ-≤ 8 le)
+  subst₂ _≤_ (trans (NP.*-distribʳ-+ (ℕ.suc cp) d (nB w)) (cong (λ z → d * (ℕ.suc cp) + z) (trans (NP.*-comm (nB w) (ℕ.suc cp)) (sym (bits-nB w pw)))))
+             (trans (NP.*-comm (nB W) (ℕ.suc cp)) (sym (bits-nB W pW)))
+             (NP.*-monoˡ-≤ (ℕ.suc cp) le)
 
 pos-bits : ∀ w → 0 < nB w → 0 < bits w
-pos-bits w p = subst (0 <_) (sym (bits-nB w p)) (NP.*-monoʳ-< 8 p)
+pos-bits w p = subst (0 <_) (sym (bits-nB w p)) (NP.<-≤-trans p (NP.m≤n*m (nB w) (ℕ.suc cp)))
 
-ltd-of : ∀ d w W → 0 < nB w → d * 8 + bits w ≤ bits W → d * 8 < bits W
-ltd-of d w W pw le = NP.<-≤-trans (NP.m<m+n (d * 8) (pos-bits w pw)) le
+ltd-of : ∀ d w W → 0 < nB w → d * (ℕ.suc cp) + bits w ≤ bits W → d * (ℕ.suc cp) < bits W
+ltd-of d w W pw le = NP.<-≤-trans (NP.m<m+n (d * (ℕ.suc cp)) (pos-bits w pw)) le
 
-vW-of : ∀ v d w W → v < 2 ^ bits w → d * 8 + bits w ≤ bits W → v < 2 ^ bits W
-vW-of v d w W v< le = NP.<-≤-trans v< (NP.^-monoʳ-≤ 2 (NP.≤-trans (NP.m≤n+m (bits w) (d * 8)) le))
+vW-of : ∀ v d w W → v < 2 ^ bits w → d * (ℕ.suc cp) + bits w ≤ bits W → v < 2 ^ bits W
+vW-of v d w W v< le = NP.<-≤-trans v< (NP.^-monoʳ-≤ 2 (NP.≤-trans (NP.m≤n+m (bits w) (d * (ℕ.suc cp))) le))
 
 ||-F′ : ∀ a {b} → (a || b) ≡ False → a ≡ False HT.× b ≡ False
 ||-F′ False h = refl HT., h
@@ -170,7 +175,7 @@ filt-F p v (y ∷ ys) h = fF-by p v y ys h (filt-F p v ys) (p y) refl
 -- ---------------------------------------------------------------------------
 -- The relation, a statement's effect
 
-module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region)
+module StoreRel (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (sc : SpCfg) (gs : List Region)
   (s0 : ℕ) (base : Region → ℕ)
   (base-at  : ∀ g → In g gs → + s0 ℤ.+ rgOff g ≡ + base g)
   (base-lim : ∀ g → In g gs → base g + nB (rgW g) ≤ 2 ^ 64)
@@ -194,17 +199,17 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
 
   -- A store none of whose bytes is in a region: alike on both sides.
   st-miss : ∀ w x v (out : ∀ i → In i (accIdx w) → OutD (mod2 64 (+ x ℤ.+ + i))) μ g j → In g gs → j < nB (rgW g)
-          → storeAt (bits w) x v μ (base g + j) ≡ μ (base g + j)
+          → storeAt cp (bits w) x v μ (base g + j) ≡ μ (base g + j)
   st-miss w x v out μ g j gi j< = puts-miss x v μ (accIdx w) (base g + j) (λ i t e → in-out g j gi j< (subst Out (sym e) (proj₁ (out i t))))
 
   store-out : ∀ {ds σ τ} → SR ds σ τ → ∀ w x v → (∀ i → In i (accIdx w) → OutD (mod2 64 (+ x ℤ.+ + i)))
-            → SR ds (st (regs σ) (storeAt (bits w) x v (bytes σ))) (st (regs τ) (storeAt (bits w) x v (bytes τ)))
+            → SR ds (st (regs σ) (storeAt cp (bits w) x v (bytes σ))) (st (regs τ) (storeAt cp (bits w) x v (bytes τ)))
   store-out {ds} {σ} {τ} R w x v out =
     sr (s-regs R)
        (λ y o → puts-at x v (bytes τ) (bytes σ) (accIdx w) y (s-mem R y o))
-       (λ g gi lv → trans (s-var R g gi lv) (sym (sumB-cong _ _ (nB (rgW g)) (λ j j< → cong (mod2 8) (st-miss w x v out (bytes σ) g j gi j<)))))
+       (λ g gi lv → trans (s-var R g gi lv) (sym (sumB-cong _ _ (nB (rgW g)) (λ j j< → cong (mod2 (ℕ.suc cp)) (st-miss w x v out (bytes σ) g j gi j<)))))
        (λ g gi j j< → trans (st-miss w x v out (bytes σ) g j gi j<)
-                            (trans (s-byte R g gi j j<) (cong (λ z → + mod2 8 z) (sym (st-miss w x v out (bytes σ) g j gi j<)))))
+                            (trans (s-byte R g gi j j<) (cong (λ z → + mod2 (ℕ.suc cp) z) (sym (st-miss w x v out (bytes σ) g j gi j<)))))
        (s-okσ R) (s-okτ R) (store-hb (bits w) x v (bytes σ) (s-hbσ R)) (store-hb (bits w) x v (bytes τ) (s-hbτ R))
 
   -- A register the code names, set alike.
@@ -274,12 +279,12 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
     oth : ∀ μ h → In h gs → (rgName h ≡ rgName g → ⊥) → regionV (stIn μ (base g + d) k v) (base h) (nB (rgW h)) ≡ regionV μ (base h) (nB (rgW h))
     oth μ h hi ne = store-apart μ (base h) (nB (rgW h)) (base g + d) k v lim (ap h (sep g h gi hi (λ q → ne (sym q))))
 
-    val : ∀ μ → regionV (stIn μ (base g + d) k v) (base g) (nB (rgW g)) ≡ insert (8 * d) (8 * k) v (regionV μ (base g) (nB (rgW g)))
+    val : ∀ μ → regionV (stIn μ (base g + d) k v) (base g) (nB (rgW g)) ≡ insert ((ℕ.suc cp) * d) ((ℕ.suc cp) * k) v (regionV μ (base g) (nB (rgW g)))
     val μ = store-in μ (base g) (nB (rgW g)) d k v (base-lim g gi) le
 
     store-var : ∀ {ds σ τ} → SR ds σ τ
               → SR (dropName (rgName g) ds) (st (regs σ) (stIn (bytes σ) (base g + d) k v))
-                   (st (write (rgVar g) (insert (8 * d) (8 * k) v (valR σ g)) (regs τ)) (bytes τ))
+                   (st (write (rgVar g) (insert ((ℕ.suc cp) * d) ((ℕ.suc cp) * k) v (valR σ g)) (regs τ)) (bytes τ))
     store-var {ds} {σ} {τ} R =
       subst (λ V → SR (dropName (rgName g) ds) (st (regs σ) (stIn (bytes σ) (base g + d) k v)) (st (write (rgVar g) V (regs τ)) (bytes τ))) (val (bytes σ))
             (assign-var R g gi (stIn (bytes σ) (base g + d) k v) (λ y o → mout (bytes σ) y (proj₁ o))
@@ -296,50 +301,51 @@ module StoreRel (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (sc : SpCfg) (gs
 
   module Merged {ds : List String} {σ τ : St} (R : SR ds σ τ) where
 
-    sh-ev : ∀ W e′ v d → ev τ e′ ≡ just v → v < 2 ^ bits W → 0 < bits W → d * 8 < bits W → (b : Bool) → eqI (+ (d * 8)) (+ 0) ≡ b
-          → ev τ (shiftUp (+ (d * 8)) (ZExt W e′)) ≡ just (shlN (bits W) v (d * 8))
+    sh-ev : ∀ W e′ v d → ev τ e′ ≡ just v → v < 2 ^ bits W → 0 < bits W → d * (ℕ.suc cp) < bits W → (b : Bool) → eqI (+ (d * (ℕ.suc cp))) (+ 0) ≡ b
+          → ev τ (shiftUp (+ (d * (ℕ.suc cp))) (ZExt W e′)) ≡ just (shlN (bits W) v (d * (ℕ.suc cp)))
     sh-ev W e′ v d h v< pos lt True e =
-      trans (cong (ev τ) (if-T′ (eqI (+ (d * 8)) (+ 0)) e))
-            (trans h (cong just (sym (subst (λ z → shlN (bits W) v z ≡ v) (sym (eq0 (d * 8) e)) (shl-0 (bits W) v pos v<)))))
+      trans (cong (ev τ) (if-T′ (eqI (+ (d * (ℕ.suc cp))) (+ 0)) e))
+            (trans h (cong just (sym (subst (λ z → shlN (bits W) v z ≡ v) (sym (eq0 (d * (ℕ.suc cp)) e)) (shl-0 (bits W) v pos v<)))))
     sh-ev W e′ v d h v< pos lt False e =
-      trans (cong (ev τ) (if-F′ (eqI (+ (d * 8)) (+ 0)) e))
-            (trans (cong (λ m → m >>= λ x → map (shlN (bits W) x) (just (mod2 8 (+ (d * 8))))) h)
+      trans (cong (ev τ) (if-F′ (eqI (+ (d * (ℕ.suc cp))) (+ 0)) e))
+            (trans (cong (λ m → m >>= λ x → map (shlN (bits W) x) (just (mod2 8 (+ (d * ℕ.suc cp))))) h)
                    (cong (λ z → just (shlN (bits W) v z)) (mod2-id 8 (NP.<-≤-trans lt (NP.≤-trans (bits-64 W) (NP.m≤m+n 64 192))))))
 
     V<-of : ∀ g → 0 < nB (rgW g) → valR σ g < 2 ^ bits (rgW g)
     V<-of g posG = subst (λ z → valR σ g < 2 ^ z) (sym (bits-nB (rgW g) posG)) (valR-< σ g)
 
     mv-or : ∀ g d e′ v (p : Reg) → In g gs → regW p ≡ widthOf e′ → ev τ e′ ≡ just v → v < 2 ^ bits (widthOf e′)
-          → d * 8 + bits (widthOf e′) ≤ bits (rgW g) → 0 < nB (rgW g) → 0 < nB (widthOf e′) → elem (rgName g) ds ≡ False
-          → ev τ (Bin Or (Bin And (RegE (rgVar g)) (Const (rgW g) (keepOf (subI (pow2 (bitsI (rgW g))) (+ 1)) ((+ (d * 8) HT., p) ∷ []))))
-                         (shiftUp (+ (d * 8)) (ZExt (rgW g) e′)))
-            ≡ just (insert (d * 8) (bits (widthOf e′)) v (valR σ g))
+          → d * (ℕ.suc cp) + bits (widthOf e′) ≤ bits (rgW g) → 0 < nB (rgW g) → 0 < nB (widthOf e′) → elem (rgName g) ds ≡ False
+          → ev τ (Bin Or (Bin And (RegE (rgVar g)) (Const (rgW g) (keepOf (subI (pow2 (bitsI (rgW g))) (+ 1)) ((+ (d * (ℕ.suc cp)) HT., p) ∷ []))))
+                         (shiftUp (+ (d * (ℕ.suc cp))) (ZExt (rgW g) e′)))
+            ≡ just (insert (d * (ℕ.suc cp)) (bits (widthOf e′)) v (valR σ g))
     mv-or g d e′ v p gi pw h v< le posG posw lv =
       trans (cong (λ m → m >>= λ y → just (orW (bits (rgW g)) (andW (bits (rgW g)) (mod2 (bits (rgW g)) (regs τ (rgName g)))
-                                                                   (mod2 (bits (rgW g)) (keepOf (subI (pow2 (bitsI (rgW g))) (+ 1)) ((+ (d * 8) HT., p) ∷ [])))) y))
+                                                                   (mod2 (bits (rgW g)) (keepOf (subI (pow2 (bitsI (rgW g))) (+ 1)) ((+ (d * (ℕ.suc cp)) HT., p) ∷ [])))) y))
                   (sh-ev (rgW g) e′ v d h (vW-of v d (widthOf e′) (rgW g) v< le)
                          (NP.≤-<-trans z≤n (ltd-of d (widthOf e′) (rgW g) posw le)) (ltd-of d (widthOf e′) (rgW g) posw le)
-                         (eqI (+ (d * 8)) (+ 0)) refl))
-            (cong just (trans (cong₂ (λ A M → orW (bits (rgW g)) (andW (bits (rgW g)) A M) (shlN (bits (rgW g)) v (d * 8)))
-                                     (s-var R g gi lv) (mask-eq (rgW g) (d * 8) p))
-                              (subst (λ u → orW (bits (rgW g)) (andW (bits (rgW g)) (valR σ g) (maskN (bits (rgW g)) (d * 8) p)) (shlN (bits (rgW g)) v (d * 8))
-                                            ≡ insert (d * 8) (bits u) v (valR σ g)) pw
-                                     (merge-val (bits (rgW g)) (d * 8) p (valR σ g) v (V<-of g posG)
-                                                (subst (λ u → v < 2 ^ bits u) (sym pw) v<) (subst (λ u → d * 8 + bits u ≤ bits (rgW g)) (sym pw) le)))))
+                         (eqI (+ (d * (ℕ.suc cp))) (+ 0)) refl))
+            (cong just (trans (cong₂ (λ A M → orW (bits (rgW g)) (andW (bits (rgW g)) A M) (shlN (bits (rgW g)) v (d * (ℕ.suc cp))))
+                                     (s-var R g gi lv) (mask-eq (rgW g) (d * (ℕ.suc cp)) p))
+                              (subst (λ u → orW (bits (rgW g)) (andW (bits (rgW g)) (valR σ g) (maskN (bits (rgW g)) (d * (ℕ.suc cp)) p)) (shlN (bits (rgW g)) v (d * (ℕ.suc cp)))
+                                            ≡ insert (d * (ℕ.suc cp)) (bits u) v (valR σ g)) pw
+                                     (merge-val (bits (rgW g)) (d * (ℕ.suc cp)) p (valR σ g) v (V<-of g posG)
+                                                (subst (λ u → v < 2 ^ bits u) (sym pw) v<) (subst (λ u → d * (ℕ.suc cp) + bits u ≤ bits (rgW g)) (sym pw) le)))))
 
     -- merged, at d bytes into the region: the region's number with the
     -- value's bytes there.
     merged-ev : ∀ g d e′ v → In g gs → ev τ e′ ≡ just v → v < 2 ^ bits (widthOf e′) → d + nB (widthOf e′) ≤ nB (rgW g) → 0 < nB (widthOf e′)
               → (b : Bool) → eqW (widthOf e′) (rgW g) ≡ b → (b || not (elem (rgName g) ds)) ≡ True
-              → ev τ (merged g (+ (d * 8)) e′) ≡ just (insert (8 * d) (8 * nB (widthOf e′)) v (valR σ g))
+              → ev τ (merged g (+ (d * (ℕ.suc cp))) e′) ≡ just (insert ((ℕ.suc cp) * d) ((ℕ.suc cp) * nB (widthOf e′)) v (valR σ g))
     merged-ev g d e′ v gi h v< le posw True e lv =
       trans (cong (ev τ) (if-T′ (eqW (widthOf e′) (rgW g)) e))
-            (trans h (cong just (sym (subst (λ z → insert (8 * z) (8 * nB (widthOf e′)) v (valR σ g) ≡ v)
+            (trans h (cong just (sym (subst (λ z → insert ((ℕ.suc cp) * z) ((ℕ.suc cp) * nB (widthOf e′)) v (valR σ g) ≡ v)
                                             (sym (cancel0 d (nB (rgW g)) (subst (λ u → d + nB u ≤ nB (rgW g)) (eqW-sound (widthOf e′) (rgW g) e) le)))
-                                            (ins0 (8 * nB (widthOf e′)) v (valR σ g)
+                                            (subst (λ o → insert o ((ℕ.suc cp) * nB (widthOf e′)) v (valR σ g) ≡ v) (sym (NP.*-zeroʳ (ℕ.suc cp)))
+                                             (ins0 ((ℕ.suc cp) * nB (widthOf e′)) v (valR σ g)
                                                   (subst (λ z → v < 2 ^ z) (bits-nB (widthOf e′) posw) v<)
-                                                  (subst (λ u → valR σ g < 2 ^ (8 * nB u)) (sym (eqW-sound (widthOf e′) (rgW g) e)) (valR-< σ g)))))))
+                                                  (subst (λ u → valR σ g < 2 ^ ((ℕ.suc cp) * nB u)) (sym (eqW-sound (widthOf e′) (rgW g) e)) (valR-< σ g))))))))
     merged-ev g d e′ v gi h v< le posw False e lv =
       trans (cong (ev τ) (if-F′ (eqW (widthOf e′) (rgW g)) e))
             (trans (mv-or g d e′ v (MkReg (primStringToList "") (widthOf e′)) gi refl h v< (le8 d (widthOf e′) (rgW g) posw (gpos g gi) le) (gpos g gi) posw (nt _ lv))
-                   (cong just (cong₂ (λ a b → insert a b v (valR σ g)) (NP.*-comm d 8) (bits-nB (widthOf e′) posw))))
+                   (cong just (cong₂ (λ a b → insert a b v (valR σ g)) (NP.*-comm d (ℕ.suc cp)) (bits-nB (widthOf e′) posw))))

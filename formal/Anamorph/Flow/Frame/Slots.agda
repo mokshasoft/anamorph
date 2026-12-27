@@ -11,19 +11,27 @@
 -- store inside one merges into them. The check: sp0 is read only as the
 -- address sp0 + c of a load or a store (the frame never escapes); every
 -- such access is inside one region or apart from all; the regions are
--- apart, of a width of bytes, their names new and one each; and each
+-- apart, of a width of cells, their names new and one each; and each
 -- region is at or above the depth of every call (a callee's frame and its
 -- return address are below it). Where the check fails the function is
--- left as it was.
-module Anamorph.Flow.Frame.Slots where
-
+-- left as it was. Offsets and sizes are in the memory's cells, of u bits
+-- (the ISA's address unit: 8, but 16 on the word-addressed C28x).
 open import Haskell.Prelude hiding (Eq)
+
+module Anamorph.Flow.Frame.Slots (u : Integer) where
+
+-- (agda2hs gives every function the module's parameter, the cell's bits;
+-- a clause that does not read it is no mistake of the code)
+{-# FOREIGN AGDA2HS
+{-# OPTIONS_GHC -Wno-unused-matches #-}
+#-}
+
 open import Haskell.Data.Maybe using (isJust)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.EvalI using (bitsI; mod2I; signedI)
-open import Anamorph.Prim using (divI; pow2; addI; subI; mulI; leI; ltI; eqI)
+open import Anamorph.Prim using (divI; modI; pow2; addI; subI; mulI; leI; ltI; eqI)
 open import Anamorph.Flow.Live
 open import Anamorph.Flow.Prop using (regsOf; mapStmtE; mapTerm)
 open import Anamorph.Flow.Sep using (keepOf)
@@ -31,26 +39,13 @@ open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; sp0Name; sp0Of; constOf; mapE; regsIn)
 open import Anamorph.Flow.FixCall using (nameOff; isSlot)
 open import Anamorph.Prim.Names using (memberM)
+-- (the types: of no cell)
+open import Anamorph.Flow.Frame.Slots.Types public
 
--- A region of the frame that is a variable: sp0 + rgOff, rgW wide.
-record Region : Set where
-  no-eta-equality
-  constructor MkRegion
-  field
-    rgOff  : Integer
-    rgW    : W
-    rgName : String
-open Region public
-{-# COMPILE AGDA2HS Region #-}
-
-rgVar : Region → Reg
-rgVar g = MkReg (rgName g) (rgW g)
-{-# COMPILE AGDA2HS rgVar #-}
-
--- A width's bytes (none for a flag, which no slot is).
+-- A width's cells: none where its bits are not a whole number of cells
+-- (a flag, which no slot is; a byte, where a cell is wider).
 bytesOf : W → Integer
-bytesOf W1 = 0
-bytesOf w  = divI (bitsI w) 8
+bytesOf w = if eqI (modI (bitsI w) u) 0 then divI (bitsI w) u else 0
 {-# COMPILE AGDA2HS bytesOf #-}
 
 rgEnd : Region → Integer
@@ -85,7 +80,7 @@ fitTo w v x = if eqW w v then x else Trunc w x
 
 -- A load of w bits at sp0 + c, inside g: g's bits there.
 loadOf : Region → W → Integer → Expr
-loadOf g w c = fitTo w (rgW g) (shiftBy (mulI (subI c (rgOff g)) 8) (RegE (rgVar g)))
+loadOf g w c = fitTo w (rgW g) (shiftBy (mulI (subI c (rgOff g)) u) (RegE (rgVar g)))
 {-# COMPILE AGDA2HS loadOf #-}
 
 loadAt : SpCfg → List Region → W → Expr → Maybe Expr
@@ -129,41 +124,13 @@ merged g sh e =
 {-# COMPILE AGDA2HS merged #-}
 
 storeOf : Region → Integer → Expr → Stmt
-storeOf g c e = Assign (rgVar g) (merged g (mulI (subI c (rgOff g)) 8) e)
+storeOf g c e = Assign (rgVar g) (merged g (mulI (subI c (rgOff g)) u) e)
 {-# COMPILE AGDA2HS storeOf #-}
 
 storeAtR : SpCfg → List Region → Expr → Expr → Maybe Stmt
 storeAtR sc gs a e =
   maybe Nothing (λ c → maybe Nothing (λ g → Just (storeOf g c e)) (regionAt gs c (bytesOf (widthOf e)))) (slotOff sc a)
 {-# COMPILE AGDA2HS storeAtR #-}
-
--- The slots a call's callee reads, by its target, convention and depth:
--- each at sp0 plus an offset of the caller's, and the argument register
--- it is given as (step 3c; Frame.hs's, Link checks them against the
--- callee's reads).
-StkOf : Set
-StkOf = Expr → Conv → Integer → List (Integer × Reg)
-{-# COMPILE AGDA2HS StkOf #-}
-
--- Frame.hs's three lists (step 3c): a call's slot arguments; the slots a
--- call's callee leaves results in, at the caller's offsets, and the
--- result register each is (a hand written helper's, the C28x's); the
--- slots this function leaves results in, each a return's value.
-record FrameIO : Set where
-  no-eta-equality
-  constructor MkFrameIO
-  field
-    fiStk    : StkOf
-    fiGot    : StkOf
-    fiLeaves : List (Integer × Reg)
-    -- the regions dead at each block's start (named): a call's slots
-    -- overlap them, and nothing reads them till a store of the whole
-    fiDead   : List (Integer × List String)
-    -- its own slots, its callers': the stack arguments it reads and the
-    -- results it leaves there (offsets from sp0, widths)
-    fiOwn    : List (Integer × W)
-open FrameIO public
-{-# COMPILE AGDA2HS FrameIO #-}
 
 -- A call's depth: its `@sp` argument's constant, of 64 bits (Frame.Sp's:
 -- the callee's entry is the depth's 64-bit value from sp0, which the
@@ -612,11 +579,11 @@ ptrOk _       _    (Const _ _) = True
 ptrOk pointed isC2 _           = not (any isC2 pointed)
 {-# COMPILE AGDA2HS ptrOk #-}
 
--- a slot argument a callee can be given: of whole bytes, not far above the
+-- a slot argument a callee can be given: of whole cells, not far above the
 -- call's stack pointer (its bytes, past the return address the call
 -- pushes, wrap no stack pointer's address space of 32 bits or more)
 slotFits : (Conv → Integer) → Integer → Conv → Integer × Reg → Bool
-slotFits push k c cr = not (eqW (regW (snd cr)) W1) && leI 0 (push c) && ltI (addI (subI (fst cr) k) (push c)) 1048576
+slotFits push k c cr = ltI 0 (bytesOf (regW (snd cr))) && leI 0 (push c) && ltI (addI (subI (fst cr) k) (push c)) 1048576
 {-# COMPILE AGDA2HS slotFits #-}
 
 -- a call of no depth: no callee has slots of its own (none could be
@@ -731,9 +698,7 @@ outTargets entry bs = filter (λ a → not (blockAt bs a)) (entry ∷ concatMap 
 -- function of (1) passes the program's check of its calls (linkOk); no call of a function of (2) reaches a function with slots of
 -- its own (a caller of (2) passes no slot and takes none back: D10); no
 -- two functions at one entry.
-ProgFn : Set
-ProgFn = Integer × (List Block × Maybe (List Region × FrameIO))
-{-# COMPILE AGDA2HS ProgFn #-}
+-- (ProgFn: a function of the program, Anamorph.Flow.Frame.Slots.Types)
 
 progKeys : List ProgFn → List Integer
 progKeys fs = map fst fs

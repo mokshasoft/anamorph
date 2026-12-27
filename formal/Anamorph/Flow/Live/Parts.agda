@@ -53,7 +53,7 @@ import Anamorph.IR.Simplify.Value.Base as VB
 open UsedFacts
 
 -- The float operations of the liveness's evaluator are the model's.
-record FloatsOK (cfg : LiveCfg) (F : Floats) : Set where
+record FloatsOK (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) : Set where
   field
     fl : ∀ σ → FloatLaws (mach F σ)
     fa : ∀ σ → FloatsAgree (mach F σ) (lcMachine cfg)
@@ -143,7 +143,7 @@ elem-map g n (x ∷ xs) t = elem-map′ g n x xs (elem-map g n xs) (∈-∷ n (g
 -- ---------------------------------------------------------------------------
 -- The parts, one after another
 
-module PartsOK (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
+module PartsOK (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World) (FO : FloatsOK cfg F) where
   open RegFile RF
   open Run cfg F RF Wd
   open Steps cfg F RF Wd Wd′

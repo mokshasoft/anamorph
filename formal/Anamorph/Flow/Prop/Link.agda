@@ -86,7 +86,7 @@ import Anamorph.Flow.Prop.Theorem as PT
 open import Anamorph.Prim.Names using (emptyNM; AddrMap)
 open import Data.Maybe.Base using (Maybe; nothing; _>>=_)
 
-module PropLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func) (pc : PropCfg)
+module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func) (pc : PropCfg)
   -- what a call depends on (CallDep's laws of the model), of the input
   (selfPart : SelfPart cfg)
   -- the kept flags, listed; FreshOK's laws of propagation's names (Entry)

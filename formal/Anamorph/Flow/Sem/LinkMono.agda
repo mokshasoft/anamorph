@@ -26,7 +26,7 @@ open import Anamorph.Flow.Sem.LinkP using (module LinkP)
 open import Anamorph.Prim.Names using (lookupM)
 import Haskell.Prim.Maybe as HM
 
-module LinkMono (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (cfgQ : LiveCfg) (RFQof : ℕ → RegFile cfgQ) (P : Proto) (E : Env)
+module LinkMono (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (cfgQ : LiveCfg) (RFQof : ℕ → RegFile cfgQ) (P : Proto) (E : Env cp)
   (progP progQ : List Func) (G : Set) (Site : Set)
   (CallR   : ℕ → G → Site → ℕ → Conv → St → List Reg → List ℕ → St → List Reg → List ℕ → Set)
   (EntryR  : ℕ → G → St → St → Set)

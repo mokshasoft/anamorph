@@ -205,7 +205,7 @@ open SepGives public
 
 -- The machine, whose views overlap, and the variables, each name its own,
 -- for one register model's views: the register files' laws.
-record SepModel (sc : SepCfg) (F : Floats) (cfgO cfgF : LiveCfg) (RFo : RegFile cfgO) (RFf : RegFile cfgF) : Set₁ where
+record SepModel (sc : SepCfg) {cp : ℕ} (F : Floats cp) (cfgO cfgF : LiveCfg) (RFo : RegFile cfgO) (RFf : RegFile cfgF) : Set₁ where
   field
     sfl : ∀ σ → FloatLaws (mach F σ)
     sfa : ∀ σ → FloatsAgree (mach F σ) (scMachine sc)
@@ -244,7 +244,7 @@ record SepModel (sc : SepCfg) (F : Floats) (cfgO cfgF : LiveCfg) (RFo : RegFile 
     part-whole : ∀ {u u′ o p} → u ∈V viewsOf sc → u′ ∈V viewsOf sc → In (+ o HT., p) (vParts u) → ¬ (regName p ≡ wn u′)
 
 -- The laws, and the calls of one world in each.
-record SepWorld (sc : SepCfg) (F : Floats) : Set₁ where
+record SepWorld (sc : SepCfg) {cp : ℕ} (F : Floats cp) : Set₁ where
   field
     cfgO cfgF : LiveCfg
     RFo : RegFile cfgO
@@ -290,7 +290,7 @@ nlt-F : ∀ i W (b : Bool) → (i <ᵇ W) ≡ b → ¬ (i < W) → (i <ᵇ W) �
 nlt-F i W false e n = e
 nlt-F i W true  e n = ⊥-elim (n (NP.<ᵇ⇒< i W (≡-T e)))
 
-module Rels (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+module Rels (sc : SepCfg) {cp : ℕ} (F : Floats cp) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
   open SepModel M
 
   VS : List View

@@ -102,7 +102,7 @@ record Links (cfg : LiveCfg) (pc : PropCfg) : Set where
     l-split-w  : ∀ w r h hs → lcRegAt cfg w ≡ HM.Just r → lcSplit cfg w ≡ h ∷ hs → sumW cfg (h ∷ hs) ≡ bits (regW r)
 open Links public
 
-module Assign (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World)
+module Assign (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World)
               (FK : Copy.FreshOK cfg pc F RF Wd) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
               -- (what withSplits adds holds: Prop.Splits)
               (SP : ∀ {asg env σ₁ σ₂} → Rels.Keeps cfg pc F RF asg env σ₁ σ₂ → Rels.Keeps cfg pc F RF asg (withSplits pc env) σ₁ σ₂)

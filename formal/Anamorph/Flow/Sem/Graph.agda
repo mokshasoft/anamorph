@@ -46,7 +46,7 @@ data Final : Set where
   fOut : Integer → St → Final
   fCut : Final
 
-module GraphCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module GraphCore (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open Run cfg F RF Wd
 
   data Go (σ : St) : Term → Next → Set where
@@ -81,6 +81,6 @@ module GraphCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wh
       tEnd : ∀ {σ} → Then bs goEnd σ [] (fEnd σ)
 
 -- As Flow.Sem's Run: the constructors those of every world.
-module Graph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Graph (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open GraphCore cfg F RF Wd public hiding (gRet; gEnd; gFall; gGoto; gIfT; gIfF; gSw; rCut; rStop; rStopIn; rOut; rBlock; tTo; tRet; tEnd)
   open GraphCore cfg F RF public using (gRet; gEnd; gFall; gGoto; gIfT; gIfF; gSw; rCut; rStop; rStopIn; rOut; rBlock; tTo; tRet; tEnd)

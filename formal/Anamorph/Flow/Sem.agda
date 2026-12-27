@@ -70,8 +70,10 @@ record St : Set where
     bytes : ℕ → ℤ
 open St public
 
--- The float operations, as Anamorph.IR.Eval's machine has them.
-record Floats : Set where
+-- The float operations, as Anamorph.IR.Eval's machine has them, of a
+-- machine whose memory's cell has cp + 1 bits (cp: 7, but 15 on the
+-- word-addressed C28x).
+record Floats (cp : ℕ) : Set where
   field
     fpArith : FpOp → ℕ → ℕ → ℕ → Maybe ℕ
     fpRel   : FpRel → ℕ → ℕ → ℕ → Maybe Bool
@@ -80,9 +82,9 @@ record Floats : Set where
     fpFun-<   : ∀ {o x r} → fpFun o x ≡ just r → r < 2 ^ 64
 open Floats public
 
-mach : Floats → St → Machine
-mach F σ = record
-  { reg = regs σ ; byte = bytes σ
+mach : ∀ {cp} → Floats cp → St → Machine
+mach {cp} F σ = record
+  { reg = regs σ ; byte = bytes σ ; cellP = cp
   ; fpArith = fpArith F ; fpRel = fpRel F ; fpFun = fpFun F
   ; fpArith-< = fpArith-< F ; fpFun-< = fpFun-< F }
 
@@ -249,11 +251,13 @@ open World public
 -- A store of `w` bits at `a`: w/8 bytes (at least one), little-endian,
 -- each at an address reduced to 64 bits (Anamorph.IR.Eval's load, the
 -- other way).
-putByte : ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
-putByte a v i m x = if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + (((v / 2 ^ (8 ℕ.* i)) ⦃ m^n≢0 2 (8 ℕ.* i) ⦄) % 256) else m x
+-- A store of w bits at a: w/c cells of c bits (at least one), little
+-- endian (cp: a cell's bits less one, Floats' cellP).
+putByte : ℕ → ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
+putByte cp a v i m x = if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + ((((v / 2 ^ (suc cp ℕ.* i)) ⦃ m^n≢0 2 (suc cp ℕ.* i) ⦄) % 2 ^ suc cp) ⦃ m^n≢0 2 (suc cp) ⦄) else m x
 
-storeAt : ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
-storeAt w a v μ = foldr (putByte a v) μ (upTo (ℕ._⊔_ 1 (w / 8)))
+storeAt : ℕ → ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
+storeAt cp w a v μ = foldr (putByte cp a v) μ (upTo (ℕ._⊔_ 1 (w / suc cp)))
 
 -- A call's results (each the callee's register and the caller's variable
 -- it is given to): after the callee returns, each variable is set to its
@@ -304,7 +308,7 @@ module Results (cfg : LiveCfg) (RF : RegFile cfg) where
   put-frame σc (r ∷ rs) σ n h =
     trans (put-frame σc rs _ n (λ r′ i → h r′ (in-there i))) (frame (resVar r) (resVal σc r) (regs σ) n (h r in-here))
 
-module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module RunCore (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open RegFile RF
   open Results cfg RF public
 
@@ -334,7 +338,7 @@ module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wher
   data Exec1 : St → Stmt → St → List Event → Set where
     xAssign : ∀ {σ r e v} → evalS σ e ≡ just v → Fits r → Exec1 σ (Assign r e) (setReg r v σ) []
     xStore  : ∀ {σ a e x v} → evalS σ a ≡ just x → evalS σ e ≡ just v
-            → Exec1 σ (Store a e) (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) []
+            → Exec1 σ (Store a e) (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) []
     xCall   : ∀ {σ σ′ t c args rs tv avs ev} → evalS σ t ≡ just tv → evalAll σ (map argVal args) ≡ just avs
             → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σ′ ev
             → (∀ x → In x rs → Fits (resVar x)) → Exec1 σ (Call t c args rs) (afterCall rs σ′) ev
@@ -359,12 +363,12 @@ module RunCore (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) wher
 -- The runs in a world, their constructors those of every world (a proof
 -- about two worlds, the input's and the output's, builds runs in both with
 -- the same names).
-module Run (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Run (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open RunCore cfg F RF Wd public hiding (xAssign; xStore; xCall; xComment; xIntrinsic; xNil; xCons; xCallCut; cHere; cThere)
   open RunCore cfg F RF public using (xAssign; xStore; xCall; xComment; xIntrinsic; xNil; xCons; xCallCut; cHere; cThere)
 
 -- Runs one after another, in any world.
-module RunL (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) where
+module RunL (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) where
   open import Relation.Binary.PropositionalEquality using (subst; sym)
   open import Data.List.Properties using (++-assoc)
 
@@ -387,13 +391,13 @@ module RunL (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) where
     subst (Run.ExecCut cfg F RF W _ (s ∷ (ss ++ _))) (sym (++-assoc e₁ e₂ e′)) (RunCore.cThere x (exec-cut-++ xs y))
 
 -- A store on memories that agree gives memories that agree.
-putByte-cong : ∀ a v i (m₁ m₂ : ℕ → ℤ) x → m₁ x ≡ m₂ x → putByte a v i m₁ x ≡ putByte a v i m₂ x
-putByte-cong a v i m₁ m₂ x h =
-  cong (λ z → if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + (((v / 2 ^ (8 ℕ.* i)) ⦃ m^n≢0 2 (8 ℕ.* i) ⦄) % 256) else z) h
+putByte-cong : ∀ cp a v i (m₁ m₂ : ℕ → ℤ) x → m₁ x ≡ m₂ x → putByte cp a v i m₁ x ≡ putByte cp a v i m₂ x
+putByte-cong cp a v i m₁ m₂ x h =
+  cong (λ z → if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + ((((v / 2 ^ (suc cp ℕ.* i)) ⦃ m^n≢0 2 (suc cp ℕ.* i) ⦄) % 2 ^ suc cp) ⦃ m^n≢0 2 (suc cp) ⦄) else z) h
 
-puts-same : ∀ a v (μ₁ μ₂ : ℕ → ℤ) → (∀ x → μ₁ x ≡ μ₂ x) → ∀ is x → foldr (putByte a v) μ₁ is x ≡ foldr (putByte a v) μ₂ is x
-puts-same a v μ₁ μ₂ h []       x = h x
-puts-same a v μ₁ μ₂ h (i ∷ is) x = putByte-cong a v i (foldr (putByte a v) μ₁ is) (foldr (putByte a v) μ₂ is) x (puts-same a v μ₁ μ₂ h is x)
+puts-same : ∀ cp a v (μ₁ μ₂ : ℕ → ℤ) → (∀ x → μ₁ x ≡ μ₂ x) → ∀ is x → foldr (putByte cp a v) μ₁ is x ≡ foldr (putByte cp a v) μ₂ is x
+puts-same cp a v μ₁ μ₂ h []       x = h x
+puts-same cp a v μ₁ μ₂ h (i ∷ is) x = putByte-cong cp a v i (foldr (putByte cp a v) μ₁ is) (foldr (putByte cp a v) μ₂ is) x (puts-same cp a v μ₁ μ₂ h is x)
 
-storeAt-same : ∀ (μ₁ μ₂ : ℕ → ℤ) → (∀ x → μ₁ x ≡ μ₂ x) → ∀ w a v x → storeAt w a v μ₁ x ≡ storeAt w a v μ₂ x
-storeAt-same μ₁ μ₂ h w a v x = puts-same a v μ₁ μ₂ h (upTo (ℕ._⊔_ 1 (w / 8))) x
+storeAt-same : ∀ cp (μ₁ μ₂ : ℕ → ℤ) → (∀ x → μ₁ x ≡ μ₂ x) → ∀ w a v x → storeAt cp w a v μ₁ x ≡ storeAt cp w a v μ₂ x
+storeAt-same cp μ₁ μ₂ h w a v x = puts-same cp a v μ₁ μ₂ h (upTo (ℕ._⊔_ 1 (w / suc cp))) x

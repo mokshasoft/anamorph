@@ -43,7 +43,7 @@ choose-sim Q False pass bs _ e = e
 and-r : ∀ a b → (a && b) ≡ True → b ≡ True
 and-r True b h = h
 
-module DseStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
+module DseStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (FO : FloatsOK cfg F)
                 (progP progQ : List Func)
                 (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False)
                 (ra : ResRegsOf cfg) (selfPart : SelfPart cfg) where

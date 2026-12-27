@@ -32,7 +32,7 @@ fixF sigs f = MkFunc (fEntry f) (fixBlocks sigs (fBlocks f)) (fRets f)
 fix-tgt : ∀ sigs f → TargetsIn (fEntry f) (fBlocks f) (fBlocks (fixF sigs f))
 fix-tgt sigs f = map-blk (fEntry f) (fBlocks f) (fixB sigs) (λ b x j → j)
 
-module FixLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env)
+module FixLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp)
                (progP progQ : List Func)
                (spMach : regName (pSp P) ∈N lcAll cfg)
                (spNV : pVirtual P (regName (pSp P)) ≡ False)

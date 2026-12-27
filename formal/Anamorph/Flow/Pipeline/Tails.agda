@@ -139,7 +139,7 @@ module VersionsT (ps : Passes)
 -- ---------------------------------------------------------------------------
 -- A program's TailsOK, of another file whose call clobbers the same
 
-module TailsCfg (cfgO cfgF : LiveCfg) (F : Floats) (RFo : ℕ → RegFile cfgO) (RFf : ℕ → RegFile cfgF) (P : Proto) (E : Env)
+module TailsCfg (cfgO cfgF : LiveCfg) {cp : ℕ} (F : Floats cp) (RFo : ℕ → RegFile cfgO) (RFf : ℕ → RegFile cfgF) (P : Proto) (E : Env cp)
                 (clob : lcClobbers cfgO (Std []) ≡ lcClobbers cfgF (Std [])) (prog : List Func) where
   module O = TailsOf.Of cfgO F RFo P E prog
   module Fl = TailsOf.Of cfgF F RFf P E prog

@@ -7,6 +7,7 @@
 -- alone (plan 0.16, section 3): a store keeps the bindings of such.
 module Anamorph.Flow.Prop.Mem where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude using (Bool; True; False; _||_)
 open import Data.Bool.Base using (if_then_else_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
@@ -27,7 +28,7 @@ or-F₁ False b h = refl
 or-F₂ : ∀ (a b : Bool) → (a || b) ≡ False → b ≡ False
 or-F₂ False b h = h
 
-module NoMem (F : Floats) (σ₁ σ₂ : St) (hr : ∀ n → regs σ₁ n ≡ regs σ₂ n) where
+module NoMem {cp : ℕ} (F : Floats cp) (σ₁ σ₂ : St) (hr : ∀ n → regs σ₁ n ≡ regs σ₂ n) where
   private
     module E₁ = Meaning (mach F σ₁)
     module E₂ = Meaning (mach F σ₂)

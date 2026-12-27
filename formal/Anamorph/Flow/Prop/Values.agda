@@ -8,6 +8,7 @@
 -- type (plan 0.16, section 3).
 module Anamorph.Flow.Prop.Values where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude hiding (Eq; _>>=_; map; Maybe; Just; Nothing; _,_; _×_; _,_,_)
 open import Haskell.Prim using (magic)
 open import Data.Maybe.Base using (Maybe; just; nothing)
@@ -38,7 +39,7 @@ open import Anamorph.Flow.Prop.Rel
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
 
-module PropValues (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg)
+module PropValues (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg)
               (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg) where
   open RegFile RF
   open Rels cfg pc F RF

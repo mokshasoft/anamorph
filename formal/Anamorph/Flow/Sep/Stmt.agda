@@ -56,7 +56,7 @@ rin here      = in-here
 rin (there t) = in-there (rin t)
 
 -- What a statement asks, of the register model alone.
-module StmtOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+module StmtOKs (sc : SepCfg) {cp : ℕ} (F : Floats cp) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
   open Reads sc F M using (WOK)
 
   -- What a statement asks: its expressions typed, the registers it reads
@@ -85,7 +85,7 @@ module StmtOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile c
   StmtOK (Comment _)        = ⊤
   StmtOK (Todo _ _)         = ⊤
 
-module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+module SepStmts (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Reads sc F (SepWorld.model SW) using (E; CA; WOK; w-part; w-whole; WholeOK; readsIn-v; fvOf; fv-t; reg-same; stale-no)
@@ -268,13 +268,13 @@ module SepStmts (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
   -- A store.
   st-store : ∀ {h σ τ a e x v} → SRel h σ τ → StmtOK (Store a e) → RO.evalS σ a ≡ just x → RO.evalS σ e ≡ just v
            → (P : Pre σ τ (a ∷ e ∷ []) (syncFor mi VS h (a ∷ e ∷ [])))
-           → StOK (st (regs σ) (storeAt (bits (widthOf e)) x v (bytes σ))) τ (stmtS sc VS h (Store a e)) []
+           → StOK (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ (stmtS sc VS h (Store a e)) []
   st-store {h} {σ} {τ} {a} {e} {x} {v} R (oka , oke) ea ee P = record
-    { t-τ   = st (regs (p-τ P)) (storeAt (bits (widthOf (readsIn mi VS (snd (syncFor mi VS h (a ∷ e ∷ []))) e))) x v (bytes (p-τ P)))
+    { t-τ   = st (regs (p-τ P)) (storeAt cp (bits (widthOf (readsIn mi VS (snd (syncFor mi VS h (a ∷ e ∷ []))) e))) x v (bytes (p-τ P)))
     ; t-ex  = fin-ex (p-ex P) (RF.xStore (rd-v (p-rel P) a oka (p-wh P a in-here) ea) (rd-v (p-rel P) e oke (p-wh P e (in-there in-here)) ee))
     ; t-rel = record
-        { r-mem   = λ m → trans (storeAt-same (bytes σ) (bytes (p-τ P)) (r-mem (p-rel P)) (bits (widthOf e)) x v m)
-                                (cong (λ w → storeAt (bits w) x v (bytes (p-τ P)) m) (sym (wq (p-τ P) (snd (syncFor mi VS h (a ∷ e ∷ []))) e (e-t oke))))
+        { r-mem   = λ m → trans (storeAt-same cp (bytes σ) (bytes (p-τ P)) (r-mem (p-rel P)) (bits (widthOf e)) x v m)
+                                (cong (λ w → storeAt cp (bits w) x v (bytes (p-τ P)) m) (sym (wq (p-τ P) (snd (syncFor mi VS h (a ∷ e ∷ []))) e (e-t oke))))
         ; r-oth   = r-oth (p-rel P)
         ; r-part  = r-part (p-rel P)
         ; r-whole = r-whole (p-rel P)

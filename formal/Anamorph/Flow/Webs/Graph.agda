@@ -92,7 +92,7 @@ hold-imp x Gone       (Full k)   () h
 hold-imp x Gone       (Part k w) () h
 
 -- What ends alike.
-module WebsGraph (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) (wc : WebCfg) where
+module WebsGraph (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) (wc : WebCfg) where
   open RegFile RF
   open Run cfg F RF Wd
   open Graph cfg F RF Wd

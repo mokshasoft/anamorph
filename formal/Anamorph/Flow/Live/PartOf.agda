@@ -148,7 +148,7 @@ shr-lt W x k h = cong (λ b → Data.Bool.Base.if b then shiftRℕ x k else 0) h
 lt-ᵇ : ∀ {k W} → k < W → (k ℕ.<ᵇ W) ≡ true
 lt-ᵇ {k} {W} lt = T-≡ (NP.<⇒<ᵇ lt)
 
-module Value (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (σ : St) (FL : FloatLaws (mach F σ)) where
+module Value (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (σ : St) (FL : FloatLaws (mach F σ)) where
   open Meaning (mach F σ)
   open RegFile RF
   open VW (mach F σ) FL using (resize-ok)

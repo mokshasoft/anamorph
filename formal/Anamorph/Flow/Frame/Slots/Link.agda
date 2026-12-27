@@ -13,7 +13,12 @@
 -- caller's, and the caller's regions above the call's base but the slots
 -- the call passes and takes back (`enterG`); what the input's callee
 -- keeps of it, the keep lemma.
-module Anamorph.Flow.Frame.Slots.Link where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList)
 import Haskell.Prelude as HP
@@ -35,10 +40,10 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
-open import Anamorph.Flow.Frame.Slots.Expr using (module SRDef)
-open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (module SRDef)
+open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleE)
 open import Anamorph.Flow.Sem.Prog using (realArgs; ext)
 open import Anamorph.Flow.Sem using (callGs; callGv; module Results)
 open import Anamorph.Prim.Names.Maps using (In; lookup-in)
@@ -50,44 +55,44 @@ open import Anamorph.Flow.Live using (lcOverlaps; lcSigs; lcClobbers)
 open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Sem using (sigAt; done; cut; module Run; module RunCore; World)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fOut; fRet; fEnd; fCut; goTo)
-open import Anamorph.Flow.Frame.Slots.Ints using (nB; &&-l; &&-r; all-in; bits-nB)
-open import Anamorph.Flow.Frame.Slots.Region using (regionV; regB<)
-open import Anamorph.Flow.Frame.Slots.Bytes using (byteN; sumB-lt)
+open import Anamorph.Flow.Frame.Slots.Ints cp using (nB; &&-l; &&-r; all-in; bits-nB)
+open import Anamorph.Flow.Frame.Slots.Region cp using (regionV; regB<)
+open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN; sumB-lt)
 open import Haskell.Prim using (magic)
 open import Anamorph.Prim.Names.Laws using (eqS; neqS)
 open import Anamorph.IR.Typing using (bits)
 open import Data.Sum.Base using (_⊎_)
 open import Anamorph.Flow.Sem.Params using (ParamOf; callRegs-in)
 open import Anamorph.Prim.Names.Maps using (in-here; in-there)
-open import Anamorph.Flow.Frame.Slots.Check using (nsp-of; gpos-of; uniq-of; module At)
-open import Anamorph.Flow.Frame.Slots.Expr using (accIdx)
-open import Anamorph.Flow.Frame.Slots.Run using (module RunAcc)
-open import Anamorph.Flow.Frame.Slots.Stale using (module StaleP; module Keep; module StaleS)
+open import Anamorph.Flow.Frame.Slots.Check cp using (nsp-of; gpos-of; uniq-of; module At)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (accIdx)
+open import Anamorph.Flow.Frame.Slots.Run cp using (module RunAcc)
+open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleP; module Keep; module StaleS)
 open import Data.Empty using (⊥-elim)
 import Data.Nat.Properties as NP
 open import Data.Sum.Base using (inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong; cong₂)
 open import Anamorph.Flow.Sem.Prog using () renaming (depthOf to depthP)
-open import Anamorph.Flow.Frame.Slots.Enter using (ps-pt; push-pt; ps-hb; push-hb)
+open import Anamorph.Flow.Frame.Slots.Enter cp using (ps-pt; push-pt; ps-hb; push-hb)
 open import Anamorph.Flow.Sem using (storeAt; st)
-open import Anamorph.Flow.Frame.Slots.Sound using (rw-b; module SlotsSound)
+open import Anamorph.Flow.Frame.Slots.Sound cp using (rw-b; module SlotsSound)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.Flow.Sem using (mach; Event; Name)
 open import Data.Maybe.Base using (_>>=_)
-open import Anamorph.Flow.Frame.Slots.Expr using (module Syn)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (module Syn)
 open import Anamorph.Flow.Sem.LinkP using (module LinkP)
 
-open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Entry using (module SlotsEntry)
-open import Anamorph.Flow.Frame.Slots.Link.Jumps using (module Jumps)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.Entry cp using (module SlotsEntry)
+open import Anamorph.Flow.Frame.Slots.Link.Jumps cp using (module Jumps)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Live using (lcAll)
-open import Anamorph.Flow.Frame.Slots.Link.Leave using (module SlotsLeave)
+open import Anamorph.Flow.Frame.Slots.Link.Leave cp using (module SlotsLeave)
 -- ---------------------------------------------------------------------------
 -- No run of a function closedOk passes ends in a jump out.
 
-module Closed (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Closed (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open Graph cfg F RF Wd
 
   IsOut : Final → Set
@@ -134,7 +139,7 @@ module Closed (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
     no-th bs go tRet    _  _  ()
     no-th bs go tEnd    _  _  ()
 
-module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
   -- Frame.hs's choice: the regions and lists of each function it puts
   -- in case 1 (the program's checks passed: callerSlotsOk)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
@@ -568,7 +573,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
       subst (λ m → EntryAt m a (tailG tv g σ) σ′ (st (regs σ′) (bytes τ))) (sym (tgtN a t2))
         (StaleE.alike (λ _ _ → refl)
            (λ y d → trans (StaleE.a-mem A y (or-lF (Dof g y) _ d)) (sym (tm y)))
-           (λ y → trans (tm y) (trans (StaleE.a-hbσ A y) (cong (λ z → + mod2 8 z) (sym (tm y)))))
+           (λ y → trans (tm y) (trans (StaleE.a-hbσ A y) (cong (λ z → + mod2 (ℕ.suc cp) z) (sym (tm y)))))
            (StaleE.a-hbτ A) ok ok , r0)
 
     extTail : ∀ {tv g σ τ σe} → EntryR tv g σ τ → PP.ExtLeave tv (Std []) (ext E tv [] (mod2 PP.spW (PP.spOf σ)) (bytes σ)) (PP.spOf σ) σ σe

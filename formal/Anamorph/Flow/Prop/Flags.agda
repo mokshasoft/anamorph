@@ -10,6 +10,7 @@
 -- register the function sets but through a binding, and set none.
 module Anamorph.Flow.Prop.Flags where
 
+open import Data.Nat.Base using (ℕ)
 open import Haskell.Prelude hiding (Eq; _>>=_; map; Maybe; Just; Nothing; _,_; _×_; _,_,_; _<_; reverse)
 open import Haskell.Prim using (magic)
 open import Data.Maybe.Base using (Maybe; just; nothing)
@@ -188,7 +189,7 @@ none-nil : ∀ (xs : List A) → (∀ x → In x xs → HP.⊥) → xs ≡ []
 none-nil []       h = refl
 none-nil (x ∷ xs) h = magic (h x in-here)
 
-module Flags (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Flags (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open RegFile RF
   open Rels cfg pc F RF
   open Run cfg F RF Wd

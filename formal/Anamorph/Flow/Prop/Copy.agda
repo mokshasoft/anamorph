@@ -41,7 +41,7 @@ open import Anamorph.Prim.Names.NameMaps
 ∈R-elem r (r ∷ rs) here      = ||-l (elem (regName r) (HP.map regName rs)) (eqS-refl (regName r))
 ∈R-elem r (s ∷ rs) (there t) = ||-r (regName r == regName s) (∈R-elem r rs t)
 
-module Copy (cfg : LiveCfg) (pc : PropCfg) (F : Floats) (RF : RegFile cfg) (Wd : World) where
+module Copy (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
   open RegFile RF
   open Rels cfg pc F RF
   open Run cfg F RF Wd

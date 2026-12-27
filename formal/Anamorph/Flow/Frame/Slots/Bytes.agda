@@ -1,11 +1,15 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- A load as bytes (plan 0.16, framePass's step 3a): where the memory holds
--- bytes (each 0 to 255: `MemOk`, what a machine's memory is), a load of k
--- bytes is their little-endian sum, and its bit 8j + t is bit t of its
--- byte j. The slots' variables are related to the frame's bytes by these.
-module Anamorph.Flow.Frame.Slots.Bytes where
+-- A load as cells (plan 0.16, framePass's step 3a): where the memory holds
+-- cells of c bits (each below 2^c: `MemOk`, what a machine's memory is; c
+-- is 8, but 16 on the word-addressed C28x), a load of k cells is their
+-- little-endian sum, and its bit cj + t is bit t of its cell j. The slots'
+-- variables are related to the frame's cells by these. ("byte": a cell.)
+-- (cp: the cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+
+module Anamorph.Flow.Frame.Slots.Bytes (cp : ℕ) where
 
 open import Data.Bool.Base using (Bool; true; false; _∧_)
 open import Data.Bool.Properties using (∧-identityʳ)
@@ -37,12 +41,16 @@ open import Anamorph.Word.Insert using (ltb-t)
 -- ---------------------------------------------------------------------------
 -- Bytes
 
+-- a cell's bits
+c : ℕ
+c = suc cp
+
 -- A byte's value, as the machine reads it.
 byteN : (ℕ → ℤ) → ℕ → ℕ
-byteN μ a = mod2 8 (μ a)
+byteN μ a = mod2 c (μ a)
 
-byte< : ∀ μ a → byteN μ a < 2 ^ 8
-byte< μ a = mod2-< 8 (μ a)
+byte< : ∀ μ a → byteN μ a < 2 ^ c
+byte< μ a = mod2-< c (μ a)
 
 -- The memory holds bytes.
 MemOk : (ℕ → ℤ) → Set
@@ -51,7 +59,7 @@ MemOk μ = ∀ a → μ a ≡ + byteN μ a
 -- k bytes, little-endian, the lowest first.
 sumB : (ℕ → ℕ) → ℕ → ℕ
 sumB B zero    = 0
-sumB B (suc k) = B 0 + 2 ^ 8 * sumB (B ∘ suc) k
+sumB B (suc k) = B 0 + 2 ^ c * sumB (B ∘ suc) k
 
 -- ---------------------------------------------------------------------------
 -- The value and bits of a sum of bytes
@@ -61,28 +69,29 @@ lt-comb a b m n a< b< =
   NP.<-≤-trans (NP.+-monoˡ-< (m * b) a<)
                (subst (_≤ m * n) (NP.*-suc m b) (NP.*-monoʳ-≤ m b<))
 
-pow8 : ∀ k → 2 ^ 8 * 2 ^ (8 * k) ≡ 2 ^ (8 * suc k)
-pow8 k = trans (sym (NP.^-distribˡ-+-* 2 8 (8 * k))) (cong (2 ^_) (sym (NP.*-suc 8 k)))
+pow8 : ∀ k → 2 ^ c * 2 ^ (c * k) ≡ 2 ^ (c * suc k)
+pow8 k = trans (sym (NP.^-distribˡ-+-* 2 c (c * k))) (cong (2 ^_) (sym (NP.*-suc c k)))
 
-sumB-lt : ∀ B k → (∀ i → B i < 2 ^ 8) → sumB B k < 2 ^ (8 * k)
-sumB-lt B zero    _ = s≤s z≤n
+sumB-lt : ∀ B k → (∀ i → B i < 2 ^ c) → sumB B k < 2 ^ (c * k)
+sumB-lt B zero    _ = subst (λ z → 0 < 2 ^ z) (sym (NP.*-zeroʳ c)) (s≤s z≤n)
 sumB-lt B (suc k) h =
-  subst (sumB B (suc k) <_) (pow8 k) (lt-comb (B 0) (sumB (B ∘ suc) k) (2 ^ 8) (2 ^ (8 * k)) (h 0) (sumB-lt (B ∘ suc) k (h ∘ suc)))
+  subst (sumB B (suc k) <_) (pow8 k) (lt-comb (B 0) (sumB (B ∘ suc) k) (2 ^ c) (2 ^ (c * k)) (h 0) (sumB-lt (B ∘ suc) k (h ∘ suc)))
 
 -- below w bits, a number's bits are its residue's
 bit-low : ∀ w x i → i < w → bitAt x i ≡ bitAt (mod2 w (+ x)) i
 bit-low w x i i< = sym (trans (mod-bit w x i) (trans (cong (bitAt x i ∧_) (ltb-t i w i<)) (∧-identityʳ (bitAt x i))))
 
-eight : ∀ j t → 8 * suc j + t ≡ 8 + (8 * j + t)
-eight j t = trans (cong (_+ t) (NP.*-suc 8 j)) (NP.+-assoc 8 (8 * j) t)
+eight : ∀ j t → c * suc j + t ≡ c + (c * j + t)
+eight j t = trans (cong (_+ t) (NP.*-suc c j)) (NP.+-assoc c (c * j) t)
 
-sumB-bit : ∀ B k j t → (∀ i → B i < 2 ^ 8) → j < k → t < 8 → bitAt (sumB B k) (8 * j + t) ≡ bitAt (B j) t
+sumB-bit : ∀ B k j t → (∀ i → B i < 2 ^ c) → j < k → t < c → bitAt (sumB B k) (c * j + t) ≡ bitAt (B j) t
 sumB-bit B (suc k) zero t h _ t< =
-  trans (bit-low 8 (sumB B (suc k)) t t<) (cong (λ z → bitAt z t) (low-mod 8 (B 0) (sumB (B ∘ suc) k) (h 0)))
+  trans (cong (λ z → bitAt (sumB B (suc k)) (z + t)) (NP.*-zeroʳ c))
+  (trans (bit-low c (sumB B (suc k)) t t<) (cong (λ z → bitAt z t) (low-mod c (B 0) (sumB (B ∘ suc) k) (h 0))))
 sumB-bit B (suc k) (suc j) t h (s≤s j<) t< =
   trans (cong (bitAt (sumB B (suc k))) (eight j t))
-        (trans (sym (div-bit 8 (sumB B (suc k)) (8 * j + t)))
-               (trans (cong (λ z → bitAt z (8 * j + t)) (high-div 8 (B 0) (sumB (B ∘ suc) k) (h 0)))
+        (trans (sym (div-bit c (sumB B (suc k)) (c * j + t)))
+               (trans (cong (λ z → bitAt z (c * j + t)) (high-div c (B 0) (sumB (B ∘ suc) k) (h 0)))
                       (sumB-bit (B ∘ suc) k j t (h ∘ suc) j< t<)))
 
 -- ---------------------------------------------------------------------------
@@ -90,7 +99,7 @@ sumB-bit B (suc k) (suc j) t h (s≤s j<) t< =
 
 -- The load's sum over the byte numbers is, as Eval has it.
 ldF : (ℕ → ℤ) → ℕ → List ℕ → ℤ
-ldF β x is = foldr (λ i s → β (mod2 64 (+ x ℤ.+ + i)) ℤ.* + (2 ^ (8 * i)) ℤ.+ s) (+ 0) is
+ldF β x is = foldr (λ i s → β (mod2 64 (+ x ℤ.+ + i)) ℤ.* + (2 ^ (c * i)) ℤ.+ s) (+ 0) is
 
 -- the byte numbered i from x
 byteFrom : (ℕ → ℤ) → ℕ → (ℕ → ℕ) → ℕ → ℕ
@@ -102,31 +111,31 @@ ld-step b p s = trans (cong (ℤ._+ + s) (sym (ℤP.pos-* b p))) refl
 ring-ld : ∀ b e p s → b * p + (e * p) * s ≡ p * (b + e * s)
 ring-ld = solve 4 (λ b e p s → b :* p :+ (e :* p) :* s := p :* (b :+ e :* s)) refl
 
-arith-ld : ∀ m p b s → p ≡ 2 ^ (8 * m) → b * p + 2 ^ (8 * suc m) * s ≡ 2 ^ (8 * m) * (b + 2 ^ 8 * s)
-arith-ld m p b s e = trans (cong₂ (λ u v → b * u + v * s) e (sym (pow8 m))) (ring-ld b (2 ^ 8) (2 ^ (8 * m)) s)
+arith-ld : ∀ m p b s → p ≡ 2 ^ (c * m) → b * p + 2 ^ (c * suc m) * s ≡ 2 ^ (c * m) * (b + 2 ^ c * s)
+arith-ld m p b s e = trans (cong₂ (λ u v → b * u + v * s) e (sym (pow8 m))) (ring-ld b (2 ^ c) (2 ^ (c * m)) s)
 
 -- (each byte read a byte: MemOk where it reads)
 ld-sum : ∀ β x n (f : ℕ → ℕ) m → (∀ i → i < n → β (mod2 64 (+ x ℤ.+ + f i)) ≡ + byteN β (mod2 64 (+ x ℤ.+ + f i)))
        → (∀ i → f i ≡ m + i)
-       → ldF β x (applyUpTo f n) ≡ + (2 ^ (8 * m) * sumB (byteFrom β x f) n)
-ld-sum β x zero f m mo hf = cong +_ (sym (NP.*-zeroʳ (2 ^ (8 * m))))
+       → ldF β x (applyUpTo f n) ≡ + (2 ^ (c * m) * sumB (byteFrom β x f) n)
+ld-sum β x zero f m mo hf = cong +_ (sym (NP.*-zeroʳ (2 ^ (c * m))))
 ld-sum β x (suc n) f m mo hf =
-  trans (cong₂ (λ u v → u ℤ.* + (2 ^ (8 * f 0)) ℤ.+ v) (mo 0 (s≤s z≤n))
+  trans (cong₂ (λ u v → u ℤ.* + (2 ^ (c * f 0)) ℤ.+ v) (mo 0 (s≤s z≤n))
                (ld-sum β x n (f ∘ suc) (suc m) (λ i i< → mo (suc i) (s≤s i<)) (λ i → trans (hf (suc i)) (NP.+-suc m i))))
-        (trans (ld-step (byteFrom β x f 0) (2 ^ (8 * f 0)) (2 ^ (8 * suc m) * sumB (byteFrom β x (f ∘ suc)) n))
-               (cong +_ (arith-ld m (2 ^ (8 * f 0)) (byteFrom β x f 0) (sumB (byteFrom β x (f ∘ suc)) n) (cong (λ z → 2 ^ (8 * z)) (trans (hf 0) (NP.+-identityʳ m))))))
+        (trans (ld-step (byteFrom β x f 0) (2 ^ (c * f 0)) (2 ^ (c * suc m) * sumB (byteFrom β x (f ∘ suc)) n))
+               (cong +_ (arith-ld m (2 ^ (c * f 0)) (byteFrom β x f 0) (sumB (byteFrom β x (f ∘ suc)) n) (cong (λ z → 2 ^ (c * z)) (trans (hf 0) (NP.+-identityʳ m))))))
 
 -- A load of k bytes at x, each a byte: their sum.
 load-sum : ∀ β x k → (∀ i → i < k → β (mod2 64 (+ x ℤ.+ + i)) ≡ + byteN β (mod2 64 (+ x ℤ.+ + i)))
          → ldF β x (applyUpTo (λ i → i) k) ≡ + sumB (byteFrom β x (λ i → i)) k
-load-sum β x k mo = trans (ld-sum β x k (λ i → i) 0 mo (λ i → refl)) (cong +_ (NP.*-identityˡ (sumB (byteFrom β x (λ i → i)) k)))
+load-sum β x k mo = trans (ld-sum β x k (λ i → i) 0 mo (λ i → refl)) (cong +_ (trans (cong (λ z → 2 ^ z * sumB (byteFrom β x (λ i → i)) k) (NP.*-zeroʳ c)) (NP.*-identityˡ (sumB (byteFrom β x (λ i → i)) k))))
 
 -- ---------------------------------------------------------------------------
 -- A store (Flow.Sem's) as bytes, where its addresses do not pass 2^64
 
 -- the byte numbered i of v
 byteOf : ℕ → ℕ → ℕ
-byteOf v i = ((v / 2 ^ (8 * i)) ⦃ NP.m^n≢0 2 (8 * i) ⦄) % 256
+byteOf v i = (((v / 2 ^ (c * i)) ⦃ NP.m^n≢0 2 (c * i) ⦄) % 2 ^ c) ⦃ NP.m^n≢0 2 c ⦄
 
 putB : ℕ → ℕ → ℕ → (ℕ → ℤ) → (ℕ → ℤ)
 putB a v i m x = if x ≡ᵇ mod2 64 (+ a ℤ.+ + i) then + byteOf v i else m x
@@ -194,14 +203,14 @@ st-off a v μ (suc k) f m x hf lim side =
                 (side-up a m k x side))
 
 -- After a store the memory still holds bytes.
-byteOf< : ∀ v i → byteOf v i < 256
-byteOf< v i = m%n<n ((v / 2 ^ (8 * i)) ⦃ NP.m^n≢0 2 (8 * i) ⦄) 256
+byteOf< : ∀ v i → byteOf v i < 2 ^ c
+byteOf< v i = m%n<n ((v / 2 ^ (c * i)) ⦃ NP.m^n≢0 2 (c * i) ⦄) (2 ^ c) ⦃ NP.m^n≢0 2 c ⦄
 
 putB-ok′ : ∀ a v i m x (b : Bool) → (x ≡ᵇ mod2 64 (+ a ℤ.+ + i)) ≡ b → m x ≡ + byteN m x → putB a v i m x ≡ + byteN (putB a v i m) x
 putB-ok′ a v i m x true e _ =
-  trans (if-T e) (cong +_ (sym (trans (cong (mod2 8) (if-T e)) (mod2-id 8 (byteOf< v i)))))
+  trans (if-T e) (cong +_ (sym (trans (cong (mod2 c) (if-T e)) (mod2-id c (byteOf< v i)))))
 putB-ok′ a v i m x false e ok =
-  trans (if-F e) (trans ok (cong +_ (cong (mod2 8) (sym (if-F e)))))
+  trans (if-F e) (trans ok (cong +_ (cong (mod2 c) (sym (if-F e)))))
 
 -- A byte, after a store: a byte (each byte stored is one).
 st-ok : ∀ a v μ (is : List ℕ) x → μ x ≡ + byteN μ x → stF a v μ is x ≡ + byteN (stF a v μ is) x

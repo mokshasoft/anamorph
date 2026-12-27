@@ -46,8 +46,9 @@ boolOf (Just b) = just b
 natOf-< : ∀ w (m : Maybe ℤ) {r} → natOf w m ≡ just r → r < 2 ^ w
 natOf-< w (Just z) refl = mod2-< w z
 
-floatsOf : MachineI → Floats
-floatsOf m = record
+-- (cp: the memory's cell, its bits less one)
+floatsOf : ∀ cp → MachineI → Floats cp
+floatsOf cp m = record
   { fpArith   = λ o w x y → natOf w (fpArithI m o (+ w) (+ x) (+ y))
   ; fpRel     = λ o w x y → boolOf (fpRelI m o (+ w) (+ x) (+ y))
   ; fpFun     = λ o x → natOf 64 (fpFunI m o (+ x))
@@ -66,15 +67,15 @@ agree-b : ∀ (mb : Maybe Bool) → mb ≡ hsB (boolOf mb)
 agree-b Nothing  = refl
 agree-b (Just b) = refl
 
-floats-agree : ∀ m σ → FloatsAgree (mach (floatsOf (guardI m)) σ) (guardI m)
-floats-agree m σ = record
+floats-agree : ∀ cp m σ → FloatsAgree (mach (floatsOf cp (guardI m)) σ) (guardI m)
+floats-agree cp m σ = record
   { fpArith-ok = λ o w x y → agree-w w (fpArithI m o (+ w) (+ x) (+ y))
   ; fpRel-ok   = λ o w x y → agree-b (fpRelI m o (+ w) (+ x) (+ y))
   ; fpFun-ok   = λ o x → agree-w 64 (fpFunI m o (+ x)) }
 
 -- A configuration whose simplifier's machine is the guarded one: its
 -- floats are these, given the float laws.
-floats-ok : ∀ cfg m → lcMachine cfg ≡ guardI m → (∀ σ → FloatLaws (mach (floatsOf (guardI m)) σ)) → FloatsOK cfg (floatsOf (guardI m))
-floats-ok cfg m e fl = record
+floats-ok : ∀ cfg cp m → lcMachine cfg ≡ guardI m → (∀ σ → FloatLaws (mach (floatsOf cp (guardI m)) σ)) → FloatsOK cfg (floatsOf cp (guardI m))
+floats-ok cfg cp m e fl = record
   { fl = fl
-  ; fa = λ σ → subst (FloatsAgree (mach (floatsOf (guardI m)) σ)) (sym e) (floats-agree m σ) }
+  ; fa = λ σ → subst (FloatsAgree (mach (floatsOf cp (guardI m)) σ)) (sym e) (floats-agree cp m σ) }

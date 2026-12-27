@@ -149,7 +149,7 @@ null-nil [] e = refl
 
 -- What a block asks, of the register model alone: its statements and its
 -- end's expressions.
-module RetOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+module RetOKs (sc : SepCfg) {cp : ℕ} (F : Floats cp) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
   open Rels sc F M using (VS)
   open Reads sc F M using (WOK)
   open StmtOKs sc F M using (EOK; StmtOK)
@@ -178,7 +178,7 @@ module RetOKs (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cf
   BlockOK : Block → Set
   BlockOK b = (∀ s → In s (bStmts b) → StmtOK s) × TermOK (bTerm b)
 
-module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) where
+module SepGraph (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) (ins : Ins) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Reads sc F (SepWorld.model SW) using (WOK; WholeOK)
@@ -376,7 +376,7 @@ module SepGraph (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (ins : Ins) wher
 -- ---------------------------------------------------------------------------
 -- The theorem
 
-module Separate (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) (bs : List Block) where
+module Separate (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) (bs : List Block) where
   open SepGraph sc F SW (insOf sc (viewsOf sc) bs) public
   open Rels sc F (SepWorld.model SW)
   open Ends sc F SW using (weaken)

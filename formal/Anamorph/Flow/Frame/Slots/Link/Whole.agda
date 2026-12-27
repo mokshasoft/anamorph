@@ -4,7 +4,12 @@
 -- external call (Ext.ExtR) and a return (Ret.RetP). Its premises: those of
 -- the parts, one list (slotOv of Ret: by slotSelf).
 
-module Anamorph.Flow.Frame.Slots.Link.Whole where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Whole (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; List; Integer)
 import Haskell.Prelude as HP
@@ -22,25 +27,25 @@ open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs; lcClobbers)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; St; regs; done; callGs)
-open import Anamorph.Flow.Frame.Slots.Stale using (module StaleE)
+open import Anamorph.Flow.Frame.Slots.Stale cp using (module StaleE)
 open import Data.Product.Base using (Σ; _×_; _,_)
 open import Data.Unit.Base using (⊤; tt)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.FixCall using (params; isSlot)
-open import Anamorph.Flow.Frame.Slots.Link using (module SlotsLink)
+open import Anamorph.Flow.Frame.Slots.Link cp using (module SlotsLink)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Live using (lcAll)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 using (module SlotsEnt1)
-open import Anamorph.Flow.Frame.Slots.Link.Rg1 using (module SlotsRg1)
-open import Anamorph.Flow.Frame.Slots.Link.Ai11 using (module SlotsAi11)
-open import Anamorph.Flow.Frame.Slots.Link.Ext using (module SlotsExt)
-open import Anamorph.Flow.Frame.Slots.Link.Ret using (module SlotsRet)
+open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp using (module SlotsRg1)
+open import Anamorph.Flow.Frame.Slots.Link.Ai11 cp using (module SlotsAi11)
+open import Anamorph.Flow.Frame.Slots.Link.Ext cp using (module SlotsExt)
+open import Anamorph.Flow.Frame.Slots.Link.Ret cp using (module SlotsRet)
 
-module SlotsWhole (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf (pDown P) sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where

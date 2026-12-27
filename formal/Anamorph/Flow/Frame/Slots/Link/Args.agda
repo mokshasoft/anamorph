@@ -4,7 +4,12 @@
 -- framePass's step 3 linked (Link.agda): a call's arguments with slot
 -- arguments put after them. The registers and values a call gives keep
 -- their depth (the `@sp` argument's value): no slot argument is `@sp`.
-module Anamorph.Flow.Frame.Slots.Link.Args where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Args (cp : ℕ) where
 
 open import Haskell.Prelude hiding (Eq; ⊥; _×_; _,_)
 open import Data.Empty using (⊥; ⊥-elim)

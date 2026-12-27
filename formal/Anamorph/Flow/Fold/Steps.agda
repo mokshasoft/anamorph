@@ -140,7 +140,7 @@ not-ov fc rn ns n h t o = T≢F o (any-F-∈ (λ m → elem m (ovs fc rn)) ns n 
 -- ---------------------------------------------------------------------------
 -- The states
 
-module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd′ : World) (FO : FloatsOK (fcLive fc) F) where
+module FoldSteps (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive fc)) (Wd Wd′ : World) (FO : FloatsOK (fcLive fc) F) where
   private
     cfg : LiveCfg
     cfg = fcLive fc
@@ -247,8 +247,8 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd�
   same-evs S es = evalAll-same es (λ n _ → s-regs S n) (s-mem S)
 
   stored-same : ∀ {σ τ} → Same σ τ → ∀ w x v
-              → Same (st (regs σ) (storeAt w x v (bytes σ))) (st (regs τ) (storeAt w x v (bytes τ)))
-  stored-same {σ} {τ} (same sr sm o₁ o₂) w x v = same sr (λ a → storeAt-same (bytes σ) (bytes τ) sm w x v a) o₁ o₂
+              → Same (st (regs σ) (storeAt cp w x v (bytes σ))) (st (regs τ) (storeAt cp w x v (bytes τ)))
+  stored-same {σ} {τ} (same sr sm o₁ o₂) w x v = same sr (λ a → storeAt-same cp (bytes σ) (bytes τ) sm w x v a) o₁ o₂
 
   ext-fin : FoldWorld → ∀ {σ τ σ′ t c args rs tv avs ev} → Same σ τ → (∀ x → In x rs → Fits (resVar x))
           → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σ′ ev
@@ -336,11 +336,11 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd�
         (trans (evalS-same {setReg w y τ} {τ} e (λ n t → frame w y (regs τ) n (mid-no r e w x ok n (∈-there n (regName r) (namesE e) t))) (λ _ → refl)) (m-e M))
         (trans (cong (mod2 (bits (regW r))) (frame w y (regs σ) (regName r) (mid-no r e w x ok (regName r) (∈-here (regName r) (namesE e))))) (m-r M))
   mid-step {r} {e} {v} {σ} {τ} {Store a x} ok rd M (xStore {x = xa} {v = y} ha hx) =
-    st (regs τ) (storeAt (bits (widthOf x)) xa y (bytes τ)) ,
+    st (regs τ) (storeAt cp (bits (widthOf x)) xa y (bytes τ)) ,
     xStore (trans (sym (evalS-same {σ} {τ} a (λ n t → reads-ag (Store a x) rd (m-off M) n (∈-unionˡ n (namesE a) _ t)) (o-mem (m-off M)))) ha)
            (trans (sym (evalS-same {σ} {τ} x (λ n t → reads-ag (Store a x) rd (m-off M) n (∈-unionʳ n (namesE a) _ (∈-unionˡ n (namesE x) [] t))) (o-mem (m-off M)))) hx) ,
-    mid (off (o-regs (m-off M)) (λ b → storeAt-same (bytes σ) (bytes τ) (o-mem (m-off M)) (bits (widthOf x)) xa y b) (o-ok₁ (m-off M)) (o-ok₂ (m-off M)))
-        (trans (NoMem.nomem F (regs τ) (storeAt (bits (widthOf x)) xa y (bytes τ)) (bytes τ) e (not-T ok)) (m-e M))
+    mid (off (o-regs (m-off M)) (λ b → storeAt-same cp (bytes σ) (bytes τ) (o-mem (m-off M)) (bits (widthOf x)) xa y b) (o-ok₁ (m-off M)) (o-ok₂ (m-off M)))
+        (trans (NoMem.nomem F (regs τ) (storeAt cp (bits (widthOf x)) xa y (bytes τ)) (bytes τ) e (not-T ok)) (m-e M))
         (m-r M)
   mid-step {s = Comment c} ok rd M xComment = _ , xComment , M
 
@@ -460,11 +460,11 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd�
             → Exec1 σ (Store a x) σ′ ev
             → Σ St (λ τ′ → O.Exec1 τ (Store (subF fc r e a) (subF fc r e x)) τ′ ev × Off (regName r) σ′ τ′)
   use-store {r} {e} {σ = σ} {τ} {a} {x} M te uf ty (xStore {x = xa} {v = y} ha hx) =
-    st (regs τ) (storeAt (bits (widthOf x)) xa y (bytes τ)) ,
-    subst (λ W → O.Exec1 τ (Store (subF fc r e a) (subF fc r e x)) (st (regs τ) (storeAt (bits W) xa y (bytes τ))) [])
+    st (regs τ) (storeAt cp (bits (widthOf x)) xa y (bytes τ)) ,
+    subst (λ W → O.Exec1 τ (Store (subF fc r e a) (subF fc r e x)) (st (regs τ) (storeAt cp (bits W) xa y (bytes τ))) [])
           (use-w τ te uf (in-there in-here) (ty x (in-there in-here)))
           (xStore (use-v M te uf in-here (ty a in-here) ha) (use-v M te uf (in-there in-here) (ty x (in-there in-here)) hx)) ,
-    off (o-regs (m-off M)) (λ b → storeAt-same (bytes σ) (bytes τ) (o-mem (m-off M)) (bits (widthOf x)) xa y b) (o-ok₁ (m-off M)) (o-ok₂ (m-off M))
+    off (o-regs (m-off M)) (λ b → storeAt-same cp (bytes σ) (bytes τ) (o-mem (m-off M)) (bits (widthOf x)) xa y b) (o-ok₁ (m-off M)) (o-ok₂ (m-off M))
 
   -- The arguments, folded: their values.
   mutual
@@ -685,7 +685,7 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd�
       walk-cons t out (xStore (trans (sym (proj₁ (store-ag a x (proj₁ (ifF (readsR fc rn (Store a x)) _ h)) O))) ha)
                         (trans (sym (proj₂ (store-ag a x (proj₁ (ifF (readsR fc rn (Store a x)) _ h)) O))) hx))
                 (walk W out more t (proj₂ (ifF (readsR fc rn (Store a x)) _ h)) (rk-tail rk)
-                      (off (o-regs O) (λ b → storeAt-same (bytes σ) (bytes τ) (o-mem O) (bits (widthOf x)) xa y b) (o-ok₁ O) (o-ok₂ O)) xs)
+                      (off (o-regs O) (λ b → storeAt-same cp (bytes σ) (bytes τ) (o-mem O) (bits (widthOf x)) xa y b) (o-ok₁ O) (o-ok₂ O)) xs)
     step W out (Comment _) more t h rk O xComment xs = walk-cons t out xComment (walk W out more t h (rk-tail rk) O xs)
     step W out (Intrinsic _) more t h rk O xIntrinsic xs = walk-cons t out xIntrinsic (walk W out more t h (rk-tail rk) O xs)
     step W out Ret more t h rk O () xs
@@ -771,7 +771,7 @@ module FoldSteps (fc : FoldCfg) (F : Floats) (RF : RegFile (fcLive fc)) (Wd Wd�
       cThere (xStore (trans (sym (proj₁ (store-ag a x (proj₁ (ifF (readsR fc rn (Store a x)) _ h)) O))) ha)
                      (trans (sym (proj₂ (store-ag a x (proj₁ (ifF (readsR fc rn (Store a x)) _ h)) O))) hx))
              (walk-cut W out more t (proj₂ (ifF (readsR fc rn (Store a x)) _ h)) (rk-tail rk)
-                   (off (o-regs O) (λ b → storeAt-same (bytes σ) (bytes τ) (o-mem O) (bits (widthOf x)) xa y b) (o-ok₁ O) (o-ok₂ O)) xs)
+                   (off (o-regs O) (λ b → storeAt-same cp (bytes σ) (bytes τ) (o-mem O) (bits (widthOf x)) xa y b) (o-ok₁ O) (o-ok₂ O)) xs)
     step-cut W out (Store a x) more t h rk O (cHere ())
     step-cut W out (Comment _) more t h rk O (cThere xComment xs) = cThere xComment (walk-cut W out more t h (rk-tail rk) O xs)
     step-cut W out (Comment _) more t h rk O (cHere ())

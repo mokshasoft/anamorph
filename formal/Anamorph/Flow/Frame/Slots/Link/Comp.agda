@@ -13,7 +13,12 @@
 -- own slots are its frame's (own), the functions of (2) those left (isC2).
 -- Proved here from the check: every function closed (the link's `closed`),
 -- a function of (1)'s own slots its frame's (`ownEq`).
-module Anamorph.Flow.Frame.Slots.Link.Comp where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Link.Comp (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; all; any; elem; List; []; _∷_; Integer; String; Maybe; Just; Nothing; maybe; if_then_else_; _==_; iEqInteger; fst; snd; _×_; _,_)
 open import Haskell.Data.Maybe using (isJust)
@@ -36,8 +41,8 @@ open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.Frame.Slots
-open import Anamorph.Flow.Frame.Slots.Ints using (&&-l; &&-r; all-in)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp))
+open import Anamorph.Flow.Frame.Slots.Ints cp using (&&-l; &&-r; all-in)
 open import Anamorph.Prim using (leI; eqI)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.EvalI using (bitsI; mod2I)
@@ -49,9 +54,9 @@ open import Data.Maybe.Base using (just)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Anamorph.Flow.Prop.Splits using (null-nil)
 open import Anamorph.Flow.Prop.Seeds using (in-map′; pair-inj; lookup-at; pairs-keyed; lookup-key)
-open import Anamorph.Flow.Frame.Slots.Link.Defs using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.None using (module SlotsNone)
-open import Anamorph.Flow.Frame.Slots.Link.Out using (rwFrOf; ClosedOut)
+open import Anamorph.Flow.Frame.Slots.Link.Defs cp using (module SlotsDefs)
+open import Anamorph.Flow.Frame.Slots.Link.None cp using (module SlotsNone)
+open import Anamorph.Flow.Frame.Slots.Link.Out cp using (rwFrOf; ClosedOut)
 import Data.Bool.Base as DB
 
 -- ---------------------------------------------------------------------------
@@ -119,7 +124,7 @@ tgtConst w v .(mod2 (bits w) v) refl h =
 -- ---------------------------------------------------------------------------
 -- The step's choice of a program
 
-module SlotsComp (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP : List Func) (sc : SpCfg)
+module SlotsComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP : List Func) (sc : SpCfg)
   -- Program.hs's frames (Frame.hs's; none where it puts the frame on the
   -- shared stack)
   (frOf : Func → Maybe (List Region × FrameIO))

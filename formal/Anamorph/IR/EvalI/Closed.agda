@@ -47,13 +47,13 @@ record FloatsAgree (M : Machine) (MI : MachineI) : Set where
     fpFun-ok   : ∀ o x → fpFunI MI o (+ x) ≡ hs (Machine.fpFun M o x)
 open FloatsAgree
 
--- The model's floats, the evaluator's registers and memory.
+-- The model's floats, the evaluator's registers and memory, of bytes.
 twin : Machine → MachineI → Machine
-twin M MI = record M { reg = regI MI ; byte = λ n → byteI MI (+ n) }
+twin M MI = record M { reg = regI MI ; byte = λ n → byteI MI (+ n) ; cellP = 7 }
 
 twin-corr : ∀ M MI → FloatsAgree M MI → Corresponds (twin M MI) MI
 twin-corr M MI F = record
-  { reg-ok = λ _ → refl ; byte-ok = λ _ → refl
+  { reg-ok = λ _ → refl ; byte-ok = λ _ → refl ; cell-8 = refl
   ; fpArith-ok = fpArith-ok F ; fpRel-ok = fpRel-ok F ; fpFun-ok = fpFun-ok F }
 
 -- ---------------------------------------------------------------------------

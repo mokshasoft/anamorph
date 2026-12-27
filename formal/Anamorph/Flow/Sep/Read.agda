@@ -82,7 +82,7 @@ rd-eq ρ q r n w = cong₂ (λ u m → mod2 (bits u) (ρ m)) w n
 -- ---------------------------------------------------------------------------
 -- Reading
 
-module Reads (sc : SepCfg) (F : Floats) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
+module Reads (sc : SepCfg) {cp : ℕ} (F : Floats cp) {cfgO cfgF : LiveCfg} {RFo : RegFile cfgO} {RFf : RegFile cfgF} (M : SepModel sc F cfgO cfgF RFo RFf) where
   open SepModel M
   open Rels sc F M
 

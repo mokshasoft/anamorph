@@ -26,7 +26,7 @@ open import Anamorph.Flow.Prop using (hasMem)
 open import Anamorph.Flow.Fold.Value using (cong₃)
 open import Anamorph.Prim.Names.Laws using (||-F)
 
-module NoMem (F : Floats) (ρ : Name → ℤ) (μ₁ μ₂ : ℕ → ℤ) where
+module NoMem {cp : ℕ} (F : Floats cp) (ρ : Name → ℤ) (μ₁ μ₂ : ℕ → ℤ) where
   private
     module E₁ = Meaning (mach F (st ρ μ₁))
     module E₂ = Meaning (mach F (st ρ μ₂))

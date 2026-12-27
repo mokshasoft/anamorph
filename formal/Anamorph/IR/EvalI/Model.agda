@@ -58,6 +58,11 @@ record Corresponds (M : Machine) (MI : MachineI) : Set where
   field
     reg-ok     : ∀ s → regI MI s ≡ Machine.reg M s
     byte-ok    : ∀ n → byteI MI (+ n) ≡ Machine.byte M n
+    -- the evaluator's loads are of bytes: a machine of 8-bit cells (the
+    -- fold evaluates closed expressions only, which load nothing:
+    -- Anamorph.IR.EvalI.Closed compares a machine of any cell with its
+    -- twin of bytes)
+    cell-8     : Machine.cellP M ≡ 7
     fpArith-ok : ∀ o w x y → fpArithI MI o (+ w) (+ x) (+ y) ≡ hs (Machine.fpArith M o w x y)
     fpRel-ok   : ∀ o w x y → fpRelI MI o (+ w) (+ x) (+ y) ≡ hsB (Machine.fpRel M o w x y)
     fpFun-ok   : ∀ o x → fpFunI MI o (+ x) ≡ hs (Machine.fpFun M o x)
@@ -402,8 +407,13 @@ module _ (M : Machine) (MI : MachineI) (C : Corresponds M MI) where
   byteIdx-ok W32 = refl
   byteIdx-ok W64 = refl
 
+  -- a load, of a machine of cells of c+1 bits
+  loadC : ℕ → ℕ → ℕ → ℤ
+  loadC c w x = foldr (λ i s → byte (mod2 64 (+ x ℤ.+ + i)) ℤ.* + (2 ^ (suc c ℕ.* i)) ℤ.+ s) (+ 0) (upTo (ℕ._⊔_ 1 (w ℕ./ suc c)))
+
   loadI-ok : ∀ w x → loadI MI w (+ x) ≡ load (bits w) x
-  loadI-ok w x = trans (cong (loadFrom MI (+ x)) (byteIdx-ok w)) (loadStep x (upTo (ℕ._⊔_ 1 (bits w ℕ./ 8))))
+  loadI-ok w x = trans (trans (cong (loadFrom MI (+ x)) (byteIdx-ok w)) (loadStep x (upTo (ℕ._⊔_ 1 (bits w ℕ./ 8)))))
+                       (cong (λ c → loadC c (bits w) x) (sym cell-8))
 
   -- ---------------------------------------------------------------------------
   -- The theorem

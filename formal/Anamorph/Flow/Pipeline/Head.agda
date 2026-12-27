@@ -99,7 +99,7 @@ prop-tgt pc seedsOf f =
 -- Propagation's premises of the configuration (PropLink's, Fun's), and of
 -- each function's code.
 
-module _ (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (progP progQ : List Func) (pc : PropCfg)
+module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func) (pc : PropCfg)
          (selfPart : SelfPart cfg) (spAll : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False)
          (FO : FloatsOK cfg F) where
   private

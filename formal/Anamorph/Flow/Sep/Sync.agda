@@ -79,7 +79,7 @@ mutual
   delsR-in-by ns h n m t True  e = subst (λ z → heldAt (deleteNM m (HP.foldr deleteNM h ns)) z ≡ InBoth) (sym (eqS n m e)) (held-del-same m (HP.foldr deleteNM h ns))
   delsR-in-by ns h n m t False e = trans (held-del-other n m (HP.foldr deleteNM h ns) e) (delsR-in ns h n t)
 
-module Syncs (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+module Syncs (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Reads sc F (SepWorld.model SW) using (narrow-v)

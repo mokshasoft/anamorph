@@ -80,7 +80,7 @@ data ReachFrom (step : List Block → Integer → Expr → Cases → HM.Maybe (L
   r0 : ∀ {bs} → bs ≡ bs0 → ReachFrom step prune bs0 bs
   rs : ∀ {bs us bs′} a x cs → ReachFrom step prune bs0 bs → step bs a x cs ≡ HM.Just us → prune us ≡ bs′ → ReachFrom step prune bs0 bs′
 
-module CasesStage (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (FO : FloatsOK cfg F)
+module CasesStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (FO : FloatsOK cfg F)
                   (progP progQ : List Func)
                   (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False)
                   (selfPart : SelfPart cfg) where

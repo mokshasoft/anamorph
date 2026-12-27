@@ -37,7 +37,7 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Bits using (bitAt)
 
-module Assigns (sc : SepCfg) (F : Floats) (SW : SepWorld sc F) where
+module Assigns (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where
   open SepWorld SW
   open Rels sc F (SepWorld.model SW)
   open Reads sc F (SepWorld.model SW) using (WOK; w-part; w-whole)

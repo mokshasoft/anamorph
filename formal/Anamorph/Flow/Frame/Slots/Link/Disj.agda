@@ -7,8 +7,14 @@
 -- push), a slot at s + o + m (o its offset, past the push); the two differ
 -- by d, more than 0 and less than 2^w, so they differ modulo 2^w (Ent1's
 -- em1).
-module Anamorph.Flow.Frame.Slots.Link.Disj where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
 
+module Anamorph.Flow.Frame.Slots.Link.Disj (cp : ℕ) where
+
+open import Data.Nat.DivMod using (m/n≤m)
 open import Data.Nat.Base as ℕ using (ℕ; _+_; _^_; _<_; _≤_; _∸_; z≤n; s≤s)
 import Data.Nat.Properties as NP
 open import Data.Integer.Base as ℤ using (ℤ; +_)
@@ -22,7 +28,7 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-id; mod2-0) renaming (mod2-mod2 to mod2-mod2≤)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2--ˡ)
-open import Anamorph.Flow.Frame.Slots.Ints using (nB)
+open import Anamorph.Flow.Frame.Slots.Ints cp using (nB)
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; null; List; []; _∷_; _++_; iFoldableList; Maybe; Just; Nothing; if_then_else_)
 open import Haskell.Data.Maybe using (isJust)
@@ -31,8 +37,8 @@ open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 import Data.Bool.Base as DB
 open import Anamorph.Prim using (leI; ltI; addI)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Flow.Frame.Slots using (Region; inside; regionAt; rgOff; rgEnd; rgW; bytesOf; apart)
-open import Anamorph.Flow.Frame.Slots.Ints using (bytes-nat; le-ok; lt-ok; apart-ok)
+open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) using (Region; inside; regionAt; rgOff; rgEnd; rgW; bytesOf; apart)
+open import Anamorph.Flow.Frame.Slots.Ints cp using (bytes-nat; le-ok; lt-ok; apart-ok)
 
 open +-*-Solver using (solve; _:+_; _:-_; _:=_; con)
 
@@ -46,12 +52,13 @@ bits≤64 W16 = NP.m≤m+n 16 48
 bits≤64 W32 = NP.m≤m+n 32 32
 bits≤64 W64 = NP.≤-refl
 
-nB≤8 : ∀ w → nB w ≤ 8
-nB≤8 W1  = z≤n
-nB≤8 W8  = NP.m≤m+n 1 7
-nB≤8 W16 = NP.m≤m+n 2 6
-nB≤8 W32 = NP.m≤m+n 4 4
-nB≤8 W64 = NP.≤-refl
+nBle : ∀ b (t : Bool) → b ≤ 64 → (if t then b ℕ./ ℕ.suc cp else 0) ≤ 64
+nBle b True  h = NP.≤-trans (m/n≤m b (ℕ.suc cp)) h
+nBle b False h = z≤n
+
+-- a width's cells: at most its bits
+nB≤64 : ∀ w → nB w ≤ 64
+nB≤64 w = nBle (bits w) ((bits w ℕ.% ℕ.suc cp) ℕ.≡ᵇ 0) (bits≤64 w)
 
 -- ---------------------------------------------------------------------------
 -- Two values apart by d, 0 < d < 2^w: apart modulo 2^w
@@ -221,10 +228,10 @@ d-of e P j m = e + (P ∸ j) + m
 d-pos : ∀ e P j m → j < P → 0 < d-of e P j m
 d-pos e P j m h = NP.<-≤-trans (NP.m<n⇒0<n∸m h) (NP.≤-trans (NP.m≤n+m (P ∸ j) e) (NP.m≤m+n (e + (P ∸ j)) m))
 
-d-lim : ∀ e P j m W → e + P < 1048576 → m < 8 → 21 ≤ W → d-of e P j m < 2 ^ W
+d-lim : ∀ e P j m W → e + P < 1048576 → m < 64 → 21 ≤ W → d-of e P j m < 2 ^ W
 d-lim e P j m W h1 h2 h3 =
   NP.<-≤-trans (NP.≤-<-trans (NP.+-monoˡ-≤ m (NP.+-monoʳ-≤ e (NP.m∸n≤m P j))) (NP.+-mono-< h1 h2))
-               (NP.≤-trans (NP.≤ᵇ⇒≤ 1048584 2097152 _) (NP.^-monoʳ-≤ 2 h3))
+               (NP.≤-trans (NP.≤ᵇ⇒≤ 1048640 2097152 _) (NP.^-monoʳ-≤ 2 h3))
 
 ring-d : ∀ e i q m → (e ℤ.+ (i ℤ.+ q)) ℤ.+ m ≡ i ℤ.+ ((e ℤ.+ q) ℤ.+ m)
 ring-d = solve 4 (λ e i q m → (e :+ (i :+ q)) :+ m := i :+ ((e :+ q) :+ m)) refl

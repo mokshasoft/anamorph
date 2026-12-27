@@ -8,7 +8,12 @@
 -- addresses (its callers' frames rewritten into variables up the call
 -- stack), where no access of its run reaches the set, runs alike: the same
 -- values, the same calls and the same end, the states alike after.
-module Anamorph.Flow.Frame.Slots.Stale where
+-- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
+open import Data.Nat.Base using (ℕ)
+import Data.Nat.Base as ℕC
+import Data.Integer.Base as ℤC
+
+module Anamorph.Flow.Frame.Slots.Stale (cp : ℕ) where
 
 open import Haskell.Prelude using (Bool; True; False; List; []; _∷_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
@@ -27,9 +32,9 @@ open import Anamorph.Word using (mod2; trunc)
 import Anamorph.Word
 open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Flow.Sem using (St; regs; bytes; mach; Floats; Name)
-open import Anamorph.Flow.Frame.Slots.Expr using (ld-eq; accIdx; bind-cong)
+open import Anamorph.Flow.Frame.Slots.Expr cp using (ld-eq; accIdx; bind-cong)
 
-module StaleE (F : Floats) (Ok : (Name → ℤ) → Set) (g : ℕ → Bool) where
+module StaleE (F : Floats cp) (Ok : (Name → ℤ) → Set) (g : ℕ → Bool) where
 
   ev : St → Expr → Maybe ℕ
   ev σ e = Meaning.eval (mach F σ) e
@@ -43,8 +48,8 @@ module StaleE (F : Floats) (Ok : (Name → ℤ) → Set) (g : ℕ → Bool) wher
       a-regs : ∀ n → isSlot n ≡ False → regs τ n ≡ regs σ n
       a-mem  : ∀ a → g a ≡ False → bytes τ a ≡ bytes σ a
       -- both memories hold bytes (Prog's HoldsBytes)
-      a-hbσ  : ∀ a → bytes σ a ≡ + mod2 8 (bytes σ a)
-      a-hbτ  : ∀ a → bytes τ a ≡ + mod2 8 (bytes τ a)
+      a-hbσ  : ∀ a → bytes σ a ≡ + mod2 (ℕ.suc cp) (bytes σ a)
+      a-hbτ  : ∀ a → bytes τ a ≡ + mod2 (ℕ.suc cp) (bytes τ a)
       -- both register files well formed (the register file's Ok)
       a-okσ  : Ok (regs σ)
       a-okτ  : Ok (regs τ)
@@ -116,7 +121,7 @@ open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; 
 open import Anamorph.Flow.Live using (lcSigs)
 import Haskell.Prim.Maybe as HMb
 open import Anamorph.Flow.Sem.Graph
-open import Anamorph.Flow.Frame.Slots.Store using (puts-at; puts-miss; store-hb)
+open import Anamorph.Flow.Frame.Slots.Store cp using (puts-at; puts-miss; store-hb)
 open import Data.Empty using (⊥)
 open import Anamorph.Flow.Sem using (storeAt; st)
 import Haskell.Prelude as HP
@@ -127,7 +132,7 @@ open import Anamorph.Flow.Live using (byAddr)
 
 -- What the run must give, said of it (of the run only: the link states
 -- it before it has the calls' simulations).
-module StaleP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (g : ℕ → Bool)
+module StaleP (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld : World) (g : ℕ → Bool)
   (AccW : Expr → Conv → List Arg → ∀ {tv gs avs c σ σ′ ev} → done Wld tv gs avs c σ σ′ ev → Set)
   (AccK : Expr → Conv → List Arg → ∀ {tv gs avs c σ ev} → cut Wld tv gs avs c σ ev → Set) where
 
@@ -186,7 +191,7 @@ module StaleP (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (g :
       AvTh tEnd    = ⊤
 
 
-module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : World) (g : ℕ → Bool)
+module StaleS (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : World) (g : ℕ → Bool)
   -- no parameter of a signature has a slot's name
   (sigNS : ∀ t ps p → sigAt (lcSigs cfg) t ≡ HMb.Just ps → In p (params ps) → isSlot (regName p) ≡ False)
   -- what the run gives of each call's result
@@ -220,8 +225,8 @@ module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
   put-alike {σc} {τc} R rs ns =
     alike (λ n nn → I.put-same (λ m → isSlot m ≡ False) τc σc rs τc σc (λ r i → a-regs R (regName (resReg r)) (ns r i)) (λ m mm → a-regs R m mm) n nn)
           (λ a ga → trans (cong (λ f → f a) (I.put-bytes τc rs τc)) (trans (a-mem R a ga) (sym (cong (λ f → f a) (I.put-bytes σc rs σc)))))
-          (λ a → subst (λ μ → μ a ≡ + mod2 8 (μ a)) (sym (I.put-bytes σc rs σc)) (a-hbσ R a))
-          (λ a → subst (λ μ → μ a ≡ + mod2 8 (μ a)) (sym (O.put-bytes τc rs τc)) (a-hbτ R a))
+          (λ a → subst (λ μ → μ a ≡ + mod2 (ℕ.suc cp) (μ a)) (sym (I.put-bytes σc rs σc)) (a-hbσ R a))
+          (λ a → subst (λ μ → μ a ≡ + mod2 (ℕ.suc cp) (μ a)) (sym (O.put-bytes τc rs τc)) (a-hbτ R a))
           (I.put-ok σc rs σc (a-okσ R)) (O.put-ok τc rs τc (a-okτ R))
 
   sim1 : ∀ {σ τ s σ′ ev} → Alike σ τ → AvS σ s → (x : I.Exec1 σ s σ′ ev) → AccE x → Σ St (λ τ′ → O.Exec1 τ s τ′ ev × Alike σ′ τ′)
@@ -230,7 +235,7 @@ module StaleS (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld Wld′ : Worl
     alike (λ n nn → local r v (regs τ) (regs σ) n (a-regs R n nn)) (a-mem R) (a-hbσ R) (a-hbτ R)
           (write-ok r v (regs σ) (a-okσ R)) (write-ok r v (regs τ) (a-okτ R))
   sim1 {σ} {τ} R (Aa , Ae) (RunCore.xStore {a = a} {e = e} {x = x} {v = v} ha he) _ =
-    st (regs τ) (storeAt (bits (widthOf e)) x v (bytes τ)) , O.xStore (trans (At.ev-eq R a Aa) ha) (trans (At.ev-eq R e Ae) he) ,
+    st (regs τ) (storeAt cp (bits (widthOf e)) x v (bytes τ)) , O.xStore (trans (At.ev-eq R a Aa) ha) (trans (At.ev-eq R e Ae) he) ,
     alike (a-regs R) (λ y gy → puts-at x v (bytes τ) (bytes σ) (accIdx (widthOf e)) y (a-mem R y gy))
           (store-hb (bits (widthOf e)) x v (bytes σ) (a-hbσ R)) (store-hb (bits (widthOf e)) x v (bytes τ) (a-hbτ R))
           (a-okσ R) (a-okτ R)
@@ -322,7 +327,7 @@ t≢f ()
 -- The keep lemma's run part: a run whose stores avoid D and whose calls
 -- each keep D's bytes ends with D's bytes as it started.
 
-module Keep (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) (Wld : World) (D : ℕ → Bool) where
+module Keep (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld : World) (D : ℕ → Bool) where
 
   module I = Run cfg F RF Wld
   open Graph cfg F RF Wld

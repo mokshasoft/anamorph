@@ -86,7 +86,7 @@ open Func public
 record Proto : Set where
   field
     pSp   : Reg            -- the stack pointer
-    pPush : Conv → ℕ       -- the bytes a call pushes (its return address)
+    pPush : Conv → ℕ       -- the cells a call pushes (its return address)
     pLink : HM.Maybe Reg   -- the register a call sets to its return address
     pDown : Bool           -- the stack grows down
     -- the mode registers the convention fixes, and their values: on entry
@@ -106,16 +106,17 @@ open Proto public
 -- call does, from its target, its arguments, its entry stack pointer and
 -- memory: the registers it sets (those its convention clobbers are taken)
 -- and memory after it.
-record Env : Set where
+-- (cp: the memory's cell, its bits less one: Floats' cellP)
+record Env (cp : ℕ) : Set where
   field
     raOf : ℕ → ℕ
     ext  : ℕ → List ℕ → ℕ → (ℕ → ℤ) → List (Reg HT.× ℕ) HT.× (ℕ → ℤ)
     -- of memory's contents
     ext-cong : ∀ tv avs s μ μ′ → (∀ a → μ a ≡ μ′ a)
              → (HT.fst (ext tv avs s μ) ≡ HT.fst (ext tv avs s μ′)) × (∀ a → HT.snd (ext tv avs s μ) a ≡ HT.snd (ext tv avs s μ′) a)
-    -- memory of bytes it leaves of bytes (the machine's memory holds
-    -- bytes: plan 0.16, framePass step 3's link, an external call)
-    ext-bytes : ∀ tv avs s μ → (∀ a → μ a ≡ + mod2 8 (μ a)) → ∀ a → HT.snd (ext tv avs s μ) a ≡ + mod2 8 (HT.snd (ext tv avs s μ) a)
+    -- memory of cells it leaves of cells (the machine's memory holds
+    -- cells: plan 0.16, framePass step 3's link, an external call)
+    ext-bytes : ∀ tv avs s μ → (∀ a → μ a ≡ + mod2 (suc cp) (μ a)) → ∀ a → HT.snd (ext tv avs s μ) a ≡ + mod2 (suc cp) (HT.snd (ext tv avs s μ) a)
 open Env public
 
 sp0Name : Name
@@ -131,23 +132,23 @@ slotOffOf n = HM.maybe nothing just (nameOff n)
 -- A call's slot arguments, each in its slot from the callee's entry stack
 -- pointer (of w bits), as the machine's caller leaves them (plan 0.16, step
 -- 3's link, 2).
-putSlotsW : ℕ → ℕ → List Reg → List ℕ → (ℕ → ℤ) → (ℕ → ℤ)
-putSlotsW w s (g ∷ gs) (v ∷ vs) μ = maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v (putSlotsW w s gs vs μ)) (putSlotsW w s gs vs μ) (slotOffOf (regName g))
-putSlotsW w s (g ∷ gs) []       μ = μ
-putSlotsW w s []       _        μ = μ
+putSlotsW : ℕ → ℕ → ℕ → List Reg → List ℕ → (ℕ → ℤ) → (ℕ → ℤ)
+putSlotsW cp w s (g ∷ gs) (v ∷ vs) μ = maybeD (λ o → storeAt cp (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v (putSlotsW cp w s gs vs μ)) (putSlotsW cp w s gs vs μ) (slotOffOf (regName g))
+putSlotsW cp w s (g ∷ gs) []       μ = μ
+putSlotsW cp w s []       _        μ = μ
 
-ps-m : ∀ w s (g : Reg) v (m : Maybe ℤ) {ν ν′ : ℕ → ℤ} → (∀ a → ν a ≡ ν′ a)
-     → ∀ a → maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν) ν m a
-           ≡ maybeD (λ o → storeAt (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν′) ν′ m a
-ps-m w s g v nothing  h a = h a
-ps-m w s g v (just o) h a = storeAt-same _ _ h (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v a
+ps-m : ∀ cp w s (g : Reg) v (m : Maybe ℤ) {ν ν′ : ℕ → ℤ} → (∀ a → ν a ≡ ν′ a)
+     → ∀ a → maybeD (λ o → storeAt cp (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν) ν m a
+           ≡ maybeD (λ o → storeAt cp (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v ν′) ν′ m a
+ps-m cp w s g v nothing  h a = h a
+ps-m cp w s g v (just o) h a = storeAt-same cp _ _ h (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v a
 
 -- of memory's contents
-putSlots-cong : ∀ w {s s′} (gs : List Reg) (vs : List ℕ) {μ μ′ : ℕ → ℤ} → s ≡ s′ → (∀ a → μ a ≡ μ′ a)
-              → ∀ a → putSlotsW w s gs vs μ a ≡ putSlotsW w s′ gs vs μ′ a
-putSlots-cong w {s} (g ∷ gs) (v ∷ vs) refl h a = ps-m w s g v (slotOffOf (regName g)) (putSlots-cong w gs vs refl h) a
-putSlots-cong w (g ∷ gs) []       refl h a = h a
-putSlots-cong w []       _        refl h a = h a
+putSlots-cong : ∀ cp w {s s′} (gs : List Reg) (vs : List ℕ) {μ μ′ : ℕ → ℤ} → s ≡ s′ → (∀ a → μ a ≡ μ′ a)
+              → ∀ a → putSlotsW cp w s gs vs μ a ≡ putSlotsW cp w s′ gs vs μ′ a
+putSlots-cong cp w {s} (g ∷ gs) (v ∷ vs) refl h a = ps-m cp w s g v (slotOffOf (regName g)) (putSlots-cong cp w gs vs refl h) a
+putSlots-cong cp w (g ∷ gs) []       refl h a = h a
+putSlots-cong cp w []       _        refl h a = h a
 
 
 -- The `@sp` argument's value, and the arguments without it.
@@ -173,7 +174,7 @@ SelfPart : LiveCfg → Set
 SelfPart cfg = ∀ n → n ∈N lcParts cfg n
 
 -- What a return reads, of no register file.
-module ProgEval (cfg : LiveCfg) (F : Floats) where
+module ProgEval (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) where
   -- The values of a list of expressions (as every world's evalAll).
   evalR : St → List Expr → Maybe (List ℕ)
   evalR σ []       = just []
@@ -186,7 +187,7 @@ module ProgEval (cfg : LiveCfg) (F : Floats) where
   coveredB (r ∷ rs) n = elem n (lcParts cfg (regName r)) || coveredB rs n
 
 -- What a return gives, of no program in particular.
-module ProgRet (cfg : LiveCfg) (F : Floats) (RF : RegFile cfg) where
+module ProgRet (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) where
   open RegFile RF
   open ProgEval cfg F public
 
@@ -238,7 +239,7 @@ module ClobWrites (cfg : LiveCfg) (RFof : ℕ → RegFile cfg) where
   clobWrites : ℕ → Conv → (Name → ℕ) → (Name → ℤ) → (Name → ℤ)
   clobWrites k c f ρ = writesBy k f (lcClobbers cfg c) ρ
 
-module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+module Prog (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func) where
   open Clob cfg public
   open ClobWrites cfg RFof public
 
@@ -296,13 +297,13 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   LinkIn tv σ = HM.maybe ⊤ (λ l → ReadsAs l (raOf E tv) σ) (pLink P)
 
   putSlots : ℕ → List Reg → List ℕ → (ℕ → ℤ) → (ℕ → ℤ)
-  putSlots = putSlotsW spW
+  putSlots = putSlotsW cp spW
 
   -- memory at the callee's entry: the return address pushed, the slot
   -- arguments in their slots
   enterMem : ℕ → St → List Reg → List ℕ → Conv → ℕ → ℤ
   enterMem tv σ args avs c = putSlots (entrySp σ args avs c) args avs
-    (DB.if 0 <ᵇ pPush P c then storeAt (8 ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ)
+    (DB.if 0 <ᵇ pPush P c then storeAt cp (suc cp ℕ.* pPush P c) (entrySp σ args avs c) (raOf E tv) (bytes σ) else bytes σ)
 
   -- What a callee starts from: its arguments, the stack pointer and sp0 at
   -- its entry stack pointer, the link register at the return address;
@@ -328,7 +329,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
   -- Memory holds bytes (a cell, a byte: what a callee leaves below the
   -- caller's stack, any bytes).
   HoldsBytes : St → Set
-  HoldsBytes σ = ∀ a → bytes σ a ≡ + mod2 8 (bytes σ a)
+  HoldsBytes σ = ∀ a → bytes σ a ≡ + mod2 (suc cp) (bytes σ a)
 
   Leave : ℕ → Conv → List Name → ℤ → St → St → St → Set
   Leave k c rs b σc σe σ′ =
@@ -416,7 +417,7 @@ module Prog (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto
 -- caller's state after a call, another caller's is the same writes from
 -- its own (`after`): alike where the call clobbers a name wholly or the
 -- callers were alike, its own where no write reaches.
-module ProgWrites (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+module ProgWrites (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func) where
   open Prog cfg F RFof P E prog
 
   wb-local : ∀ k f ms ρ ρ′ n → ρ n ≡ ρ′ n → writesBy k f ms ρ n ≡ writesBy k f ms ρ′ n
@@ -529,7 +530,7 @@ module ProgWrites (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P :
 
 -- From callers the same and callees that agree on what they return, and
 -- memory: what one return gives, the other can give, the same.
-module LeaveSame (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+module LeaveSame (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func) where
   open Prog cfg F RFof P E prog using (Leave; Above; spW; clobB; CallRegs; clobWrites)
   open ProgWrites cfg F RFof P E prog using (wb-local)
 
@@ -545,7 +546,7 @@ module LeaveSame (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : 
      (λ n e cl → trans (proj₂ at n e cl) (hr n e))) , mi
 
 -- A call of the program leaves a state that can be.
-module ProgOk (cfg : LiveCfg) (F : Floats) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env) (prog : List Func) where
+module ProgOk (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func) where
   open Prog cfg F RFof P E prog
 
   done-ok : ∀ n {k tv gs avs c σ σ′ ev} → done (callsAt n k) tv gs avs c σ σ′ ev → OkAt k (regs σ′)
