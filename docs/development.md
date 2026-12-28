@@ -267,7 +267,10 @@ unknown values stay visible, shapes not proven stay `goto`.
   One program shares its
   variables with an interrupt handler, called from a timer. Each CPU has a
   program with a context switch, which must come out as assembly;
-  `--assembly` prints every function so.
+  `--assembly` prints every function so. `--no-object-bounds` drops the
+  premise that a pointer into a frame stays in its object (formal/TRUSTED.md):
+  every frame whose address escapes is on the shared stack as the proved
+  pass keeps it, callee-saved registers mirrored in `reg_<r>` globals.
 - Random programs (`roundtrip/random_c.py --out DIR --seed N --count N`):
   C without undefined behaviour, for any size of `int`, to give to either
   round trip (`./build.sh roundtrip --out DIR2 DIR/*.c`).

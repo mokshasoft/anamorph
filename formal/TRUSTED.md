@@ -671,8 +671,16 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   premise is the decision of fork G3, "a pointer stays in its object":
   code given a pointer into the frame reaches only the object it points
   into, never the saves, the return address or the incoming slots (C's own
-  rule; broken by undefined C and by stack walkers, which the walker list
-  and `--no-object-bounds` are to exclude: to do).
+  rule; broken by undefined C and by stack walkers). Not assumed with
+  `--no-object-bounds`, nor for a function calling a stack walker the
+  notes name (`backtrace`, `getcontext`/`setcontext`/`swapcontext`/
+  `makecontext`, `_Unwind_*`, `__gcc_personality*`, `unw_*`): then every
+  frame whose address escapes seeds the shared-stack closure and each
+  function of it is printed as framePassA keeps it with no regions (steps
+  1 and 2 only, no save hidden: Program.hs `pRaw`). Its callee-saved
+  registers that it saves are mirrored in globals `reg_<r>` at its entry,
+  returns and calls (Frame.hs `mirrorRegs`, printing only, outside the
+  proof): what it saves on the shared stack is its caller's value.
 - **The configuration's names** (`Link.Names`, `Link.Final`): for the
   register model's configuration (`cfg ≡ liveCfgOf md p`, as the
   pipeline's), the check also asks that no name of `ns` (Model.Cfg's

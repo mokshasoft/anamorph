@@ -11,6 +11,13 @@
 -- stores r3 there before the code's own store: kept, it reads a register
 -- with no C value (a parameter then). Proved in MemDse/Sound.agda: from states the same, the
 -- output's run ends in a state the same as the input's.
+--
+-- `memDse` is the definition the proof is of; what is compiled is
+-- `memFast`, the same (Sound.agda's mem-eq) but in time quadratic in a
+-- block's length: `memDse` asks again of each store between whether it is
+-- dropped itself, which is exponential in a run of stores (an array's
+-- initialisation); `memFast` gives each statement its answer once, from
+-- the end (`flagsOf`).
 module Anamorph.Flow.Frame.MemDse where
 
 {-# FOREIGN AGDA2HS
@@ -60,9 +67,6 @@ mutual
   -- whose bytes the statements after it overwrite first.
   deadStore : (String → List String) → Expr → Expr → List Stmt → Bool
   deadStore ov a e ss = elem sp0Name (namesE a) && not (hasMem a) && overwritten ov (namesE a) a (widthOf e) ss
-{-# COMPILE AGDA2HS stepOver #-}
-{-# COMPILE AGDA2HS overwritten #-}
-{-# COMPILE AGDA2HS deadStore #-}
 
 dropOr : (String → List String) → Stmt → List Stmt → List Stmt → List Stmt
 dropOr ov (Store a e)       ss rest = if deadStore ov a e ss then rest else Store a e ∷ rest
@@ -75,15 +79,72 @@ dropOr ov (Switch e gs)     ss rest = Switch e gs ∷ rest
 dropOr ov (Intrinsic t)     ss rest = Intrinsic t ∷ rest
 dropOr ov (Comment t)       ss rest = Comment t ∷ rest
 dropOr ov (Todo t r)        ss rest = Todo t r ∷ rest
-{-# COMPILE AGDA2HS dropOr #-}
 
 memDse : (String → List String) → List Stmt → List Stmt
 memDse ov []       = []
 memDse ov (s ∷ ss) = dropOr ov s ss (memDse ov ss)
-{-# COMPILE AGDA2HS memDse #-}
+
+-- `stepOver` with whether a store between is dropped given (`f`).
+stepF : (String → List String) → List String → Expr → W → Stmt → Bool → Maybe Bool
+stepF ov ns a w (Assign r e)    f = if not (hasMem e) && not (hitsAny (ov (regName r)) ns) then Just False else Nothing
+stepF ov ns a w (Store a2 e2)   f =
+  if not (hasMem a2) && not (hasMem e2)
+  then (if eqE a2 a && eqW (widthOf e2) w then Just True else (if f then Nothing else Just False))
+  else Nothing
+stepF ov ns a w Ret             f = Nothing
+stepF ov ns a w (Call _ _ _ _)  f = Nothing
+stepF ov ns a w (Goto _)        f = Nothing
+stepF ov ns a w (IfGoto _ _)    f = Nothing
+stepF ov ns a w (Switch _ _)    f = Nothing
+stepF ov ns a w (Intrinsic _)   f = Nothing
+stepF ov ns a w (Comment _)     f = Just False
+stepF ov ns a w (Todo _ _)      f = Nothing
+{-# COMPILE AGDA2HS stepF #-}
+
+-- `overwritten`, each statement's answer given (`fs`, as `flagsOf`'s).
+overF : (String → List String) → List String → Expr → W → List Stmt → List Bool → Bool
+overF ov ns a w []       fs       = False
+overF ov ns a w (s ∷ ss) []       = False
+overF ov ns a w (s ∷ ss) (f ∷ fs) = maybe False (λ b → b || overF ov ns a w ss fs) (stepF ov ns a w s f)
+{-# COMPILE AGDA2HS overF #-}
+
+-- `deadStore` of a statement (False of all but a store), the answers of
+-- those after it given.
+deadF : (String → List String) → Stmt → List Stmt → List Bool → Bool
+deadF ov (Store a e)       ss fs = elem sp0Name (namesE a) && not (hasMem a) && overF ov (namesE a) a (widthOf e) ss fs
+deadF ov (Assign r e)      ss fs = False
+deadF ov Ret               ss fs = False
+deadF ov (Call t c xs rs)  ss fs = False
+deadF ov (Goto g)          ss fs = False
+deadF ov (IfGoto c g)      ss fs = False
+deadF ov (Switch e gs)     ss fs = False
+deadF ov (Intrinsic t)     ss fs = False
+deadF ov (Comment t)       ss fs = False
+deadF ov (Todo t r)        ss fs = False
+{-# COMPILE AGDA2HS deadF #-}
+
+consF : (String → List String) → Stmt → List Stmt → List Bool → List Bool
+consF ov s ss fs = deadF ov s ss fs ∷ fs
+{-# COMPILE AGDA2HS consF #-}
+
+-- Whether each statement is dropped, from the end: each answer once.
+flagsOf : (String → List String) → List Stmt → List Bool
+flagsOf ov []       = []
+flagsOf ov (s ∷ ss) = consF ov s ss (flagsOf ov ss)
+{-# COMPILE AGDA2HS flagsOf #-}
+
+keepF : List Stmt → List Bool → List Stmt
+keepF []       fs       = []
+keepF (s ∷ ss) []       = s ∷ ss
+keepF (s ∷ ss) (f ∷ fs) = if f then keepF ss fs else s ∷ keepF ss fs
+{-# COMPILE AGDA2HS keepF #-}
+
+memFast : (String → List String) → List Stmt → List Stmt
+memFast ov ss = keepF ss (flagsOf ov ss)
+{-# COMPILE AGDA2HS memFast #-}
 
 memBlock : (String → List String) → Block → Block
-memBlock ov b = MkBlock (bStart b) (memDse ov (bStmts b)) (bTerm b)
+memBlock ov b = MkBlock (bStart b) (memFast ov (bStmts b)) (bTerm b)
 {-# COMPILE AGDA2HS memBlock #-}
 
 memDseB : (String → List String) → List Block → List Block

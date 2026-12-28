@@ -28,7 +28,10 @@ module Disasm.Decompile.Program
   , sigOf
   , callersOf
   , pShared
+  , Bounds(..)
+  , objectBounds
   , buildProgram
+  , buildProgramB
   , progCheck
   , progFails
   , progSigsU
@@ -90,7 +93,9 @@ import           Disasm.Decompile.Flow
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frBlocksU, frIncoming, frLocals, frRewritten, frSlotCheck, frSlots)
+  ( Frame
+        ( frAtEntry, frBlocks, frBlocksU, frEscaped, frIncoming, frLocals, frRewritten,
+          frSlotCheck, frSlots )
   , OnStack(OnStack)
   , argEscapes
   , framePass
@@ -148,7 +153,25 @@ data Program = Program
                                       --   stack, laid out as the machine's (plan 0.16,
                                       --   item 5)
   , pWhy :: M.Map Word64 String       -- ^ for each of pReached, why (its comment)
+  , pRaw :: S.Set Word64              -- ^ those of pReached printed as the theorem
+                                      --   keeps them: no premise that a pointer
+                                      --   stays in its object ('Bounds')
   } deriving (Eq, Read, Show)
+
+-- | Whether a pointer into a frame is taken to stay in its object (plan
+-- 0.16, G3: the default, an ABI premise in formal/TRUSTED.md), and the
+-- stack walkers (functions that read frames not their own: unwinders,
+-- @backtrace@, context switches), whose callers break it.
+data Bounds = Bounds
+  { bdStrict  :: Bool              -- ^ @--no-object-bounds@: no frame whose address
+                                   --   escapes is taken by step 3; it and its callers
+                                   --   are on the shared stack, as the theorem keeps them
+  , bdWalkers :: S.Set Word64      -- ^ the stack walkers, by address
+  } deriving (Eq, Show)
+
+-- | The default: the premise, no walker known.
+objectBounds :: Bounds
+objectBounds = Bounds False S.empty
 
 data Sig = Sig
   { sigParams   :: [String]        -- ^ argument registers, in order
@@ -244,8 +267,19 @@ progFails isa sem prog frameOf =
                                              _ -> Nothing))
 
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached why
+buildProgram = buildProgramB objectBounds
+
+-- | 'buildProgram' with the premise of object bounds given.
+buildProgramB :: Bounds -> Isa -> Semantics -> Image -> [Word64] -> Program
+buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached why raw
   where
+    -- (printed as the theorem keeps them: with --no-object-bounds every
+    -- frame of the shared stack, else a stack walker's callers)
+    raw = if bdStrict bounds then reached else S.filter walks reached
+    walks f = any (`S.member` bdWalkers bounds) (M.findWithDefault [] f calls)
+    -- (a frame whose address escapes seeds the closure where the premise
+    -- does not hold: --no-object-bounds, or its function calls a walker)
+    noBounds f = walks f || (bdStrict bounds && frEscaped (frameWith taken f))
     -- (seeded by the program's own functions, those it prints: a function
     -- only found by the analysis is outside the output program, an
     -- external call at the convention's boundary, whatever its frame)
@@ -265,7 +299,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- reaches its callers' frames, and step 3 takes such a frame, its
     -- saves and incoming slots its only regions)
     closure = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
-                                                     , argEscapes rm unitBits f (frameWith taken f) || not (slotsOkAt ownAll noCheck f) ])
+                                                     , argEscapes rm unitBits f (frameWith taken f) || not (slotsOkAt ownAll noCheck f) || noBounds f ])
                                      (S.fromList [ f | f <- M.keys blocksOf, not (null (outsOf f)) ]))
                   ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
                   inR r' e = fromInteger e `S.member` r' || noCheck e
@@ -288,6 +322,8 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
       | reached /= closure = "the program's check of the closure failed"
       | f `elem` extra && argEscapes rm unitBits f (frameWith taken f) = "an address of its incoming arguments escapes"
       | f `elem` extra && not (slotsOkAt ownAll noCheck f) = "its stack slots fail the check"
+      | f `elem` extra && walks f = "it calls a stack walker"
+      | f `elem` extra && noBounds f = "its frame's address escapes (no object bounds assumed)"
       | not (null (outsOf f)) = "it jumps out of itself"
       | any (`S.member` reached) (M.findWithDefault [] f calls) = "it calls a function on the shared stack"
       | ownCalled2 reached f = "one on the shared stack calls it with stack slots"

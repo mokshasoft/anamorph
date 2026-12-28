@@ -383,7 +383,11 @@ def one(src, opt, out, decompiler, cgt, nvec):
     rt_args, rt_call = dispatch(sigs, names)
     # the program's stack, where a frame's address escapes (plan 0.16, item
     # 5): in MEM, where the frames kept in memory are (c28x_mem.h), growing up
-    shared = '\nvolatile uint32_t stack_sp = 0x400;\n' if os.path.exists(os.path.join(d, 'dec', 'stack.c')) else ''
+    # (and the globals mirroring callee-saved registers, --no-object-bounds)
+    stack_c = os.path.join(d, 'dec', 'stack.c')
+    shared = ('\nvolatile uint32_t stack_sp = 0x400;\n'
+              + ''.join(l + '\n' for l in open(stack_c).read().splitlines() if re.match(r'^volatile \w+ reg_\w+;$', l))
+              if os.path.exists(stack_c) else '')
     open(os.path.join(d, 'dec.c'), 'w').write(
         f'#include "{common.FWDEC}"\n#include "c28x_mem.h"\n' + structs + rt_args + '\n'.join(sigs) + '\n\n' + body + rt_call + shared)
     got = {funcs.get(v, '?') for v, t in dec.items() if '/* Assembly' in t}

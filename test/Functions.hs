@@ -16,9 +16,11 @@ import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
 import           Disasm.Decompile
-  ( Printed(prRefused)
+  ( Form(AsC)
+  , Printed(prRefused)
   , analyse
   , decompileFunc
+  , decompileInStepsB
   , decompileNoted
   , functionsOf
   , prText
@@ -142,6 +144,15 @@ functionTests = testGroup "whole functions"
     -- (alone, its result unknown, the argument it returns is read by none).
     check "a frame in memory starts with the stack argument in it" 1 stackArg
       ["*r0 = sp0 - 0x10;"] ["stack_sp"]
+  , -- The same with --no-object-bounds: no premise, the frame on the shared
+    -- stack as the theorem keeps it, and its caller too
+    strictly "with no object bounds an escaped frame is on the shared stack" True noNotes stackArg
+      ["no object bounds assumed", "stack_sp = sp0 - 0x10", "*r0 = sp0 - 0x10;"] []
+  , -- Without the option, a function calling a stack walker named in the
+    -- notes is printed so too (here the callee is named backtrace)
+    strictly "a stack walker's caller is on the shared stack" False
+      (noNotes { nFuncs = M.singleton (flash + 0x40) (noFunc { fnName = Just "backtrace" }) }) stackArg
+      ["it calls a stack walker", "no object bounds assumed"] []
   , -- push {r1,r2,r3}; sub sp,#8; add r3,sp,#8; str r3,[sp,#4]; ldr r0,[r3,#12];
     -- add sp,#8; add sp,#12; bx lr
     -- `va_start` on ARM: the argument registers stored next to sp0 (the
@@ -397,6 +408,12 @@ functionTests = testGroup "whole functions"
       case decompileFunc isa (image fs) (flash + 0x40 * i) of
         Left err -> counterexample err (property False)
         Right c  -> says c wants unwanted
+    -- the same, of all the functions printed together, with the option
+    -- --no-object-bounds or not, and notes
+    strictly name strict ns fs wants unwanted = testProperty name $ once $
+      case decompileInStepsB strict AsC isa (image fs) ns [ flash + 0x40 * i | i <- [0 .. fromIntegral (length fs) - 1] ] of
+        Left err -> counterexample err (property False)
+        Right (_, ps) -> says (concatMap prText ps) wants unwanted
     -- the same, of all the functions printed together
     together name fs wants unwanted = testProperty name $ once $
       case decompileNoted isa (image fs) noNotes [ flash + 0x40 * i | i <- [0 .. fromIntegral (length fs) - 1] ] of

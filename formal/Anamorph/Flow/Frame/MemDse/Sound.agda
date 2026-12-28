@@ -29,7 +29,7 @@ open import Data.Nat.Base as ℕ using (ℕ; _≡ᵇ_)
 open import Data.Nat.DivMod using (_/_)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; trans; subst)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong; cong₂; trans; subst)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt hiding (module Reads)
@@ -74,6 +74,48 @@ hits-or ov (k ∷ ns) n m (inj₂ i)  hm hs = hits-or ov ns n k (∈-∷ n k ns 
 hits-miss : ∀ ov ns n → hitsAny ov ns ≡ False → n ∈N ns → n ∉N ov
 hits-miss ov []       n h ()
 hits-miss ov (m ∷ ns) n h i = hits-or ov ns n m (∈-∷ n m ns i) (HT.fst (||-F h)) (HT.snd (||-F h))
+
+-- ---------------------------------------------------------------------------
+-- What is compiled, memFast, is memDse: each statement's answer, given
+-- once from the end, is the one memDse asks again.
+
+mutual
+  ov-eq : ∀ ov ss ns a w → overF ov ns a w ss (flagsOf ov ss) ≡ overwritten ov ns a w ss
+  ov-eq ov []       ns a w = refl
+  ov-eq ov (s ∷ ss) ns a w =
+    cong₂ (λ m k → maybe False (λ b → b || k) m) (step-eq ov ns a w s ss) (ov-eq ov ss ns a w)
+
+  step-eq : ∀ ov ns a w s ss → stepF ov ns a w s (deadF ov s ss (flagsOf ov ss)) ≡ stepOver ov ns a w s ss
+  step-eq ov ns a w (Assign r e)     ss = refl
+  step-eq ov ns a w (Store a2 e2)    ss =
+    cong (λ d → if not (hasMem a2) && not (hasMem e2)
+                then (if eqE a2 a && eqW (widthOf e2) w then HM.Just True else (if d then HM.Nothing else HM.Just False))
+                else HM.Nothing)
+         (dead-eq ov a2 e2 ss)
+  step-eq ov ns a w Ret              ss = refl
+  step-eq ov ns a w (Call _ _ _ _)   ss = refl
+  step-eq ov ns a w (Goto _)         ss = refl
+  step-eq ov ns a w (IfGoto _ _)     ss = refl
+  step-eq ov ns a w (Switch _ _)     ss = refl
+  step-eq ov ns a w (Intrinsic _)    ss = refl
+  step-eq ov ns a w (Comment _)      ss = refl
+  step-eq ov ns a w (Todo _ _)       ss = refl
+
+  dead-eq : ∀ ov a e ss → deadF ov (Store a e) ss (flagsOf ov ss) ≡ deadStore ov a e ss
+  dead-eq ov a e ss = cong (λ b → elem sp0Name (namesE a) && not (hasMem a) && b) (ov-eq ov ss (namesE a) a (widthOf e))
+
+mem-eq : ∀ ov ss → memFast ov ss ≡ memDse ov ss
+mem-eq ov []                       = refl
+mem-eq ov (Store a e ∷ ss)         = cong₂ (λ d l → if d then l else Store a e ∷ l) (dead-eq ov a e ss) (mem-eq ov ss)
+mem-eq ov (Assign r e ∷ ss)        = cong (Assign r e ∷_) (mem-eq ov ss)
+mem-eq ov (Ret ∷ ss)               = cong (Ret ∷_) (mem-eq ov ss)
+mem-eq ov (Call t c xs rs ∷ ss)    = cong (Call t c xs rs ∷_) (mem-eq ov ss)
+mem-eq ov (Goto g ∷ ss)            = cong (Goto g ∷_) (mem-eq ov ss)
+mem-eq ov (IfGoto c g ∷ ss)        = cong (IfGoto c g ∷_) (mem-eq ov ss)
+mem-eq ov (Switch e gs ∷ ss)       = cong (Switch e gs ∷_) (mem-eq ov ss)
+mem-eq ov (Intrinsic t ∷ ss)       = cong (Intrinsic t ∷_) (mem-eq ov ss)
+mem-eq ov (Comment t ∷ ss)         = cong (Comment t ∷_) (mem-eq ov ss)
+mem-eq ov (Todo t r ∷ ss)          = cong (Todo t r ∷_) (mem-eq ov ss)
 
 -- ---------------------------------------------------------------------------
 -- A store: what it writes, and what it does not.
@@ -351,19 +393,22 @@ module MemSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
 
     stop-fin : ∀ {a b τ σ′ e} → lookupM a (byAddr bs) ≡ HM.Just b → Σ St (λ τ′ → T.Exec τ (memDse ov (bStmts b)) τ′ e × Sm σ′ τ′)
              → Σ Final (λ f → TG.Runs (memDseB ov bs) a τ e f × FinSm fCut f)
-    stop-fin {a} lk (τ′ , x , _) = fCut , TG.rStop (at-just ov bs a lk) x , fsCut
+    stop-fin {a} {b} {τ} {e = e} lk (τ′ , x , _) =
+      fCut , TG.rStop (at-just ov bs a lk) (subst (λ l → T.Exec τ l τ′ e) (sym (mem-eq ov (bStmts b))) x) , fsCut
 
     blk-fin : ∀ {a b τ τ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b → T.Exec τ (memDse ov (bStmts b)) τ′ e → TG.Go τ′ (bTerm b) nx
             → Σ Final (λ f → TG.Then (memDseB ov bs) nx τ′ e′ f × FinSm fin f)
             → Σ Final (λ f → TG.Runs (memDseB ov bs) a τ (e ++ˡ e′) f × FinSm fin f)
-    blk-fin {a} lk x g (f , th , w) = f , TG.rBlock (at-just ov bs a lk) x g th , w
+    blk-fin {a} {b} {τ} {τ′} {e} lk x g (f , th , w) =
+      f , TG.rBlock (at-just ov bs a lk) (subst (λ l → T.Exec τ l τ′ e) (sym (mem-eq ov (bStmts b))) x) g th , w
 
     mutual
       runs-m : ∀ {a σ τ e fin} → Sm σ τ → SG.Runs bs a σ e fin → Σ Final (λ f → TG.Runs (memDseB ov bs) a τ e f × FinSm fin f)
       runs-m q SG.rCut = fCut , TG.rCut , fsCut
       runs-m q (SG.rOut {a = a} lk) = _ , TG.rOut (at-none ov bs a lk) , fsOut q
       runs-m q (SG.rStop lk x) = stop-fin lk (exec-s q x)
-      runs-m q (SG.rStopIn {a = a} lk x) = fCut , TG.rStopIn (at-just ov bs a lk) (cut-s q x) , fsCut
+      runs-m {τ = τ} q (SG.rStopIn {a = a} {b = b} {e = e} lk x) =
+        fCut , TG.rStopIn (at-just ov bs a lk) (subst (λ l → T.ExecCut τ l e) (sym (mem-eq ov (bStmts b))) (cut-s q x)) , fsCut
       runs-m q (SG.rBlock lk x g th) = block-m lk g th (exec-s q x)
 
       block-m : ∀ {a b τ σ′ e e′ nx fin} → lookupM a (byAddr bs) ≡ HM.Just b → SG.Go σ′ (bTerm b) nx → SG.Then bs nx σ′ e′ fin

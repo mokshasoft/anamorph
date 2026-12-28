@@ -10,6 +10,7 @@ module Disasm.Decompile.Frame
   , OnStack(..)
   , framePass
   , framePassS
+  , mirrorRegs
   , stackSpAt
   , spPrinted
   , isStackArg
@@ -48,9 +49,10 @@ import           Disasm.Decompile.Flow
   , someRegOf
   )
 import           Disasm.IR
-  ( RegModel
-        ( rmArgRegs, rmCallerSave, rmCallPush, rmLinkReg, rmRareRets, rmRegs, rmRetRegs, rmSP,
-          rmStackDown, rmVirtual )
+  ( Control(Declared)
+  , RegModel
+        ( rmArgRegs, rmCallerSave, rmCallPush, rmControl, rmLinkReg, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmVirtual )
   , callClobbers
   , callPushes
   , rmOverlaps
@@ -78,6 +80,7 @@ import           Disasm.IR.Typed
   , regsOf
   , resize
   , signedAt
+  , someBits
   , someName
   , someW
   , std
@@ -119,6 +122,16 @@ data Frame = Frame
   , frBlocksU :: [US.Block]           -- ^ the function's code as the Agda's (the
                                       --   program's check: closed, its calls' targets)
   }
+
+-- | The register model with the globals that mirror callee-saved registers
+-- (@reg_r4@ for @r4@) in a frame printed as the theorem keeps it
+-- (@--no-object-bounds@): each a variable the compiler has, written
+-- and read as memory is, never dead.
+mirrorRegs :: RegModel -> RegModel
+mirrorRegs rm = rm { rmControl = \n -> case n of
+  'r' : 'e' : 'g' : '_' : r | Just sr <- M.lookup r (rmRegs rm) ->
+    Just (Declared ("extern volatile uint" ++ show (max 8 (someBits sr)) ++ "_t " ++ n ++ ";"))
+  _ -> rmControl rm n }
 
 -- | The variable for a stack slot, by its offset from the entry stack
 -- pointer: the function's own, or one its caller filled.
@@ -169,7 +182,7 @@ data OnStack = OnStack
 -- it leaves results in are written with those after it. @leaves@ are the
 -- results the function itself returns there.
 framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePass = framePassS False False []
+framePass = framePassS False False False []
 
 -- | 'framePass', in a program whose stack is the shared stack (plan 0.16,
 -- item 5) or not: in one, each call is told its callee's entry stack
@@ -179,8 +192,8 @@ framePass = framePassS False False []
 -- pointer being made of its own (what @va_arg@ reads so).
 -- @rets@: the function's results, which each return is given (the Agda's
 -- `retsAnn`, framePass's first step: formal/Anamorph/Flow/Frame/Rets.agda).
-framePassS :: Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
+framePassS :: Bool -> Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
   Nothing -> Frame annotated [] M.empty M.empty [] annotated Nothing (0, 0) [] False Nothing annotatedU
   Just (SomeReg sp) -> withSp sp)
   where
@@ -515,7 +528,29 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
           -- (a save's variable, its save and restores gone, is none)
           usedRegions us = [ g | g <- regionsA, AT.rgName g `S.notMember` saveVars
                                                || AT.rgName g `elem` map AE.regName (concatMap A.regsIn us) ]
-      in case viaAgda of
+          -- (a frame of (2) printed as the theorem keeps it, `--no-object-bounds`
+          -- or a stack walker's caller (plan 0.16, G3): framePassA with no
+          -- regions, its steps 1 and 2; no save hidden, no stack argument
+          -- given, no premise that a pointer stays in its object)
+          rawUs = AF.framePassA uA dA cfgA cfgD cfgS scA (toInteger entry) (offsetsA offs) rsU Nothing (map blockU bs0)
+          -- (its callee-saved registers, those it saves, mirrored in globals
+          -- `reg_<r>` at its entry, returns and calls, 'mirrorRegs': what it
+          -- saves on the shared stack is its caller's value, as the machine's,
+          -- for whatever reads the stack)
+          kept1 = [ SomeReg x | Just b <- [entryB], Store _ (RegE x) <- bStmts b
+                              , regName x `elem` [ n | (_, _, n, _) <- saves ], Just (regName x) /= rmLinkReg rm
+                              , M.member (regName x) (rmRegs rm), not (isSp x) ]
+          keptRs = [ r | (i, r@(SomeReg x)) <- zip [0 :: Int ..] kept1, regName x `notElem` [ regName y | SomeReg y <- take i kept1 ] ]
+          glob x = Reg ("reg_" ++ regName x) (regW x)
+          ins  = [ Set x (RegE (glob x)) | SomeReg x <- keptRs ]
+          outs = [ Set (glob x) (RegE x) | SomeReg x <- keptRs ]
+          around s = case s of { Call {} -> outs ++ [s] ++ ins; _ -> [s] }
+          mirror b = b { bStmts = (if bStart b == entry then ins else []) ++ concatMap around (bStmts b)
+                                  ++ (case bTerm b of { TTRet _ -> outs; _ -> [] }) }
+      in if raw && reached
+       then Frame (map (mirror . withResults) (blocksFrom bs1A rawUs)) [] M.empty M.empty [] atEntry
+                  (Just "on the shared stack as the proved pass keeps it: no object bounds assumed") range [] True Nothing []
+       else case viaAgda of
        Just us ->
          Frame (blocksFrom bs1A us) (nub [ x | (_, _, x) <- hidden ])
                (M.fromList [ (AT.rgName g, fromInteger (uA * AS.bytesOf uA dA (AT.rgW g))) | g <- usedRegions us ])
@@ -527,7 +562,7 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
        -- rewrite: its frame is the shared stack's, as an escaped one's
        -- (in pReached; here, the pass again as reached: not plain then).
        Nothing | plain ->
-        (framePassS shared True rets rm unitBits onStack leaves entry bs0)
+        (framePassS shared True raw rets rm unitBits onStack leaves entry bs0)
           { frNote = Just "the frame's slots fail the proved check: kept as memory" }
        Nothing ->
         Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits

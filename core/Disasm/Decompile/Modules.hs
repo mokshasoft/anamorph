@@ -33,7 +33,8 @@ import           Disasm.Decompile
   , prText
   )
 import           Disasm.Decompile.Rename (identifiers)
-import           Disasm.IR (RegModel(rmAddrBits, rmDeclares, rmStackDown))
+import           Disasm.IR (RegModel(rmAddrBits, rmDeclares, rmRegs, rmStackDown))
+import           Disasm.IR.Typed (someBits)
 import           Disasm.Notes (Item(OfFunc, OfStruct), Notes(nFiles), guardOf)
 import           Numeric (showHex)
 
@@ -47,11 +48,15 @@ files isa notes ps =
     -- The program's stack, where a function's frame address escapes (plan
     -- 0.16, item 5): one C array, laid out as the machine's stack, that
     -- each function's frame is a part of from its entry stack pointer.
-    stackC rm = unlines
+    stackC rm = unlines $
       [ "#include <stdint.h>"
       , "/* the program's stack, as the machine's: every frame whose address escapes is in it */"
       , unitT ++ " stack_[0x" ++ showHex stackUnits "" ++ "];"
       , "volatile " ++ addrT ++ " stack_sp = (" ++ addrT ++ ")(uintptr_t)&stack_[" ++ (if rmStackDown rm then "0x" ++ showHex stackUnits "" else "0") ++ "];" ]
+      -- (the callee-saved registers of frames printed with no object
+      -- bounds: one global each, as the machine's register)
+      ++ [ "volatile uint" ++ show (max 8 (someBits sr)) ++ "_t " ++ g ++ ";"
+         | (r, sr) <- M.toList (rmRegs rm), let g = "reg_" ++ r, any ((g `isInfixOf`) . prText) ps ]
       where addrT = "uint" ++ show (head ([ n | n <- [8, 16, 32], rmAddrBits rm <= n ] ++ [64 :: Int])) ++ "_t"
     unitT = case isaUnit isa of { ByteAddressed -> "uint8_t"; WordAddressed n -> "uint" ++ show n ++ "_t" }
     stackUnits = case isaUnit isa of { ByteAddressed -> 0x10000; WordAddressed _ -> 0x800 } :: Integer

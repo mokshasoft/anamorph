@@ -19,6 +19,8 @@ module Disasm.Decompile
   , decompileNoted
   , decompileAs
   , decompileInSteps
+  , decompileInStepsB
+  , stackWalkers
   , Work(..)
   , Form(..)
   , Decl(..)
@@ -84,6 +86,7 @@ import           Disasm.Decompile.Frame
   , OnStack(OnStack)
   , framePassS
   , isStackArg
+  , mirrorRegs
   , slotName
   , spPrinted
   , stackArg
@@ -134,11 +137,13 @@ import           Disasm.Decompile.Print
   , viaPointers
   )
 import           Disasm.Decompile.Program
-  ( Program(Program, pFuncs, pReached, pWhy)
+  ( Bounds(Bounds)
+  , Program(Program, pFuncs, pRaw, pReached, pWhy)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
-  , buildProgram
+  , buildProgramB
+  , objectBounds
   , progFails
   , progSigsU
   , pShared
@@ -177,7 +182,7 @@ import           Disasm.IR
   )
 import qualified Disasm.IR.Typed as T
 import           Disasm.Notes
-  ( FuncNote(fnComment, fnTypes)
+  ( FuncNote(fnComment, fnName, fnTypes)
   , GlobalNote(gnComment, gnType)
   , Item(OfGlobal, OfStruct)
   , Notes(nFuncs, nGlobals, nStructs)
@@ -251,12 +256,32 @@ decompileAs form isa img notes entries = snd <$> decompileInSteps form isa img n
 
 -- | 'decompileAs', and the work for it in the order it is needed.
 decompileInSteps :: Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
-decompileInSteps form isa img notes entries = decompileFrom (analyse isa img entries) form isa img notes entries
+decompileInSteps = decompileInStepsB False
+
+-- | 'decompileInSteps', with @--no-object-bounds@ or not (plan 0.16, G3):
+-- without, a pointer into a frame is taken to stay in its object, except
+-- in the callers of a stack walker named in the notes.
+decompileInStepsB :: Bool -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
+decompileInStepsB strict form isa img notes entries =
+  decompileFrom (analyseB (Bounds strict (stackWalkers notes)) isa img entries) form isa img notes entries
+
+-- | The functions the notes name as stack walkers: they read frames not
+-- their own (unwinders, @backtrace@, context switches), which breaks the
+-- premise that a pointer stays in its object for their callers.
+stackWalkers :: Notes -> S.Set Word64
+stackWalkers notes = S.fromList [ a | (a, fn) <- M.toList (nFuncs notes), Just n <- [fnName fn], walker n ]
+  where
+    walker n = n `elem` ["backtrace", "getcontext", "setcontext", "swapcontext", "makecontext"]
+               || any (`isPrefixOf` n) ["_Unwind_", "__gcc_personality", "unw_"]
 
 -- | The analysis of a whole image: the functions in it, these among them,
 -- and what each takes and returns.
 analyse :: Isa -> Image -> [Word64] -> Program
-analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty M.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
+analyse = analyseB objectBounds
+
+-- | 'analyse' with the premise of object bounds given.
+analyseB :: Bounds -> Isa -> Image -> [Word64] -> Program
+analyseB bounds isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty M.empty S.empty) (\sem -> buildProgramB bounds isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -402,7 +427,7 @@ data Rendered = Rendered
 -- check reads ('progCheck').
 finalFrameAnn :: Isa -> Semantics -> Image -> Program -> Word64 -> ([TBlock], Frame)
 finalFrameAnn isa sem img prog entry =
-  let rm0      = semRegs sem
+  let rm0      = mirrorRegs (semRegs sem)
       unitBits = unitOf isa
       raw      = maybe id withoutOwn handler (functionCode isa sem (pFuncs prog) img entry)
       handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
@@ -412,7 +437,7 @@ finalFrameAnn isa sem img prog entry =
       slotsOf (T.SomeExpr t) = case t of
         T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
         _         -> OnStack [] []
-      frame    = framePassS (pShared prog) (entry `S.member` pReached prog) rets rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
+      frame    = framePassS (pShared prog) (entry `S.member` pReached prog) (entry `S.member` pRaw prog) rets rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
       sigAt    = sigOf prog
       rets     = maybe [] sigRets (sigAt entry)
   in (ann, frame)
@@ -429,7 +454,7 @@ decompileWith isa sem img valid prog entry =
       -- (no type is narrower than what an address holds: the C28x has no uint8_t)
       stypeHere k = stype k . max unitBits
       ctypeHere = stypeHere Unsigned
-      rm       = rm0
+      rm       = mirrorRegs rm0
       rets     = maybe [] sigRets (sigAt entry)
       callersKnown = maybe False (\s -> sigCalled s || sigHandler s) (sigAt entry)
       -- (each return given the results: framePass's first step, the Agda's)
