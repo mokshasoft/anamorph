@@ -63,6 +63,7 @@ library formal
       Anamorph.C.Cont
       Anamorph.C.Equal
       Anamorph.C.Check
+      Anamorph.C.PrintE
       Anamorph.C.Run
       Anamorph.C.Syntax
       Anamorph.Prim.Containers
@@ -96,6 +97,7 @@ library core
       Disasm.Decompile.Place
       Disasm.Decompile.Bridge
       Disasm.Decompile.Checked
+      Disasm.Decompile.CText
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
       Disasm.Decompile.Cases
@@ -263,6 +265,7 @@ test-suite props
     , containers
     , core
     , directory
+    , formal
     , isa-armv7a
     , isa-c28x
     , isa-hexagon

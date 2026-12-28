@@ -180,6 +180,7 @@ import Anamorph.C.Int
 import Anamorph.C.IntAgrees
 import Anamorph.C.IntLaws
 import Anamorph.C.PrintE
+import Anamorph.C.PrintE.Sound
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP

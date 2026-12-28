@@ -30,6 +30,7 @@ module Disasm.Decompile.Program
   , pShared
   , buildProgram
   , progCheck
+  , progFails
   , progSigsU
   , slotTables
   , slotTableOf
@@ -147,6 +148,7 @@ data Program = Program
                                       --   of its own). Their frames are on the shared
                                       --   stack, laid out as the machine's (plan 0.16,
                                       --   item 5)
+  , pWhy :: M.Map Word64 String       -- ^ for each of pReached, why (its comment)
   } deriving (Eq, Read, Show)
 
 data Sig = Sig
@@ -220,11 +222,17 @@ checkNames rm unitBits = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure 
 -- framePass's first two steps ('frBlocksU', the theorem's third version)
 -- and, where step 3 takes its frame (not reached), its regions and lists.
 progCheck :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> Bool
-progCheck isa sem prog frameOf =
-  AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) fs
-    && AR.progRoomOk (toInteger unitBits) (rmStackDown rm) (slotTables rm prog frameOf) fs
-    && AW.sigsIn ns (progSigsU rm prog) && AW.retsIn ns rets
-    && AW.retsPlainIn (maybe [] (rmOverlaps rm) (rmSP rm)) rets
+progCheck isa sem prog frameOf = null (progFails isa sem prog frameOf)
+
+-- | Which parts of 'progCheck' fail (for the comment of a frame put on the
+-- shared stack because of it).
+progFails :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> [String]
+progFails isa sem prog frameOf =
+  [ "the calls' slots" | not (AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) fs) ]
+    ++ [ "the room of the frames" | not (AR.progRoomOk (toInteger unitBits) (rmStackDown rm) (slotTables rm prog frameOf) fs) ]
+    ++ [ "the signatures' registers" | not (AW.sigsIn ns (progSigsU rm prog)) ]
+    ++ [ "the results' registers" | not (AW.retsIn ns rets) ]
+    ++ [ "results in the stack pointer" | not (AW.retsPlainIn (maybe [] (rmOverlaps rm) (rmSP rm)) rets) ]
   where
     ns = checkNames rm unitBits
     fs = [ fn f | f <- S.toList (pFuncs prog) ]
@@ -237,7 +245,7 @@ progCheck isa sem prog frameOf =
                                              _ -> Nothing))
 
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached
+buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached why
   where
     -- (seeded by the program's own functions, those it prints: a function
     -- only found by the analysis is outside the output program, an
@@ -252,7 +260,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- shared stack's if not)
     -- (and by a function that jumps out, a tail call, and its targets:
     -- step 3's link, D8, only of (2) to (2); outOk in the check)
-    reached = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
+    closure = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
                                                      , frEscaped (frameWith taken f) || not (slotsOkAt ownAll noCheck f) ])
                                      (S.fromList [ f | f <- M.keys blocksOf, not (null (outsOf f)) ]))
                   ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
@@ -263,11 +271,23 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
                                                                           , not (slotsOkAt (ownIn r') (inR r') f) || ownCalled2 r' f ]
                                                      , S.fromList [ t | f <- S.toList r', t <- outsOf f, t `M.member` blocksOf ] ])
                             in if r'' == r' then r' else fixR r''
-                  r = fixR r0
+              in fixR r0
+    reached = let r = closure
               in if AS.reachedOk (toInteger unitBits) (rmStackDown rm) [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
                                  (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
                     && AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) modelNs [ progFn r f | f <- M.keys blocksOf ]
                    then r else M.keysSet blocksOf
+    -- why each function is on the shared stack, for its comment: the first
+    -- reason of the closure's that holds
+    why = M.fromList [ (f, reason f) | f <- S.toList reached ]
+    reason f
+      | reached /= closure = "the program's check of the closure failed"
+      | f `elem` extra && frEscaped (frameWith taken f) = "its frame's address escapes"
+      | f `elem` extra && not (slotsOkAt ownAll noCheck f) = "its stack slots fail the check"
+      | not (null (outsOf f)) = "it jumps out of itself"
+      | any (`S.member` reached) (M.findWithDefault [] f calls) = "it calls a function on the shared stack"
+      | ownCalled2 reached f = "one on the shared stack calls it with stack slots"
+      | otherwise = "its calls' slots fail the check, or it calls through a pointer"
     -- a function with slots of its own (stack arguments it reads, results
     -- it leaves) called by one of (2), or by one through a pointer: of (2)
     -- too (step 3's link, D10: such a caller passes no slot and reads what

@@ -14,9 +14,9 @@ module Disasm.Decompile.Checked
 import qualified Anamorph.C.Check as K
 import qualified Anamorph.C.Cont as K (Cont(Kstop), Pos(At, Cnd), findLabel, next)
 import           Anamorph.C.Equal (eqPos)
-import           Anamorph.IR.Equal (eqE)
 import qualified Anamorph.C.Tree as UT
 import qualified Anamorph.Flow.Live as U (byAddr)
+import           Anamorph.IR.Equal (eqE)
 import qualified Anamorph.IR.Simplify as U (Fuel(Done, More))
 import qualified Anamorph.IR.Stmt as U
 import qualified Anamorph.Prim.Containers as U (lookupM)
@@ -33,7 +33,9 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test))
 import           Disasm.Decompile.Structure
-  ( C(CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt, CSwitch, CSwitchS)
+  ( C
+        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
+          CSwitch, CSwitchS )
   , Condition
   , LoopKind(DoWhile, For, Forever, While)
   )

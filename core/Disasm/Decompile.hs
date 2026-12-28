@@ -134,12 +134,12 @@ import           Disasm.Decompile.Print
   , viaPointers
   )
 import           Disasm.Decompile.Program
-  ( Program(Program, pFuncs, pReached)
+  ( Program(Program, pFuncs, pReached, pWhy)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
   , buildProgram
-  , progCheck
+  , progFails
   , progSigsU
   , pShared
   , sigOf
@@ -256,7 +256,7 @@ decompileInSteps form isa img notes entries = decompileFrom (analyse isa img ent
 -- | The analysis of a whole image: the functions in it, these among them,
 -- and what each takes and returns.
 analyse :: Isa -> Image -> [Word64] -> Program
-analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
+analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty M.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -271,8 +271,10 @@ decompileFrom prog0 form isa img notes entries = case isaSem isa of
         -- (the theorem's okP, Pipeline/FrameWhole.agda: of framePass's third
         -- version): if it fails, no frame is step 3's (every frame the
         -- shared stack's), as when the analysis's check fails
-        prog = if pReached prog0 == pFuncs prog0 || progCheck isa sem prog0 (snd . finalFrameAnn isa sem img prog0)
-                 then prog0 else prog0 { pReached = pFuncs prog0 }
+        fails = progFails isa sem prog0 (snd . finalFrameAnn isa sem img prog0)
+        prog = if pReached prog0 == pFuncs prog0 || null fails
+                 then prog0 else prog0 { pReached = pFuncs prog0
+                                       , pWhy = M.union (pWhy prog0) (M.fromSet (const ("the program's check failed: " ++ intercalate ", " fails)) (pFuncs prog0)) }
         fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
         gl   = mconcat [ g | (_, (_, g, _)) <- fs ]
@@ -616,7 +618,8 @@ decompileWith isa sem img valid prog entry =
         | frEscaped frame || any telling (concatMap bStmts bs3) =
             [ "extern uint" ++ show unitBits ++ "_t stack_[];"
             , "extern volatile " ++ ctype (rmAddrBits rm) ++ " stack_sp;"
-            , ctype (rmAddrBits rm) ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack */"
+            , ctype (rmAddrBits rm) ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack: "
+                ++ M.findWithDefault "not its frame, it tells a callee on it where that one's starts" entry (pWhy prog) ++ " */"
             -- past the whole frame, as the machine's stack pointer is at
             -- its farthest: what interrupts it (or what it calls before it
             -- says where) is beyond it

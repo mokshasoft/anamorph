@@ -10,9 +10,11 @@
 -- where the IR has no value (division by zero, Unk), the C is not run.
 module PrintC (printTests) where
 
+import           Anamorph.C.PrintE (PCfg(MkPCfg), pe, prE)
 import           Data.Char (isDigit)
 import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
+import           Disasm.Decompile.CText (ceText)
 import           Disasm.Decompile.Pointers (Kind(Floating, Signed, Unsigned))
 import           Disasm.Decompile.Print (printAccesses, printExpr, printExprN, stype)
 import           Disasm.IR
@@ -34,6 +36,7 @@ import           Disasm.IR
 import           Disasm.IR.Eval (evalE, initSt)
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(Field)
   , GlobalNote(gnType)
@@ -81,7 +84,8 @@ printTests = adjustOption (max (QuickCheckTests 30)) $ testGroup "C printer"
   , testProperty "C printer matches the IR (UBSan, typed expressions lowered)" propPrintT
   , testProperty "C printer for an int of 16 bits matches the IR there (UBSan)" (propInt16 True)
   , testProperty "C printer for an int of 16 bits matches the IR where it has 32 (UBSan)" (propInt16 False)
-  , testProperty "C printer: arrays and records are at the address the IR computes" propAccess ]
+  , testProperty "C printer: arrays and records are at the address the IR computes" propAccess
+  , testProperty "formal printer (Anamorph.C.PrintE) matches the IR (UBSan)" propPrintE ]
 
 vars :: [(String, Int)]
 vars = [("v8", 8), ("v16", 16), ("v32", 32), ("v64", 64)]
@@ -297,6 +301,32 @@ instance Arbitrary TBatch where
 
 propPrintT :: TBatch -> Property
 propPrintT (TBatch b) = propPrint b
+
+-- | The formal printer (formal/Anamorph/C/PrintE.agda, extracted), on
+-- typed expressions, its C text compiled and run: what it prints is the
+-- value modulo 2^width, with no undefined behaviour. (What it does not
+-- print yet is left out.)
+newtype EBatch = EBatch ([(T.SomeExpr, Int)], [[Integer]])
+
+instance Show EBatch where
+  show (EBatch (es, _)) = show (length es) ++ " expressions"
+
+instance Arbitrary EBatch where
+  arbitrary = do
+    es <- vectorOf 150 $ do
+      T.SomeW w <- elements [T.SomeW T.SW8, T.SomeW T.SW16, T.SomeW T.SW32, T.SomeW T.SW64, T.SomeW T.SW1]
+      d <- choose (1, 4)
+      e <- genTWith varRegs False w d
+      pure (T.SomeExpr e, T.bitsW w)
+    EBatch . (,) es <$> vectorOf 6 genVals
+
+propPrintE :: EBatch -> Property
+propPrintE (EBatch (es, vss)) = forAll (M.fromList <$> mapM (\(v, _) -> (,) v <$> elements [Unsigned, Signed]) vars) $ \sg ->
+  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed)
+      printed = [ (Lo.exact e, n, ceText 32 (pe p)) | (T.SomeExpr e, n) <- es, Just p <- [prE cfg (toU e)] ]
+      text n t = if n == 64 then "(uint64_t)" ++ t else "((uint64_t)" ++ t ++ " & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"
+  in counterexample (show (length printed) ++ " printed") $
+       runTexts False sg [] [ (e, 64) | (e, _, _) <- printed ] [ text n t | (_, n, t) <- printed ] vss
 
 -- ---------------------------------------------------------------------------
 -- Accesses to arrays and records at fixed addresses

@@ -5,7 +5,8 @@
 -- value plus a constant everywhere, register save/restore pairs hidden,
 -- and stack slots turned into variables.
 module Disasm.Decompile.Frame
-  ( Frame(..)
+  ( argEscapes
+  , Frame(..)
   , OnStack(..)
   , framePass
   , framePassS
@@ -601,6 +602,28 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
       MemE a | isJust (slotOff a) -> False
       RegE r -> regName r == "sp0"
       _ -> or [ exprEscapes x | SomeExpr x <- children e ]
+
+-- | Whether the frame's address escapes other than as the address of one
+-- of its own locals (sp0 + c, c on the locals' side of sp0): a pointer that
+-- may reach its incoming arguments or return address (`va_start`, the
+-- address of a stack parameter, sp0 itself growing down, or arithmetic not
+-- known). Under the premise "a pointer stays in its object" (plan 0.16,
+-- G3), only such a frame needs its callers' slots in the shared stack.
+argEscapes :: RegModel -> Frame -> Bool
+argEscapes rm fr = any st (concatMap bStmts bs) || or [ ex e | b <- bs, SomeExpr e <- ttermExprs (bTerm b) ]
+  where
+    bs = frAtEntry fr
+    local c = if rmStackDown rm then c < 0 else c >= 0
+    st s = case s of
+      Set r _ | rmVirtual rm (regName r) -> False
+      Store a e | isJust (slotOff a) -> ex e
+      _ -> or [ ex e | SomeExpr e <- stmtExprs s ]
+    ex :: Expr v -> Bool
+    ex e = case e of
+      MemE a | isJust (slotOff a) -> False
+      _ | Just c <- slotOff e, local c -> False
+      RegE r -> regName r == "sp0"
+      _ -> or [ ex x | SomeExpr x <- children e ]
 
 -- | Intervals that overlap, joined: each (start, end) of a group.
 components :: [(Integer, Integer)] -> [(Integer, Integer)]
