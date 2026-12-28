@@ -793,3 +793,93 @@ module Meaning (j : ℕ) (ρ : CEnv) where
           (trans (cong (λ t → if t then just (conv TU (Sign.+ ◃ (va % suc b))) else nothing)
                        (T-true (va / suc b ℕ.<ᵇ 2 ^ W) (<⇒<ᵇ (≤-<-trans (m/n≤m va (suc b)) (up (ok-< (proj₁ xa)) le)))))
                  (cong (λ z → just (mod2 W z)) (+◃n≡+n (va % suc b))))))
+
+  -- ---------------------------------------------------------------------------
+  -- What a printed expression is without running it: its type, shape and
+  -- width (for the branch C does not evaluate: &&, ||, ?:)
+
+  record Static (p : P) : Set where
+    constructor st
+    field
+      stTy  : CS.tyOf (pe p) ≡ pt p
+      stSh  : Shape (pt p)
+      stPos : Σ ℕ (λ k → pw p ≡ + k)
+
+  okSt : ∀ {n v p} → Ok n v p → Static p
+  okSt o = st (Ok.okTy o) (Ok.okSh o) (Ok.okPos o)
+
+  and1St : ∀ a → Static a → Static (AND1 a)
+  and1St a sa = st (trans (cong (λ U → common U INT) (Static.stTy sa)) (sym (ctyEq (pt a) (Static.stSh sa))))
+                   (subst Shape (sym (ctyEq (pt a) (Static.stSh sa))) (common-sh (pt a) INT (Static.stSh sa) (true , j , refl)))
+                   (1 , refl)
+
+  exactStSel : ∀ m a → Static a → ∀ b b2 →
+               Static (HP.if b then a else (HP.if b2 then AND1 a
+                         else MkP (ECast (tU m) (pe a)) (promote (+ suc j) (tU m)) false (+ suc m)))
+  exactStSel m a sa true  b2    = sa
+  exactStSel m a sa false true  = and1St a sa
+  exactStSel m a sa false false = st (sym (promote-eq j false (suc m))) (promote-sh j false m) (suc m , refl)
+
+  exactSt : ∀ m a → Static a → Static (exactP (+ suc j) (+ suc m) a)
+  exactSt m a sa = exactStSel m a sa (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) (eqI (+ suc m) (+ 1))
+
+  -- &&, ||: the right operand only when C evaluates it
+  land-0 : 1 ℕ.≤ j → ∀ {n} qa qb → Exact n 0 qa → Ok 1 (bool false) (MkP (EBin CLAnd (pe qa) (pe qb)) INT false (+ 1))
+  land-0 j1 qa qb xa = truthOk j1 (EBin CLAnd (pe qa) (pe qb)) false refl
+    (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0 then just 0 else (CS.eval (pe qb) >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0))))) (exEv qa xa))
+
+  land-s : 1 ℕ.≤ j → ∀ {n m} a vb qa qb → Exact n (suc a) qa → Exact m vb qb →
+           Ok 1 (bool (not (vb ℕ.≡ᵇ 0))) (MkP (EBin CLAnd (pe qa) (pe qb)) INT false (+ 1))
+  land-s j1 a vb qa qb xa xb = truthOk j1 (EBin CLAnd (pe qa) (pe qb)) (not (vb ℕ.≡ᵇ 0)) refl
+    (cong₂ (λ m m2 → m >>= λ x → if x ℕ.≡ᵇ 0 then just 0 else (m2 >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0))))) (exEv qa xa) (exEv qb xb))
+
+  lor-s : 1 ℕ.≤ j → ∀ {n} a qa qb → Exact n (suc a) qa → Ok 1 (bool true) (MkP (EBin CLOr (pe qa) (pe qb)) INT false (+ 1))
+  lor-s j1 a qa qb xa = truthOk j1 (EBin CLOr (pe qa) (pe qb)) true refl
+    (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0 then (CS.eval (pe qb) >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0)))) else just 1) (exEv qa xa))
+
+  lor-0 : 1 ℕ.≤ j → ∀ {n m} vb qa qb → Exact n 0 qa → Exact m vb qb →
+          Ok 1 (bool (not (vb ℕ.≡ᵇ 0))) (MkP (EBin CLOr (pe qa) (pe qb)) INT false (+ 1))
+  lor-0 j1 vb qa qb xa xb = truthOk j1 (EBin CLOr (pe qa) (pe qb)) (not (vb ℕ.≡ᵇ 0)) refl
+    (cong₂ (λ m m2 → m >>= λ x → if x ℕ.≡ᵇ 0 then (m2 >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0)))) else just 1) (exEv qa xa) (exEv qb xb))
+
+  -- ?: the branch C evaluates; the other only for the common type
+  shS : ∀ q → Static q → Shape (CS.tyOf (pe q))
+  shS q sq = subst Shape (sym (Static.stTy sq)) (Static.stSh sq)
+
+  ptCS : ∀ qa qb → Static qa → Static qb → commonTy (pt qa) (pt qb) ≡ selC qa qb
+  ptCS qa qb sa sb = trans (ctyEq2 (pt qa) (pt qb) (Static.stSh sa) (Static.stSh sb)) (sym (cong₂ common (Static.stTy sa) (Static.stTy sb)))
+
+  selOk : ∀ n v qc qa qb (sa : Static qa) (sb : Static qb) (y : ℕ) →
+          CS.eval (ESel (pe qc) (pe qa) (pe qb)) ≡ just y →
+          num (selC qa qb) y ≡ + v → v < 2 ^ n → y < 2 ^ ℤ.∣ tbits (selC qa qb) ∣ →
+          Ok n v (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
+  selOk n v qc qa qb sa sb y ev ny lt ylt =
+    ok (trans (cong₂ common (Static.stTy sa) (Static.stTy sb)) (sym (ctyEq2 (pt qa) (pt qb) (Static.stSh sa) (Static.stSh sb))))
+       y ev
+       (trans (cong (mod2 n) (trans (cong (λ U → num U y) (ptCS qa qb sa sb)) ny)) (mod2-id n lt))
+       (trans (cong (fits (Ty false (+ n))) (trans (cong (λ U → num U y) (ptCS qa qb sa sb)) ny)) (T-true (v ℕ.<ᵇ 2 ^ n) (<⇒<ᵇ lt)))
+       (subst Shape (sym (ctyEq2 (pt qa) (pt qb) (Static.stSh sa) (Static.stSh sb))) (common-sh _ _ (Static.stSh sa) (Static.stSh sb)))
+       (n , refl)
+       (subst (λ U → y < 2 ^ ℤ.∣ tbits U ∣) (sym (ptCS qa qb sa sb)) ylt)
+
+  sel-a : ∀ {nc} n c va qc qa qb → Exact nc (suc c) qc → (xa : Exact n va qa) → Static qb →
+          Ok n va (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
+  sel-a n c va qc qa qb xc xa sb =
+    selOk n va qc qa qb (okSt (proj₁ xa)) sb (cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX (proj₁ xa)))
+      (trans (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0 then (CS.eval (pe qb) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
+                                                 else (CS.eval (pe qa) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y))) (exEv qc xc))
+             (cong (λ m → m >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y)) (Ok.okEv (proj₁ xa))))
+      (opvalL (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shTA qa (proj₁ xa)) (shS qb sb) (Ok.okX (proj₁ xa)) va (exNum qa xa) (okLt qa (proj₁ xa)))
+      (ok-< (proj₁ xa))
+      (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qa)) (Ok.okX (proj₁ xa))))
+
+  sel-b : ∀ {nc} n vb qc qa qb → Exact nc 0 qc → Static qa → (xb : Exact n vb qb) →
+          Ok n vb (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
+  sel-b n vb qc qa qb xc sa xb =
+    selOk n vb qc qa qb sa (okSt (proj₁ xb)) (cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb)))
+      (trans (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0 then (CS.eval (pe qb) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
+                                                 else (CS.eval (pe qa) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y))) (exEv qc xc))
+             (cong (λ m → m >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y)) (Ok.okEv (proj₁ xb))))
+      (opvalR (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shS qa sa) (shTA qb (proj₁ xb)) (Ok.okX (proj₁ xb)) vb (exNum qb xb) (okLt qb (proj₁ xb)))
+      (ok-< (proj₁ xb))
+      (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb))))
