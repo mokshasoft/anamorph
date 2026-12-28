@@ -161,6 +161,76 @@ shiftP ib Sar n k a
            (bits (promote ib (Ty True n))))
       else Nothing
 
+isAnd :: BinOp -> Bool
+isAnd Add = False
+isAnd Sub = False
+isAnd Mul = False
+isAnd And = True
+isAnd Or = False
+isAnd Xor = False
+isAnd UDiv = False
+isAnd UMod = False
+isAnd SDiv = False
+isAnd SMod = False
+isAnd UMulHi = False
+isAnd SMulHi = False
+isAnd (Fp _) = False
+
+maskOf :: Expr -> Maybe Integer
+maskOf (Const _ _) = Nothing
+maskOf (RegE _) = Nothing
+maskOf (MemE _ _) = Nothing
+maskOf (Bin o _ b) = if isAnd o then cntOf b else Nothing
+maskOf (Shift _ _ _) = Nothing
+maskOf (Rel _ _ _) = Nothing
+maskOf (Logic _ _ _) = Nothing
+maskOf (Not _) = Nothing
+maskOf (Un _ _) = Nothing
+maskOf (ZExt _ _) = Nothing
+maskOf (SExt _ _) = Nothing
+maskOf (Trunc _ _) = Nothing
+maskOf (Sel _ _ _) = Nothing
+maskOf (Unk _ _) = Nothing
+
+shiftB :: Integer -> ShOp -> Integer -> CE -> P -> Maybe P
+shiftB _ Shl n b a
+  = Just
+      (MkP (EBin CShl (ECast (wideTy n) (pe a)) b) (wideTy n) False
+         (bits (wideTy n)))
+shiftB ib Shr n b a
+  = Just
+      (MkP (EBin CShr (ECast (wideTy n) (pe (exactP ib n a))) b)
+         (wideTy n)
+         False
+         n)
+shiftB ib Sar n b a
+  = if (==) n 1 then Nothing else
+      Just
+        (MkP (EBin CShr (ECast (Ty True n) (pe a)) b)
+           (promote ib (Ty True n))
+           True
+           (bits (promote ib (Ty True n))))
+
+shiftVP ::
+        Integer ->
+          ShOp -> Integer -> Integer -> Integer -> P -> P -> Maybe P
+shiftVP ib o n nc k c a
+  = if (<=) 0 k && (<) k n then shiftB ib o n (pe (exactP ib nc c)) a
+      else Nothing
+
+shiftE ::
+       Integer ->
+         ShOp ->
+           Integer ->
+             Integer ->
+               Maybe Integer -> Maybe Integer -> Maybe P -> Maybe P -> Maybe P
+shiftE ib o n _ (Just k) _ ma _ = ma >>= shiftP ib o n k
+shiftE ib o n nc Nothing (Just k) ma mc
+  = do a <- ma
+       c <- mc
+       shiftVP ib o n nc k c a
+shiftE _ _ _ _ Nothing Nothing _ _ = Nothing
+
 signedP :: Integer -> Integer -> P -> P
 signedP ib n a
   = MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
@@ -284,8 +354,11 @@ prE c (Sel x a b)
 prE c (MemE w a)
   = prE c a >>= memP (pib c) (wBits w) (wBits (widthOf a))
 prE c (Shift o a e)
-  = do k <- cntOf e
-       prE c a >>= shiftP (pib c) o (wBits (widthOf a)) k
+  = shiftE (pib c) o (wBits (widthOf a)) (wBits (widthOf e))
+      (cntOf e)
+      (maskOf e)
+      (prE c a)
+      (prE c e)
 prE c (Un Neg a)
   = do pa <- prE c a
        Just (unP CNeg (wBits (widthOf a)) pa)

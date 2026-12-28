@@ -188,6 +188,63 @@ shiftP ib Sar n k a =
   else Nothing
 {-# COMPILE AGDA2HS shiftP #-}
 
+-- A count of the form c & k (k a constant): its mask k, which bounds it.
+isAnd : BinOp → Bool
+isAnd Add    = False
+isAnd Sub    = False
+isAnd Mul    = False
+isAnd And    = True
+isAnd Or     = False
+isAnd Xor    = False
+isAnd UDiv   = False
+isAnd UMod   = False
+isAnd SDiv   = False
+isAnd SMod   = False
+isAnd UMulHi = False
+isAnd SMulHi = False
+isAnd (Fp _) = False
+{-# COMPILE AGDA2HS isAnd #-}
+
+maskOf : Expr → Maybe Integer
+maskOf (Const _ _)   = Nothing
+maskOf (RegE _)      = Nothing
+maskOf (MemE _ _)    = Nothing
+maskOf (Bin o _ b)   = if isAnd o then cntOf b else Nothing
+maskOf (Shift _ _ _) = Nothing
+maskOf (Rel _ _ _)   = Nothing
+maskOf (Logic _ _ _) = Nothing
+maskOf (Not _)       = Nothing
+maskOf (Un _ _)      = Nothing
+maskOf (ZExt _ _)    = Nothing
+maskOf (SExt _ _)    = Nothing
+maskOf (Trunc _ _)   = Nothing
+maskOf (Sel _ _ _)   = Nothing
+maskOf (Unk _ _)     = Nothing
+{-# COMPILE AGDA2HS maskOf #-}
+
+-- A shift by a printed count b, its value below the width n (as
+-- shiftP's, with b in place of the literal).
+shiftB : Integer → ShOp → Integer → CE → P → Maybe P
+shiftB _  Shl n b a = Just (MkP (EBin CShl (ECast (wideTy n) (pe a)) b) (wideTy n) False (bits (wideTy n)))
+shiftB ib Shr n b a = Just (MkP (EBin CShr (ECast (wideTy n) (pe (exactP ib n a))) b) (wideTy n) False n)
+shiftB ib Sar n b a =
+  if eqI n 1 then Nothing
+  else Just (MkP (EBin CShr (ECast (Ty True n) (pe a)) b) (promote ib (Ty True n)) True (bits (promote ib (Ty True n))))
+{-# COMPILE AGDA2HS shiftB #-}
+
+-- A shift by a count masked by k below the width n (so the count is):
+-- the count's exact value (of its width nc).
+shiftVP : Integer → ShOp → Integer → Integer → Integer → P → P → Maybe P
+shiftVP ib o n nc k c a = if leI 0 k && ltI k n then shiftB ib o n (pe (exactP ib nc c)) a else Nothing
+{-# COMPILE AGDA2HS shiftVP #-}
+
+-- A shift: by a constant count, or by a masked one.
+shiftE : Integer → ShOp → Integer → Integer → Maybe Integer → Maybe Integer → Maybe P → Maybe P → Maybe P
+shiftE ib o n _  (Just k) _        ma _  = ma >>= λ a → shiftP ib o n k a
+shiftE ib o n nc Nothing  (Just k) ma mc = ma >>= λ a → mc >>= λ c → shiftVP ib o n nc k c a
+shiftE _  _ _ _  Nothing  Nothing  _  _  = Nothing
+{-# COMPILE AGDA2HS shiftE #-}
+
 -- The value as a signed number of the width (8 bits or more): converted to
 -- the signed type of the width.
 signedP : Integer → Integer → P → P
@@ -287,7 +344,7 @@ prE c (Sel x a b)     =
               (commonTy (pt (exactP (pib c) (wBits (widthOf a)) pa)) (pt (exactP (pib c) (wBits (widthOf a)) pb)))
               False (wBits (widthOf a)))
 prE c (MemE w a)      = prE c a >>= λ pa → memP (pib c) (wBits w) (wBits (widthOf a)) pa
-prE c (Shift o a e)   = cntOf e >>= λ k → prE c a >>= λ pa → shiftP (pib c) o (wBits (widthOf a)) k pa
+prE c (Shift o a e)   = shiftE (pib c) o (wBits (widthOf a)) (wBits (widthOf e)) (cntOf e) (maskOf e) (prE c a) (prE c e)
 prE c (Un Neg a)      = prE c a >>= λ pa → Just (unP CNeg (wBits (widthOf a)) pa)
 prE c (Un Inv a)      = prE c a >>= λ pa → Just (unP CInv (wBits (widthOf a)) pa)
 prE _ (Un Popcnt _)   = Nothing

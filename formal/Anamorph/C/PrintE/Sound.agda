@@ -608,16 +608,22 @@ module Meaning (j : ℕ) (ρ : CEnv) where
     cntNum : ∀ k → k < 2 ^ j → num INT (conv INT (+ k)) ≡ + k
     cntNum k h = trans (cong (num INT) (mod2-id (suc j) (<-≤-trans h (^-monoʳ-≤ 2 (n≤1+n j))))) (signed-small (suc j) k h)
 
-    -- x << k, k below the operand's width n
+    -- x << k, k below the operand's width n: by a count B whose value is k
+    shl-okB : ∀ n v p k B y → n ℕ.≤ W → k < n → CS.eval B ≡ just y → num (CS.tyOf B) y ≡ + k → (o : Ok n v p) →
+              Ok n (mod2 n (+ v ℤ.* + (2 ^ k))) (MkP (EBin CShl (ECast TU (pe p)) B) TU false (+ W))
+    shl-okB n v p k B y le kn eB nB o =
+      unOk (λ a → a ℤ.* + (2 ^ k)) (λ n2 a → mod2-*ˡ n2 a (+ (2 ^ k))) (EBin CShl (ECast TU (pe p)) B) n v p le o pT
+           (trans (cong (λ m → m >>= λ x → CS.eval B >>= λ y2 → CS.shiftL (prom (suc j) TU) (num (prom (suc j) TU) x) (num (CS.tyOf B) y2)) (evC p o))
+           (trans (cong (λ mb → mb >>= λ y2 → CS.shiftL (prom (suc j) TU) (num (prom (suc j) TU) (cast (prom (suc j) TU) TU (yU p o))) (num (CS.tyOf B) y2)) eB)
+           (trans (cong (CS.shiftL (prom (suc j) TU) (num (prom (suc j) TU) (cast (prom (suc j) TU) TU (yU p o)))) nB)
+           (trans (cong (λ U → CS.shiftL U (num U (cast U TU (yU p o))) (+ k)) pT)
+                  (cong (λ b → if b then nothing else just (mod2 W (+ mod2 W (+ yU p o) ℤ.* + (2 ^ k))))
+                        (leF W k (<-≤-trans kn le)))))))
+
+    -- (by a literal count)
     shl-ok : ∀ n v p k → n ℕ.≤ W → k < n → k < 2 ^ j → (o : Ok n v p) →
              Ok n (mod2 n (+ v ℤ.* + (2 ^ k))) (MkP (EBin CShl (ECast TU (pe p)) (ELit (+ k) INT)) TU false (+ W))
-    shl-ok n v p k le kn kj o =
-      unOk (λ a → a ℤ.* + (2 ^ k)) (λ n2 a → mod2-*ˡ n2 a (+ (2 ^ k))) (EBin CShl (ECast TU (pe p)) (ELit (+ k) INT)) n v p le o pT
-           (trans (cong (λ m → m >>= λ x → CS.shiftL (prom (suc j) TU) (num (prom (suc j) TU) x) (num INT (conv INT (+ k)))) (evC p o))
-           (trans (cong (λ U → CS.shiftL U (num U (cast U TU (yU p o))) (num INT (conv INT (+ k)))) pT)
-           (trans (cong (CS.shiftL TU (+ mod2 W (+ yU p o))) (cntNum k kj))
-                  (cong (λ b → if b then nothing else just (mod2 W (+ mod2 W (+ yU p o) ℤ.* + (2 ^ k))))
-                        (leF W k (<-≤-trans kn le))))))
+    shl-ok n v p k le kn kj o = shl-okB n v p k (ELit (+ k) INT) (conv INT (+ k)) le kn refl (cntNum k kj) o
 
     -- (an exact operand converted to the type of W bits is its value)
     yEx : ∀ {n v} q (x : Exact n v q) → n ℕ.≤ W → yU q (proj₁ x) ≡ v
@@ -636,19 +642,25 @@ module Meaning (j : ℕ) (ρ : CEnv) where
      (trans (cong (λ y → mod2 W (shiftRℤ (+ y) k)) (mod2-id W (up (ok-< (proj₁ x)) le)))
             (mod2-id W (≤-<-trans (shrLe v k) (up (ok-< (proj₁ x)) le))))
 
-    -- x >> k of an exact operand, k below its width n: below 2^n
-    shr-ok : ∀ n v q k → n ℕ.≤ W → k < n → k < 2 ^ j → (x : Exact n v q) →
-             Ok n (shiftRℕ v k) (MkP (EBin CShr (ECast TU (pe q)) (ELit (+ k) INT)) TU false (+ n))
-    shr-ok n v q k le kn kj x =
+    -- x >> k of an exact operand, k below its width n: below 2^n (by a
+    -- count B whose value is k)
+    shr-okB : ∀ n v q k B y → n ℕ.≤ W → k < n → CS.eval B ≡ just y → num (CS.tyOf B) y ≡ + k → (x : Exact n v q) →
+              Ok n (shiftRℕ v k) (MkP (EBin CShr (ECast TU (pe q)) B) TU false (+ n))
+    shr-okB n v q k B y le kn eB nB x =
       ok pT (shrX q (proj₁ x) k)
-         (trans (cong (λ m → m >>= λ y → CS.shiftR (prom (suc j) TU) (num (prom (suc j) TU) y) (num INT (conv INT (+ k)))) (evC q (proj₁ x)))
-         (trans (cong (λ U → CS.shiftR U (num U (cast U TU (yU q (proj₁ x)))) (num INT (conv INT (+ k)))) pT)
-         (trans (cong (CS.shiftR TU (+ mod2 W (+ yU q (proj₁ x)))) (cntNum k kj))
-                (cong (λ b → if b then nothing else just (shrX q (proj₁ x) k)) (leF W k (<-≤-trans kn le))))))
+         (trans (cong (λ m → m >>= λ y1 → CS.eval B >>= λ y2 → CS.shiftR (prom (suc j) TU) (num (prom (suc j) TU) y1) (num (CS.tyOf B) y2)) (evC q (proj₁ x)))
+         (trans (cong (λ mb → mb >>= λ y2 → CS.shiftR (prom (suc j) TU) (num (prom (suc j) TU) (cast (prom (suc j) TU) TU (yU q (proj₁ x)))) (num (CS.tyOf B) y2)) eB)
+         (trans (cong (CS.shiftR (prom (suc j) TU) (num (prom (suc j) TU) (cast (prom (suc j) TU) TU (yU q (proj₁ x))))) nB)
+         (trans (cong (λ U → CS.shiftR U (num U (cast U TU (yU q (proj₁ x)))) (+ k)) pT)
+                (cong (λ b → if b then nothing else just (shrX q (proj₁ x) k)) (leF W k (<-≤-trans kn le)))))))
          (trans (cong (λ z → mod2 n (+ z)) (shrEq q x k le)) (mod2-id n (≤-<-trans (shrLe v k) (ok-< (proj₁ x)))))
          (trans (cong (λ z → fits (Ty false (+ n)) (+ z)) (shrEq q x k le))
                 (T-true (shiftRℕ v k ℕ.<ᵇ 2 ^ n) (<⇒<ᵇ (≤-<-trans (shrLe v k) (ok-< (proj₁ x))))))
          wS (n , refl) (mod2-< W (shiftRℤ (+ mod2 W (+ yU q (proj₁ x))) k))
+
+    shr-ok : ∀ n v q k → n ℕ.≤ W → k < n → k < 2 ^ j → (x : Exact n v q) →
+             Ok n (shiftRℕ v k) (MkP (EBin CShr (ECast TU (pe q)) (ELit (+ k) INT)) TU false (+ n))
+    shr-ok n v q k le kn kj x = shr-okB n v q k (ELit (+ k) INT) (conv INT (+ k)) le kn refl (cntNum k kj) x
 
     -- (two exact operands in the type of W bits: their values)
     vEq : ∀ {n v} q (x : Exact n v q) → n ℕ.≤ W → mod2 W (+ mod2 W (+ yU q (proj₁ x))) ≡ v
@@ -797,41 +809,55 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   -- x >> k of the value as a signed number of its width m + 1 (C's >> of a
   -- negative number: the implementations' arithmetic shift, as the model's);
   -- bounded by its promoted type's width
-  sarCore : ∀ m w2 v p k → prom (suc j) (tS m) ≡ Ty true (+ suc w2) → suc m ℕ.≤ suc w2 → k < suc m → k < 2 ^ j →
-            (o : Ok (suc m) v p) →
-            Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))
-               (MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) (Ty true (+ suc w2)) true (+ suc w2))
-  sarCore m w2 v p k Tq le km kj o =
+  sarCoreB : ∀ m w2 v p k B y → prom (suc j) (tS m) ≡ Ty true (+ suc w2) → suc m ℕ.≤ suc w2 → k < suc m →
+             CS.eval B ≡ just y → num (CS.tyOf B) y ≡ + k → (o : Ok (suc m) v p) →
+             Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))
+                (MkP (EBin CShr (ECast (tS m) (pe p)) B) (Ty true (+ suc w2)) true (+ suc w2))
+  sarCoreB m w2 v p k B y Tq le km eB nB o =
     ok Tq (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k))
-       (trans (cong (λ mm → mm >>= λ x → CS.shiftR (prom (suc j) (tS m)) (num (prom (suc j) (tS m)) x) (num INT (conv INT (+ k))))
+       (trans (cong (λ mm → mm >>= λ x → CS.eval B >>= λ y2 → CS.shiftR (prom (suc j) (tS m)) (num (prom (suc j) (tS m)) x) (num (CS.tyOf B) y2))
                     (Ok.okEv (castS-ok m v p o)))
-       (trans (cong (λ z → CS.shiftR (prom (suc j) (tS m)) z (num INT (conv INT (+ k))))
+       (trans (cong (λ mb → mb >>= λ y2 → CS.shiftR (prom (suc j) (tS m)) (num (prom (suc j) (tS m)) (castXS m p o)) (num (CS.tyOf B) y2)) eB)
+       (trans (cong (CS.shiftR (prom (suc j) (tS m)) (num (prom (suc j) (tS m)) (castXS m p o))) nB)
+       (trans (cong (λ z → CS.shiftR (prom (suc j) (tS m)) z (+ k))
                     (trans (cong (λ U → num U (castXS m p o)) (sym (promote-eq j true (suc m)))) (numXS m v p o)))
-       (trans (cong (λ U → CS.shiftR U (signed (suc m) v) (num INT (conv INT (+ k)))) Tq)
-       (trans (cong (CS.shiftR (Ty true (+ suc w2)) (signed (suc m) v)) (cntN k kj))
+       (trans (cong (λ U → CS.shiftR U (signed (suc m) v) (+ k)) Tq)
               (cong (λ b → if b then nothing else just (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k)))
-                    (leF (suc w2) k (<-≤-trans km le)))))))
+                    (leF (suc w2) k (<-≤-trans km le))))))))
        (trans (mod2-signed le (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k))) (mod2-mod2ℤ le (shiftRℤ (signed (suc m) v) k)))
        (signed-fits w2 (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k)) (mod2-< (suc w2) (shiftRℤ (signed (suc m) v) k)))
        (true , w2 , refl) (suc w2 , refl) (mod2-< (suc w2) (shiftRℤ (signed (suc m) v) k))
 
-  SarP : ℕ → P → ℕ → P
-  SarP m p k = MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m)))
+  sarCore : ∀ m w2 v p k → prom (suc j) (tS m) ≡ Ty true (+ suc w2) → suc m ℕ.≤ suc w2 → k < suc m → k < 2 ^ j →
+            (o : Ok (suc m) v p) →
+            Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))
+               (MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) (Ty true (+ suc w2)) true (+ suc w2))
+  sarCore m w2 v p k Tq le km kj o = sarCoreB m w2 v p k (ELit (+ k) INT) (conv INT (+ k)) Tq le km refl (cntN k kj) o
 
-  sarSel : ∀ m v p k → k < suc m → k < 2 ^ j → (o : Ok (suc m) v p) → ∀ b → (m ℕ.<ᵇ j) ≡ b →
-           Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k)) (SarP m p k)
-  sarSel m v p k km kj o true e =
-    subst (Ok (suc m) _) (cong (λ U → MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) U true (tbits U))
+  SarPB : ℕ → P → CE → P
+  SarPB m p B = MkP (EBin CShr (ECast (tS m) (pe p)) B) (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m)))
+
+  SarP : ℕ → P → ℕ → P
+  SarP m p k = SarPB m p (ELit (+ k) INT)
+
+  sarSelB : ∀ m v p k B y → k < suc m → CS.eval B ≡ just y → num (CS.tyOf B) y ≡ + k → (o : Ok (suc m) v p) →
+            ∀ b → (m ℕ.<ᵇ j) ≡ b → Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k)) (SarPB m p B)
+  sarSelB m v p k B y km eB nB o true e =
+    subst (Ok (suc m) _) (cong (λ U → MkP (EBin CShr (ECast (tS m) (pe p)) B) U true (tbits U))
                                (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e))))
-          (sarCore m j v p k (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) (ℕ.s≤s (<⇒≤ (<ᵇ⇒< m j (T≡ _ e)))) km kj o)
-  sarSel m v p k km kj o false e =
-    subst (Ok (suc m) _) (cong (λ U → MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) U true (tbits U))
+          (sarCoreB m j v p k B y (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) (ℕ.s≤s (<⇒≤ (<ᵇ⇒< m j (T≡ _ e)))) km eB nB o)
+  sarSelB m v p k B y km eB nB o false e =
+    subst (Ok (suc m) _) (cong (λ U → MkP (EBin CShr (ECast (tS m) (pe p)) B) U true (tbits U))
                                (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e))))
-          (sarCore m m v p k (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) ≤-refl km kj o)
+          (sarCoreB m m v p k B y (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) ≤-refl km eB nB o)
+
+  sar-okB : ∀ m v p k B y → k < suc m → CS.eval B ≡ just y → num (CS.tyOf B) y ≡ + k → (o : Ok (suc m) v p) →
+            Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k)) (SarPB m p B)
+  sar-okB m v p k B y km eB nB o = sarSelB m v p k B y km eB nB o (m ℕ.<ᵇ j) refl
 
   sar-ok : ∀ m v p k → k < suc m → k < 2 ^ j → (o : Ok (suc m) v p) →
            Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k)) (SarP m p k)
-  sar-ok m v p k km kj o = sarSel m v p k km kj o (m ℕ.<ᵇ j) refl
+  sar-ok m v p k km kj o = sar-okB m v p k (ELit (+ k) INT) (conv INT (+ k)) km refl (cntN k kj) o
 
   -- ---------------------------------------------------------------------------
   -- A load of m + 1 bits at an exact address: C's memory read there, in the
