@@ -19,7 +19,10 @@ open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ t
 open import Data.Nat.Properties using (<⇒<ᵇ; ≤ᵇ⇒≤; ≤⇒≤ᵇ; ^-monoʳ-≤; <-≤-trans; ≮⇒≥; m<n⇒0<n∸m; ∸-monoʳ-≤; m+n∸m≡n; +-identityʳ; ≤-trans; ≤-reflexive; <⇒≤; ≤-refl; n≤1+n; ≤-antisym)
 open import Data.Integer.Properties using (m-n≡m⊖n; ⊖-<)
 open import Data.Empty using (⊥-elim)
-open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m)
+open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m; m%n≤m; _%_)
+open import Data.Integer.Properties using (+◃n≡+n)
+open import Data.Integer.Base using (_◃_)
+import Data.Sign.Base as Sign
 open import Data.Nat.Properties using (≤-<-trans)
 open import Data.Unit.Base using (tt)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; sym)
@@ -37,7 +40,7 @@ open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CE)
+open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -740,3 +743,53 @@ module Meaning (j : ℕ) (ρ : CEnv) where
          (trans (cong (λ z → fits (Ty false (+ n)) (+ z)) (shrEq q x k le))
                 (T-true (shiftRℕ v k ℕ.<ᵇ 2 ^ n) (<⇒<ᵇ (≤-<-trans (shrLe v k) (ok-< (proj₁ x))))))
          wS (n , refl) (mod2-< W (shiftRℤ (+ mod2 W (+ yU q (proj₁ x))) k))
+
+    -- (two exact operands in the type of W bits: their values)
+    vEq : ∀ {n v} q (x : Exact n v q) → n ℕ.≤ W → mod2 W (+ mod2 W (+ yU q (proj₁ x))) ≡ v
+    vEq q x le = trans (cong (λ y → mod2 W (+ mod2 W (+ y))) (yEx q x le))
+                       (trans (cong (λ y → mod2 W (+ y)) (mod2-id W (up (ok-< (proj₁ x)) le))) (mod2-id W (up (ok-< (proj₁ x)) le)))
+
+    evB : ∀ cop → (∀ A B → CS.evalBin cop A B ≡ CS.both cop A B) →
+          ∀ {n va vb} qa qb (xa : Exact n va qa) (xb : Exact n vb qb) → n ℕ.≤ W →
+          CS.eval (EBin cop (ECast TU (pe qa)) (ECast TU (pe qb))) ≡ CS.arith cop TU (+ va) (+ vb)
+    evB cop eb qa qb xa xb le =
+      trans (eb (ECast TU (pe qa)) (ECast TU (pe qb)))
+      (trans (cong₂ (λ ma mb → ma >>= λ x → mb >>= λ y →
+                       CS.arith cop (common (prom (suc j) TU) (prom (suc j) TU))
+                         (num (common (prom (suc j) TU) (prom (suc j) TU)) (cast (common (prom (suc j) TU) (prom (suc j) TU)) (prom (suc j) TU) x))
+                         (num (common (prom (suc j) TU) (prom (suc j) TU)) (cast (common (prom (suc j) TU) (prom (suc j) TU)) (prom (suc j) TU) y)))
+                    (evC qa (proj₁ xa)) (evC qb (proj₁ xb)))
+      (trans (cong (λ U → CS.arith cop (common U U) (num (common U U) (cast (common U U) U (cast U TU (yU qa (proj₁ xa)))))
+                                                    (num (common U U) (cast (common U U) U (cast U TU (yU qb (proj₁ xb)))))) pT)
+      (trans (cong (λ C → CS.arith cop C (num C (cast C TU (cast TU TU (yU qa (proj₁ xa))))) (num C (cast C TU (cast TU TU (yU qb (proj₁ xb))))))
+                   (commonSame TU wS))
+             (cong₂ (λ u w → CS.arith cop TU (+ u) (+ w)) (vEq qa xa le) (vEq qb xb le)))))
+
+    divTy : ∀ cop → (∀ A B → CS.tyBin cop A B ≡ common A B) → ∀ qa qb →
+            CS.tyOf (EBin cop (ECast TU (pe qa)) (ECast TU (pe qb))) ≡ TU
+    divTy cop tb qa qb = trans (tb _ _) (trans (cong (λ U → common U U) pT) (commonSame TU wS))
+
+    -- (an unsigned quotient or remainder: below 2^n, its own pattern)
+    qOk : ∀ (e : CE) n q → n ℕ.≤ W → q < 2 ^ n → CS.tyOf e ≡ TU → CS.eval e ≡ just (mod2 W (+ q)) →
+          Ok n q (MkP e TU false (+ n))
+    qOk e n q le lt ty ev =
+      ok ty (mod2 W (+ q)) ev
+         (trans (cong (λ z → mod2 n (+ z)) (mod2-id W (up lt le))) (mod2-id n lt))
+         (trans (cong (λ z → fits (Ty false (+ n)) (+ z)) (mod2-id W (up lt le))) (T-true (q ℕ.<ᵇ 2 ^ n) (<⇒<ᵇ lt)))
+         wS (n , refl) (mod2-< W (+ q))
+
+    div-ok : ∀ n va b qa qb → n ℕ.≤ W → (xa : Exact n va qa) (xb : Exact n (suc b) qb) →
+             Ok n (va / suc b) (MkP (EBin CDiv (ECast TU (pe qa)) (ECast TU (pe qb))) TU false (+ n))
+    div-ok n va b qa qb le xa xb =
+      qOk _ n (va / suc b) le (≤-<-trans (m/n≤m va (suc b)) (ok-< (proj₁ xa))) (divTy CDiv (λ A B → refl) qa qb)
+          (trans (evB CDiv (λ A B → refl) qa qb xa xb le) (cong (λ z → just (mod2 W z)) (+◃n≡+n (va / suc b))))
+
+    mod-ok : ∀ n va b qa qb → n ℕ.≤ W → (xa : Exact n va qa) (xb : Exact n (suc b) qb) →
+             Ok n (va % suc b) (MkP (EBin CMod (ECast TU (pe qa)) (ECast TU (pe qb))) TU false (+ n))
+    mod-ok n va b qa qb le xa xb =
+      qOk _ n (va % suc b) le (≤-<-trans (m%n≤m va (suc b)) (ok-< (proj₁ xa))) (divTy CMod (λ A B → refl) qa qb)
+          (trans (evB CMod (λ A B → refl) qa qb xa xb le)
+          (trans (cong (λ z → if fits TU z then just (conv TU (Sign.+ ◃ (va % suc b))) else nothing) (+◃n≡+n (va / suc b)))
+          (trans (cong (λ t → if t then just (conv TU (Sign.+ ◃ (va % suc b))) else nothing)
+                       (T-true (va / suc b ℕ.<ᵇ 2 ^ W) (<⇒<ᵇ (≤-<-trans (m/n≤m va (suc b)) (up (ok-< (proj₁ xa)) le)))))
+                 (cong (λ z → just (mod2 W z)) (+◃n≡+n (va % suc b))))))
