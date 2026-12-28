@@ -203,21 +203,32 @@ relC Ge  = Just (CGe , True)
 relC (FpIs _) = Nothing
 {-# COMPILE AGDA2HS relC #-}
 
-modC : BinOp → Maybe COp
-modC Add = Just CAdd
-modC Sub = Just CSub
-modC Mul = Just CMul
-modC And = Just CAnd
-modC Or  = Just COr
-modC Xor = Just CXor
-modC UDiv = Nothing
-modC UMod = Nothing
-modC SDiv = Nothing
-modC SMod = Nothing
-modC UMulHi = Nothing
-modC SMulHi = Nothing
-modC (Fp _) = Nothing
-{-# COMPILE AGDA2HS modC #-}
+binC : BinOp → Maybe (COp × Bool)
+binC Add    = Just (CAdd , False)
+binC Sub    = Just (CSub , False)
+binC Mul    = Just (CMul , False)
+binC And    = Just (CAnd , False)
+binC Or     = Just (COr , False)
+binC Xor    = Just (CXor , False)
+binC UDiv   = Just (CDiv , True)
+binC UMod   = Just (CMod , True)
+binC SDiv   = Nothing
+binC SMod   = Nothing
+binC UMulHi = Nothing
+binC SMulHi = Nothing
+binC (Fp _) = Nothing
+{-# COMPILE AGDA2HS binC #-}
+
+-- An unsigned quotient or remainder: of the exact values, in the unsigned
+-- type of 32 or 64 bits (below 2^n; by zero undefined, as the IR's).
+divP : COp → Integer → Integer → P → P → P
+divP o ib n a b = MkP (EBin o (ECast (wideTy n) (pe (exactP ib n a))) (ECast (wideTy n) (pe (exactP ib n b)))) (wideTy n) False n
+{-# COMPILE AGDA2HS divP #-}
+
+-- (the operator: modulo 2^n, or a division)
+binP : Integer → COp × Bool → Integer → P → P → P
+binP ib cb n a b = if snd cb then divP (fst cb) ib n a b else modP (fst cb) n a b
+{-# COMPILE AGDA2HS binP #-}
 
 -- (a comparison of two printed operands of width n)
 relP : Integer → Integer → COp → Bool → P → P → P
@@ -231,7 +242,7 @@ prE : PCfg → Expr → Maybe P
 prE c (Const w k)     = Just (constP (pib c) w k)
 prE c (RegE r)        = Just (regP c r)
 prE c (Bin o a b)     =
-  modC o >>= λ co → prE c a >>= λ pa → prE c b >>= λ pb → Just (modP co (wBits (widthOf a)) pa pb)
+  binC o >>= λ cb → prE c a >>= λ pa → prE c b >>= λ pb → Just (binP (pib c) cb (wBits (widthOf a)) pa pb)
 prE c (Rel o a b)     =
   relC o >>= λ os → prE c a >>= λ pa → prE c b >>= λ pb →
     (if snd os && eqI (wBits (widthOf a)) 1 then Nothing

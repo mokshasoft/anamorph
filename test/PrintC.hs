@@ -49,7 +49,7 @@ import           Disasm.Notes
   , noNotes
   )
 import           Numeric (readHex, showHex)
-import           System.Directory (getTemporaryDirectory, makeAbsolute, removeFile)
+import           System.Directory (doesFileExist, getTemporaryDirectory, makeAbsolute, removeFile)
 import           System.Environment (getEnvironment)
 import           System.Exit (ExitCode(ExitFailure, ExitSuccess))
 import           System.IO (hClose, openTempFile)
@@ -196,8 +196,10 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
   hdr <- fwdecH
   (src, h) <- openTempFile tmp "p3.c"
   hClose h
-  (exe, h2) <- openTempFile tmp "p3"
-  hClose h2
+  -- (the program's path is never opened here: a descriptor of ours open on
+  -- it, inherited by a process another test spawns meanwhile, made running
+  -- it fail with "text file busy")
+  let exe = src ++ ".bin"
   let es = map fst ens
       fn i t = (if int16 then "" else "static ") ++ "uint64_t f" ++ show (i :: Int)
                ++ "(uint8_t a8, uint16_t a16, uint32_t a32, uint64_t a64) { " ++ params ++ "return "
@@ -254,7 +256,8 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
                           ++ "\n  expr: " ++ show (ens !! i) ++ "\n  C:    " ++ texts !! i) False
         _ -> property True
   removeFile src
-  removeFile exe
+  built <- doesFileExist exe
+  if built then removeFile exe else pure ()
   pure r
   where
     -- nix's cc-wrapper adds hardening flags: -fwrapv among them, which turns

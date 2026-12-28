@@ -2,7 +2,9 @@ module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
   ( CE(EBin, ECast, ELit, ESel, EUn, EVar)
-  , COp(CAdd, CAnd, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMul, CNe, COr, CShl, CShr, CSub, CXor)
+  , COp
+        ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
+          CSub, CXor )
   , CTy(Ty, bits)
   , CUop(CInv, CNeg, CNot)
   )
@@ -163,20 +165,33 @@ relC Le = Just (CLe, True)
 relC Ge = Just (CGe, True)
 relC (FpIs _) = Nothing
 
-modC :: BinOp -> Maybe COp
-modC Add = Just CAdd
-modC Sub = Just CSub
-modC Mul = Just CMul
-modC And = Just CAnd
-modC Or = Just COr
-modC Xor = Just CXor
-modC UDiv = Nothing
-modC UMod = Nothing
-modC SDiv = Nothing
-modC SMod = Nothing
-modC UMulHi = Nothing
-modC SMulHi = Nothing
-modC (Fp _) = Nothing
+binC :: BinOp -> Maybe (COp, Bool)
+binC Add = Just (CAdd, False)
+binC Sub = Just (CSub, False)
+binC Mul = Just (CMul, False)
+binC And = Just (CAnd, False)
+binC Or = Just (COr, False)
+binC Xor = Just (CXor, False)
+binC UDiv = Just (CDiv, True)
+binC UMod = Just (CMod, True)
+binC SDiv = Nothing
+binC SMod = Nothing
+binC UMulHi = Nothing
+binC SMulHi = Nothing
+binC (Fp _) = Nothing
+
+divP :: COp -> Integer -> Integer -> P -> P -> P
+divP o ib n a b
+  = MkP
+      (EBin o (ECast (wideTy n) (pe (exactP ib n a)))
+         (ECast (wideTy n) (pe (exactP ib n b))))
+      (wideTy n)
+      False
+      n
+
+binP :: Integer -> (COp, Bool) -> Integer -> P -> P -> P
+binP ib cb n a b
+  = if snd cb then divP (fst cb) ib n a b else modP (fst cb) n a b
 
 relP :: Integer -> Integer -> COp -> Bool -> P -> P -> P
 relP ib n o sg a b
@@ -188,10 +203,10 @@ prE :: PCfg -> Expr -> Maybe P
 prE c (Const w k) = Just (constP (pib c) w k)
 prE c (RegE r) = Just (regP c r)
 prE c (Bin o a b)
-  = do co <- modC o
+  = do cb <- binC o
        pa <- prE c a
        pb <- prE c b
-       Just (modP co (wBits (widthOf a)) pa pb)
+       Just (binP (pib c) cb (wBits (widthOf a)) pa pb)
 prE c (Rel o a b)
   = do os <- relC o
        pa <- prE c a
