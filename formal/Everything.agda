@@ -182,6 +182,7 @@ import Anamorph.C.IntLaws
 import Anamorph.C.PrintE
 import Anamorph.C.PrintE.Sound.Base
 import Anamorph.C.PrintE.Sound
+import Anamorph.C.PrintE.Sound.Top
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP
