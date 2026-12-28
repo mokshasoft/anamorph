@@ -22,7 +22,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; modP; unP; cntOf; shiftP; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; modP; unP; cntOf; shiftP; wideTy; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI)
 open import Anamorph.C.Syntax using (CE; ELit; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common)
@@ -31,7 +31,7 @@ open import Anamorph.C.PrintE.Sound.Base using (commonSame; promote-eq; promote-
 open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel; ShOp; Shl; Shr; Sar; UnOp; Neg; Inv; Popcnt; Ctz; Clz; Sat32; FpTo)
 open import Anamorph.IR.Typing using (bits; _∶_; tConst; tReg; tMem; tBin; tShift; tRel; tLogic; tNot; tUn; tZExt; tSExt; tTrunc; tSel; tUnk)
 open import Anamorph.IR.Eval using (Machine) renaming (module Meaning to IMeaning)
-open import Anamorph.Word using (mod2; andN; orN; xorN; sext; trunc; neg; inv; shl; shr; shiftRℕ)
+open import Anamorph.Word using (mod2; andN; orN; xorN; sext; trunc; neg; inv; shl; shr; sar; shiftRℕ; shiftRℤ; signed)
 import Data.Integer.Properties as ℤP
 open import Data.Nat.Properties using (^-monoʳ-≤; <-≤-trans; ≤-<-trans)
 open import Data.Nat.DivMod using (m/n≤m; m%n≤m; _%_)
@@ -514,9 +514,6 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   ltW W32 n = refl
   ltW W64 n = refl
 
-  T≡ : ∀ b → b ≡ true → T b
-  T≡ true refl = tt
-
   Tt : ∀ {b} → T b → b ≡ true
   Tt {true} _ = refl
 
@@ -545,6 +542,9 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   shrV : ∀ w2 v n → n < w2 → shr w2 v n ≡ shiftRℕ v n
   shrV w2 v n h = cong (λ b → if b then shiftRℕ v n else 0) (Tt (<⇒<ᵇ h))
 
+  sarV : ∀ w2 v n → n < w2 → sar w2 v n ≡ mod2 w2 (shiftRℤ (signed w2 v) n)
+  sarV w2 v n h = cong (λ kk → mod2 w2 (shiftRℤ (signed w2 v) kk)) (cong (λ b → if b then n else w2) (Tt (<⇒<ᵇ h)))
+
   shlAt : ∀ w n va pa → n < bits w → Ok (bits w) va pa →
           Ok (bits w) (mod2 (bits w) (+ va ℤ.* + (2 ^ n))) (SHLP w n pa)
   shlAt W1  n va pa h o = ModU.shl-ok 32 pT32 (false , 31 , refl) (bits W1) va pa n (≤ᵇ⇒≤ 1 32 tt) h (cntJ W1 n h) o
@@ -571,7 +571,23 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
     let (b , xp) = hifJ _ _ p hp
         h = cnt< w n b
     in subst₂ (Ok (bits w)) (sym (shrV (bits w) va n h)) xp (shrAt w n va pa h o)
-  shiftAt Sar w n va pa p o ()
+  shiftAt Sar W1  n va pa p o ()
+  shiftAt Sar W8 n va pa p o hp =
+    let (b , xp) = hifJ (leI (+ 0) (+ n) HP.&& ltI (+ n) (wBits W8)) _ p hp
+        h = cnt< W8 n b
+    in subst₂ (Ok (bits W8)) (sym (sarV (bits W8) va n h)) xp (sar-ok 7 va pa n h (cntJ W8 n h) o)
+  shiftAt Sar W16 n va pa p o hp =
+    let (b , xp) = hifJ (leI (+ 0) (+ n) HP.&& ltI (+ n) (wBits W16)) _ p hp
+        h = cnt< W16 n b
+    in subst₂ (Ok (bits W16)) (sym (sarV (bits W16) va n h)) xp (sar-ok 15 va pa n h (cntJ W16 n h) o)
+  shiftAt Sar W32 n va pa p o hp =
+    let (b , xp) = hifJ (leI (+ 0) (+ n) HP.&& ltI (+ n) (wBits W32)) _ p hp
+        h = cnt< W32 n b
+    in subst₂ (Ok (bits W32)) (sym (sarV (bits W32) va n h)) xp (sar-ok 31 va pa n h (cntJ W32 n h) o)
+  shiftAt Sar W64 n va pa p o hp =
+    let (b , xp) = hifJ (leI (+ 0) (+ n) HP.&& ltI (+ n) (wBits W64)) _ p hp
+        h = cnt< W64 n b
+    in subst₂ (Ok (bits W64)) (sym (sarV (bits W64) va n h)) xp (sar-ok 63 va pa n h (cntJ W64 n h) o)
 
   caseShift : ∀ o a e w x p → a ∶ w → ∀ {u} → e ∶ u →
               (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
@@ -680,6 +696,12 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
           Static (MkP (EBin co (ECast (TS m) ea) eb) (TS m) false (+ k))
   shStM co m ea eb k tb pT le = st (trans (tb _ _) pT) (false , m , refl) (k , refl)
 
+  sarStM : ∀ m (e : CE) k →
+           Static (MkP (EBin CShr (ECast (Ty true (+ suc m)) e) (ELit k (Ty true (+ suc j))))
+                       (promote (+ suc j) (Ty true (+ suc m))) true (tbits (promote (+ suc j) (Ty true (+ suc m)))))
+  sarStM m e k = st (sym (promote-eq j true (suc m))) (promote-sh j true m)
+                    (suc (proj₁ (proj₂ (promote-sh j true m))) , cong tbits (proj₂ (proj₂ (promote-sh j true m))))
+
   shiftSt : ∀ o w k pa p → shiftP (+ suc j) o (wBits w) k pa ≡ HM.Just p → Static p
   shiftSt Shl W1  k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W1)) _ p hp)) (shStM CShl 31 (pe pa) (ELit k (Ty true (+ suc j))) 32 (λ A B → refl) pT32 (≤ᵇ⇒≤ 32 32 tt))
   shiftSt Shl W8  k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W8)) _ p hp)) (shStM CShl 31 (pe pa) (ELit k (Ty true (+ suc j))) 32 (λ A B → refl) pT32 (≤ᵇ⇒≤ 32 32 tt))
@@ -691,7 +713,11 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   shiftSt Shr W16 k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W16)) _ p hp)) (shStM CShr 31 (pe (exactP (+ suc j) (wBits W16) pa)) (ELit k (Ty true (+ suc j))) 16 (λ A B → refl) pT32 (≤ᵇ⇒≤ 16 32 tt))
   shiftSt Shr W32 k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W32)) _ p hp)) (shStM CShr 31 (pe (exactP (+ suc j) (wBits W32) pa)) (ELit k (Ty true (+ suc j))) 32 (λ A B → refl) pT32 (≤ᵇ⇒≤ 32 32 tt))
   shiftSt Shr W64 k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W64)) _ p hp)) (shStM CShr 63 (pe (exactP (+ suc j) (wBits W64) pa)) (ELit k (Ty true (+ suc j))) 64 (λ A B → refl) pT64 (≤ᵇ⇒≤ 64 64 tt))
-  shiftSt Sar w k pa p ()
+  shiftSt Sar W1  k pa p ()
+  shiftSt Sar W8 k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W8)) _ p hp)) (sarStM 7 (pe pa) k)
+  shiftSt Sar W16 k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W16)) _ p hp)) (sarStM 15 (pe pa) k)
+  shiftSt Sar W32 k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W32)) _ p hp)) (sarStM 31 (pe pa) k)
+  shiftSt Sar W64 k pa p hp = subst Static (proj₂ (hifJ (leI (+ 0) k HP.&& ltI k (wBits W64)) _ p hp)) (sarStM 63 (pe pa) k)
 
   -- (an exact value of a width)
   exSt : ∀ v pa → Static pa → Static (exactP (+ suc j) (wBits v) pa)

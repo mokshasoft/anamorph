@@ -143,7 +143,14 @@ shiftP ib Shr n k a
            False
            n)
       else Nothing
-shiftP _ Sar _ _ _ = Nothing
+shiftP ib Sar n k a
+  = if not ((==) n 1) && (<=) 0 k && (<) k n then
+      Just
+        (MkP (EBin CShr (ECast (Ty True n) (pe a)) (ELit k (intT ib)))
+           (promote ib (Ty True n))
+           True
+           (bits (promote ib (Ty True n))))
+      else Nothing
 
 signedP :: Integer -> Integer -> P -> P
 signedP ib n a

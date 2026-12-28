@@ -165,7 +165,8 @@ cntOf (Unk _ _)     = Nothing
 
 -- A shift by a constant count below the width n (C's shift by the width
 -- or more is undefined): << of the operand in the unsigned type of 32 or
--- 64 bits, >> of its exact value there. (Sar: not yet.)
+-- 64 bits, >> of its exact value there; the arithmetic >> of the value as
+-- a signed number of the width (of 8 bits or more), in its promoted type.
 shiftP : Integer → ShOp → Integer → Integer → P → Maybe P
 shiftP ib Shl n k a =
   if leI 0 k && ltI k n then Just (MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib))) (wideTy n) False (bits (wideTy n)))
@@ -173,7 +174,10 @@ shiftP ib Shl n k a =
 shiftP ib Shr n k a =
   if leI 0 k && ltI k n then Just (MkP (EBin CShr (ECast (wideTy n) (pe (exactP ib n a))) (ELit k (intT ib))) (wideTy n) False n)
   else Nothing
-shiftP _  Sar _ _ _ = Nothing
+shiftP ib Sar n k a =
+  if not (eqI n 1) && (leI 0 k && ltI k n)
+  then Just (MkP (EBin CShr (ECast (Ty True n) (pe a)) (ELit k (intT ib))) (promote ib (Ty True n)) True (bits (promote ib (Ty True n))))
+  else Nothing
 {-# COMPILE AGDA2HS shiftP #-}
 
 -- The value as a signed number of the width (8 bits or more): converted to

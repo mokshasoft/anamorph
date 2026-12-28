@@ -23,7 +23,7 @@ open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m; m%n≤m; _%_)
 open import Data.Integer.Properties using (+◃n≡+n)
 open import Data.Integer.Base using (_◃_)
 import Data.Sign.Base as Sign
-open import Data.Nat.Properties using (≤-<-trans)
+open import Data.Nat.Properties using (≤-<-trans; <ᵇ⇒<)
 open import Data.Unit.Base using (tt)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; sym)
 import Haskell.Prelude as HP
@@ -657,6 +657,9 @@ module Meaning (j : ℕ) (ρ : CEnv) where
        (subst (λ U → selX vc qa qb (proj₁ xa) (proj₁ xb) < 2 ^ ℤ.∣ tbits U ∣) (sym (ptC qa qb (proj₁ xa) (proj₁ xb)))
               (selLt vc qa qb (proj₁ xa) (proj₁ xb)))
 
+  T≡ : ∀ b → b ≡ true → T b
+  T≡ true refl = tt
+
   -- ---------------------------------------------------------------------------
   -- Unary operators in the unsigned type of W bits: -x, ~x
 
@@ -883,3 +886,46 @@ module Meaning (j : ℕ) (ρ : CEnv) where
       (opvalR (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shS qa sa) (shTA qb (proj₁ xb)) (Ok.okX (proj₁ xb)) vb (exNum qb xb) (okLt qb (proj₁ xb)))
       (ok-< (proj₁ xb))
       (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb))))
+
+  -- (a count as an int literal)
+  cntN : ∀ k → k < 2 ^ j → num INT (conv INT (+ k)) ≡ + k
+  cntN k h = trans (cong (num INT) (mod2-id (suc j) (<-≤-trans h (^-monoʳ-≤ 2 (n≤1+n j))))) (signed-small (suc j) k h)
+
+  -- x >> k of the value as a signed number of its width m + 1 (C's >> of a
+  -- negative number: the implementations' arithmetic shift, as the model's);
+  -- bounded by its promoted type's width
+  sarCore : ∀ m w2 v p k → prom (suc j) (tS m) ≡ Ty true (+ suc w2) → suc m ℕ.≤ suc w2 → k < suc m → k < 2 ^ j →
+            (o : Ok (suc m) v p) →
+            Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))
+               (MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) (Ty true (+ suc w2)) true (+ suc w2))
+  sarCore m w2 v p k Tq le km kj o =
+    ok Tq (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k))
+       (trans (cong (λ mm → mm >>= λ x → CS.shiftR (prom (suc j) (tS m)) (num (prom (suc j) (tS m)) x) (num INT (conv INT (+ k))))
+                    (Ok.okEv (castS-ok m v p o)))
+       (trans (cong (λ z → CS.shiftR (prom (suc j) (tS m)) z (num INT (conv INT (+ k))))
+                    (trans (cong (λ U → num U (castXS m p o)) (sym (promote-eq j true (suc m)))) (numXS m v p o)))
+       (trans (cong (λ U → CS.shiftR U (signed (suc m) v) (num INT (conv INT (+ k)))) Tq)
+       (trans (cong (CS.shiftR (Ty true (+ suc w2)) (signed (suc m) v)) (cntN k kj))
+              (cong (λ b → if b then nothing else just (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k)))
+                    (leF (suc w2) k (<-≤-trans km le)))))))
+       (trans (mod2-signed le (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k))) (mod2-mod2ℤ le (shiftRℤ (signed (suc m) v) k)))
+       (signed-fits w2 (mod2 (suc w2) (shiftRℤ (signed (suc m) v) k)) (mod2-< (suc w2) (shiftRℤ (signed (suc m) v) k)))
+       (true , w2 , refl) (suc w2 , refl) (mod2-< (suc w2) (shiftRℤ (signed (suc m) v) k))
+
+  SarP : ℕ → P → ℕ → P
+  SarP m p k = MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m)))
+
+  sarSel : ∀ m v p k → k < suc m → k < 2 ^ j → (o : Ok (suc m) v p) → ∀ b → (m ℕ.<ᵇ j) ≡ b →
+           Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k)) (SarP m p k)
+  sarSel m v p k km kj o true e =
+    subst (Ok (suc m) _) (cong (λ U → MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) U true (tbits U))
+                               (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e))))
+          (sarCore m j v p k (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) (ℕ.s≤s (<⇒≤ (<ᵇ⇒< m j (T≡ _ e)))) km kj o)
+  sarSel m v p k km kj o false e =
+    subst (Ok (suc m) _) (cong (λ U → MkP (EBin CShr (ECast (tS m) (pe p)) (ELit (+ k) INT)) U true (tbits U))
+                               (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e))))
+          (sarCore m m v p k (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) ≤-refl km kj o)
+
+  sar-ok : ∀ m v p k → k < suc m → k < 2 ^ j → (o : Ok (suc m) v p) →
+           Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k)) (SarP m p k)
+  sar-ok m v p k km kj o = sarSel m v p k km kj o (m ℕ.<ᵇ j) refl
