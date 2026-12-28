@@ -57,6 +57,14 @@ the library; there is none. Each entry says how it is tested.
   call the extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
   Hexagon 60) and the property tests.
 
+- **The frames of (2) as Frame.hs rewrites them.** framePass (all three
+  steps, `framePassA`) is proved; a frame of (2) (on the shared stack) the
+  theorem keeps as it is. Frame.hs still rewrites such a frame outside
+  the theorem: saves hidden, calls given stack arguments, incoming slots
+  read as parameters, results taken back (plan 0.16, fork G3, open:
+  kept as the theorem says, a save reads a register with no C value).
+  Tested by the round trips.
+
 ## The machine: premises of the theorems
 
 What a register model, a configuration or a call must meet. Each is a
