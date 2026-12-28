@@ -154,6 +154,13 @@ retEnds (More n) bm (TFall g)
       (\ b ->
          if null (bStmts b) then retEnds n bm (bTerm b) else Nothing)
       (lookupM g bm)
+retEnds (More n) bm (TIf _ g h)
+  = if (Prelude.==) g h then
+      maybe Nothing
+        (\ b ->
+           if null (bStmts b) then retEnds n bm (bTerm b) else Nothing)
+        (lookupM g bm)
+      else Nothing
 retEnds _ _ _ = Nothing
 
 retCallOk :: Fuel -> AddrMap Block -> Stmt -> Term -> Bool

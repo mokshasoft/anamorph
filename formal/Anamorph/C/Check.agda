@@ -169,13 +169,16 @@ caseOther (MkCases _ other) = other
 {-# COMPILE AGDA2HS caseOther #-}
 
 -- What a block's end returns: its own return, or by jumps through blocks
--- with no statements, theirs.
+-- with no statements, theirs (a test that goes one way either way is a
+-- jump, as matchT has it).
 retEnds : Fuel → AddrMap Block → Term → Maybe (List Arg)
-retEnds _        _  (TRet xs)  = Just xs
-retEnds Done     _  _          = Nothing
-retEnds (More n) bm (TGoto g)  = maybe Nothing (λ b → if null (bStmts b) then retEnds n bm (bTerm b) else Nothing) (lookupM g bm)
-retEnds (More n) bm (TFall g)  = maybe Nothing (λ b → if null (bStmts b) then retEnds n bm (bTerm b) else Nothing) (lookupM g bm)
-retEnds _        _  _          = Nothing
+retEnds _        _  (TRet xs)    = Just xs
+retEnds Done     _  _            = Nothing
+retEnds (More n) bm (TGoto g)    = maybe Nothing (λ b → if null (bStmts b) then retEnds n bm (bTerm b) else Nothing) (lookupM g bm)
+retEnds (More n) bm (TFall g)    = maybe Nothing (λ b → if null (bStmts b) then retEnds n bm (bTerm b) else Nothing) (lookupM g bm)
+retEnds (More n) bm (TIf _ g h)  =
+  if g == h then maybe Nothing (λ b → if null (bStmts b) then retEnds n bm (bTerm b) else Nothing) (lookupM g bm) else Nothing
+retEnds _        _  _            = Nothing
 {-# COMPILE AGDA2HS retEnds #-}
 
 -- (`return f(…)` of a block's last call: the call, and a return of its

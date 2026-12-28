@@ -174,6 +174,12 @@ module Sound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
   ifnull-T : ∀ {B : Set} (ss : List Stmt) (m : HP.Maybe B) {y} → (if null ss then m else HP.Nothing) ≡ HP.Just y → ss ≡ [] ⊗ m ≡ HP.Just y
   ifnull-T [] m h = refl ⸴ h
 
+  ifeq-sel : ∀ {B : Set} (g h : Integer) (m : HP.Maybe B) {y} → ∀ b → (g == h) ≡ b → (if b then m else HP.Nothing) ≡ HP.Just y → g ≡ h ⊗ m ≡ HP.Just y
+  ifeq-sel g h m True  e hh = equality g h e ⸴ hh
+
+  ifeq-T : ∀ {B : Set} (g h : Integer) (m : HP.Maybe B) {y} → (if g == h then m else HP.Nothing) ≡ HP.Just y → g ≡ h ⊗ m ≡ HP.Just y
+  ifeq-T g h m hh = ifeq-sel g h m (g == h) refl hh
+
   -- What follows `return f(…)`'s call: through blocks with no statements,
   -- a return of these values, or a cut.
   RetEnd : List Arg → St → List Event → Final → Set
@@ -200,8 +206,11 @@ module Sound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
   retEnds-run Done     (TFall _)     () _ _
   retEnds-run Done     TEnd          () _ _
   retEnds-run (More _) TEnd          () _ _
+  retEnds-run (More n) (TIf _ g h) hh (G.gIfT _) (G.tTo r) = retEnds-blk n g (maybeN-T _ (lookupM g bm) (proj₂ (ifeq-T g h _ hh))) r
+  retEnds-run (More n) (TIf _ g h) hh (G.gIfF _) (G.tTo r) =
+    retEnds-blk n h (subst (λ x → Σ Block (λ b → lookupM x bm ≡ HP.Just b ⊗ (if null (bStmts b) then retEnds n bm (bTerm b) else HP.Nothing) ≡ HP.Just _))
+                           (proj₁ (ifeq-T g h _ hh)) (maybeN-T _ (lookupM g bm) (proj₂ (ifeq-T g h _ hh)))) r
   retEnds-run Done     (TIf _ _ _)   () _ _
-  retEnds-run (More _) (TIf _ _ _)   () _ _
   retEnds-run Done     (TSwitch _ _) () _ _
   retEnds-run (More _) (TSwitch _ _) () _ _
 

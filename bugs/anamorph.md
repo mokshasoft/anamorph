@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-236 root causes. A row with two finders counts for the first, which found
+237 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
 By place: conv 59, lift 55, pass 48, print 30, test 31, simp 6, build 5,
-struct 2.
+struct 3.
 
-By what found them: trip 67, random 33, cpu 22, prop 24, replace 20, read
+By what found them: trip 67, random 33, cpu 22, prop 25, replace 20, read
 17, proof 21, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 66, missing 46, width 41, extent 24, name 17, order 13,
+By kind: assume 66, missing 47, width 41, extent 24, name 17, order 13,
 unknown 10, twice 7, cost 6, undefined 6.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 32; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 33; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 79, all 73, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 79, all 74, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
@@ -36,18 +36,18 @@ Place and what found them:
 | lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 7 | 59 |
 | pass | 16 | 5 |  | 4 |  | 3 | 4 | 2 |  | 1 |  | 11 | 46 |
-| struct |  |  |  | 2 |  |  |  |  |  |  |  |  | 2 |
+| struct |  |  |  | 3 |  |  |  |  |  |  |  |  | 3 |
 | print | 6 | 1 |  | 10 | 3 | 6 |  | 3 | 1 |  |  |  | 30 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 9 | 6 | 3 | 2 | 9 | 2 |  |  |  |  |  |  | 31 |
-| all | 67 | 31 | 22 | 24 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 233 |
+| all | 67 | 31 | 22 | 25 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 234 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 18 | 10 | 1 | 3 | 3 | 4 | 1 | 3 | 1 |  |  |  | 44 |
+| missing | 18 | 10 | 1 | 4 | 3 | 4 | 1 | 3 | 1 |  |  |  | 45 |
 | assume | 14 | 7 | 9 | 4 | 7 | 6 | 2 |  | 3 |  |  | 14 | 66 |
 | width | 9 | 5 | 7 | 10 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 41 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 31 | 22 | 24 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 233 |
+| all | 67 | 31 | 22 | 25 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 234 |
 
 What they say:
 
@@ -82,7 +82,7 @@ What they say:
 - One thing decided in two places (`twice`, 5): three of them came with
   `replace`, the C printed with one analysis and the image checked with
   another.
-- The structurer had 2, both found by the property of random trees; no
+- The structurer had 3, all found by the property of random trees; no
   round trip found one.
 - The two architectures of plan 0.10 found 33, of which 6 are in the
   generic part (four in the passes, two in the printer); 19 are in their
@@ -241,6 +241,7 @@ What they say:
 | pass | C28x | read | assume | 0.9 | a call through XAR7 just before a return was taken for an FFC helper's return (`LB *XAR7`), and left out |
 | struct | x86 | prop | missing | 0.1 | failing && fell out of the \|\| after it |
 | struct | all | prop | extent | 0.1 | break and goto out of a loop confused |
+| struct | all | prop | missing | 0.16 | the check of the tree refused `return f(…)` whose call ends in a test that goes one way either way: the function printed as gotos |
 | print | x86 | trip | width | 0.1 | C narrower than the IR: shifts and products cut |
 | print | all | prop | name | 0.1 | parentheses of a statement expression dropped |
 | print | all | prop | name | 0.1 | -- printed for the negative of a negative constant |
