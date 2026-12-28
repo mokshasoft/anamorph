@@ -21,6 +21,7 @@ open import Data.Integer.Properties using (m-n≡m⊖n; ⊖-<)
 open import Data.Empty using (⊥-elim)
 open import Data.Nat.DivMod using (m<n⇒m%n≡m)
 open import Data.Unit.Base using (tt)
+import Data.Integer.Properties as ℤP
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; sym)
 import Haskell.Prelude as HP
 
@@ -430,3 +431,22 @@ signedPos m x v h q = signedPosSel m x v h (x ℕ.<ᵇ 2 ^ m) refl q
 patv : ∀ U → Shape U → ∀ x v → x < 2 ^ ℤ.∣ tbits U ∣ → num U x ≡ + v → x ≡ v
 patv .(Ty false (+ suc m)) (false , m , refl) x v h q = cong ℤ.∣_∣ q
 patv .(Ty true (+ suc m))  (true  , m , refl) x v h q = signedPos m x v h q
+
+-- ---------------------------------------------------------------------------
+-- Unary operators' cuts: -x and ~x (-x - 1) see only the operand's low bits
+
+neg1 : ∀ n a → mod2 n (ℤ.- (+ mod2 n a)) ≡ mod2 n (ℤ.- a)
+neg1 n a = trans (cong (mod2 n) (sym (ℤP.+-identityˡ (ℤ.- (+ mod2 n a)))))
+                 (trans (mod2--ʳ n (+ 0) a) (cong (mod2 n) (ℤP.+-identityˡ (ℤ.- a))))
+
+inv1 : ∀ n a → mod2 n (ℤ.- (+ mod2 n a) ℤ.- + 1) ≡ mod2 n (ℤ.- a ℤ.- + 1)
+inv1 n a = trans (cong (mod2 n) (ℤP.+-comm (ℤ.- (+ mod2 n a)) (-[1+ 0 ])))
+                 (trans (mod2--ʳ n (-[1+ 0 ]) a) (cong (mod2 n) (ℤP.+-comm (-[1+ 0 ]) (ℤ.- a))))
+
+-- (the operand converted twice to W bits, the result to W, then n of it)
+cut1 : ∀ (op : ℤ → ℤ) → (∀ n a → mod2 n (op (+ mod2 n a)) ≡ mod2 n (op a)) →
+       ∀ {n W} → n ℕ.≤ W → ∀ z → mod2 n (+ mod2 W (op (+ mod2 W (+ mod2 W z)))) ≡ mod2 n (op (+ mod2 n z))
+cut1 op L {n} {W} le z =
+  trans (mod2-mod2ℤ le (op (+ mod2 W (+ mod2 W z))))
+        (trans (cong (λ u → mod2 n (op (+ u))) (mod2-mod2 W z))
+               (trans (sym (L n (+ mod2 W z))) (cong (λ u → mod2 n (op (+ u))) (mod2-mod2ℤ le z))))

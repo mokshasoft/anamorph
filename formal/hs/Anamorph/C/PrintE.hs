@@ -4,7 +4,7 @@ import           Anamorph.C.Syntax
   ( CE(EBin, ECast, ELit, ESel, EUn, EVar)
   , COp(CAdd, CAnd, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMul, CNe, COr, CSub, CXor)
   , CTy(Ty, bits)
-  , CUop(CNot)
+  , CUop(CInv, CNeg, CNot)
   )
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
@@ -12,6 +12,7 @@ import           Anamorph.IR.Expr
   , LogOp(LAnd, LOr)
   , Reg(regName, regW)
   , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , UnOp(Clz, Ctz, FpTo, Inv, Neg, Popcnt, Sat32)
   , W(W1, W16, W32, W64, W8)
   , widthOf
   )
@@ -86,6 +87,11 @@ modP o n a b
   = MkP (EBin o (ECast (wideTy n) (pe a)) (ECast (wideTy n) (pe b)))
       (wideTy n)
       False
+      (bits (wideTy n))
+
+unP :: CUop -> Integer -> P -> P
+unP o n a
+  = MkP (EUn o (ECast (wideTy n) (pe a))) (wideTy n) False
       (bits (wideTy n))
 
 exactP :: Integer -> Integer -> P -> P
@@ -196,6 +202,16 @@ prE c (Sel x a b)
             (wBits (widthOf a)))
 prE _ (MemE _ _) = Nothing
 prE _ (Shift _ _ _) = Nothing
-prE _ (Un _ _) = Nothing
+prE c (Un Neg a)
+  = do pa <- prE c a
+       Just (unP CNeg (wBits (widthOf a)) pa)
+prE c (Un Inv a)
+  = do pa <- prE c a
+       Just (unP CInv (wBits (widthOf a)) pa)
+prE _ (Un Popcnt _) = Nothing
+prE _ (Un Ctz _) = Nothing
+prE _ (Un Clz _) = Nothing
+prE _ (Un Sat32 _) = Nothing
+prE _ (Un (FpTo _) _) = Nothing
 prE _ (Unk _ _) = Nothing
 

@@ -21,16 +21,16 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var)
-open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; PCfg; MkPCfg; prE; constP; regP; modC; modP; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; PCfg; MkPCfg; prE; constP; regP; modC; modP; unP; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI)
-open import Anamorph.C.Syntax using (CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; EBin; EUn; ECast; ESel)
+open import Anamorph.C.Syntax using (CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common)
 open import Anamorph.C.PrintE.Sound using () renaming (module Meaning to CMeaning)
 open import Anamorph.C.PrintE.Sound.Base using (commonSame)
-open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel)
+open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel; UnOp; Neg; Inv; Popcnt; Ctz; Clz; Sat32; FpTo)
 open import Anamorph.IR.Typing using (bits; _∶_; tConst; tReg; tMem; tBin; tShift; tRel; tLogic; tNot; tUn; tZExt; tSExt; tTrunc; tSel; tUnk)
 open import Anamorph.IR.Eval using (Machine) renaming (module Meaning to IMeaning)
-open import Anamorph.Word using (mod2; andN; orN; xorN; sext; trunc)
+open import Anamorph.Word using (mod2; andN; orN; xorN; sext; trunc; neg; inv)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.Word.BitLaws using (andN-<ˡ; orN-<; xorN-<)
 open import Anamorph.Word.Slice using (and-slice; or-slice; xor-slice)
@@ -354,7 +354,19 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
     let (pa , epa , q1) = hbind (prE c a) _ hp
         (va , ea) = tot pa ha epa
     in _ , cong (map (λ x → IM.bool (x ℕ.≡ᵇ 0))) ea
-  tot p (tUn ha) ()
+  tot p (tUn {Neg} {a} ha) hp =
+    let (pa , epa , q1) = hbind (prE c a) _ hp
+        (va , ea) = tot pa ha epa
+    in _ , cong (λ m → m >>= IM.unOp Neg (bits (widthOf a))) ea
+  tot p (tUn {Inv} {a} ha) hp =
+    let (pa , epa , q1) = hbind (prE c a) _ hp
+        (va , ea) = tot pa ha epa
+    in _ , cong (λ m → m >>= IM.unOp Inv (bits (widthOf a))) ea
+  tot p (tUn {Popcnt} ha) ()
+  tot p (tUn {Ctz} ha) ()
+  tot p (tUn {Clz} ha) ()
+  tot p (tUn {Sat32} ha) ()
+  tot p (tUn {FpTo _} ha) ()
   tot p (tZExt {a = a} lt ha) hp =
     let (pa , epa , q1) = hbind (prE c a) _ hp
     in tot pa ha epa
@@ -498,6 +510,43 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
               (selAt w vc va vb px pa pb (ihc vc px ec epx) (iha va pa ea epa) (ihb vb pb eb epb))
 
   -- ---------------------------------------------------------------------------
+  -- -x and ~x, in the unsigned type of 32 bits up to 32, else 64
+
+  negAt : ∀ w va pa → Ok (bits w) va pa → Ok (bits w) (neg (bits w) va) (unP CNeg (wBits w) pa)
+  negAt W1  va pa o = ModU.neg-ok 32 pT32 (false , 31 , refl) (bits W1) va pa (≤ᵇ⇒≤ 1 32 tt) o
+  negAt W8  va pa o = ModU.neg-ok 32 pT32 (false , 31 , refl) (bits W8) va pa (≤ᵇ⇒≤ 8 32 tt) o
+  negAt W16 va pa o = ModU.neg-ok 32 pT32 (false , 31 , refl) (bits W16) va pa (≤ᵇ⇒≤ 16 32 tt) o
+  negAt W32 va pa o = ModU.neg-ok 32 pT32 (false , 31 , refl) (bits W32) va pa (≤ᵇ⇒≤ 32 32 tt) o
+  negAt W64 va pa o = ModU.neg-ok 64 pT64 (false , 63 , refl) (bits W64) va pa (≤ᵇ⇒≤ 64 64 tt) o
+
+  invAt : ∀ w va pa → Ok (bits w) va pa → Ok (bits w) (inv (bits w) va) (unP CInv (wBits w) pa)
+  invAt W1  va pa o = ModU.inv-ok 32 pT32 (false , 31 , refl) (bits W1) va pa (≤ᵇ⇒≤ 1 32 tt) o
+  invAt W8  va pa o = ModU.inv-ok 32 pT32 (false , 31 , refl) (bits W8) va pa (≤ᵇ⇒≤ 8 32 tt) o
+  invAt W16 va pa o = ModU.inv-ok 32 pT32 (false , 31 , refl) (bits W16) va pa (≤ᵇ⇒≤ 16 32 tt) o
+  invAt W32 va pa o = ModU.inv-ok 32 pT32 (false , 31 , refl) (bits W32) va pa (≤ᵇ⇒≤ 32 32 tt) o
+  invAt W64 va pa o = ModU.inv-ok 64 pT64 (false , 63 , refl) (bits W64) va pa (≤ᵇ⇒≤ 64 64 tt) o
+
+  caseNeg : ∀ a w x p → a ∶ w →
+            (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
+            IM.eval (Un Neg a) ≡ just x → prE c (Un Neg a) ≡ HM.Just p → Ok (bits w) x p
+  caseNeg a w x p ha iha he hp =
+    let (va , ea , r1) = bind-just (IM.eval a) _ he
+        (pa , epa , q1) = hbind (prE c a) _ hp
+    in subst₂ (Ok (bits w)) (trans (cong (λ u → neg (bits u) va) (sym (widthOf-sound ha))) (just-inj r1))
+              (trans (cong (λ u → unP CNeg (wBits u) pa) (sym (widthOf-sound ha))) (hjust q1))
+              (negAt w va pa (iha va pa ea epa))
+
+  caseInv : ∀ a w x p → a ∶ w →
+            (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
+            IM.eval (Un Inv a) ≡ just x → prE c (Un Inv a) ≡ HM.Just p → Ok (bits w) x p
+  caseInv a w x p ha iha he hp =
+    let (va , ea , r1) = bind-just (IM.eval a) _ he
+        (pa , epa , q1) = hbind (prE c a) _ hp
+    in subst₂ (Ok (bits w)) (trans (cong (λ u → inv (bits u) va) (sym (widthOf-sound ha))) (just-inj r1))
+              (trans (cong (λ u → unP CInv (wBits u) pa) (sym (widthOf-sound ha))) (hjust q1))
+              (invAt w va pa (iha va pa ea epa))
+
+  -- ---------------------------------------------------------------------------
   -- The printer is right
 
   prE-ok : ∀ {e w} → e ∶ w → ∀ x p → IM.eval e ≡ just x → prE c e ≡ HM.Just p → Ok (bits w) x p
@@ -510,7 +559,13 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   prE-ok (tLogic {LAnd} {a} {b} ha hb) x p he hp = caseAnd a b x p ha hb (prE-ok ha) (prE-ok hb) he hp
   prE-ok (tLogic {LOr} {a} {b} ha hb) x p he hp = caseOr a b x p ha hb (prE-ok ha) (prE-ok hb) he hp
   prE-ok (tNot {a} ha) x p he hp = caseNot a x p ha (prE-ok ha) he hp
-  prE-ok (tUn ha) x p he ()
+  prE-ok (tUn {Neg} {a} {w} ha) x p he hp = caseNeg a w x p ha (prE-ok ha) he hp
+  prE-ok (tUn {Inv} {a} {w} ha) x p he hp = caseInv a w x p ha (prE-ok ha) he hp
+  prE-ok (tUn {Popcnt} ha) x p he ()
+  prE-ok (tUn {Ctz} ha) x p he ()
+  prE-ok (tUn {Clz} ha) x p he ()
+  prE-ok (tUn {Sat32} ha) x p he ()
+  prE-ok (tUn {FpTo _} ha) x p he ()
   prE-ok (tZExt {w} {v} {a} lt ha) x p he hp = caseZExt v w a x p lt ha (prE-ok ha) he hp
   prE-ok (tSExt {w} {v} {a} lt ha) x p he hp = caseSExt v w a x p ha (prE-ok ha) he hp
   prE-ok (tTrunc {w} {v} {a} lt ha) x p he hp = caseTrunc v w a x p lt ha (prE-ok ha) he hp

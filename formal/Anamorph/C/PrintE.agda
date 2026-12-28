@@ -129,6 +129,12 @@ modP : COp → Integer → P → P → P
 modP o n a b = MkP (EBin o (ECast (wideTy n) (pe a)) (ECast (wideTy n) (pe b))) (wideTy n) False (bits (wideTy n))
 {-# COMPILE AGDA2HS modP #-}
 
+-- A unary operator whose low n bits depend only on its operand's (-, ~),
+-- in that type.
+unP : CUop → Integer → P → P
+unP o n a = MkP (EUn o (ECast (wideTy n) (pe a))) (wideTy n) False (bits (wideTy n))
+{-# COMPILE AGDA2HS unP #-}
+
 -- The value itself (for an operator that reads all of it): as it is where
 -- the bound says it is; else converted to the unsigned type of the width
 -- (one bit: the low bit taken).
@@ -217,6 +223,12 @@ prE c (Sel x a b)     =
               False (wBits (widthOf a)))
 prE _ (MemE _ _)      = Nothing
 prE _ (Shift _ _ _)   = Nothing
-prE _ (Un _ _)        = Nothing
+prE c (Un Neg a)      = prE c a >>= λ pa → Just (unP CNeg (wBits (widthOf a)) pa)
+prE c (Un Inv a)      = prE c a >>= λ pa → Just (unP CInv (wBits (widthOf a)) pa)
+prE _ (Un Popcnt _)   = Nothing
+prE _ (Un Ctz _)      = Nothing
+prE _ (Un Clz _)      = Nothing
+prE _ (Un Sat32 _)    = Nothing
+prE _ (Un (FpTo _) _) = Nothing
 prE _ (Unk _ _)       = Nothing
 {-# COMPILE AGDA2HS prE #-}

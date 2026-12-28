@@ -25,8 +25,8 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; con
 import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
-open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; CEnv; var; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext)
+open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; module Sem)
+open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv)
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.Slice using (slice)
@@ -34,7 +34,7 @@ open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CE)
+open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -650,3 +650,44 @@ module Meaning (j : ℕ) (ρ : CEnv) where
        (n , refl)
        (subst (λ U → selX vc qa qb (proj₁ xa) (proj₁ xb) < 2 ^ ℤ.∣ tbits U ∣) (sym (ptC qa qb (proj₁ xa) (proj₁ xb)))
               (selLt vc qa qb (proj₁ xa) (proj₁ xb)))
+
+  -- ---------------------------------------------------------------------------
+  -- Unary operators in the unsigned type of W bits: -x, ~x
+
+  module ModU (W : ℕ) (pT : prom (suc j) (Ty false (+ W)) ≡ Ty false (+ W)) (wS : Shape (Ty false (+ W))) where
+
+    TU : CTy
+    TU = Ty false (+ W)
+
+    yU : ∀ p {n v} → Ok n v p → ℕ
+    yU p o = cast TU (CS.tyOf (pe p)) (Ok.okX o)
+
+    zU : ∀ p {n v} → Ok n v p → ℤ
+    zU p o = num (CS.tyOf (pe p)) (Ok.okX o)
+
+    zLowU : ∀ p {n v} (o : Ok n v p) → mod2 n (zU p o) ≡ v
+    zLowU p {n} o = trans (cong (λ U → mod2 n (num U (Ok.okX o))) (Ok.okTy o)) (Ok.okLow o)
+
+    evC : ∀ p {n v} (o : Ok n v p) → CS.eval (ECast TU (pe p)) ≡ just (cast (prom (suc j) TU) TU (yU p o))
+    evC p o = cong (λ m → m >>= λ x → just (cast (prom (suc j) TU) TU (cast TU (CS.tyOf (pe p)) x))) (Ok.okEv o)
+
+    unOk : ∀ (op : ℤ → ℤ) → (∀ n a → mod2 n (op (+ mod2 n a)) ≡ mod2 n (op a)) →
+           ∀ (e : CE) n v p → n ℕ.≤ W → (o : Ok n v p) → CS.tyOf e ≡ TU →
+           CS.eval e ≡ just (mod2 W (op (+ mod2 W (+ yU p o)))) → Ok n (mod2 n (op (+ v))) (MkP e TU false (+ W))
+    unOk op L1 e n v p le o ty ev =
+      ok ty (mod2 W (op (+ mod2 W (+ yU p o)))) ev
+         (trans (cut1 op L1 le (zU p o)) (cong (λ u → mod2 n (op (+ u))) (zLowU p o)))
+         (T-true (mod2 W (op (+ mod2 W (+ yU p o))) ℕ.<ᵇ 2 ^ W) (<⇒<ᵇ (mod2-< W (op (+ mod2 W (+ yU p o))))))
+         wS (W , refl) (mod2-< W (op (+ mod2 W (+ yU p o))))
+
+    neg-ok : ∀ n v p → n ℕ.≤ W → (o : Ok n v p) → Ok n (mod2 n (ℤ.- (+ v))) (MkP (EUn CNeg (ECast TU (pe p))) TU false (+ W))
+    neg-ok n v p le o =
+      unOk ℤ.-_ neg1 (EUn CNeg (ECast TU (pe p))) n v p le o pT
+           (trans (cong (λ m → m >>= λ x → result (prom (suc j) TU) (ℤ.- num (prom (suc j) TU) x)) (evC p o))
+                  (cong (λ U → result U (ℤ.- num U (cast U TU (yU p o)))) pT))
+
+    inv-ok : ∀ n v p → n ℕ.≤ W → (o : Ok n v p) → Ok n (mod2 n (ℤ.- (+ v) ℤ.- + 1)) (MkP (EUn CInv (ECast TU (pe p))) TU false (+ W))
+    inv-ok n v p le o =
+      unOk (λ x → ℤ.- x ℤ.- + 1) inv1 (EUn CInv (ECast TU (pe p))) n v p le o pT
+           (trans (cong (λ m → m >>= λ x → just (inv ℤ.∣ tbits (prom (suc j) TU) ∣ x)) (evC p o))
+                  (cong (λ U → just (inv ℤ.∣ tbits U ∣ (cast U TU (yU p o)))) pT))
