@@ -6,7 +6,9 @@
 -- The continuations of the structured C's meaning (plan 0.16, section 4,
 -- C2: Anamorph.C.Sem), and what a step computes of them: where a label
 -- is (Clight's find_label), where a break and a continue go, the arm a
--- switch picks. Compiled, for the tree's interpreter (C5).
+-- switch picks, the steps that read nothing of the machine's state
+-- (next). Compiled, for the structurer's check (C4) and the tree's
+-- interpreter (C5).
 module Anamorph.C.Cont where
 
 open import Haskell.Prelude hiding (Eq)
@@ -109,3 +111,48 @@ retArgs : List Res → List Arg
 retArgs rs = map (λ r → MkArg (resReg r) (RegE (resVar r))) rs
 {-# COMPILE AGDA2HS retArgs #-}
 
+
+-- A position in the function's run (C2's states but the machine's): the
+-- statements left and their continuation, or a condition being decided
+-- with where each outcome goes (CompCert's Clight decides a condition in
+-- one step; here part by part, so a block of the IR that begins inside a
+-- condition the structurer made of several is at a position too).
+data Pos : Set where
+  At  : List CTree → Cont → Pos
+  Cnd : Cond → Pos → Pos → Pos
+{-# COMPILE AGDA2HS Pos #-}
+
+-- The step from a position that reads nothing of the machine's state and
+-- makes nothing seen (a label, a goto, a break, a continue, entering an
+-- if or a loop, a condition's `&&` and `||`), of the function's body (a
+-- goto's label); Nothing where the step reads the state, ends the run, or
+-- there is none. (Every constructor named: a proof reduces each case.)
+next : List CTree → Pos → Maybe Pos
+next _    (At [] Kstop)                         = Nothing
+next _    (At [] (Kseq ss k))                   = Just (At ss k)
+next _    (At [] (Kswitch k))                   = Just (At [] k)
+next _    (At [] (Kloop (DoWhile c) b k))       = Just (Cnd c (At b (Kloop (DoWhile c) b k)) (At [] k))
+next _    (At [] (Kloop Forever b k))           = Just (At b (Kloop Forever b k))
+next _    (At [] (Kloop (While c) b k))         = Just (Cnd c (At b (Kloop (While c) b k)) (At [] k))
+next _    (At [] (Kloop (For _ _ _) _ _))       = Nothing
+next _    (At (CStmt _ ∷ _) _)                  = Nothing
+next _    (At (CIf c a b ∷ ss) k)               = Just (Cnd c (At a (Kseq ss k)) (At b (Kseq ss k)))
+next _    (At (CLoop (DoWhile c) b ∷ ss) k)     = Just (At b (Kloop (DoWhile c) b (Kseq ss k)))
+next _    (At (CLoop Forever b ∷ ss) k)         = Just (At b (Kloop Forever b (Kseq ss k)))
+next _    (At (CLoop (While c) b ∷ ss) k)       = Just (Cnd c (At b (Kloop (While c) b (Kseq ss k))) (At [] (Kseq ss k)))
+next _    (At (CLoop (For _ _ _) _ ∷ _) _)      = Nothing
+next body (At (CGoto l ∷ _) _)                  = fmap (λ p → At (fst p) (snd p)) (findLabel l body Kstop)
+next _    (At (CIfGoto c l ∷ ss) k)             = Just (Cnd c (At (CGoto l ∷ []) k) (At ss k))
+next _    (At (CBreak ∷ _) k)                   = fmap (At []) (breakK k)
+next _    (At (CIfBreak c ∷ ss) k)              = Just (Cnd c (At (CBreak ∷ []) k) (At ss k))
+next _    (At (CContinue ∷ _) k)                = fmap (At []) (contK k)
+next _    (At (CLabel _ ∷ ss) k)                = Just (At ss k)
+next _    (At (CRet _ ∷ _) _)                   = Nothing
+next _    (At (CSwitch _ _ ∷ _) _)              = Nothing
+next _    (At (CRetCall _ ∷ _) _)               = Nothing
+next _    (At (CSwitchS _ _ ∷ _) _)             = Nothing
+next _    (Cnd (Test _) _ _)                    = Nothing
+next _    (Cnd (After _ _) _ _)                 = Nothing
+next _    (Cnd (Both a d) t f)                  = Just (Cnd a (Cnd d t f) f)
+next _    (Cnd (OneOf a d) t f)                 = Just (Cnd a t (Cnd d t f))
+{-# COMPILE AGDA2HS next #-}

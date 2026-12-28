@@ -47,6 +47,7 @@ open Arg public
 -- The callee's register, and the caller's variable it is given to.
 record Res : Set where
   no-eta-equality
+  pattern
   constructor MkRes
   field
     resReg : Reg

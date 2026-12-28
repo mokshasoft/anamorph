@@ -61,6 +61,7 @@ library formal
       Anamorph.IR.Stmt
       Anamorph.C.Tree
       Anamorph.C.Cont
+      Anamorph.C.Equal
       Anamorph.Prim.Containers
       Anamorph.Prim.GHC
   build-depends:

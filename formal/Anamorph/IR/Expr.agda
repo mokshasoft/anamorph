@@ -61,6 +61,7 @@ data _<W_ : W → W → Set where
 
 record Reg : Set where
   no-eta-equality
+  pattern
   constructor MkReg
   field
     regName : String

@@ -164,6 +164,9 @@ import Anamorph.Flow.Pipeline.FrameRoomComp
 import Anamorph.C.Tree
 import Anamorph.C.Cont
 import Anamorph.C.Sem
+import Anamorph.IR.Equal.Sound
+import Anamorph.C.Equal
+import Anamorph.C.Equal.Sound
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP
