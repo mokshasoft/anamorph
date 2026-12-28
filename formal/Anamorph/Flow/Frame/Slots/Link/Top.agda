@@ -87,7 +87,7 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     (spW21  : 21 ℕ.≤ PP.spW)
     (ownEq  : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv))
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
-    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
+    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → (∀ r′ → case1 tv ≡ HM.Just r′ → In (+ tv) (callTargets pointed t)) → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
     (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
     (tails : TailsOf.Of.TailsOK cfg F RFof P E progP)

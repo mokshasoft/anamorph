@@ -78,7 +78,7 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     -- a slot's name overlaps no other name
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
     -- each slot a call of (1) passes has room in each target's file
-    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
+    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → (∀ r′ → case1 tv ≡ HM.Just r′ → In (+ tv) (callTargets pointed t)) → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
     -- no slot a machine register (pVirtual); a tail call returns at
     -- least what its caller returns (D8)

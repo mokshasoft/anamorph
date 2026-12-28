@@ -176,7 +176,7 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
     -- each slot a call of (1) passes has room in the name in every
     -- function's file (its width of the name at least the slot's, or none)
-    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → depthOf xs ≡ HM.Just kd
+    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → (∀ r′ → case1 tv ≡ HM.Just r′ → In (+ tv) (callTargets pointed t)) → depthOf xs ≡ HM.Just kd
            → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr)) where
 
     module Core (tv : ℕ) (ρ0 : Name → ℤ) (A : List Reg) (V : List ℕ) (B : List Reg) (X : List ℕ)
@@ -411,5 +411,5 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
          → (σi : St) → PP.OkAt tv (regs σi) → PP.ArgsIn args avs σi
          → Σ (Name → ℤ) (λ ρ → PP.OkAt tv ρ × ((∀ n → isSlot n ≡ False → ρ n ≡ regs σi n) × (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ))))
     rg1C {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} e (stc , refl , (ff , sa , ck , slin , tin , _) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) σi ok ai =
-      RC.gM k r e t c xs tv σ σi ve ve′ stc tin h1 h2 ok ai (λ kd hk cr i → roomS k r e t c xs tv kd hk cr i) (depthOf xs) refl
+      RC.gM k r e t c xs tv σ σi ve ve′ stc tin h1 h2 ok ai (λ kd hk cr i → roomS k r e t c xs tv kd tin hk cr i) (depthOf xs) refl
 
