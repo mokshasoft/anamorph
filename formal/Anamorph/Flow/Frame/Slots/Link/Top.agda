@@ -64,7 +64,7 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
   open SlotsLink cfg F RFof P pd E progP sc frOf closed push pointed own isC2
-    using (AfterR; Alike; ArgsFresh; C1; CallD; CallK; CallR; module Disc; EntryR; ExtP; FrameDisc; FrameFits; G; NegC; NoWrapS; module PP; module PQ; ProtoNm; RetFR; RetR; Site; SlotAcc; StatC; TgtIn; baseOf; case1; enterG; progQ; tailG; Dof; flo; s0g; module Premised)
+    using (AfterR; Alike; ArgsFresh; C1; CallD; CallK; CallR; module Disc; EntryR; ExtP; FrameDisc; FrameFits; G; NegC; NoWrapS; RoomAt; module PP; module PQ; ProtoNm; RetFR; RetR; Site; SlotAcc; StatC; TgtIn; baseOf; case1; enterG; progQ; tailG; Dof; flo; s0g; module Premised)
   module SC = SlotsClean cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (module LiftD; slotsIn)
 
   module T
@@ -87,8 +87,10 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     (spW21  : 21 ℕ.≤ PP.spW)
     (ownEq  : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv))
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
-    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → (∀ r′ → case1 tv ≡ HM.Just r′ → In (+ tv) (callTargets pointed t)) → depthOf xs ≡ HM.Just kd
-           → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
+    -- each slot a call of (1) passes has room in its target's file, of
+    -- each call statement of a function of (1) and each target it may have
+    (roomS : ∀ k r f → case1 k ≡ HM.Just r → lookupM (+ k) PP.byEntry ≡ HM.Just f → ∀ b → In b (fBlocks f) → ∀ t c xs rs → In (Call t c xs rs) (bStmts b)
+           → ∀ tv → TgtIn tv t → RoomAt r tv (t , c , xs))
     (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
     (tails : TailsOf.Of.TailsOK cfg F RFof P E progP)
     -- the check's facts of each call statement of a function's blocks
@@ -126,7 +128,7 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
 
     open Premised ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV virtNS tails
     module WH = SlotsWhole.Whole cfg F RFof P pd E progP sc frOf closed push pointed own isC2
-                 ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf roomS virtNS tails
+                 ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf virtNS tails
                  using (prog-sim; outside; outsideCut)
 
     -- The trusted premise of a function's run: the discipline, and of
@@ -175,9 +177,9 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
         (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} k → DK₁ (t , c , xs) k × (SlotAcc r (s0g g) (t , c , xs) σ × (CallK tv g (t , c , xs) t′ σ gs vs c × NoWrapS r (t , c , xs) σ gs vs c)))
         (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} k → DK₂ (t , c , xs) k × (StatC tv (t , c , xs) × (SlotAcc r (s0g g) (t , c , xs) σ × CallD r tv g (t , c , xs) t′ σ gs vs c)))
         (λ b bi t c xs rs si {σ} {t′} et ea dn (w , sa , ck , nw) →
-           mw (t , c , xs) dn w , (stat1′ tv r f e hf b bi t c xs rs si , (sa , (ck , (SC.slotsIn tv r f e hf b bi t c xs rs si (h1 tv r f e hf b bi (Call t c xs rs) si) , (tgtIn′ tv f hf b bi t c xs rs si σ t′ et , nw))))))
+           mw (t , c , xs) dn w , (stat1′ tv r f e hf b bi t c xs rs si , (sa , (ck , (SC.slotsIn tv r f e hf b bi t c xs rs si (h1 tv r f e hf b bi (Call t c xs rs) si) , (tgtIn′ tv f hf b bi t c xs rs si σ t′ et , (nw , roomS tv r f e hf b bi t c xs rs si t′ (tgtIn′ tv f hf b bi t c xs rs si σ t′ et))))))))
         (λ b bi t c xs rs si {σ} {t′} et ea k (w , sa , ck , nw) →
-           mk (t , c , xs) k w , (stat1′ tv r f e hf b bi t c xs rs si , (sa , (ck , (SC.slotsIn tv r f e hf b bi t c xs rs si (h1 tv r f e hf b bi (Call t c xs rs) si) , (tgtIn′ tv f hf b bi t c xs rs si σ t′ et , nw))))))
+           mk (t , c , xs) k w , (stat1′ tv r f e hf b bi t c xs rs si , (sa , (ck , (SC.slotsIn tv r f e hf b bi t c xs rs si (h1 tv r f e hf b bi (Call t c xs rs) si) , (tgtIn′ tv f hf b bi t c xs rs si σ t′ et , (nw , roomS tv r f e hf b bi t c xs rs si t′ (tgtIn′ tv f hf b bi t c xs rs si σ t′ et))))))))
         run acc
 
     conv : ∀ n tv g f → lookupM (+ tv) PP.byEntry ≡ HM.Just f

@@ -40,6 +40,7 @@ library formal
       Anamorph.Flow.Frame.Rets
       Anamorph.Flow.Frame.Sp
       Anamorph.Flow.Frame.Slots
+      Anamorph.Flow.Frame.Slots.Room
       Anamorph.Flow.Frame.Slots.Types
       Anamorph.Flow.Frame.Slots.Widths
       Anamorph.Flow.Model

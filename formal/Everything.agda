@@ -89,6 +89,7 @@ import Anamorph.Flow.Frame.Pass
 import Anamorph.Flow.Frame.Rets
 import Anamorph.Flow.Frame.Same
 import Anamorph.Flow.Frame.Slots
+import Anamorph.Flow.Frame.Slots.Room
 import Anamorph.Flow.Frame.Slots.Types
 import Anamorph.Flow.Frame.Slots.Widths
 import Anamorph.Flow.Frame.Slots.Bytes
@@ -121,6 +122,7 @@ import Anamorph.Flow.Frame.Slots.Link.Lift
 import Anamorph.Flow.Frame.Slots.Link.Clean
 import Anamorph.Flow.Frame.Slots.Link.Top
 import Anamorph.Flow.Frame.Slots.Link.TopComp
+import Anamorph.Flow.Frame.Slots.Link.RoomComp
 import Anamorph.Flow.Frame.Slots.Link.Names
 import Anamorph.Flow.Frame.Slots.Link.None
 import Anamorph.Flow.Frame.Slots.Link.Jumps
@@ -157,6 +159,8 @@ import Anamorph.Flow.Pipeline.Frame
 import Anamorph.Flow.Pipeline.FrameSlots
 import Anamorph.Flow.Pipeline.FrameWhole
 import Anamorph.Flow.Pipeline.FrameModel
+import Anamorph.Flow.Pipeline.FrameRoom
+import Anamorph.Flow.Pipeline.FrameRoomComp
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP

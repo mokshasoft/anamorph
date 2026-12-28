@@ -165,6 +165,14 @@ functionTests = testGroup "whole functions"
     check "an argument of a call through a pointer has its register's width" 0
       [[0xB570, 0xFA25, 0xF104, 0x4798, 0xBD70]]
       ["(uint32_t)shr64("] []
+  , -- push {lr}; sub sp,#12; str r3,[sp]; blx r3; add sp,#12; pop {pc}
+    -- A call through a pointer passes a stack argument no signature gives:
+    -- the slot is in the function's table of its slots' widths all the
+    -- same (plan 0.16, step 3's room: the table was the signatures', and
+    -- the width check refused such a function, ARM's fnptr programs)
+    check "a stack argument of a call through a pointer is in the slots' table" 0
+      [[0xB500, 0xB083, 0x9300, 0x4798, 0xB003, 0xBD00]]
+      ["))r3)(r0, r1, r2, r3, "] []
   , -- b T; B: adds r1,#1; T: cmp r1,r0; blt B; mov r0,r1; bx lr
     check "a loop entered at its test is a while" 0 [[0xE000, 0x3101, 0x4281, 0xDBFC, 0x4608, 0x4770]]
       ["while ("] ["goto", "for (;;)"]

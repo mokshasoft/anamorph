@@ -31,11 +31,20 @@ module Disasm.Decompile.Program
   , buildProgram
   , progCheck
   , progSigsU
+  , slotTables
+  , slotTableOf
   , paramsOf
   ) where
 
+import           Anamorph.Flow.FixCall (isSlot)
 import qualified Anamorph.Flow.Frame.Slots as AS (outTargets, progSlotsOk, reachedOk)
-import qualified Anamorph.Flow.Frame.Slots.Widths as AW (retsIn, retsPlainIn, sigsIn)
+import qualified Anamorph.Flow.Frame.Slots.Room as AR (frameTab, progRoomOk)
+import qualified Anamorph.Flow.Frame.Slots.Widths as AW
+  ( regionsVersion
+  , retsIn
+  , retsPlainIn
+  , sigsIn
+  )
 import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
 import qualified Anamorph.IR.Expr as UE (Reg)
 import           Data.Bits ((.|.))
@@ -58,7 +67,7 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
-import           Disasm.Decompile.Bridge (convB, regU)
+import           Disasm.Decompile.Bridge (blockU, convB, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -80,9 +89,13 @@ import           Disasm.Decompile.Flow
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frBlocksU, frEscaped, frIncoming, frLocals, frSlotCheck, frSlots)
+  ( Frame
+        ( frAtEntry, frBlocks, frBlocksU, frEscaped, frIncoming, frLocals, frRewritten,
+          frSlotCheck, frSlots )
   , OnStack(OnStack)
   , framePass
+  , slotName
+  , stackArg
   , stackResults
   )
 import           Disasm.Decompile.Propagate (propagateAll)
@@ -164,6 +177,27 @@ data Evidence = Seen | Possible
 progSigsU :: RegModel -> Program -> [(Integer, [UE.Reg])]
 progSigsU rm prog = [ (toInteger g, [ regU r | n <- sigParams sg, SomeReg r <- [someRegOf rm n] ]) | (g, sg) <- M.toList (pSigs prog) ]
 
+-- | The slots each function's code may name, with their widths in bits
+-- (the Agda's table, Frame/Slots/Room.agda): its own stack arguments and
+-- results, and its callees'; and a call's depth argument, `@sp`, of 64
+-- bits (Frame/Sp.agda's atSpArg). Data, not trusted: Decompile.hs checks each
+-- function's versions against it (slotsAt), the program check the calls
+-- of the functions of (1) (progRoomOk).
+slotTables :: RegModel -> Program -> (Word64 -> Frame) -> [(Integer, [(String, Integer)])]
+slotTables rm prog frameOf = [ (toInteger g, slotTableOf rm prog g (frameOf g)) | g <- S.toList (pFuncs prog) ]
+
+-- | A function's table of its slots' widths (untrusted data, plan 0.16:
+-- Frame/Slots/Room.agda checks the function's versions against it, and
+-- the program's calls): the stack pointer's, each slot the frame's
+-- versions name at its width ('AR.frameTab', a call through a pointer's
+-- too), and the slots of its own and its callees' signatures.
+slotTableOf :: RegModel -> Program -> Word64 -> Frame -> [(String, Integer)]
+slotTableOf rm prog g fr = ("@sp", 64) : nub (AR.frameTab machs vs ++ concatMap slotsOf (g : M.findWithDefault [] g (pCalls prog)))
+  where
+    slotsOf h = [ (n, toInteger b) | Just s <- [sigOf prog h], (c, b) <- sigStack s ++ sigLeft s, let n = stackArg (slotName rm c), isSlot n ]
+    vs = AW.regionsVersion (maybe [] (\(_, _, (gs, _, _)) -> gs) (frSlotCheck fr)) : frRewritten fr : map (map blockU) [frAtEntry fr, frBlocks fr]
+    machs = [ regU r | SomeReg r <- M.elems (rmRegs rm) ]
+
 sigOf :: Program -> Word64 -> Maybe Sig
 sigOf p f = M.lookup f (pSigs p)
 
@@ -187,11 +221,13 @@ checkNames rm unitBits = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure 
 -- and, where step 3 takes its frame (not reached), its regions and lists.
 progCheck :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> Bool
 progCheck isa sem prog frameOf =
-  AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) [ fn f | f <- S.toList (pFuncs prog) ]
+  AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) fs
+    && AR.progRoomOk (toInteger unitBits) (rmStackDown rm) (slotTables rm prog frameOf) fs
     && AW.sigsIn ns (progSigsU rm prog) && AW.retsIn ns rets
     && AW.retsPlainIn (maybe [] (rmOverlaps rm) (rmSP rm)) rets
   where
     ns = checkNames rm unitBits
+    fs = [ fn f | f <- S.toList (pFuncs prog) ]
     rets = [ maybe [] sigRets (sigOf prog f) | f <- S.toList (pFuncs prog) ]
     rm = semRegs sem
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }

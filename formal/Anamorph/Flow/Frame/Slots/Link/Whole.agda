@@ -77,9 +77,6 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     (ownEq  : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv))
     -- a slot's name overlaps no other name
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
-    -- each slot a call of (1) passes has room in each target's file
-    (roomS : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs tv kd → (∀ r′ → case1 tv ≡ HM.Just r′ → In (+ tv) (callTargets pointed t)) → depthOf xs ≡ HM.Just kd
-           → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c kd) → RegFile.Room (RFof tv) (HT.snd cr))
     -- no slot a machine register (pVirtual); a tail call returns at
     -- least what its caller returns (D8)
     (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
@@ -92,7 +89,7 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     slotOv s n hs hn = slotSelf s n hs (λ q → ft (trans (sym hs) (trans (cong isSlot (sym q)) hn)))
 
     module E1P = SlotsEnt1.Prem cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21
-    module RG  = SlotsRg1.RgP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 sigNS slotSelf roomS
+    module RG  = SlotsRg1.RgP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 sigNS slotSelf
     module AI  = SlotsAi11.AiP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21 ovV fitsV sigNV lkNS mdNS ownEq
     module XR  = SlotsExt.ExtR cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart ovR clobNV pfresh spNS sigNS scW pushP spW21
     module RT  = SlotsRet.RetP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 slotOv

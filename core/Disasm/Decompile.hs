@@ -32,6 +32,7 @@ module Disasm.Decompile
   ) where
 
 import qualified Anamorph.Flow.FixCall as FX
+import qualified Anamorph.Flow.Frame.Slots.Room as AR (machsNS, slotsAt)
 import qualified Anamorph.Flow.Frame.Slots.Widths as AW (regionsVersion)
 import qualified Anamorph.Flow.Model.Cfg as AC
 import qualified Anamorph.Flow.Pipeline as PL
@@ -52,7 +53,7 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
-import           Disasm.Decompile.Bridge (blockB, blockU)
+import           Disasm.Decompile.Bridge (blockB, blockU, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
   , TBlock
@@ -141,6 +142,7 @@ import           Disasm.Decompile.Program
   , progSigsU
   , pShared
   , sigOf
+  , slotTableOf
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Rename
@@ -493,8 +495,13 @@ decompileWith isa sem img valid prog entry =
       -- (and step 3's regions, each its variable at its width, used or not:
       -- the file gives every one of them a width, step 3's link's fitsV)
       regionsV = AW.regionsVersion (maybe [] (\(_, _, (gs, _, _)) -> gs) (frSlotCheck frame))
-      oneWidth bs | widthsOneOf rm versions bases = bs
-                  | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own")
+      oneWidth bs | widthsOneOf rm versions bases && slotsAtTable = bs
+                  | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own, or a slot not at its table's")
+      -- each slot the versions name at the width its table gives it
+      -- (Frame/Slots/Room.agda: with the program check's progRoomOk, room
+      -- in the target's file for each slot a call passes)
+      slotsAtTable = AR.slotsAt (slotTableOf rm prog entry frame) machsU versions && AR.machsNS machsU
+      machsU = [ regU r | T.SomeReg r <- M.elems (rmRegs rm) ]
       -- which variables are pointers is known from here: those, and those a
       -- person said
       (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry sigsU (PL.websTry (rowsOkA cfg) (liveCfgA cfg) rets) bsD

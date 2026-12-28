@@ -667,9 +667,18 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   the convention's names among `ns`: `Pipeline.FrameModel`), and each
   region's variable fitting its function's file (`fitsV`: Decompile.hs
   checks a version naming every region, `regionsVersion`, at one width
-  per name with the others). Left as premises: room in the target's
-  file for each slot a call passes (`roomS`); the stack pointer's width
-  and push the convention's (`scW`, `pushP`, `spW21`).
+  per name with the others). So too room in the target's file for each
+  slot a call of (1) passes (`roomS`, of each call statement and each
+  target the link may meet: `Pipeline.FrameRoomComp`'s `roomSite`), of
+  three checks over a table per function of its slots' widths, data the
+  proof does not trust (Program.hs's `slotTableOf`): each function's
+  versions name a slot only at its table's width and no machine register
+  is a slot (`Frame.Slots.Room`'s `slotsAt`, `machsNS`, Decompile.hs's
+  `oneWidth`), and each call of a function of (1) passes a slot with
+  room in the table of each target the link may meet: those of (1) among
+  its `callTargets`, every function of (2) (`progRoomOk`, in
+  `progCheck`). Left as premises: the stack pointer's width and push the
+  convention's (`scW`, `pushP`, `spW21`).
 - **A slot is no machine register** (`virtNS`): every slot name is one
   of the world's virtual names (`pVirtual`), which a jump does not give
   its target, as for sp0 above: the slots are the C code's. (It was

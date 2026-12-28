@@ -278,8 +278,13 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
   TgtIn : ℕ → Expr → Set
   TgtIn tv t = ∀ r′ → case1 tv ≡ HM.Just r′ → In (+ tv) (callTargets pointed t)
 
+  -- each slot a call passes has room in its target's file (the
+  -- program's check, of the call's targets: roomS of the site)
+  RoomAt : C1 → ℕ → Site → Set
+  RoomAt r tv (t , c′ , xs) = ∀ kd → depthOf xs ≡ HM.Just kd → ∀ cr → In cr (fiStk (HT.fst (HT.snd r)) t c′ kd) → RegFile.Room (RFof tv) (HT.snd cr)
+
   CallD : C1 → ℕ → G → Site → ℕ → St → List Reg → List ℕ → Conv → Set
-  CallD r k g x tv σ args avs c = CallK k g x tv σ args avs c × (SlotsIn r x × (TgtIn tv (proj₁ x) × NoWrapS r x σ args avs c))
+  CallD r k g x tv σ args avs c = CallK k g x tv σ args avs c × (SlotsIn r x × (TgtIn tv (proj₁ x) × (NoWrapS r x σ args avs c × RoomAt r tv x)))
 
   -- arguments and slot arguments evaluated; from one of (2), alike and the
   -- same arguments
