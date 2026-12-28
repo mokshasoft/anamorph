@@ -1,0 +1,89 @@
+module Anamorph.C.Cont where
+
+import           Anamorph.C.Tree
+  ( CTree
+        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
+          CSwitch, CSwitchS )
+  , Label(Default, Is)
+  , LoopKind
+  )
+import           Anamorph.IR.Expr (Expr(RegE))
+import           Anamorph.IR.Stmt (Arg(MkArg), Res(resReg, resVar))
+
+data Cont = Kstop
+          | Kseq [CTree] Cont
+          | Kloop LoopKind [CTree] Cont
+          | Kswitch Cont
+
+firstJ :: Maybe a -> Maybe a -> Maybe a
+firstJ (Just x) _ = Just x
+firstJ Nothing m = m
+
+bodies :: [([Label], [CTree])] -> [CTree]
+bodies [] = []
+bodies ((_, b) : arms) = b ++ bodies arms
+
+findLabel :: Integer -> [CTree] -> Cont -> Maybe ([CTree], Cont)
+findLabel _ [] _ = Nothing
+findLabel l (CLabel m : ss) k
+  = if (Prelude.==) m l then Just (ss, k) else findLabel l ss k
+findLabel l (CIf _ a b : ss) k
+  = firstJ (findLabel l a (Kseq ss k))
+      (firstJ (findLabel l b (Kseq ss k)) (findLabel l ss k))
+findLabel l (CLoop lk body : ss) k
+  = firstJ (findLabel l body (Kloop lk body (Kseq ss k)))
+      (findLabel l ss k)
+findLabel l (CSwitchS _ arms : ss) k
+  = firstJ (findArms l arms (Kswitch (Kseq ss k))) (findLabel l ss k)
+findLabel l (CStmt _ : ss) k = findLabel l ss k
+findLabel l (CGoto _ : ss) k = findLabel l ss k
+findLabel l (CIfGoto _ _ : ss) k = findLabel l ss k
+findLabel l (CBreak : ss) k = findLabel l ss k
+findLabel l (CIfBreak _ : ss) k = findLabel l ss k
+findLabel l (CContinue : ss) k = findLabel l ss k
+findLabel l (CRet _ : ss) k = findLabel l ss k
+findLabel l (CSwitch _ _ : ss) k = findLabel l ss k
+findLabel l (CRetCall _ : ss) k = findLabel l ss k
+
+findArms ::
+         Integer -> [([Label], [CTree])] -> Cont -> Maybe ([CTree], Cont)
+findArms _ [] _ = Nothing
+findArms l ((_, b) : arms) k
+  = firstJ (findLabel l b (Kseq (bodies arms) k)) (findArms l arms k)
+
+breakK :: Cont -> Maybe Cont
+breakK Kstop = Nothing
+breakK (Kseq _ k) = breakK k
+breakK (Kloop _ _ k) = Just k
+breakK (Kswitch k) = Just k
+
+contK :: Cont -> Maybe Cont
+contK Kstop = Nothing
+contK (Kseq _ k) = contK k
+contK (Kloop lk b k) = Just (Kloop lk b k)
+contK (Kswitch k) = contK k
+
+isLabel :: Integer -> Label -> Bool
+isLabel v (Is w) = (Prelude.==) w v
+isLabel _ Default = False
+
+isDefault :: Label -> Bool
+isDefault (Is _) = False
+isDefault Default = True
+
+pickBy ::
+       ([Label] -> Bool) ->
+         [([Label], [CTree])] -> Maybe ([CTree], [CTree])
+pickBy _ [] = Nothing
+pickBy p ((ls, b) : arms)
+  = if p ls then Just (b, bodies arms) else pickBy p arms
+
+pickArm ::
+        Integer -> [([Label], [CTree])] -> Maybe ([CTree], [CTree])
+pickArm v arms
+  = firstJ (pickBy (any (isLabel v)) arms)
+      (pickBy (any isDefault) arms)
+
+retArgs :: [Res] -> [Arg]
+retArgs rs = map (\ r -> MkArg (resReg r) (RegE (resVar r))) rs
+

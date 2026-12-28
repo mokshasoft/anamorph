@@ -59,6 +59,8 @@ library formal
       Anamorph.IR.Expr
       Anamorph.IR.Simplify
       Anamorph.IR.Stmt
+      Anamorph.C.Tree
+      Anamorph.C.Cont
       Anamorph.Prim.Containers
       Anamorph.Prim.GHC
   build-depends:

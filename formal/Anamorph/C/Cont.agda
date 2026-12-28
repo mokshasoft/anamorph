@@ -1,0 +1,111 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
+--
+-- The continuations of the structured C's meaning (plan 0.16, section 4,
+-- C2: Anamorph.C.Sem), and what a step computes of them: where a label
+-- is (Clight's find_label), where a break and a continue go, the arm a
+-- switch picks. Compiled, for the tree's interpreter (C5).
+module Anamorph.C.Cont where
+
+open import Haskell.Prelude hiding (Eq)
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Stmt
+open import Anamorph.C.Tree
+
+-- What follows the statements left.
+data Cont : Set where
+  Kstop   : Cont
+  -- the rest of a list
+  Kseq    : List CTree → Cont → Cont
+  -- a loop's body done: the loop's next round (its test, a for's update)
+  Kloop   : LoopKind → List CTree → Cont → Cont
+  -- a switch's body done: after the switch
+  Kswitch : Cont → Cont
+{-# COMPILE AGDA2HS Cont #-}
+
+-- (the first that is there)
+firstJ : {a : Set} → Maybe a → Maybe a → Maybe a
+firstJ (Just x) _ = Just x
+firstJ Nothing  m = m
+{-# COMPILE AGDA2HS firstJ #-}
+
+-- (each arm's body, one after another: a switch's arms fall through)
+bodies : List (List Label × List CTree) → List CTree
+bodies []               = []
+bodies ((_ , b) ∷ arms) = b ++ bodies arms
+{-# COMPILE AGDA2HS bodies #-}
+
+-- Where a label is: the statements after it and their continuation, of
+-- the list ss whose continuation is k. (Every statement named, none by a
+-- catch-all: a proof reduces each case.)
+mutual
+  findLabel : Integer → List CTree → Cont → Maybe (List CTree × Cont)
+  findLabel _ []                      _ = Nothing
+  findLabel l (CLabel m ∷ ss)         k = if m == l then Just (ss , k) else findLabel l ss k
+  findLabel l (CIf _ a b ∷ ss)        k = firstJ (findLabel l a (Kseq ss k)) (firstJ (findLabel l b (Kseq ss k)) (findLabel l ss k))
+  findLabel l (CLoop lk body ∷ ss)    k = firstJ (findLabel l body (Kloop lk body (Kseq ss k))) (findLabel l ss k)
+  findLabel l (CSwitchS _ arms ∷ ss)  k = firstJ (findArms l arms (Kswitch (Kseq ss k))) (findLabel l ss k)
+  findLabel l (CStmt _ ∷ ss)          k = findLabel l ss k
+  findLabel l (CGoto _ ∷ ss)          k = findLabel l ss k
+  findLabel l (CIfGoto _ _ ∷ ss)      k = findLabel l ss k
+  findLabel l (CBreak ∷ ss)           k = findLabel l ss k
+  findLabel l (CIfBreak _ ∷ ss)       k = findLabel l ss k
+  findLabel l (CContinue ∷ ss)        k = findLabel l ss k
+  findLabel l (CRet _ ∷ ss)           k = findLabel l ss k
+  findLabel l (CSwitch _ _ ∷ ss)      k = findLabel l ss k
+  findLabel l (CRetCall _ ∷ ss)       k = findLabel l ss k
+
+  -- in a switch's arms, each arm's body followed by the later arms'
+  findArms : Integer → List (List Label × List CTree) → Cont → Maybe (List CTree × Cont)
+  findArms _ []                _ = Nothing
+  findArms l ((_ , b) ∷ arms) k = firstJ (findLabel l b (Kseq (bodies arms) k)) (findArms l arms k)
+{-# COMPILE AGDA2HS findLabel #-}
+{-# COMPILE AGDA2HS findArms #-}
+
+-- Where a break goes: after the innermost loop or switch.
+breakK : Cont → Maybe Cont
+breakK Kstop         = Nothing
+breakK (Kseq _ k)    = breakK k
+breakK (Kloop _ _ k) = Just k
+breakK (Kswitch k)   = Just k
+{-# COMPILE AGDA2HS breakK #-}
+
+-- Where a continue goes: the innermost loop's next round.
+contK : Cont → Maybe Cont
+contK Kstop            = Nothing
+contK (Kseq _ k)       = contK k
+contK (Kloop lk b k)   = Just (Kloop lk b k)
+contK (Kswitch k)      = contK k
+{-# COMPILE AGDA2HS contK #-}
+
+-- (a label of a value: it, or default)
+isLabel : Integer → Label → Bool
+isLabel v (Is w)  = w == v
+isLabel _ Default = False
+{-# COMPILE AGDA2HS isLabel #-}
+
+isDefault : Label → Bool
+isDefault (Is _)  = False
+isDefault Default = True
+{-# COMPILE AGDA2HS isDefault #-}
+
+-- The arm a switch's value picks (the first with the value, else the
+-- first with default): its body and the later arms' bodies.
+pickBy : (List Label → Bool) → List (List Label × List CTree) → Maybe (List CTree × List CTree)
+pickBy _ []                = Nothing
+pickBy p ((ls , b) ∷ arms) = if p ls then Just (b , bodies arms) else pickBy p arms
+{-# COMPILE AGDA2HS pickBy #-}
+
+pickArm : Integer → List (List Label × List CTree) → Maybe (List CTree × List CTree)
+pickArm v arms = firstJ (pickBy (any (isLabel v)) arms) (pickBy (any isDefault) arms)
+{-# COMPILE AGDA2HS pickArm #-}
+
+-- What `return f(…);` returns: each result's variable, as the callee's
+-- register (Structure.hs makes it of a call and a return of these).
+retArgs : List Res → List Arg
+retArgs rs = map (λ r → MkArg (resReg r) (RegE (resVar r))) rs
+{-# COMPILE AGDA2HS retArgs #-}
+

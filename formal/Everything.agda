@@ -161,6 +161,9 @@ import Anamorph.Flow.Pipeline.FrameWhole
 import Anamorph.Flow.Pipeline.FrameModel
 import Anamorph.Flow.Pipeline.FrameRoom
 import Anamorph.Flow.Pipeline.FrameRoomComp
+import Anamorph.C.Tree
+import Anamorph.C.Cont
+import Anamorph.C.Sem
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP
