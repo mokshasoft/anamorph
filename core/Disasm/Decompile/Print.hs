@@ -1453,8 +1453,10 @@ binP ib nd op a b = case op of
            | not (pNeg a), pW a + fromInteger k <= cap (pTy a), k < toInteger (ctBits (pTy a)) ->
                P ("(" ++ pTxt a ++ " << " ++ pTxt b ++ ")") (pTy a) False (pW a + fromInteger k)
            -- only the low nd bits are wanted: a shift in 16 or 32 bits unsigned
+           -- (of a uint16_t, cut back to it: C's << has the promoted type,
+           -- an int where int has 32 bits, which a next shift overflows)
            | nd <= 16, ctBits (pTy a) == 16, a' <- toU16 a, not (pNeg a'), k < 16 ->
-               P ("(" ++ pTxt a' ++ " << " ++ pTxt b ++ ")") (pTy a') False (pW a' + fromInteger k)
+               P ("((uint16_t)(" ++ pTxt a' ++ " << " ++ pTxt b ++ "))") (pTy a') False (min 16 (pW a' + fromInteger k))
            | min nd (if pNeg a then 64 else pW a + fromInteger k) <= 32, k < 32 -> let a' = widenTo 32 a in
                P ("(" ++ pTxt a' ++ " << " ++ pTxt b ++ ")") (pTy a') False (min (ctBits (pTy a')) (pW a' + fromInteger k))
            | otherwise -> shiftIn64 "<<" (if pNeg a then 64 else pW a + fromInteger k)
