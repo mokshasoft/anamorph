@@ -29,7 +29,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; con
 import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
-open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; module Sem)
+open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; module Sem)
 open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ)
 open import Data.Nat.Base using (_/_)
 open import Data.Nat.Properties using (m^n≢0)
@@ -42,7 +42,7 @@ open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
 open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
-open import Anamorph.C.Syntax using (ELit)
+open import Anamorph.C.Syntax using (ELit; ELoad)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.EvalI.Model using (modI-pos; pow2-pos)
@@ -929,3 +929,30 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   sar-ok : ∀ m v p k → k < suc m → k < 2 ^ j → (o : Ok (suc m) v p) →
            Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k)) (SarP m p k)
   sar-ok m v p k km kj o = sarSel m v p k km kj o (m ℕ.<ᵇ j) refl
+
+  -- ---------------------------------------------------------------------------
+  -- A load of m + 1 bits at an exact address: C's memory read there, in the
+  -- unsigned type of the width (the environment's load is the machine's:
+  -- the premise, as for the registers)
+
+  loadX : ℕ → ℕ → ℕ
+  loadX m r = cast (prom (suc j) (tU m)) (tU m) r
+
+  numL : ∀ m r → r < 2 ^ suc m → num (promote (+ suc j) (tU m)) (loadX m r) ≡ + r
+  numL m r lt = trans (cong (λ U → num U (loadX m r)) (promote-eq j false (suc m)))
+                      (promNum j false m (+ r) (T-true (r ℕ.<ᵇ 2 ^ suc m) (<⇒<ᵇ lt)))
+
+  rltOf : ∀ m va r → mod2 (suc m) (+ load ρ (suc m) va) ≡ r → r < 2 ^ suc m
+  rltOf m va r e = subst (_< 2 ^ suc m) e (mod2-< (suc m) (+ load ρ (suc m) va))
+
+  load-ok : ∀ m {na} va q r → (xa : Exact na va q) → mod2 (suc m) (+ load ρ (suc m) va) ≡ r →
+            Ok (suc m) r (MkP (ELoad (tU m) (pe q)) (promote (+ suc j) (tU m)) false (+ suc m))
+  load-ok m va q r xa e =
+    ok (sym (promote-eq j false (suc m))) (loadX m r)
+       (trans (cong (λ mm → mm >>= λ x → just (cast (prom (suc j) (tU m)) (tU m) (mod2 (suc m) (+ load ρ (suc m) x)))) (exEv q xa))
+              (cong (λ y → just (loadX m y)) e))
+       (trans (cong (mod2 (suc m)) (numL m r (rltOf m va r e))) (mod2-id (suc m) (rltOf m va r e)))
+       (trans (cong (fits (Ty false (+ suc m))) (numL m r (rltOf m va r e))) (T-true (r ℕ.<ᵇ 2 ^ suc m) (<⇒<ᵇ (rltOf m va r e))))
+       (promote-sh j false m) (suc m , refl)
+       (subst (λ U → loadX m r < 2 ^ ℤ.∣ tbits U ∣) (sym (promote-eq j false (suc m)))
+              (mod2-< ℤ.∣ tbits (prom (suc j) (tU m)) ∣ (num (tU m) r)))

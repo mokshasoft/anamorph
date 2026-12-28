@@ -145,6 +145,14 @@ exactP ib n a =
   else MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
 {-# COMPILE AGDA2HS exactP #-}
 
+-- A load of n bits (8 or more) at the address's exact value, in the
+-- unsigned type of the width.
+memP : Integer → Integer → Integer → P → Maybe P
+memP ib n na a =
+  if eqI n 1 then Nothing
+  else Just (MkP (ELoad (Ty False n) (pe (exactP ib na a))) (promote ib (Ty False n)) False n)
+{-# COMPILE AGDA2HS memP #-}
+
 -- A shift's count, if a constant.
 cntOf : Expr → Maybe Integer
 cntOf (Const _ k)   = Just k
@@ -267,7 +275,7 @@ prE c (Sel x a b)     =
     Just (MkP (ESel (pe (exactP (pib c) (wBits (widthOf x)) px)) (pe (exactP (pib c) (wBits (widthOf a)) pa)) (pe (exactP (pib c) (wBits (widthOf a)) pb)))
               (commonTy (pt (exactP (pib c) (wBits (widthOf a)) pa)) (pt (exactP (pib c) (wBits (widthOf a)) pb)))
               False (wBits (widthOf a)))
-prE _ (MemE _ _)      = Nothing
+prE c (MemE w a)      = prE c a >>= λ pa → memP (pib c) (wBits w) (wBits (widthOf a)) pa
 prE c (Shift o a e)   = cntOf e >>= λ k → prE c a >>= λ pa → shiftP (pib c) o (wBits (widthOf a)) k pa
 prE c (Un Neg a)      = prE c a >>= λ pa → Just (unP CNeg (wBits (widthOf a)) pa)
 prE c (Un Inv a)      = prE c a >>= λ pa → Just (unP CInv (wBits (widthOf a)) pa)

@@ -20,9 +20,9 @@ import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-open import Anamorph.C.Int using (CEnv; var)
+open import Anamorph.C.Int using (CEnv; var; load)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; modP; unP; cntOf; shiftP; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; modP; memP; unP; cntOf; shiftP; wideTy; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI)
 open import Anamorph.C.Syntax using (CE; ELit; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common)
@@ -86,7 +86,8 @@ Fb false f = refl
 
 module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
            (j6 : 6 ≤ j) (j31 : j < 32)
-           (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r))) where
+           (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
+           (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x)) where
   open CMeaning j ρ
   module IM = IMeaning M
 
@@ -740,10 +741,19 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
        (subst Shape (sym (ctyEq2 _ _ (Static.stSh sa) (Static.stSh sb))) (common-sh _ _ (Static.stSh sa) (Static.stSh sb)))
        (wPos w)
 
+  memSt : ∀ w u pa p → memP (+ suc j) (wBits w) (wBits u) pa ≡ HM.Just p → Static p
+  memSt W1  u pa p ()
+  memSt W8  u pa p hp = subst Static (hjust hp) (st (sym (promote-eq j false 8)) (promote-sh j false 7) (8 , refl))
+  memSt W16 u pa p hp = subst Static (hjust hp) (st (sym (promote-eq j false 16)) (promote-sh j false 15) (16 , refl))
+  memSt W32 u pa p hp = subst Static (hjust hp) (st (sym (promote-eq j false 32)) (promote-sh j false 31) (32 , refl))
+  memSt W64 u pa p hp = subst Static (hjust hp) (st (sym (promote-eq j false 64)) (promote-sh j false 63) (64 , refl))
+
   prE-static : ∀ {e w} p → e ∶ w → prE c e ≡ HM.Just p → Static p
   prE-static p (tConst {w} {n} lt) hp = okSt (caseConst w n _ p lt refl hp)
   prE-static p (tReg {MkReg nm w}) hp = okSt (caseReg nm w _ p refl hp)
-  prE-static p (tMem h) ()
+  prE-static p (tMem {w} {a} h) hp =
+    let (pa , epa , q1) = hbind (prE c a) _ hp
+    in memSt w (widthOf a) pa p q1
   prE-static p (tBin {o} {a} {b} ha hb) hp =
     let (cb , ec , q1) = hbind (binC o) _ hp
         (pa , epa , q2) = hbind (prE c a) _ q1
@@ -831,12 +841,39 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
              (selV a b w x px pa pb vc (ihc vc px ec epx) ha hb epa epb iha ihb r1)
 
   -- ---------------------------------------------------------------------------
+  -- Loads
+
+  exAt : ∀ u va pa → Ok (bits u) va pa → Exact (bits u) va (exactP (+ suc j) (wBits u) pa)
+  exAt W1  va pa o = exact-ok j1 0 va pa o
+  exAt W8  va pa o = exact-ok j1 7 va pa o
+  exAt W16 va pa o = exact-ok j1 15 va pa o
+  exAt W32 va pa o = exact-ok j1 31 va pa o
+  exAt W64 va pa o = exact-ok j1 63 va pa o
+
+  memAt : ∀ w u va pa p r → Exact (bits u) va (exactP (+ suc j) (wBits u) pa) →
+          mod2 (bits w) (+ load ρ (bits w) va) ≡ r → memP (+ suc j) (wBits w) (wBits u) pa ≡ HM.Just p → Ok (bits w) r p
+  memAt W1  u va pa p r xa e ()
+  memAt W8  u va pa p r xa e hp = subst (Ok 8 r) (hjust hp) (load-ok 7 va _ r xa e)
+  memAt W16 u va pa p r xa e hp = subst (Ok 16 r) (hjust hp) (load-ok 15 va _ r xa e)
+  memAt W32 u va pa p r xa e hp = subst (Ok 32 r) (hjust hp) (load-ok 31 va _ r xa e)
+  memAt W64 u va pa p r xa e hp = subst (Ok 64 r) (hjust hp) (load-ok 63 va _ r xa e)
+
+  caseMem : ∀ w a u x p → a ∶ u →
+            (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits u) x p) →
+            IM.eval (MemE w a) ≡ just x → prE c (MemE w a) ≡ HM.Just p → Ok (bits w) x p
+  caseMem w a u x p ha iha he hp =
+    let (pa , epa , q1) = hbind (prE c a) _ hp
+        (va , ea , ex) = map-just (λ y → mod2 (bits w) (IM.load (bits w) y)) (IM.eval a) he
+    in memAt w u va pa p x (exAt u va pa (iha va pa ea epa)) (trans (mem (bits w) va) ex)
+             (subst (λ v → memP (+ suc j) (wBits w) (wBits v) pa ≡ HM.Just p) (widthOf-sound ha) q1)
+
+  -- ---------------------------------------------------------------------------
   -- The printer is right
 
   prE-ok : ∀ {e w} → e ∶ w → ∀ x p → IM.eval e ≡ just x → prE c e ≡ HM.Just p → Ok (bits w) x p
   prE-ok (tConst {w} {n} lt) x p he hp = caseConst w n x p lt he hp
   prE-ok (tReg {MkReg nm w}) x p he hp = caseReg nm w x p he hp
-  prE-ok (tMem h) x p he ()
+  prE-ok (tMem {w} {a} {u} h) x p he hp = caseMem w a u x p h (prE-ok h) he hp
   prE-ok (tBin {o} {a} {b} {w} ha hb) x p he hp = caseBin o a b w x p ha (prE-ok ha) (prE-ok hb) he hp
   prE-ok (tShift {o} {a} {e} {w} ha hc) x p he hp = caseShift o a e w x p ha hc (prE-ok ha) he hp
   prE-ok (tRel {o} {a} {b} {w} ha hb) x p he hp = caseRel o a b w x p ha (prE-ok ha) (prE-ok hb) he hp

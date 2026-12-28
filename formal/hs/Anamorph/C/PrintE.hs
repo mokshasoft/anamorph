@@ -1,7 +1,7 @@
 module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
-  ( CE(EBin, ECast, ELit, ESel, EUn, EVar)
+  ( CE(EBin, ECast, ELit, ELoad, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
@@ -107,6 +107,15 @@ exactP ib n a
           1
         else
         MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
+
+memP :: Integer -> Integer -> Integer -> P -> Maybe P
+memP ib n na a
+  = if (==) n 1 then Nothing else
+      Just
+        (MkP (ELoad (Ty False n) (pe (exactP ib na a)))
+           (promote ib (Ty False n))
+           False
+           n)
 
 cntOf :: Expr -> Maybe Integer
 cntOf (Const _ k) = Just k
@@ -260,7 +269,8 @@ prE c (Sel x a b)
                (pt (exactP (pib c) (wBits (widthOf a)) pb)))
             False
             (wBits (widthOf a)))
-prE _ (MemE _ _) = Nothing
+prE c (MemE w a)
+  = prE c a >>= memP (pib c) (wBits w) (wBits (widthOf a))
 prE c (Shift o a e)
   = do k <- cntOf e
        prE c a >>= shiftP (pib c) o (wBits (widthOf a)) k
