@@ -450,3 +450,12 @@ cut1 op L {n} {W} le z =
   trans (mod2-mod2ℤ le (op (+ mod2 W (+ mod2 W z))))
         (trans (cong (λ u → mod2 n (op (+ u))) (mod2-mod2 W z))
                (trans (sym (L n (+ mod2 W z))) (cong (λ u → mod2 n (op (+ u))) (mod2-mod2ℤ le z))))
+
+-- (a count below the width is no shift past it)
+lebB : ∀ x y → (x ℕ.≤ᵇ y) ≡ (x ℕ.<ᵇ suc y)
+lebB zero    y = refl
+lebB (suc x) y = refl
+
+leF : ∀ W k → k < W → (W ℕ.≤ᵇ k) ≡ false
+leF (suc W) zero    h           = refl
+leF (suc W) (suc k) (ℕ.s≤s h) = trans (sym (lebB W k)) (leF W k h)

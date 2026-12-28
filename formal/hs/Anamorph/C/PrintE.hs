@@ -2,7 +2,7 @@ module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
   ( CE(EBin, ECast, ELit, ESel, EUn, EVar)
-  , COp(CAdd, CAnd, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMul, CNe, COr, CSub, CXor)
+  , COp(CAdd, CAnd, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMul, CNe, COr, CShl, CShr, CSub, CXor)
   , CTy(Ty, bits)
   , CUop(CInv, CNeg, CNot)
   )
@@ -12,6 +12,7 @@ import           Anamorph.IR.Expr
   , LogOp(LAnd, LOr)
   , Reg(regName, regW)
   , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
+  , ShOp(Sar, Shl, Shr)
   , UnOp(Clz, Ctz, FpTo, Inv, Neg, Popcnt, Sat32)
   , W(W1, W16, W32, W64, W8)
   , widthOf
@@ -104,6 +105,43 @@ exactP ib n a
           1
         else
         MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
+
+cntOf :: Expr -> Maybe Integer
+cntOf (Const _ k) = Just k
+cntOf (RegE _) = Nothing
+cntOf (MemE _ _) = Nothing
+cntOf (Bin _ _ _) = Nothing
+cntOf (Shift _ _ _) = Nothing
+cntOf (Rel _ _ _) = Nothing
+cntOf (Logic _ _ _) = Nothing
+cntOf (Not _) = Nothing
+cntOf (Un _ _) = Nothing
+cntOf (ZExt _ _) = Nothing
+cntOf (SExt _ _) = Nothing
+cntOf (Trunc _ _) = Nothing
+cntOf (Sel _ _ _) = Nothing
+cntOf (Unk _ _) = Nothing
+
+shiftP :: Integer -> ShOp -> Integer -> Integer -> P -> Maybe P
+shiftP ib Shl n k a
+  = if (<=) 0 k && (<) k n then
+      Just
+        (MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib)))
+           (wideTy n)
+           False
+           (bits (wideTy n)))
+      else Nothing
+shiftP ib Shr n k a
+  = if (<=) 0 k && (<) k n then
+      Just
+        (MkP
+           (EBin CShr (ECast (wideTy n) (pe (exactP ib n a)))
+              (ELit k (intT ib)))
+           (wideTy n)
+           False
+           n)
+      else Nothing
+shiftP _ Sar _ _ _ = Nothing
 
 signedP :: Integer -> Integer -> P -> P
 signedP ib n a
@@ -201,7 +239,9 @@ prE c (Sel x a b)
             False
             (wBits (widthOf a)))
 prE _ (MemE _ _) = Nothing
-prE _ (Shift _ _ _) = Nothing
+prE c (Shift o a e)
+  = do k <- cntOf e
+       prE c a >>= shiftP (pib c) o (wBits (widthOf a)) k
 prE c (Un Neg a)
   = do pa <- prE c a
        Just (unP CNeg (wBits (widthOf a)) pa)

@@ -19,14 +19,17 @@ open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ t
 open import Data.Nat.Properties using (<⇒<ᵇ; ≤ᵇ⇒≤; ≤⇒≤ᵇ; ^-monoʳ-≤; <-≤-trans; ≮⇒≥; m<n⇒0<n∸m; ∸-monoʳ-≤; m+n∸m≡n; +-identityʳ; ≤-trans; ≤-reflexive; <⇒≤; ≤-refl; n≤1+n; ≤-antisym)
 open import Data.Integer.Properties using (m-n≡m⊖n; ⊖-<)
 open import Data.Empty using (⊥-elim)
-open import Data.Nat.DivMod using (m<n⇒m%n≡m)
+open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m)
+open import Data.Nat.Properties using (≤-<-trans)
 open import Data.Unit.Base using (tt)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; sym)
 import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv)
+open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ)
+open import Data.Nat.Base using (_/_)
+open import Data.Nat.Properties using (m^n≢0)
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.Slice using (slice)
@@ -34,7 +37,7 @@ open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CE)
+open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -691,3 +694,49 @@ module Meaning (j : ℕ) (ρ : CEnv) where
       unOk (λ x → ℤ.- x ℤ.- + 1) inv1 (EUn CInv (ECast TU (pe p))) n v p le o pT
            (trans (cong (λ m → m >>= λ x → just (inv ℤ.∣ tbits (prom (suc j) TU) ∣ x)) (evC p o))
                   (cong (λ U → just (inv ℤ.∣ tbits U ∣ (cast U TU (yU p o)))) pT))
+
+    -- (a count as an int literal)
+    cntNum : ∀ k → k < 2 ^ j → num INT (conv INT (+ k)) ≡ + k
+    cntNum k h = trans (cong (num INT) (mod2-id (suc j) (<-≤-trans h (^-monoʳ-≤ 2 (n≤1+n j))))) (signed-small (suc j) k h)
+
+    -- x << k, k below the operand's width n
+    shl-ok : ∀ n v p k → n ℕ.≤ W → k < n → k < 2 ^ j → (o : Ok n v p) →
+             Ok n (mod2 n (+ v ℤ.* + (2 ^ k))) (MkP (EBin CShl (ECast TU (pe p)) (ELit (+ k) INT)) TU false (+ W))
+    shl-ok n v p k le kn kj o =
+      unOk (λ a → a ℤ.* + (2 ^ k)) (λ n2 a → mod2-*ˡ n2 a (+ (2 ^ k))) (EBin CShl (ECast TU (pe p)) (ELit (+ k) INT)) n v p le o pT
+           (trans (cong (λ m → m >>= λ x → CS.shiftL (prom (suc j) TU) (num (prom (suc j) TU) x) (num INT (conv INT (+ k)))) (evC p o))
+           (trans (cong (λ U → CS.shiftL U (num U (cast U TU (yU p o))) (num INT (conv INT (+ k)))) pT)
+           (trans (cong (CS.shiftL TU (+ mod2 W (+ yU p o))) (cntNum k kj))
+                  (cong (λ b → if b then nothing else just (mod2 W (+ mod2 W (+ yU p o) ℤ.* + (2 ^ k))))
+                        (leF W k (<-≤-trans kn le))))))
+
+    -- (an exact operand converted to the type of W bits is its value)
+    yEx : ∀ {n v} q (x : Exact n v q) → n ℕ.≤ W → yU q (proj₁ x) ≡ v
+    yEx q x le = trans (cong (λ U → mod2 W (num U (Ok.okX (proj₁ x)))) (Ok.okTy (proj₁ x)))
+                       (trans (cong (mod2 W) (proj₂ x)) (mod2-id W (up (ok-< (proj₁ x)) le)))
+
+    shrLe : ∀ v k → shiftRℕ v k ℕ.≤ v
+    shrLe v k = m/n≤m v (2 ^ k) ⦃ m^n≢0 2 k ⦄
+
+    shrX : ∀ q {n v} → Ok n v q → ℕ → ℕ
+    shrX q o k = mod2 W (shiftRℤ (+ mod2 W (+ yU q o)) k)
+
+    shrEq : ∀ {n v} q (x : Exact n v q) k → n ℕ.≤ W → shrX q (proj₁ x) k ≡ shiftRℕ v k
+    shrEq {n} {v} q x k le =
+      trans (cong (λ y → mod2 W (shiftRℤ (+ mod2 W (+ y)) k)) (yEx q x le))
+     (trans (cong (λ y → mod2 W (shiftRℤ (+ y) k)) (mod2-id W (up (ok-< (proj₁ x)) le)))
+            (mod2-id W (≤-<-trans (shrLe v k) (up (ok-< (proj₁ x)) le))))
+
+    -- x >> k of an exact operand, k below its width n: below 2^n
+    shr-ok : ∀ n v q k → n ℕ.≤ W → k < n → k < 2 ^ j → (x : Exact n v q) →
+             Ok n (shiftRℕ v k) (MkP (EBin CShr (ECast TU (pe q)) (ELit (+ k) INT)) TU false (+ n))
+    shr-ok n v q k le kn kj x =
+      ok pT (shrX q (proj₁ x) k)
+         (trans (cong (λ m → m >>= λ y → CS.shiftR (prom (suc j) TU) (num (prom (suc j) TU) y) (num INT (conv INT (+ k)))) (evC q (proj₁ x)))
+         (trans (cong (λ U → CS.shiftR U (num U (cast U TU (yU q (proj₁ x)))) (num INT (conv INT (+ k)))) pT)
+         (trans (cong (CS.shiftR TU (+ mod2 W (+ yU q (proj₁ x)))) (cntNum k kj))
+                (cong (λ b → if b then nothing else just (shrX q (proj₁ x) k)) (leF W k (<-≤-trans kn le))))))
+         (trans (cong (λ z → mod2 n (+ z)) (shrEq q x k le)) (mod2-id n (≤-<-trans (shrLe v k) (ok-< (proj₁ x)))))
+         (trans (cong (λ z → fits (Ty false (+ n)) (+ z)) (shrEq q x k le))
+                (T-true (shiftRℕ v k ℕ.<ᵇ 2 ^ n) (<⇒<ᵇ (≤-<-trans (shrLe v k) (ok-< (proj₁ x))))))
+         wS (n , refl) (mod2-< W (shiftRℤ (+ mod2 W (+ yU q (proj₁ x))) k))

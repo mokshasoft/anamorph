@@ -21,16 +21,19 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var)
-open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; PCfg; MkPCfg; prE; constP; regP; modC; modP; unP; wBits; relC; relP; truthP; exactP; signedP)
-open import Anamorph.Prim using (eqI)
-open import Anamorph.C.Syntax using (CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; EBin; EUn; ECast; ESel)
+open import Anamorph.C.Syntax using () renaming (bits to tbits)
+open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; PCfg; MkPCfg; prE; constP; regP; modC; modP; unP; cntOf; shiftP; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.Prim using (eqI; ltI; leI)
+open import Anamorph.C.Syntax using (ELit; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common)
 open import Anamorph.C.PrintE.Sound using () renaming (module Meaning to CMeaning)
 open import Anamorph.C.PrintE.Sound.Base using (commonSame)
-open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel; UnOp; Neg; Inv; Popcnt; Ctz; Clz; Sat32; FpTo)
+open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel; ShOp; Shl; Shr; Sar; UnOp; Neg; Inv; Popcnt; Ctz; Clz; Sat32; FpTo)
 open import Anamorph.IR.Typing using (bits; _∶_; tConst; tReg; tMem; tBin; tShift; tRel; tLogic; tNot; tUn; tZExt; tSExt; tTrunc; tSel; tUnk)
 open import Anamorph.IR.Eval using (Machine) renaming (module Meaning to IMeaning)
-open import Anamorph.Word using (mod2; andN; orN; xorN; sext; trunc; neg; inv)
+open import Anamorph.Word using (mod2; andN; orN; xorN; sext; trunc; neg; inv; shl; shr; shiftRℕ)
+import Data.Integer.Properties as ℤP
+open import Data.Nat.Properties using (^-monoʳ-≤; <-≤-trans)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.Word.BitLaws using (andN-<ˡ; orN-<; xorN-<)
 open import Anamorph.Word.Slice using (and-slice; or-slice; xor-slice)
@@ -80,13 +83,16 @@ Fb true  f = ⊥-elim (f tt)
 Fb false f = refl
 
 module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
-           (j1 : 1 ≤ j) (j31 : j < 32)
+           (j6 : 6 ≤ j) (j31 : j < 32)
            (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r))) where
   open CMeaning j ρ
   module IM = IMeaning M
 
   c : PCfg
   c = MkPCfg (+ suc j) sg
+
+  j1 : 1 ≤ j
+  j1 = ≤-trans (ℕ.s≤s ℕ.z≤n) j6
 
   -- ---------------------------------------------------------------------------
   -- Constants and registers
@@ -281,6 +287,23 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   -- ---------------------------------------------------------------------------
   -- What the printer prints, the IR evaluates
 
+  -- (a count the printer reads is a typed constant: its value)
+  cntConst : ∀ {e u} k → e ∶ u → cntOf e ≡ HM.Just k → Σ ℕ (λ n → (k ≡ + n) ⊗ (IM.eval e ≡ just n))
+  cntConst k (tConst {w} {n} lt) ek = n , sym (hjust ek) , cong just (mod2-id (bits w) lt)
+  cntConst k tReg ()
+  cntConst k (tMem h) ()
+  cntConst k (tBin ha hb) ()
+  cntConst k (tShift ha hc) ()
+  cntConst k (tRel ha hb) ()
+  cntConst k (tLogic ha hb) ()
+  cntConst k (tNot ha) ()
+  cntConst k (tUn ha) ()
+  cntConst k (tZExt lt ha) ()
+  cntConst k (tSExt lt ha) ()
+  cntConst k (tTrunc lt ha) ()
+  cntConst k (tSel hc ha hb) ()
+  cntConst k tUnk ()
+
   binTot : ∀ o co → modC o ≡ HM.Just co → ∀ w x y → Σ ℕ (λ r → IM.binOp o w x y ≡ just r)
   binTot Add co refl w x y = _ , refl
   binTot Sub co refl w x y = _ , refl
@@ -326,7 +349,12 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
         (vb , eb) = tot pb hb epb
         (r , er) = binTot o co ec (bits (widthOf a)) va vb
     in r , trans (cong₂ (λ m n → m >>= λ x → n >>= λ y → IM.binOp o (bits (widthOf a)) x y) ea eb) er
-  tot p (tShift ha hc) ()
+  tot p (tShift {o} {a} {e} ha hc) hp =
+    let (k , ek , q1) = hbind (cntOf e) _ hp
+        (pa , epa , q2) = hbind (prE c a) _ q1
+        (va , ea) = tot pa ha epa
+        (n , kn , ec) = cntConst k hc ek
+    in _ , cong₂ (λ m m2 → m >>= λ x → map (IM.shOp o (bits (widthOf a)) x) m2) ea ec
   tot p (tRel {o} {a} {b} ha hb) hp =
     let (os , eo , q1) = hbind (relC o) _ hp
         (pa , epa , q2) = hbind (prE c a) _ q1
@@ -547,6 +575,94 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
               (invAt w va pa (iha va pa ea epa))
 
   -- ---------------------------------------------------------------------------
+  -- Shifts by a constant count below the width
+
+  hifJ : ∀ {A : Set} b (x : A) p → HP.if_then_else_ b (HM.Just x) HM.Nothing ≡ HM.Just p → (b ≡ true) ⊗ (x ≡ p)
+  hifJ true  x p e = refl , hjust e
+  hifJ false x p ()
+
+  ltW : ∀ w n → ltI (+ n) (wBits w) ≡ (n ℕ.<ᵇ bits w)
+  ltW W1  n = refl
+  ltW W8  n = refl
+  ltW W16 n = refl
+  ltW W32 n = refl
+  ltW W64 n = refl
+
+  T≡ : ∀ b → b ≡ true → T b
+  T≡ true refl = tt
+
+  Tt : ∀ {b} → T b → b ≡ true
+  Tt {true} _ = refl
+
+  bits≤64 : ∀ w → bits w ≤ 64
+  bits≤64 W1  = ≤ᵇ⇒≤ 1 64 tt
+  bits≤64 W8  = ≤ᵇ⇒≤ 8 64 tt
+  bits≤64 W16 = ≤ᵇ⇒≤ 16 64 tt
+  bits≤64 W32 = ≤ᵇ⇒≤ 32 64 tt
+  bits≤64 W64 = ≤ᵇ⇒≤ 64 64 tt
+
+  SHLP SHRP : W → ℕ → P → P
+  SHLP w n pa = MkP (EBin CShl (ECast (wideTy (wBits w)) (pe pa)) (ELit (+ n) (Ty true (+ suc j)))) (wideTy (wBits w)) false (tbits (wideTy (wBits w)))
+  SHRP w n pa = MkP (EBin CShr (ECast (wideTy (wBits w)) (pe (exactP (+ suc j) (wBits w) pa))) (ELit (+ n) (Ty true (+ suc j)))) (wideTy (wBits w)) false (wBits w)
+
+  cnt< : ∀ w n → ltI (+ n) (wBits w) ≡ true → n < bits w
+  cnt< w n e = <ᵇ⇒< n (bits w) (T≡ _ (trans (sym (ltW w n)) e))
+
+  -- (the count's literal fits int: below 64, int of 7 bits or more)
+  cntJ : ∀ w n → n < bits w → n < 2 ^ j
+  cntJ w n h = <-≤-trans (<-≤-trans h (bits≤64 w)) (^-monoʳ-≤ 2 j6)
+
+  shlV : ∀ w2 v n → n < w2 → shl w2 v n ≡ mod2 w2 (+ v ℤ.* + (2 ^ n))
+  shlV w2 v n h = trans (cong (λ b → if b then mod2 w2 (+ (v ℕ.* 2 ^ n)) else 0) (Tt (<⇒<ᵇ h)))
+                        (cong (mod2 w2) (ℤP.pos-* v (2 ^ n)))
+
+  shrV : ∀ w2 v n → n < w2 → shr w2 v n ≡ shiftRℕ v n
+  shrV w2 v n h = cong (λ b → if b then shiftRℕ v n else 0) (Tt (<⇒<ᵇ h))
+
+  shlAt : ∀ w n va pa → n < bits w → Ok (bits w) va pa →
+          Ok (bits w) (mod2 (bits w) (+ va ℤ.* + (2 ^ n))) (SHLP w n pa)
+  shlAt W1  n va pa h o = ModU.shl-ok 32 pT32 (false , 31 , refl) (bits W1) va pa n (≤ᵇ⇒≤ 1 32 tt) h (cntJ W1 n h) o
+  shlAt W8  n va pa h o = ModU.shl-ok 32 pT32 (false , 31 , refl) (bits W8) va pa n (≤ᵇ⇒≤ 8 32 tt) h (cntJ W8 n h) o
+  shlAt W16 n va pa h o = ModU.shl-ok 32 pT32 (false , 31 , refl) (bits W16) va pa n (≤ᵇ⇒≤ 16 32 tt) h (cntJ W16 n h) o
+  shlAt W32 n va pa h o = ModU.shl-ok 32 pT32 (false , 31 , refl) (bits W32) va pa n (≤ᵇ⇒≤ 32 32 tt) h (cntJ W32 n h) o
+  shlAt W64 n va pa h o = ModU.shl-ok 64 pT64 (false , 63 , refl) (bits W64) va pa n (≤ᵇ⇒≤ 64 64 tt) h (cntJ W64 n h) o
+
+  shrAt : ∀ w n va pa → n < bits w → Ok (bits w) va pa →
+          Ok (bits w) (shiftRℕ va n) (SHRP w n pa)
+  shrAt W1  n va pa h o = ModU.shr-ok 32 pT32 (false , 31 , refl) (bits W1) va _ n (≤ᵇ⇒≤ 1 32 tt) h (cntJ W1 n h) (exact-ok j1 0 va pa o)
+  shrAt W8  n va pa h o = ModU.shr-ok 32 pT32 (false , 31 , refl) (bits W8) va _ n (≤ᵇ⇒≤ 8 32 tt) h (cntJ W8 n h) (exact-ok j1 7 va pa o)
+  shrAt W16 n va pa h o = ModU.shr-ok 32 pT32 (false , 31 , refl) (bits W16) va _ n (≤ᵇ⇒≤ 16 32 tt) h (cntJ W16 n h) (exact-ok j1 15 va pa o)
+  shrAt W32 n va pa h o = ModU.shr-ok 32 pT32 (false , 31 , refl) (bits W32) va _ n (≤ᵇ⇒≤ 32 32 tt) h (cntJ W32 n h) (exact-ok j1 31 va pa o)
+  shrAt W64 n va pa h o = ModU.shr-ok 64 pT64 (false , 63 , refl) (bits W64) va _ n (≤ᵇ⇒≤ 64 64 tt) h (cntJ W64 n h) (exact-ok j1 63 va pa o)
+
+  shiftAt : ∀ o w n va pa p → Ok (bits w) va pa → shiftP (+ suc j) o (wBits w) (+ n) pa ≡ HM.Just p →
+            Ok (bits w) (IM.shOp o (bits w) va n) p
+  shiftAt Shl w n va pa p o hp =
+    let (b , xp) = hifJ _ _ p hp
+        h = cnt< w n b
+    in subst₂ (Ok (bits w)) (sym (shlV (bits w) va n h)) xp (shlAt w n va pa h o)
+  shiftAt Shr w n va pa p o hp =
+    let (b , xp) = hifJ _ _ p hp
+        h = cnt< w n b
+    in subst₂ (Ok (bits w)) (sym (shrV (bits w) va n h)) xp (shrAt w n va pa h o)
+  shiftAt Sar w n va pa p o ()
+
+  caseShift : ∀ o a e w x p → a ∶ w → ∀ {u} → e ∶ u →
+              (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
+              IM.eval (Shift o a e) ≡ just x → prE c (Shift o a e) ≡ HM.Just p → Ok (bits w) x p
+  caseShift o a e w x p ha hc iha he hp =
+    let (k , ek , q1) = hbind (cntOf e) _ hp
+        (pa , epa , q2) = hbind (prE c a) _ q1
+        (n , kn , ec) = cntConst k hc ek
+        (va , ea , r1) = bind-just (IM.eval a) _ he
+    in subst (λ y → Ok (bits w) y p)
+             (just-inj (trans (sym (cong (map (IM.shOp o (bits w) va)) ec))
+                              (subst (λ u → map (IM.shOp o (bits u) va) (IM.eval e) ≡ just x) (widthOf-sound ha) r1)))
+             (shiftAt o w n va pa p (iha va pa ea epa)
+                      (subst (λ u → shiftP (+ suc j) o (wBits u) (+ n) pa ≡ HM.Just p) (widthOf-sound ha)
+                             (subst (λ kk → shiftP (+ suc j) o (wBits (widthOf a)) kk pa ≡ HM.Just p) kn q2)))
+
+  -- ---------------------------------------------------------------------------
   -- The printer is right
 
   prE-ok : ∀ {e w} → e ∶ w → ∀ x p → IM.eval e ≡ just x → prE c e ≡ HM.Just p → Ok (bits w) x p
@@ -554,7 +670,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   prE-ok (tReg {MkReg nm w}) x p he hp = caseReg nm w x p he hp
   prE-ok (tMem h) x p he ()
   prE-ok (tBin {o} {a} {b} {w} ha hb) x p he hp = caseBin o a b w x p ha (prE-ok ha) (prE-ok hb) he hp
-  prE-ok (tShift ha hc) x p he ()
+  prE-ok (tShift {o} {a} {e} {w} ha hc) x p he hp = caseShift o a e w x p ha hc (prE-ok ha) he hp
   prE-ok (tRel {o} {a} {b} {w} ha hb) x p he hp = caseRel o a b w x p ha (prE-ok ha) (prE-ok hb) he hp
   prE-ok (tLogic {LAnd} {a} {b} ha hb) x p he hp = caseAnd a b x p ha hb (prE-ok ha) (prE-ok hb) he hp
   prE-ok (tLogic {LOr} {a} {b} ha hb) x p he hp = caseOr a b x p ha hb (prE-ok ha) (prE-ok hb) he hp

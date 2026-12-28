@@ -145,6 +145,37 @@ exactP ib n a =
   else MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
 {-# COMPILE AGDA2HS exactP #-}
 
+-- A shift's count, if a constant.
+cntOf : Expr → Maybe Integer
+cntOf (Const _ k)   = Just k
+cntOf (RegE _)      = Nothing
+cntOf (MemE _ _)    = Nothing
+cntOf (Bin _ _ _)   = Nothing
+cntOf (Shift _ _ _) = Nothing
+cntOf (Rel _ _ _)   = Nothing
+cntOf (Logic _ _ _) = Nothing
+cntOf (Not _)       = Nothing
+cntOf (Un _ _)      = Nothing
+cntOf (ZExt _ _)    = Nothing
+cntOf (SExt _ _)    = Nothing
+cntOf (Trunc _ _)   = Nothing
+cntOf (Sel _ _ _)   = Nothing
+cntOf (Unk _ _)     = Nothing
+{-# COMPILE AGDA2HS cntOf #-}
+
+-- A shift by a constant count below the width n (C's shift by the width
+-- or more is undefined): << of the operand in the unsigned type of 32 or
+-- 64 bits, >> of its exact value there. (Sar: not yet.)
+shiftP : Integer → ShOp → Integer → Integer → P → Maybe P
+shiftP ib Shl n k a =
+  if leI 0 k && ltI k n then Just (MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib))) (wideTy n) False (bits (wideTy n)))
+  else Nothing
+shiftP ib Shr n k a =
+  if leI 0 k && ltI k n then Just (MkP (EBin CShr (ECast (wideTy n) (pe (exactP ib n a))) (ELit k (intT ib))) (wideTy n) False n)
+  else Nothing
+shiftP _  Sar _ _ _ = Nothing
+{-# COMPILE AGDA2HS shiftP #-}
+
 -- The value as a signed number of the width (8 bits or more): converted to
 -- the signed type of the width.
 signedP : Integer → Integer → P → P
@@ -222,7 +253,7 @@ prE c (Sel x a b)     =
               (commonTy (pt (exactP (pib c) (wBits (widthOf a)) pa)) (pt (exactP (pib c) (wBits (widthOf a)) pb)))
               False (wBits (widthOf a)))
 prE _ (MemE _ _)      = Nothing
-prE _ (Shift _ _ _)   = Nothing
+prE c (Shift o a e)   = cntOf e >>= λ k → prE c a >>= λ pa → shiftP (pib c) o (wBits (widthOf a)) k pa
 prE c (Un Neg a)      = prE c a >>= λ pa → Just (unP CNeg (wBits (widthOf a)) pa)
 prE c (Un Inv a)      = prE c a >>= λ pa → Just (unP CInv (wBits (widthOf a)) pa)
 prE _ (Un Popcnt _)   = Nothing
