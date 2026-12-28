@@ -19,7 +19,7 @@ open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ t
 open import Data.Nat.Properties using (m^n>0; ≤-<-trans; ≤∧≢⇒<; ≡⇒≡ᵇ; <⇒<ᵇ; ≤ᵇ⇒≤; ≤⇒≤ᵇ; ^-monoʳ-≤; <-≤-trans; ≮⇒≥; m<n⇒0<n∸m; ∸-monoʳ-≤; m+n∸m≡n; +-identityʳ; ≤-trans; ≤-reflexive; <⇒≤; ≤-refl; n≤1+n; ≤-antisym)
 open import Data.Integer.Properties using (m-n≡m⊖n; ⊖-<)
 open import Data.Empty using (⊥-elim)
-open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m; m/n<m; n/1≡n; _/_)
+open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m; m/n<m; n/1≡n; _/_; m%n≤m; _%_)
 open import Relation.Nullary using (¬_)
 import Data.Sign.Base as Sign
 open import Data.Unit.Base using (tt)
@@ -29,7 +29,7 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; CEnv; var; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; tdiv; sdivOf)
+open import Anamorph.Word using (mod2; signed; modulus; andN; tdiv; tmod; sdivOf; isMin)
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.Slice using (slice)
@@ -509,3 +509,38 @@ sdivFits m -[1+ n ] (+ suc d)      x ha e = fitsNegQ m (suc n / suc d) (≤-tran
 sdivFits m -[1+ n ] -[1+ suc d ]   x ha e =
   fitsPosQ m (suc n / suc (suc d)) (<-≤-trans (m/n<m (suc n) (suc (suc d)) (ℕ.s≤s (ℕ.s≤s ℕ.z≤n))) (fitsIn- m n ha)) , just-inj0 e
 
+
+-- ---------------------------------------------------------------------------
+-- A signed remainder: defined where the quotient is (C's % is defined only
+-- where a / b fits), and it fits (|a % b| ≤ |a|)
+
+minMod : ∀ w n x → ∀ b → isMin w -[1+ n ] ≡ b →
+         (if b then nothing else just (mod2 w (tmod -[1+ n ] -[1+ 0 ]))) ≡ just x →
+         (if isMin w -[1+ n ] then nothing else just (mod2 w (tdiv -[1+ n ] -[1+ 0 ]))) ≡ just (mod2 w (tdiv -[1+ n ] -[1+ 0 ]))
+minMod w n x false eb e = cong (λ b → if b then nothing else just (mod2 w (tdiv -[1+ n ] -[1+ 0 ]))) eb
+
+smodDiv : ∀ w sa sb x → sdivOf tmod w sa sb ≡ just x → sdivOf tdiv w sa sb ≡ just (mod2 w (tdiv sa sb))
+smodDiv w sa       (+ zero)     x ()
+smodDiv w (+ n)    -[1+ zero ]  x e = refl
+smodDiv w -[1+ n ] -[1+ zero ]  x e = minMod w n x (isMin w -[1+ n ]) refl e
+smodDiv w sa       (+ suc d)    x e = refl
+smodDiv w sa       -[1+ suc d ] x e = refl
+
+tmodFits : ∀ m sa sb → fits (Ty true (+ suc m)) sa ≡ true → fits (Ty true (+ suc m)) (tmod sa sb) ≡ true
+tmodFits m (+ n)    (+ zero)   ha = fitsPosQ m n (fitsIn+ m n ha)
+tmodFits m (+ n)    (+ suc d)  ha = fitsPosQ m (n % suc d) (≤-<-trans (m%n≤m n (suc d)) (fitsIn+ m n ha))
+tmodFits m (+ n)    -[1+ d ]   ha = fitsPosQ m (n % suc d) (≤-<-trans (m%n≤m n (suc d)) (fitsIn+ m n ha))
+tmodFits m -[1+ n ] (+ zero)   ha = fitsNegQ m (suc n) (fitsIn- m n ha)
+tmodFits m -[1+ n ] (+ suc d)  ha = fitsNegQ m (suc n % suc d) (≤-trans (m%n≤m (suc n) (suc d)) (fitsIn- m n ha))
+tmodFits m -[1+ n ] -[1+ d ]   ha = fitsNegQ m (suc n % suc d) (≤-trans (m%n≤m (suc n) (suc d)) (fitsIn- m n ha))
+
+-- (the value a signed division gives, where it gives one)
+minVal : ∀ (f : ℤ → ℤ → ℤ) w n x → ∀ b → (if b then nothing else just (mod2 w (f -[1+ n ] -[1+ 0 ]))) ≡ just x → mod2 w (f -[1+ n ] -[1+ 0 ]) ≡ x
+minVal f w n x false e = just-inj0 e
+
+sdivVal : ∀ (f : ℤ → ℤ → ℤ) w sa sb x → sdivOf f w sa sb ≡ just x → mod2 w (f sa sb) ≡ x
+sdivVal f w sa       (+ zero)     x ()
+sdivVal f w (+ n)    -[1+ zero ]  x e = just-inj0 e
+sdivVal f w -[1+ n ] -[1+ zero ]  x e = minVal f w n x (isMin w -[1+ n ]) e
+sdivVal f w sa       (+ suc d)    x e = just-inj0 e
+sdivVal f w sa       -[1+ suc d ] x e = just-inj0 e

@@ -191,7 +191,7 @@ binC Xor = Just (CXor, (False, False))
 binC UDiv = Just (CDiv, (True, False))
 binC UMod = Just (CMod, (True, False))
 binC SDiv = Just (CDiv, (True, True))
-binC SMod = Nothing
+binC SMod = Just (CMod, (True, True))
 binC UMulHi = Nothing
 binC SMulHi = Nothing
 binC (Fp _) = Nothing
@@ -205,10 +205,10 @@ divP o ib n a b
       False
       n
 
-sdivP :: Integer -> Integer -> P -> P -> P
-sdivP ib n a b
+sdivP :: COp -> Integer -> Integer -> P -> P -> P
+sdivP o ib n a b
   = MkP
-      (EBin CDiv (ECast (Ty True n) (pe a)) (ECast (Ty True n) (pe b)))
+      (EBin o (ECast (Ty True n) (pe a)) (ECast (Ty True n) (pe b)))
       (promote ib (Ty True n))
       True
       (bits (promote ib (Ty True n)))
@@ -218,7 +218,7 @@ binP ::
 binP ib cb n a b
   = if fst (snd cb) then
       if snd (snd cb) then
-        if (==) n 1 then Nothing else Just (sdivP ib n a b) else
+        if (==) n 1 then Nothing else Just (sdivP (fst cb) ib n a b) else
         Just (divP (fst cb) ib n a b)
       else Just (modP (fst cb) n a b)
 

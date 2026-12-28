@@ -235,7 +235,11 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   sdAt Xor co () w va vb pa pb oa ob x q p hp
   sdAt UDiv co () w va vb pa pb oa ob x q p hp
   sdAt UMod co () w va vb pa pb oa ob x q p hp
-  sdAt SMod co () w va vb pa pb oa ob x q p hp
+  sdAt SMod co refl W1  va vb pa pb oa ob x q p ()
+  sdAt SMod co refl W8  va vb pa pb oa ob x q p hp = subst (Ok 8 x) (hjust hp) (smod-ok 7 va vb pa pb x oa ob q)
+  sdAt SMod co refl W16 va vb pa pb oa ob x q p hp = subst (Ok 16 x) (hjust hp) (smod-ok 15 va vb pa pb x oa ob q)
+  sdAt SMod co refl W32 va vb pa pb oa ob x q p hp = subst (Ok 32 x) (hjust hp) (smod-ok 31 va vb pa pb x oa ob q)
+  sdAt SMod co refl W64 va vb pa pb oa ob x q p hp = subst (Ok 64 x) (hjust hp) (smod-ok 63 va vb pa pb x oa ob q)
   sdAt UMulHi co () w va vb pa pb oa ob x q p hp
   sdAt SMulHi co () w va vb pa pb oa ob x q p hp
   sdAt (Fp _) co () w va vb pa pb oa ob x q p hp
@@ -694,21 +698,21 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   divSt o co e W32 pa pb = st (ModU.divTy 32 pT32 (false , 31 , refl) co (divTyB o co e) (exactP (+ suc j) (wBits W32) pa) (exactP (+ suc j) (wBits W32) pb)) (false , 31 , refl) (32 , refl)
   divSt o co e W64 pa pb = st (ModU.divTy 64 pT64 (false , 63 , refl) co (divTyB o co e) (exactP (+ suc j) (wBits W64) pa) (exactP (+ suc j) (wBits W64) pb)) (false , 63 , refl) (64 , refl)
 
-  sdivStM : ∀ m (ea eb : CE) →
-            Static (MkP (EBin CDiv (ECast (Ty true (+ suc m)) ea) (ECast (Ty true (+ suc m)) eb))
+  sdivStM : ∀ co → (∀ A B → CS.tyBin co A B ≡ common A B) → ∀ m (ea eb : CE) →
+            Static (MkP (EBin co (ECast (Ty true (+ suc m)) ea) (ECast (Ty true (+ suc m)) eb))
                         (promote (+ suc j) (Ty true (+ suc m))) true (tbits (promote (+ suc j) (Ty true (+ suc m)))))
-  sdivStM m ea eb =
-    st (trans (commonSame (prom (suc j) (Ty true (+ suc m))) (subst Shape (promote-eq j true (suc m)) (promote-sh j true m)))
-              (sym (promote-eq j true (suc m))))
+  sdivStM co tb m ea eb =
+    st (trans (tb _ _) (trans (commonSame (prom (suc j) (Ty true (+ suc m))) (subst Shape (promote-eq j true (suc m)) (promote-sh j true m)))
+              (sym (promote-eq j true (suc m)))))
        (promote-sh j true m)
        (suc (proj₁ (proj₂ (promote-sh j true m))) , cong tbits (proj₂ (proj₂ (promote-sh j true m))))
 
   sdSt : ∀ o co → binC o ≡ HM.Just (co HT., (true HT., true)) → ∀ w pa pb p → binP (+ suc j) (co HT., (true HT., true)) (wBits w) pa pb ≡ HM.Just p → Static p
   sdSt SDiv co refl W1  pa pb p ()
-  sdSt SDiv co refl W8  pa pb p hp = subst Static (hjust hp) (sdivStM 7 (pe pa) (pe pb))
-  sdSt SDiv co refl W16 pa pb p hp = subst Static (hjust hp) (sdivStM 15 (pe pa) (pe pb))
-  sdSt SDiv co refl W32 pa pb p hp = subst Static (hjust hp) (sdivStM 31 (pe pa) (pe pb))
-  sdSt SDiv co refl W64 pa pb p hp = subst Static (hjust hp) (sdivStM 63 (pe pa) (pe pb))
+  sdSt SDiv co refl W8  pa pb p hp = subst Static (hjust hp) (sdivStM CDiv (λ A B → refl) 7 (pe pa) (pe pb))
+  sdSt SDiv co refl W16 pa pb p hp = subst Static (hjust hp) (sdivStM CDiv (λ A B → refl) 15 (pe pa) (pe pb))
+  sdSt SDiv co refl W32 pa pb p hp = subst Static (hjust hp) (sdivStM CDiv (λ A B → refl) 31 (pe pa) (pe pb))
+  sdSt SDiv co refl W64 pa pb p hp = subst Static (hjust hp) (sdivStM CDiv (λ A B → refl) 63 (pe pa) (pe pb))
   sdSt Add co () w pa pb p hp
   sdSt Sub co () w pa pb p hp
   sdSt Mul co () w pa pb p hp
@@ -717,7 +721,11 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   sdSt Xor co () w pa pb p hp
   sdSt UDiv co () w pa pb p hp
   sdSt UMod co () w pa pb p hp
-  sdSt SMod co () w pa pb p hp
+  sdSt SMod co refl W1  pa pb p ()
+  sdSt SMod co refl W8  pa pb p hp = subst Static (hjust hp) (sdivStM CMod (λ A B → refl) 7 (pe pa) (pe pb))
+  sdSt SMod co refl W16 pa pb p hp = subst Static (hjust hp) (sdivStM CMod (λ A B → refl) 15 (pe pa) (pe pb))
+  sdSt SMod co refl W32 pa pb p hp = subst Static (hjust hp) (sdivStM CMod (λ A B → refl) 31 (pe pa) (pe pb))
+  sdSt SMod co refl W64 pa pb p hp = subst Static (hjust hp) (sdivStM CMod (λ A B → refl) 63 (pe pa) (pe pb))
   sdSt UMulHi co () w pa pb p hp
   sdSt SMulHi co () w pa pb p hp
   sdSt (Fp _) co () w pa pb p hp

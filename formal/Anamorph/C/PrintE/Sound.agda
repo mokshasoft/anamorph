@@ -30,7 +30,7 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; sdivOf; sdiv)
+open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; tmod; sdivOf; sdiv; smod)
 open import Data.Nat.Base using (_/_)
 open import Data.Nat.Properties using (m^n≢0)
 open import Anamorph.Word.BitLaws using (mod2-andN)
@@ -1022,3 +1022,62 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   sdiv-ok : ∀ m va vb pa pb x → (oa : Ok (suc m) va pa) (ob : Ok (suc m) vb pb) → sdiv (suc m) va vb ≡ just x →
             Ok (suc m) x (SDivP m pa pb)
   sdiv-ok m va vb pa pb x oa ob e = sdivSel m va vb pa pb x oa ob e (m ℕ.<ᵇ j) refl
+
+  -- ---------------------------------------------------------------------------
+  -- The signed remainder, as the quotient (C's % is defined where / is)
+
+  arithMod : ∀ t w a b x → sdivOf tmod w a b ≡ just x →
+             CS.arith CMod t a b ≡ (if fits t (tdiv a b) then just (conv t (tmod a b)) else nothing)
+  arithMod t w a (+ zero)    x ()
+  arithMod t w a (+ suc d)   x e = refl
+  arithMod t w a -[1+ d ]    x e = refl
+
+  SModP : ℕ → P → P → P
+  SModP m pa pb = MkP (EBin CMod (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m)))
+
+  smodCore : ∀ m w2 va vb pa pb x → prom (suc j) (tS m) ≡ Ty true (+ suc w2) →
+             (oa : Ok (suc m) va pa) (ob : Ok (suc m) vb pb) →
+             sdivOf tmod (suc m) (signed (suc m) va) (signed (suc m) vb) ≡ just x →
+             fits (Ty true (+ suc w2)) (tdiv (signed (suc m) va) (signed (suc m) vb)) ≡ true →
+             fits (Ty true (+ suc w2)) (tmod (signed (suc m) va) (signed (suc m) vb)) ≡ true →
+             mod2 (suc m) (tmod (signed (suc m) va) (signed (suc m) vb)) ≡ x →
+             Ok (suc m) x (MkP (EBin CMod (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) (Ty true (+ suc w2)) true (+ suc w2))
+  smodCore m w2 va vb pa pb x Tq oa ob e fTd fT ex =
+    ok (trans (cong (λ U → common U U) Tq) (commonSame (Ty true (+ suc w2)) (true , w2 , refl)))
+       (mod2 (suc w2) (tmod (signed (suc m) va) (signed (suc m) vb)))
+       (trans (cong₂ (λ ma mb → ma >>= λ x1 → mb >>= λ y1 →
+                        CS.arith CMod (common (prom (suc j) (tS m)) (prom (suc j) (tS m)))
+                          (num (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (cast (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (prom (suc j) (tS m)) x1))
+                          (num (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (cast (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (prom (suc j) (tS m)) y1)))
+                     (Ok.okEv (castS-ok m va pa oa)) (Ok.okEv (castS-ok m vb pb ob)))
+       (trans (cong (λ U → CS.arith CMod (common U U) (num (common U U) (cast (common U U) U (castXS m pa oa)))
+                                                      (num (common U U) (cast (common U U) U (castXS m pb ob)))) Tq)
+       (trans (cong (λ C → CS.arith CMod C (num C (cast C (Ty true (+ suc w2)) (castXS m pa oa))) (num C (cast C (Ty true (+ suc w2)) (castXS m pb ob))))
+                    (commonSame (Ty true (+ suc w2)) (true , w2 , refl)))
+       (trans (cong₂ (CS.arith CMod (Ty true (+ suc w2))) (sNum m w2 va pa oa Tq) (sNum m w2 vb pb ob Tq))
+       (trans (arithMod (Ty true (+ suc w2)) (suc m) (signed (suc m) va) (signed (suc m) vb) x e)
+              (cong (λ b → if b then just (conv (Ty true (+ suc w2)) (tmod (signed (suc m) va) (signed (suc m) vb))) else nothing) fTd))))))
+       (trans (cong (mod2 (suc m)) (num-conv-sh (Ty true (+ suc w2)) (true , w2 , refl) _ fT)) ex)
+       (trans (cong (fits (Ty true (+ suc w2))) (num-conv-sh (Ty true (+ suc w2)) (true , w2 , refl) _ fT)) fT)
+       (true , w2 , refl) (suc w2 , refl) (mod2-< (suc w2) (tmod (signed (suc m) va) (signed (suc m) vb)))
+
+  smodSel : ∀ m va vb pa pb x → (oa : Ok (suc m) va pa) (ob : Ok (suc m) vb pb) → smod (suc m) va vb ≡ just x →
+            ∀ b → (m ℕ.<ᵇ j) ≡ b → Ok (suc m) x (SModP m pa pb)
+  smodSel m va vb pa pb x oa ob e true eb =
+    subst (Ok (suc m) x) (cong (λ U → MkP (EBin CMod (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) U true (tbits U))
+                               (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb))))
+          (smodCore m j va vb pa pb x (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb) oa ob e
+                    (widen j true m _ (<ᵇ⇒< m j (T≡ _ eb)) (proj₁ (sdivFits m (signed (suc m) va) (signed (suc m) vb) _ (signed-fits m va (ok-< oa)) (smodDiv (suc m) (signed (suc m) va) (signed (suc m) vb) x e))))
+                    (widen j true m _ (<ᵇ⇒< m j (T≡ _ eb)) (tmodFits m (signed (suc m) va) (signed (suc m) vb) (signed-fits m va (ok-< oa))))
+                    (sdivVal tmod (suc m) (signed (suc m) va) (signed (suc m) vb) x e))
+  smodSel m va vb pa pb x oa ob e false eb =
+    subst (Ok (suc m) x) (cong (λ U → MkP (EBin CMod (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) U true (tbits U))
+                               (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb))))
+          (smodCore m m va vb pa pb x (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb) oa ob e
+                    (proj₁ (sdivFits m (signed (suc m) va) (signed (suc m) vb) _ (signed-fits m va (ok-< oa)) (smodDiv (suc m) (signed (suc m) va) (signed (suc m) vb) x e)))
+                    (tmodFits m (signed (suc m) va) (signed (suc m) vb) (signed-fits m va (ok-< oa)))
+                    (sdivVal tmod (suc m) (signed (suc m) va) (signed (suc m) vb) x e))
+
+  smod-ok : ∀ m va vb pa pb x → (oa : Ok (suc m) va pa) (ob : Ok (suc m) vb pb) → smod (suc m) va vb ≡ just x →
+            Ok (suc m) x (SModP m pa pb)
+  smod-ok m va vb pa pb x oa ob e = smodSel m va vb pa pb x oa ob e (m ℕ.<ᵇ j) refl

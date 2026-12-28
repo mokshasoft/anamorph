@@ -227,7 +227,7 @@ binC Xor    = Just (CXor , (False , False))
 binC UDiv   = Just (CDiv , (True , False))
 binC UMod   = Just (CMod , (True , False))
 binC SDiv   = Just (CDiv , (True , True))
-binC SMod   = Nothing
+binC SMod   = Just (CMod , (True , True))
 binC UMulHi = Nothing
 binC SMulHi = Nothing
 binC (Fp _) = Nothing
@@ -239,16 +239,17 @@ divP : COp → Integer → Integer → P → P → P
 divP o ib n a b = MkP (EBin o (ECast (wideTy n) (pe (exactP ib n a))) (ECast (wideTy n) (pe (exactP ib n b)))) (wideTy n) False n
 {-# COMPILE AGDA2HS divP #-}
 
--- A signed quotient: of the values as signed numbers of the width (8 bits
--- or more), in its promoted type (C's / truncates, as the IR's).
-sdivP : Integer → Integer → P → P → P
-sdivP ib n a b = MkP (EBin CDiv (ECast (Ty True n) (pe a)) (ECast (Ty True n) (pe b))) (promote ib (Ty True n)) True (bits (promote ib (Ty True n)))
+-- A signed quotient or remainder: of the values as signed numbers of the
+-- width (8 bits or more), in its promoted type (C's / and % truncate, as
+-- the IR's).
+sdivP : COp → Integer → Integer → P → P → P
+sdivP o ib n a b = MkP (EBin o (ECast (Ty True n) (pe a)) (ECast (Ty True n) (pe b))) (promote ib (Ty True n)) True (bits (promote ib (Ty True n)))
 {-# COMPILE AGDA2HS sdivP #-}
 
 binP : Integer → COp × (Bool × Bool) → Integer → P → P → Maybe P
 binP ib cb n a b =
   if fst (snd cb)
-  then (if snd (snd cb) then (if eqI n 1 then Nothing else Just (sdivP ib n a b)) else Just (divP (fst cb) ib n a b))
+  then (if snd (snd cb) then (if eqI n 1 then Nothing else Just (sdivP (fst cb) ib n a b)) else Just (divP (fst cb) ib n a b))
   else Just (modP (fst cb) n a b)
 {-# COMPILE AGDA2HS binP #-}
 
