@@ -528,35 +528,6 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   not-ok j1 v q x = truthOk j1 (EUn CNot (pe q)) (v ℕ.≡ᵇ 0) refl
                       (cong (λ m → m >>= λ y → just (CS.truth (y ℕ.≡ᵇ 0))) (exEv q x))
 
-  -- &&, ||: the IR's, both operands' values nonzero or either.
-  landB lorB : ℕ → ℕ → Bool
-  landB va vb = if va ℕ.≡ᵇ 0 then false else not (vb ℕ.≡ᵇ 0)
-  lorB  va vb = if va ℕ.≡ᵇ 0 then not (vb ℕ.≡ᵇ 0) else true
-
-  landSel : ∀ vb b → (if b then just 0 else just (CS.truth (not (vb ℕ.≡ᵇ 0)))) ≡ just (CS.truth (if b then false else not (vb ℕ.≡ᵇ 0)))
-  landSel vb true  = refl
-  landSel vb false = refl
-
-  lorSel : ∀ vb b → (if b then just (CS.truth (not (vb ℕ.≡ᵇ 0))) else just 1) ≡ just (CS.truth (if b then not (vb ℕ.≡ᵇ 0) else true))
-  lorSel vb true  = refl
-  lorSel vb false = refl
-
-  land-ok : 1 ℕ.≤ j → ∀ {n m} va vb qa qb → Exact n va qa → Exact m vb qb →
-            Ok 1 (bool (landB va vb)) (MkP (EBin CLAnd (pe qa) (pe qb)) INT false (+ 1))
-  land-ok j1 va vb qa qb xa xb =
-    truthOk j1 (EBin CLAnd (pe qa) (pe qb)) (landB va vb) refl
-      (trans (cong₂ (λ ma mb → ma >>= λ x → if x ℕ.≡ᵇ 0 then just 0 else (mb >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0)))))
-                    (exEv qa xa) (exEv qb xb))
-             (landSel vb (va ℕ.≡ᵇ 0)))
-
-  lor-ok : 1 ℕ.≤ j → ∀ {n m} va vb qa qb → Exact n va qa → Exact m vb qb →
-           Ok 1 (bool (lorB va vb)) (MkP (EBin CLOr (pe qa) (pe qb)) INT false (+ 1))
-  lor-ok j1 va vb qa qb xa xb =
-    truthOk j1 (EBin CLOr (pe qa) (pe qb)) (lorB va vb) refl
-      (trans (cong₂ (λ ma mb → ma >>= λ x → if x ℕ.≡ᵇ 0 then (mb >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0)))) else just 1)
-                    (exEv qa xa) (exEv qb xb))
-             (lorSel vb (va ℕ.≡ᵇ 0)))
-
   -- ---------------------------------------------------------------------------
   -- Widths: ZExt, Trunc, SExt
 
@@ -586,76 +557,8 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   ctyEq2 : ∀ A B → Shape A → Shape B → commonTy A B ≡ common A B
   ctyEq2 .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) = commonTy-eq s (suc m) t (suc k)
 
-  selJust : ∀ {X : Set} b (x y : X) → (if b then just x else just y) ≡ just (if b then x else y)
-  selJust true  x y = refl
-  selJust false x y = refl
-
-  selSel : ∀ {X Y : Set} (f : X → Y) b (x y : X) → f (if b then x else y) ≡ (if b then f x else f y)
-  selSel f true  x y = refl
-  selSel f false x y = refl
-
   selC : P → P → CTy
   selC qa qb = common (CS.tyOf (pe qa)) (CS.tyOf (pe qb))
-
-  selX : ∀ {n va vb} vc qa qb → Ok n va qa → Ok n vb qb → ℕ
-  selX vc qa qb oa ob = if vc ℕ.≡ᵇ 0 then cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX ob)
-                                     else cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX oa)
-
-  numA : ∀ {n va vb} qa qb (xa : Exact n va qa) (xb : Exact n vb qb) →
-         num (selC qa qb) (cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX (proj₁ xa))) ≡ + va
-  numA qa qb xa xb = opvalL (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shTA qa (proj₁ xa)) (shTA qb (proj₁ xb))
-                            (Ok.okX (proj₁ xa)) _ (exNum qa xa) (okLt qa (proj₁ xa))
-
-  numB : ∀ {n va vb} qa qb (xa : Exact n va qa) (xb : Exact n vb qb) →
-         num (selC qa qb) (cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb))) ≡ + vb
-  numB qa qb xa xb = opvalR (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shTA qa (proj₁ xa)) (shTA qb (proj₁ xb))
-                            (Ok.okX (proj₁ xb)) _ (exNum qb xb) (okLt qb (proj₁ xb))
-
-  nsel : ∀ {X : Set} (f : X → ℤ) b (x y : X) (u w : ℕ) → f x ≡ + u → f y ≡ + w →
-         f (if b then x else y) ≡ + (if b then u else w)
-  nsel f true  x y u w ex ey = ex
-  nsel f false x y u w ex ey = ey
-
-  bsel : ∀ (P' : ℕ → Set) b (u w : ℕ) → P' u → P' w → P' (if b then u else w)
-  bsel P' true  u w pu pw2 = pu
-  bsel P' false u w pu pw2 = pw2
-
-  ptC : ∀ {n va vb} qa qb (oa : Ok n va qa) (ob : Ok n vb qb) → commonTy (pt qa) (pt qb) ≡ selC qa qb
-  ptC qa qb oa ob = trans (ctyEq2 (pt qa) (pt qb) (Ok.okSh oa) (Ok.okSh ob)) (sym (cong₂ common (Ok.okTy oa) (Ok.okTy ob)))
-
-  numPt : ∀ {n} vc va vb qa qb (xa : Exact n va qa) (xb : Exact n vb qb) →
-          num (commonTy (pt qa) (pt qb)) (selX vc qa qb (proj₁ xa) (proj₁ xb)) ≡ + (if vc ℕ.≡ᵇ 0 then vb else va)
-  numPt vc va vb qa qb xa xb =
-    trans (cong (λ U → num U (selX vc qa qb (proj₁ xa) (proj₁ xb))) (ptC qa qb (proj₁ xa) (proj₁ xb)))
-          (nsel (num (selC qa qb)) (vc ℕ.≡ᵇ 0) _ _ vb va (numB qa qb xa xb) (numA qa qb xa xb))
-
-  selLt : ∀ {n va vb} vc qa qb (oa : Ok n va qa) (ob : Ok n vb qb) → selX vc qa qb oa ob < 2 ^ ℤ.∣ tbits (selC qa qb) ∣
-  selLt vc qa qb oa ob =
-    bsel (λ z → z < 2 ^ ℤ.∣ tbits (selC qa qb) ∣) (vc ℕ.≡ᵇ 0) _ _
-         (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qb)) (Ok.okX ob)))
-         (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qa)) (Ok.okX oa)))
-
-  sel-ok : ∀ {nc} n vc va vb qc qa qb → Exact nc vc qc → (xa : Exact n va qa) → (xb : Exact n vb qb) →
-           Ok n (if vc ℕ.≡ᵇ 0 then vb else va) (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
-  sel-ok n vc va vb qc qa qb xc xa xb =
-    ok (trans (cong₂ common (Ok.okTy (proj₁ xa)) (Ok.okTy (proj₁ xb))) (sym (ctyEq2 (pt qa) (pt qb) (Ok.okSh (proj₁ xa)) (Ok.okSh (proj₁ xb)))))
-       (selX vc qa qb (proj₁ xa) (proj₁ xb))
-       (trans (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0
-                                         then (CS.eval (pe qb) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
-                                         else (CS.eval (pe qa) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y))) (exEv qc xc))
-       (trans (cong₂ (λ ma mb → if vc ℕ.≡ᵇ 0 then (mb >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
-                                              else (ma >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y)))
-                     (Ok.okEv (proj₁ xa)) (Ok.okEv (proj₁ xb)))
-              (selJust (vc ℕ.≡ᵇ 0) (cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb))) (cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX (proj₁ xa))))))
-       (trans (cong (mod2 n) (numPt vc va vb qa qb xa xb))
-              (mod2-id n (bsel (_< 2 ^ n) (vc ℕ.≡ᵇ 0) vb va (ok-< (proj₁ xb)) (ok-< (proj₁ xa)))))
-       (trans (cong (fits (Ty false (+ n))) (numPt vc va vb qa qb xa xb))
-              (T-true _ (<⇒<ᵇ (bsel (_< 2 ^ n) (vc ℕ.≡ᵇ 0) vb va (ok-< (proj₁ xb)) (ok-< (proj₁ xa))))))
-       (subst Shape (sym (ctyEq2 (pt qa) (pt qb) (Ok.okSh (proj₁ xa)) (Ok.okSh (proj₁ xb))))
-              (common-sh _ _ (Ok.okSh (proj₁ xa)) (Ok.okSh (proj₁ xb))))
-       (n , refl)
-       (subst (λ U → selX vc qa qb (proj₁ xa) (proj₁ xb) < 2 ^ ℤ.∣ tbits U ∣) (sym (ptC qa qb (proj₁ xa) (proj₁ xb)))
-              (selLt vc qa qb (proj₁ xa) (proj₁ xb)))
 
   T≡ : ∀ b → b ≡ true → T b
   T≡ true refl = tt
