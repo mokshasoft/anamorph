@@ -90,10 +90,9 @@ import           Disasm.Decompile.Flow
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame
-        ( frAtEntry, frBlocks, frBlocksU, frEscaped, frIncoming, frLocals, frRewritten,
-          frSlotCheck, frSlots )
+  ( Frame(frAtEntry, frBlocks, frBlocksU, frIncoming, frLocals, frRewritten, frSlotCheck, frSlots)
   , OnStack(OnStack)
+  , argEscapes
   , framePass
   , slotName
   , stackArg
@@ -260,8 +259,13 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- shared stack's if not)
     -- (and by a function that jumps out, a tail call, and its targets:
     -- step 3's link, D8, only of (2) to (2); outOk in the check)
+    -- (a frame whose address escapes is a seed only where an address of
+    -- its incoming arguments does, `va_start` or `&param`: under the
+    -- premise that a pointer stays in its object (plan 0.16, G3) no other
+    -- reaches its callers' frames, and step 3 takes such a frame, its
+    -- saves and incoming slots its only regions)
     closure = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
-                                                     , frEscaped (frameWith taken f) || not (slotsOkAt ownAll noCheck f) ])
+                                                     , argEscapes rm unitBits f (frameWith taken f) || not (slotsOkAt ownAll noCheck f) ])
                                      (S.fromList [ f | f <- M.keys blocksOf, not (null (outsOf f)) ]))
                   ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
                   inR r' e = fromInteger e `S.member` r' || noCheck e
@@ -282,7 +286,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     why = M.fromList [ (f, reason f) | f <- S.toList reached ]
     reason f
       | reached /= closure = "the program's check of the closure failed"
-      | f `elem` extra && frEscaped (frameWith taken f) = "its frame's address escapes"
+      | f `elem` extra && argEscapes rm unitBits f (frameWith taken f) = "an address of its incoming arguments escapes"
       | f `elem` extra && not (slotsOkAt ownAll noCheck f) = "its stack slots fail the check"
       | not (null (outsOf f)) = "it jumps out of itself"
       | any (`S.member` reached) (M.findWithDefault [] f calls) = "it calls a function on the shared stack"

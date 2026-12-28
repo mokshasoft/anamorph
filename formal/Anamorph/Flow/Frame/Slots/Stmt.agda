@@ -254,38 +254,39 @@ module StmtSim (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : 
   stJ : Expr → Expr → ℤ → HM.Maybe Region → Stmt
   stJ a e c r = HP.maybe (Store (L a) (L e)) id (HP.maybe HM.Nothing (λ g → HM.Just (storeOf g c (L e))) r)
 
-  ap-of : ∀ c w → (ltI (+ 0) (bytesOf w) && isJust (regionAt gs c (bytesOf w))) ≡ True
-        → regionAt gs c (bytesOf w) ≡ HM.Nothing → ⊥
-  ap-of c w h e = f-t (&&-r (ltI (+ 0) (bytesOf w)) _ (subst (λ r → (ltI (+ 0) (bytesOf w) && isJust r) ≡ True) e h))
-
   store-r : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v c → slotOff sc a ≡ HM.Just c → (r : HM.Maybe Region) → regionAt gs c (bytesOf (widthOf (L e))) ≡ r
-          → (typedE a && accessOk gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True
-          → + s0 ℤ.+ c ≡ + x → x + nB (widthOf e) ≤ 2 ^ 64 → ev σ a ≡ just x → ev σ e ≡ just v → ev τ (L e) ≡ just v
+          → (typedE a && memOk gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True
+          → + s0 ℤ.+ c ≡ + x → x + nB (widthOf e) ≤ 2 ^ 64 → ev σ a ≡ just x → ev τ (L a) ≡ just x → ev σ e ≡ just v → ev τ (L e) ≡ just v
+          → (regionAt gs c (bytesOf (widthOf e)) ≡ HM.Nothing → ∀ i → In i (accIdx (widthOf e)) → Dd (mod2 64 (+ x ℤ.+ + i)) ≡ False)
           → lvR ds (widthOf (L e)) r ≡ True
           → Σ St (λ τ′ → O.Exec1 τ (stJ a e c r) τ′ [] × SR (dsR ds (widthOf (L e)) r) (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ′)
-  store-r {ds} {σ} {τ} R a e x v c ec HM.Nothing er ok te es lim ha he hv lv =
-    ⊥-elim (ap-of c (widthOf e) (&&-r (typedE a) _ ok) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er))
-  store-r {ds} {σ} {τ} R a e x v c ec (HM.Just g) er ok te es lim ha he hv lv =
+  store-r {ds} {σ} {τ} R a e x v c ec HM.Nothing er ok te es lim ha hτ he hv dd lv =
+    st-plain R (L a) e x v hτ hv
+      (λ i t → out-apart-r (widthOf e) c x es lim (nB-pos (widthOf e) (&&-l _ _ (or-r (ltI (+ 0) (bytesOf (widthOf e))) (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs)) (subst (λ r → ((ltI (+ 0) (bytesOf (widthOf e)) && isJust r) || (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs))) ≡ True) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) (&&-r (typedE a) _ ok)))))
+                 (&&-r (ownSide c (bytesOf (widthOf e))) _ (&&-r (ltI (+ 0) (bytesOf (widthOf e))) _ (or-r (ltI (+ 0) (bytesOf (widthOf e))) (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs)) (subst (λ r → ((ltI (+ 0) (bytesOf (widthOf e)) && isJust r) || (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs))) ≡ True) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) (&&-r (typedE a) _ ok))))) i t
+             , dd (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) i t)
+  store-r {ds} {σ} {τ} R a e x v c ec (HM.Just g) er ok te es lim ha hτ he hv dd lv =
     store-reg R g c e x v
       (proj₁ (regionAt-ok gs c (bytesOf (widthOf e)) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er)))
       (inside-ok c (nB (widthOf e)) g (subst (λ z → inside c z g ≡ True) (bytes-nat (widthOf e))
                  (proj₂ (regionAt-ok gs c (bytesOf (widthOf e)) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er)))))
-      es (nB-pos (widthOf e) (&&-l (ltI (+ 0) (bytesOf (widthOf e))) _ (&&-r (typedE a) _ ok))) hv
+      es (nB-pos (widthOf e) (pos-or (ltI (+ 0) (bytesOf (widthOf e))) _ _ (&&-r (typedE a) _ ok))) hv
       (range (mach F σ) (typedE-ok e te) he) lv
 
   store-m : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v → (m : HM.Maybe ℤ) → slotOff sc a ≡ m
-          → HP.maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf (widthOf e))) m ≡ True → typedE e ≡ True → exprOkS sc gs e ≡ True
+          → HP.maybe (exprOkS sc gs a) (λ c → typedE a && memOk gs c (bytesOf (widthOf e))) m ≡ True → typedE e ≡ True → exprOkS sc gs e ≡ True
           → HP.maybe (readsLive sc gs ds a) (λ c → lvR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m ≡ True → readsLive sc gs ds e ≡ True
           → AccAt σ (widthOf e) a m → Acc σ a → Acc σ e → ev σ a ≡ just x → ev σ e ≡ just v
           → Σ St (λ τ′ → O.Exec1 τ (stO a e m) τ′ []
                        × SR (HP.maybe ds (λ c → dsR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m) (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ′)
   store-m {ds} {σ} {τ} R a e x v HM.Nothing em ok te oe la le acc aa ae ha he =
     st-plain R (L a) e x v (trans (At.sim-e R a ok la aa) ha) (trans (At.sim-e R e oe le ae) he) (acc x ha)
-  store-m {ds} {σ} {τ} R a e x v (HM.Just c) em ok te oe la le (x′ , ex′ , es , lim) aa ae ha he =
+  store-m {ds} {σ} {τ} R a e x v (HM.Just c) em ok te oe la le (x′ , ex′ , es , lim , dd) aa ae ha he =
     store-r R a e x v c em (regionAt gs c (bytesOf (widthOf (L e)))) refl ok te
             (subst (λ z → + s0 ℤ.+ c ≡ + z) (sem-just-inj (trans (sym ex′) ha)) es)
             (subst (λ z → z + nB (widthOf e) ≤ 2 ^ 64) (sem-just-inj (trans (sym ex′) ha)) lim)
-            ha he (trans (At.sim-e R e oe le ae) he) la
+            ha (trans (At.sim-e R a (slot-ok a em) (slot-live ds a em) aa) ha) he (trans (At.sim-e R e oe le ae) he)
+            (subst (λ z → regionAt gs c (bytesOf (widthOf e)) ≡ HM.Nothing → ∀ i → In i (accIdx (widthOf e)) → Dd (mod2 64 (+ z ℤ.+ + i)) ≡ False) (sem-just-inj (trans (sym ex′) ha)) dd) la
 
   -- ---------------------------------------------------------------------------
   -- Calls

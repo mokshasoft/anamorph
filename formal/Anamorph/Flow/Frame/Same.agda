@@ -162,4 +162,5 @@ module FrameSame (u : Integer) (dn : Bool) (c1 c2 : LiveCfg)
   framePassA-same : ∀ cfgD cfgS sc entry offs rs fr bs
                   → FP.framePassA u dn c1 cfgD cfgS sc entry offs rs fr bs ≡ FP.framePassA u dn c2 cfgD cfgS sc entry offs rs fr bs
   framePassA-same cfgD cfgS sc entry offs rs fr bs =
-    cong₂ (λ a m → maybe a (FP.frameSlots u dn cfgS sc (map regName rs) fr) m) (retsAnn-same rs bs) (framePre-same cfgD sc entry offs rs bs)
+    trans (cong₂ (λ a m → maybe a (FP.frameSlots u dn (lcOverlaps c1) cfgS sc (map regName rs) fr) m) (retsAnn-same rs bs) (framePre-same cfgD sc entry offs rs bs))
+          (cong (λ o → maybe (retsAnn c2 rs bs) (FP.frameSlots u dn o cfgS sc (map regName rs) fr) (FP.framePre u dn c2 cfgD sc entry offs rs bs)) eO)

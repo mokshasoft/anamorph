@@ -58,8 +58,10 @@ the library; there is none. Each entry says how it is tested.
   Hexagon 60) and the property tests.
 
 - **The frames of (2) as Frame.hs rewrites them.** framePass (all three
-  steps, `framePassA`) is proved; a frame of (2) (on the shared stack) the
-  theorem keeps as it is. Frame.hs still rewrites such a frame outside
+  steps, `framePassA`) is proved; a frame of (2) (on the shared stack: one
+  an address of whose incoming arguments or home area escapes,
+  Frame.hs's `argEscapes`, a superset of the Agda's `homeEdge`; one step
+  3's check refuses; and their callers) the theorem keeps as it is. Frame.hs still rewrites such a frame outside
   the theorem: saves hidden, calls given stack arguments, incoming slots
   read as parameters, results taken back (plan 0.16, fork G3, open:
   kept as the theorem says, a save reads a register with no C value).
@@ -658,8 +660,19 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   each access through `sp0 + c` and each slot a call passes in the
   address space and not wrapping (`AccR`, `SlotAcc`, `NoWrapS`), and its
   frame in the address space and below its callers' (`FrameFits`,
-  `FrameDisc`). This is the correction of item 5's discipline for frames
-  that never escape; tested by `propFrame` and the corpus round trip.
+  `FrameDisc`), an access through `sp0 + c` in none of its regions
+  missing the stale set (`AccAt`: its own frame, below its callers'). This
+  is the correction of item 5's discipline for frames that never escape;
+  tested by `propFrame` and the corpus round trip. Of a frame whose
+  address escapes (step 3 takes one where only its saves and, if no
+  address above sp0 or in the home area escapes, its incoming slots are
+  regions; the home area: the argument registers the entry stores next to
+  sp0, `va_start`'s on ARM, one object with the incoming slots) the same
+  premise is the decision of fork G3, "a pointer stays in its object":
+  code given a pointer into the frame reaches only the object it points
+  into, never the saves, the return address or the incoming slots (C's own
+  rule; broken by undefined C and by stack walkers, which the walker list
+  and `--no-object-bounds` are to exclude: to do).
 - **The configuration's names** (`Link.Names`, `Link.Final`): for the
   register model's configuration (`cfg ≡ liveCfgOf md p`, as the
   pipeline's), the check also asks that no name of `ns` (Model.Cfg's

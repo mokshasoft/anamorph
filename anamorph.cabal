@@ -36,6 +36,7 @@ library formal
   exposed-modules:
       Anamorph.Flow.Control
       Anamorph.Flow.Bound
+      Anamorph.Flow.Frame.MemDse
       Anamorph.Flow.Frame.Pass
       Anamorph.Flow.Frame.Rets
       Anamorph.Flow.Frame.Sp

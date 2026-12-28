@@ -136,16 +136,27 @@ functionTests = testGroup "whole functions"
       [[0xB480, 0xB083, 0xAF00, 0x6078, 0x687B, 0x4618, 0x370C, 0x46BD, 0xF85D, 0x7B04, 0x4770]]
       ["return r0"] ["frame["]
   , -- sub sp,#16; mov r1,sp; str r1,[r0]; ldrh.w r0,[sp,#16]; add sp,#16; bx lr
+    -- The frame's address escapes, but only as one of its locals' (sp0 - 16):
+    -- under the premise that a pointer stays in its object (plan 0.16, G3)
+    -- it reaches no stack argument, so the program needs no shared stack
+    -- (alone, its result unknown, the argument it returns is read by none).
     check "a frame in memory starts with the stack argument in it" 1 stackArg
-      ["uint16_t stk_0)", "(sp0 + 0x0) = stk_0;", "uint32_t sp0 = stack_sp;"] ["frame["]
+      ["*r0 = sp0 - 0x10;"] ["stack_sp"]
+  , -- push {r1,r2,r3}; sub sp,#8; add r3,sp,#8; str r3,[sp,#4]; ldr r0,[r3,#12];
+    -- add sp,#8; add sp,#12; bx lr
+    -- `va_start` on ARM: the argument registers stored next to sp0 (the
+    -- home area) are one object with the stack arguments, and the pointer
+    -- made below sp0 reads past it (plan 0.16, G3): its callers' slots
+    -- are on the shared stack.
+    check "a pointer into the argument registers stored at the entry reaches the stack arguments" 0
+      [[0xB40E, 0xB082, 0xAB02, 0x9301, 0x68D8, 0xB002, 0xB003, 0x4770]]
+      ["an address of its incoming arguments escapes"] []
   , -- push {lr}; sub sp,#12; strh.w r1,[sp]; bl (the function above); add sp,#12; pop {pc}
-    -- The callee's frame address escapes, so this frame is reached from it
-    -- (plan 0.16, item 5): the argument is on the shared stack, where the
-    -- callee's stack pointer finds it, and passed as well. (Both printed:
-    -- a callee the program does not print is outside it, an external
-    -- call, and seeds no shared stack.)
+    -- The callee's frame address escapes only as a local's (plan 0.16, G3:
+    -- a pointer stays in its object), so its stack argument is a parameter
+    -- like any, passed as one, and no frame is on a shared stack.
     together "a parameter only passed on, on the stack" stackArg
-      ["sub_8000000(volatile uint32_t *r0, uint32_t r1)", "*(uint16_t *)(sp0 - 0x10) = r1;", "sub_8000040(r0, *(uint16_t *)(sp0 - 0x10))"] ["r1 = 0"]
+      ["sub_8000000(volatile uint32_t *r0, uint32_t r1)", "sub_8000040(r0, r1 & 0xffff)", "uint16_t stk_0)", "return stk_0;"] ["r1 = 0", "stack_sp"]
   , -- push {lr}; sub sp,#12; ldr r2,[sp,#16]; str r2,[sp]; bl (ldr r0,[sp]; bx lr); add sp,#12; pop {pc}
     -- Nothing calls it, so the registers before the stack are parameters too.
     check "a stack argument passed on as a stack argument" 0

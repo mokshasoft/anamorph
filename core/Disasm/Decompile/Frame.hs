@@ -49,8 +49,8 @@ import           Disasm.Decompile.Flow
   )
 import           Disasm.IR
   ( RegModel
-        ( rmCallerSave, rmCallPush, rmLinkReg, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown,
-          rmVirtual )
+        ( rmArgRegs, rmCallerSave, rmCallPush, rmLinkReg, rmRareRets, rmRegs, rmRetRegs, rmSP,
+          rmStackDown, rmVirtual )
   , callClobbers
   , callPushes
   , rmOverlaps
@@ -454,7 +454,16 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
           -- (an incoming slot's variable named as a call names the slot,
           -- `stk.c`, so a call's argument is its value at the entry, Enter's
           -- ArgsIn; the printer writes it `stk_c`)
-          regionsA = [ AT.MkRegion c w (if isIncoming rm c then stackArg (slotName rm c) else slotName rm c) | (c, e) <- components [ (c, c + unitsIn unitBits n) | (c, n, _) <- accesses ]
+          -- (a frame whose address escapes, plan 0.16 G3: only what no C
+          -- object holds, its saves and, where no address above sp0
+          -- escapes, its incoming slots; the rest stays memory)
+          regionsA = if escaped then [ g | g <- regionsAll, keepE g ] else regionsAll
+          keepE g = AS.saveRg uA dA scA (rmOverlaps rm) savedNs (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA g
+                    || (isIncoming rm (AT.rgOff g) && not (AS.escAbove uA dA scA (rmOverlaps rm) (rmArgRegs rm) (toInteger entry) bsA))
+          -- (the Agda's guard of those regions, the premise's meaning: escOk)
+          savedNs = [ n | n <- M.keys (rmRegs rm), n `notElem` rmCallerSave rm || Just n == rmLinkReg rm
+                        , not (rmVirtual rm n), Just n /= rmSP rm ]
+          regionsAll = [ AT.MkRegion c w (if isIncoming rm c then stackArg (slotName rm c) else slotName rm c) | (c, e) <- components [ (c, c + unitsIn unitBits n) | (c, n, _) <- accesses ]
                                                        , Just w <- [lookup (e - c) cellWidths] ]
           -- the widths of whole cells, by their cells
           cellWidths = [ (toInteger (b `div` unitBits), w) | (b, w) <- [(8, AE.W8), (16, AE.W16), (32, AE.W32), (64, AE.W64)], b `mod` unitBits == 0 ]
@@ -474,7 +483,12 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
           regionNs  = S.fromList (map AT.rgName regionsA)
           -- (the output the Agda's whole pass, framePassA: its steps 1 and 2
           -- give bsA again; step 3 and its dse where the check takes it)
-          viaAgda = if plain && isJust (AS.slotsRewrite uA dA scA regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA)
+          -- (a frame of (2), on the shared stack, the theorem keeps as it
+          -- is: not given to step 3 again)
+          -- (an escaped frame whose entry makes room with a store, `push
+          -- {r3, lr}`, keeps it in memory: the Agda's step 3c, MemDse,
+          -- drops it where the code overwrites it, proved)
+          viaAgda = if not reached && AS.escOk uA dA scA (rmOverlaps rm) savedNs (rmArgRegs rm) (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA regionsA && isJust (AS.slotsRewrite uA dA scA regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA)
                     then Just (AF.framePassA uA dA cfgA cfgD cfgS scA (toInteger entry) (offsetsA offs) rsU (Just (regionsA, AT.MkFrameIO soA goA lsA deadA ownA)) (map blockU bs0))
                     else Nothing
           bsA = map blockU bs1A
@@ -604,16 +618,29 @@ framePassS shared reached rets rm unitBits onStack leaves entry bs0 = (case some
       _ -> or [ exprEscapes x | SomeExpr x <- children e ]
 
 -- | Whether the frame's address escapes other than as the address of one
--- of its own locals (sp0 + c, c on the locals' side of sp0): a pointer that
--- may reach its incoming arguments or return address (`va_start`, the
--- address of a stack parameter, sp0 itself growing down, or arithmetic not
--- known). Under the premise "a pointer stays in its object" (plan 0.16,
--- G3), only such a frame needs its callers' slots in the shared stack.
-argEscapes :: RegModel -> Frame -> Bool
-argEscapes rm fr = any st (concatMap bStmts bs) || or [ ex e | b <- bs, SomeExpr e <- ttermExprs (bTerm b) ]
+-- of its own locals (sp0 + c, c on the locals' side of sp0, past the home
+-- area): a pointer that may reach its incoming arguments or return
+-- address (`va_start`, the address of a stack parameter, sp0 itself
+-- growing down, or arithmetic not known). Under the premise "a pointer
+-- stays in its object" (plan 0.16, G3), only such a frame needs its
+-- callers' slots in the shared stack. The home area: the argument
+-- registers the entry block stores next to sp0, the varargs layout
+-- (AAPCS), one object with the incoming slots (`va_arg` walks from one
+-- into the other); taken here of every such store, a superset of the
+-- Agda's (Slots.agda's homeEdge), so a frame it seeds is one the Agda's
+-- escAbove keeps the incoming slots of in memory too.
+argEscapes :: RegModel -> Int -> Word64 -> Frame -> Bool
+argEscapes rm unitBits entry fr = any st (concatMap bStmts bs) || or [ ex e | b <- bs, SomeExpr e <- ttermExprs (bTerm b) ]
   where
     bs = frAtEntry fr
-    local c = if rmStackDown rm then c < 0 else c >= 0
+    down = rmStackDown rm
+    local c = if down then c < home else c >= home
+    homes = [ (c, unitsIn unitBits (bitsW (widthOf v)))
+            | b <- bs, bStart b == entry, Store a v@(RegE r) <- bStmts b, regName r `elem` rmArgRegs rm, Just c <- [slotOff a] ]
+    home = grow homes (0 :: Integer)
+    grow hs h = case [ if down then c else c + n | (c, n) <- hs, (if down then c + n else c) == h ] of
+      h' : _ -> grow hs h'  -- (each step past one slot: n >= 1)
+      [] -> h
     st s = case s of
       Set r _ | rmVirtual rm (regName r) -> False
       Store a e | isJust (slotOff a) -> ex e

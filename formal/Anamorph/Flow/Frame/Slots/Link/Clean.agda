@@ -41,7 +41,6 @@ open import Anamorph.Flow.Frame.Sp using (SpCfg; slotOff)
 open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
 open import Anamorph.Flow.Frame.Slots.Link.Out cp dn using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Args cp using (noff-nsp)
 open import Anamorph.Flow.Frame.Slots.Ints cp dn using (&&-l; &&-r; all-in)
 open import Anamorph.Flow.Frame.Slots.Sound cp dn using (rw-b)
 open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
@@ -50,12 +49,6 @@ open import Anamorph.Prim using (eqI)
 open import Anamorph.Flow.Cases using (typedE)
 open import Relation.Binary.PropositionalEquality using (refl; sym; trans; subst)
 open import Data.Product.Base using (proj₁; proj₂)
-
-mbF : ∀ {A : Set} (m : HM.Maybe A) (f : A → Bool) → HP.maybe False f m ≡ True → Σ A (λ a → m ≡ HM.Just a)
-mbF (HM.Just a) f h = a , refl
-
-orF : ∀ (a b : Bool) → a ≡ False → (a HP.|| b) ≡ True → b ≡ True
-orF False b e h = h
 
 in-map : ∀ {A B : Set} (f : A → B) (x : A) (xs : List A) → In x xs → In (f x) (HP.map f xs)
 in-map f x (y ∷ xs) in-here     = in-here
@@ -123,28 +116,14 @@ module SlotsClean (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
   -- slot argument's argOkS (its access in a region) at the offset stkOk
   -- reads it at, the slot's name one of a slot (callSlotsOk's slotName1)
 
-  acc2 : ∀ gs a w o (m2 : HM.Maybe Integer) (d : Bool) → HP.maybe False (λ c′ → eqI c′ o) m2 ≡ True
-       → HP.maybe d (λ c′ → typedE a HP.&& accessOk gs c′ (bytesOf w)) m2 ≡ True → accessOk gs o (bytesOf w) ≡ True
-  acc2 gs a w o (HM.Just c′) d h1 h2 = subst (λ z → accessOk gs z (bytesOf w) ≡ True) (eqI-ok′ c′ o h1) (&&-r (typedE a) _ h2)
-
   mkS : Integer HT.× Reg → Arg
   mkS cr = MkArg (HT.snd cr) (MemE (regW (HT.snd cr)) (spPlus sc (HT.fst cr)))
 
   sIn2 : ∀ gs so t c kd (m : HM.Maybe Integer) → m ≡ HM.Just kd
-       → HP.all (argOkS sc gs) (HP.maybe [] (λ k → HP.map (λ cr → MkArg (HT.snd cr) (MemE (regW (HT.snd cr)) (spPlus sc (HT.fst cr)))) (fiStk so t c k)) m) ≡ True
-       → HP.maybe True (λ k → HP.all (λ cr → stkAt sc (HT.fst cr)) (fiStk so t c k)) m ≡ True
-       → HP.maybe (noOwnCall pointed own t) (callSlotsOk push pointed own isC2 so t c) m ≡ True
+       → HP.maybe True (λ k → HP.all (λ cr → stkAt sc (HT.fst cr) HP.&& accessOk gs (HT.fst cr) (bytesOf (regW (HT.snd cr)))) (fiStk so t c k)) m ≡ True
        → ∀ cr → In cr (fiStk so t c kd) → accessOk gs (HT.fst cr) (bytesOf (regW (HT.snd cr))) ≡ True
-  sIn2 gs so t c kd .(HM.Just kd) refl hA hB hC cr i =
-    acc2 gs (spPlus sc (HT.fst cr)) (regW (HT.snd cr)) (HT.fst cr) (slotOff sc (spPlus sc (HT.fst cr))) _
-      (all-in (λ cr′ → stkAt sc (HT.fst cr′)) (fiStk so t c kd) hB i)
-      (orF _ _
-        (noff-nsp (regName (HT.snd cr))
-          (proj₁ (mbF (nameOff (regName (HT.snd cr))) _
-            (all-in (slotName1 push kd c) (fiStk so t c kd) (allL _ (fiStk so t c kd) _ (&&-l (HP.all (slotName1 push kd c) (fiStk so t c kd HP.++ fiGot so t c kd)) _ hC)) i)))
-          (proj₂ (mbF (nameOff (regName (HT.snd cr))) _
-            (all-in (slotName1 push kd c) (fiStk so t c kd) (allL _ (fiStk so t c kd) _ (&&-l (HP.all (slotName1 push kd c) (fiStk so t c kd HP.++ fiGot so t c kd)) _ hC)) i))))
-        (&&-r (depthOk gs (mkS cr)) _ (all-in (argOkS sc gs) (HP.map mkS (fiStk so t c kd)) hA (in-map mkS cr (fiStk so t c kd) i))))
+  sIn2 gs so t c kd .(HM.Just kd) refl hB cr i =
+    &&-r (stkAt sc (HT.fst cr)) _ (all-in (λ cr′ → stkAt sc (HT.fst cr′) HP.&& accessOk gs (HT.fst cr′) (bytesOf (regW (HT.snd cr′)))) (fiStk so t c kd) hB i)
 
   -- each statement of a block of a function of (1): the check's
   okS2 : ∀ (r : C1) f b s → Σ Func (λ f′ → (HM.Just f ≡ HM.Just f′) × (rwOf f′ ≡ HM.Just r)) → In b (fBlocks f) → In s (bStmts b)
@@ -168,9 +147,7 @@ module SlotsClean (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
           → SlotsIn r (t , c , xs)
   slotsIn tv r f e h b bi t c xs rs si hs kd dk cr i =
     sIn2 (HT.fst r) (HT.fst (HT.snd r)) t c kd (depthOf xs) dk
-      (allR (argOkS sc (HT.fst r)) xs (stkArgs sc (HT.fst (HT.snd r)) t c xs)
-        (&&-l (HP.all (argOkS sc (HT.fst r)) (xs HP.++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) _ (&&-r (exprOkS sc (HT.fst r) t) _ (okS tv r f e h b bi (Call t c xs rs) si))))
-      (&&-l (stkOk sc (HT.fst (HT.snd r)) t c xs) _
+      (&&-l (stkOk sc (HT.fst r) (HT.fst (HT.snd r)) t c xs) _
         (&&-r (HP.all (resCode (HT.fst r)) rs) _
           (&&-r (HP.all (argOkS sc (HT.fst r)) (xs HP.++ stkArgs sc (HT.fst (HT.snd r)) t c xs)) _ (&&-r (exprOkS sc (HT.fst r) t) _ (okS tv r f e h b bi (Call t c xs rs) si)))))
-      (&&-r (noStkArgs xs) _ hs) cr i
+      cr i

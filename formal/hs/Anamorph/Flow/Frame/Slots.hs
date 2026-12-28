@@ -268,12 +268,23 @@ accessOk ::
          Integer -> Bool -> [Region] -> Integer -> Integer -> Bool
 accessOk u down gs c n = (<) 0 n && isJust (regionAt u down gs c n)
 
+ownSide :: Integer -> Bool -> Integer -> Integer -> Bool
+ownSide u down c n = if down then (<=) ((+) c n) 0 else (<=) 0 c
+
+memOk :: Integer -> Bool -> [Region] -> Integer -> Integer -> Bool
+memOk u down gs c n
+  = accessOk u down gs c n ||
+      (<) 0 n && ownSide u down c n && all (apart u down c n) gs
+
+readReg :: Integer -> Bool -> [Region] -> Reg -> Bool
+readReg u down gs r = isSp0N u down r || plainReg u down gs r
+
 exprOkS :: Integer -> Bool -> SpCfg -> [Region] -> Expr -> Bool
 exprOkS u down sc gs (MemE w a)
   = maybe (exprOkS u down sc gs a)
-      (\ c -> typedE a && accessOk u down gs c (bytesOf u down w))
+      (\ c -> typedE a && memOk u down gs c (bytesOf u down w))
       (slotOff sc a)
-exprOkS u down _ gs (RegE r) = plainReg u down gs r
+exprOkS u down _ gs (RegE r) = readReg u down gs r
 exprOkS u down _ _ (Const _ _) = True
 exprOkS u down sc gs (Bin _ a b)
   = exprOkS u down sc gs a && exprOkS u down sc gs b
@@ -297,8 +308,7 @@ addrOkS ::
         Integer -> Bool -> SpCfg -> [Region] -> Expr -> Expr -> Bool
 addrOkS u down sc gs a e
   = maybe (exprOkS u down sc gs a)
-      (\ c ->
-         typedE a && accessOk u down gs c (bytesOf u down (widthOf e)))
+      (\ c -> typedE a && memOk u down gs c (bytesOf u down (widthOf e)))
       (slotOff sc a)
 
 depthAt :: Integer -> Bool -> [Region] -> Expr -> Bool
@@ -341,10 +351,16 @@ stkAt u down sc m
 
 stkOk ::
       Integer ->
-        Bool -> SpCfg -> FrameIO -> Expr -> Conv -> [Arg] -> Bool
-stkOk u down sc so t c xs
+        Bool ->
+          SpCfg -> [Region] -> FrameIO -> Expr -> Conv -> [Arg] -> Bool
+stkOk u down sc gs so t c xs
   = maybe True
-      (\ k -> all (\ cr -> stkAt u down sc (fst cr)) (fiStk so t c k))
+      (\ k ->
+         all
+           (\ cr ->
+              stkAt u down sc (fst cr) &&
+                accessOk u down gs (fst cr) (bytesOf u down (regW (snd cr))))
+           (fiStk so t c k))
       (depthOf u down xs)
 
 stmtOkS ::
@@ -357,7 +373,7 @@ stmtOkS u down sc gs so (Call t c xs rs)
   = exprOkS u down sc gs t &&
       all (argOkS u down sc gs) (xs ++ stkArgs u down sc so t c xs) &&
         all (resCode u down gs) rs &&
-          stkOk u down sc so t c xs && gotOk u down gs so t c xs
+          stkOk u down sc gs so t c xs && gotOk u down gs so t c xs
 stmtOkS u down sc gs _ (IfGoto c _) = exprOkS u down sc gs c
 stmtOkS u down sc gs _ (Switch e _) = exprOkS u down sc gs e
 stmtOkS u down _ _ _ Ret = True
@@ -945,4 +961,218 @@ progSlotsOk u down push ns fs
   = distinctI u down (progKeys u down fs) &&
       all (fnSlotsOk u down push fs) fs &&
         namesClean u down ns && all (fnNamesOk u down ns) fs
+
+escs :: Integer -> Bool -> SpCfg -> Expr -> [Maybe Integer]
+escs u down sc e
+  = maybe (escSub u down sc e) (\ c -> [Just c]) (slotOff sc e)
+
+escSub :: Integer -> Bool -> SpCfg -> Expr -> [Maybe Integer]
+escSub u down sc (MemE _ a)
+  = maybe (escs u down sc a) (\ _ -> []) (slotOff sc a)
+escSub u down _ (RegE r)
+  = if isSp0N u down r then [Nothing] else []
+escSub u down _ (Const _ _) = []
+escSub u down sc (Bin _ a b) = escs u down sc a ++ escs u down sc b
+escSub u down sc (Shift _ a b)
+  = escs u down sc a ++ escs u down sc b
+escSub u down sc (Rel _ a b) = escs u down sc a ++ escs u down sc b
+escSub u down sc (Logic _ a b)
+  = escs u down sc a ++ escs u down sc b
+escSub u down sc (Not a) = escs u down sc a
+escSub u down sc (Un _ a) = escs u down sc a
+escSub u down sc (ZExt _ a) = escs u down sc a
+escSub u down sc (SExt _ a) = escs u down sc a
+escSub u down sc (Trunc _ a) = escs u down sc a
+escSub u down sc (Sel c a b)
+  = escs u down sc c ++ escs u down sc a ++ escs u down sc b
+escSub u down _ (Unk _ _) = []
+
+argEscs :: Integer -> Bool -> SpCfg -> Arg -> [Maybe Integer]
+argEscs u down sc x
+  = if (Prelude.==) (regName (argReg x)) "@sp" then [] else
+      escs u down sc (argVal x)
+
+stmtEscs :: Integer -> Bool -> SpCfg -> Stmt -> [Maybe Integer]
+stmtEscs u down sc (Store a e)
+  = maybe (escs u down sc a) (\ _ -> []) (slotOff sc a) ++
+      escs u down sc e
+stmtEscs u down sc (Assign _ e) = escs u down sc e
+stmtEscs u down sc (Call t _ xs _)
+  = escs u down sc t ++ concatMap (argEscs u down sc) xs
+stmtEscs u down sc (IfGoto c _) = escs u down sc c
+stmtEscs u down sc (Switch e _) = escs u down sc e
+stmtEscs u down _ _ = []
+
+blockEscs :: Integer -> Bool -> SpCfg -> Block -> [Maybe Integer]
+blockEscs u down sc b
+  = concatMap (stmtEscs u down sc) (bStmts b) ++
+      concatMap (escs u down sc) (termExprs (bTerm b))
+
+saveSlots ::
+          Integer ->
+            Bool ->
+              SpCfg ->
+                (String -> [String]) ->
+                  [String] -> [String] -> [Stmt] -> [(Integer, W)]
+saveSlots u down sc ov saved done (Store a (RegE r) : ss)
+  = if
+      elem (regName r) saved &&
+        not (any (\ n -> elem n done) (regName r : ov (regName r)))
+      then maybe [] (\ c -> [(c, regW r)]) (slotOff sc a) else []
+      ++ saveSlots u down sc ov saved done ss
+saveSlots u down sc ov saved done (Assign r _ : ss)
+  = saveSlots u down sc ov saved (regName r : done) ss
+saveSlots u down sc ov saved done (Call _ _ _ rs : ss)
+  = saveSlots u down sc ov saved
+      (map (\ x -> regName (resReg x)) rs ++
+         map (\ x -> regName (resVar x)) rs ++ done)
+      ss
+saveSlots u down sc ov saved done (_ : ss)
+  = saveSlots u down sc ov saved done ss
+saveSlots u down _ _ _ _ [] = []
+
+nextEdge ::
+         Integer -> Bool -> [(Integer, W)] -> Integer -> Maybe Integer
+nextEdge u down [] h = Nothing
+nextEdge u down (cw : hs) h
+  = if
+      if down then (==) ((+) (fst cw) (bytesOf u down (snd cw))) h else
+        (==) (fst cw) h
+      then
+      Just
+        (if down then fst cw else (+) (fst cw) (bytesOf u down (snd cw)))
+      else nextEdge u down hs h
+
+growEdge ::
+         Integer ->
+           Bool -> [(Integer, W)] -> [(Integer, W)] -> Integer -> Integer
+growEdge u down hs [] h = h
+growEdge u down hs (_ : fs) h
+  = maybe h (growEdge u down hs fs) (nextEdge u down hs h)
+
+homeSlots ::
+          Integer ->
+            Bool ->
+              SpCfg ->
+                (String -> [String]) ->
+                  [String] -> Integer -> [Block] -> [(Integer, W)]
+homeSlots u down sc ov args ent bs
+  = concatMap
+      (\ b ->
+         if (==) (bStart b) ent then
+           saveSlots u down sc ov args [] (bStmts b) else [])
+      bs
+
+homeEdge ::
+         Integer ->
+           Bool ->
+             SpCfg ->
+               (String -> [String]) -> [String] -> Integer -> [Block] -> Integer
+homeEdge u down sc ov args ent bs
+  = growEdge u down (homeSlots u down sc ov args ent bs)
+      (homeSlots u down sc ov args ent bs)
+      0
+
+escOwnH :: Integer -> Bool -> Integer -> Maybe Integer -> Bool
+escOwnH u down h m
+  = maybe False (\ c -> if down then (<=) ((+) c 1) h else (<=) h c)
+      m
+
+escAbove ::
+         Integer ->
+           Bool ->
+             SpCfg ->
+               (String -> [String]) -> [String] -> Integer -> [Block] -> Bool
+escAbove u down sc ov args ent bs
+  = not
+      (all (escOwnH u down (homeEdge u down sc ov args ent bs))
+         (concatMap (blockEscs u down sc) bs))
+
+regOf :: Integer -> Bool -> Expr -> Maybe Reg
+regOf u down (RegE r) = Just r
+regOf u down _ = Nothing
+
+storeSave ::
+          Integer ->
+            Bool ->
+              SpCfg -> [String] -> Integer -> Region -> Integer -> Stmt -> Bool
+storeSave u down sc saved ent g at (Store a e)
+  = maybe True
+      (\ c ->
+         apart u down c (bytesOf u down (widthOf e)) g ||
+           (==) at ent &&
+             (==) c (rgOff g) &&
+               eqW (widthOf e) (rgW g) &&
+                 maybe False (\ r -> elem (regName r) saved) (regOf u down e))
+      (slotOff sc a)
+storeSave u down sc _ _ g _ (Call t c xs _) = True
+storeSave u down _ _ _ _ _ _ = True
+
+callApart :: Integer -> Bool -> FrameIO -> Region -> Stmt -> Bool
+callApart u down so g (Call t c xs _)
+  = maybe True
+      (\ k ->
+         all
+           (\ cr -> apart u down (fst cr) (bytesOf u down (regW (snd cr))) g)
+           (fiStk so t c k ++ fiGot so t c k))
+      (depthOf u down xs)
+callApart u down _ _ _ = True
+
+saveRg ::
+       Integer ->
+         Bool ->
+           SpCfg ->
+             (String -> [String]) ->
+               [String] -> FrameIO -> Integer -> [Block] -> Region -> Bool
+saveRg u down sc ov saved so ent bs g
+  = ownSide u down (rgOff g) (bytesOf u down (rgW g)) &&
+      any (\ cw -> (==) (fst cw) (rgOff g) && eqW (snd cw) (rgW g))
+        (concatMap
+           (\ b ->
+              if (==) (bStart b) ent then
+                saveSlots u down sc ov saved [] (bStmts b) else [])
+           bs)
+        &&
+        all
+          (\ b ->
+             all
+               (\ s ->
+                  storeSave u down sc saved ent g (bStart b) s &&
+                    callApart u down so g s)
+               (bStmts b))
+          bs
+
+callerSide :: Integer -> Bool -> Region -> Bool
+callerSide u down g
+  = if down then (<=) 0 (rgOff g) else (<=) (rgEnd u down g) 0
+
+escOkOf ::
+        Integer ->
+          Bool ->
+            SpCfg ->
+              (String -> [String]) ->
+                [String] ->
+                  [String] ->
+                    FrameIO ->
+                      Integer -> [Block] -> [Region] -> [Maybe Integer] -> Bool
+escOkOf u down sc ov saved args so ent bs gs es
+  = null es ||
+      all (maybe False (\ c -> all (apart u down c 1) gs)) es &&
+        all
+          (\ g ->
+             saveRg u down sc ov saved so ent bs g ||
+               callerSide u down g &&
+                 all (escOwnH u down (homeEdge u down sc ov args ent bs)) es)
+          gs
+
+escOk ::
+      Integer ->
+        Bool ->
+          SpCfg ->
+            (String -> [String]) ->
+              [String] ->
+                [String] -> FrameIO -> Integer -> [Block] -> [Region] -> Bool
+escOk u down sc ov saved args so ent bs gs
+  = escOkOf u down sc ov saved args so ent bs gs
+      (concatMap (blockEscs u down sc) bs)
 

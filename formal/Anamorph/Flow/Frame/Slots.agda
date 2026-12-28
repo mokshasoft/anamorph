@@ -248,10 +248,30 @@ accessOk : List Region → Integer → Integer → Bool
 accessOk gs c n = ltI 0 n && isJust (regionAt gs c n)
 {-# COMPILE AGDA2HS accessOk #-}
 
--- Every load in the frame fine, and sp0 read nowhere else.
+-- n bytes at c on the frame's own side of sp0 (below it on a stack
+-- growing down): no caller's byte, none of the stale set.
+ownSide : Integer → Integer → Bool
+ownSide c n = if down then leI (addI c n) 0 else leI 0 c
+{-# COMPILE AGDA2HS ownSide #-}
+
+-- An access at sp0 + c: inside one region, or (plan 0.16, G3) apart from
+-- all on the frame's own side, kept as memory (a frame whose address
+-- escapes: its objects stay in the stack).
+memOk : List Region → Integer → Integer → Bool
+memOk gs c n = accessOk gs c n || (ltI 0 n && ownSide c n && all (apart c n) gs)
+{-# COMPILE AGDA2HS memOk #-}
+
+-- A register an expression reads: the code's, or sp0 (a frame address
+-- as a value: both runs' sp0 alike, and the stack discipline keeps what
+-- is reached through it off the regions).
+readReg : List Region → Reg → Bool
+readReg gs r = isSp0N r || plainReg gs r
+{-# COMPILE AGDA2HS readReg #-}
+
+-- Every load in the frame fine.
 exprOkS : SpCfg → List Region → Expr → Bool
-exprOkS sc gs (MemE w a)    = maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf w)) (slotOff sc a)
-exprOkS _ gs (RegE r)       = plainReg gs r
+exprOkS sc gs (MemE w a)    = maybe (exprOkS sc gs a) (λ c → typedE a && memOk gs c (bytesOf w)) (slotOff sc a)
+exprOkS _ gs (RegE r)       = readReg gs r
 exprOkS _ _ (Const _ _)     = True
 exprOkS sc gs (Bin _ a b)   = exprOkS sc gs a && exprOkS sc gs b
 exprOkS sc gs (Shift _ a b) = exprOkS sc gs a && exprOkS sc gs b
@@ -268,7 +288,7 @@ exprOkS _ _ (Unk _ _)       = True
 
 -- A store's address: in the frame and fine, or sp0 nowhere in it.
 addrOkS : SpCfg → List Region → Expr → Expr → Bool
-addrOkS sc gs a e = maybe (exprOkS sc gs a) (λ c → typedE a && accessOk gs c (bytesOf (widthOf e))) (slotOff sc a)
+addrOkS sc gs a e = maybe (exprOkS sc gs a) (λ c → typedE a && memOk gs c (bytesOf (widthOf e))) (slotOff sc a)
 {-# COMPILE AGDA2HS addrOkS #-}
 
 -- A call's depth: a constant (the regions below it are dead after the call:
@@ -313,8 +333,9 @@ stkAt : SpCfg → Integer → Bool
 stkAt sc m = maybe False (λ c → eqI c m) (slotOff sc (spPlus sc m))
 {-# COMPILE AGDA2HS stkAt #-}
 
-stkOk : SpCfg → FrameIO → Expr → Conv → List Arg → Bool
-stkOk sc so t c xs = maybe True (λ k → all (λ cr → stkAt sc (fst cr)) (fiStk so t c k)) (depthOf xs)
+-- (each slot passed in a region: a slot kept as memory is no argument)
+stkOk : SpCfg → List Region → FrameIO → Expr → Conv → List Arg → Bool
+stkOk sc gs so t c xs = maybe True (λ k → all (λ cr → stkAt sc (fst cr) && accessOk gs (fst cr) (bytesOf (regW (snd cr)))) (fiStk so t c k)) (depthOf xs)
 {-# COMPILE AGDA2HS stkOk #-}
 
 stmtOkS : SpCfg → List Region → FrameIO → Stmt → Bool
@@ -322,7 +343,7 @@ stmtOkS sc gs _ (Store a e)       = addrOkS sc gs a e && typedE e && exprOkS sc 
 stmtOkS sc gs _ (Assign r e)      = plainReg gs r && exprOkS sc gs e
 stmtOkS sc gs so (Call t c xs rs)  =
   exprOkS sc gs t && all (argOkS sc gs) (xs ++ stkArgs sc so t c xs)
-  && all (resCode gs) rs && stkOk sc so t c xs && gotOk gs so t c xs
+  && all (resCode gs) rs && stkOk sc gs so t c xs && gotOk gs so t c xs
 stmtOkS sc gs _ (IfGoto c _)      = exprOkS sc gs c
 stmtOkS sc gs _ (Switch e _)      = exprOkS sc gs e
 stmtOkS _ _ _ Ret                  = True
@@ -815,3 +836,148 @@ fnNamesOk ns f = maybe True (λ gso → regionsFresh ns (fst gso)) (snd (snd f))
 progSlotsOk : (Conv → Integer) → List String → List ProgFn → Bool
 progSlotsOk push ns fs = distinctI (progKeys fs) && (all (fnSlotsOk push fs) fs && (namesClean ns && all (fnNamesOk ns) fs))
 {-# COMPILE AGDA2HS progSlotsOk #-}
+
+-- ---------------------------------------------------------------------------
+-- A frame whose address escapes (plan 0.16, G3). Of such a frame the stack
+-- discipline says "a pointer stays in its object" only if no region is
+-- part of a C object: `escOk`, the guard Frame.hs puts before step 3 (not
+-- read by the proof: the premise's meaning). Each address that escapes is
+-- sp0 + c, apart from every region; each region is a save (a callee-saved
+-- register stored at the entry before anything writes it, the region
+-- written by nothing else, no call's slot) or, where every address that
+-- escapes is on the frame's own side, an incoming slot.
+
+-- the frame addresses an expression gives other than to a load or a
+-- store (Nothing: sp0 in arithmetic not known)
+escs : SpCfg → Expr → List (Maybe Integer)
+escSub : SpCfg → Expr → List (Maybe Integer)
+escs sc e = maybe (escSub sc e) (λ c → Just c ∷ []) (slotOff sc e)
+escSub sc (MemE _ a)    = maybe (escs sc a) (λ _ → []) (slotOff sc a)
+escSub _  (RegE r)      = if isSp0N r then Nothing ∷ [] else []
+escSub _  (Const _ _)   = []
+escSub sc (Bin _ a b)   = escs sc a ++ escs sc b
+escSub sc (Shift _ a b) = escs sc a ++ escs sc b
+escSub sc (Rel _ a b)   = escs sc a ++ escs sc b
+escSub sc (Logic _ a b) = escs sc a ++ escs sc b
+escSub sc (Not a)       = escs sc a
+escSub sc (Un _ a)      = escs sc a
+escSub sc (ZExt _ a)    = escs sc a
+escSub sc (SExt _ a)    = escs sc a
+escSub sc (Trunc _ a)   = escs sc a
+escSub sc (Sel c a b)   = escs sc c ++ escs sc a ++ escs sc b
+escSub _  (Unk _ _)     = []
+{-# COMPILE AGDA2HS escs #-}
+{-# COMPILE AGDA2HS escSub #-}
+
+argEscs : SpCfg → Arg → List (Maybe Integer)
+argEscs sc x = if regName (argReg x) == "@sp" then [] else escs sc (argVal x)
+{-# COMPILE AGDA2HS argEscs #-}
+
+stmtEscs : SpCfg → Stmt → List (Maybe Integer)
+stmtEscs sc (Store a e)      = maybe (escs sc a) (λ _ → []) (slotOff sc a) ++ escs sc e
+stmtEscs sc (Assign _ e)     = escs sc e
+stmtEscs sc (Call t _ xs _)  = escs sc t ++ concatMap (argEscs sc) xs
+stmtEscs sc (IfGoto c _)     = escs sc c
+stmtEscs sc (Switch e _)     = escs sc e
+stmtEscs _  _                = []
+{-# COMPILE AGDA2HS stmtEscs #-}
+
+blockEscs : SpCfg → Block → List (Maybe Integer)
+blockEscs sc b = concatMap (stmtEscs sc) (bStmts b) ++ concatMap (escs sc) (termExprs (bTerm b))
+{-# COMPILE AGDA2HS blockEscs #-}
+
+-- the saves at the start of the entry block: each slot (offset, width)
+-- of a callee-saved register stored before anything writes it (`ov`: the
+-- names a name overlaps; `done`: those written so far)
+saveSlots : SpCfg → (String → List String) → List String → List String → List Stmt → List (Integer × W)
+saveSlots sc ov saved done (Store a (RegE r) ∷ ss) =
+  (if elem (regName r) saved && not (any (λ n → elem n done) (regName r ∷ ov (regName r)))
+   then maybe [] (λ c → (c , regW r) ∷ []) (slotOff sc a) else [])
+  ++ saveSlots sc ov saved done ss
+saveSlots sc ov saved done (Assign r _ ∷ ss)        = saveSlots sc ov saved (regName r ∷ done) ss
+saveSlots sc ov saved done (Call _ _ _ rs ∷ ss)     = saveSlots sc ov saved (map (λ x → regName (resReg x)) rs ++ map (λ x → regName (resVar x)) rs ++ done) ss
+saveSlots sc ov saved done (_ ∷ ss)                 = saveSlots sc ov saved done ss
+saveSlots _  _  _     _    []                       = []
+{-# COMPILE AGDA2HS saveSlots #-}
+
+-- The argument registers the entry stores next to sp0 before writing
+-- them: the varargs home area (AAPCS: `va_start` makes it one object with
+-- the incoming slots, and `va_arg` walks from one into the other). Its far
+-- edge, sp0 + it (0: none).
+nextEdge : List (Integer × W) → Integer → Maybe Integer
+nextEdge []        h = Nothing
+nextEdge (cw ∷ hs) h =
+  if (if down then eqI (addI (fst cw) (bytesOf (snd cw))) h else eqI (fst cw) h)
+  then Just (if down then fst cw else addI (fst cw) (bytesOf (snd cw)))
+  else nextEdge hs h
+{-# COMPILE AGDA2HS nextEdge #-}
+
+-- (`fs`: fuel, one step a slot)
+growEdge : List (Integer × W) → List (Integer × W) → Integer → Integer
+growEdge hs []       h = h
+growEdge hs (_ ∷ fs) h = maybe h (growEdge hs fs) (nextEdge hs h)
+{-# COMPILE AGDA2HS growEdge #-}
+
+homeSlots : SpCfg → (String → List String) → List String → Integer → List Block → List (Integer × W)
+homeSlots sc ov args ent bs = concatMap (λ b → if eqI (bStart b) ent then saveSlots sc ov args [] (bStmts b) else []) bs
+{-# COMPILE AGDA2HS homeSlots #-}
+
+homeEdge : SpCfg → (String → List String) → List String → Integer → List Block → Integer
+homeEdge sc ov args ent bs = growEdge (homeSlots sc ov args ent bs) (homeSlots sc ov args ent bs) 0
+{-# COMPILE AGDA2HS homeEdge #-}
+
+-- an escaped address on the frame's own side, past the home area
+escOwnH : Integer → Maybe Integer → Bool
+escOwnH h m = maybe False (λ c → if down then leI (addI c 1) h else leI h c) m
+{-# COMPILE AGDA2HS escOwnH #-}
+
+-- whether an address above sp0, in the home area, or not known escapes:
+-- the incoming slots are then no regions (`args`: the argument registers)
+escAbove : SpCfg → (String → List String) → List String → Integer → List Block → Bool
+escAbove sc ov args ent bs = not (all (escOwnH (homeEdge sc ov args ent bs)) (concatMap (blockEscs sc) bs))
+{-# COMPILE AGDA2HS escAbove #-}
+
+regOf : Expr → Maybe Reg
+regOf (RegE r) = Just r
+regOf _        = Nothing
+{-# COMPILE AGDA2HS regOf #-}
+
+-- a store reaching region g only as one of the entry's saves
+storeSave : SpCfg → List String → Integer → Region → Integer → Stmt → Bool
+storeSave sc saved ent g at (Store a e) =
+  maybe True (λ c → apart c (bytesOf (widthOf e)) g
+                    || (eqI at ent && eqI c (rgOff g) && eqW (widthOf e) (rgW g)
+                        && maybe False (λ r → elem (regName r) saved) (regOf e)))
+        (slotOff sc a)
+storeSave sc _ _ g _ (Call t c xs _) = True
+storeSave _ _ _ _ _ _ = True
+{-# COMPILE AGDA2HS storeSave #-}
+
+-- no call's slot reaching region g
+callApart : FrameIO → Region → Stmt → Bool
+callApart so g (Call t c xs _) = maybe True (λ k → all (λ cr → apart (fst cr) (bytesOf (regW (snd cr))) g) (fiStk so t c k ++ fiGot so t c k)) (depthOf xs)
+callApart _ _ _ = True
+{-# COMPILE AGDA2HS callApart #-}
+
+saveRg : SpCfg → (String → List String) → List String → FrameIO → Integer → List Block → Region → Bool
+saveRg sc ov saved so ent bs g =
+  ownSide (rgOff g) (bytesOf (rgW g))
+  && any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (concatMap (λ b → if eqI (bStart b) ent then saveSlots sc ov saved [] (bStmts b) else []) bs)
+  && all (λ b → all (λ s → storeSave sc saved ent g (bStart b) s && callApart so g s) (bStmts b)) bs
+{-# COMPILE AGDA2HS saveRg #-}
+
+-- a region wholly on the callers' side of sp0
+callerSide : Region → Bool
+callerSide g = if down then leI 0 (rgOff g) else leI (rgEnd g) 0
+{-# COMPILE AGDA2HS callerSide #-}
+
+escOkOf : SpCfg → (String → List String) → List String → List String → FrameIO → Integer → List Block → List Region → List (Maybe Integer) → Bool
+escOkOf sc ov saved args so ent bs gs es =
+  null es
+  || (all (λ m → maybe False (λ c → all (apart c 1) gs) m) es
+      && all (λ g → saveRg sc ov saved so ent bs g || (callerSide g && all (escOwnH (homeEdge sc ov args ent bs)) es)) gs)
+{-# COMPILE AGDA2HS escOkOf #-}
+
+escOk : SpCfg → (String → List String) → List String → List String → FrameIO → Integer → List Block → List Region → Bool
+escOk sc ov saved args so ent bs gs = escOkOf sc ov saved args so ent bs gs (concatMap (blockEscs sc) bs)
+{-# COMPILE AGDA2HS escOk #-}

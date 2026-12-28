@@ -10,8 +10,10 @@
 -- (step 2) by the guard the pipeline's dse has (`kept`: every return gives the results, so dse's
 -- theorem holds without a premise of them), the slots to variables
 -- (step 3, Slots, where Frame.hs gives the frame's regions and the
--- program's check takes the function), and dse twice (step 3b: the saves
--- and the dead writes of the regions' variables). Frame.hs calls it; the
+-- program's check takes the function), the dead stores to memory
+-- dropped (step 3c, MemDse: a frame whose address escapes keeps its
+-- objects in memory), and dse twice (step 3b: the saves and the dead
+-- writes of the regions' variables). Frame.hs calls it; the
 -- analyses (the offsets, the regions, the configurations) are its inputs.
 -- (u: the memory cell's bits; dn: the stack grows down)
 open import Haskell.Prelude hiding (Eq)
@@ -27,7 +29,8 @@ module Anamorph.Flow.Frame.Pass (u : Integer) (dn : Bool) where
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
-open import Anamorph.Flow.Live using (LiveCfg; dse)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; dse)
+open import Anamorph.Flow.Frame.MemDse using (memDseB)
 open import Anamorph.Flow.Pipeline using (kept)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; spRewrite)
 open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
@@ -44,9 +47,9 @@ framePre cfgA cfgD sc entry offs rs bs =
 
 -- Step 3 with its dse, where the function has a frame of its own (case
 -- 1: the program's check takes it) and its slots pass the check.
-frameSlots : LiveCfg → SpCfg → List String → Maybe (List Region × FrameIO) → List Block → List Block
-frameSlots cfgS sc rets fr b2 =
-  maybe b2 (λ gso → maybe b2 (λ b3 → kept True cfgS rets (dse cfgS) (kept True cfgS rets (dse cfgS) b3))
+frameSlots : (String → List String) → LiveCfg → SpCfg → List String → Maybe (List Region × FrameIO) → List Block → List Block
+frameSlots ov cfgS sc rets fr b2 =
+  maybe b2 (λ gso → maybe b2 (λ b3 → kept True cfgS rets (dse cfgS) (kept True cfgS rets (dse cfgS) (memDseB ov b3)))
                                 (slotsRewrite sc (fst gso) (snd gso) b2)) fr
 {-# COMPILE AGDA2HS frameSlots #-}
 
@@ -55,5 +58,5 @@ frameSlots cfgS sc rets fr b2 =
 framePassA : LiveCfg → LiveCfg → LiveCfg → SpCfg → Integer → AddrMap SpAt → List Reg
            → Maybe (List Region × FrameIO) → List Block → List Block
 framePassA cfgA cfgD cfgS sc entry offs rs fr bs =
-  maybe (retsAnn cfgA rs bs) (frameSlots cfgS sc (map regName rs) fr) (framePre cfgA cfgD sc entry offs rs bs)
+  maybe (retsAnn cfgA rs bs) (frameSlots (lcOverlaps cfgA) cfgS sc (map regName rs) fr) (framePre cfgA cfgD sc entry offs rs bs)
 {-# COMPILE AGDA2HS framePassA #-}

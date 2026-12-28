@@ -112,7 +112,7 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
   frame-eq-none : ∀ f → fBlocks (FS.dseF f)
                 ≡ FP.framePassA (ℤC.+_ (suc cp)) dn cfg (cfgDOf f) (cfgSOf (FS.dseF f)) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) HM.Nothing (fBlocks f)
   frame-eq-none f =
-    glue (FP.frameSlots (ℤC.+_ (suc cp)) dn (cfgSOf (FS.dseF f)) sc (map regName (rsOf f))) (λ b → refl)
+    glue (FP.frameSlots (ℤC.+_ (suc cp)) dn (lcOverlaps cfg) (cfgSOf (FS.dseF f)) sc (map regName (rsOf f))) (λ b → refl)
          (retsAnn cfg (rsOf f) (fBlocks f)) HM.Nothing
          (FP.framePre (ℤC.+_ (suc cp)) dn cfg (cfgDOf f) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) (fBlocks f))
          (fBlocks (FS.dseF f)) (FS.pre-eq f) (λ _ → refl)
@@ -205,10 +205,10 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
                ≡ FP.framePassA (ℤC.+_ (suc cp)) dn cfg (cfgDOf f) (cfgSOf (FS.dseF f)) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) fr (fBlocks f)
     frame-eq f fr e1 e2 er =
       trans (FSL.post-eq (FS.dseF f))
-        (trans (cong (λ z → FP.frameSlots (ℤC.+_ (suc cp)) dn (cfgSOf (FS.dseF f)) sc z (SC.frC (FS.dseF f)) (fBlocks (FS.dseF f)))
+        (trans (cong (λ z → FP.frameSlots (ℤC.+_ (suc cp)) dn (lcOverlaps cfg) (cfgSOf (FS.dseF f)) sc z (SC.frC (FS.dseF f)) (fBlocks (FS.dseF f)))
                      (trans (FS.sp-rets (FS.annF f)) (sym er)))
-          (trans (cong (λ z → FP.frameSlots (ℤC.+_ (suc cp)) dn (cfgSOf (FS.dseF f)) sc (map regName (rsOf f)) z (fBlocks (FS.dseF f))) e1)
-            (glue (FP.frameSlots (ℤC.+_ (suc cp)) dn (cfgSOf (FS.dseF f)) sc (map regName (rsOf f))) (λ b → refl)
+          (trans (cong (λ z → FP.frameSlots (ℤC.+_ (suc cp)) dn (lcOverlaps cfg) (cfgSOf (FS.dseF f)) sc (map regName (rsOf f)) z (fBlocks (FS.dseF f))) e1)
+            (glue (FP.frameSlots (ℤC.+_ (suc cp)) dn (lcOverlaps cfg) (cfgSOf (FS.dseF f)) sc (map regName (rsOf f))) (λ b → refl)
                   (retsAnn cfg (rsOf f) (fBlocks f)) fr
                   (FP.framePre (ℤC.+_ (suc cp)) dn cfg (cfgDOf f) sc (fEntry f) (offsOf (FS.annF f)) (rsOf f) (fBlocks f))
                   (fBlocks (FS.dseF f)) (FS.pre-eq f) e2)))
