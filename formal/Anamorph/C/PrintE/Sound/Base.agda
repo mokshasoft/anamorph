@@ -16,10 +16,12 @@ open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _^_; _<_; _∸_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
 open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ to _⊗_)
-open import Data.Nat.Properties using (<⇒<ᵇ; ≤ᵇ⇒≤; ≤⇒≤ᵇ; ^-monoʳ-≤; <-≤-trans; ≮⇒≥; m<n⇒0<n∸m; ∸-monoʳ-≤; m+n∸m≡n; +-identityʳ; ≤-trans; ≤-reflexive; <⇒≤; ≤-refl; n≤1+n; ≤-antisym)
+open import Data.Nat.Properties using (m^n>0; ≤-<-trans; ≤∧≢⇒<; ≡⇒≡ᵇ; <⇒<ᵇ; ≤ᵇ⇒≤; ≤⇒≤ᵇ; ^-monoʳ-≤; <-≤-trans; ≮⇒≥; m<n⇒0<n∸m; ∸-monoʳ-≤; m+n∸m≡n; +-identityʳ; ≤-trans; ≤-reflexive; <⇒≤; ≤-refl; n≤1+n; ≤-antisym)
 open import Data.Integer.Properties using (m-n≡m⊖n; ⊖-<)
 open import Data.Empty using (⊥-elim)
-open import Data.Nat.DivMod using (m<n⇒m%n≡m)
+open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m; m/n<m; n/1≡n; _/_)
+open import Relation.Nullary using (¬_)
+import Data.Sign.Base as Sign
 open import Data.Unit.Base using (tt)
 import Data.Integer.Properties as ℤP
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; sym)
@@ -27,7 +29,7 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; CEnv; var; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN)
+open import Anamorph.Word using (mod2; signed; modulus; andN; tdiv; sdivOf)
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.Slice using (slice)
@@ -459,3 +461,51 @@ lebB (suc x) y = refl
 leF : ∀ W k → k < W → (W ℕ.≤ᵇ k) ≡ false
 leF (suc W) zero    h           = refl
 leF (suc W) (suc k) (ℕ.s≤s h) = trans (sym (lebB W k)) (leF W k h)
+
+-- ---------------------------------------------------------------------------
+-- A signed quotient fits the width (but the most negative by -1, which the
+-- IR leaves undefined)
+
+fitsNeg : ∀ m k → suc k ℕ.≤ 2 ^ m → fits (Ty true (+ suc m)) -[1+ k ] ≡ true
+fitsNeg m k h = cong (λ b → b ∧ (-[1+ k ] ℤ.<ᵇ + (2 ^ m))) (negle (2 ^ m) k h)
+
+fitsNegQ : ∀ m q → q ℕ.≤ 2 ^ m → fits (Ty true (+ suc m)) (Sign.- ℤ.◃ q) ≡ true
+fitsNegQ m zero    h = nn-fits true m 0 (m^n>0 2 m)
+fitsNegQ m (suc k) h = fitsNeg m k h
+
+fitsPosQ : ∀ m q → q < 2 ^ m → fits (Ty true (+ suc m)) (Sign.+ ℤ.◃ q) ≡ true
+fitsPosQ m q h = subst (λ z → fits (Ty true (+ suc m)) z ≡ true) (sym (ℤP.+◃n≡+n q)) (nn-fits true m q h)
+
+fitsIn+ : ∀ m n → fits (Ty true (+ suc m)) (+ n) ≡ true → n < 2 ^ m
+fitsIn+ m n h = lt-T n (2 ^ m) (∧-r h)
+
+fitsIn- : ∀ m n → fits (Ty true (+ suc m)) -[1+ n ] ≡ true → suc n ℕ.≤ 2 ^ m
+fitsIn- m n h = negle⁻ (2 ^ m) n (∧-l h)
+
+≡ᵇF : ∀ a b → (a ℕ.≡ᵇ b) ≡ false → ¬ (a ≡ b)
+≡ᵇF a .a e refl = F-T (a ℕ.≡ᵇ a) e (≡⇒≡ᵇ a a refl)
+
+just-inj0 : ∀ {A : Set} {a b : A} → just a ≡ just b → a ≡ b
+just-inj0 refl = refl
+
+-- (-[1+ n] / -1: n + 1, which fits where it is not 2^m)
+minSel : ∀ m n x → fits (Ty true (+ suc m)) -[1+ n ] ≡ true → ∀ b → (suc n ℕ.≡ᵇ 2 ^ m) ≡ b →
+         (if b then nothing else just (mod2 (suc m) (tdiv -[1+ n ] -[1+ 0 ]))) ≡ just x →
+         (fits (Ty true (+ suc m)) (tdiv -[1+ n ] -[1+ 0 ]) ≡ true) ⊗ (mod2 (suc m) (tdiv -[1+ n ] -[1+ 0 ]) ≡ x)
+minSel m n x ha true  eb ()
+minSel m n x ha false eb e =
+  fitsPosQ m (suc n / 1) (subst (_< 2 ^ m) (sym (n/1≡n (suc n))) (≤∧≢⇒< (fitsIn- m n ha) (≡ᵇF (suc n) (2 ^ m) eb))) , just-inj0 e
+
+sdivFits : ∀ m sa sb x → fits (Ty true (+ suc m)) sa ≡ true → sdivOf tdiv (suc m) sa sb ≡ just x →
+           (fits (Ty true (+ suc m)) (tdiv sa sb) ≡ true) ⊗ (mod2 (suc m) (tdiv sa sb) ≡ x)
+sdivFits m sa       (+ zero)       x ha ()
+sdivFits m (+ n)    -[1+ zero ]    x ha e =
+  fitsNegQ m (n / 1) (<⇒≤ (≤-<-trans (m/n≤m n 1) (fitsIn+ m n ha))) , just-inj0 e
+sdivFits m -[1+ n ] -[1+ zero ]    x ha e = minSel m n x ha (suc n ℕ.≡ᵇ 2 ^ m) refl e
+sdivFits m (+ n)    (+ suc d)      x ha e = fitsPosQ m (n / suc d) (≤-<-trans (m/n≤m n (suc d)) (fitsIn+ m n ha)) , just-inj0 e
+sdivFits m (+ n)    -[1+ suc d ]   x ha e =
+  fitsNegQ m (n / suc (suc d)) (<⇒≤ (≤-<-trans (m/n≤m n (suc (suc d))) (fitsIn+ m n ha))) , just-inj0 e
+sdivFits m -[1+ n ] (+ suc d)      x ha e = fitsNegQ m (suc n / suc d) (≤-trans (m/n≤m (suc n) (suc d)) (fitsIn- m n ha)) , just-inj0 e
+sdivFits m -[1+ n ] -[1+ suc d ]   x ha e =
+  fitsPosQ m (suc n / suc (suc d)) (<-≤-trans (m/n<m (suc n) (suc (suc d)) (ℕ.s≤s (ℕ.s≤s ℕ.z≤n))) (fitsIn- m n ha)) , just-inj0 e
+

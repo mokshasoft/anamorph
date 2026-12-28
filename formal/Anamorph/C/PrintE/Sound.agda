@@ -30,7 +30,7 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ)
+open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; sdivOf; sdiv)
 open import Data.Nat.Base using (_/_)
 open import Data.Nat.Properties using (m^n≢0)
 open import Anamorph.Word.BitLaws using (mod2-andN)
@@ -956,3 +956,69 @@ module Meaning (j : ℕ) (ρ : CEnv) where
        (promote-sh j false m) (suc m , refl)
        (subst (λ U → loadX m r < 2 ^ ℤ.∣ tbits U ∣) (sym (promote-eq j false (suc m)))
               (mod2-< ℤ.∣ tbits (prom (suc j) (tU m)) ∣ (num (tU m) r)))
+
+  -- ---------------------------------------------------------------------------
+  -- Signed division: of the values as signed numbers of their width m + 1,
+  -- in the promoted type (C's / truncates, as the IR's sdiv)
+
+  arithDiv : ∀ t w a b x → sdivOf tdiv w a b ≡ just x → CS.arith CDiv t a b ≡ result t (tdiv a b)
+  arithDiv t w a (+ zero)    x ()
+  arithDiv t w a (+ suc d)   x e = refl
+  arithDiv t w a -[1+ d ]    x e = refl
+
+  -- (an operand cast to the signed type of the width, read in the promoted
+  -- type T: its signed value)
+  sNum : ∀ m w2 v p (o : Ok (suc m) v p) → prom (suc j) (tS m) ≡ Ty true (+ suc w2) →
+         num (Ty true (+ suc w2)) (cast (Ty true (+ suc w2)) (Ty true (+ suc w2)) (castXS m p o)) ≡ signed (suc m) v
+  sNum m w2 v p o Tq =
+    trans (num-conv-sh (Ty true (+ suc w2)) (true , w2 , refl) (num (Ty true (+ suc w2)) (castXS m p o))
+             (fitsSh (Ty true (+ suc w2)) (true , w2 , refl) (castXS m p o)
+                (subst (λ U → castXS m p o < 2 ^ ℤ.∣ tbits U ∣) (trans (promote-eq j true (suc m)) Tq) (Ok.okXlt (castS-ok m v p o)))))
+          (trans (cong (λ U → num U (castXS m p o)) (sym (trans (promote-eq j true (suc m)) Tq))) (numXS m v p o))
+
+  sdivCore : ∀ m w2 va vb pa pb x → prom (suc j) (tS m) ≡ Ty true (+ suc w2) →
+             (oa : Ok (suc m) va pa) (ob : Ok (suc m) vb pb) →
+             sdivOf tdiv (suc m) (signed (suc m) va) (signed (suc m) vb) ≡ just x →
+             fits (Ty true (+ suc w2)) (tdiv (signed (suc m) va) (signed (suc m) vb)) ≡ true →
+             mod2 (suc m) (tdiv (signed (suc m) va) (signed (suc m) vb)) ≡ x →
+             Ok (suc m) x (MkP (EBin CDiv (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) (Ty true (+ suc w2)) true (+ suc w2))
+  sdivCore m w2 va vb pa pb x Tq oa ob e fT ex =
+    ok (trans (cong (λ U → common U U) Tq) (commonSame (Ty true (+ suc w2)) (true , w2 , refl)))
+       (mod2 (suc w2) (tdiv (signed (suc m) va) (signed (suc m) vb)))
+       (trans (cong₂ (λ ma mb → ma >>= λ x1 → mb >>= λ y1 →
+                        CS.arith CDiv (common (prom (suc j) (tS m)) (prom (suc j) (tS m)))
+                          (num (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (cast (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (prom (suc j) (tS m)) x1))
+                          (num (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (cast (common (prom (suc j) (tS m)) (prom (suc j) (tS m))) (prom (suc j) (tS m)) y1)))
+                     (Ok.okEv (castS-ok m va pa oa)) (Ok.okEv (castS-ok m vb pb ob)))
+       (trans (cong (λ U → CS.arith CDiv (common U U) (num (common U U) (cast (common U U) U (castXS m pa oa)))
+                                                      (num (common U U) (cast (common U U) U (castXS m pb ob)))) Tq)
+       (trans (cong (λ C → CS.arith CDiv C (num C (cast C (Ty true (+ suc w2)) (castXS m pa oa))) (num C (cast C (Ty true (+ suc w2)) (castXS m pb ob))))
+                    (commonSame (Ty true (+ suc w2)) (true , w2 , refl)))
+       (trans (cong₂ (CS.arith CDiv (Ty true (+ suc w2))) (sNum m w2 va pa oa Tq) (sNum m w2 vb pb ob Tq))
+       (trans (arithDiv (Ty true (+ suc w2)) (suc m) (signed (suc m) va) (signed (suc m) vb) x e)
+              (cong (λ b → if b then just (conv (Ty true (+ suc w2)) (tdiv (signed (suc m) va) (signed (suc m) vb))) else nothing) fT))))))
+       (trans (cong (mod2 (suc m)) (num-conv-sh (Ty true (+ suc w2)) (true , w2 , refl) _ fT)) ex)
+       (trans (cong (fits (Ty true (+ suc w2))) (num-conv-sh (Ty true (+ suc w2)) (true , w2 , refl) _ fT)) fT)
+       (true , w2 , refl) (suc w2 , refl) (mod2-< (suc w2) (tdiv (signed (suc m) va) (signed (suc m) vb)))
+
+  SDivP : ℕ → P → P → P
+  SDivP m pa pb = MkP (EBin CDiv (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m)))
+
+  sdivSel : ∀ m va vb pa pb x → (oa : Ok (suc m) va pa) (ob : Ok (suc m) vb pb) → sdiv (suc m) va vb ≡ just x →
+            ∀ b → (m ℕ.<ᵇ j) ≡ b → Ok (suc m) x (SDivP m pa pb)
+  sdivSel m va vb pa pb x oa ob e true eb =
+    subst (Ok (suc m) x) (cong (λ U → MkP (EBin CDiv (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) U true (tbits U))
+                               (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb))))
+          (sdivCore m j va vb pa pb x (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb) oa ob e
+                    (widen j true m _ (<ᵇ⇒< m j (T≡ _ eb)) (proj₁ (sdivFits m (signed (suc m) va) (signed (suc m) vb) x (signed-fits m va (ok-< oa)) e)))
+                    (proj₂ (sdivFits m (signed (suc m) va) (signed (suc m) vb) x (signed-fits m va (ok-< oa)) e)))
+  sdivSel m va vb pa pb x oa ob e false eb =
+    subst (Ok (suc m) x) (cong (λ U → MkP (EBin CDiv (ECast (tS m) (pe pa)) (ECast (tS m) (pe pb))) U true (tbits U))
+                               (sym (trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb))))
+          (sdivCore m m va vb pa pb x (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) eb) oa ob e
+                    (proj₁ (sdivFits m (signed (suc m) va) (signed (suc m) vb) x (signed-fits m va (ok-< oa)) e))
+                    (proj₂ (sdivFits m (signed (suc m) va) (signed (suc m) vb) x (signed-fits m va (ok-< oa)) e)))
+
+  sdiv-ok : ∀ m va vb pa pb x → (oa : Ok (suc m) va pa) (ob : Ok (suc m) vb pb) → sdiv (suc m) va vb ≡ just x →
+            Ok (suc m) x (SDivP m pa pb)
+  sdiv-ok m va vb pa pb x oa ob e = sdivSel m va vb pa pb x oa ob e (m ℕ.<ᵇ j) refl

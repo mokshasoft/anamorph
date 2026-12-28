@@ -215,16 +215,18 @@ relC Ge  = Just (CGe , True)
 relC (FpIs _) = Nothing
 {-# COMPILE AGDA2HS relC #-}
 
-binC : BinOp → Maybe (COp × Bool)
-binC Add    = Just (CAdd , False)
-binC Sub    = Just (CSub , False)
-binC Mul    = Just (CMul , False)
-binC And    = Just (CAnd , False)
-binC Or     = Just (COr , False)
-binC Xor    = Just (CXor , False)
-binC UDiv   = Just (CDiv , True)
-binC UMod   = Just (CMod , True)
-binC SDiv   = Nothing
+-- (each operator's C operator, and its kind: modulo 2^n, an unsigned
+-- division, a signed one)
+binC : BinOp → Maybe (COp × (Bool × Bool))
+binC Add    = Just (CAdd , (False , False))
+binC Sub    = Just (CSub , (False , False))
+binC Mul    = Just (CMul , (False , False))
+binC And    = Just (CAnd , (False , False))
+binC Or     = Just (COr , (False , False))
+binC Xor    = Just (CXor , (False , False))
+binC UDiv   = Just (CDiv , (True , False))
+binC UMod   = Just (CMod , (True , False))
+binC SDiv   = Just (CDiv , (True , True))
 binC SMod   = Nothing
 binC UMulHi = Nothing
 binC SMulHi = Nothing
@@ -237,9 +239,17 @@ divP : COp → Integer → Integer → P → P → P
 divP o ib n a b = MkP (EBin o (ECast (wideTy n) (pe (exactP ib n a))) (ECast (wideTy n) (pe (exactP ib n b)))) (wideTy n) False n
 {-# COMPILE AGDA2HS divP #-}
 
--- (the operator: modulo 2^n, or a division)
-binP : Integer → COp × Bool → Integer → P → P → P
-binP ib cb n a b = if snd cb then divP (fst cb) ib n a b else modP (fst cb) n a b
+-- A signed quotient: of the values as signed numbers of the width (8 bits
+-- or more), in its promoted type (C's / truncates, as the IR's).
+sdivP : Integer → Integer → P → P → P
+sdivP ib n a b = MkP (EBin CDiv (ECast (Ty True n) (pe a)) (ECast (Ty True n) (pe b))) (promote ib (Ty True n)) True (bits (promote ib (Ty True n)))
+{-# COMPILE AGDA2HS sdivP #-}
+
+binP : Integer → COp × (Bool × Bool) → Integer → P → P → Maybe P
+binP ib cb n a b =
+  if fst (snd cb)
+  then (if snd (snd cb) then (if eqI n 1 then Nothing else Just (sdivP ib n a b)) else Just (divP (fst cb) ib n a b))
+  else Just (modP (fst cb) n a b)
 {-# COMPILE AGDA2HS binP #-}
 
 -- (a comparison of two printed operands of width n)
@@ -254,7 +264,7 @@ prE : PCfg → Expr → Maybe P
 prE c (Const w k)     = Just (constP (pib c) w k)
 prE c (RegE r)        = Just (regP c r)
 prE c (Bin o a b)     =
-  binC o >>= λ cb → prE c a >>= λ pa → prE c b >>= λ pb → Just (binP (pib c) cb (wBits (widthOf a)) pa pb)
+  binC o >>= λ cb → prE c a >>= λ pa → prE c b >>= λ pb → binP (pib c) cb (wBits (widthOf a)) pa pb
 prE c (Rel o a b)     =
   relC o >>= λ os → prE c a >>= λ pa → prE c b >>= λ pb →
     (if snd os && eqI (wBits (widthOf a)) 1 then Nothing

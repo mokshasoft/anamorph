@@ -181,16 +181,16 @@ relC Le = Just (CLe, True)
 relC Ge = Just (CGe, True)
 relC (FpIs _) = Nothing
 
-binC :: BinOp -> Maybe (COp, Bool)
-binC Add = Just (CAdd, False)
-binC Sub = Just (CSub, False)
-binC Mul = Just (CMul, False)
-binC And = Just (CAnd, False)
-binC Or = Just (COr, False)
-binC Xor = Just (CXor, False)
-binC UDiv = Just (CDiv, True)
-binC UMod = Just (CMod, True)
-binC SDiv = Nothing
+binC :: BinOp -> Maybe (COp, (Bool, Bool))
+binC Add = Just (CAdd, (False, False))
+binC Sub = Just (CSub, (False, False))
+binC Mul = Just (CMul, (False, False))
+binC And = Just (CAnd, (False, False))
+binC Or = Just (COr, (False, False))
+binC Xor = Just (CXor, (False, False))
+binC UDiv = Just (CDiv, (True, False))
+binC UMod = Just (CMod, (True, False))
+binC SDiv = Just (CDiv, (True, True))
 binC SMod = Nothing
 binC UMulHi = Nothing
 binC SMulHi = Nothing
@@ -205,9 +205,22 @@ divP o ib n a b
       False
       n
 
-binP :: Integer -> (COp, Bool) -> Integer -> P -> P -> P
+sdivP :: Integer -> Integer -> P -> P -> P
+sdivP ib n a b
+  = MkP
+      (EBin CDiv (ECast (Ty True n) (pe a)) (ECast (Ty True n) (pe b)))
+      (promote ib (Ty True n))
+      True
+      (bits (promote ib (Ty True n)))
+
+binP ::
+     Integer -> (COp, (Bool, Bool)) -> Integer -> P -> P -> Maybe P
 binP ib cb n a b
-  = if snd cb then divP (fst cb) ib n a b else modP (fst cb) n a b
+  = if fst (snd cb) then
+      if snd (snd cb) then
+        if (==) n 1 then Nothing else Just (sdivP ib n a b) else
+        Just (divP (fst cb) ib n a b)
+      else Just (modP (fst cb) n a b)
 
 relP :: Integer -> Integer -> COp -> Bool -> P -> P -> P
 relP ib n o sg a b
@@ -221,8 +234,7 @@ prE c (RegE r) = Just (regP c r)
 prE c (Bin o a b)
   = do cb <- binC o
        pa <- prE c a
-       pb <- prE c b
-       Just (binP (pib c) cb (wBits (widthOf a)) pa pb)
+       prE c b >>= binP (pib c) cb (wBits (widthOf a)) pa
 prE c (Rel o a b)
   = do os <- relC o
        pa <- prE c a
