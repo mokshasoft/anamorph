@@ -11,7 +11,9 @@ module Disasm.Decompile.CText
 
 import           Anamorph.C.Syntax
   ( CE(EBin, ECast, ELit, ELoad, ESel, EUn, EVar)
-  , COp(CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLOr, CLe, CLt, CMod, CMul, CNe, COr, CShl, CShr, CSub, CXor)
+  , COp
+        ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
+          CSub, CXor )
   , CTy(Ty)
   , CUop(CInv, CNeg, CNot)
   )
