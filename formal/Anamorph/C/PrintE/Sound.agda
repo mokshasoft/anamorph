@@ -10,7 +10,8 @@
 -- the printer gives it. Built up piece by piece; first the literals.
 module Anamorph.C.PrintE.Sound where
 
-open import Data.Bool.Base using (Bool; true; false; T; _∧_; if_then_else_)
+
+open import Data.Bool.Base using (Bool; true; false; T; _∧_; if_then_else_; not)
 open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _^_; _<_; _∸_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
@@ -25,7 +26,7 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; CEnv; var; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN)
+open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext)
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.Slice using (slice)
@@ -33,7 +34,7 @@ open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; ECast; EBin; COp; CAnd)
+open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -41,371 +42,7 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.EvalI.Model using (modI-pos; pow2-pos)
 open import Anamorph.Prim using (modI; pow2; leI; eqI)
 
--- ---------------------------------------------------------------------------
--- Literals
-
--- (a test that holds, as an equation)
-T-true : ∀ b → T b → b ≡ true
-T-true true _ = refl
-
--- (a test that fails cannot hold)
-F-T : ∀ {A : Set} b → b ≡ false → T b → A
-F-T true () _
-F-T false _ ()
-
--- (a negative number is at most any natural one)
-neg-le : ∀ n k → (ℤ.- (+ n) ℤ.≤ᵇ + k) ≡ true
-neg-le zero    k = refl
-neg-le (suc n) k = refl
-
--- The type litTy picks holds the number, by litTy's three tests.
-litSel : ∀ j k → k < 2 ^ 64 → ∀ b1 b2 b3 →
-         (k ℕ.<ᵇ 2 ^ j) ≡ b1 → (k ℕ.<ᵇ 2 ^ suc j) ≡ b2 → (k ℕ.<ᵇ 2 ^ 63) ≡ b3 →
-         fits (HP.if b1 then Ty true (+ suc j) else (HP.if b2 then Ty false (+ suc j)
-               else (HP.if b3 then Ty true (+ 64) else Ty false (+ 64)))) (+ k) ≡ true
-litSel j k h true  b2    b3    e1 e2 e3 = trans (cong (_∧ (k ℕ.<ᵇ 2 ^ j)) (neg-le (2 ^ j) k)) e1
-litSel j k h false true  b3    e1 e2 e3 = e2
-litSel j k h false false true  e1 e2 e3 = trans (cong (_∧ (k ℕ.<ᵇ 2 ^ 63)) (neg-le (2 ^ 63) k)) e3
-litSel j k h false false false e1 e2 e3 = T-true (k ℕ.<ᵇ 2 ^ 64) (<⇒<ᵇ h)
-
--- So: the literal litTy types holds k (int of suc j bits).
-litFits : ∀ j k → k < 2 ^ 64 → fits (litTy (+ suc j) (+ k)) (+ k) ≡ true
-litFits j k h = litSel j k h (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) (k ℕ.<ᵇ 2 ^ 63) refl refl refl
-
--- And its number, read back at that type, is k: the literal means k.
-litNumSel : ∀ j k → (h : k < 2 ^ 64) → ∀ b1 b2 b3 →
-            (e1 : (k ℕ.<ᵇ 2 ^ j) ≡ b1) → (e2 : (k ℕ.<ᵇ 2 ^ suc j) ≡ b2) → (e3 : (k ℕ.<ᵇ 2 ^ 63) ≡ b3) →
-            let t = HP.if b1 then Ty true (+ suc j) else (HP.if b2 then Ty false (+ suc j)
-                    else (HP.if b3 then Ty true (+ 64) else Ty false (+ 64)))
-            in num t (conv t (+ k)) ≡ + k
-litNumSel j k h true  b2    b3    e1 e2 e3 = num-conv true  j  (+ k) (litSel j k h true  b2    b3    e1 e2 e3)
-litNumSel j k h false true  b3    e1 e2 e3 = num-conv false j  (+ k) (litSel j k h false true  b3    e1 e2 e3)
-litNumSel j k h false false true  e1 e2 e3 = num-conv true  63 (+ k) (litSel j k h false false true  e1 e2 e3)
-litNumSel j k h false false false e1 e2 e3 = num-conv false 63 (+ k) (litSel j k h false false false e1 e2 e3)
-
-litNum : ∀ j k → k < 2 ^ 64 → num (litTy (+ suc j) (+ k)) (conv (litTy (+ suc j) (+ k)) (+ k)) ≡ + k
-litNum j k h = litNumSel j k h (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) (k ℕ.<ᵇ 2 ^ 63) refl refl refl
-
--- ---------------------------------------------------------------------------
--- Constants
-
-wBits-ok : ∀ w → wBits w ≡ + bits w
-wBits-ok W1  = refl
-wBits-ok W8  = refl
-wBits-ok W16 = refl
-wBits-ok W32 = refl
-wBits-ok W64 = refl
-
-bits-64 : ∀ w → bits w ℕ.≤ 64
-bits-64 W1  = ≤ᵇ⇒≤ 1 64 tt
-bits-64 W8  = ≤ᵇ⇒≤ 8 64 tt
-bits-64 W16 = ≤ᵇ⇒≤ 16 64 tt
-bits-64 W32 = ≤ᵇ⇒≤ 32 64 tt
-bits-64 W64 = ≤ᵇ⇒≤ 64 64 tt
-
--- (a value of a width is below 2^64)
-below64 : ∀ w n → n < 2 ^ bits w → n < 2 ^ 64
-below64 w n h = <-≤-trans h (^-monoʳ-≤ 2 (bits-64 w))
-
--- A typed constant is reduced already: constP's modI keeps it.
-modW : ∀ w n → n < 2 ^ bits w → modI (+ n) (pow2 (wBits w)) ≡ + n
-modW w n h = trans (cong (λ b → modI (+ n) (pow2 b)) (wBits-ok w))
-                   (trans (modI-pos (+ n) (2 ^ bits w) ⦃ pow2-pos (bits w) ⦄)
-                          (cong +_ (m<n⇒m%n≡m ⦃ pow2-pos (bits w) ⦄ h)))
-
--- So the constant is printed as the literal of n, of litTy's type.
-const-pe : ∀ ib w n → n < 2 ^ bits w → pe (constP ib w (+ n)) ≡ ELit (+ n) (litTy ib (+ n))
-const-pe ib w n h = cong (λ z → ELit z (litTy ib z)) (modW w n h)
-
-const-pt : ∀ ib w n → n < 2 ^ bits w → pt (constP ib w (+ n)) ≡ litTy ib (+ n)
-const-pt ib w n h = cong (litTy ib) (modW w n h)
-
--- ---------------------------------------------------------------------------
--- Ranges
-
--- (a value of w bits fits the unsigned type of w bits)
-ufits : ∀ w n → n < 2 ^ bits w → fits (Ty false (wBits w)) (+ n) ≡ true
-ufits w n h = T-true (n ℕ.<ᵇ 2 ^ ℤ.∣ wBits w ∣) (<⇒<ᵇ (subst (λ b → n < 2 ^ b) (sym (cong ℤ.∣_∣ (wBits-ok w))) h))
-
--- (a false test, as the order it gives)
-F-ge : ∀ x a → (x ℕ.<ᵇ a) ≡ false → a ℕ.≤ x
-F-ge x a e = ≮⇒≥ (λ lt → F-T (x ℕ.<ᵇ a) e (<⇒<ᵇ lt))
-
--- (two negative numbers in the signed range)
-negs : ∀ a d → 1 ℕ.≤ d → d ℕ.≤ a →
-       ((ℤ.- (+ a)) ℤ.≤ᵇ (ℤ.- (+ d))) ∧ ((ℤ.- (+ d)) ℤ.<ᵇ (+ a)) ≡ true
-negs (suc a) (suc d) _ le = cong (_∧ true) (T-true (d ℕ.≤ᵇ a) (≤⇒≤ᵇ (ℕ.s≤s⁻¹ le)))
-
--- (2^(u+1) - 2^u is 2^u)
-dbl : ∀ y → 2 ℕ.* y ∸ y ≡ y
-dbl y = trans (m+n∸m≡n y (y ℕ.+ 0)) (+-identityʳ y)
-
-signedSel : ∀ u x → x < 2 ^ suc u → ∀ b → (x ℕ.<ᵇ 2 ^ u) ≡ b →
-            fits (Ty true (+ suc u)) (if b then + x else + x ℤ.- + modulus (suc u)) ≡ true
-signedSel u x h true  e = trans (cong (_∧ (x ℕ.<ᵇ 2 ^ u)) (neg-le (2 ^ u) x)) e
-signedSel u x h false e =
-  trans (cong (fits (Ty true (+ suc u))) (trans (m-n≡m⊖n x (2 ^ suc u)) (⊖-< h)))
-        (negs (2 ^ u) (2 ^ suc u ∸ x) (m<n⇒0<n∸m h)
-              (≤-trans (∸-monoʳ-≤ (2 ^ suc u) (F-ge x (2 ^ u) e)) (≤-reflexive (dbl (2 ^ u)))))
-
--- A signed number of a width is in the signed type's range.
-signed-fits : ∀ u x → x < 2 ^ suc u → fits (Ty true (+ suc u)) (signed (suc u) x) ≡ true
-signed-fits u x h = signedSel u x h (x ℕ.<ᵇ 2 ^ u) refl
-
--- (a negative number in a signed range, both ways)
-negle : ∀ a k → suc k ℕ.≤ a → (ℤ.- (+ a) ℤ.≤ᵇ -[1+ k ]) ≡ true
-negle (suc a) k h = T-true (k ℕ.≤ᵇ a) (≤⇒≤ᵇ (ℕ.s≤s⁻¹ h))
-
-negle⁻ : ∀ a k → (ℤ.- (+ a) ℤ.≤ᵇ -[1+ k ]) ≡ true → suc k ℕ.≤ a
-negle⁻ zero    k ()
-negle⁻ (suc a) k h = ℕ.s≤s (le-T k a h)
-
--- A number that fits a type fits a wider int.
-widen : ∀ j s m z → m < j → fits (Ty s (+ suc m)) z ≡ true → fits (Ty true (+ suc j)) z ≡ true
-widen j false m (+ n)     lt h = trans (cong (_∧ (n ℕ.<ᵇ 2 ^ j)) (neg-le (2 ^ j) n))
-                                       (T-true _ (<⇒<ᵇ (<-≤-trans (lt-T n (2 ^ suc m) h) (^-monoʳ-≤ 2 lt))))
-widen j false m -[1+ k ]  lt ()
-widen j true  m (+ n)     lt h = trans (cong (_∧ (n ℕ.<ᵇ 2 ^ j)) (neg-le (2 ^ j) n))
-                                       (T-true _ (<⇒<ᵇ (<-≤-trans (lt-T n (2 ^ m) (∧-r h)) (^-monoʳ-≤ 2 (<⇒≤ lt)))))
-widen j true  m -[1+ k ]  lt h = cong (_∧ true) (negle (2 ^ j) k (≤-trans (negle⁻ (2 ^ m) k (∧-l h)) (^-monoʳ-≤ 2 (<⇒≤ lt))))
-
-promSel : ∀ j s m z → fits (Ty s (+ suc m)) z ≡ true → ∀ b → (m ℕ.<ᵇ j) ≡ b →
-          fits (if b then Ty true (+ suc j) else Ty s (+ suc m)) z ≡ true
-promSel j s m z h true  e = widen j s m z (lt-T m j e) h
-promSel j s m z h false e = h
-
--- So promotion keeps a number that fits.
-prom-fits : ∀ j s m z → fits (Ty s (+ suc m)) z ≡ true → fits (prom (suc j) (Ty s (+ suc m))) z ≡ true
-prom-fits j s m z h = promSel j s m z h (m ℕ.<ᵇ j) refl
-
--- A type's number of a pattern fits the type.
-num-fits : ∀ s m x → x < 2 ^ suc m → fits (Ty s (+ suc m)) (num (Ty s (+ suc m)) x) ≡ true
-num-fits false m x h = T-true (x ℕ.<ᵇ 2 ^ suc m) (<⇒<ᵇ h)
-num-fits true  m x h = signed-fits m x h
-
--- (the compiled if is the standard one)
-hif : ∀ {A : Set} b (x y : A) → (HP.if b then x else y) ≡ (if b then x else y)
-hif true  x y = refl
-hif false x y = refl
-
--- The printer's promotion is C's.
-promote-eq : ∀ j s m → promote (+ suc j) (Ty s (+ m)) ≡ prom (suc j) (Ty s (+ m))
-promote-eq j s m = hif (m ℕ.<ᵇ suc j) (Ty true (+ suc j)) (Ty s (+ m))
-
-promNumSel : ∀ j s m z → fits (Ty s (+ suc m)) z ≡ true → ∀ b → (m ℕ.<ᵇ j) ≡ b →
-             num (if b then Ty true (+ suc j) else Ty s (+ suc m)) (conv (if b then Ty true (+ suc j) else Ty s (+ suc m)) z) ≡ z
-promNumSel j s m z h true  e = num-conv true j z (widen j s m z (lt-T m j e) h)
-promNumSel j s m z h false e = num-conv s m z h
-
--- A number that fits, converted to its promoted type and read back.
-promNum : ∀ j s m z → fits (Ty s (+ suc m)) z ≡ true →
-          num (prom (suc j) (Ty s (+ suc m))) (conv (prom (suc j) (Ty s (+ suc m))) z) ≡ z
-promNum j s m z h = promNumSel j s m z h (m ℕ.<ᵇ j) refl
-
--- (a bound on a smaller power)
-up : ∀ {u a b} → u < 2 ^ a → a ℕ.≤ b → u < 2 ^ b
-up h le = <-≤-trans h (^-monoʳ-≤ 2 le)
-
--- (the compiled && is the standard ∧)
-and-eq : ∀ s t → (s HP.&& t) ≡ (s ∧ t)
-and-eq true  t = refl
-and-eq false t = refl
-
--- The printer's usual arithmetic conversions are C's.
-commonTy-eq : ∀ s w t v → commonTy (Ty s (+ w)) (Ty t (+ v)) ≡ common (Ty s (+ w)) (Ty t (+ v))
-commonTy-eq s w t v =
-  trans (hif (w ℕ.<ᵇ v) (Ty t (+ v)) (HP.if v ℕ.<ᵇ w then Ty s (+ w) else Ty (s HP.&& t) (+ w)))
-        (cong (λ z → if w ℕ.<ᵇ v then Ty t (+ v) else z)
-              (trans (hif (v ℕ.<ᵇ w) (Ty s (+ w)) (Ty (s HP.&& t) (+ w)))
-                     (cong (λ b → if v ℕ.<ᵇ w then Ty s (+ w) else Ty b (+ w)) (and-eq s t))))
-
--- ---------------------------------------------------------------------------
--- Cutting: arithmetic modulo 2^W, cut to n ≤ W bits, is arithmetic modulo 2^n
-
-cutL : ∀ (op : ℤ → ℤ → ℤ) → (∀ n a b → mod2 n (op (+ mod2 n a) b) ≡ mod2 n (op a b)) →
-       ∀ {n W} → n ℕ.≤ W → ∀ a b → mod2 n (op (+ mod2 W a) b) ≡ mod2 n (op a b)
-cutL op L {n} {W} le a b =
-  trans (sym (L n (+ mod2 W a) b)) (trans (cong (λ z → mod2 n (op (+ z) b)) (mod2-mod2ℤ le a)) (L n a b))
-
-cutR : ∀ (op : ℤ → ℤ → ℤ) → (∀ n a b → mod2 n (op a (+ mod2 n b)) ≡ mod2 n (op a b)) →
-       ∀ {n W} → n ℕ.≤ W → ∀ a b → mod2 n (op a (+ mod2 W b)) ≡ mod2 n (op a b)
-cutR op R {n} {W} le a b =
-  trans (sym (R n a (+ mod2 W b))) (trans (cong (λ z → mod2 n (op a (+ z))) (mod2-mod2ℤ le b)) (R n a b))
-
--- (both operands, then the result)
-cut2 : ∀ (op : ℤ → ℤ → ℤ) → (∀ n a b → mod2 n (op (+ mod2 n a) b) ≡ mod2 n (op a b)) →
-       (∀ n a b → mod2 n (op a (+ mod2 n b)) ≡ mod2 n (op a b)) →
-       ∀ {n W} → n ℕ.≤ W → ∀ a b →
-       mod2 n (+ mod2 W (op (+ mod2 W a) (+ mod2 W b))) ≡ mod2 n (op (+ mod2 n a) (+ mod2 n b))
-cut2 op L R {n} {W} le a b =
-  trans (mod2-mod2ℤ le (op (+ mod2 W a) (+ mod2 W b)))
-        (trans (cutL op L le a (+ mod2 W b))
-               (trans (cutR op R le a b) (sym (trans (L n a (+ mod2 n b)) (R n a b)))))
-
--- (the low n bits of a pattern of W bits)
-sl0 : ∀ {n W} → n ℕ.≤ W → ∀ z → slice 0 n (mod2 W z) ≡ mod2 n z
-sl0 {n} {W} le z = trans (cong (λ v → mod2 n (+ v)) (shift-0 (mod2 W z))) (mod2-mod2ℤ le z)
-
--- A bitwise operator, cut to n ≤ W bits (from its slice law at offset 0).
-bitCut : ∀ (bop : ℕ → ℕ → ℕ) →
-         (∀ o w W x y → o ℕ.+ w ℕ.≤ W → slice o w (mod2 W (+ bop x y)) ≡ mod2 w (+ bop (slice o w x) (slice o w y))) →
-         ∀ {n W} → n ℕ.≤ W → ∀ za zb →
-         mod2 n (+ bop (mod2 W za) (mod2 W zb)) ≡ mod2 n (+ bop (mod2 n za) (mod2 n zb))
-bitCut bop S {n} {W} le za zb =
-  trans (sym (mod2-mod2ℤ le (+ bop (mod2 W za) (mod2 W zb))))
-  (trans (sym (cong (λ v → mod2 n (+ v)) (shift-0 (mod2 W (+ bop (mod2 W za) (mod2 W zb))))))
-  (trans (S 0 n W (mod2 W za) (mod2 W zb) le)
-         (cong₂ (λ u w → mod2 n (+ bop u w)) (sl0 le za) (sl0 le zb))))
-
--- ---------------------------------------------------------------------------
--- Non-negative numbers in the usual arithmetic conversions
-
--- (a non-negative number that fits a type is below 2^its bits)
-nn-< : ∀ s m x → fits (Ty s (+ suc m)) (+ x) ≡ true → x < 2 ^ suc m
-nn-< false m x h = lt-T x (2 ^ suc m) h
-nn-< true  m x h = up (lt-T x (2 ^ m) (∧-r h)) (n≤1+n m)
-
--- (and fits any type of a bit more)
-nn-fits : ∀ t k x → x < 2 ^ k → fits (Ty t (+ suc k)) (+ x) ≡ true
-nn-fits false k x h = T-true (x ℕ.<ᵇ 2 ^ suc k) (<⇒<ᵇ (up h (n≤1+n k)))
-nn-fits true  k x h = trans (cong (_∧ (x ℕ.<ᵇ 2 ^ k)) (neg-le (2 ^ k) x)) (T-true (x ℕ.<ᵇ 2 ^ k) (<⇒<ᵇ h))
-
--- (the same width, the signedness of both: unsigned if either is)
-nn-and : ∀ s t m x → fits (Ty s (+ suc m)) (+ x) ≡ true → fits (Ty (s ∧ t) (+ suc m)) (+ x) ≡ true
-nn-and false t    m x h = h
-nn-and true  true m x h = h
-nn-and true false m x h = nn-fits false m x (lt-T x (2 ^ m) (∧-r h))
-
-commonSel : ∀ s t m k x → fits (Ty s (+ suc m)) (+ x) ≡ true → ∀ b1 b2 →
-            (m ℕ.<ᵇ k) ≡ b1 → (k ℕ.<ᵇ m) ≡ b2 →
-            fits (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m))) (+ x) ≡ true
-commonSel s t m k x h true  b2    e1 e2 = nn-fits t k x (up (nn-< s m x h) (lt-T m k e1))
-commonSel s t m k x h false true  e1 e2 = h
-commonSel s t m k x h false false e1 e2 = nn-and s t m x h
-
--- A non-negative number that fits the left operand's type fits the common type.
-common-fitsL : ∀ s t m k x → fits (Ty s (+ suc m)) (+ x) ≡ true →
-               fits (common (Ty s (+ suc m)) (Ty t (+ suc k))) (+ x) ≡ true
-common-fitsL s t m k x h = commonSel s t m k x h (m ℕ.<ᵇ k) (k ℕ.<ᵇ m) refl refl
-
--- (neither below the other: the same)
-same : ∀ m k → (m ℕ.<ᵇ k) ≡ false → (k ℕ.<ᵇ m) ≡ false → m ≡ k
-same m k e1 e2 = ≤-antisym (F-ge k m e2) (F-ge m k e1)
-
--- (the signedness of both, from the right operand's)
-nn-andR : ∀ s t k x → fits (Ty t (+ suc k)) (+ x) ≡ true → fits (Ty (s ∧ t) (+ suc k)) (+ x) ≡ true
-nn-andR false t k x h = T-true (x ℕ.<ᵇ 2 ^ suc k) (<⇒<ᵇ (nn-< t k x h))
-nn-andR true  t k x h = h
-
-commonSelR : ∀ s t m k x → fits (Ty t (+ suc k)) (+ x) ≡ true → ∀ b1 b2 →
-             (m ℕ.<ᵇ k) ≡ b1 → (k ℕ.<ᵇ m) ≡ b2 →
-             fits (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m))) (+ x) ≡ true
-commonSelR s t m k x h true  b2    e1 e2 = h
-commonSelR s t m k x h false true  e1 e2 = nn-fits s m x (up (nn-< t k x h) (lt-T k m e2))
-commonSelR s t m k x h false false e1 e2 =
-  subst (λ q → fits (Ty (s ∧ t) (+ suc q)) (+ x) ≡ true) (sym (same m k e1 e2)) (nn-andR s t k x h)
-
-common-fitsR : ∀ s t m k x → fits (Ty t (+ suc k)) (+ x) ≡ true →
-               fits (common (Ty s (+ suc m)) (Ty t (+ suc k))) (+ x) ≡ true
-common-fitsR s t m k x h = commonSelR s t m k x h (m ℕ.<ᵇ k) (k ℕ.<ᵇ m) refl refl
-
--- ---------------------------------------------------------------------------
--- Shapes: every type printed has a positive width
-
-Shape : CTy → Set
-Shape t = Σ Bool (λ s → Σ ℕ (λ m → t ≡ Ty s (+ suc m)))
-
-promSh : ∀ j s m → ∀ b → Shape (if b then Ty true (+ suc j) else Ty s (+ suc m))
-promSh j s m true  = true , j , refl
-promSh j s m false = s , m , refl
-
--- (a promoted type of a positive width)
-promote-sh : ∀ j s m → Shape (promote (+ suc j) (Ty s (+ suc m)))
-promote-sh j s m = subst Shape (sym (promote-eq j s (suc m))) (promSh j s m (m ℕ.<ᵇ j))
-
-litSh : ∀ j b1 b2 b3 → Shape (HP.if b1 then Ty true (+ suc j) else (HP.if b2 then Ty false (+ suc j)
-                              else (HP.if b3 then Ty true (+ 64) else Ty false (+ 64))))
-litSh j true  b2    b3    = true , j , refl
-litSh j false true  b3    = false , j , refl
-litSh j false false true  = true , 63 , refl
-litSh j false false false = false , 63 , refl
-
-lit-sh : ∀ j k → Shape (litTy (+ suc j) (+ k))
-lit-sh j k = litSh j (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) (k ℕ.<ᵇ 2 ^ 63)
-
--- (1 is below 2^(k+1))
-one< : ∀ k → 1 < 2 ^ suc k
-one< k = up {1} {1} {suc k} (ℕ.s≤s (ℕ.s≤s ℕ.z≤n)) (ℕ.s≤s ℕ.z≤n)
-
--- (a type's number of a pattern, converted back, is the pattern)
-conv-num : ∀ s m x → x < 2 ^ suc m → conv (Ty s (+ suc m)) (num (Ty s (+ suc m)) x) ≡ x
-conv-num false m x h = mod2-id (suc m) h
-conv-num true  m x h = trans (mod2-signed {suc m} {suc m} ≤-refl x) (mod2-id (suc m) h)
-
--- (0 or 1 is itself in a type of two bits or more)
-num-small : ∀ s c x → x < 2 → 1 ℕ.≤ c → num (Ty s (+ suc c)) x ≡ + x
-num-small false c x h c1 = refl
-num-small true  c x h c1 = signed-small (suc c) x (up h c1)
-
--- The common type of a type and int (suc j bits): a type of at least int's bits.
-CommonInt : ℕ → CTy → Set
-CommonInt j A = Σ Bool (λ c → Σ ℕ (λ k → (common A (Ty true (+ suc j)) ≡ Ty c (+ suc k)) ⊗ (j ℕ.≤ k)))
-
-commonIntSel : ∀ j s m → ∀ b1 b2 → (m ℕ.<ᵇ j) ≡ b1 → (j ℕ.<ᵇ m) ≡ b2 →
-               Σ Bool (λ c → Σ ℕ (λ k → ((if b1 then Ty true (+ suc j) else (if b2 then Ty s (+ suc m) else Ty (s ∧ true) (+ suc m)))
-                                          ≡ Ty c (+ suc k)) ⊗ (j ℕ.≤ k)))
-commonIntSel j s m true  b2    e1 e2 = true , j , refl , ≤-refl
-commonIntSel j s m false true  e1 e2 = s , m , refl , <⇒≤ (lt-T j m e2)
-commonIntSel j s m false false e1 e2 = s ∧ true , m , refl , ≤-reflexive (sym (same m j e1 e2))
-
-common-int : ∀ j A → Shape A → CommonInt j A
-common-int j .(Ty s (+ suc m)) (s , m , refl) = commonIntSel j s m (m ℕ.<ᵇ j) (j ℕ.<ᵇ m) refl refl
-
--- (on shaped types)
-fitsSh : ∀ U → Shape U → ∀ x → x < 2 ^ ℤ.∣ tbits U ∣ → fits U (num U x) ≡ true
-fitsSh .(Ty s (+ suc m)) (s , m , refl) x h = num-fits s m x h
-
-num-conv-sh : ∀ U → Shape U → ∀ z → fits U z ≡ true → num U (conv U z) ≡ z
-num-conv-sh .(Ty s (+ suc m)) (s , m , refl) z h = num-conv s m z h
-
-commonShSel : ∀ s t m k → ∀ b1 b2 →
-              Shape (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m)))
-commonShSel s t m k true  b2    = t , k , refl
-commonShSel s t m k false true  = s , m , refl
-commonShSel s t m k false false = s ∧ t , m , refl
-
-common-sh : ∀ A B → Shape A → Shape B → Shape (common A B)
-common-sh .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) = commonShSel s t m k (m ℕ.<ᵇ k) (k ℕ.<ᵇ m)
-
--- An operand whose number is +v keeps it in the common type.
-opvalL : ∀ A B → Shape A → Shape B → ∀ x v → num A x ≡ + v → x < 2 ^ ℤ.∣ tbits A ∣ →
-         num (common A B) (cast (common A B) A x) ≡ + v
-opvalL .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) x v e h =
-  trans (cong (λ z → num (common (Ty s (+ suc m)) (Ty t (+ suc k))) (conv (common (Ty s (+ suc m)) (Ty t (+ suc k))) z)) e)
-        (num-conv-sh (common (Ty s (+ suc m)) (Ty t (+ suc k))) (common-sh _ _ (s , m , refl) (t , k , refl)) (+ v)
-                     (common-fitsL s t m k v (subst (λ z → fits (Ty s (+ suc m)) z ≡ true) e (num-fits s m x h))))
-
-opvalR : ∀ A B → Shape A → Shape B → ∀ y v → num B y ≡ + v → y < 2 ^ ℤ.∣ tbits B ∣ →
-         num (common A B) (cast (common A B) B y) ≡ + v
-opvalR .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) y v e h =
-  trans (cong (λ z → num (common (Ty s (+ suc m)) (Ty t (+ suc k))) (conv (common (Ty s (+ suc m)) (Ty t (+ suc k))) z)) e)
-        (num-conv-sh (common (Ty s (+ suc m)) (Ty t (+ suc k))) (common-sh _ _ (s , m , refl) (t , k , refl)) (+ v)
-                     (common-fitsR s t m k v (subst (λ z → fits (Ty t (+ suc k)) z ≡ true) e (num-fits t k y h))))
-
--- (no number is below itself)
-ltb-irr : ∀ m → (m ℕ.<ᵇ m) ≡ false
-ltb-irr zero    = refl
-ltb-irr (suc m) = ltb-irr m
-
-and-self : ∀ s → (s ∧ s) ≡ s
-and-self true  = refl
-and-self false = refl
-
--- (a type's common type with itself is itself)
-commonSame : ∀ U → Shape U → common U U ≡ U
-commonSame .(Ty s (+ suc m)) (s , m , refl) =
-  trans (cong (λ b → if b then Ty s (+ suc m) else (if b then Ty s (+ suc m) else Ty (s ∧ s) (+ suc m))) (ltb-irr m))
-        (cong (λ t → Ty t (+ suc m)) (and-self s))
+open import Anamorph.C.PrintE.Sound.Base
 
 -- ---------------------------------------------------------------------------
 -- What a printed expression means (int of suc j bits, the variables ρ)
@@ -858,3 +495,158 @@ module Meaning (j : ℕ) (ρ : CEnv) where
                   (trans (cong (λ U → num U (castXS m a oa)) (sym (promote-eq j true (suc m)))) (numXS m va a oa)))
            (trans (sameVal (prom (suc j) (tS m)) (promSh j true m (m ℕ.<ᵇ j)) (castXS m b ob) (okLt _ (castS-ok m vb b ob)))
                   (trans (cong (λ U → num U (castXS m b ob)) (sym (promote-eq j true (suc m)))) (numXS m vb b ob)))
+
+  -- ---------------------------------------------------------------------------
+  -- Truths: !, &&, ||
+
+  -- (an exact operand's pattern is its value)
+  exPat : ∀ {n v} q (x : Exact n v q) → Ok.okX (proj₁ x) ≡ v
+  exPat q x = patv (pt q) (Ok.okSh (proj₁ x)) (Ok.okX (proj₁ x)) _ (Ok.okXlt (proj₁ x)) (proj₂ x)
+
+  -- (an int that is 0 or 1)
+  truthOk : 1 ℕ.≤ j → ∀ (e : CE) b → CS.tyOf e ≡ INT → CS.eval e ≡ just (CS.truth b) →
+            Ok 1 (bool b) (MkP e INT false (+ 1))
+  truthOk j1 e b ty ev =
+    ok ty (CS.truth b) ev
+       (trans (cong (mod2 1) (num-small true j (CS.truth b) (truth-< b) j1)) (trans (mod2-id 1 (truth-< b)) (truth-bool b)))
+       (trans (cong (fits (Ty false (+ 1))) (num-small true j (CS.truth b) (truth-< b) j1))
+              (T-true (CS.truth b ℕ.<ᵇ 2) (<⇒<ᵇ (truth-< b))))
+       (true , j , refl) (1 , refl) (up {CS.truth b} {1} {suc j} (truth-< b) (ℕ.s≤s ℕ.z≤n))
+
+  -- (an exact operand evaluates to its value)
+  exEv : ∀ {n v} q (x : Exact n v q) → CS.eval (pe q) ≡ just v
+  exEv q x = trans (Ok.okEv (proj₁ x)) (cong just (exPat q x))
+
+  -- !: whether the value is 0.
+  not-ok : 1 ℕ.≤ j → ∀ {n} v q → Exact n v q → Ok 1 (bool (v ℕ.≡ᵇ 0)) (MkP (EUn CNot (pe q)) INT false (+ 1))
+  not-ok j1 v q x = truthOk j1 (EUn CNot (pe q)) (v ℕ.≡ᵇ 0) refl
+                      (cong (λ m → m >>= λ y → just (CS.truth (y ℕ.≡ᵇ 0))) (exEv q x))
+
+  -- &&, ||: the IR's, both operands' values nonzero or either.
+  landB lorB : ℕ → ℕ → Bool
+  landB va vb = if va ℕ.≡ᵇ 0 then false else not (vb ℕ.≡ᵇ 0)
+  lorB  va vb = if va ℕ.≡ᵇ 0 then not (vb ℕ.≡ᵇ 0) else true
+
+  landSel : ∀ vb b → (if b then just 0 else just (CS.truth (not (vb ℕ.≡ᵇ 0)))) ≡ just (CS.truth (if b then false else not (vb ℕ.≡ᵇ 0)))
+  landSel vb true  = refl
+  landSel vb false = refl
+
+  lorSel : ∀ vb b → (if b then just (CS.truth (not (vb ℕ.≡ᵇ 0))) else just 1) ≡ just (CS.truth (if b then not (vb ℕ.≡ᵇ 0) else true))
+  lorSel vb true  = refl
+  lorSel vb false = refl
+
+  land-ok : 1 ℕ.≤ j → ∀ {n m} va vb qa qb → Exact n va qa → Exact m vb qb →
+            Ok 1 (bool (landB va vb)) (MkP (EBin CLAnd (pe qa) (pe qb)) INT false (+ 1))
+  land-ok j1 va vb qa qb xa xb =
+    truthOk j1 (EBin CLAnd (pe qa) (pe qb)) (landB va vb) refl
+      (trans (cong₂ (λ ma mb → ma >>= λ x → if x ℕ.≡ᵇ 0 then just 0 else (mb >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0)))))
+                    (exEv qa xa) (exEv qb xb))
+             (landSel vb (va ℕ.≡ᵇ 0)))
+
+  lor-ok : 1 ℕ.≤ j → ∀ {n m} va vb qa qb → Exact n va qa → Exact m vb qb →
+           Ok 1 (bool (lorB va vb)) (MkP (EBin CLOr (pe qa) (pe qb)) INT false (+ 1))
+  lor-ok j1 va vb qa qb xa xb =
+    truthOk j1 (EBin CLOr (pe qa) (pe qb)) (lorB va vb) refl
+      (trans (cong₂ (λ ma mb → ma >>= λ x → if x ℕ.≡ᵇ 0 then (mb >>= λ y → just (CS.truth (not (y ℕ.≡ᵇ 0)))) else just 1)
+                    (exEv qa xa) (exEv qb xb))
+             (lorSel vb (va ℕ.≡ᵇ 0)))
+
+  -- ---------------------------------------------------------------------------
+  -- Widths: ZExt, Trunc, SExt
+
+  -- (the same expression, read at another width)
+  retarget : ∀ {n v q} (o : Ok n v q) → ∀ n2 v2 → mod2 n2 (num (pt q) (Ok.okX o)) ≡ v2 → Ok n2 v2 q
+  retarget o n2 v2 e = ok (Ok.okTy o) (Ok.okX o) (Ok.okEv o) e (Ok.okBnd o) (Ok.okSh o) (Ok.okPos o) (Ok.okXlt o)
+
+  -- A truncation prints nothing: the low bits of the same value.
+  trunc-ok : ∀ {n v q} → Ok n v q → ∀ n2 → n2 ℕ.≤ n → Ok n2 (trunc n n2 v) q
+  trunc-ok {n} {v} {q} o n2 le =
+    retarget o n2 (trunc n n2 v)
+      (trans (sym (mod2-mod2ℤ le (num (pt q) (Ok.okX o)))) (cong (λ z → mod2 n2 (+ z)) (Ok.okLow o)))
+
+  -- A zero extension: the value itself, exactly.
+  zext-ok : ∀ {n v q} → (x : Exact n v q) → ∀ n2 → n ℕ.≤ n2 → Ok n2 v q
+  zext-ok {n} {v} {q} x n2 le =
+    retarget (proj₁ x) n2 v (trans (cong (mod2 n2) (proj₂ x)) (mod2-id n2 (up (ok-< (proj₁ x)) le)))
+
+  -- A sign extension: signedP's number, at the wider width.
+  sext-ok : ∀ m v p → (o : Ok (suc m) v p) → ∀ n2 →
+            Ok n2 (sext (suc m) n2 v) (MkP (ECast (tS m) (pe p)) (promote (+ suc j) (tS m)) true (+ suc m))
+  sext-ok m v p o n2 = retarget (castS-ok m v p o) n2 (sext (suc m) n2 v) (cong (mod2 n2) (numXS m v p o))
+
+  -- ---------------------------------------------------------------------------
+  -- Sel: c ? a : b, in a's and b's common type
+
+  ctyEq2 : ∀ A B → Shape A → Shape B → commonTy A B ≡ common A B
+  ctyEq2 .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) = commonTy-eq s (suc m) t (suc k)
+
+  selJust : ∀ {X : Set} b (x y : X) → (if b then just x else just y) ≡ just (if b then x else y)
+  selJust true  x y = refl
+  selJust false x y = refl
+
+  selSel : ∀ {X Y : Set} (f : X → Y) b (x y : X) → f (if b then x else y) ≡ (if b then f x else f y)
+  selSel f true  x y = refl
+  selSel f false x y = refl
+
+  selC : P → P → CTy
+  selC qa qb = common (CS.tyOf (pe qa)) (CS.tyOf (pe qb))
+
+  selX : ∀ {n va vb} vc qa qb → Ok n va qa → Ok n vb qb → ℕ
+  selX vc qa qb oa ob = if vc ℕ.≡ᵇ 0 then cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX ob)
+                                     else cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX oa)
+
+  numA : ∀ {n va vb} qa qb (xa : Exact n va qa) (xb : Exact n vb qb) →
+         num (selC qa qb) (cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX (proj₁ xa))) ≡ + va
+  numA qa qb xa xb = opvalL (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shTA qa (proj₁ xa)) (shTA qb (proj₁ xb))
+                            (Ok.okX (proj₁ xa)) _ (exNum qa xa) (okLt qa (proj₁ xa))
+
+  numB : ∀ {n va vb} qa qb (xa : Exact n va qa) (xb : Exact n vb qb) →
+         num (selC qa qb) (cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb))) ≡ + vb
+  numB qa qb xa xb = opvalR (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shTA qa (proj₁ xa)) (shTA qb (proj₁ xb))
+                            (Ok.okX (proj₁ xb)) _ (exNum qb xb) (okLt qb (proj₁ xb))
+
+  nsel : ∀ {X : Set} (f : X → ℤ) b (x y : X) (u w : ℕ) → f x ≡ + u → f y ≡ + w →
+         f (if b then x else y) ≡ + (if b then u else w)
+  nsel f true  x y u w ex ey = ex
+  nsel f false x y u w ex ey = ey
+
+  bsel : ∀ (P' : ℕ → Set) b (u w : ℕ) → P' u → P' w → P' (if b then u else w)
+  bsel P' true  u w pu pw2 = pu
+  bsel P' false u w pu pw2 = pw2
+
+  ptC : ∀ {n va vb} qa qb (oa : Ok n va qa) (ob : Ok n vb qb) → commonTy (pt qa) (pt qb) ≡ selC qa qb
+  ptC qa qb oa ob = trans (ctyEq2 (pt qa) (pt qb) (Ok.okSh oa) (Ok.okSh ob)) (sym (cong₂ common (Ok.okTy oa) (Ok.okTy ob)))
+
+  numPt : ∀ {n} vc va vb qa qb (xa : Exact n va qa) (xb : Exact n vb qb) →
+          num (commonTy (pt qa) (pt qb)) (selX vc qa qb (proj₁ xa) (proj₁ xb)) ≡ + (if vc ℕ.≡ᵇ 0 then vb else va)
+  numPt vc va vb qa qb xa xb =
+    trans (cong (λ U → num U (selX vc qa qb (proj₁ xa) (proj₁ xb))) (ptC qa qb (proj₁ xa) (proj₁ xb)))
+          (nsel (num (selC qa qb)) (vc ℕ.≡ᵇ 0) _ _ vb va (numB qa qb xa xb) (numA qa qb xa xb))
+
+  selLt : ∀ {n va vb} vc qa qb (oa : Ok n va qa) (ob : Ok n vb qb) → selX vc qa qb oa ob < 2 ^ ℤ.∣ tbits (selC qa qb) ∣
+  selLt vc qa qb oa ob =
+    bsel (λ z → z < 2 ^ ℤ.∣ tbits (selC qa qb) ∣) (vc ℕ.≡ᵇ 0) _ _
+         (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qb)) (Ok.okX ob)))
+         (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qa)) (Ok.okX oa)))
+
+  sel-ok : ∀ {nc} n vc va vb qc qa qb → Exact nc vc qc → (xa : Exact n va qa) → (xb : Exact n vb qb) →
+           Ok n (if vc ℕ.≡ᵇ 0 then vb else va) (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
+  sel-ok n vc va vb qc qa qb xc xa xb =
+    ok (trans (cong₂ common (Ok.okTy (proj₁ xa)) (Ok.okTy (proj₁ xb))) (sym (ctyEq2 (pt qa) (pt qb) (Ok.okSh (proj₁ xa)) (Ok.okSh (proj₁ xb)))))
+       (selX vc qa qb (proj₁ xa) (proj₁ xb))
+       (trans (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0
+                                         then (CS.eval (pe qb) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
+                                         else (CS.eval (pe qa) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y))) (exEv qc xc))
+       (trans (cong₂ (λ ma mb → if vc ℕ.≡ᵇ 0 then (mb >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
+                                              else (ma >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y)))
+                     (Ok.okEv (proj₁ xa)) (Ok.okEv (proj₁ xb)))
+              (selJust (vc ℕ.≡ᵇ 0) (cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb))) (cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX (proj₁ xa))))))
+       (trans (cong (mod2 n) (numPt vc va vb qa qb xa xb))
+              (mod2-id n (bsel (_< 2 ^ n) (vc ℕ.≡ᵇ 0) vb va (ok-< (proj₁ xb)) (ok-< (proj₁ xa)))))
+       (trans (cong (fits (Ty false (+ n))) (numPt vc va vb qa qb xa xb))
+              (T-true _ (<⇒<ᵇ (bsel (_< 2 ^ n) (vc ℕ.≡ᵇ 0) vb va (ok-< (proj₁ xb)) (ok-< (proj₁ xa))))))
+       (subst Shape (sym (ctyEq2 (pt qa) (pt qb) (Ok.okSh (proj₁ xa)) (Ok.okSh (proj₁ xb))))
+              (common-sh _ _ (Ok.okSh (proj₁ xa)) (Ok.okSh (proj₁ xb))))
+       (n , refl)
+       (subst (λ U → selX vc qa qb (proj₁ xa) (proj₁ xb) < 2 ^ ℤ.∣ tbits U ∣) (sym (ptC qa qb (proj₁ xa) (proj₁ xb)))
+              (selLt vc qa qb (proj₁ xa) (proj₁ xb)))
