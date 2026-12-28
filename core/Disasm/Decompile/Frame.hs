@@ -470,7 +470,11 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
           -- (a frame whose address escapes, plan 0.16 G3: only what no C
           -- object holds, its saves and, where no address above sp0
           -- escapes, its incoming slots; the rest stays memory)
-          regionsA = if escaped then [ g | g <- regionsAll, keepE g ] else regionsAll
+          -- (a frame of (2), on the shared stack: its saves only, which
+          -- no function it calls reaches, the stack discipline's premise
+          -- of a run of (2) over a stale set, Link.Top.RunC)
+          regionsA = if reached then [ g | g <- regionsAll, saveOnly g ] else if escaped then [ g | g <- regionsAll, keepE g ] else regionsAll
+          saveOnly g = AS.saveRg uA dA scA (rmOverlaps rm) savedNs (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA g
           keepE g = AS.saveRg uA dA scA (rmOverlaps rm) savedNs (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA g
                     || (isIncoming rm (AT.rgOff g) && not (AS.escAbove uA dA scA (rmOverlaps rm) (rmArgRegs rm) (toInteger entry) bsA))
           -- (the Agda's guard of those regions, the premise's meaning: escOk)
@@ -496,12 +500,12 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
           regionNs  = S.fromList (map AT.rgName regionsA)
           -- (the output the Agda's whole pass, framePassA: its steps 1 and 2
           -- give bsA again; step 3 and its dse where the check takes it)
-          -- (a frame of (2), on the shared stack, the theorem keeps as it
-          -- is: not given to step 3 again)
+          -- (a frame of (2), on the shared stack, given to step 3 with
+          -- its saves as its only regions)
           -- (an escaped frame whose entry makes room with a store, `push
           -- {r3, lr}`, keeps it in memory: the Agda's step 3c, MemDse,
           -- drops it where the code overwrites it, proved)
-          viaAgda = if not reached && AS.escOk uA dA scA (rmOverlaps rm) savedNs (rmArgRegs rm) (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA regionsA && isJust (AS.slotsRewrite uA dA scA regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA)
+          viaAgda = if AS.escOk uA dA scA (rmOverlaps rm) savedNs (rmArgRegs rm) (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA regionsA && isJust (AS.slotsRewrite uA dA scA regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA)
                     then Just (AF.framePassA uA dA cfgA cfgD cfgS scA (toInteger entry) (offsetsA offs) rsU (Just (regionsA, AT.MkFrameIO soA goA lsA deadA ownA)) (map blockU bs0))
                     else Nothing
           bsA = map blockU bs1A

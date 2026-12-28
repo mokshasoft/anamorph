@@ -661,7 +661,13 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   address space and not wrapping (`AccR`, `SlotAcc`, `NoWrapS`), and its
   frame in the address space and below its callers' (`FrameFits`,
   `FrameDisc`), an access through `sp0 + c` in none of its regions
-  missing the stale set (`AccAt`: its own frame, below its callers'). This
+  missing the stale set (`AccAt`: its own frame, below its callers'); of
+  a function of (2), every access missing the stale set (`AvR`). A
+  function on the shared stack is of (1) for the link with its saves as
+  its only regions, so a function of (2) may run above one of (1): it
+  then never reaches its callers' saves (the ABI's: a callee neither reads
+  nor writes what its caller saved; broken by stack walkers, whose callers
+  get the strict printing, and by `--no-object-bounds`'s choice). This
   is the correction of item 5's discipline for frames that never escape;
   tested by `propFrame` and the corpus round trip. Of a frame whose
   address escapes (step 3 takes one where only its saves and, if no
