@@ -1,0 +1,39 @@
+module Anamorph.C.Syntax where
+
+data CTy = Ty{sgn :: Bool, bits :: Integer}
+             deriving (Eq, Show)
+
+data COp = CAdd
+         | CSub
+         | CMul
+         | CDiv
+         | CMod
+         | CShl
+         | CShr
+         | CAnd
+         | COr
+         | CXor
+         | CLt
+         | CLe
+         | CGt
+         | CGe
+         | CEq
+         | CNe
+         | CLAnd
+         | CLOr
+             deriving (Eq, Show)
+
+data CUop = CNeg
+          | CInv
+          | CNot
+              deriving (Eq, Show)
+
+data CE = ELit Integer CTy
+        | EVar String CTy
+        | ELoad CTy CE
+        | ECast CTy CE
+        | EBin COp CE CE
+        | EUn CUop CE
+        | ESel CE CE CE
+            deriving (Eq, Show)
+

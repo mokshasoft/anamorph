@@ -708,6 +708,35 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
 - Where `progSlotsOk` fails, no function is of (1): the program is as it
   was (the identity).
 
+## The structured C: its check and its interpreter (section 4, C4, C5)
+
+The C's meaning is `Anamorph.C.Sem` (C2, Clight's way: positions in the
+tree with continuations, a goto finding its label in the body). Proved
+(`C.Check.Sound`, `Top.struct-sound`): where `checkStruct` passes, each run
+of the blocks from the entry is a run of the tree, with no premise on
+callees, the register file or floats; and (`C.Run.Sound`) each step and
+end of the interpreter `runK` is C2's where the statements it is given
+run as Flow.Sem's and its values are `evalS`'s.
+- **Checked as it runs, not trusted:** the table of positions
+  (`Checked.hs`'s `tableOf`, found with the check's own steps). Where the
+  check fails, `Decompile.hs` prints the function as its blocks (labels
+  and gotos, `plainC`), with a comment saying so; that the check passes
+  that form is tested (`propChecked`), not checked as it runs.
+- **Trusted:** the conversion of the structurer's typed tree to the
+  model's (`Checked.hs`'s `treeU`, `Bridge.hs`'s `stmtU`, `toU`), that the
+  check reads; the printer, which prints from the typed tree (C6, not
+  proved yet). In `RunC.hs` (the tests' meaning of the tree): each
+  statement and value is `Eval.hs`'s, of the model's statement converted
+  back (`stmtB`, `exprB`) and lowered as the printer lowers it; tested by
+  the property tests against the blocks' run.
+
+- **C's implementation-defined integers** (`C.Int`): a number converted
+  to a signed type it does not fit is reduced modulo 2^bits, and `>>` of
+  a negative number is arithmetic, as GCC, Clang and TI's compiler
+  document. Everything C11 leaves undefined the model leaves undefined
+  (a signed left shift into the sign bit included, which the compilers
+  define). Tested against clang's UBSan (`tools/cint-agrees.py`).
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -794,5 +823,5 @@ listed; and a function's results are among what a call to it clobbers.
   arguments and `got`), and the pointers (`Pointers.hs`, typing for the
   printer: section 4). Where a
   function's code ends (`functionCode`, with its table bounds).
-- The C semantics and the printer (section 4), the bytes to the IR
-  (plan 0.18).
+- The printer (section 4, C6) and C2 against C's own semantics
+  (Cerberus, C7); the bytes to the IR (plan 0.18).

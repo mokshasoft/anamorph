@@ -253,8 +253,13 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
   removeFile exe
   pure r
   where
-    clang as = readProcessWithExitCode "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as) ""
-    -- nix's cc-wrapper adds hardening flags that clang refuses for msp430: none here
+    -- nix's cc-wrapper adds hardening flags: -fwrapv among them, which turns
+    -- UBSan's checks of signed overflow off, and some clang refuses for
+    -- msp430: none here
+    clang as = do
+      e <- getEnvironment
+      readCreateProcessWithExitCode (proc "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as))
+        { env = Just (("NIX_HARDENING_ENABLE", "") : filter ((/= "NIX_HARDENING_ENABLE") . fst) e) } ""
     clang16 as = do
       e <- getEnvironment
       readCreateProcessWithExitCode (proc "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as))

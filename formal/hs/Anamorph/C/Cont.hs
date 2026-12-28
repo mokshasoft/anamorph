@@ -20,9 +20,9 @@ firstJ :: Maybe a -> Maybe a -> Maybe a
 firstJ (Just x) _ = Just x
 firstJ Nothing m = m
 
-bodies :: [([Label], [CTree])] -> [CTree]
-bodies [] = []
-bodies ((_, b) : arms) = b ++ bodies arms
+armsK :: [([Label], [CTree])] -> Cont -> Cont
+armsK [] k = k
+armsK ((_, b) : arms) k = Kseq b (armsK arms k)
 
 findLabel :: Integer -> [CTree] -> Cont -> Maybe ([CTree], Cont)
 findLabel _ [] _ = Nothing
@@ -50,7 +50,7 @@ findArms ::
          Integer -> [([Label], [CTree])] -> Cont -> Maybe ([CTree], Cont)
 findArms _ [] _ = Nothing
 findArms l ((_, b) : arms) k
-  = firstJ (findLabel l b (Kseq (bodies arms) k)) (findArms l arms k)
+  = firstJ (findLabel l b (armsK arms k)) (findArms l arms k)
 
 breakK :: Cont -> Maybe Cont
 breakK Kstop = Nothing
@@ -74,13 +74,14 @@ isDefault Default = True
 
 pickBy ::
        ([Label] -> Bool) ->
-         [([Label], [CTree])] -> Maybe ([CTree], [CTree])
+         [([Label], [CTree])] -> Maybe ([CTree], [([Label], [CTree])])
 pickBy _ [] = Nothing
 pickBy p ((ls, b) : arms)
-  = if p ls then Just (b, bodies arms) else pickBy p arms
+  = if p ls then Just (b, arms) else pickBy p arms
 
 pickArm ::
-        Integer -> [([Label], [CTree])] -> Maybe ([CTree], [CTree])
+        Integer ->
+          [([Label], [CTree])] -> Maybe ([CTree], [([Label], [CTree])])
 pickArm v arms
   = firstJ (pickBy (any (isLabel v)) arms)
       (pickBy (any isDefault) arms)

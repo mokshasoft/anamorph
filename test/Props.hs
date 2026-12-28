@@ -39,6 +39,7 @@ import           Disasm.Decompile.CFG
   , toBlocks
   )
 import           Disasm.Decompile.Cases (casesFromTests)
+import           Disasm.Decompile.Checked (checked, plainC)
 import           Disasm.Decompile.Expr (exprSize)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
@@ -62,7 +63,7 @@ import           Disasm.Decompile.Frame
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.RunC (runC)
 import           Disasm.Decompile.Storage (separate, separateSigs)
-import           Disasm.Decompile.Structure (C, structured, sugar)
+import           Disasm.Decompile.Structure (C(CIf, CLoop, CStmt, CSwitchS), structured, sugar)
 import           Disasm.Decompile.Tables (boundSwitches)
 import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR
@@ -140,6 +141,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   [ adjustOption (max (QuickCheckTests 20000)) (testProperty "simplifyE keeps the value" propSimplify)
   , testProperty "memory of 16-bit cells: a word's store is one cell" propCells
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
+  , adjustOption (max (QuickCheckTests 3000))  (testProperty "the structured tree is checked to be the blocks' code" propChecked)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "propagation stays small" propSize)
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "framePass keeps the meaning of a frame that never escapes" propFrame)
   , testProperty "framePass: a callee's stack argument is the caller's slot variable" (once propFrameStkArg)
@@ -450,7 +452,7 @@ overlapping = ["propagateAll", "boundSwitches+prune", "dse, overlapping"]
 -- whole program). Each typed stage is checked in its lowered form: up to
 -- 'separate' a part and its whole are the same storage ('onWholes' says
 -- what that means), after it every name is a variable of its own.
-stages :: [TBlock] -> ([(String, [Block])], [(String, [C])])
+stages :: [TBlock] -> ([(String, [Block])], [(String, [C])], [TBlock])
 stages bs1 =
   let entry  = 0
       prop   = propagateT bs1
@@ -473,7 +475,8 @@ stages bs1 =
        , ("foldTemps", map lowered folded), ("constBranches", map lowered consts), ("threadJumps", map lowered hops)
        , ("foldConds", map lowered conds)
        , ("casesFromTests", map lowered cases), ("splitPointers", map lowered split) ]
-     , [ ("structure", cs), ("sugar", sugar cs) ] )
+     , [ ("structure", cs), ("sugar", sugar cs) ]
+     , split )
 
 -- | The CFG builder's graphs are closed (every successor is a block) on
 -- any lifted code: gaps that did not decode, branches into the middle of
@@ -827,7 +830,7 @@ propPasses (TProg tbs) rs =
   let bs = map (lowerBlock . onWholes) tbs
       st = toSt rs
       ref = observe (runBlocks testCfg 200 0 bs st)
-      (blockStages, cStages) = stages tbs
+      (blockStages, cStages, _) = stages tbs
       check name got = counterexample (name ++ " changed the result:\n  before: " ++ show ref ++ "\n  after:  " ++ show got
                                        ++ "\n" ++ dump name) (got == ref)
       prev name = last (bs : [ b | ((_, b), (n', _)) <- zip blockStages (drop 1 blockStages), n' == name ])
@@ -843,6 +846,33 @@ propPasses (TProg tbs) rs =
                                                     (if n `elem` overlapping then st else apartSt st))) | (n, b) <- blockStages ]
                        ++ [ check n (observe (runC testCfg 40000 c (apartSt st))) | (n, c) <- cStages ] )
        _ -> property Discard
+
+-- | The structurer's tree, after the readability rewrites, is checked to
+-- be the blocks' code (Checked.hs, formal/Anamorph/C/Check.agda), as is
+-- the plain form printed where it is not, and a tree with a statement
+-- changed is not.
+propChecked :: TProg -> Property
+propChecked (TProg tbs) =
+  let (_, cStages, split) = stages tbs
+      tree = maybe [] id (lookup "sugar" cStages)
+      shown = intercalate "\n" (map show split) ++ "\n" ++ intercalate "\n" (map show tree)
+  in counterexample shown (checked 0 split tree)
+     .&&. counterexample ("the plain form:\n" ++ intercalate "\n" (map show (plainC split))) (checked 0 split (plainC split))
+     .&&. maybe (property True) (\t -> counterexample ("changed:\n" ++ intercalate "\n" (map show t)) (not (checked 0 split t))) (changeOne tree)
+
+-- | The first assignment of the tree (in order), its value changed.
+changeOne :: [C] -> Maybe [C]
+changeOne [] = Nothing
+changeOne (c : cs) = maybe ((c :) <$> changeOne cs) (\c' -> Just (c' : cs)) (inC c)
+  where
+    inC x = case x of
+      CStmt (T.Set r e) -> Just (CStmt (T.Set r (T.Bin T.Xor e (T.RegE r))))
+      CIf e a b         -> maybe ((\b' -> CIf e a b') <$> changeOne b) (\a' -> Just (CIf e a' b)) (changeOne a)
+      CLoop k b         -> CLoop k <$> changeOne b
+      CSwitchS e arms   -> CSwitchS e <$> inArms arms
+      _                 -> Nothing
+    inArms [] = Nothing
+    inArms ((ls, b) : arms) = maybe (((ls, b) :) <$> inArms arms) (\b' -> Just ((ls, b') : arms)) (changeOne b)
 
 -- ---------------------------------------------------------------------------
 -- framePass (plan 0.16, item 5, before its step 3 is proved): random code

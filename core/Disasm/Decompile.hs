@@ -63,6 +63,7 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   )
 import           Disasm.Decompile.Cases (casesLook, casesPick)
+import           Disasm.Decompile.Checked (checked, plainC)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
@@ -538,7 +539,11 @@ decompileWith isa sem img valid prog entry =
         _ -> error "midVersions: seven versions"
       returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
-      csT      = sugar (structured bs3)
+      -- the structurer's tree where it is checked to be the blocks' code
+      -- (Checked.hs), else the blocks as they are
+      csS      = sugar (structured bs3)
+      structOk = checked entry bs3 csS
+      csT      = if structOk then csS else plainC bs3
       used     = gotoCounts csT
       -- the printer reads the lowered IR
       cs       = map (intoStructs rm unitBits known . lowerC) csT
@@ -588,6 +593,7 @@ decompileWith isa sem img valid prog entry =
       comment t = "/* " ++ concat [ if c == '/' && p == '*' then " /" else [c] | (p, c) <- zip (' ' : t) t ] ++ " */"
       remarks  = [ comment c | Just c <- [fnComment =<< M.lookup entry (nFuncs notes)] ]
                  ++ [ "/* " ++ n ++ " */" | Just n <- [frNote frame] ]
+                 ++ [ "/* the structured form is not checked to be the code's: printed as its blocks */" | not structOk ]
                  ++ [ "/* no direct callers (interrupt handler or called through a pointer): return value unknown */"
                     | not callersKnown ]
       used'    = usedRegs cs

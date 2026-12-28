@@ -1,0 +1,49 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
+--
+-- The C expressions the printer writes (plan 0.16, section 4, C6): their
+-- syntax, compiled, so that the printer (Agda) builds them and the
+-- Haskell prints their text. Their meaning is Anamorph.C.Int's.
+module Anamorph.C.Syntax where
+
+open import Haskell.Prelude hiding (Eq)
+
+-- An integer type: its signedness and its bits (8, 16, 32, 64; after the
+-- promotions, the machine's int's or more).
+record CTy : Set where
+  no-eta-equality
+  pattern
+  constructor Ty
+  field
+    sgn  : Bool
+    bits : Integer
+open CTy public
+{-# COMPILE AGDA2HS CTy deriving (Eq, Show) #-}
+
+data COp : Set where
+  CAdd CSub CMul CDiv CMod CShl CShr CAnd COr CXor : COp
+  CLt CLe CGt CGe CEq CNe : COp
+  CLAnd CLOr : COp
+{-# COMPILE AGDA2HS COp deriving (Eq, Show) #-}
+
+data CUop : Set where
+  CNeg CInv CNot : CUop
+{-# COMPILE AGDA2HS CUop deriving (Eq, Show) #-}
+
+data CE : Set where
+  -- a literal: its number (not negative: C has none) and the type C
+  -- gives it (with its suffix)
+  ELit  : Integer → CTy → CE
+  -- a variable of its declared type
+  EVar  : String → CTy → CE
+  -- a load of its declared type, from an address (an unsigned number)
+  ELoad : CTy → CE → CE
+  -- a cast to a declared type
+  ECast : CTy → CE → CE
+  EBin  : COp → CE → CE → CE
+  EUn   : CUop → CE → CE
+  -- c ? a : b
+  ESel  : CE → CE → CE → CE
+{-# COMPILE AGDA2HS CE deriving (Eq, Show) #-}

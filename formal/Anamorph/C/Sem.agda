@@ -69,7 +69,7 @@ module CSemCore (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
     -- a structured switch: the arm picked and those after it, then out;
     -- no arm picked, out
     sSwitchS : ∀ {x arms ss k σ v b later} → evalS σ x ≡ just v → pickArm (+ v) arms ≡ HP.Just (b , later)
-             → Step ⟪ At (CSwitchS x arms ∷ ss) k , σ ⟫ [] ⟪ At b (Kseq later (Kswitch (Kseq ss k))) , σ ⟫
+             → Step ⟪ At (CSwitchS x arms ∷ ss) k , σ ⟫ [] ⟪ At b (armsK later (Kswitch (Kseq ss k))) , σ ⟫
     sSwitchSN : ∀ {x arms ss k σ v} → evalS σ x ≡ just v → pickArm (+ v) arms ≡ HP.Nothing
              → Step ⟪ At (CSwitchS x arms ∷ ss) k , σ ⟫ [] ⟪ At ss k , σ ⟫
 
@@ -87,6 +87,9 @@ module CSemCore (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
     -- cut inside a statement: the calls before the cut seen
     kStmt    : ∀ {s ss k σ e} → Cut1 σ s e → Stop ⟪ At (CStmt s ∷ ss) k , σ ⟫ e fCut
     kRetCall : ∀ {s ss k σ e} → Cut1 σ s e → Stop ⟪ At (CRetCall s ∷ ss) k , σ ⟫ e fCut
+    -- cut after the call of `return f(…)`, before it returns (as a run
+    -- of the blocks may be cut after a block's statements)
+    kRetDone : ∀ {s ss k σ σ′ e} → Exec1 σ s σ′ e → Stop ⟪ At (CRetCall s ∷ ss) k , σ ⟫ e fCut
     kAfter   : ∀ {s d t f σ e} → Cut1 σ s e → Stop ⟪ Cnd (After s d) t f , σ ⟫ e fCut
     kForE    : ∀ {i c u b ss k σ e} → Cut1 σ i e → Stop ⟪ At (CLoop (For i c u) b ∷ ss) k , σ ⟫ e fCut
     kForR    : ∀ {i c u b k σ e} → Cut1 σ u e → Stop ⟪ At [] (Kloop (For i c u) b k) , σ ⟫ e fCut

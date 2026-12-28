@@ -1,0 +1,222 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
+--
+-- The printer of the IR's expressions as C (plan 0.16, section 4, C6b),
+-- from the typed IR: each expression of width n to a C expression (and
+-- its type, and a bound on its number: not negative and below 2^w, or
+-- negative allowed within w bits as a signed number) whose number, modulo
+-- 2^n, is the IR's value, with no undefined behaviour
+-- (Anamorph.C.PrintE.Sound). The printer's choices are its configuration:
+-- the width of int, how each variable is declared. What it does not print
+-- yet is Nothing (the Haskell's printer prints it).
+module Anamorph.C.PrintE where
+
+open import Haskell.Prelude hiding (Eq)
+
+open import Anamorph.IR.Expr
+open import Anamorph.C.Syntax
+open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; modI)
+
+-- ---------------------------------------------------------------------------
+-- Widths
+
+wBits : W → Integer
+wBits W1  = 1
+wBits W8  = 8
+wBits W16 = 16
+wBits W32 = 32
+wBits W64 = 64
+{-# COMPILE AGDA2HS wBits #-}
+
+-- The C type a variable of a width is declared with: the narrowest of 8,
+-- 16, 32, 64 bits that holds it.
+cBits : W → Integer
+cBits W1  = 8
+cBits W8  = 8
+cBits W16 = 16
+cBits W32 = 32
+cBits W64 = 64
+{-# COMPILE AGDA2HS cBits #-}
+
+-- ---------------------------------------------------------------------------
+-- What is printed
+
+-- A C expression, its type, and a bound on its number: not negative and
+-- below 2^pw, or (pneg) within pw bits as a signed number.
+record P : Set where
+  no-eta-equality
+  pattern
+  constructor MkP
+  field
+    pe   : CE
+    pt   : CTy
+    pneg : Bool
+    pw   : Integer
+open P public
+{-# COMPILE AGDA2HS P #-}
+
+-- How the printer prints: int's width, and whether a variable is declared
+-- signed.
+record PCfg : Set where
+  no-eta-equality
+  pattern
+  constructor MkPCfg
+  field
+    pib    : Integer
+    pSgned : String → Bool
+open PCfg public
+{-# COMPILE AGDA2HS PCfg #-}
+
+-- The promotions (Anamorph.C.Int's prom).
+promote : Integer → CTy → CTy
+promote ib (Ty s w) = if ltI w ib then Ty True ib else Ty s w
+{-# COMPILE AGDA2HS promote #-}
+
+u64 : CTy
+u64 = Ty False 64
+{-# COMPILE AGDA2HS u64 #-}
+
+-- The literal of a value below 2^64: the first of int, unsigned (no
+-- suffix, u), long long, unsigned long long (LL, ULL) that holds it.
+litTy : Integer → Integer → CTy
+litTy ib k =
+  if ltI k (pow2 (subI ib 1)) then Ty True ib
+  else if ltI k (pow2 ib) then Ty False ib
+  else if ltI k (pow2 63) then Ty True 64
+  else u64
+{-# COMPILE AGDA2HS litTy #-}
+
+intT : Integer → CTy
+intT ib = Ty True ib
+{-# COMPILE AGDA2HS intT #-}
+
+-- The usual arithmetic conversions (Anamorph.C.Int's common).
+commonTy : CTy → CTy → CTy
+commonTy (Ty s w) (Ty t v) = if ltI w v then Ty t v else if ltI v w then Ty s w else Ty (s && t) w
+{-# COMPILE AGDA2HS commonTy #-}
+
+-- ---------------------------------------------------------------------------
+-- The pieces
+
+-- A constant: its value at its width, as a literal.
+constP : Integer → W → Integer → P
+constP ib w k = MkP (ELit (modI k (pow2 (wBits w))) (litTy ib (modI k (pow2 (wBits w)))))
+                    (litTy ib (modI k (pow2 (wBits w)))) False (wBits w)
+{-# COMPILE AGDA2HS constP #-}
+
+-- A register: its variable, declared of its C width; one declared signed
+-- of that whole width may read negative.
+regP : PCfg → Reg → P
+regP c r =
+  if pSgned c (regName r) && eqI (cBits (regW r)) (wBits (regW r))
+  then MkP (EVar (regName r) (Ty True (cBits (regW r)))) (promote (pib c) (Ty True (cBits (regW r)))) True (wBits (regW r))
+  else MkP (EVar (regName r) (Ty (pSgned c (regName r)) (cBits (regW r))))
+           (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r)))) False (wBits (regW r))
+{-# COMPILE AGDA2HS regP #-}
+
+-- The unsigned type an operation of width n computes in: of 32 bits, or
+-- 64 for a wider width (arithmetic modulo 2^32 or 2^64, the low n bits
+-- right; never undefined).
+wideTy : Integer → CTy
+wideTy n = if leI n 32 then Ty False 32 else u64
+{-# COMPILE AGDA2HS wideTy #-}
+
+-- An operator whose low n bits depend only on its operands' low n bits,
+-- in that type.
+modP : COp → Integer → P → P → P
+modP o n a b = MkP (EBin o (ECast (wideTy n) (pe a)) (ECast (wideTy n) (pe b))) (wideTy n) False (bits (wideTy n))
+{-# COMPILE AGDA2HS modP #-}
+
+-- The value itself (for an operator that reads all of it): as it is where
+-- the bound says it is; else converted to the unsigned type of the width
+-- (one bit: the low bit taken).
+exactP : Integer → Integer → P → P
+exactP ib n a =
+  if not (pneg a) && leI (pw a) n then a
+  else if eqI n 1 then MkP (EBin CAnd (pe a) (ELit 1 (intT ib))) (commonTy (pt a) (intT ib)) False 1
+  else MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
+{-# COMPILE AGDA2HS exactP #-}
+
+-- The value as a signed number of the width (8 bits or more): converted to
+-- the signed type of the width.
+signedP : Integer → Integer → P → P
+signedP ib n a = MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
+{-# COMPILE AGDA2HS signedP #-}
+
+-- (a comparison or a truth: int, 0 or 1)
+truthP : Integer → CE → P
+truthP ib e = MkP e (intT ib) False 1
+{-# COMPILE AGDA2HS truthP #-}
+
+-- (the C operator of a comparison, and whether it reads the values as
+-- signed)
+relC : RelOp → Maybe (COp × Bool)
+relC Eq  = Just (CEq , False)
+relC Ne  = Just (CNe , False)
+relC ULt = Just (CLt , False)
+relC UGt = Just (CGt , False)
+relC ULe = Just (CLe , False)
+relC UGe = Just (CGe , False)
+relC Lt  = Just (CLt , True)
+relC Gt  = Just (CGt , True)
+relC Le  = Just (CLe , True)
+relC Ge  = Just (CGe , True)
+relC (FpIs _) = Nothing
+{-# COMPILE AGDA2HS relC #-}
+
+modC : BinOp → Maybe COp
+modC Add = Just CAdd
+modC Sub = Just CSub
+modC Mul = Just CMul
+modC And = Just CAnd
+modC Or  = Just COr
+modC Xor = Just CXor
+modC UDiv = Nothing
+modC UMod = Nothing
+modC SDiv = Nothing
+modC SMod = Nothing
+modC UMulHi = Nothing
+modC SMulHi = Nothing
+modC (Fp _) = Nothing
+{-# COMPILE AGDA2HS modC #-}
+
+-- (a comparison of two printed operands of width n)
+relP : Integer → Integer → COp → Bool → P → P → P
+relP ib n o sg a b =
+  if sg then truthP ib (EBin o (pe (signedP ib n a)) (pe (signedP ib n b)))
+  else truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
+{-# COMPILE AGDA2HS relP #-}
+
+-- An expression, printed.
+prE : PCfg → Expr → Maybe P
+prE c (Const w k)     = Just (constP (pib c) w k)
+prE c (RegE r)        = Just (regP c r)
+prE c (Bin o a b)     =
+  modC o >>= λ co → prE c a >>= λ pa → prE c b >>= λ pb → Just (modP co (wBits (widthOf a)) pa pb)
+prE c (Rel o a b)     =
+  relC o >>= λ os → prE c a >>= λ pa → prE c b >>= λ pb →
+    (if snd os && eqI (wBits (widthOf a)) 1 then Nothing
+     else Just (relP (pib c) (wBits (widthOf a)) (fst os) (snd os) pa pb))
+prE c (Logic LAnd a b) =
+  prE c a >>= λ pa → prE c b >>= λ pb →
+    Just (truthP (pib c) (EBin CLAnd (pe (exactP (pib c) (wBits (widthOf a)) pa)) (pe (exactP (pib c) (wBits (widthOf b)) pb))))
+prE c (Logic LOr a b) =
+  prE c a >>= λ pa → prE c b >>= λ pb →
+    Just (truthP (pib c) (EBin CLOr (pe (exactP (pib c) (wBits (widthOf a)) pa)) (pe (exactP (pib c) (wBits (widthOf b)) pb))))
+prE c (Not a)         = prE c a >>= λ pa → Just (truthP (pib c) (EUn CNot (pe (exactP (pib c) (wBits (widthOf a)) pa))))
+prE c (ZExt _ a)      = prE c a >>= λ pa → Just (exactP (pib c) (wBits (widthOf a)) pa)
+prE c (Trunc _ a)     = prE c a
+prE c (SExt _ a)      =
+  prE c a >>= λ pa → if eqI (wBits (widthOf a)) 1 then Nothing else Just (signedP (pib c) (wBits (widthOf a)) pa)
+prE c (Sel x a b)     =
+  prE c x >>= λ px → prE c a >>= λ pa → prE c b >>= λ pb →
+    Just (MkP (ESel (pe (exactP (pib c) (wBits (widthOf x)) px)) (pe (exactP (pib c) (wBits (widthOf a)) pa)) (pe (exactP (pib c) (wBits (widthOf a)) pb)))
+              (commonTy (pt (exactP (pib c) (wBits (widthOf a)) pa)) (pt (exactP (pib c) (wBits (widthOf a)) pb)))
+              False (wBits (widthOf a)))
+prE _ (MemE _ _)      = Nothing
+prE _ (Shift _ _ _)   = Nothing
+prE _ (Un _ _)        = Nothing
+prE _ (Unk _ _)       = Nothing
+{-# COMPILE AGDA2HS prE #-}

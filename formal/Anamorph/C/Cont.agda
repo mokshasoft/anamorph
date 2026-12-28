@@ -34,11 +34,13 @@ firstJ (Just x) _ = Just x
 firstJ Nothing  m = m
 {-# COMPILE AGDA2HS firstJ #-}
 
--- (each arm's body, one after another: a switch's arms fall through)
-bodies : List (List Label × List CTree) → List CTree
-bodies []               = []
-bodies ((_ , b) ∷ arms) = b ++ bodies arms
-{-# COMPILE AGDA2HS bodies #-}
+-- (each arm's body, one after another: a switch's arms fall through;
+-- each its own link, so that falling into an arm and a goto to a label in
+-- it find the same continuation)
+armsK : List (List Label × List CTree) → Cont → Cont
+armsK []               k = k
+armsK ((_ , b) ∷ arms) k = Kseq b (armsK arms k)
+{-# COMPILE AGDA2HS armsK #-}
 
 -- Where a label is: the statements after it and their continuation, of
 -- the list ss whose continuation is k. (Every statement named, none by a
@@ -63,7 +65,7 @@ mutual
   -- in a switch's arms, each arm's body followed by the later arms'
   findArms : Integer → List (List Label × List CTree) → Cont → Maybe (List CTree × Cont)
   findArms _ []                _ = Nothing
-  findArms l ((_ , b) ∷ arms) k = firstJ (findLabel l b (Kseq (bodies arms) k)) (findArms l arms k)
+  findArms l ((_ , b) ∷ arms) k = firstJ (findLabel l b (armsK arms k)) (findArms l arms k)
 {-# COMPILE AGDA2HS findLabel #-}
 {-# COMPILE AGDA2HS findArms #-}
 
@@ -95,13 +97,13 @@ isDefault Default = True
 {-# COMPILE AGDA2HS isDefault #-}
 
 -- The arm a switch's value picks (the first with the value, else the
--- first with default): its body and the later arms' bodies.
-pickBy : (List Label → Bool) → List (List Label × List CTree) → Maybe (List CTree × List CTree)
+-- first with default): its body and the later arms.
+pickBy : (List Label → Bool) → List (List Label × List CTree) → Maybe (List CTree × List (List Label × List CTree))
 pickBy _ []                = Nothing
-pickBy p ((ls , b) ∷ arms) = if p ls then Just (b , bodies arms) else pickBy p arms
+pickBy p ((ls , b) ∷ arms) = if p ls then Just (b , arms) else pickBy p arms
 {-# COMPILE AGDA2HS pickBy #-}
 
-pickArm : Integer → List (List Label × List CTree) → Maybe (List CTree × List CTree)
+pickArm : Integer → List (List Label × List CTree) → Maybe (List CTree × List (List Label × List CTree))
 pickArm v arms = firstJ (pickBy (any (isLabel v)) arms) (pickBy (any isDefault) arms)
 {-# COMPILE AGDA2HS pickArm #-}
 

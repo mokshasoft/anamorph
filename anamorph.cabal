@@ -62,6 +62,9 @@ library formal
       Anamorph.C.Tree
       Anamorph.C.Cont
       Anamorph.C.Equal
+      Anamorph.C.Check
+      Anamorph.C.Run
+      Anamorph.C.Syntax
       Anamorph.Prim.Containers
       Anamorph.Prim.GHC
   build-depends:
@@ -92,6 +95,7 @@ library core
       Disasm.Decompile.Assembly
       Disasm.Decompile.Place
       Disasm.Decompile.Bridge
+      Disasm.Decompile.Checked
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
       Disasm.Decompile.Cases
