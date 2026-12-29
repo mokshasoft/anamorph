@@ -205,26 +205,38 @@ isLitE : CE → Bool
 isLitE e = maybe False (λ _ → True) (litOf e)
 {-# COMPILE AGDA2HS isLitE #-}
 
--- In uint64_t: a literal retyped (ULL), else cast.
+-- (a literal whose number is itself, within its bound: it can be retyped)
+litKeep : P → Integer → Bool
+litKeep p k = not (pneg p) && leI 0 k && ltI k (pow2 (pw p)) && leI (pw p) (bits (pt p))
+{-# COMPILE AGDA2HS litKeep #-}
+
+-- (converted to the unsigned type of w bits: its number where it is not
+-- negative and below 2^w)
+castWP : Integer → P → P
+castWP w p = MkP (ECast (Ty False w) (pe p)) (Ty False w) False (if pneg p then w else minI w (pw p))
+{-# COMPILE AGDA2HS castWP #-}
+
+-- In the unsigned type of w bits: a literal retyped (where chk), else
+-- converted.
+widenU : Integer → Bool → P → P
+widenU w chk p =
+  maybe (castWP w p)
+        (λ k → if litKeep p k && leI (pw p) w && chk then MkP (ELit k (Ty False w)) (Ty False w) False (pw p) else castWP w p)
+        (litOf (pe p))
+{-# COMPILE AGDA2HS widenU #-}
+
+-- In uint64_t.
 widenP : P → P
-widenP p =
-  if sameTy (pt p) u64 then p
-  else maybe (MkP (ECast u64 (pe p)) u64 False (if pneg p then 64 else pw p))
-             (λ k → if pneg p then MkP (ECast u64 (pe p)) u64 False 64 else MkP (ELit k u64) u64 False (pw p))
-             (litOf (pe p))
+widenP p = if sameTy (pt p) u64 then p else widenU 64 True p
 {-# COMPILE AGDA2HS widenP #-}
 
 -- For a demand of nd bits: in an unsigned type of 32 bits or more, the
--- low nd bits right.
+-- low nd bits right (a literal retyped only from 32 bits, as Print.hs).
 widenTo : Integer → P → P
 widenTo nd p =
   if ltI 32 nd then widenP p
   else if not (sgn (pt p)) && leI 32 (bits (pt p)) then p
-  else maybe (MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False (if pneg p then 32 else minI 32 (pw p)))
-             (λ k → if not (pneg p) && leI (pw p) 32 && eqI (bits (pt p)) 32
-                    then MkP (ELit k (Ty False 32)) (Ty False 32) False (minI 32 (pw p))
-                    else MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False (if pneg p then 32 else minI 32 (pw p)))
-             (litOf (pe p))
+  else widenU 32 (eqI (bits (pt p)) 32) p
 {-# COMPILE AGDA2HS widenTo #-}
 
 -- The exact value a (not negative) shifted right by k: 0 where a is below
@@ -384,20 +396,29 @@ natP : COp → P → P → Bool → Integer → P
 natP o a b neg w = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) neg w
 {-# COMPILE AGDA2HS natP #-}
 
--- (one operand in an unsigned type of the demand's, unless one is)
-okW : Integer → P → Bool
-okW nd p = not (sgn (pt p)) && leI (bits (wideTy nd)) (bits (pt p))
-{-# COMPILE AGDA2HS okW #-}
+-- (the operands' common type is unsigned, of the demand's bits or more:
+-- there the operator wraps around, never undefined, and its low bits are
+-- right)
+wideOk : Integer → P → P → Bool
+wideOk nd a b = not (sgn (commonTy (pt a) (pt b))) && leI (bits (wideTy nd)) (bits (commonTy (pt a) (pt b)))
+{-# COMPILE AGDA2HS wideOk #-}
 
 fix64 : Integer → P → P
 fix64 nd p = if sgn (pt p) && eqI (bits (pt p)) 64 then widenTo nd p else p
 {-# COMPILE AGDA2HS fix64 #-}
 
+wideAt : COp → P → P → Integer → P
+wideAt o a b w = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False (minI (bits (commonTy (pt a) (pt b))) w)
+{-# COMPILE AGDA2HS wideAt #-}
+
+-- (as they are where their common type is such; else a literal kept and
+-- the other converted, or the left converted; else both)
 inW2 : Integer → COp → P → P → Integer → P
 inW2 nd o a b w =
-  if okW nd a || okW nd b then MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False (minI (bits (commonTy (pt a) (pt b))) w)
-  else if isLitE (pe a) then MkP (EBin o (pe a) (pe (widenTo nd b))) (commonTy (pt a) (pt (widenTo nd b))) False (minI (bits (commonTy (pt a) (pt (widenTo nd b)))) w)
-  else MkP (EBin o (pe (widenTo nd a)) (pe b)) (commonTy (pt (widenTo nd a)) (pt b)) False (minI (bits (commonTy (pt (widenTo nd a)) (pt b))) w)
+  if wideOk nd a b then wideAt o a b w
+  else if isLitE (pe a) && wideOk nd a (widenTo nd b) then wideAt o a (widenTo nd b) w
+  else if wideOk nd (widenTo nd a) b then wideAt o (widenTo nd a) b w
+  else wideAt o (widenTo nd a) (widenTo nd b) w
 {-# COMPILE AGDA2HS inW2 #-}
 
 -- The low nd bits, computed modulo 2^32 or 2^64 (the result below 2^w).
