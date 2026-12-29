@@ -171,6 +171,21 @@ isAdd UMulHi = False
 isAdd SMulHi = False
 isAdd (Fp _) = False
 
+isSub :: BinOp -> Bool
+isSub Add = False
+isSub Sub = True
+isSub Mul = False
+isSub And = False
+isSub Or = False
+isSub Xor = False
+isSub UDiv = False
+isSub UMod = False
+isSub SDiv = False
+isSub SMod = False
+isSub UMulHi = False
+isSub SMulHi = False
+isSub (Fp _) = False
+
 isMul :: BinOp -> Bool
 isMul Add = False
 isMul Sub = False
@@ -223,8 +238,8 @@ ptrReg (Const _ _) = Nothing
 ptrReg (RegE r) = Just r
 ptrReg (MemE _ _) = Nothing
 ptrReg (Bin o a b)
-  = if isAdd o then maybe Nothing (\ _ -> regOf a) (cntOf b) else
-      Nothing
+  = if isAdd o || isSub o then
+      maybe Nothing (\ _ -> regOf a) (cntOf b) else Nothing
 ptrReg (Shift _ _ _) = Nothing
 ptrReg (Rel _ _ _) = Nothing
 ptrReg (Logic _ _ _) = Nothing
@@ -275,7 +290,9 @@ ptrOff :: Expr -> Integer
 ptrOff (Const _ _) = 0
 ptrOff (RegE _) = 0
 ptrOff (MemE _ _) = 0
-ptrOff (Bin _ _ b) = maybe 0 id (cntOf b)
+ptrOff (Bin o _ b)
+  = if isSub o then negate (maybe 0 id (cntOf b)) else
+      maybe 0 id (cntOf b)
 ptrOff (Shift _ _ _) = 0
 ptrOff (Rel _ _ _) = 0
 ptrOff (Logic _ _ _) = 0

@@ -1432,6 +1432,19 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
                     (trans (cong bits wa) (sym (wAbs (regW r))))
                     (trans (sym kn) (sym (cong (HP.maybe (+ 0) HP.id) ek))))
 
+  subK : ∀ {a1 b1 w} r → a1 ∶ w → b1 ∶ w → ∀ mk → cntOf b1 ≡ mk → HP.maybe HM.Nothing (λ _ → regOf a1) mk ≡ HM.Just r →
+         ∀ y → IM.eval (Bin Sub a1 b1) ≡ just y → y ≡ mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ ptrOff (Bin Sub a1 b1))
+  subK r ha hb HM.Nothing  ek () y ey
+  subK {a1} {b1} r ha hb (HM.Just k) ek e y ey =
+    let (ea , wa) = regOfE r ha e
+        (n , kn , eb) = cntConst k hb ek
+        ey2 = trans (sym (cong (λ m → m >>= λ x → IM.eval b1 >>= λ y2 → IM.binOp Sub (bits (widthOf a1)) x y2) ea)) ey
+        ey3 = trans (sym (cong (λ m → m >>= λ y2 → IM.binOp Sub (bits (widthOf a1)) (var ρ (regName r)) y2) eb)) ey2
+    in trans (sym (just-inj ey3))
+             (cong₂ (λ W K → mod2 W (+ var ρ (regName r) ℤ.+ K))
+                    (trans (cong bits wa) (sym (wAbs (regW r))))
+                    (cong ℤ.-_ (trans (sym kn) (sym (cong (HP.maybe (+ 0) HP.id) ek)))))
+
   addrR : ∀ {a u} r → a ∶ u → ptrReg a ≡ HM.Just r → ∀ y → IM.eval a ≡ just y →
           y ≡ mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ ptrOff a)
   addrR r (tConst lt) ()
@@ -1439,7 +1452,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
     subst (λ r2 → y ≡ mod2 ℤ.∣ wBits (regW r2) ∣ (+ var ρ (regName r2) ℤ.+ + 0)) (hjust e) (regAddr nm w y ey)
   addrR r (tMem h) ()
   addrR r (tBin {Add} {a1} {b1} ha hb) e y ey = addK r ha hb (cntOf b1) refl e y ey
-  addrR r (tBin {Sub} ha hb) ()
+  addrR r (tBin {Sub} {a1} {b1} ha hb) e y ey = subK r ha hb (cntOf b1) refl e y ey
   addrR r (tBin {Mul} ha hb) ()
   addrR r (tBin {And} ha hb) ()
   addrR r (tBin {Or} ha hb) ()
