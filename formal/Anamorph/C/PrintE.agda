@@ -502,7 +502,7 @@ invP nd a =
 -- (a literal whose low n bits are 2^(n-1) or more: x + k is x - (2^n - k)
 -- modulo 2^n)
 bigLit : Integer → P → Bool
-bigLit n b = leI 8 n && maybe False (λ k → leI (pow2 (subI n 1)) (modI k (pow2 n))) (litOf (pe b))
+bigLit n b = leI 8 n && maybe False (λ k → litKeep b k && leI (pow2 (subI n 1)) (modI k (pow2 n))) (litOf (pe b))
 {-# COMPILE AGDA2HS bigLit #-}
 
 negLit : Integer → Integer → P → P
@@ -511,7 +511,7 @@ negLit ib n b = constP ib W64 (subI (pow2 n) (modI (maybe 0 id (litOf (pe b))) (
 
 -- (a literal of n ones: x ^ k is ~x)
 onesLit : Integer → P → Bool
-onesLit n b = maybe False (λ k → eqI (modI (addI k 1) (pow2 n)) 0) (litOf (pe b))
+onesLit n b = maybe False (λ k → litKeep b k && eqI (modI (addI k 1) (pow2 n)) 0) (litOf (pe b))
 {-# COMPILE AGDA2HS onesLit #-}
 
 -- Each operator modulo 2^n: as cP prints it.
