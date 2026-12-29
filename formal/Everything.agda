@@ -182,6 +182,17 @@ import Anamorph.C.IntLaws
 import Anamorph.C.PrintE
 import Anamorph.C.PrintE.Sound.Base
 import Anamorph.C.PrintE.Sound
+import Anamorph.C.PrintE.Sound.Nat
+import Anamorph.C.PrintE.Sound.Arith
+import Anamorph.C.PrintE.Sound.NatCases
+import Anamorph.C.PrintE.Sound.Widen
+import Anamorph.C.PrintE.Sound.InW
+import Anamorph.C.PrintE.Sound.BitCases
+import Anamorph.C.PrintE.Sound.SignBits
+import Anamorph.C.PrintE.Sound.Unary
+import Anamorph.C.PrintE.Sound.Ops
+import Anamorph.C.PrintE.Sound.Forms
+import Anamorph.C.PrintE.Sound.Static
 import Anamorph.C.PrintE.Sound.Top
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
