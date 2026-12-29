@@ -240,7 +240,8 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     cflags = [f for f in arch.cflags if f != '-mgeneral-regs-only'] + ['-fno-math-errno'] if needs_floats(text) else arch.cflags
     # rt.c must not have its loops turned back into calls to itself
     rt_extra = ['-fno-builtin'] + (['-fno-tree-loop-distribute-patterns'] if cc == 'gcc' else [])
-    for f, extra in (('prog', cflags), ('driver', cflags), ('rt', [*arch.cflags, *rt_extra])):
+    # (prog's frame sizes, -fstack-usage: the stack metric's, 'stack_growth')
+    for f, extra in (('prog', [*cflags, '-fstack-usage']), ('driver', cflags), ('rt', [*arch.cflags, *rt_extra])):
         rc, _o, e = sh([*arch.compilers[cc], f'-{opt}', *extra, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
         if rc:
             return fail('ref-compile', e)
@@ -351,7 +352,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # 3. compile the decompiled program
     gl = sorted(set(re.findall(r'\b((?:g|rom)_([0-9a-f]+))\b', dec_c)))
     defs = [f'-Wl,--defsym,{nm}=0x{g}' for nm, g in gl]
-    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), f'-I{os.path.dirname(FWDEC)}', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), f'-I{os.path.dirname(FWDEC)}', '-fstack-usage', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
@@ -368,6 +369,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         return fail('dec-timeout')
     open(os.path.join(d, 'ref.out'), 'w').write(ref_out)
     open(os.path.join(d, 'dec.out'), 'w').write(dec_out)
+    res['stack'] = stack_growth(d, funcs)
     if dec_out == ref_out:
         res['status'] = 'ok'
         res['msg'] = ''
@@ -440,6 +442,33 @@ def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
     return bad
 
 
+def stack_usage(path):
+    """A compiler's -fstack-usage file: each function's frame in bytes."""
+    if not os.path.exists(path):
+        return {}
+    out = {}
+    for line in open(path):
+        parts = line.rstrip('\n').split('\t')
+        if len(parts) >= 2 and parts[1].isdigit():
+            out[parts[0].rsplit(':', 1)[-1]] = int(parts[1])
+    return out
+
+
+def stack_growth(d, funcs):
+    """The stack metric (plan 0.16, section 4, stack space): each function
+    whose recompiled frame is larger than the original's by more than a
+    tolerance (16 bytes, or a quarter), as (name, original, recompiled).
+    A test of the output, not a proof: a run that overflows the stack is
+    no run on either side of the theorem."""
+    ref, dec = stack_usage(os.path.join(d, 'prog.su')), stack_usage(os.path.join(d, 'dec.su'))
+    grown = []
+    for v, nm in funcs:
+        r, n = ref.get(nm), dec.get(f'sub_{v:x}')
+        if r is not None and n is not None and n > r + max(16, r // 4):
+            grown.append((nm, r, n))
+    return grown
+
+
 def must_be_assembly(text):
     """The functions a program says C has no words for."""
     return set(re.findall(r'\w+', ''.join(re.findall(r'^ \* Assembly: (.*?) \*/', text, re.M))))
@@ -504,6 +533,9 @@ def main():
     print()
     print('summary: ' + ', '.join(f'{k} {v}' for k, v in c.most_common()) + f'  (of {len(results)})')
     print(f"gotos total: {sum(r['gotos'] for r in results)}, TODO total: {sum(r['todo'] for r in results)}")
+    grown = [(r['name'], r['cc'], r['opt'], g) for r in results for g in r.get('stack', [])]
+    print(f"stack: {len(grown)} functions' frames grew past the tolerance"
+          + ''.join(f"\n  {n} {cc} {o}: {f} {a} -> {b} bytes" for n, cc, o, (f, a, b) in sorted(grown, key=lambda x: x[3][1] - x[3][2])[:10]))
     by = {}
     for r in results:
         k = (r['cc'], r['opt'])
