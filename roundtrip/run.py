@@ -68,6 +68,9 @@ class X86:
     cc = ['gcc']                   # builds the decompiled C
     link_ref = ['-no-pie']
     helpers = []
+    # (the SysV ABI's: a leaf's frame may lie below the stack pointer, which
+    # -fstack-usage does not count; the stack metric allows it)
+    red_zone = 128
     link_dec = ['-no-pie', '-Wl,-Ttext-segment=0x20000000']
     run = run_irq = []
     code = staticmethod(lambda v: v)
@@ -369,7 +372,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         return fail('dec-timeout')
     open(os.path.join(d, 'ref.out'), 'w').write(ref_out)
     open(os.path.join(d, 'dec.out'), 'w').write(dec_out)
-    res['stack'] = stack_growth(d, funcs)
+    res['stack'] = stack_growth(d, funcs, getattr(arch, 'red_zone', 0))
     if dec_out == ref_out:
         res['status'] = 'ok'
         res['msg'] = ''
@@ -454,17 +457,19 @@ def stack_usage(path):
     return out
 
 
-def stack_growth(d, funcs):
+def stack_growth(d, funcs, red_zone=0):
     """The stack metric (plan 0.16, section 4, stack space): each function
     whose recompiled frame is larger than the original's by more than a
-    tolerance (16 bytes, or a quarter), as (name, original, recompiled).
+    tolerance (16 bytes, or a quarter), as (name, original, recompiled);
+    the original's counted with the ABI's red zone, which a leaf uses
+    below the stack pointer without -fstack-usage seeing it.
     A test of the output, not a proof: a run that overflows the stack is
     no run on either side of the theorem."""
     ref, dec = stack_usage(os.path.join(d, 'prog.su')), stack_usage(os.path.join(d, 'dec.su'))
     grown = []
     for v, nm in funcs:
         r, n = ref.get(nm), dec.get(f'sub_{v:x}')
-        if r is not None and n is not None and n > r + max(16, r // 4):
+        if r is not None and n is not None and n > r + red_zone + max(16, r // 4):
             grown.append((nm, r, n))
     return grown
 
