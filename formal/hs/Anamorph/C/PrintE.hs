@@ -747,11 +747,7 @@ memIx c w (RegE _) = Nothing
 memIx c w (MemE _ _) = Nothing
 memIx c w (Bin o t b)
   = if isAdd o && not ((==) (wBits w) 1) then
-      maybe Nothing
-        (\ k ->
-           maybe Nothing (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w)))
-        (cntOf b)
-      else Nothing
+      maybe Nothing (\ k -> ixTry c w k t) (cntOf b) else Nothing
 memIx c w (Shift _ _ _) = Nothing
 memIx c w (Rel _ _ _) = Nothing
 memIx c w (Logic _ _ _) = Nothing
@@ -762,6 +758,11 @@ memIx c w (SExt _ _) = Nothing
 memIx c w (Trunc _ _) = Nothing
 memIx c w (Sel _ _ _) = Nothing
 memIx c w (Unk _ _) = Nothing
+
+ixWhole :: PCfg -> W -> Integer -> Integer -> Expr -> Ix -> Maybe P
+ixWhole c w k aw t (MkIx nm o s)
+  = do i <- prE c t
+       Just (ixP c w k aw 1 nm (exactP (pib c) aw i) o s)
 
 andNest :: PCfg -> Integer -> Expr -> Integer -> W -> Maybe P
 andNest c d (Const _ _) m2 w = Nothing
@@ -874,6 +875,9 @@ prD _ _ (Un Sat32 _) = Nothing
 prD _ _ (Un (FpTo _) _) = Nothing
 prD _ _ (Unk _ _) = Nothing
 
+prE :: PCfg -> Expr -> Maybe P
+prE c e = prD c (wB e) e
+
 andFold :: PCfg -> Integer -> Expr -> Integer -> W -> Maybe P
 andFold c d x k w
   = do px <- prD c (dLeft And d (Const w k)) x
@@ -884,8 +888,12 @@ ixAt c w k aw t (MkIx nm o s)
   = do i <- ixSub c t
        Just (ixP c w k aw (ixSc t) nm (exactP (pib c) aw i) o s)
 
-prE :: PCfg -> Expr -> Maybe P
-prE c e = prD c (wB e) e
+ixTry :: PCfg -> W -> Integer -> Expr -> Maybe P
+ixTry c w k t
+  = maybe
+      (maybe Nothing (ixWhole c w k (wB t) t) (pIx c k 1 (wBits w)))
+      (ixAt c w k (wB t) t)
+      (pIx c k (ixSc t) (wBits w))
 
 normOff :: Integer -> Integer -> Integer
 normOff aw k

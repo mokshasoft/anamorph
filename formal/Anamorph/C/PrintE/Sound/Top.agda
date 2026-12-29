@@ -23,7 +23,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
 open import Anamorph.C.Syntax using (CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num)
@@ -1441,10 +1441,21 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
     let (q , hq , hp2) = hbind (ixSub c t) _ hp
     in subst Static (hjust hp2) (ixPSt w k aw (ixSc t) nm (exactP (+ suc j) aw q) o s)
 
+  ixWhSt : ∀ w k aw t p (mi : HM.Maybe Ix) → HP.maybe HM.Nothing (ixWhole c w k aw t) mi ≡ HM.Just p → Static p
+  ixWhSt w k aw t p HM.Nothing ()
+  ixWhSt w k aw t p (HM.Just (MkIx nm o s)) hp =
+    let (q , hq , hp2) = hbind (prE c t) _ hp
+    in subst Static (hjust hp2) (ixPSt w k aw (+ 1) nm (exactP (+ suc j) aw q) o s)
+
+  ixTrySt : ∀ w k aw t p (mi : HM.Maybe Ix) →
+            HP.maybe (HP.maybe HM.Nothing (ixWhole c w k aw t) (si k (+ 1) (wBits w))) (ixAt c w k aw t) mi ≡ HM.Just p → Static p
+  ixTrySt w k aw t p HM.Nothing hp = ixWhSt w k aw t p (si k (+ 1) (wBits w)) hp
+  ixTrySt w k aw t p (HM.Just ix) hp = ixNmSt w k aw t p (HM.Just ix) hp
+
   ixCntSt : ∀ w t p (mk : HM.Maybe ℤ) →
-            HP.maybe HM.Nothing (λ k → HP.maybe HM.Nothing (ixAt c w k (wB t) t) (si k (ixSc t) (wBits w))) mk ≡ HM.Just p → Static p
+            HP.maybe HM.Nothing (λ k → ixTry c w k t) mk ≡ HM.Just p → Static p
   ixCntSt w t p HM.Nothing ()
-  ixCntSt w t p (HM.Just k) hp = ixNmSt w k (wB t) t p (si k (ixSc t) (wBits w)) hp
+  ixCntSt w t p (HM.Just k) hp = ixTrySt w k (wB t) t p (si k (ixSc t) (wBits w)) hp
 
   memIxSt : ∀ w a p → memIx c w a ≡ HM.Just p → Static p
   memIxSt w (Bin Add t b) p hp = ixCntSt w t p (cntOf b) (ifYesS (HP.not (eqI (wBits w) (+ 1))) hp)
@@ -1816,36 +1827,74 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   ifYes false ()
 
   -- (the object found, the index printed)
+  -- An indexed load found, from the index's value: scaled by sc, as q prints it.
+  ixFoundG : ∀ w t b u x p k n nm o s sc q → t ∶ u → IM.eval (MemE w (Bin Add t b)) ≡ just x →
+             k ≡ + n → IM.eval b ≡ just n → si k sc (wBits w) ≡ HM.Just (MkIx nm o s) →
+             (∀ tv → IM.eval t ≡ just tv → Σ ℕ (λ xv → Ok (bits u) xv q ⊗ (tv ≡ mod2 (bits u) (+ xv ℤ.* sc)))) →
+             HM.Just (ixP c w k (wBits u) sc nm (exactP (+ suc j) (wBits u) q) o s) ≡ HM.Just p → Ok (bits w) x p
+  ixFoundG w t b u x p k n nm o s sc q ht he kn eb eix fact hp2 =
+    let (va , ea , ex) = map-just (λ y → mod2 (bits w) (IM.load (bits w) y)) (IM.eval (Bin Add t b)) he
+        (tv , et , r1) = bind-just (IM.eval t) _ ea
+        r2 = trans (sym (cong (λ m → m >>= λ y → IM.binOp Add (bits (widthOf t)) tv y) eb)) r1
+        (xv , oq , te) = fact tv et
+        (oi , ni) = exAt u xv q oq
+        nx = trans (cong (λ T → num T (Ok.okX oi)) (Ok.okTy oi)) ni
+        va2 = trans (sym (just-inj r2)) (cong (λ B → mod2 B (+ tv ℤ.+ + n)) (cong bits (widthOf-sound ht)))
+        ad = trans (cong (λ B → mod2 B ((+ addr ρ nm ℤ.+ o) ℤ.+ sc ℤ.* num (CS.tyOf (pe (exactP (+ suc j) (wBits u) q))) (Ok.okX oi))) (wAbs u))
+                   (trans (ixAddr (bits u) (+ addr ρ nm) o k sc xv n tv _ (ixs k sc (wBits w) nm o s eix) kn te nx) (sym va2))
+    in subst (Ok (bits w) x) (hjust hp2)
+         (ixPOk w k (wBits u) sc nm (exactP (+ suc j) (wBits u) q) o s x (Ok.okX oi) (Ok.okEv oi)
+                (trans (cong (λ z → mod2 (bits w) (+ load ρ (bits w) z)) ad) (trans (mem (bits w) va) ex)))
+
   ixFound : ∀ w t b u x p k n nm o s → t ∶ u → b ∶ u → SubIH t u → IM.eval (MemE w (Bin Add t b)) ≡ just x →
             k ≡ + n → IM.eval b ≡ just n → si k (ixSc t) (wBits w) ≡ HM.Just (MkIx nm o s) →
             ixAt c w k (wBits u) t (MkIx nm o s) ≡ HM.Just p → Ok (bits w) x p
   ixFound w t b u x p k n nm o s ht hb sih he kn eb eix hp =
     let (q , hq , hp2) = hbind (ixSub c t) _ hp
-        (va , ea , ex) = map-just (λ y → mod2 (bits w) (IM.load (bits w) y)) (IM.eval (Bin Add t b)) he
-        (tv , et , r1) = bind-just (IM.eval t) _ ea
-        r2 = trans (sym (cong (λ m → m >>= λ y → IM.binOp Add (bits (widthOf t)) tv y) eb)) r1
-        (xv , oq , te) = ixSubOk ht sih q tv hq et
-        (oi , ni) = exAt u xv q oq
-        nx = trans (cong (λ T → num T (Ok.okX oi)) (Ok.okTy oi)) ni
-        va2 = trans (sym (just-inj r2)) (cong (λ B → mod2 B (+ tv ℤ.+ + n)) (cong bits (widthOf-sound ht)))
-        ad = trans (cong (λ B → mod2 B ((+ addr ρ nm ℤ.+ o) ℤ.+ ixSc t ℤ.* num (CS.tyOf (pe (exactP (+ suc j) (wBits u) q))) (Ok.okX oi))) (wAbs u))
-                   (trans (ixAddr (bits u) (+ addr ρ nm) o k (ixSc t) xv n tv _ (ixs k (ixSc t) (wBits w) nm o s eix) kn te nx) (sym va2))
-    in subst (Ok (bits w) x) (hjust hp2)
-         (ixPOk w k (wBits u) (ixSc t) nm (exactP (+ suc j) (wBits u) q) o s x (Ok.okX oi) (Ok.okEv oi)
-                (trans (cong (λ z → mod2 (bits w) (+ load ρ (bits w) z)) ad) (trans (mem (bits w) va) ex)))
+    in ixFoundG w t b u x p k n nm o s (ixSc t) q ht he kn eb eix (λ tv et → ixSubOk ht sih q tv hq et) hp2
+
+  -- (the hypothesis for the whole index term)
+  subF : ∀ {t u} → t ∶ u → SubIH t u → IHF t u
+  subF (tBin hx hb) (iht , ihx) = iht
+  subF (tConst lt) ih = ih
+  subF tReg ih = ih
+  subF (tMem h) ih = ih
+  subF (tShift ha hc) ih = ih
+  subF (tRel ha hb) ih = ih
+  subF (tLogic ha hb) ih = ih
+  subF (tNot ha) ih = ih
+  subF (tUn ha) ih = ih
+  subF (tZExt lt ha) ih = ih
+  subF (tSExt lt ha) ih = ih
+  subF (tTrunc lt ha) ih = ih
+  subF (tSel hc ha hb) ih = ih
+  subF tUnk ih = ih
+
+  ixWhFound : ∀ w t b u x p k n nm o s → t ∶ u → SubIH t u → IM.eval (MemE w (Bin Add t b)) ≡ just x →
+              k ≡ + n → IM.eval b ≡ just n → si k (+ 1) (wBits w) ≡ HM.Just (MkIx nm o s) →
+              ixWhole c w k (wBits u) t (MkIx nm o s) ≡ HM.Just p → Ok (bits w) x p
+  ixWhFound w t b u x p k n nm o s ht sih he kn eb eix hp =
+    let (q , hq , hp2) = hbind (prE c t) _ hp
+    in ixFoundG w t b u x p k n nm o s (+ 1) q ht he kn eb eix (λ tv et → ixDef ht (subF ht sih) q tv hq et) hp2
+
+  ixWhN : ∀ w t b u x p k n → t ∶ u → SubIH t u → IM.eval (MemE w (Bin Add t b)) ≡ just x → k ≡ + n → IM.eval b ≡ just n →
+          ∀ mi → si k (+ 1) (wBits w) ≡ mi → HP.maybe HM.Nothing (ixWhole c w k (wBits u) t) mi ≡ HM.Just p → Ok (bits w) x p
+  ixWhN w t b u x p k n ht sih he kn eb HM.Nothing ei ()
+  ixWhN w t b u x p k n ht sih he kn eb (HM.Just (MkIx nm o s)) ei hp = ixWhFound w t b u x p k n nm o s ht sih he kn eb ei hp
 
   ixNm : ∀ w t b u x p k n → t ∶ u → b ∶ u → SubIH t u → IM.eval (MemE w (Bin Add t b)) ≡ just x → k ≡ + n → IM.eval b ≡ just n →
-         ∀ mi → si k (ixSc t) (wBits w) ≡ mi → HP.maybe HM.Nothing (ixAt c w k (wBits u) t) mi ≡ HM.Just p → Ok (bits w) x p
-  ixNm w t b u x p k n ht hb sih he kn eb HM.Nothing ei ()
+         ∀ mi → si k (ixSc t) (wBits w) ≡ mi →
+         HP.maybe (HP.maybe HM.Nothing (ixWhole c w k (wBits u) t) (si k (+ 1) (wBits w))) (ixAt c w k (wBits u) t) mi ≡ HM.Just p → Ok (bits w) x p
+  ixNm w t b u x p k n ht hb sih he kn eb HM.Nothing ei hp = ixWhN w t b u x p k n ht sih he kn eb (si k (+ 1) (wBits w)) refl hp
   ixNm w t b u x p k n ht hb sih he kn eb (HM.Just (MkIx nm o s)) ei hp = ixFound w t b u x p k n nm o s ht hb sih he kn eb ei hp
 
   ixCnt : ∀ w t b u x p → t ∶ u → b ∶ u → SubIH t u → IM.eval (MemE w (Bin Add t b)) ≡ just x → ∀ mk → cntOf b ≡ mk →
-          HP.maybe HM.Nothing (λ k → HP.maybe HM.Nothing (ixAt c w k (wB t) t) (si k (ixSc t) (wBits w))) mk ≡ HM.Just p → Ok (bits w) x p
+          HP.maybe HM.Nothing (λ k → ixTry c w k t) mk ≡ HM.Just p → Ok (bits w) x p
   ixCnt w t b u x p ht hb sih he HM.Nothing ek ()
   ixCnt w t b u x p ht hb sih he (HM.Just k) ek hp =
     let (n , kn , eb) = cntConst k hb ek
     in ixNm w t b u x p k n ht hb sih he kn eb (si k (ixSc t) (wBits w)) refl
-            (subst (λ v → HP.maybe HM.Nothing (ixAt c w k (wBits v) t) (si k (ixSc t) (wBits w)) ≡ HM.Just p) (widthOf-sound ht) hp)
+            (subst (λ v → HP.maybe (HP.maybe HM.Nothing (ixWhole c w k (wBits v) t) (si k (+ 1) (wBits w))) (ixAt c w k (wBits v) t) (si k (ixSc t) (wBits w)) ≡ HM.Just p) (widthOf-sound ht) hp)
 
   memIxOk : ∀ w a u x p → a ∶ u → IxIH a u → IM.eval (MemE w a) ≡ just x → memIx c w a ≡ HM.Just p → Ok (bits w) x p
   memIxOk w a u x p (tBin {Add} {t} {b} ht hb) sih he hp =

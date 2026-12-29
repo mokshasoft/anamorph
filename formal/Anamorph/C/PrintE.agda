@@ -771,10 +771,12 @@ dLeft o nd b = if isAnd o then maybe nd (λ k → if ltI 0 k then minI nd (bitLe
 -- of nd bits, an operand of + whose result is wanted to nd bits).
 ixSub : PCfg → Expr → Maybe P
 memIx : PCfg → W → Expr → Maybe P
+ixWhole : PCfg → W → Integer → Integer → Expr → Ix → Maybe P
 andNest : PCfg → Integer → Expr → Integer → W → Maybe P
 andIn : PCfg → Integer → BinOp → Expr → Expr → Maybe P
 
 prD : PCfg → Integer → Expr → Maybe P
+prE : PCfg → Expr → Maybe P
 prD c _  (Const w k)     = Just (constP (pib c) w k)
 prD c _  (RegE r)        = Just (regP c r)
 prD c nd (Bin o a b)     =
@@ -869,12 +871,21 @@ ixAt : PCfg → W → Integer → Integer → Expr → Ix → Maybe P
 ixAt c w k aw t (MkIx nm o s) = ixSub c t >>= λ i → Just (ixP c w k aw (ixSc t) nm (exactP (pib c) aw i) o s)
 {-# COMPILE AGDA2HS ixAt #-}
 
+-- Where the configuration names no object for the scaled index: the whole
+-- term as the index, of an object of single units.
+ixWhole c w k aw t (MkIx nm o s) = prE c t >>= λ i → Just (ixP c w k aw 1 nm (exactP (pib c) aw i) o s)
+{-# COMPILE AGDA2HS ixWhole #-}
+
+ixTry : PCfg → W → Integer → Expr → Maybe P
+ixTry c w k t = maybe (maybe Nothing (ixWhole c w k (wB t) t) (pIx c k 1 (wBits w))) (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w))
+{-# COMPILE AGDA2HS ixTry #-}
+
 memIx c w (Const _ _)   = Nothing
 memIx c w (RegE _)      = Nothing
 memIx c w (MemE _ _)    = Nothing
 memIx c w (Bin o t b)   =
   if isAdd o && not (eqI (wBits w) 1)
-  then maybe Nothing (λ k → maybe Nothing (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w))) (cntOf b)
+  then maybe Nothing (λ k → ixTry c w k t) (cntOf b)
   else Nothing
 memIx c w (Shift _ _ _) = Nothing
 memIx c w (Rel _ _ _)   = Nothing
@@ -888,7 +899,6 @@ memIx c w (Sel _ _ _)   = Nothing
 memIx c w (Unk _ _)     = Nothing
 {-# COMPILE AGDA2HS memIx #-}
 
-prE : PCfg → Expr → Maybe P
 prE c e = prD c (wB e) e
 {-# COMPILE AGDA2HS prE #-}
 
