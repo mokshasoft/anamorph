@@ -17,7 +17,7 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.C.Syntax
-open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; negI; modI; divI; addI; minI; maxI; bitLenI)
+open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; negI; andI; modI; divI; addI; minI; maxI; bitLenI)
 
 -- ---------------------------------------------------------------------------
 -- Widths
@@ -771,16 +771,19 @@ dLeft o nd b = if isAnd o then maybe nd (λ k → if ltI 0 k then minI nd (bitLe
 -- of nd bits, an operand of + whose result is wanted to nd bits).
 ixSub : PCfg → Expr → Maybe P
 memIx : PCfg → W → Expr → Maybe P
+andNest : PCfg → Integer → Expr → Integer → W → Maybe P
+andIn : PCfg → Integer → BinOp → Expr → Expr → Maybe P
 
 prD : PCfg → Integer → Expr → Maybe P
 prD c _  (Const w k)     = Just (constP (pib c) w k)
 prD c _  (RegE r)        = Just (regP c r)
 prD c nd (Bin o a b)     =
-  binC o >>= λ cb →
+  maybe (binC o >>= λ cb →
     if fst (snd cb)
     then (prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb → binP (pib c) cb (wB a) pa pb)
     else (prD c (dLeft o (minI nd (wB a)) b) a >>= λ pa → prD c (minI nd (wB a)) b >>= λ pb →
-            Just (arithP (pib c) (fst cb) (minI nd (wB a)) pa pb))
+            Just (arithP (pib c) (fst cb) (minI nd (wB a)) pa pb)))
+        Just (andIn c (minI nd (wB a)) o a b)
 prD c _  (Rel o a b)     =
   relC o >>= λ os → prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb →
     (if snd os && eqI (wB a) 1 then Nothing
@@ -818,6 +821,31 @@ prD _ _  (Unk _ _)       = Nothing
 {-# COMPILE AGDA2HS prD #-}
 
 -- An expression, printed: all of its bits.
+-- (x & m1) & m2 is x & (m1 & m2), at the demand d: x where only the
+-- bits the constant keeps are wanted.
+andFold : PCfg → Integer → Expr → Integer → W → Maybe P
+andFold c d x k w = prD c (dLeft And d (Const w k)) x >>= λ px → Just (arithP (pib c) CAnd d px (constP (pib c) w k))
+{-# COMPILE AGDA2HS andFold #-}
+
+andNest c d (Const _ _)   m2 w = Nothing
+andNest c d (RegE _)      m2 w = Nothing
+andNest c d (MemE _ _)    m2 w = Nothing
+andNest c d (Bin o x b)   m2 w = if isAnd o then maybe Nothing (λ m1 → andFold c d x (andI m1 m2) w) (cntOf b) else Nothing
+andNest c d (Shift _ _ _) m2 w = Nothing
+andNest c d (Rel _ _ _)   m2 w = Nothing
+andNest c d (Logic _ _ _) m2 w = Nothing
+andNest c d (Not _)       m2 w = Nothing
+andNest c d (Un _ _)      m2 w = Nothing
+andNest c d (ZExt _ _)    m2 w = Nothing
+andNest c d (SExt _ _)    m2 w = Nothing
+andNest c d (Trunc _ _)   m2 w = Nothing
+andNest c d (Sel _ _ _)   m2 w = Nothing
+andNest c d (Unk _ _)     m2 w = Nothing
+{-# COMPILE AGDA2HS andNest #-}
+
+andIn c d o a b = if isAnd o then maybe Nothing (λ m2 → andNest c d a m2 (widthOf b)) (cntOf b) else Nothing
+{-# COMPILE AGDA2HS andIn #-}
+
 -- The printed index of an index term.
 ixSub c (Const w k)     = prD c (wB (Const w k)) (Const w k)
 ixSub c (RegE r)        = prD c (wB (RegE r)) (RegE r)

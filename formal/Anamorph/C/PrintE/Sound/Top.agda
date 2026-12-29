@@ -23,7 +23,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
 open import Anamorph.C.Syntax using (CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num)
@@ -50,7 +50,7 @@ open import Anamorph.Word.Laws using (mod2-id; mod2-<)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Anamorph.C.PrintE using (prD; dLeft; wB; arithP; shrK; asSigned; sRelL; negP; invP; sdivP; pneg; pw; pib)
 import Anamorph.C.PrintE as PE
-open import Anamorph.Prim using (minI; bitLenI)
+open import Anamorph.Prim using (minI; bitLenI; andI)
 open import Anamorph.C.PrintE.Sound.Static using (module ST)
 open import Anamorph.C.PrintE.Sound.Ops using (module OpsM)
 open import Anamorph.C.PrintE.Sound.Forms using (module FM)
@@ -61,7 +61,7 @@ open import Anamorph.C.IntLaws using (le-T)
 open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Simplify.Value.Bounds using (bitLen-<)
 open import Anamorph.Word using (bitLen; bitLenF)
-open import Anamorph.Word.BitLaws using (andN-assoc; andN-comm; andN-ones)
+open import Anamorph.Word.BitLaws using (andN-assoc; andN-comm; andN-ones; and-id)
 open import Anamorph.Word.Laws using (mod2-mod2ℤ; mod2-signed)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Data.Nat.Properties using (≤-refl; ≤⇒≤ᵇ)
@@ -237,7 +237,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   cS : ∀ m → common (TS m) (TS m) ≡ TS m
   cS m = commonSame (TS m) (false , m , refl)
 
-  open ST j ρ pT32 pT64 using (arithSt; divPSt; shrKSt; sarSt; negPSt; invPSt)
+  open ST j ρ pT32 pT64 using (arithSt; constSt; divPSt; shrKSt; sarSt; negPSt; invPSt)
   open OpsM j ρ pT32 pT64 using (arithAdd-ok; subP-ok; mulP-ok; andP-ok; arithXor-ok; module OrO)
   open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn-ok)
   open UM j ρ using (module NP)
@@ -321,6 +321,23 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   IxIH (Trunc w a) u = ⊤
   IxIH (Sel x a b) u = ⊤
   IxIH (Unk w s) u = ⊤
+
+  -- The hypothesis for x in (x & m1) & m2.
+  AndIH : Expr → W → Set
+  AndIH (Bin o x b) u = IHD x u
+  AndIH (Const w k) u = ⊤
+  AndIH (RegE r) u = ⊤
+  AndIH (MemE w a) u = ⊤
+  AndIH (Shift o a b) u = ⊤
+  AndIH (Rel o a b) u = ⊤
+  AndIH (Logic o a b) u = ⊤
+  AndIH (Not a) u = ⊤
+  AndIH (Un o a) u = ⊤
+  AndIH (ZExt w a) u = ⊤
+  AndIH (SExt w a) u = ⊤
+  AndIH (Trunc w a) u = ⊤
+  AndIH (Sel x a b) u = ⊤
+  AndIH (Unk w s) u = ⊤
 
   exAt : ∀ u va pa → Ok (bits u) va pa → Exact (bits u) va (exactP (+ suc j) (wBits u) pa)
   exAt W1  va pa o = exact-ok j1 0 va pa o
@@ -567,11 +584,146 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
              (binA o co ec a b w m va vb x pa pb le (range M ha ea) (range M hb eb) iha ea eb epa (ihb m le vb pb eb epb)
                    (subst (λ u → IM.binOp o (bits u) va vb ≡ just x) (widthOf-sound ha) r2) (dlv o m hb))
 
-  caseBin : ∀ o a b w m x p → a ∶ w → b ∶ w → suc m ≤ bits w → IHD a w → IHD b w →
-            IM.eval (Bin o a b) ≡ just x → prD c (+ suc m) (Bin o a b) ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
-  caseBin o a b w m x p ha hb le iha ihb he hp =
+  -- (a count the printer reads is a typed constant: its value)
+  cntConst : ∀ {e u} k → e ∶ u → cntOf e ≡ HM.Just k → Σ ℕ (λ n → (k ≡ + n) ⊗ (IM.eval e ≡ just n))
+  cntConst k (tConst {w} {n} lt) ek = n , sym (hjust ek) , cong just (mod2-id (bits w) lt)
+  cntConst k tReg ()
+  cntConst k (tMem h) ()
+  cntConst k (tBin ha hb) ()
+  cntConst k (tShift ha hc) ()
+  cntConst k (tRel ha hb) ()
+  cntConst k (tLogic ha hb) ()
+  cntConst k (tNot ha) ()
+  cntConst k (tUn ha) ()
+  cntConst k (tZExt lt ha) ()
+  cntConst k (tSExt lt ha) ()
+  cntConst k (tTrunc lt ha) ()
+  cntConst k (tSel hc ha hb) ()
+  cntConst k tUnk ()
+
+  -- (x & m1) & m2, printed as x & (m1 & m2)
+  andAssocV : ∀ w xv n1 n2 → xv < 2 ^ bits w → IM.binOp And (bits w) (mod2 (bits w) (+ andN xv n1)) n2 ≡ IM.binOp And (bits w) xv (andN n1 n2)
+  andAssocV w xv n1 n2 lt = cong (λ z → just (mod2 (bits w) (+ z)))
+    (trans (cong (λ z → andN z n2) (and-id (bits w) xv n1 lt)) (andN-assoc xv n1 n2))
+
+  andKOk : ∀ x w m xv n1 n2 q → x ∶ w → suc m ≤ bits w → IHD x w → IM.eval x ≡ just xv → n1 < 2 ^ bits w →
+           andFold c (+ suc m) x (+ andN n1 n2) w ≡ HM.Just q →
+           Ok (suc m) (mod2 (suc m) (+ mod2 (bits w) (+ andN (mod2 (bits w) (+ andN xv n1)) n2))) q
+  andKOk x w m xv n1 n2 q hx le ihx ex l1 hq =
+    let lk = andN-<ˡ (bits w) n1 n2 l1
+        lx = range M hx ex
+        (pa , epa , q2) = hbind (prD c (dLeft And (+ suc m) (Const w (+ andN n1 n2))) x) _ hq
+        ob = trunc-ok (const-ok w (andN n1 n2) lk) (suc m) le
+        r = binA And CAnd refl x (Const w (+ andN n1 n2)) w m xv (andN n1 n2) _ pa (constP (+ suc j) w (+ andN n1 n2)) le lx lk ihx ex
+                 (cong just (mod2-id (bits w) lk)) epa ob refl (dlK m w (andN n1 n2) lk)
+    in subst₂ (λ v q2' → Ok (suc m) (mod2 (suc m) (+ v)) q2') (just-inj (sym (andAssocV w xv n1 n2 lx))) (hjust q2) r
+
+  -- (the value of x & m1, from what x and m1 are)
+  andX1 : ∀ u w → u ≡ w → ∀ xv n1 x0 → IM.binOp And (bits u) xv n1 ≡ just x0 → x0 ≡ mod2 (bits w) (+ andN xv n1)
+  andX1 u .u refl xv n1 x0 r = sym (just-inj r)
+
+  andX0 : ∀ x w → x ∶ w → ∀ b2 xv n1 x0 → IM.eval b2 ≡ just n1 →
+          (IM.eval b2 >>= λ y → IM.binOp And (bits (widthOf x)) xv y) ≡ just x0 → x0 ≡ mod2 (bits w) (+ andN xv n1)
+  andX0 x w hx b2 xv n1 x0 eb r =
+    andX1 (widthOf x) w (widthOf-sound hx) xv n1 x0 (trans (sym (cong (λ mm → mm >>= λ y → IM.binOp And (bits (widthOf x)) xv y) eb)) r)
+
+  andNB3 : ∀ {x b2 w} m → x ∶ w → b2 ∶ w → suc m ≤ bits w → IHD x w → ∀ n1 n2 x0 q xv → IM.eval x ≡ just xv →
+           (IM.eval b2 >>= λ y → IM.binOp And (bits (widthOf x)) xv y) ≡ just x0 → IM.eval b2 ≡ just n1 →
+           andFold c (+ suc m) x (+ andN n1 n2) w ≡ HM.Just q → Ok (suc m) (mod2 (suc m) (+ mod2 (bits w) (+ andN x0 n2))) q
+  andNB3 {x} {b2} {w} m hx hb2 le ihx n1 n2 x0 q xv ex r1 eb hq =
+    subst (λ v → Ok (suc m) (mod2 (suc m) (+ mod2 (bits w) (+ andN v n2))) q) (sym (andX0 x w hx b2 xv n1 x0 eb r1))
+          (andKOk x w m xv n1 n2 q hx le ihx ex (range M hb2 eb) hq)
+
+  andNB2 : ∀ {x b2 w} m → x ∶ w → b2 ∶ w → suc m ≤ bits w → IHD x w → ∀ n1 n2 x0 q → IM.eval b2 ≡ just n1 →
+           IM.eval (Bin And x b2) ≡ just x0 → andFold c (+ suc m) x (+ andN n1 n2) w ≡ HM.Just q →
+           Ok (suc m) (mod2 (suc m) (+ mod2 (bits w) (+ andN x0 n2))) q
+  andNB2 {x} {b2} {w} m hx hb2 le ihx n1 n2 x0 q eb he hq =
+    let (xv , ex , r1) = bind-just (IM.eval x) (λ v → IM.eval b2 >>= λ y → IM.binOp And (bits (widthOf x)) v y) he
+    in andNB3 m hx hb2 le ihx n1 n2 x0 q xv ex r1 eb hq
+
+  andNC : ∀ {x b2 w} m → x ∶ w → b2 ∶ w → suc m ≤ bits w → IHD x w → ∀ n2 x0 q → IM.eval (Bin And x b2) ≡ just x0 →
+          ∀ m1 → andFold c (+ suc m) x (andI m1 (+ n2)) w ≡ HM.Just q → Σ ℕ (λ n → (m1 ≡ + n) ⊗ (IM.eval b2 ≡ just n)) →
+          Ok (suc m) (mod2 (suc m) (+ mod2 (bits w) (+ andN x0 n2))) q
+  andNC m hx hb2 le ihx n2 x0 q he .(+ n1) hq (n1 , refl , eb) = andNB2 m hx hb2 le ihx n1 n2 x0 q eb he hq
+
+  andNB : ∀ {x b2 w} m o2 → x ∶ w → b2 ∶ w → suc m ≤ bits w → IHD x w → ∀ n2 x0 q → IM.eval (Bin o2 x b2) ≡ just x0 →
+          ∀ mk → cntOf b2 ≡ mk → HP.maybe HM.Nothing (λ m1 → andFold c (+ suc m) x (andI m1 (+ n2)) w) mk ≡ HM.Just q →
+          o2 ≡ And → Ok (suc m) (mod2 (suc m) (+ mod2 (bits w) (+ andN x0 n2))) q
+  andNB m o2 hx hb2 le ihx n2 x0 q he HM.Nothing ek () eo
+  andNB m .And hx hb2 le ihx n2 x0 q he (HM.Just m1) ek hq refl = andNC m hx hb2 le ihx n2 x0 q he m1 hq (cntConst m1 hb2 ek)
+
+  andNestOk : ∀ {a w} m → a ∶ w → suc m ≤ bits w → AndIH a w → ∀ n2 x0 q → IM.eval a ≡ just x0 →
+              andNest c (+ suc m) a (+ n2) w ≡ HM.Just q → Ok (suc m) (mod2 (suc m) (+ mod2 (bits w) (+ andN x0 n2))) q
+  andNestOk m (tBin {And} {x} {b2} hx hb2) le ihx n2 x0 q he hq = andNB m And hx hb2 le ihx n2 x0 q he (cntOf b2) refl hq refl
+  andNestOk m (tBin {Add} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {Sub} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {Mul} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {Or} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {Xor} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {UDiv} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {UMod} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {SDiv} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {SMod} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {UMulHi} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {SMulHi} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tBin {(Fp _)} hx hb2) le ihx n2 x0 q he ()
+  andNestOk m (tConst lt) le ihx n2 x0 q he ()
+  andNestOk m (tReg) le ihx n2 x0 q he ()
+  andNestOk m (tMem h) le ihx n2 x0 q he ()
+  andNestOk m (tShift ha hc) le ihx n2 x0 q he ()
+  andNestOk m (tRel ha hb) le ihx n2 x0 q he ()
+  andNestOk m (tLogic ha hb) le ihx n2 x0 q he ()
+  andNestOk m (tNot ha) le ihx n2 x0 q he ()
+  andNestOk m (tUn ha) le ihx n2 x0 q he ()
+  andNestOk m (tZExt lt ha) le ihx n2 x0 q he ()
+  andNestOk m (tSExt lt ha) le ihx n2 x0 q he ()
+  andNestOk m (tTrunc lt ha) le ihx n2 x0 q he ()
+  andNestOk m (tSel hc ha hb) le ihx n2 x0 q he ()
+  andNestOk m (tUnk) le ihx n2 x0 q he ()
+
+  andInK : ∀ a b w m x q → a ∶ w → b ∶ w → suc m ≤ bits w → AndIH a w → IM.eval (Bin And a b) ≡ just x →
+           ∀ mk → cntOf b ≡ mk → HP.maybe HM.Nothing (λ m2 → andNest c (+ suc m) a m2 (widthOf b)) mk ≡ HM.Just q → Ok (suc m) (mod2 (suc m) (+ x)) q
+  andInK a b w m x q ha hb le aih he HM.Nothing ek ()
+  andInK a b w m x q ha hb le aih he (HM.Just m2) ek hq =
+    let (n2 , kn , eb) = cntConst m2 hb ek
+        (x0 , ea , r1) = bind-just (IM.eval a) _ he
+        r2 = trans (sym (cong (λ mm → mm >>= λ y → IM.binOp And (bits (widthOf a)) x0 y) eb)) r1
+        xe = trans (sym (just-inj r2)) (cong (λ B → mod2 B (+ andN x0 n2)) (cong bits (widthOf-sound ha)))
+    in subst (λ v → Ok (suc m) (mod2 (suc m) (+ v)) q) (sym xe)
+             (andNestOk m ha le aih n2 x0 q ea
+                (subst₂ (λ z v → andNest c (+ suc m) a z v ≡ HM.Just q) kn (widthOf-sound hb) hq))
+
+  andInOk : ∀ o a b w m x q → a ∶ w → b ∶ w → suc m ≤ bits w → AndIH a w → IM.eval (Bin o a b) ≡ just x →
+            andIn c (+ suc m) o a b ≡ HM.Just q → Ok (suc m) (mod2 (suc m) (+ x)) q
+  andInOk And a b w m x q ha hb le aih he hq = andInK a b w m x q ha hb le aih he (cntOf b) refl hq
+  andInOk Add a b w m x q ha hb le aih he ()
+  andInOk Sub a b w m x q ha hb le aih he ()
+  andInOk Mul a b w m x q ha hb le aih he ()
+  andInOk Or a b w m x q ha hb le aih he ()
+  andInOk Xor a b w m x q ha hb le aih he ()
+  andInOk UDiv a b w m x q ha hb le aih he ()
+  andInOk UMod a b w m x q ha hb le aih he ()
+  andInOk SDiv a b w m x q ha hb le aih he ()
+  andInOk SMod a b w m x q ha hb le aih he ()
+  andInOk UMulHi a b w m x q ha hb le aih he ()
+  andInOk SMulHi a b w m x q ha hb le aih he ()
+  andInOk (Fp _) a b w m x q ha hb le aih he ()
+
+  caseBinM : ∀ o a b w m x p → a ∶ w → b ∶ w → suc m ≤ bits w → IHD a w → IHD b w → AndIH a w →
+             IM.eval (Bin o a b) ≡ just x → ∀ mq → andIn c (minI (+ suc m) (wB a)) o a b ≡ mq →
+             HP.maybe (binC o HP.>>= BinBody o a b (+ suc m)) HM.Just mq ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
+  caseBinM o a b w m x p ha hb le iha ihb aih he HM.Nothing eq hp =
     let (cb , ec , q1) = hbind (binC o) _ hp
     in binK o cb ec a b w m x p ha hb le iha ihb he q1
+  caseBinM o a b w m x p ha hb le iha ihb aih he (HM.Just q) eq hp =
+    subst (λ q2 → Ok (suc m) (mod2 (suc m) (+ x)) q2) (hjust hp)
+      (andInOk o a b w m x q ha hb le aih he
+         (trans (cong (λ d → andIn c d o a b) (sym (trans (cong (λ u → minI (+ suc m) (wBits u)) (widthOf-sound ha)) (trans (cong (minI (+ suc m)) (wEq w)) (minLeL (suc m) (bits w) le))))) eq))
+
+  caseBin : ∀ o a b w m x p → a ∶ w → b ∶ w → suc m ≤ bits w → IHD a w → IHD b w → AndIH a w →
+            IM.eval (Bin o a b) ≡ just x → prD c (+ suc m) (Bin o a b) ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
+  caseBin o a b w m x p ha hb le iha ihb aih he hp =
+    caseBinM o a b w m x p ha hb le iha ihb aih he (andIn c (minI (+ suc m) (wB a)) o a b) refl hp
 
 
   -- ---------------------------------------------------------------------------
@@ -681,22 +833,6 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   -- ---------------------------------------------------------------------------
   -- A shift's count
 
-  -- (a count the printer reads is a typed constant: its value)
-  cntConst : ∀ {e u} k → e ∶ u → cntOf e ≡ HM.Just k → Σ ℕ (λ n → (k ≡ + n) ⊗ (IM.eval e ≡ just n))
-  cntConst k (tConst {w} {n} lt) ek = n , sym (hjust ek) , cong just (mod2-id (bits w) lt)
-  cntConst k tReg ()
-  cntConst k (tMem h) ()
-  cntConst k (tBin ha hb) ()
-  cntConst k (tShift ha hc) ()
-  cntConst k (tRel ha hb) ()
-  cntConst k (tLogic ha hb) ()
-  cntConst k (tNot ha) ()
-  cntConst k (tUn ha) ()
-  cntConst k (tZExt lt ha) ()
-  cntConst k (tSExt lt ha) ()
-  cntConst k (tTrunc lt ha) ()
-  cntConst k (tSel hc ha hb) ()
-  cntConst k tUnk ()
 
   -- ---------------------------------------------------------------------------
   -- Truths, widths and choices
@@ -1133,6 +1269,79 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   RecSt : Expr → Set
   RecSt a = ∀ d → Pos d → ∀ p → prD c d a ≡ HM.Just p → Static p
 
+  -- x of (x & m1) & m2, for the folded mask
+  AndRS : Expr → Set
+  AndRS (Bin o x b) = RecSt x
+  AndRS (Const w k) = ⊤
+  AndRS (RegE r) = ⊤
+  AndRS (MemE w a) = ⊤
+  AndRS (Shift o a b) = ⊤
+  AndRS (Rel o a b) = ⊤
+  AndRS (Logic o a b) = ⊤
+  AndRS (Not a) = ⊤
+  AndRS (Un o a) = ⊤
+  AndRS (ZExt w a) = ⊤
+  AndRS (SExt w a) = ⊤
+  AndRS (Trunc w a) = ⊤
+  AndRS (Sel x a b) = ⊤
+  AndRS (Unk w s) = ⊤
+
+  andKSt : ∀ d → Pos d → ∀ x k w q → RecSt x → andFold c d x k w ≡ HM.Just q → Static q
+  andKSt d pd x k w q rx hq =
+    let (px , epx , q2) = hbind (prD c (dLeft And d (Const w k)) x) _ hq
+    in subst Static (hjust q2) (arithSt And CAnd refl d px (constP (+ suc j) w k) (rx _ (dLeftPos And d pd (Const w k)) px epx) (constSt w k))
+
+  andNSt : ∀ d → Pos d → ∀ x → RecSt x → ∀ m2 w q mk → HP.maybe HM.Nothing (λ m1 → andFold c d x (andI m1 m2) w) mk ≡ HM.Just q → Static q
+  andNSt d pd x rx m2 w q HM.Nothing ()
+  andNSt d pd x rx m2 w q (HM.Just m1) hq = andKSt d pd x (andI m1 m2) w q rx hq
+
+  andNestSt : ∀ d → Pos d → ∀ {a u} → a ∶ u → AndRS a → ∀ m2 w q → andNest c d a m2 w ≡ HM.Just q → Static q
+  andNestSt d pd (tBin {And} {x} {b2} hx hb2) rx m2 w q hq = andNSt d pd x rx m2 w q (cntOf b2) hq
+  andNestSt d pd (tBin {Add} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {Sub} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {Mul} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {Or} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {Xor} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {UDiv} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {UMod} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {SDiv} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {SMod} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {UMulHi} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {SMulHi} hx hb2) rx m2 w q ()
+  andNestSt d pd (tBin {(Fp _)} hx hb2) rx m2 w q ()
+  andNestSt d pd (tConst lt) rx m2 w q ()
+  andNestSt d pd (tReg) rx m2 w q ()
+  andNestSt d pd (tMem h) rx m2 w q ()
+  andNestSt d pd (tShift ha hc) rx m2 w q ()
+  andNestSt d pd (tRel ha hb) rx m2 w q ()
+  andNestSt d pd (tLogic ha hb) rx m2 w q ()
+  andNestSt d pd (tNot ha) rx m2 w q ()
+  andNestSt d pd (tUn ha) rx m2 w q ()
+  andNestSt d pd (tZExt lt ha) rx m2 w q ()
+  andNestSt d pd (tSExt lt ha) rx m2 w q ()
+  andNestSt d pd (tTrunc lt ha) rx m2 w q ()
+  andNestSt d pd (tSel hc ha hb) rx m2 w q ()
+  andNestSt d pd (tUnk) rx m2 w q ()
+
+  andInSK : ∀ d → Pos d → ∀ {a u} b → a ∶ u → AndRS a → ∀ q mk → HP.maybe HM.Nothing (λ m2 → andNest c d a m2 (widthOf b)) mk ≡ HM.Just q → Static q
+  andInSK d pd b ha ra q HM.Nothing ()
+  andInSK d pd b ha ra q (HM.Just m2) hq = andNestSt d pd ha ra m2 (widthOf b) q hq
+
+  andInSt : ∀ d → Pos d → ∀ o {a u} b → a ∶ u → AndRS a → ∀ q → andIn c d o a b ≡ HM.Just q → Static q
+  andInSt d pd And b ha ra q hq = andInSK d pd b ha ra q (cntOf b) hq
+  andInSt d pd Add b ha ra q ()
+  andInSt d pd Sub b ha ra q ()
+  andInSt d pd Mul b ha ra q ()
+  andInSt d pd Or b ha ra q ()
+  andInSt d pd Xor b ha ra q ()
+  andInSt d pd UDiv b ha ra q ()
+  andInSt d pd UMod b ha ra q ()
+  andInSt d pd SDiv b ha ra q ()
+  andInSt d pd SMod b ha ra q ()
+  andInSt d pd UMulHi b ha ra q ()
+  andInSt d pd SMulHi b ha ra q ()
+  andInSt d pd (Fp _) b ha ra q ()
+
   binS : ∀ o cb → binC o ≡ HM.Just cb → ∀ a b m p → RecSt a → RecSt b → BinBody o a b (+ suc m) cb ≡ HM.Just p → Static p
   binS o (co HT., (true HT., false)) ec a b m p ra rb q1 =
     let (pa , epa , q2) = hbind (prD c (wB a) a) _ q1
@@ -1149,6 +1358,14 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
         (pb , epb , q3) = hbind (prD c (minI (+ suc m) (wB a)) b) _ q2
     in subst Static (hjust q3)
              (arithSt o co ec (minI (+ suc m) (wB a)) pa pb (ra _ (dLeftPos o _ pD b) pa epa) (rb _ pD pb epb))
+
+  binSM : ∀ o a b m p {u} → a ∶ u → RecSt a → RecSt b → AndRS a → ∀ mq → andIn c (minI (+ suc m) (wB a)) o a b ≡ mq →
+          HP.maybe (binC o HP.>>= BinBody o a b (+ suc m)) HM.Just mq ≡ HM.Just p → Static p
+  binSM o a b m p ha ra rb aa HM.Nothing eq hp =
+    let (cb , ec , q1) = hbind (binC o) _ hp
+    in binS o cb ec a b m p ra rb q1
+  binSM o a b m p ha ra rb aa (HM.Just q) eq hp =
+    subst Static (hjust hp) (andInSt _ (minPos (+ suc m) (wB a) (m , refl) (wPosS (widthOf a))) o b ha aa q eq)
 
   shK : ∀ o a e p mk mm → (∀ pa → prD c (wB a) a ≡ HM.Just pa → Static pa) →
         shiftE (+ suc j) o (wB a) (wB e) mk mm (prD c (wB a) a) (prD c (wB e) e) ≡ HM.Just p → Static p
@@ -1292,12 +1509,27 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   memKS w a p (HM.Just k) hp = memMS w a p (sy k (wBits w)) hp
 
   prD-static : ∀ {e w} → e ∶ w → RecSt e
+  andRS : ∀ {a u} → a ∶ u → AndRS a
+  andRS (tBin hx hb) = prD-static hx
+  andRS (tConst lt) = tt
+  andRS (tReg) = tt
+  andRS (tMem h) = tt
+  andRS (tShift ha hc) = tt
+  andRS (tRel ha hb) = tt
+  andRS (tLogic ha hb) = tt
+  andRS (tNot ha) = tt
+  andRS (tUn ha) = tt
+  andRS (tZExt lt ha) = tt
+  andRS (tSExt lt ha) = tt
+  andRS (tTrunc lt ha) = tt
+  andRS (tSel hc ha hb) = tt
+  andRS (tUnk) = tt
+
   prD-static (tConst {w} {n} lt) d pd p hp = okSt (caseConst w n _ p lt refl hp)
   prD-static (tReg {MkReg nm w}) d pd p hp = okSt (caseReg nm w _ p refl hp)
   prD-static (tMem {w} {a} h) d pd p hp = memKS w a p (cntOf a) hp
   prD-static (tBin {o} {a} {b} ha hb) .(+ suc m) (m , refl) p hp =
-    let (cb , ec , q1) = hbind (binC o) _ hp
-    in binS o cb ec a b m p (prD-static ha) (prD-static hb) q1
+    binSM o a b m p ha (prD-static ha) (prD-static hb) (andRS ha) (andIn c (minI (+ suc m) (wB a)) o a b) refl hp
   prD-static (tShift {o} {a} {e} ha hc) d pd p hp =
     shK o a e p (cntOf e) (maskOf e) (λ pa epa → prD-static ha (wB a) (wPosS (widthOf a)) pa epa) hp
   prD-static (tRel {o} {a} {b} ha hb) d pd p hp =
@@ -1822,13 +2054,14 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   -- The printer is right
 
   subIH : ∀ {t u} → t ∶ u → SubIH t u
+  andIH : ∀ {a u} → a ∶ u → AndIH a u
   ixIH : ∀ {a u} → a ∶ u → IxIH a u
 
   prD-ok : ∀ {e w} → e ∶ w → IHD e w
   prD-ok (tConst {w} {n} lt) m le x p he hp = trunc-ok (caseConst w n x p lt he hp) (suc m) le
   prD-ok (tReg {MkReg nm w}) m le x p he hp = trunc-ok (caseReg nm w x p he hp) (suc m) le
   prD-ok (tMem {w} {a} {u} h) m le x p he hp = trunc-ok (caseMem w a u x p h (full h (prD-ok h)) (ixIH h) he hp) (suc m) le
-  prD-ok (tBin {o} {a} {b} {w} ha hb) m le x p he hp = caseBin o a b w m x p ha hb le (prD-ok ha) (prD-ok hb) he hp
+  prD-ok (tBin {o} {a} {b} {w} ha hb) m le x p he hp = caseBin o a b w m x p ha hb le (prD-ok ha) (prD-ok hb) (andIH ha) he hp
   prD-ok (tShift {o} {a} {e} {w} ha hc) m le x p he hp = trunc-ok (caseShift o a e w x p ha hc (full ha (prD-ok ha)) (full hc (prD-ok hc)) he hp) (suc m) le
   prD-ok (tRel {o} {a} {b} {w} ha hb) m le x p he hp = trunc-ok (caseRel o a b w x p ha hb (full ha (prD-ok ha)) (full hb (prD-ok hb)) he hp) (suc m) le
   prD-ok (tLogic {LAnd} {a} {b} ha hb) m le x p he hp = trunc-ok (caseAnd a b x p ha hb (full ha (prD-ok ha)) (full hb (prD-ok hb)) he hp) (suc m) le
@@ -1876,6 +2109,21 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   ixIH (tTrunc lt ha) = tt
   ixIH (tSel hc ha hb) = tt
   ixIH (tUnk) = tt
+
+  andIH (tBin hx hb) = prD-ok hx
+  andIH (tConst lt) = tt
+  andIH (tReg) = tt
+  andIH (tMem h) = tt
+  andIH (tShift ha hc) = tt
+  andIH (tRel ha hb) = tt
+  andIH (tLogic ha hb) = tt
+  andIH (tNot ha) = tt
+  andIH (tUn ha) = tt
+  andIH (tZExt lt ha) = tt
+  andIH (tSExt lt ha) = tt
+  andIH (tTrunc lt ha) = tt
+  andIH (tSel hc ha hb) = tt
+  andIH (tUnk) = tt
 
   -- All of its bits: x itself
   prE-ok : ∀ {e w} → e ∶ w → ∀ x p → IM.eval e ≡ just x → prE c e ≡ HM.Just p → Ok (bits w) x p

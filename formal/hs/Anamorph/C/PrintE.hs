@@ -22,6 +22,7 @@ import           Anamorph.IR.Expr
   , widthOf
   )
 import           Anamorph.Prim.GHC (bitLenI, divI, modI, pow2)
+import           Data.Bits ((.&.))
 
 wBits :: W -> Integer
 wBits W1 = 1
@@ -762,18 +763,46 @@ memIx c w (Trunc _ _) = Nothing
 memIx c w (Sel _ _ _) = Nothing
 memIx c w (Unk _ _) = Nothing
 
+andNest :: PCfg -> Integer -> Expr -> Integer -> W -> Maybe P
+andNest c d (Const _ _) m2 w = Nothing
+andNest c d (RegE _) m2 w = Nothing
+andNest c d (MemE _ _) m2 w = Nothing
+andNest c d (Bin o x b) m2 w
+  = if isAnd o then
+      maybe Nothing (\ m1 -> andFold c d x ((.&.) m1 m2) w) (cntOf b)
+      else Nothing
+andNest c d (Shift _ _ _) m2 w = Nothing
+andNest c d (Rel _ _ _) m2 w = Nothing
+andNest c d (Logic _ _ _) m2 w = Nothing
+andNest c d (Not _) m2 w = Nothing
+andNest c d (Un _ _) m2 w = Nothing
+andNest c d (ZExt _ _) m2 w = Nothing
+andNest c d (SExt _ _) m2 w = Nothing
+andNest c d (Trunc _ _) m2 w = Nothing
+andNest c d (Sel _ _ _) m2 w = Nothing
+andNest c d (Unk _ _) m2 w = Nothing
+
+andIn :: PCfg -> Integer -> BinOp -> Expr -> Expr -> Maybe P
+andIn c d o a b
+  = if isAnd o then
+      maybe Nothing (\ m2 -> andNest c d a m2 (widthOf b)) (cntOf b) else
+      Nothing
+
 prD :: PCfg -> Integer -> Expr -> Maybe P
 prD c _ (Const w k) = Just (constP (pib c) w k)
 prD c _ (RegE r) = Just (regP c r)
 prD c nd (Bin o a b)
-  = do cb <- binC o
-       if fst (snd cb) then
-         do pa <- prD c (wB a) a
-            prD c (wB a) b >>= binP (pib c) cb (wB a) pa
-         else
-         do pa <- prD c (dLeft o (min nd (wB a)) b) a
-            pb <- prD c (min nd (wB a)) b
-            Just (arithP (pib c) (fst cb) (min nd (wB a)) pa pb)
+  = maybe
+      (do cb <- binC o
+          if fst (snd cb) then
+            do pa <- prD c (wB a) a
+               prD c (wB a) b >>= binP (pib c) cb (wB a) pa
+            else
+            do pa <- prD c (dLeft o (min nd (wB a)) b) a
+               pb <- prD c (min nd (wB a)) b
+               Just (arithP (pib c) (fst cb) (min nd (wB a)) pa pb))
+      Just
+      (andIn c (min nd (wB a)) o a b)
 prD c _ (Rel o a b)
   = do os <- relC o
        pa <- prD c (wB a) a
@@ -844,6 +873,11 @@ prD _ _ (Un Clz _) = Nothing
 prD _ _ (Un Sat32 _) = Nothing
 prD _ _ (Un (FpTo _) _) = Nothing
 prD _ _ (Unk _ _) = Nothing
+
+andFold :: PCfg -> Integer -> Expr -> Integer -> W -> Maybe P
+andFold c d x k w
+  = do px <- prD c (dLeft And d (Const w k)) x
+       Just (arithP (pib c) CAnd d px (constP (pib c) w k))
 
 ixAt :: PCfg -> W -> Integer -> Integer -> Expr -> Ix -> Maybe P
 ixAt c w k aw t (MkIx nm o s)
