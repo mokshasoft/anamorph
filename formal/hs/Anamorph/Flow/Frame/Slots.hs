@@ -1157,7 +1157,11 @@ escOkOf ::
                       Integer -> [Block] -> [Region] -> [Maybe Integer] -> Bool
 escOkOf u down sc ov saved args so ent bs gs es
   = null es ||
-      all (maybe False (\ c -> all (apart u down c 1) gs)) es &&
+      all
+        (maybe (all (saveRg u down sc ov saved so ent bs) gs)
+           (\ c -> all (apart u down c 1) gs))
+        es
+        &&
         all
           (\ g ->
              saveRg u down sc ov saved so ent bs g ||

@@ -971,10 +971,13 @@ callerSide : Region → Bool
 callerSide g = if down then leI 0 (rgOff g) else leI (rgEnd g) 0
 {-# COMPILE AGDA2HS callerSide #-}
 
+-- (an address escaping at an offset not known, `sp0 + i` of an array
+-- indexed by a variable, is no harm where every region is a save: by the
+-- premise the pointer stays in its object, and a save is none)
 escOkOf : SpCfg → (String → List String) → List String → List String → FrameIO → Integer → List Block → List Region → List (Maybe Integer) → Bool
 escOkOf sc ov saved args so ent bs gs es =
   null es
-  || (all (λ m → maybe False (λ c → all (apart c 1) gs) m) es
+  || (all (λ m → maybe (all (saveRg sc ov saved so ent bs) gs) (λ c → all (apart c 1) gs) m) es
       && all (λ g → saveRg sc ov saved so ent bs g || (callerSide g && all (escOwnH (homeEdge sc ov args ent bs)) es)) gs)
 {-# COMPILE AGDA2HS escOkOf #-}
 

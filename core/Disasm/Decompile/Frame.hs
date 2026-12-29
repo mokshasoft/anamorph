@@ -83,7 +83,6 @@ import           Disasm.IR.Typed
   , someBits
   , someName
   , someW
-  , std
   , stmtExprs
   , stmtReads
   , subExprs
@@ -416,24 +415,15 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
           localBits = M.fromList [ (nm, n) | ((_, n), nm) <- M.toList locals ]
           stackArgs conv t o =
             [ Arg (Reg (stackArg (slotName rm c)) ww) (fromMaybe (withKnown ww (MemE (addr0 k))) (readLocal ww k))
-            | (c, w) <- case t of { SomeExpr (Const _) -> calleeSlots t; _ -> outgoing o }
+            | (c, w) <- slotsOf t
             , Just (SomeW ww) <- [someW w], let k = stackBase rm conv o + c ]
-          -- The stack arguments of a call through a pointer, where no callee
-          -- says what it reads: the slots next to the stack pointer, up to
-          -- the first that nothing is written to, or that this function
-          -- reads itself. (Their offsets are the callee's, as 'calleeSlots'.)
-          outgoing o = next' firstArg
-            where
-              firstArg = if rmStackDown rm then rmCallPush rm else negate (rmCallPush rm)
-              next' edge = case [ (c, w) | (k, w) <- onlyWritten
-                                         , let c = k - stackBase rm std o, if rmStackDown rm then c == edge else snd (span' (c, w)) == edge ] of
-                (c, w) : _ -> (c, w) : next' (if rmStackDown rm then snd (span' (c, w)) else c)
-                []         -> []
-          onlyWritten
-            | escaped   = [ x | x <- writtenAt, not (any (overlap x) (nub [ (c, n) | (c, n, (_, _, Load _)) <- accesses ])) ]
-            | otherwise = [ x | (x, nm) <- M.toList locals, nm `S.member` written', nm `S.notMember` readHere ]
-          written'  = S.fromList [ nm | w <- writtenAt, (x, nm) <- M.toList locals, overlap x w ]
-          readHere  = S.fromList [ nm | (c, n, (_, _, Load _)) <- accesses, Just (nm, _, _) <- [inLocal (c, n)] ]
+          -- The stack arguments of a call: its callee's (for a call through
+          -- a pointer, those of every function of the program, the widest at
+          -- each offset: the program's check, linkOk's coversOwn, asks that
+          -- they cover each one's). (The slots written next to the stack
+          -- pointer were guessed so before: on ARM and x86 pushed registers,
+          -- never an argument.)
+          slotsOf = calleeSlots
           rewrite s = case s of
             Call t ks args res ->
               let extra = concat [ stackArgs ks (SomeExpr t) (signedAt k k')
@@ -519,7 +509,7 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
           -- Step 3c: the slots each call's callee reads, at the caller's
           -- offsets, and the argument each is given as (stackArgs' list)
           soA t ks o = [ (stackBase rm (convB ks) o + c, AE.MkReg (stackArg (slotName rm c)) w)
-                       | (c, n) <- case exprB t of { se@(SomeExpr (Const _)) -> calleeSlots se; _ -> outgoing o }
+                       | (c, n) <- slotsOf (exprB t)
                        , Just w <- [wA n] ]
           -- the results a call's callee leaves in the caller's slots, and
           -- this function's ('withResults')

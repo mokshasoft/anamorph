@@ -580,7 +580,10 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
 
     calleeSlots ss (SomeExpr t) = case t of
       Const g -> OnStack (M.findWithDefault [] (fromInteger g) ss) (M.findWithDefault [] (fromInteger g) onStack)
-      _       -> OnStack [] []
+      -- (a call through a pointer: what any function of the program reads
+      -- and leaves, at each offset the widest)
+      _       -> OnStack (widestAt (concat (M.elems ss))) (widestAt (concat (M.elems onStack)))
+    widestAt xs = M.toList (M.fromListWith max xs)
     onStack = stackResults rm unitBits plainFrames
     plainFrames = M.mapWithKey (\f bs -> frAtEntry (framePass rm unitBits (const (OnStack [] [])) [] f bs)) blocksOf
     -- Functions that change stacks return to somebody else's caller, if to

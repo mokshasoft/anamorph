@@ -138,7 +138,7 @@ import           Disasm.Decompile.Print
   )
 import           Disasm.Decompile.Program
   ( Bounds(Bounds)
-  , Program(Program, pFuncs, pRaw, pReached, pWhy)
+  , Program(Program, pFuncs, pRaw, pReached, pSigs, pWhy)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
@@ -436,7 +436,11 @@ finalFrameAnn isa sem img prog entry =
       ann      = annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) raw
       slotsOf (T.SomeExpr t) = case t of
         T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
-        _         -> OnStack [] []
+        -- (through a pointer: what any function of the program reads and
+        -- leaves, at each offset the widest, as Program.hs's)
+        _         -> OnStack (widestAt (concatMap sigStack sigs)) (widestAt (concatMap sigLeft sigs))
+      sigs     = M.elems (pSigs prog)
+      widestAt xs = M.toList (M.fromListWith max xs)
       frame    = framePassS (pShared prog) (entry `S.member` pReached prog) (entry `S.member` pRaw prog) rets rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
       sigAt    = sigOf prog
       rets     = maybe [] sigRets (sigAt entry)
