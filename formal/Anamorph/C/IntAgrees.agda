@@ -16,7 +16,7 @@ vr : String → ℕ
 vr s = if s == toList "v0" then 3 else if s == toList "v1" then 28140 else if s == toList "v2" then 9223372036854775807 else if s == toList "v3" then 15 else if s == toList "v4" then 127 else if s == toList "v5" then 1 else 0
 
 ρ : CEnv
-ρ = record { var = vr ; load = λ _ _ → 0 }
+ρ = record { var = vr ; load = λ _ _ → 0 ; addr = λ _ → 0 }
 
 module M = Sem 32 ρ
 module L = SemWith 32 ρ true

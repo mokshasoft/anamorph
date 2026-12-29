@@ -21,11 +21,11 @@ import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-open import Anamorph.C.Int using (CEnv; var; load)
+open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; globM; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI)
-open import Anamorph.C.Syntax using (CE; ELit; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
+open import Anamorph.C.Syntax using (CE; ELit; EGlob; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num)
 open import Anamorph.C.PrintE.Sound using () renaming (module Meaning to CMeaning)
 open import Anamorph.C.PrintE.Sound.Base using (commonSame; promote-eq; promote-sh; common-sh; Shape)
@@ -185,15 +185,16 @@ notT : ∀ x → HP.not x ≡ true → x ≡ false
 notT false e = refl
 notT true  ()
 
-module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
+module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : ℤ → ℤ → HM.Maybe HP.String)
            (j6 : 6 ≤ j) (j31 : j < 32)
            (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
-           (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x)) where
+           (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x))
+           (syms : ∀ k n nm → sy (+ k) n ≡ HM.Just nm → addr ρ nm ≡ k) where
   open CMeaning j ρ
   module IM = IMeaning M
 
   c : PCfg
-  c = MkPCfg (+ suc j) sg
+  c = MkPCfg (+ suc j) sg sy
 
   j1 : 1 ≤ j
   j1 = ≤-trans (ℕ.s≤s ℕ.z≤n) j6
@@ -210,7 +211,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
             Ok (bits w) x p
   caseReg nm w x p he hp =
     subst₂ (Ok (bits w)) (just-inj he) (hjust hp)
-           (reg-ok sg nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
+           (reg-ok sg sy nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
 
   -- ---------------------------------------------------------------------------
   -- Operators modulo 2^32 or 2^64
@@ -1132,12 +1133,36 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
     let (pa , epa , q1) = hbind (prD c (wB a) a) _ hp
     in sextSt (widthOf a) pa p q1
 
+  gSt : ∀ b m nm → Static (HP.if b HP.&& true
+                            then MkP (EGlob nm (Ty true (+ suc m))) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m)
+                            else MkP (EGlob nm (Ty b (+ suc m))) (promote (+ suc j) (Ty b (+ suc m))) false (+ suc m))
+  gSt true  m nm = st (sym (promote-eq j true (suc m))) (promote-sh j true m) (suc m , refl)
+  gSt false m nm = st (sym (promote-eq j false (suc m))) (promote-sh j false m) (suc m , refl)
+
+  globSt : ∀ w nm p → globM c nm w ≡ HM.Just p → Static p
+  globSt W1  nm p ()
+  globSt W8  nm p hp = subst Static (hjust hp) (gSt (sg nm) 7 nm)
+  globSt W16 nm p hp = subst Static (hjust hp) (gSt (sg nm) 15 nm)
+  globSt W32 nm p hp = subst Static (hjust hp) (gSt (sg nm) 31 nm)
+  globSt W64 nm p hp = subst Static (hjust hp) (gSt (sg nm) 63 nm)
+
+  memMS : ∀ w a p (mn : HM.Maybe HP.String) →
+          HP.maybe (prD c (wB a) a HP.>>= λ pa → memP (+ suc j) (wBits w) (wB a) pa) (λ nm → globM c nm w) mn ≡ HM.Just p → Static p
+  memMS w a p HM.Nothing hp =
+    let (pa , epa , q1) = hbind (prD c (wB a) a) _ hp
+    in memSt w (widthOf a) pa p q1
+  memMS w a p (HM.Just nm) hp = globSt w nm p hp
+
+  memKS : ∀ w a p (mk : HM.Maybe ℤ) →
+          HP.maybe (prD c (wB a) a HP.>>= λ pa → memP (+ suc j) (wBits w) (wB a) pa) (λ nm → globM c nm w)
+                   (mk HP.>>= λ k → sy k (wBits w)) ≡ HM.Just p → Static p
+  memKS w a p HM.Nothing  hp = memMS w a p HM.Nothing hp
+  memKS w a p (HM.Just k) hp = memMS w a p (sy k (wBits w)) hp
+
   prD-static : ∀ {e w} → e ∶ w → RecSt e
   prD-static (tConst {w} {n} lt) d pd p hp = okSt (caseConst w n _ p lt refl hp)
   prD-static (tReg {MkReg nm w}) d pd p hp = okSt (caseReg nm w _ p refl hp)
-  prD-static (tMem {w} {a} h) d pd p hp =
-    let (pa , epa , q1) = hbind (prD c (wB a) a) _ hp
-    in memSt w (widthOf a) pa p q1
+  prD-static (tMem {w} {a} h) d pd p hp = memKS w a p (cntOf a) hp
   prD-static (tBin {o} {a} {b} ha hb) .(+ suc m) (m , refl) p hp =
     let (cb , ec , q1) = hbind (binC o) _ hp
     in binS o cb ec a b m p (prD-static ha) (prD-static hb) q1
@@ -1210,14 +1235,52 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool)
   memAt W32 u va pa p r xa e hp = subst (Ok 32 r) (hjust hp) (load-ok 31 va _ r xa e)
   memAt W64 u va pa p r xa e hp = subst (Ok 64 r) (hjust hp) (load-ok 63 va _ r xa e)
 
-  caseMem : ∀ w a u x p → a ∶ u →
-            (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits u) x p) →
-            IM.eval (MemE w a) ≡ just x → prE c (MemE w a) ≡ HM.Just p → Ok (bits w) x p
-  caseMem w a u x p ha iha he hp =
+  -- (an object in memory by its name: of its signed type, or unsigned)
+  gB : ∀ b m nm x → mod2 (suc m) (+ load ρ (suc m) (addr ρ nm)) ≡ x → x < 2 ^ suc m →
+       Ok (suc m) x (HP.if b HP.&& true
+                     then MkP (EGlob nm (Ty true (+ suc m))) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m)
+                     else MkP (EGlob nm (Ty b (+ suc m))) (promote (+ suc j) (Ty b (+ suc m))) false (+ suc m))
+  gB true  m nm x X h = globS nm m x X h
+  gB false m nm x X h = globU nm m x X h
+
+  globAt : ∀ w nm x p → mod2 (bits w) (+ load ρ (bits w) (addr ρ nm)) ≡ x → globM c nm w ≡ HM.Just p → Ok (bits w) x p
+  globAt W1  nm x p X ()
+  globAt W8  nm x p X hp = subst (Ok 8 x) (hjust hp) (gB (sg nm) 7 nm x X (subst (_< 2 ^ 8) X (mod2-< 8 (+ load ρ 8 (addr ρ nm)))))
+  globAt W16 nm x p X hp = subst (Ok 16 x) (hjust hp) (gB (sg nm) 15 nm x X (subst (_< 2 ^ 16) X (mod2-< 16 (+ load ρ 16 (addr ρ nm)))))
+  globAt W32 nm x p X hp = subst (Ok 32 x) (hjust hp) (gB (sg nm) 31 nm x X (subst (_< 2 ^ 32) X (mod2-< 32 (+ load ρ 32 (addr ρ nm)))))
+  globAt W64 nm x p X hp = subst (Ok 64 x) (hjust hp) (gB (sg nm) 63 nm x X (subst (_< 2 ^ 64) X (mod2-< 64 (+ load ρ 64 (addr ρ nm)))))
+
+  -- (a load at the address's exact value)
+  memOld : ∀ w a u x p → a ∶ u → IHF a u → IM.eval (MemE w a) ≡ just x →
+           (prD c (wB a) a HP.>>= λ pa → memP (+ suc j) (wBits w) (wB a) pa) ≡ HM.Just p → Ok (bits w) x p
+  memOld w a u x p ha iha he hp =
     let (pa , epa , q1) = hbind (prE c a) _ hp
         (va , ea , ex) = map-just (λ y → mod2 (bits w) (IM.load (bits w) y)) (IM.eval a) he
     in memAt w u va pa p x (exAt u va pa (iha va pa ea epa)) (trans (mem (bits w) va) ex)
              (subst (λ v → memP (+ suc j) (wBits w) (wBits v) pa ≡ HM.Just p) (widthOf-sound ha) q1)
+
+  memJ : ∀ w a u x p n → a ∶ u → IHF a u → IM.eval (MemE w a) ≡ just x → IM.eval a ≡ just n → ∀ mn → sy (+ n) (wBits w) ≡ mn →
+         HP.maybe (prD c (wB a) a HP.>>= λ pa → memP (+ suc j) (wBits w) (wB a) pa) (λ nm → globM c nm w) mn ≡ HM.Just p → Ok (bits w) x p
+  memJ w a u x p n ha iha he ea HM.Nothing    e hp = memOld w a u x p ha iha he hp
+  memJ w a u x p n ha iha he ea (HM.Just nm) e hp =
+    globAt w nm x p
+      (trans (cong (λ z → mod2 (bits w) (+ load ρ (bits w) z)) (syms n (wBits w) nm e))
+             (trans (mem (bits w) n)
+                    (just-inj (trans (sym (cong (map (λ y → mod2 (bits w) (IM.load (bits w) y))) ea)) he))))
+      hp
+
+  memK : ∀ w a u x p → a ∶ u → IHF a u → IM.eval (MemE w a) ≡ just x → ∀ mk → cntOf a ≡ mk →
+         HP.maybe (prD c (wB a) a HP.>>= λ pa → memP (+ suc j) (wBits w) (wB a) pa) (λ nm → globM c nm w)
+                  (mk HP.>>= λ k → sy k (wBits w)) ≡ HM.Just p → Ok (bits w) x p
+  memK w a u x p ha iha he HM.Nothing  ek hp = memOld w a u x p ha iha he hp
+  memK w a u x p ha iha he (HM.Just k) ek hp =
+    let (n , kn , ea) = cntConst k ha ek
+    in memJ w a u x p n ha iha he ea (sy (+ n) (wBits w)) refl
+            (subst (λ z → HP.maybe (prD c (wB a) a HP.>>= λ pa → memP (+ suc j) (wBits w) (wB a) pa) (λ nm → globM c nm w) (sy z (wBits w)) ≡ HM.Just p) kn hp)
+
+  caseMem : ∀ w a u x p → a ∶ u → IHF a u →
+            IM.eval (MemE w a) ≡ just x → prE c (MemE w a) ≡ HM.Just p → Ok (bits w) x p
+  caseMem w a u x p ha iha he hp = memK w a u x p ha iha he (cntOf a) refl hp
 
   -- ---------------------------------------------------------------------------
   -- A shift by a count masked by a constant k below the width: the count is

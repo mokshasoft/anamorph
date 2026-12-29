@@ -27,9 +27,10 @@ open import Data.Nat.Properties using (≤-<-trans; <ᵇ⇒<)
 open import Data.Unit.Base using (tt)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; sym)
 import Haskell.Prelude as HP
+import Haskell.Prim.Maybe as HM
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
-open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; module Sem)
+open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; addr; module Sem)
 open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; tmod; sdivOf; sdiv; smod; bitLen)
 open import Data.Nat.Base using (_/_)
 open import Data.Nat.Properties using (m^n≢0; m^n>0)
@@ -41,7 +42,7 @@ open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
+open import Anamorph.C.Syntax using (EVar; EGlob; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit; ELoad)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -93,30 +94,52 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   xeq : ∀ nm m u → var ρ nm ≡ u → u < 2 ^ suc m → mod2 (suc m) (+ var ρ nm) ≡ u
   xeq nm m u e h = trans (cong (λ v → mod2 (suc m) (+ v)) e) (mod2-id (suc m) h)
 
-  -- A variable of a type of suc m bits holding u: read, promoted, it is
-  -- the type's number of u.
-  var-num : ∀ nm s m u → var ρ nm ≡ u → u < 2 ^ suc m →
-            num (prom (suc j) (Ty s (+ suc m))) (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ var ρ nm)))
-            ≡ num (Ty s (+ suc m)) u
-  var-num nm s m u e h =
-    trans (promNum j s m (num (Ty s (+ suc m)) (mod2 (suc m) (+ var ρ nm)))
-                   (num-fits s m (mod2 (suc m) (+ var ρ nm)) (subst (_< 2 ^ suc m) (sym (xeq nm m u e h)) h)))
-          (cong (num (Ty s (+ suc m))) (xeq nm m u e h))
+  -- A pattern V read as a type of suc m bits, whose low bits are u: read,
+  -- promoted, it is the type's number of u.
+  vnum : ∀ s m V u → mod2 (suc m) (+ V) ≡ u → u < 2 ^ suc m →
+         num (prom (suc j) (Ty s (+ suc m))) (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ V)))
+         ≡ num (Ty s (+ suc m)) u
+  vnum s m V u x h =
+    trans (promNum j s m (num (Ty s (+ suc m)) (mod2 (suc m) (+ V)))
+                   (num-fits s m (mod2 (suc m) (+ V)) (subst (_< 2 ^ suc m) (sym x) h)))
+          (cong (num (Ty s (+ suc m))) x)
 
-  -- So a variable printed with a value fact and a bound.
+  -- So what reads such a pattern (a variable, an object in memory),
+  -- printed with a value fact and a bound.
+  okSrc : ∀ (ce : CE) s m V u n u2 neg w2 → CS.tyOf ce ≡ prom (suc j) (Ty s (+ suc m)) →
+          CS.eval ce ≡ just (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ V))) →
+          mod2 (suc m) (+ V) ≡ u → u < 2 ^ suc m →
+          mod2 n (num (Ty s (+ suc m)) u) ≡ u2 → Bound neg (+ w2) (num (Ty s (+ suc m)) u) →
+          Ok n u2 (MkP ce (promote (+ suc j) (Ty s (+ suc m))) neg (+ w2))
+  okSrc ce s m V u n u2 neg w2 ty ev x h low bnd =
+    ok (trans ty (sym (promote-eq j s (suc m)))) (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ V))) ev
+       (trans (cong (λ T → mod2 n (num T (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ V))))) (promote-eq j s (suc m)))
+              (trans (cong (mod2 n) (vnum s m V u x h)) low))
+       (trans (cong (λ T → fits (Ty neg (+ w2)) (num T (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ V))))) (promote-eq j s (suc m)))
+              (trans (cong (fits (Ty neg (+ w2))) (vnum s m V u x h)) bnd))
+       (promote-sh j s m) (w2 , refl)
+       (subst (λ U → cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ V)) < 2 ^ ℤ.∣ tbits U ∣)
+              (sym (promote-eq j s (suc m)))
+              (mod2-< ℤ.∣ tbits (prom (suc j) (Ty s (+ suc m))) ∣ (num (Ty s (+ suc m)) (mod2 (suc m) (+ V)))))
+
   okVar : ∀ nm s m u n u2 neg w2 → var ρ nm ≡ u → u < 2 ^ suc m →
           mod2 n (num (Ty s (+ suc m)) u) ≡ u2 → Bound neg (+ w2) (num (Ty s (+ suc m)) u) →
           Ok n u2 (MkP (EVar nm (Ty s (+ suc m))) (promote (+ suc j) (Ty s (+ suc m))) neg (+ w2))
-  okVar nm s m u n u2 neg w2 e h low bnd =
-    ok (sym (promote-eq j s (suc m))) (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ var ρ nm))) refl
-       (trans (cong (λ T → mod2 n (num T (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ var ρ nm))))) (promote-eq j s (suc m)))
-              (trans (cong (mod2 n) (var-num nm s m u e h)) low))
-       (trans (cong (λ T → fits (Ty neg (+ w2)) (num T (cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ var ρ nm))))) (promote-eq j s (suc m)))
-              (trans (cong (fits (Ty neg (+ w2))) (var-num nm s m u e h)) bnd))
-       (promote-sh j s m) (w2 , refl)
-       (subst (λ U → cast (prom (suc j) (Ty s (+ suc m))) (Ty s (+ suc m)) (mod2 (suc m) (+ var ρ nm)) < 2 ^ ℤ.∣ tbits U ∣)
-              (sym (promote-eq j s (suc m)))
-              (mod2-< ℤ.∣ tbits (prom (suc j) (Ty s (+ suc m))) ∣ (num (Ty s (+ suc m)) (mod2 (suc m) (+ var ρ nm)))))
+  okVar nm s m u n u2 neg w2 e h = okSrc (EVar nm (Ty s (+ suc m))) s m (var ρ nm) u n u2 neg w2 refl refl (xeq nm m u e h) h
+
+  -- An object in memory, by its name, whose low suc m bits are u: of its
+  -- signed type (it reads negative), or its unsigned one.
+  globS : ∀ nm m u → mod2 (suc m) (+ load ρ (suc m) (addr ρ nm)) ≡ u → u < 2 ^ suc m →
+          Ok (suc m) u (MkP (EGlob nm (Ty true (+ suc m))) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m))
+  globS nm m u x h =
+    okSrc (EGlob nm (Ty true (+ suc m))) true m (load ρ (suc m) (addr ρ nm)) u (suc m) u true (suc m) refl refl x h
+          (trans (mod2-signed {suc m} {suc m} ≤-refl u) (mod2-id (suc m) h)) (signed-fits m u h)
+
+  globU : ∀ nm m u → mod2 (suc m) (+ load ρ (suc m) (addr ρ nm)) ≡ u → u < 2 ^ suc m →
+          Ok (suc m) u (MkP (EGlob nm (Ty false (+ suc m))) (promote (+ suc j) (Ty false (+ suc m))) false (+ suc m))
+  globU nm m u x h =
+    okSrc (EGlob nm (Ty false (+ suc m))) false m (load ρ (suc m) (addr ρ nm)) u (suc m) u false (suc m) refl refl x h
+          (mod2-id (suc m) h) (ufitsB (suc m) u h)
 
   -- (literal orders)
   le : ∀ a b → T (a ℕ.≤ᵇ b) → a ℕ.≤ b
@@ -124,7 +147,7 @@ module Meaning (j : ℕ) (ρ : CEnv) where
 
   -- A register, its variable holding its value u: by its sign and width.
   regB : ∀ b w nm u → var ρ nm ≡ u → u < 2 ^ bits w →
-         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b)) (MkReg nm w))
+         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing)) (MkReg nm w))
   regB true  W1  nm u e h = okVar nm true 7 u 1 u false 1 e (up h (le 1 8 tt))
                               (trans (cong (mod2 1) (signed-small 8 u (up h (le 1 7 tt)))) (mod2-id 1 h))
                               (trans (cong (fits (Ty false (+ 1))) (signed-small 8 u (up h (le 1 7 tt)))) (ufits W1 u h))
@@ -139,9 +162,9 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   regB false W64 nm u e h = okVar nm false 63 u 64 u false 64 e h (mod2-id 64 h) (ufits W64 u h)
 
   -- So any register whose variable holds its value (int of suc j bits).
-  reg-ok : ∀ sg nm w u → var ρ nm ≡ u → u < 2 ^ bits w →
-           Ok (bits w) u (regP (MkPCfg (+ suc j) sg) (MkReg nm w))
-  reg-ok sg nm w u e h = regB (sg nm) w nm u e h
+  reg-ok : ∀ sg sy nm w u → var ρ nm ≡ u → u < 2 ^ bits w →
+           Ok (bits w) u (regP (MkPCfg (+ suc j) sg sy) (MkReg nm w))
+  reg-ok sg sy nm w u e h = regB (sg nm) w nm u e h
 
   -- (the value p prints is below 2^n)
   ok-< : ∀ {n v p} → Ok n v p → v < 2 ^ n

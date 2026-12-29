@@ -20,7 +20,7 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 open import Haskell.Prim.Integer using (iNumberInteger)
 
-open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CShr; CInv; CNeg; EBin; ECast; ELit; EVar; ELoad; EUn; ESel; sgn) renaming (bits to tbits)
+open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CShr; CInv; CNeg; EBin; ECast; ELit; EVar; ELoad; EGlob; EUn; ESel; sgn) renaming (bits to tbits)
 open import Anamorph.C.Int using (common; prom; CEnv)
 open import Anamorph.Prim using (addI; maxI; minI; subI; bitLenI; leI; ltI; eqI; pow2; modI)
 open import Anamorph.IR.Expr using (W; W32; W64; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp)
@@ -123,6 +123,7 @@ module ST (j : ℕ) (ρ : CEnv)
   wUSt w pT chk p sp (ELit k t)   = litSel w pT p k sp (litKeep p k HP.&& (leI (pw p) (+ suc w) HP.&& chk))
   wUSt w pT chk p sp (EVar _ _)   = castSt w pT p sp
   wUSt w pT chk p sp (ELoad _ _)  = castSt w pT p sp
+  wUSt w pT chk p sp (EGlob _ _)  = castSt w pT p sp
   wUSt w pT chk p sp (ECast _ _)  = castSt w pT p sp
   wUSt w pT chk p sp (EBin _ _ _) = castSt w pT p sp
   wUSt w pT chk p sp (EUn _ _)    = castSt w pT p sp

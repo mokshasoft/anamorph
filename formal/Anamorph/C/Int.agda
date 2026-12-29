@@ -83,6 +83,7 @@ record CEnv : Set where
   field
     var  : List Char → ℕ
     load : ℕ → ℕ → ℕ      -- bits, address
+    addr : List Char → ℕ  -- where an object in memory is (its name's address)
 open CEnv public
 
 -- (`san`: a signed left shift as the compilers' sanitizers check it, for
@@ -97,6 +98,7 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   tyOf (ELit _ t)    = t
   tyOf (EVar _ t)    = prom ib t
   tyOf (ELoad t _)   = prom ib t
+  tyOf (EGlob _ t)   = prom ib t
   tyOf (ECast t _)   = prom ib t
   tyOf (EBin o a b)  = tyBin o (tyOf a) (tyOf b)
   tyOf (EUn CNot _)  = intT ib
@@ -176,6 +178,7 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   eval (ELit -[1+ _ ] _) = nothing
   eval (EVar v t)    = just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (var ρ v))))
   eval (ELoad t a)   = eval a >>= λ x → just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (load ρ ℤ.∣ bits t ∣ x))))
+  eval (EGlob v t)   = just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (load ρ ℤ.∣ bits t ∣ (addr ρ v)))))
   eval (ECast t a)   = eval a >>= λ x → just (cast (prom ib t) t (cast t (tyOf a) x))
   eval (EBin o a b)  = evalBin o a b
   eval (EUn o a)     = evalUn o a

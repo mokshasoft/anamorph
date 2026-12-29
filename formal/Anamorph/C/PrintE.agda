@@ -57,8 +57,9 @@ record P : Set where
 open P public
 {-# COMPILE AGDA2HS P #-}
 
--- How the printer prints: int's width, and whether a variable is declared
--- signed.
+-- How the printer prints: int's width, whether a variable is declared
+-- signed, and the object in memory a name is (at an address, of so many
+-- bits: a global variable declared so, a device register).
 record PCfg : Set where
   no-eta-equality
   pattern
@@ -66,6 +67,7 @@ record PCfg : Set where
   field
     pib    : Integer
     pSgned : String → Bool
+    pSym   : Integer → Integer → Maybe String
 open PCfg public
 {-# COMPILE AGDA2HS PCfg #-}
 
@@ -119,6 +121,20 @@ regP c r =
   else MkP (EVar (regName r) (Ty (pSgned c (regName r)) (cBits (regW r))))
            (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r)))) False (wBits (regW r))
 {-# COMPILE AGDA2HS regP #-}
+
+-- An object in memory by its name, as a register's variable: declared of
+-- its C width; one declared signed of that whole width may read negative.
+globP : PCfg → String → W → P
+globP c nm w =
+  if pSgned c nm && eqI (cBits w) (wBits w)
+  then MkP (EGlob nm (Ty True (cBits w))) (promote (pib c) (Ty True (cBits w))) True (wBits w)
+  else MkP (EGlob nm (Ty (pSgned c nm) (cBits w))) (promote (pib c) (Ty (pSgned c nm) (cBits w))) False (wBits w)
+{-# COMPILE AGDA2HS globP #-}
+
+-- (a load of 8 bits or more)
+globM : PCfg → String → W → Maybe P
+globM c nm w = if eqI (wBits w) 1 then Nothing else Just (globP c nm w)
+{-# COMPILE AGDA2HS globM #-}
 
 -- The unsigned type an operation of width n computes in: of 32 bits, or
 -- 64 for a wider width (arithmetic modulo 2^32 or 2^64, the low n bits
@@ -195,6 +211,7 @@ litOf : CE → Maybe Integer
 litOf (ELit k _)   = Just k
 litOf (EVar _ _)   = Nothing
 litOf (ELoad _ _)  = Nothing
+litOf (EGlob _ _)  = Nothing
 litOf (ECast _ _)  = Nothing
 litOf (EBin _ _ _) = Nothing
 litOf (EUn _ _)    = Nothing
@@ -606,7 +623,9 @@ prD c nd (Sel x a b)     =
     Just (MkP (ESel (pe (exactP (pib c) (wB x) px)) (pe (exactP (pib c) nd pa)) (pe (exactP (pib c) nd pb)))
               (commonTy (pt (exactP (pib c) nd pa)) (pt (exactP (pib c) nd pb)))
               False nd)
-prD c _  (MemE w a)      = prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa
+prD c _  (MemE w a)      =
+  maybe (prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa) (λ nm → globM c nm w)
+        (cntOf a >>= λ k → pSym c k (wBits w))
 prD c _  (Shift o a e)   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e) (prD c (wB a) a) (prD c (wB e) e)
 prD c nd (Un Neg a)      = prD c nd a >>= λ pa → Just (negP nd pa)
 prD c nd (Un Inv a)      = prD c nd a >>= λ pa → Just (invP nd pa)

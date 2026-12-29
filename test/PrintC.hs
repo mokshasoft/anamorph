@@ -328,7 +328,7 @@ instance Arbitrary EBatch where
 propPrintE :: EBatch -> Property
 propPrintE (EBatch (es, vss)) = forAll (M.fromList <$> mapM (\(v, _) -> (,) v <$> elements [Unsigned, Signed]) vars) $ \sg ->
   forAll (vectorOf (length es) (elements [1, 8, 16, 32, 64])) $ \ds ->
-  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed)
+  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing)
       printed = [ (Lo.exact e, d, ceText 32 (pe p)) | ((T.SomeExpr e, n), d0) <- zip es ds, let d = min n d0
                                                    , Just p <- [prD cfg (toInteger d) (toU e)] ]
       text n t = if n == 64 then "(uint64_t)(" ++ t ++ ")" else "((uint64_t)(" ++ t ++ ") & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"

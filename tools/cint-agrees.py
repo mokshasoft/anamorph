@@ -195,7 +195,7 @@ def main():
            "open import Anamorph.C.Syntax", "open import Anamorph.C.Int", "",
            "vr : String → ℕ"]
     body = "vr s = " + " ".join('if s == toList "%s" then %d else' % (nm, vals[nm]) for nm, _ in vs) + " 0"
-    out += [body, "", "ρ : CEnv", "ρ = record { var = vr ; load = λ _ _ → 0 }", "",
+    out += [body, "", "ρ : CEnv", "ρ = record { var = vr ; load = λ _ _ → 0 ; addr = λ _ → 0 }", "",
             "module M = Sem %d ρ" % IB, "module L = SemWith %d ρ true" % IB, "",
             "-- (C11's model where clang finds undefined behaviour; where it gives a",
             "-- value, the model with the sanitizers' rule of a signed left shift)",

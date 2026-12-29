@@ -1,7 +1,7 @@
 module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
-  ( CE(EBin, ECast, ELit, ELoad, ESel, EUn, EVar)
+  ( CE(EBin, ECast, EGlob, ELit, ELoad, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
@@ -37,7 +37,8 @@ cBits W64 = 64
 
 data P = MkP{pe :: CE, pt :: CTy, pneg :: Bool, pw :: Integer}
 
-data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool}
+data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
+                   pSym :: Integer -> Integer -> Maybe String}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -83,6 +84,23 @@ regP c r
         (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r))))
         False
         (wBits (regW r))
+
+globP :: PCfg -> String -> W -> P
+globP c nm w
+  = if pSgned c nm && (==) (cBits w) (wBits w) then
+      MkP (EGlob nm (Ty True (cBits w)))
+        (promote (pib c) (Ty True (cBits w)))
+        True
+        (wBits w)
+      else
+      MkP (EGlob nm (Ty (pSgned c nm) (cBits w)))
+        (promote (pib c) (Ty (pSgned c nm) (cBits w)))
+        False
+        (wBits w)
+
+globM :: PCfg -> String -> W -> Maybe P
+globM c nm w
+  = if (==) (wBits w) 1 then Nothing else Just (globP c nm w)
 
 wideTy :: Integer -> CTy
 wideTy n = if (<=) n 32 then Ty False 32 else u64
@@ -150,6 +168,7 @@ litOf :: CE -> Maybe Integer
 litOf (ELit k _) = Just k
 litOf (EVar _ _) = Nothing
 litOf (ELoad _ _) = Nothing
+litOf (EGlob _ _) = Nothing
 litOf (ECast _ _) = Nothing
 litOf (EBin _ _ _) = Nothing
 litOf (EUn _ _) = Nothing
@@ -581,7 +600,10 @@ prD c nd (Sel x a b)
             False
             nd)
 prD c _ (MemE w a)
-  = prD c (wB a) a >>= memP (pib c) (wBits w) (wB a)
+  = maybe (prD c (wB a) a >>= memP (pib c) (wBits w) (wB a))
+      (\ nm -> globM c nm w)
+      (do k <- cntOf a
+          pSym c k (wBits w))
 prD c _ (Shift o a e)
   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e)
       (prD c (wB a) a)

@@ -40,6 +40,9 @@ data CE : Set where
   EVar  : String → CTy → CE
   -- a load of its declared type, from an address (an unsigned number)
   ELoad : CTy → CE → CE
+  -- an object in memory by its name (a global variable, a device
+  -- register), of its declared type: a load from where it is
+  EGlob : String → CTy → CE
   -- a cast to a declared type
   ECast : CTy → CE → CE
   EBin  : COp → CE → CE → CE
