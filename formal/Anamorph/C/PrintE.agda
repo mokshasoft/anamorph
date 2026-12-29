@@ -769,6 +769,16 @@ relP ib n o sg a b =
   else truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
 {-# COMPILE AGDA2HS relP #-}
 
+-- (a conditional: both branches as they are where neither may be negative,
+-- its bound the larger of theirs; else both cut to the nd bits wanted)
+selP : Integer → Integer → Integer → P → P → P → P
+selP ib nd wx px pa pb =
+  if not (pneg pa) && not (pneg pb)
+  then MkP (ESel (pe (exactP ib wx px)) (pe pa) (pe pb)) (commonTy (pt pa) (pt pb)) False (maxI (pw pa) (pw pb))
+  else MkP (ESel (pe (exactP ib wx px)) (pe (exactP ib nd pa)) (pe (exactP ib nd pb)))
+           (commonTy (pt (exactP ib nd pa)) (pt (exactP ib nd pb))) False nd
+{-# COMPILE AGDA2HS selP #-}
+
 -- (the bits a printed operand of e has: its width's)
 wB : Expr → Integer
 wB e = wBits (widthOf e)
@@ -818,10 +828,7 @@ prD c nd (SExt _ a)      =
   if leI nd (wB a) then prD c nd a
   else (prD c (wB a) a >>= λ pa → if eqI (wB a) 1 then Nothing else Just (asSigned (pib c) (wB a) pa))
 prD c nd (Sel x a b)     =
-  prD c (wB x) x >>= λ px → prD c nd a >>= λ pa → prD c nd b >>= λ pb →
-    Just (MkP (ESel (pe (exactP (pib c) (wB x) px)) (pe (exactP (pib c) nd pa)) (pe (exactP (pib c) nd pb)))
-              (commonTy (pt (exactP (pib c) nd pa)) (pt (exactP (pib c) nd pb)))
-              False nd)
+  prD c (wB x) x >>= λ px → prD c nd a >>= λ pa → prD c nd b >>= λ pb → Just (selP (pib c) nd (wB x) px pa pb)
 prD c _  (MemE w a)      =
   maybe (maybe (maybe (prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa) Just (memIx c w a)) Just (atM c w a)) (λ nm → globM c nm w)
         (cntOf a >>= λ k → pSym c k (wBits w))

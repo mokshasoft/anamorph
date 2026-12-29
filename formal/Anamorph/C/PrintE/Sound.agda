@@ -955,6 +955,50 @@ module Meaning (j : ℕ) (ρ : CEnv) where
       (ok-< (proj₁ xb))
       (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qb)) (Ok.okX (proj₁ xb))))
 
+  -- A conditional of branches that are not negative, as they are: its
+  -- bound any W above the value.
+  selOkW : ∀ n v u qc qa qb (W : ℤ) (sa : Static qa) (sb : Static qb) (y : ℕ) →
+           CS.eval (ESel (pe qc) (pe qa) (pe qb)) ≡ just y →
+           num (selC qa qb) y ≡ + u → mod2 n (+ u) ≡ v → Bound false W (+ u) → Σ ℕ (λ k → W ≡ + k) →
+           y < 2 ^ ℤ.∣ tbits (selC qa qb) ∣ →
+           Ok n v (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false W)
+  selOkW n v u qc qa qb W sa sb y ev ny mv bw pw ylt =
+    ok (trans (cong₂ common (Static.stTy sa) (Static.stTy sb)) (sym (ctyEq2 (pt qa) (pt qb) (Static.stSh sa) (Static.stSh sb))))
+       y ev
+       (trans (cong (mod2 n) (trans (cong (λ U → num U y) (ptCS qa qb sa sb)) ny)) mv)
+       (trans (cong (fits (Ty false W)) (trans (cong (λ U → num U y) (ptCS qa qb sa sb)) ny)) bw)
+       (subst Shape (sym (ctyEq2 (pt qa) (pt qb) (Static.stSh sa) (Static.stSh sb))) (common-sh _ _ (Static.stSh sa) (Static.stSh sb)))
+       pw
+       (subst (λ U → y < 2 ^ ℤ.∣ tbits U ∣) (sym (ptCS qa qb sa sb)) ylt)
+
+  selL-a : ∀ {nc} n c va u qc qa qb W → Exact nc (suc c) qc → (oa : Ok n va qa) → Static qb →
+           num (pt qa) (Ok.okX oa) ≡ + u → Bound false W (+ u) → Σ ℕ (λ k → W ≡ + k) →
+           Ok n va (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false W)
+  selL-a n c va u qc qa qb W xc oa sb nu bw pw =
+    selOkW n va u qc qa qb W (okSt oa) sb (cast (selC qa qb) (CS.tyOf (pe qa)) (Ok.okX oa))
+      (trans (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0 then (CS.eval (pe qb) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
+                                                 else (CS.eval (pe qa) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y))) (exEv qc xc))
+             (cong (λ m → m >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y)) (Ok.okEv oa)))
+      (opvalL (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shTA qa oa) (shS qb sb) (Ok.okX oa) u
+              (trans (cong (λ T → num T (Ok.okX oa)) (Ok.okTy oa)) nu) (okLt qa oa))
+      (trans (cong (mod2 n) (sym nu)) (Ok.okLow oa))
+      bw pw
+      (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qa)) (Ok.okX oa)))
+
+  selL-b : ∀ {nc} n vb u qc qa qb W → Exact nc 0 qc → Static qa → (ob : Ok n vb qb) →
+           num (pt qb) (Ok.okX ob) ≡ + u → Bound false W (+ u) → Σ ℕ (λ k → W ≡ + k) →
+           Ok n vb (MkP (ESel (pe qc) (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false W)
+  selL-b n vb u qc qa qb W xc sa ob nu bw pw =
+    selOkW n vb u qc qa qb W sa (okSt ob) (cast (selC qa qb) (CS.tyOf (pe qb)) (Ok.okX ob))
+      (trans (cong (λ m → m >>= λ x → if x ℕ.≡ᵇ 0 then (CS.eval (pe qb) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y))
+                                                 else (CS.eval (pe qa) >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qa)) y))) (exEv qc xc))
+             (cong (λ m → m >>= λ y → just (cast (selC qa qb) (CS.tyOf (pe qb)) y)) (Ok.okEv ob)))
+      (opvalR (CS.tyOf (pe qa)) (CS.tyOf (pe qb)) (shS qa sa) (shTA qb ob) (Ok.okX ob) u
+              (trans (cong (λ T → num T (Ok.okX ob)) (Ok.okTy ob)) nu) (okLt qb ob))
+      (trans (cong (mod2 n) (sym nu)) (Ok.okLow ob))
+      bw pw
+      (mod2-< ℤ.∣ tbits (selC qa qb) ∣ (num (CS.tyOf (pe qb)) (Ok.okX ob)))
+
   -- (a count as an int literal)
   cntN : ∀ k → k < 2 ^ j → num INT (conv INT (+ k)) ≡ + k
   cntN k h = trans (cong (num INT) (mod2-id (suc j) (<-≤-trans h (^-monoʳ-≤ 2 (n≤1+n j))))) (signed-small (suc j) k h)

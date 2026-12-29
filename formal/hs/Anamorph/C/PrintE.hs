@@ -724,6 +724,21 @@ relP ib n o sg a b
       truthP ib (EBin o (pe (sOp ib n a b)) (pe (sOp ib n b a))) else
       truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
 
+selP :: Integer -> Integer -> Integer -> P -> P -> P -> P
+selP ib nd wx px pa pb
+  = if not (pneg pa) && not (pneg pb) then
+      MkP (ESel (pe (exactP ib wx px)) (pe pa) (pe pb))
+        (commonTy (pt pa) (pt pb))
+        False
+        (max (pw pa) (pw pb))
+      else
+      MkP
+        (ESel (pe (exactP ib wx px)) (pe (exactP ib nd pa))
+           (pe (exactP ib nd pb)))
+        (commonTy (pt (exactP ib nd pa)) (pt (exactP ib nd pb)))
+        False
+        nd
+
 wB :: Expr -> Integer
 wB e = wBits (widthOf e)
 
@@ -853,13 +868,7 @@ prD c nd (Sel x a b)
   = do px <- prD c (wB x) x
        pa <- prD c nd a
        pb <- prD c nd b
-       Just
-         (MkP
-            (ESel (pe (exactP (pib c) (wB x) px)) (pe (exactP (pib c) nd pa))
-               (pe (exactP (pib c) nd pb)))
-            (commonTy (pt (exactP (pib c) nd pa)) (pt (exactP (pib c) nd pb)))
-            False
-            nd)
+       Just (selP (pib c) nd (wB x) px pa pb)
 prD c _ (MemE w a)
   = maybe
       (maybe

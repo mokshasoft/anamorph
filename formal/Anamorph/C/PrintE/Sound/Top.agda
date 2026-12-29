@@ -23,11 +23,11 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; selP; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
 open import Anamorph.C.Syntax using (CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num)
-open import Anamorph.C.PrintE.Sound using () renaming (module Meaning to CMeaning)
+open import Anamorph.C.PrintE.Sound using (Bound) renaming (module Meaning to CMeaning)
 open import Anamorph.C.PrintE.Sound.Base using (commonSame; promote-eq; promote-sh; common-sh; Shape)
 open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel; ShOp; Shl; Shr; Sar; UnOp; Neg; Inv; Popcnt; Ctz; Clz; Sat32; FpTo)
 open import Anamorph.IR.Typing using (bits; _∶_; tConst; tReg; tMem; tBin; tShift; tRel; tLogic; tNot; tUn; tZExt; tSExt; tTrunc; tSel; tUnk)
@@ -50,14 +50,15 @@ open import Anamorph.Word.Laws using (mod2-id; mod2-<)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Anamorph.C.PrintE using (prD; dLeft; wB; arithP; shrK; asSigned; sOp; negP; invP; sdivP; pneg; pw; pib)
 import Anamorph.C.PrintE as PE
-open import Anamorph.Prim using (minI; bitLenI; andI)
+open import Anamorph.Prim using (minI; maxI; bitLenI; andI)
 open import Anamorph.C.PrintE.Sound.Static using (module ST)
 open import Anamorph.C.PrintE.Sound.Ops using (module OpsM)
 open import Anamorph.C.PrintE.Sound.Forms using (module FM)
 open import Anamorph.C.PrintE.Sound.Unary using (module UM)
-open import Anamorph.C.PrintE.Sound.Base using (bitCut)
+open import Anamorph.C.PrintE.Sound.Base using (bitCut; T-true)
 open import Anamorph.C.PrintE.Sound.BitCases using (gtF)
-open import Anamorph.C.IntLaws using (le-T)
+open import Anamorph.C.IntLaws using (le-T; lt-T; ∧-r)
+open import Anamorph.C.PrintE.Sound.Widen using (hand-l; handR; notF)
 open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Simplify.Value.Bounds using (bitLen-<)
 open import Anamorph.Word using (bitLen; bitLenF)
@@ -239,7 +240,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
 
   open ST j ρ pT32 pT64 using (arithSt; constSt; divPSt; shrKSt; sarSt; negPSt; invPSt)
   open OpsM j ρ pT32 pT64 using (arithAdd-ok; subP-ok; mulP-ok; andP-ok; arithXor-ok; module OrO)
-  open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn2-ok)
+  open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn2-ok; exNumF; exX)
   open UM j ρ using (module NP)
   open NP pT32 pT64 using (negP-ok; invP-ok)
 
@@ -998,9 +999,29 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
 
   -- (a choice, by the condition's width, at the demand nd)
   SelP : W → ℤ → P → P → P → P
-  SelP u nd px pa pb =
-    MkP (ESel (pe (exactP (+ suc j) (wBits u) px)) (pe (exactP (+ suc j) nd pa)) (pe (exactP (+ suc j) nd pb)))
-        (commonTy (pt (exactP (+ suc j) nd pa)) (pt (exactP (+ suc j) nd pb))) false nd
+  SelP u nd px pa pb = selP (+ suc j) nd (wBits u) px pa pb
+
+  -- (a value below 2^a or 2^b is below 2^ of the larger)
+  bmL : ∀ ka kb u → Bound false (+ ka) (+ u) → ∀ t → (+ ka ℤ.≤ᵇ + kb) ≡ t → Bound false (if t then + kb else + ka) (+ u)
+  bmL ka kb u h true  e = T-true (u ℕ.<ᵇ 2 ^ kb) (<⇒<ᵇ (<-≤-trans (lt-T u (2 ^ ka) (∧-r h)) (^-monoʳ-≤ 2 (≤ᵇ⇒≤ ka kb (subst T (sym e) tt)))))
+  bmL ka kb u h false e = h
+
+  bmR : ∀ ka kb u → Bound false (+ kb) (+ u) → ∀ t → (+ ka ℤ.≤ᵇ + kb) ≡ t → Bound false (if t then + kb else + ka) (+ u)
+  bmR ka kb u h true  e = h
+  bmR ka kb u h false e = T-true (u ℕ.<ᵇ 2 ^ ka) (<⇒<ᵇ (<-≤-trans (lt-T u (2 ^ kb) (∧-r h)) (^-monoʳ-≤ 2 (<⇒≤ (gtF ka kb e)))))
+
+  mpos : ∀ ka kb t → (+ ka ℤ.≤ᵇ + kb) ≡ t → Σ ℕ (λ k → (if t then + kb else + ka) ≡ + k)
+  mpos ka kb true  e = kb , refl
+  mpos ka kb false e = ka , refl
+
+  mposP : ∀ X Y → Σ ℕ (λ k → X ≡ + k) → Σ ℕ (λ k → Y ≡ + k) → Σ ℕ (λ k → maxI X Y ≡ + k)
+  mposP .(+ ka) .(+ kb) (ka , refl) (kb , refl) = mpos ka kb _ refl
+
+  -- (the larger bound of two printed operands, as the type says)
+  maxB : ∀ X Y u → Σ ℕ (λ k → X ≡ + k) → Σ ℕ (λ k → Y ≡ + k) → (Bound false X (+ u) ⊎ Bound false Y (+ u)) →
+         Bound false (maxI X Y) (+ u) ⊗ Σ ℕ (λ k → maxI X Y ≡ + k)
+  maxB .(+ ka) .(+ kb) u (ka , refl) (kb , refl) (inj₁ h) = bmL ka kb u h _ refl , mpos ka kb _ refl
+  maxB .(+ ka) .(+ kb) u (ka , refl) (kb , refl) (inj₂ h) = bmR ka kb u h _ refl , mpos ka kb _ refl
 
   -- ---------------------------------------------------------------------------
   -- Shifts by a constant count below the width
@@ -1262,6 +1283,20 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
     st (trans (cong₂ common (Static.stTy sa) (Static.stTy sb)) (sym (ctyEq2 _ _ (Static.stSh sa) (Static.stSh sb))))
        (subst Shape (sym (ctyEq2 _ _ (Static.stSh sa) (Static.stSh sb))) (common-sh _ _ (Static.stSh sa) (Static.stSh sb)))
        (suc m , refl)
+
+  selSt2 : ∀ (ec : CE) qa qb (W : ℤ) → Static qa → Static qb → Σ ℕ (λ k → W ≡ + k) →
+           Static (MkP (ESel ec (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false W)
+  selSt2 ec qa qb W sa sb pw2 =
+    st (trans (cong₂ common (Static.stTy sa) (Static.stTy sb)) (sym (ctyEq2 _ _ (Static.stSh sa) (Static.stSh sb))))
+       (subst Shape (sym (ctyEq2 _ _ (Static.stSh sa) (Static.stSh sb))) (common-sh _ _ (Static.stSh sa) (Static.stSh sb)))
+       pw2
+
+  selStT : ∀ (ec : CE) m pa pb → Static pa → Static pb → ∀ t →
+           Static (HP.if t then MkP (ESel ec (pe pa) (pe pb)) (commonTy (pt pa) (pt pb)) false (maxI (pw pa) (pw pb))
+                   else MkP (ESel ec (pe (exactP (+ suc j) (+ suc m) pa)) (pe (exactP (+ suc j) (+ suc m) pb)))
+                            (commonTy (pt (exactP (+ suc j) (+ suc m) pa)) (pt (exactP (+ suc j) (+ suc m) pb))) false (+ suc m))
+  selStT ec m pa pb sa sb true  = selSt2 ec pa pb (maxI (pw pa) (pw pb)) sa sb (mposP (pw pa) (pw pb) (Static.stPos sa) (Static.stPos sb))
+  selStT ec m pa pb sa sb false = selSt ec m pa pb (exactSt m pa sa) (exactSt m pb sb)
 
   exactStD : ∀ d → Pos d → ∀ pa → Static pa → Static (exactP (+ suc j) d pa)
   exactStD .(+ suc m) (m , refl) pa sa = exactSt m pa sa
@@ -1577,16 +1612,41 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
     let (px , epx , q1) = hbind (prD c (wB x0) x0) _ hp
         (pa , epa , q2) = hbind (prD c (+ suc m) a) _ q1
         (pb , epb , q3) = hbind (prD c (+ suc m) b) _ q2
-    in subst Static (hjust q3) (selSt _ m pa pb (exactSt m pa (prD-static ha _ (m , refl) pa epa)) (exactSt m pb (prD-static hb _ (m , refl) pb epb)))
+    in subst Static (hjust q3) (selStT (pe (exactP (+ suc j) (wB x0) px)) m pa pb (prD-static ha _ (m , refl) pa epa) (prD-static hb _ (m , refl) pb epb) (HP.not (pneg pa) HP.&& HP.not (pneg pb)))
   prD-static tUnk d pd p ()
+
+  -- (a branch that is not negative: its number and its bound)
+  nnB : ∀ {n v} q (o : Ok n v q) (en : pneg q ≡ false) → Bound false (pw q) (+ exX q o en)
+  nnB q o en = subst (λ b → Bound b (pw q) (+ exX q o en)) en (subst (Bound (pneg q) (pw q)) (exNumF q o en) (Ok.okBnd o))
+
+  selT : ∀ a b w m x px pa pb vc → Ok 1 vc px → a ∶ w → b ∶ w → suc m ≤ bits w →
+         prD c (+ suc m) a ≡ HM.Just pa → prD c (+ suc m) b ≡ HM.Just pb → IHD a w → IHD b w →
+         (if IM.nonzero vc then IM.eval a else IM.eval b) ≡ just x → ∀ t → (HP.not (pneg pa) HP.&& HP.not (pneg pb)) ≡ t →
+         Ok (suc m) (mod2 (suc m) (+ x))
+            (HP.if t then MkP (ESel (pe (exactP (+ suc j) (wBits W1) px)) (pe pa) (pe pb)) (commonTy (pt pa) (pt pb)) false (maxI (pw pa) (pw pb))
+             else MkP (ESel (pe (exactP (+ suc j) (wBits W1) px)) (pe (exactP (+ suc j) (+ suc m) pa)) (pe (exactP (+ suc j) (+ suc m) pb)))
+                      (commonTy (pt (exactP (+ suc j) (+ suc m) pa)) (pt (exactP (+ suc j) (+ suc m) pb))) false (+ suc m))
+  selT a b w m x px pa pb zero oc ha hb le epa epb iha ihb r false e =
+    sel-b (suc m) _ _ _ _ (exAt W1 0 px oc) (exactSt m pa (prD-static ha _ (m , refl) pa epa)) (exact-ok j1 m _ pb (ihb m le x pb r epb))
+  selT a b w m x px pa pb (suc c1) oc ha hb le epa epb iha ihb r false e =
+    sel-a (suc m) c1 _ _ _ _ (exAt W1 (suc c1) px oc) (exact-ok j1 m _ pa (iha m le x pa r epa)) (exactSt m pb (prD-static hb _ (m , refl) pb epb))
+  selT a b w m x px pa pb zero oc ha hb le epa epb iha ihb r true e =
+    let ob = ihb m le x pb r epb
+        enb = notF (pneg pb) (handR (HP.not (pneg pa)) _ e)
+        sa = prD-static ha _ (m , refl) pa epa
+        (bw , pw2) = maxB (pw pa) (pw pb) (exX pb ob enb) (Static.stPos sa) (Ok.okPos ob) (inj₂ (nnB pb ob enb))
+    in selL-b (suc m) _ (exX pb ob enb) _ pa pb (maxI (pw pa) (pw pb)) (exAt W1 0 px oc) sa ob (exNumF pb ob enb) bw pw2
+  selT a b w m x px pa pb (suc c1) oc ha hb le epa epb iha ihb r true e =
+    let oa = iha m le x pa r epa
+        ena = notF (pneg pa) (hand-l (HP.not (pneg pa)) _ e)
+        sb = prD-static hb _ (m , refl) pb epb
+        (bw , pw2) = maxB (pw pa) (pw pb) (exX pa oa ena) (Ok.okPos oa) (Static.stPos sb) (inj₁ (nnB pa oa ena))
+    in selL-a (suc m) c1 _ (exX pa oa ena) _ pa pb (maxI (pw pa) (pw pb)) (exAt W1 (suc c1) px oc) oa sb (exNumF pa oa ena) bw pw2
 
   selV : ∀ a b w m x px pa pb vc → Ok 1 vc px → a ∶ w → b ∶ w → suc m ≤ bits w →
          prD c (+ suc m) a ≡ HM.Just pa → prD c (+ suc m) b ≡ HM.Just pb → IHD a w → IHD b w →
          (if IM.nonzero vc then IM.eval a else IM.eval b) ≡ just x → Ok (suc m) (mod2 (suc m) (+ x)) (SelP W1 (+ suc m) px pa pb)
-  selV a b w m x px pa pb zero     oc ha hb le epa epb iha ihb r =
-    sel-b (suc m) _ _ _ _ (exAt W1 0 px oc) (exactSt m pa (prD-static ha _ (m , refl) pa epa)) (exact-ok j1 m _ pb (ihb m le x pb r epb))
-  selV a b w m x px pa pb (suc c1) oc ha hb le epa epb iha ihb r =
-    sel-a (suc m) c1 _ _ _ _ (exAt W1 (suc c1) px oc) (exact-ok j1 m _ pa (iha m le x pa r epa)) (exactSt m pb (prD-static hb _ (m , refl) pb epb))
+  selV a b w m x px pa pb vc oc ha hb le epa epb iha ihb r = selT a b w m x px pa pb vc oc ha hb le epa epb iha ihb r _ refl
 
   caseSel : ∀ x0 a b w m x p → x0 ∶ W1 → a ∶ w → b ∶ w → suc m ≤ bits w → IHF x0 W1 → IHD a w → IHD b w →
             IM.eval (Sel x0 a b) ≡ just x → prD c (+ suc m) (Sel x0 a b) ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
