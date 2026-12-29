@@ -47,8 +47,12 @@ None of these ends a turn or asks a question:
 - Test before proving: look for a counterexample (corpus metrics, a prototype, a random test)
   before a long proof, and add a test for each bug found.
 - Statements first, then proofs. Once a template is validated, apply it to every remaining case.
-- Commit when green (the full gate), and push each commit at once: the remote is the backup. No
-  session or provenance trailer in commit messages.
+- Commit when green, and push each commit at once: the remote is the backup. No session or
+  provenance trailer in commit messages.
+- Keep the development fast. Green means the cheapest checks that settle the change: per-file
+  checks of what changed, the tests it affects, round trips of only the programs whose output
+  changed. The full gate runs only where it really matters: when a branch merges. Never before an
+  ordinary commit, never "to be safe".
 - `HANDOFF.md` (untracked, never committed) gets its RESUME block rewritten after every milestone:
   committed state, what is running, the exact next steps. The session can end at any moment.
 - Report as a ledger against the plan at the end or at a real blocker, not along the way.
@@ -64,7 +68,7 @@ None of these ends a turn or asks a question:
   patch: rework it (no `with`, no `where` blocks, implicits written out, `using` on module
   applications, big facts as module parameters rather than definitions). Splitting a file is the
   last resort.
-- Check per file while developing; the full gate before each commit.
+- Check per file while developing and before a commit; the full gate only at a merge (§3).
 - Output worth keeping (logs, corpus runs, intermediate results) goes in the agent's own temporary
   directory or the project, never under `/tmp`.
 
