@@ -2,7 +2,7 @@ module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
   ( AtS
-  , CE(EBin, ECast, EGlob, ELit, ELoad, EPAt, EPVar, ESel, EUn, EVar)
+  , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPVar, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
@@ -38,10 +38,15 @@ cBits W64 = 64
 
 data P = MkP{pe :: CE, pt :: CTy, pneg :: Bool, pw :: Integer}
 
+data Ix = MkIx String Integer AtS
+            deriving (Eq, Show)
+
 data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
                    pSym :: Integer -> Integer -> Maybe String, pPtr :: String -> Bool,
                    pAt :: String -> Integer -> Integer -> Maybe AtS,
-                   pAtSg :: String -> Integer -> Integer -> Bool}
+                   pAtSg :: String -> Integer -> Integer -> Bool,
+                   pIx :: Integer -> Integer -> Integer -> Maybe Ix,
+                   pIxSg :: Integer -> Integer -> Integer -> Bool}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -163,6 +168,21 @@ isAdd UMulHi = False
 isAdd SMulHi = False
 isAdd (Fp _) = False
 
+isMul :: BinOp -> Bool
+isMul Add = False
+isMul Sub = False
+isMul Mul = True
+isMul And = False
+isMul Or = False
+isMul Xor = False
+isMul UDiv = False
+isMul UMod = False
+isMul SDiv = False
+isMul SMod = False
+isMul UMulHi = False
+isMul SMulHi = False
+isMul (Fp _) = False
+
 regOf :: Expr -> Maybe Reg
 regOf (Const _ _) = Nothing
 regOf (RegE r) = Just r
@@ -212,6 +232,41 @@ ptrReg (SExt _ _) = Nothing
 ptrReg (Trunc _ _) = Nothing
 ptrReg (Sel _ _ _) = Nothing
 ptrReg (Unk _ _) = Nothing
+
+mulK :: Expr -> Maybe Integer
+mulK (Const _ _) = Nothing
+mulK (RegE _) = Nothing
+mulK (MemE _ _) = Nothing
+mulK (Bin o _ b) = if isMul o then cntOf b else Nothing
+mulK (Shift _ _ _) = Nothing
+mulK (Rel _ _ _) = Nothing
+mulK (Logic _ _ _) = Nothing
+mulK (Not _) = Nothing
+mulK (Un _ _) = Nothing
+mulK (ZExt _ _) = Nothing
+mulK (SExt _ _) = Nothing
+mulK (Trunc _ _) = Nothing
+mulK (Sel _ _ _) = Nothing
+mulK (Unk _ _) = Nothing
+
+ixSc :: Expr -> Integer
+ixSc t = maybe 1 id (mulK t)
+
+ixP ::
+    PCfg ->
+      W ->
+        Integer -> Integer -> Integer -> String -> P -> Integer -> AtS -> P
+ixP c w k aw sc nm i o s
+  = if pIxSg c k sc (wBits w) then
+      MkP (EIx nm aw (pe i) sc o s (Ty True (wBits w)))
+        (promote (pib c) (Ty True (wBits w)))
+        True
+        (wBits w)
+      else
+      MkP (EIx nm aw (pe i) sc o s (Ty False (wBits w)))
+        (promote (pib c) (Ty False (wBits w)))
+        False
+        (wBits w)
 
 ptrOff :: Expr -> Integer
 ptrOff (Const _ _) = 0
@@ -270,6 +325,7 @@ litOf (ELoad _ _) = Nothing
 litOf (EGlob _ _) = Nothing
 litOf (EPVar _ _) = Nothing
 litOf (EPAt _ _ _ _ _) = Nothing
+litOf (EIx _ _ _ _ _ _ _) = Nothing
 litOf (ECast _ _) = Nothing
 litOf (EBin _ _ _) = Nothing
 litOf (EUn _ _) = Nothing
@@ -645,6 +701,47 @@ dLeft o nd b
         (cntOf b)
       else nd
 
+ixSub :: PCfg -> Expr -> Maybe P
+ixSub c (Const w k) = prD c (wB (Const w k)) (Const w k)
+ixSub c (RegE r) = prD c (wB (RegE r)) (RegE r)
+ixSub c (MemE w a) = prD c (wB (MemE w a)) (MemE w a)
+ixSub c (Bin o x b)
+  = maybe (prD c (wB (Bin o x b)) (Bin o x b))
+      (\ _ -> prD c (wB x) x)
+      (mulK (Bin o x b))
+ixSub c (Shift o a b) = prD c (wB (Shift o a b)) (Shift o a b)
+ixSub c (Rel o a b) = prD c (wB (Rel o a b)) (Rel o a b)
+ixSub c (Logic o a b) = prD c (wB (Logic o a b)) (Logic o a b)
+ixSub c (Not a) = prD c (wB (Not a)) (Not a)
+ixSub c (Un o a) = prD c (wB (Un o a)) (Un o a)
+ixSub c (ZExt w a) = prD c (wB (ZExt w a)) (ZExt w a)
+ixSub c (SExt w a) = prD c (wB (SExt w a)) (SExt w a)
+ixSub c (Trunc w a) = prD c (wB (Trunc w a)) (Trunc w a)
+ixSub c (Sel x a b) = prD c (wB (Sel x a b)) (Sel x a b)
+ixSub c (Unk w s) = prD c (wB (Unk w s)) (Unk w s)
+
+memIx :: PCfg -> W -> Expr -> Maybe P
+memIx c w (Const _ _) = Nothing
+memIx c w (RegE _) = Nothing
+memIx c w (MemE _ _) = Nothing
+memIx c w (Bin o t b)
+  = if isAdd o && not ((==) (wBits w) 1) then
+      maybe Nothing
+        (\ k ->
+           maybe Nothing (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w)))
+        (cntOf b)
+      else Nothing
+memIx c w (Shift _ _ _) = Nothing
+memIx c w (Rel _ _ _) = Nothing
+memIx c w (Logic _ _ _) = Nothing
+memIx c w (Not _) = Nothing
+memIx c w (Un _ _) = Nothing
+memIx c w (ZExt _ _) = Nothing
+memIx c w (SExt _ _) = Nothing
+memIx c w (Trunc _ _) = Nothing
+memIx c w (Sel _ _ _) = Nothing
+memIx c w (Unk _ _) = Nothing
+
 prD :: PCfg -> Integer -> Expr -> Maybe P
 prD c _ (Const w k) = Just (constP (pib c) w k)
 prD c _ (RegE r) = Just (regP c r)
@@ -702,7 +799,10 @@ prD c nd (Sel x a b)
             nd)
 prD c _ (MemE w a)
   = maybe
-      (maybe (prD c (wB a) a >>= memP (pib c) (wBits w) (wB a)) Just
+      (maybe
+         (maybe (prD c (wB a) a >>= memP (pib c) (wBits w) (wB a)) Just
+            (memIx c w a))
+         Just
          (atM c w a))
       (\ nm -> globM c nm w)
       (do k <- cntOf a
@@ -723,6 +823,11 @@ prD _ _ (Un Clz _) = Nothing
 prD _ _ (Un Sat32 _) = Nothing
 prD _ _ (Un (FpTo _) _) = Nothing
 prD _ _ (Unk _ _) = Nothing
+
+ixAt :: PCfg -> W -> Integer -> Integer -> Expr -> Ix -> Maybe P
+ixAt c w k aw t (MkIx nm o s)
+  = do i <- ixSub c t
+       Just (ixP c w k aw (ixSc t) nm (exactP (pib c) aw i) o s)
 
 prE :: PCfg -> Expr -> Maybe P
 prE c e = prD c (wB e) e

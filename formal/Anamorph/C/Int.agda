@@ -101,6 +101,7 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   tyOf (EGlob _ t)   = prom ib t
   tyOf (EPVar _ t)   = prom ib t
   tyOf (EPAt _ _ _ _ t) = prom ib t
+  tyOf (EIx _ _ _ _ _ _ t) = prom ib t
   tyOf (ECast t _)   = prom ib t
   tyOf (EBin o a b)  = tyBin o (tyOf a) (tyOf b)
   tyOf (EUn CNot _)  = intT ib
@@ -181,6 +182,8 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   eval (EVar v t)    = just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (var ρ v))))
   eval (ELoad t a)   = eval a >>= λ x → just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (load ρ ℤ.∣ bits t ∣ x))))
   eval (EPAt v aw o _ t) = just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (load ρ ℤ.∣ bits t ∣ (mod2 ℤ.∣ aw ∣ (+ var ρ v ℤ.+ o))))))
+  eval (EIx nm aw i sc o _ t) = eval i >>= λ v →
+    just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (load ρ ℤ.∣ bits t ∣ (mod2 ℤ.∣ aw ∣ ((+ addr ρ nm ℤ.+ o) ℤ.+ sc ℤ.* num (tyOf i) v))))))
   eval (EPVar v t)   = just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ var ρ v)))
   eval (EGlob v t)   = just (cast (prom ib t) t (mod2 ℤ.∣ bits t ∣ (+ (load ρ ℤ.∣ bits t ∣ (addr ρ v)))))
   eval (ECast t a)   = eval a >>= λ x → just (cast (prom ib t) t (cast t (tyOf a) x))

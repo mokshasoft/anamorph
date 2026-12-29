@@ -57,6 +57,11 @@ data CE : Set where
   -- an offset (in address units, addresses of aw bits), read as the shape
   -- says: what Print.hs declares v to point at has it there
   EPAt : String → Integer → Integer → AtS → CTy → CE
+  -- an indexed load of its declared type at a fixed address: the object
+  -- of the name (an array, records), the address bits, the index, the
+  -- scale and offset (in address units), read as the shape says:
+  -- nm[i], nm[i].f
+  EIx : String → Integer → CE → Integer → Integer → AtS → CTy → CE
   -- a cast to a declared type
   ECast : CTy → CE → CE
   EBin  : COp → CE → CE → CE

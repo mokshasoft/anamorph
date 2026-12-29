@@ -25,7 +25,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; con
 import Haskell.Prelude as HP
 open import Haskell.Prim.Integer using (iNumberInteger)
 
-open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CShr; CDiv; CMod; EBin; ECast; ELit; EVar; ELoad; EGlob; EPVar; EPAt; EUn; ESel; sgn) renaming (bits to tbits)
+open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CShr; CDiv; CMod; EBin; ECast; ELit; EVar; ELoad; EGlob; EPVar; EPAt; EIx; EUn; ESel; sgn) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; cast; common; prom; result; CEnv)
 open import Anamorph.C.IntLaws using (le-T; lt-T; ft; result-fits)
 open import Anamorph.Prim using (leI; ltI; subI; minI; eqI; pow2)
@@ -106,6 +106,7 @@ pwU w chk Pb p en eP le (ELoad _ _)  = pwC w Pb p en eP le
 pwU w chk Pb p en eP le (EGlob _ _)  = pwC w Pb p en eP le
 pwU w chk Pb p en eP le (EPVar _ _)  = pwC w Pb p en eP le
 pwU w chk Pb p en eP le (EPAt _ _ _ _ _)  = pwC w Pb p en eP le
+pwU w chk Pb p en eP le (EIx _ _ _ _ _ _ _)  = pwC w Pb p en eP le
 pwU w chk Pb p en eP le (ECast _ _)  = pwC w Pb p en eP le
 pwU w chk Pb p en eP le (EBin _ _ _) = pwC w Pb p en eP le
 pwU w chk Pb p en eP le (EUn _ _)    = pwC w Pb p en eP le
@@ -131,6 +132,7 @@ pnU w chk p (ELoad _ _)  = refl
 pnU w chk p (EGlob _ _)  = refl
 pnU w chk p (EPVar _ _)  = refl
 pnU w chk p (EPAt _ _ _ _ _)  = refl
+pnU w chk p (EIx _ _ _ _ _ _ _)  = refl
 pnU w chk p (ECast _ _)  = refl
 pnU w chk p (EBin _ _ _) = refl
 pnU w chk p (EUn _ _)    = refl

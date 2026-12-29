@@ -39,6 +39,7 @@ data CE = ELit Integer CTy
         | EGlob String CTy
         | EPVar String CTy
         | EPAt String Integer Integer AtS CTy
+        | EIx String Integer CE Integer Integer AtS CTy
         | ECast CTy CE
         | EBin COp CE CE
         | EUn CUop CE
