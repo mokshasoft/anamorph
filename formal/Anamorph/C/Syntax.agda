@@ -32,6 +32,13 @@ data CUop : Set where
   CNeg CInv CNot : CUop
 {-# COMPILE AGDA2HS CUop deriving (Eq, Show) #-}
 
+-- How a load through a pointer variable reads: *v, v[j], v->f.
+data AtS : Set where
+  ADeref : AtS
+  AIdx   : Integer → AtS
+  AFld   : String → AtS
+{-# COMPILE AGDA2HS AtS deriving (Eq, Show) #-}
+
 data CE : Set where
   -- a literal: its number (not negative: C has none) and the type C
   -- gives it (with its suffix)
@@ -46,6 +53,10 @@ data CE : Set where
   -- a variable declared a pointer, read as a number of the type (the
   -- address it holds): (uintN_t)v
   EPVar : String → CTy → CE
+  -- a load of its declared type through a variable declared a pointer, at
+  -- an offset (in address units, addresses of aw bits), read as the shape
+  -- says: what Print.hs declares v to point at has it there
+  EPAt : String → Integer → Integer → AtS → CTy → CE
   -- a cast to a declared type
   ECast : CTy → CE → CE
   EBin  : COp → CE → CE → CE

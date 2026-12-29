@@ -20,7 +20,7 @@ open import Data.Bool.Base using (if_then_else_)
 open import Data.Nat.Base using (_∸_)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; subst₂; sym)
 
-open import Anamorph.C.Syntax using (CTy; Ty; CE; ECast; ELit; EVar; ELoad; EGlob; EPVar; EBin; EUn; ESel; sgn) renaming (bits to tbits)
+open import Anamorph.C.Syntax using (CTy; Ty; CE; ECast; ELit; EVar; ELoad; EGlob; EPVar; EPAt; EBin; EUn; ESel; sgn) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; cast; prom; CEnv; module Sem)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-<; mod2-id; mod2-mod2ℤ)
@@ -254,6 +254,7 @@ module WU (j : ℕ) (ρ : CEnv) where
   widenU-at w pT chk p o le (ELoad _ _)   ep = castWP-ok w pT p o le
   widenU-at w pT chk p o le (EGlob _ _)   ep = castWP-ok w pT p o le
   widenU-at w pT chk p o le (EPVar _ _)   ep = castWP-ok w pT p o le
+  widenU-at w pT chk p o le (EPAt _ _ _ _ _)   ep = castWP-ok w pT p o le
   widenU-at w pT chk p o le (ECast _ _)   ep = castWP-ok w pT p o le
   widenU-at w pT chk p o le (EBin _ _ _)  ep = castWP-ok w pT p o le
   widenU-at w pT chk p o le (EUn _ _)     ep = castWP-ok w pT p o le

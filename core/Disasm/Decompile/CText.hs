@@ -15,7 +15,8 @@ module Disasm.Decompile.CText
 import           Numeric (showHex)
 
 import           Anamorph.C.Syntax
-  ( CE(EBin, ECast, EGlob, ELit, EPVar, ELoad, ESel, EUn, EVar)
+  ( AtS(ADeref, AFld, AIdx)
+  , CE(EBin, ECast, EGlob, ELit, EPAt, EPVar, ELoad, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
@@ -37,6 +38,10 @@ ceIn ib e = case e of
   EVar v _ -> v
   EGlob v _ -> v
   EPVar v t -> "(" ++ tyText t ++ ")" ++ v
+  EPAt v _ _ s _ -> case s of
+    ADeref -> '*' : v
+    AIdx j -> v ++ "[" ++ show j ++ "]"
+    AFld f -> v ++ "->" ++ f
   ELoad t a -> "*(" ++ (if usesSp0 a then "" else "volatile ") ++ tyText t ++ " *)(" ++ strip (ceIn ib a) ++ ")"
   ECast t a -> "(" ++ tyText t ++ ")" ++ ceIn ib a
   EBin o a b -> "(" ++ ceIn ib a ++ " " ++ opText o ++ " " ++ ceIn ib b ++ ")"
@@ -78,6 +83,7 @@ usesSp0 e = case e of
   ELit _ _ -> False
   EGlob _ _ -> False
   EPVar v _ -> v == "sp0"
+  EPAt v _ _ _ _ -> v == "sp0"
   ELoad _ a -> usesSp0 a
   ECast _ a -> usesSp0 a
   EBin _ a b -> usesSp0 a || usesSp0 b

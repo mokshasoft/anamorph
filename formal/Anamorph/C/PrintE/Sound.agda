@@ -42,7 +42,7 @@ open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; EGlob; EPVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
+open import Anamorph.C.Syntax using (EVar; EGlob; EPVar; EPAt; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit; ELoad)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -141,13 +141,26 @@ module Meaning (j : ℕ) (ρ : CEnv) where
     okSrc (EGlob nm (Ty false (+ suc m))) false m (load ρ (suc m) (addr ρ nm)) u (suc m) u false (suc m) refl refl x h
           (mod2-id (suc m) h) (ufitsB (suc m) u h)
 
+  -- A load through a pointer variable at an offset, whose low suc m bits
+  -- are u: read as what the variable points at, of its signed type (it
+  -- reads negative) or its unsigned one.
+  atV : ∀ b nm aw o s m u → mod2 (suc m) (+ load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ o))) ≡ u → u < 2 ^ suc m →
+        Ok (suc m) u (HP.if b then MkP (EPAt nm aw o s (Ty true (+ suc m))) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m)
+                      else MkP (EPAt nm aw o s (Ty false (+ suc m))) (promote (+ suc j) (Ty false (+ suc m))) false (+ suc m))
+  atV true  nm aw o s m u x h =
+    okSrc (EPAt nm aw o s (Ty true (+ suc m))) true m (load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ o))) u (suc m) u true (suc m) refl refl x h
+          (trans (mod2-signed {suc m} {suc m} ≤-refl u) (mod2-id (suc m) h)) (signed-fits m u h)
+  atV false nm aw o s m u x h =
+    okSrc (EPAt nm aw o s (Ty false (+ suc m))) false m (load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ o))) u (suc m) u false (suc m) refl refl x h
+          (mod2-id (suc m) h) (ufitsB (suc m) u h)
+
   -- (literal orders)
   le : ∀ a b → T (a ℕ.≤ᵇ b) → a ℕ.≤ b
   le a b t = ≤ᵇ⇒≤ a b t
 
   -- A register, its variable holding its value u: by its sign and width.
   regB : ∀ b w nm u → var ρ nm ≡ u → u < 2 ^ bits w →
-         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → false)) (MkReg nm w))
+         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → false) (λ _ _ _ → HM.Nothing) (λ _ _ _ → false)) (MkReg nm w))
   regB true  W1  nm u e h = okVar nm true 7 u 1 u false 1 e (up h (le 1 8 tt))
                               (trans (cong (mod2 1) (signed-small 8 u (up h (le 1 7 tt)))) (mod2-id 1 h))
                               (trans (cong (fits (Ty false (+ 1))) (signed-small 8 u (up h (le 1 7 tt)))) (ufits W1 u h))
@@ -170,7 +183,7 @@ module Meaning (j : ℕ) (ρ : CEnv) where
           (mod2-id n hn) (ufitsB n u hn)
 
   ptrB : ∀ b w nm u → var ρ nm ≡ u → u < 2 ^ bits w →
-         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → true)) (MkReg nm w))
+         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → true) (λ _ _ _ → HM.Nothing) (λ _ _ _ → false)) (MkReg nm w))
   ptrB b W1  nm u e h = ptrV nm 7  u 1  e (up h (le 1 8 tt)) h
   ptrB b W8  nm u e h = ptrV nm 7  u 8  e h h
   ptrB b W16 nm u e h = ptrV nm 15 u 16 e h h
@@ -178,14 +191,14 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   ptrB b W64 nm u e h = ptrV nm 63 u 64 e h h
 
   regC : ∀ pt b w nm u → var ρ nm ≡ u → u < 2 ^ bits w →
-         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → pt)) (MkReg nm w))
+         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → pt) (λ _ _ _ → HM.Nothing) (λ _ _ _ → false)) (MkReg nm w))
   regC true  b w nm u e h = ptrB b w nm u e h
   regC false b w nm u e h = regB b w nm u e h
 
   -- So any register whose variable holds its value (int of suc j bits).
-  reg-ok : ∀ sg sy pt nm w u → var ρ nm ≡ u → u < 2 ^ bits w →
-           Ok (bits w) u (regP (MkPCfg (+ suc j) sg sy pt) (MkReg nm w))
-  reg-ok sg sy pt nm w u e h = regC (pt nm) (sg nm) w nm u e h
+  reg-ok : ∀ sg sy pt sa sas nm w u → var ρ nm ≡ u → u < 2 ^ bits w →
+           Ok (bits w) u (regP (MkPCfg (+ suc j) sg sy pt sa sas) (MkReg nm w))
+  reg-ok sg sy pt sa sas nm w u e h = regC (pt nm) (sg nm) w nm u e h
 
   -- (the value p prints is below 2^n)
   ok-< : ∀ {n v p} → Ok n v p → v < 2 ^ n

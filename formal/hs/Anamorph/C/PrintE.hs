@@ -1,7 +1,8 @@
 module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
-  ( CE(EBin, ECast, EGlob, ELit, ELoad, EPVar, ESel, EUn, EVar)
+  ( AtS
+  , CE(EBin, ECast, EGlob, ELit, ELoad, EPAt, EPVar, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
@@ -38,7 +39,9 @@ cBits W64 = 64
 data P = MkP{pe :: CE, pt :: CTy, pneg :: Bool, pw :: Integer}
 
 data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
-                   pSym :: Integer -> Integer -> Maybe String, pPtr :: String -> Bool}
+                   pSym :: Integer -> Integer -> Maybe String, pPtr :: String -> Bool,
+                   pAt :: String -> Integer -> Integer -> Maybe AtS,
+                   pAtSg :: String -> Integer -> Integer -> Bool}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -145,6 +148,37 @@ memP ib n na a
            False
            n)
 
+isAdd :: BinOp -> Bool
+isAdd Add = True
+isAdd Sub = False
+isAdd Mul = False
+isAdd And = False
+isAdd Or = False
+isAdd Xor = False
+isAdd UDiv = False
+isAdd UMod = False
+isAdd SDiv = False
+isAdd SMod = False
+isAdd UMulHi = False
+isAdd SMulHi = False
+isAdd (Fp _) = False
+
+regOf :: Expr -> Maybe Reg
+regOf (Const _ _) = Nothing
+regOf (RegE r) = Just r
+regOf (MemE _ _) = Nothing
+regOf (Bin _ _ _) = Nothing
+regOf (Shift _ _ _) = Nothing
+regOf (Rel _ _ _) = Nothing
+regOf (Logic _ _ _) = Nothing
+regOf (Not _) = Nothing
+regOf (Un _ _) = Nothing
+regOf (ZExt _ _) = Nothing
+regOf (SExt _ _) = Nothing
+regOf (Trunc _ _) = Nothing
+regOf (Sel _ _ _) = Nothing
+regOf (Unk _ _) = Nothing
+
 cntOf :: Expr -> Maybe Integer
 cntOf (Const _ k) = Just k
 cntOf (RegE _) = Nothing
@@ -161,6 +195,65 @@ cntOf (Trunc _ _) = Nothing
 cntOf (Sel _ _ _) = Nothing
 cntOf (Unk _ _) = Nothing
 
+ptrReg :: Expr -> Maybe Reg
+ptrReg (Const _ _) = Nothing
+ptrReg (RegE r) = Just r
+ptrReg (MemE _ _) = Nothing
+ptrReg (Bin o a b)
+  = if isAdd o then maybe Nothing (\ _ -> regOf a) (cntOf b) else
+      Nothing
+ptrReg (Shift _ _ _) = Nothing
+ptrReg (Rel _ _ _) = Nothing
+ptrReg (Logic _ _ _) = Nothing
+ptrReg (Not _) = Nothing
+ptrReg (Un _ _) = Nothing
+ptrReg (ZExt _ _) = Nothing
+ptrReg (SExt _ _) = Nothing
+ptrReg (Trunc _ _) = Nothing
+ptrReg (Sel _ _ _) = Nothing
+ptrReg (Unk _ _) = Nothing
+
+ptrOff :: Expr -> Integer
+ptrOff (Const _ _) = 0
+ptrOff (RegE _) = 0
+ptrOff (MemE _ _) = 0
+ptrOff (Bin _ _ b) = maybe 0 id (cntOf b)
+ptrOff (Shift _ _ _) = 0
+ptrOff (Rel _ _ _) = 0
+ptrOff (Logic _ _ _) = 0
+ptrOff (Not _) = 0
+ptrOff (Un _ _) = 0
+ptrOff (ZExt _ _) = 0
+ptrOff (SExt _ _) = 0
+ptrOff (Trunc _ _) = 0
+ptrOff (Sel _ _ _) = 0
+ptrOff (Unk _ _) = 0
+
+atP :: PCfg -> Reg -> Integer -> AtS -> W -> P
+atP c r o s w
+  = if pAtSg c (regName r) o (wBits w) then
+      MkP (EPAt (regName r) (wBits (regW r)) o s (Ty True (wBits w)))
+        (promote (pib c) (Ty True (wBits w)))
+        True
+        (wBits w)
+      else
+      MkP (EPAt (regName r) (wBits (regW r)) o s (Ty False (wBits w)))
+        (promote (pib c) (Ty False (wBits w)))
+        False
+        (wBits w)
+
+atR :: PCfg -> W -> Integer -> Reg -> Maybe P
+atR c w o r
+  = if pPtr c (regName r) then
+      maybe Nothing (\ s -> Just (atP c r o s w))
+        (pAt c (regName r) o (wBits w))
+      else Nothing
+
+atM :: PCfg -> W -> Expr -> Maybe P
+atM c w a
+  = if (==) (wBits w) 1 then Nothing else
+      maybe Nothing (atR c w (ptrOff a)) (ptrReg a)
+
 capT :: CTy -> Integer
 capT (Ty s w) = if s then (-) w 1 else w
 
@@ -176,6 +269,7 @@ litOf (EVar _ _) = Nothing
 litOf (ELoad _ _) = Nothing
 litOf (EGlob _ _) = Nothing
 litOf (EPVar _ _) = Nothing
+litOf (EPAt _ _ _ _ _) = Nothing
 litOf (ECast _ _) = Nothing
 litOf (EBin _ _ _) = Nothing
 litOf (EUn _ _) = Nothing
@@ -607,7 +701,9 @@ prD c nd (Sel x a b)
             False
             nd)
 prD c _ (MemE w a)
-  = maybe (prD c (wB a) a >>= memP (pib c) (wBits w) (wB a))
+  = maybe
+      (maybe (prD c (wB a) a >>= memP (pib c) (wBits w) (wB a)) Just
+         (atM c w a))
       (\ nm -> globM c nm w)
       (do k <- cntOf a
           pSym c k (wBits w))

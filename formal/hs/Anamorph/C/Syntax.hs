@@ -28,11 +28,17 @@ data CUop = CNeg
           | CNot
               deriving (Eq, Show)
 
+data AtS = ADeref
+         | AIdx Integer
+         | AFld String
+             deriving (Eq, Show)
+
 data CE = ELit Integer CTy
         | EVar String CTy
         | ELoad CTy CE
         | EGlob String CTy
         | EPVar String CTy
+        | EPAt String Integer Integer AtS CTy
         | ECast CTy CE
         | EBin COp CE CE
         | EUn CUop CE

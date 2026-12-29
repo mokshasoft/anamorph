@@ -60,7 +60,8 @@ open P public
 -- How the printer prints: int's width, whether a variable is declared
 -- signed, the object in memory a name is (at an address, of so many
 -- bits: a global variable declared so, a device register), and whether a
--- variable is declared a pointer.
+-- variable is declared a pointer, and what it points at: at an offset, of
+-- so many bits, how it is read (*v, v[j], v->f) and whether signed.
 record PCfg : Set where
   no-eta-equality
   pattern
@@ -70,6 +71,8 @@ record PCfg : Set where
     pSgned : String → Bool
     pSym   : Integer → Integer → Maybe String
     pPtr   : String → Bool
+    pAt    : String → Integer → Integer → Maybe AtS
+    pAtSg  : String → Integer → Integer → Bool
 open PCfg public
 {-# COMPILE AGDA2HS PCfg #-}
 
@@ -179,6 +182,41 @@ memP ib n na a =
   else Just (MkP (ELoad (Ty False n) (pe (exactP ib na a))) (promote ib (Ty False n)) False n)
 {-# COMPILE AGDA2HS memP #-}
 
+-- The register a load's address is, or plus a constant (a pointer
+-- variable and an offset).
+isAdd : BinOp → Bool
+isAdd Add    = True
+isAdd Sub    = False
+isAdd Mul    = False
+isAdd And    = False
+isAdd Or     = False
+isAdd Xor    = False
+isAdd UDiv   = False
+isAdd UMod   = False
+isAdd SDiv   = False
+isAdd SMod   = False
+isAdd UMulHi = False
+isAdd SMulHi = False
+isAdd (Fp _) = False
+{-# COMPILE AGDA2HS isAdd #-}
+
+regOf : Expr → Maybe Reg
+regOf (Const _ _)   = Nothing
+regOf (RegE r)      = Just r
+regOf (MemE _ _)    = Nothing
+regOf (Bin _ _ _)   = Nothing
+regOf (Shift _ _ _) = Nothing
+regOf (Rel _ _ _)   = Nothing
+regOf (Logic _ _ _) = Nothing
+regOf (Not _)       = Nothing
+regOf (Un _ _)      = Nothing
+regOf (ZExt _ _)    = Nothing
+regOf (SExt _ _)    = Nothing
+regOf (Trunc _ _)   = Nothing
+regOf (Sel _ _ _)   = Nothing
+regOf (Unk _ _)     = Nothing
+{-# COMPILE AGDA2HS regOf #-}
+
 -- A shift's count, if a constant.
 cntOf : Expr → Maybe Integer
 cntOf (Const _ k)   = Just k
@@ -196,6 +234,58 @@ cntOf (Trunc _ _)   = Nothing
 cntOf (Sel _ _ _)   = Nothing
 cntOf (Unk _ _)     = Nothing
 {-# COMPILE AGDA2HS cntOf #-}
+
+ptrReg : Expr → Maybe Reg
+ptrReg (Const _ _)   = Nothing
+ptrReg (RegE r)      = Just r
+ptrReg (MemE _ _)    = Nothing
+ptrReg (Bin o a b)   = if isAdd o then maybe Nothing (λ _ → regOf a) (cntOf b) else Nothing
+ptrReg (Shift _ _ _) = Nothing
+ptrReg (Rel _ _ _)   = Nothing
+ptrReg (Logic _ _ _) = Nothing
+ptrReg (Not _)       = Nothing
+ptrReg (Un _ _)      = Nothing
+ptrReg (ZExt _ _)    = Nothing
+ptrReg (SExt _ _)    = Nothing
+ptrReg (Trunc _ _)   = Nothing
+ptrReg (Sel _ _ _)   = Nothing
+ptrReg (Unk _ _)     = Nothing
+{-# COMPILE AGDA2HS ptrReg #-}
+
+ptrOff : Expr → Integer
+ptrOff (Const _ _)   = 0
+ptrOff (RegE _)      = 0
+ptrOff (MemE _ _)    = 0
+ptrOff (Bin _ _ b)   = maybe 0 id (cntOf b)
+ptrOff (Shift _ _ _) = 0
+ptrOff (Rel _ _ _)   = 0
+ptrOff (Logic _ _ _) = 0
+ptrOff (Not _)       = 0
+ptrOff (Un _ _)      = 0
+ptrOff (ZExt _ _)    = 0
+ptrOff (SExt _ _)    = 0
+ptrOff (Trunc _ _)   = 0
+ptrOff (Sel _ _ _)   = 0
+ptrOff (Unk _ _)     = 0
+{-# COMPILE AGDA2HS ptrOff #-}
+
+-- A load through a pointer variable, read as what it points at there (of
+-- 8 bits or more): of its declared type, a signed one of the whole width
+-- may read negative.
+atP : PCfg → Reg → Integer → AtS → W → P
+atP c r o s w =
+  if pAtSg c (regName r) o (wBits w)
+  then MkP (EPAt (regName r) (wBits (regW r)) o s (Ty True (wBits w))) (promote (pib c) (Ty True (wBits w))) True (wBits w)
+  else MkP (EPAt (regName r) (wBits (regW r)) o s (Ty False (wBits w))) (promote (pib c) (Ty False (wBits w))) False (wBits w)
+{-# COMPILE AGDA2HS atP #-}
+
+atR : PCfg → W → Integer → Reg → Maybe P
+atR c w o r = if pPtr c (regName r) then maybe Nothing (λ s → Just (atP c r o s w)) (pAt c (regName r) o (wBits w)) else Nothing
+{-# COMPILE AGDA2HS atR #-}
+
+atM : PCfg → W → Expr → Maybe P
+atM c w a = if eqI (wBits w) 1 then Nothing else maybe Nothing (atR c w (ptrOff a)) (ptrReg a)
+{-# COMPILE AGDA2HS atM #-}
 
 -- Bits a number that is not negative can have in the type.
 capT : CTy → Integer
@@ -218,6 +308,7 @@ litOf (EVar _ _)   = Nothing
 litOf (ELoad _ _)  = Nothing
 litOf (EGlob _ _)  = Nothing
 litOf (EPVar _ _)  = Nothing
+litOf (EPAt _ _ _ _ _)  = Nothing
 litOf (ECast _ _)  = Nothing
 litOf (EBin _ _ _) = Nothing
 litOf (EUn _ _)    = Nothing
@@ -630,7 +721,7 @@ prD c nd (Sel x a b)     =
               (commonTy (pt (exactP (pib c) nd pa)) (pt (exactP (pib c) nd pb)))
               False nd)
 prD c _  (MemE w a)      =
-  maybe (prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa) (λ nm → globM c nm w)
+  maybe (maybe (prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa) Just (atM c w a)) (λ nm → globM c nm w)
         (cntOf a >>= λ k → pSym c k (wBits w))
 prD c _  (Shift o a e)   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e) (prD c (wB a) a) (prD c (wB e) e)
 prD c nd (Un Neg a)      = prD c nd a >>= λ pa → Just (negP nd pa)
