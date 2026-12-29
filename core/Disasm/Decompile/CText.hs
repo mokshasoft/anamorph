@@ -2,12 +2,17 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | The text of the formal printer's C expressions (formal/Anamorph/C/Syntax.agda,
 -- printed by Anamorph.C.PrintE): every operation in parentheses, each
--- literal with the suffix that gives it the type the syntax says. This is
--- the part of the printing no proof covers (formal/TRUSTED.md).
+-- literal in hexadecimal from ten on, with the suffix that gives it the
+-- type the syntax says (none where C's own rule gives it), written as
+-- Print.hs's printer writes (a load through the stack pointer plain, any
+-- other volatile). This is the part of the printing no proof covers
+-- (formal/TRUSTED.md).
 module Disasm.Decompile.CText
   ( ceText
   , tyText
   ) where
+
+import           Numeric (showHex)
 
 import           Anamorph.C.Syntax
   ( CE(EBin, ECast, ELit, ELoad, ESel, EUn, EVar)
@@ -22,20 +27,71 @@ import           Anamorph.C.Syntax
 -- where int has ib bits: every operation in parentheses, each literal with
 -- the suffix that gives it its type.
 ceText :: Integer -> CE -> String
-ceText ib e = case e of
-  ELit k t
-    | k < 0 -> error "ceText: a negative literal"
-    | t == Ty True ib  -> show k
-    | t == Ty False ib -> show k ++ "u"
-    | t == Ty True 64  -> show k ++ "LL"
-    | t == Ty False 64 -> show k ++ "ULL"
-    | otherwise -> error ("ceText: a literal of type " ++ show t)
+ceText ib e = strip (ceIn ib e)
+
+-- (a binary operation and ?: in parentheses, so every operand stands
+-- alone; the whole without them)
+ceIn :: Integer -> CE -> String
+ceIn ib e = case e of
+  ELit k t -> litText ib k t
   EVar v _ -> v
-  ELoad t a -> "(*(" ++ tyText t ++ " *)(" ++ ceText ib a ++ "))"
-  ECast t a -> "((" ++ tyText t ++ ")" ++ ceText ib a ++ ")"
-  EBin o a b -> "(" ++ ceText ib a ++ " " ++ opText o ++ " " ++ ceText ib b ++ ")"
-  EUn o a -> "(" ++ unText o ++ ceText ib a ++ ")"
-  ESel c a b -> "(" ++ ceText ib c ++ " ? " ++ ceText ib a ++ " : " ++ ceText ib b ++ ")"
+  ELoad t a -> "*(" ++ (if usesSp0 a then "" else "volatile ") ++ tyText t ++ " *)(" ++ strip (ceIn ib a) ++ ")"
+  ECast t a -> "(" ++ tyText t ++ ")" ++ ceIn ib a
+  EBin o a b -> "(" ++ ceIn ib a ++ " " ++ opText o ++ " " ++ ceIn ib b ++ ")"
+  -- (- -x would be --x)
+  EUn o a@(EUn _ _) -> unText o ++ "(" ++ ceIn ib a ++ ")"
+  EUn o a -> unText o ++ ceIn ib a
+  ESel c a b -> "(" ++ ceIn ib c ++ " ? " ++ ceIn ib a ++ " : " ++ ceIn ib b ++ ")"
+
+-- | A literal of k, of type t: decimal below ten, else hexadecimal; the
+-- suffix the first of none, u, LL, ULL (and L, UL where int has 16 bits
+-- and long 32) whose C type is t. (From 2^63 always ULL, as Print.hs.)
+litText :: Integer -> Integer -> CTy -> String
+litText ib k t
+  | k < 0 = error "ceText: a negative literal"
+  | otherwise = case [ sfx | sfx <- sfxs, k < 2 ^ (63 :: Int) || sfx == "ULL", litType sfx == Just t ] of
+      sfx : _ -> digits ++ sfx
+      []      -> error ("ceText: no literal " ++ show k ++ " of type " ++ show t)
+  where
+    digits = if k < 10 then show k else "0x" ++ showHex k ""
+    sfxs = ["", "u"] ++ (if ib == 16 then ["L", "UL"] else []) ++ ["LL", "ULL"]
+    fits s w = if s then k < 2 ^ (w - 1) else k < 2 ^ w
+    firstOf ts = case [ Ty s w | (s, w) <- ts, fits s w ] of
+      x : _ -> Just x
+      []    -> Nothing
+    long = if ib == 16 then [(True, 32), (False, 32)] else []
+    -- C's types for each suffix, decimal (signed only) or hexadecimal
+    litType sfx = case sfx of
+      ""    | k < 10    -> firstOf [(True, ib)]
+            | otherwise -> firstOf ([(True, ib), (False, ib)] ++ long ++ [(True, 64), (False, 64)])
+      "u"   -> firstOf ([(False, ib)] ++ [ x | x@(False, _) <- long ] ++ [(False, 64)])
+      "L"   -> firstOf (long ++ [(True, 64), (False, 64)])
+      "UL"  -> firstOf ([ x | x@(False, _) <- long ] ++ [(False, 64)])
+      "LL"  -> firstOf [(True, 64), (False, 64)]
+      _     -> firstOf [(False, 64)]
+
+usesSp0 :: CE -> Bool
+usesSp0 e = case e of
+  EVar v _ -> v == "sp0"
+  ELit _ _ -> False
+  ELoad _ a -> usesSp0 a
+  ECast _ a -> usesSp0 a
+  EBin _ a b -> usesSp0 a || usesSp0 b
+  EUn _ a -> usesSp0 a
+  ESel c a b -> usesSp0 c || usesSp0 a || usesSp0 b
+
+-- (the outer parentheses, where they enclose the whole)
+strip :: String -> String
+strip t = case t of
+  '(' : rest | not (null rest), last rest == ')', encloses (init rest) -> init rest
+  _ -> t
+  where
+    encloses = go (0 :: Int)
+    go d s = case s of
+      [] -> d == 0
+      c : cs | c == '(' -> go (d + 1) cs
+             | c == ')' -> d > 0 && go (d - 1) cs
+             | otherwise -> go d cs
 
 tyText :: CTy -> String
 tyText (Ty s n) = (if s then "int" else "uint") ++ show n ++ "_t"

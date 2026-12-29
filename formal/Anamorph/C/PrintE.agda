@@ -17,7 +17,7 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.C.Syntax
-open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; modI)
+open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; modI; addI; minI; maxI; bitLenI)
 
 -- ---------------------------------------------------------------------------
 -- Widths
@@ -78,12 +78,16 @@ u64 : CTy
 u64 = Ty False 64
 {-# COMPILE AGDA2HS u64 #-}
 
--- The literal of a value below 2^64: the first of int, unsigned (no
--- suffix, u), long long, unsigned long long (LL, ULL) that holds it.
+-- The literal of a value below 2^64: the type C gives the hexadecimal
+-- constant, the first of int, unsigned, long and unsigned long of 32
+-- bits (where int has fewer), long long, unsigned long long that holds
+-- it.
 litTy : Integer → Integer → CTy
 litTy ib k =
   if ltI k (pow2 (subI ib 1)) then Ty True ib
   else if ltI k (pow2 ib) then Ty False ib
+  else if ltI ib 32 && ltI k (pow2 31) then Ty True 32
+  else if ltI ib 32 && ltI k (pow2 32) then Ty False 32
   else if ltI k (pow2 63) then Ty True 64
   else u64
 {-# COMPILE AGDA2HS litTy #-}
@@ -100,10 +104,10 @@ commonTy (Ty s w) (Ty t v) = if ltI w v then Ty t v else if ltI v w then Ty s w 
 -- ---------------------------------------------------------------------------
 -- The pieces
 
--- A constant: its value at its width, as a literal.
+-- A constant: its value at its width, as a literal (below 2^ its bit length).
 constP : Integer → W → Integer → P
 constP ib w k = MkP (ELit (modI k (pow2 (wBits w))) (litTy ib (modI k (pow2 (wBits w)))))
-                    (litTy ib (modI k (pow2 (wBits w)))) False (wBits w)
+                    (litTy ib (modI k (pow2 (wBits w)))) False (bitLenI (modI k (pow2 (wBits w))))
 {-# COMPILE AGDA2HS constP #-}
 
 -- A register: its variable, declared of its C width; one declared signed
@@ -136,12 +140,13 @@ unP o n a = MkP (EUn o (ECast (wideTy n) (pe a))) (wideTy n) False (bits (wideTy
 {-# COMPILE AGDA2HS unP #-}
 
 -- The value itself (for an operator that reads all of it): as it is where
--- the bound says it is; else converted to the unsigned type of the width
--- (one bit: the low bit taken).
+-- the bound says it is; else its low n bits taken with a mask (as
+-- Print.hs, from the lowering's), of 64 bits converted to uint64_t.
 exactP : Integer → Integer → P → P
 exactP ib n a =
   if not (pneg a) && leI (pw a) n then a
-  else if eqI n 1 then MkP (EBin CAnd (pe a) (ELit 1 (intT ib))) (commonTy (pt a) (intT ib)) False 1
+  else if ltI n 64
+  then MkP (EBin CAnd (pe a) (ELit (subI (pow2 n) 1) (litTy ib (subI (pow2 n) 1)))) (commonTy (pt a) (litTy ib (subI (pow2 n) 1))) False n
   else MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
 {-# COMPILE AGDA2HS exactP #-}
 
@@ -171,6 +176,72 @@ cntOf (Sel _ _ _)   = Nothing
 cntOf (Unk _ _)     = Nothing
 {-# COMPILE AGDA2HS cntOf #-}
 
+-- Bits a number that is not negative can have in the type.
+capT : CTy → Integer
+capT (Ty s w) = if s then subI w 1 else w
+{-# COMPILE AGDA2HS capT #-}
+
+-- Bits of the number as a signed one (a sign bit for one not negative).
+swP : P → Integer
+swP p = if pneg p then pw p else addI (pw p) 1
+{-# COMPILE AGDA2HS swP #-}
+
+sameTy : CTy → CTy → Bool
+sameTy (Ty s w) (Ty t v) = eqI w v && (if s then t else not t)
+{-# COMPILE AGDA2HS sameTy #-}
+
+-- A literal's number.
+litOf : CE → Maybe Integer
+litOf (ELit k _)   = Just k
+litOf (EVar _ _)   = Nothing
+litOf (ELoad _ _)  = Nothing
+litOf (ECast _ _)  = Nothing
+litOf (EBin _ _ _) = Nothing
+litOf (EUn _ _)    = Nothing
+litOf (ESel _ _ _) = Nothing
+{-# COMPILE AGDA2HS litOf #-}
+
+isLitE : CE → Bool
+isLitE e = maybe False (λ _ → True) (litOf e)
+{-# COMPILE AGDA2HS isLitE #-}
+
+-- In uint64_t: a literal retyped (ULL), else cast.
+widenP : P → P
+widenP p =
+  if sameTy (pt p) u64 then p
+  else maybe (MkP (ECast u64 (pe p)) u64 False (if pneg p then 64 else pw p))
+             (λ k → if pneg p then MkP (ECast u64 (pe p)) u64 False 64 else MkP (ELit k u64) u64 False (pw p))
+             (litOf (pe p))
+{-# COMPILE AGDA2HS widenP #-}
+
+-- For a demand of nd bits: in an unsigned type of 32 bits or more, the
+-- low nd bits right.
+widenTo : Integer → P → P
+widenTo nd p =
+  if ltI 32 nd then widenP p
+  else if not (sgn (pt p)) && leI 32 (bits (pt p)) then p
+  else maybe (MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False (if pneg p then 32 else minI 32 (pw p)))
+             (λ k → if not (pneg p) && leI (pw p) 32 && eqI (bits (pt p)) 32
+                    then MkP (ELit k (Ty False 32)) (Ty False 32) False (minI 32 (pw p))
+                    else MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False (if pneg p then 32 else minI 32 (pw p)))
+             (litOf (pe p))
+{-# COMPILE AGDA2HS widenTo #-}
+
+-- The exact value a (not negative) shifted right by k: 0 where a is below
+-- 2^k, in its own type where k is below its width, else in uint64_t.
+shrK : Integer → Integer → P → P
+shrK ib k a =
+  if leI (pw a) k then constP ib W32 0
+  else if ltI k (bits (pt a)) then MkP (EBin CShr (pe a) (ELit k (intT ib))) (pt a) False (subI (pw a) k)
+  else MkP (EBin CShr (pe (widenP a)) (ELit k (intT ib))) u64 False (subI (pw a) k)
+{-# COMPILE AGDA2HS shrK #-}
+
+-- The value as a signed number of the width n: as it is where its number
+-- already is one (in the type that n bits promote to), else converted.
+asSigned : Integer → Integer → P → P
+asSigned ib n a = if leI (swP a) n && sameTy (pt a) (promote ib (Ty True n)) then a else MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
+{-# COMPILE AGDA2HS asSigned #-}
+
 -- A shift by a constant count below the width n (C's shift by the width
 -- or more is undefined): << of the operand in the unsigned type of 32 or
 -- 64 bits, >> of its exact value there; the arithmetic >> of the value as
@@ -180,11 +251,11 @@ shiftP ib Shl n k a =
   if leI 0 k && ltI k n then Just (MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib))) (wideTy n) False (bits (wideTy n)))
   else Nothing
 shiftP ib Shr n k a =
-  if leI 0 k && ltI k n then Just (MkP (EBin CShr (ECast (wideTy n) (pe (exactP ib n a))) (ELit k (intT ib))) (wideTy n) False n)
+  if leI 0 k && ltI k n then Just (shrK ib k (exactP ib n a))
   else Nothing
 shiftP ib Sar n k a =
   if not (eqI n 1) && (leI 0 k && ltI k n)
-  then Just (MkP (EBin CShr (ECast (Ty True n) (pe a)) (ELit k (intT ib))) (promote ib (Ty True n)) True (bits (promote ib (Ty True n))))
+  then Just (MkP (EBin CShr (pe (asSigned ib n a)) (ELit k (intT ib))) (promote ib (Ty True n)) True (bits (promote ib (Ty True n))))
   else Nothing
 {-# COMPILE AGDA2HS shiftP #-}
 
@@ -290,10 +361,11 @@ binC SMulHi = Nothing
 binC (Fp _) = Nothing
 {-# COMPILE AGDA2HS binC #-}
 
--- An unsigned quotient or remainder: of the exact values, in the unsigned
--- type of 32 or 64 bits (below 2^n; by zero undefined, as the IR's).
+-- An unsigned quotient or remainder: of the exact values, in their common
+-- type (both not negative, so it holds them; by zero undefined, as the
+-- IR's).
 divP : COp → Integer → Integer → P → P → P
-divP o ib n a b = MkP (EBin o (ECast (wideTy n) (pe (exactP ib n a))) (ECast (wideTy n) (pe (exactP ib n b)))) (wideTy n) False n
+divP o ib n a b = MkP (EBin o (pe (exactP ib n a)) (pe (exactP ib n b))) (commonTy (pt (exactP ib n a)) (pt (exactP ib n b))) False n
 {-# COMPILE AGDA2HS divP #-}
 
 -- A signed quotient or remainder: of the values as signed numbers of the
@@ -303,54 +375,230 @@ sdivP : COp → Integer → Integer → P → P → P
 sdivP o ib n a b = MkP (EBin o (ECast (Ty True n) (pe a)) (ECast (Ty True n) (pe b))) (promote ib (Ty True n)) True (bits (promote ib (Ty True n)))
 {-# COMPILE AGDA2HS sdivP #-}
 
+-- ---------------------------------------------------------------------------
+-- The operators of + - * & | ^ in their operands' types where the bounds
+-- allow (Print.hs's cP: a cast only where it changes the value)
+
+-- (C's operator in the common type of its operands, the result's bound)
+natP : COp → P → P → Bool → Integer → P
+natP o a b neg w = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) neg w
+{-# COMPILE AGDA2HS natP #-}
+
+-- (one operand in an unsigned type of the demand's, unless one is)
+okW : Integer → P → Bool
+okW nd p = not (sgn (pt p)) && leI (bits (wideTy nd)) (bits (pt p))
+{-# COMPILE AGDA2HS okW #-}
+
+fix64 : Integer → P → P
+fix64 nd p = if sgn (pt p) && eqI (bits (pt p)) 64 then widenTo nd p else p
+{-# COMPILE AGDA2HS fix64 #-}
+
+inW2 : Integer → COp → P → P → Integer → P
+inW2 nd o a b w =
+  if okW nd a || okW nd b then MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False (minI (bits (commonTy (pt a) (pt b))) w)
+  else if isLitE (pe a) then MkP (EBin o (pe a) (pe (widenTo nd b))) (commonTy (pt a) (pt (widenTo nd b))) False (minI (bits (commonTy (pt a) (pt (widenTo nd b)))) w)
+  else MkP (EBin o (pe (widenTo nd a)) (pe b)) (commonTy (pt (widenTo nd a)) (pt b)) False (minI (bits (commonTy (pt (widenTo nd a)) (pt b))) w)
+{-# COMPILE AGDA2HS inW2 #-}
+
+-- The low nd bits, computed modulo 2^32 or 2^64 (the result below 2^w).
+inW : Integer → COp → P → P → Integer → P
+inW nd o a b w = inW2 nd o (fix64 nd a) (fix64 nd b) w
+{-# COMPILE AGDA2HS inW #-}
+
+-- (& with a literal mask of a's bits or more, all ones: a)
+maskNoop : P → P → Bool
+maskNoop a b =
+  not (pneg a) && maybe False (λ k → leI (subI (pow2 (pw a)) 1) k && eqI (addI k 1) (pow2 (bitLenI k))) (litOf (pe b))
+{-# COMPILE AGDA2HS maskNoop #-}
+
+nonnegP : P → P → Bool
+nonnegP a b = not (pneg a) && not (pneg b)
+{-# COMPILE AGDA2HS nonnegP #-}
+
+-- The bits of a sum's number: one more than the wider operand's.
+w1P : P → P → Integer
+w1P a b = addI (maxI (pw a) (pw b)) 1
+{-# COMPILE AGDA2HS w1P #-}
+
+sgn1P : P → P → Integer
+sgn1P a b = addI (maxI (swP a) (swP b)) 1
+{-# COMPILE AGDA2HS sgn1P #-}
+
+-- (the bound of an & whose one operand is not negative)
+wAnd : P → P → Integer
+wAnd a b = if pneg a then pw b else if pneg b then pw a else minI (pw a) (pw b)
+{-# COMPILE AGDA2HS wAnd #-}
+
+addP : Integer → P → P → P
+addP nd a b =
+  if nonnegP a b && leI (w1P a b) (capT (commonTy (pt a) (pt b))) then natP CAdd a b False (w1P a b)
+  else if sgn (commonTy (pt a) (pt b)) && leI (sgn1P a b) (bits (commonTy (pt a) (pt b))) then natP CAdd a b True (sgn1P a b)
+  else if nonnegP a b then inW (minI nd (w1P a b)) CAdd a b (w1P a b)
+  else inW nd CAdd a b 64
+{-# COMPILE AGDA2HS addP #-}
+
+subP : Integer → P → P → P
+subP nd a b =
+  if sgn (commonTy (pt a) (pt b)) && leI (sgn1P a b) (bits (commonTy (pt a) (pt b))) then natP CSub a b True (sgn1P a b)
+  else inW nd CSub a b 64
+{-# COMPILE AGDA2HS subP #-}
+
+mulP : Integer → P → P → P
+mulP nd a b =
+  if nonnegP a b && leI (addI (pw a) (pw b)) (capT (commonTy (pt a) (pt b))) then natP CMul a b False (addI (pw a) (pw b))
+  else if sgn (commonTy (pt a) (pt b)) && leI (addI (swP a) (swP b)) (bits (commonTy (pt a) (pt b))) then natP CMul a b True (addI (swP a) (swP b))
+  else if nonnegP a b then inW (minI nd (addI (pw a) (pw b))) CMul a b (addI (pw a) (pw b))
+  else inW nd CMul a b 64
+{-# COMPILE AGDA2HS mulP #-}
+
+andP : Integer → P → P → P
+andP nd a b =
+  if not (pneg a) || not (pneg b) then (if maskNoop a b then a else natP CAnd a b False (wAnd a b))
+  else if sgn (commonTy (pt a) (pt b)) then natP CAnd a b True (maxI (swP a) (swP b))
+  else inW nd CAnd a b 64
+{-# COMPILE AGDA2HS andP #-}
+
+orP : COp → Integer → P → P → P
+orP o nd a b =
+  if nonnegP a b then natP o a b False (maxI (pw a) (pw b))
+  else if sgn (commonTy (pt a) (pt b)) then natP o a b True (maxI (swP a) (swP b))
+  else inW nd o a b 64
+{-# COMPILE AGDA2HS orP #-}
+
+-- -x and ~x: in the operand's signed type where the result fits, else in
+-- an unsigned one of the demand's.
+negP : Integer → P → P
+negP nd a =
+  if sgn (pt a) && ltI (swP a) (bits (pt a)) then MkP (EUn CNeg (pe a)) (pt a) True (addI (swP a) 1)
+  else MkP (EUn CNeg (pe (widenTo nd a))) (pt (widenTo nd a)) False (bits (pt (widenTo nd a)))
+{-# COMPILE AGDA2HS negP #-}
+
+invP : Integer → P → P
+invP nd a =
+  if sgn (pt a) then MkP (EUn CInv (pe a)) (pt a) True (swP a)
+  else MkP (EUn CInv (pe (widenTo nd a))) (pt (widenTo nd a)) False (bits (pt (widenTo nd a)))
+{-# COMPILE AGDA2HS invP #-}
+
+-- (a literal whose low n bits are 2^(n-1) or more: x + k is x - (2^n - k)
+-- modulo 2^n)
+bigLit : Integer → P → Bool
+bigLit n b = leI 8 n && maybe False (λ k → leI (pow2 (subI n 1)) (modI k (pow2 n))) (litOf (pe b))
+{-# COMPILE AGDA2HS bigLit #-}
+
+negLit : Integer → Integer → P → P
+negLit ib n b = constP ib W64 (subI (pow2 n) (modI (maybe 0 id (litOf (pe b))) (pow2 n)))
+{-# COMPILE AGDA2HS negLit #-}
+
+-- (a literal of n ones: x ^ k is ~x)
+onesLit : Integer → P → Bool
+onesLit n b = maybe False (λ k → eqI (modI (addI k 1) (pow2 n)) 0) (litOf (pe b))
+{-# COMPILE AGDA2HS onesLit #-}
+
+-- Each operator modulo 2^n: as cP prints it.
+arithP : Integer → COp → Integer → P → P → P
+arithP ib CAdd  n a b = if bigLit n b then subP n a (negLit ib n b) else addP n a b
+arithP _ CSub  n a b = subP n a b
+arithP _ CMul  n a b = mulP n a b
+arithP _ CAnd  n a b = andP n a b
+arithP _ COr   n a b = orP COr n a b
+arithP _ CXor  n a b = if onesLit n b then invP n a else orP CXor n a b
+arithP _ CDiv  n a b = modP CDiv n a b
+arithP _ CMod  n a b = modP CMod n a b
+arithP _ CShl  n a b = modP CShl n a b
+arithP _ CShr  n a b = modP CShr n a b
+arithP _ CLt   n a b = modP CLt n a b
+arithP _ CLe   n a b = modP CLe n a b
+arithP _ CGt   n a b = modP CGt n a b
+arithP _ CGe   n a b = modP CGe n a b
+arithP _ CEq   n a b = modP CEq n a b
+arithP _ CNe   n a b = modP CNe n a b
+arithP _ CLAnd n a b = modP CLAnd n a b
+arithP _ CLOr  n a b = modP CLOr n a b
+{-# COMPILE AGDA2HS arithP #-}
+
 binP : Integer → COp × (Bool × Bool) → Integer → P → P → Maybe P
 binP ib cb n a b =
   if fst (snd cb)
   then (if snd (snd cb) then (if eqI n 1 then Nothing else Just (sdivP (fst cb) ib n a b)) else Just (divP (fst cb) ib n a b))
-  else Just (modP (fst cb) n a b)
+  else Just (arithP ib (fst cb) n a b)
 {-# COMPILE AGDA2HS binP #-}
+
+-- (an operand of a signed comparison: as it is where both numbers are the
+-- signed values and their common type keeps them, else converted)
+sNum : P → Integer → Bool
+sNum a n = leI (swP a) n
+{-# COMPILE AGDA2HS sNum #-}
+
+sRelL : Integer → Integer → P → P → P
+sRelL ib n a b =
+  if sNum a n && sNum b n && ((not (pneg a) && not (pneg b)) || sgn (commonTy (pt a) (pt b))) then a else signedP ib n a
+{-# COMPILE AGDA2HS sRelL #-}
 
 -- (a comparison of two printed operands of width n)
 relP : Integer → Integer → COp → Bool → P → P → P
 relP ib n o sg a b =
-  if sg then truthP ib (EBin o (pe (signedP ib n a)) (pe (signedP ib n b)))
+  if sg then truthP ib (EBin o (pe (sRelL ib n a b)) (pe (sRelL ib n b a)))
   else truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
 {-# COMPILE AGDA2HS relP #-}
 
--- An expression, printed.
+-- (the bits a printed operand of e has: its width's)
+wB : Expr → Integer
+wB e = wBits (widthOf e)
+{-# COMPILE AGDA2HS wB #-}
+
+-- (the bits an operator modulo 2^n wants of its left operand: of an &
+-- with a constant mask, no more than the mask's)
+dLeft : BinOp → Integer → Expr → Integer
+dLeft o nd b = if isAnd o then maybe nd (λ k → if ltI 0 k then minI nd (bitLenI k) else nd) (cntOf b) else nd
+{-# COMPILE AGDA2HS dLeft #-}
+
+-- An expression, printed, where only its low nd bits are wanted (nd at
+-- most its width): what the context reads (an assignment to a variable
+-- of nd bits, an operand of + whose result is wanted to nd bits).
+prD : PCfg → Integer → Expr → Maybe P
+prD c _  (Const w k)     = Just (constP (pib c) w k)
+prD c _  (RegE r)        = Just (regP c r)
+prD c nd (Bin o a b)     =
+  binC o >>= λ cb →
+    if fst (snd cb)
+    then (prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb → binP (pib c) cb (wB a) pa pb)
+    else (prD c (dLeft o (minI nd (wB a)) b) a >>= λ pa → prD c (minI nd (wB a)) b >>= λ pb →
+            Just (arithP (pib c) (fst cb) (minI nd (wB a)) pa pb))
+prD c _  (Rel o a b)     =
+  relC o >>= λ os → prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb →
+    (if snd os && eqI (wB a) 1 then Nothing
+     else Just (relP (pib c) (wB a) (fst os) (snd os) pa pb))
+prD c _  (Logic LAnd a b) =
+  prD c (wB a) a >>= λ pa → prD c (wB b) b >>= λ pb →
+    Just (truthP (pib c) (EBin CLAnd (pe (exactP (pib c) (wB a) pa)) (pe (exactP (pib c) (wB b) pb))))
+prD c _  (Logic LOr a b) =
+  prD c (wB a) a >>= λ pa → prD c (wB b) b >>= λ pb →
+    Just (truthP (pib c) (EBin CLOr (pe (exactP (pib c) (wB a) pa)) (pe (exactP (pib c) (wB b) pb))))
+prD c _  (Not a)         = prD c (wB a) a >>= λ pa → Just (truthP (pib c) (EUn CNot (pe (exactP (pib c) (wB a) pa))))
+prD c nd (ZExt _ a)      =
+  if leI nd (wB a) then prD c nd a else (prD c (wB a) a >>= λ pa → Just (exactP (pib c) (wB a) pa))
+prD c nd (Trunc _ a)     = prD c nd a
+prD c nd (SExt _ a)      =
+  if leI nd (wB a) then prD c nd a
+  else (prD c (wB a) a >>= λ pa → if eqI (wB a) 1 then Nothing else Just (signedP (pib c) (wB a) pa))
+prD c nd (Sel x a b)     =
+  prD c (wB x) x >>= λ px → prD c nd a >>= λ pa → prD c nd b >>= λ pb →
+    Just (MkP (ESel (pe (exactP (pib c) (wB x) px)) (pe (exactP (pib c) nd pa)) (pe (exactP (pib c) nd pb)))
+              (commonTy (pt (exactP (pib c) nd pa)) (pt (exactP (pib c) nd pb)))
+              False nd)
+prD c _  (MemE w a)      = prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa
+prD c _  (Shift o a e)   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e) (prD c (wB a) a) (prD c (wB e) e)
+prD c nd (Un Neg a)      = prD c nd a >>= λ pa → Just (negP nd pa)
+prD c nd (Un Inv a)      = prD c nd a >>= λ pa → Just (invP nd pa)
+prD _ _  (Un Popcnt _)   = Nothing
+prD _ _  (Un Ctz _)      = Nothing
+prD _ _  (Un Clz _)      = Nothing
+prD _ _  (Un Sat32 _)    = Nothing
+prD _ _  (Un (FpTo _) _) = Nothing
+prD _ _  (Unk _ _)       = Nothing
+{-# COMPILE AGDA2HS prD #-}
+
+-- An expression, printed: all of its bits.
 prE : PCfg → Expr → Maybe P
-prE c (Const w k)     = Just (constP (pib c) w k)
-prE c (RegE r)        = Just (regP c r)
-prE c (Bin o a b)     =
-  binC o >>= λ cb → prE c a >>= λ pa → prE c b >>= λ pb → binP (pib c) cb (wBits (widthOf a)) pa pb
-prE c (Rel o a b)     =
-  relC o >>= λ os → prE c a >>= λ pa → prE c b >>= λ pb →
-    (if snd os && eqI (wBits (widthOf a)) 1 then Nothing
-     else Just (relP (pib c) (wBits (widthOf a)) (fst os) (snd os) pa pb))
-prE c (Logic LAnd a b) =
-  prE c a >>= λ pa → prE c b >>= λ pb →
-    Just (truthP (pib c) (EBin CLAnd (pe (exactP (pib c) (wBits (widthOf a)) pa)) (pe (exactP (pib c) (wBits (widthOf b)) pb))))
-prE c (Logic LOr a b) =
-  prE c a >>= λ pa → prE c b >>= λ pb →
-    Just (truthP (pib c) (EBin CLOr (pe (exactP (pib c) (wBits (widthOf a)) pa)) (pe (exactP (pib c) (wBits (widthOf b)) pb))))
-prE c (Not a)         = prE c a >>= λ pa → Just (truthP (pib c) (EUn CNot (pe (exactP (pib c) (wBits (widthOf a)) pa))))
-prE c (ZExt _ a)      = prE c a >>= λ pa → Just (exactP (pib c) (wBits (widthOf a)) pa)
-prE c (Trunc _ a)     = prE c a
-prE c (SExt _ a)      =
-  prE c a >>= λ pa → if eqI (wBits (widthOf a)) 1 then Nothing else Just (signedP (pib c) (wBits (widthOf a)) pa)
-prE c (Sel x a b)     =
-  prE c x >>= λ px → prE c a >>= λ pa → prE c b >>= λ pb →
-    Just (MkP (ESel (pe (exactP (pib c) (wBits (widthOf x)) px)) (pe (exactP (pib c) (wBits (widthOf a)) pa)) (pe (exactP (pib c) (wBits (widthOf a)) pb)))
-              (commonTy (pt (exactP (pib c) (wBits (widthOf a)) pa)) (pt (exactP (pib c) (wBits (widthOf a)) pb)))
-              False (wBits (widthOf a)))
-prE c (MemE w a)      = prE c a >>= λ pa → memP (pib c) (wBits w) (wBits (widthOf a)) pa
-prE c (Shift o a e)   = shiftE (pib c) o (wBits (widthOf a)) (wBits (widthOf e)) (cntOf e) (maskOf e) (prE c a) (prE c e)
-prE c (Un Neg a)      = prE c a >>= λ pa → Just (unP CNeg (wBits (widthOf a)) pa)
-prE c (Un Inv a)      = prE c a >>= λ pa → Just (unP CInv (wBits (widthOf a)) pa)
-prE _ (Un Popcnt _)   = Nothing
-prE _ (Un Ctz _)      = Nothing
-prE _ (Un Clz _)      = Nothing
-prE _ (Un Sat32 _)    = Nothing
-prE _ (Un (FpTo _) _) = Nothing
-prE _ (Unk _ _)       = Nothing
+prE c e = prD c (wB e) e
 {-# COMPILE AGDA2HS prE #-}

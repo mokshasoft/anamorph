@@ -5,7 +5,7 @@ import           Anamorph.C.Syntax
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
-  , CTy(Ty, bits)
+  , CTy(Ty, bits, sgn)
   , CUop(CInv, CNeg, CNot)
   )
 import           Anamorph.IR.Expr
@@ -19,7 +19,7 @@ import           Anamorph.IR.Expr
   , W(W1, W16, W32, W64, W8)
   , widthOf
   )
-import           Anamorph.Prim.GHC (modI, pow2)
+import           Anamorph.Prim.GHC (bitLenI, modI, pow2)
 
 wBits :: W -> Integer
 wBits W1 = 1
@@ -49,7 +49,9 @@ litTy :: Integer -> Integer -> CTy
 litTy ib k
   = if (<) k (pow2 ((-) ib 1)) then Ty True ib else
       if (<) k (pow2 ib) then Ty False ib else
-        if (<) k (pow2 63) then Ty True 64 else u64
+        if (<) ib 32 && (<) k (pow2 31) then Ty True 32 else
+          if (<) ib 32 && (<) k (pow2 32) then Ty False 32 else
+            if (<) k (pow2 63) then Ty True 64 else u64
 
 intT :: Integer -> CTy
 intT ib = Ty True ib
@@ -66,7 +68,7 @@ constP ib w k
          (litTy ib (modI k (pow2 (wBits w)))))
       (litTy ib (modI k (pow2 (wBits w))))
       False
-      (wBits w)
+      (bitLenI (modI k (pow2 (wBits w))))
 
 regP :: PCfg -> Reg -> P
 regP c r
@@ -100,11 +102,13 @@ unP o n a
 exactP :: Integer -> Integer -> P -> P
 exactP ib n a
   = if not (pneg a) && (<=) (pw a) n then a else
-      if (==) n 1 then
-        MkP (EBin CAnd (pe a) (ELit 1 (intT ib)))
-          (commonTy (pt a) (intT ib))
+      if (<) n 64 then
+        MkP
+          (EBin CAnd (pe a)
+             (ELit ((-) (pow2 n) 1) (litTy ib ((-) (pow2 n) 1))))
+          (commonTy (pt a) (litTy ib ((-) (pow2 n) 1)))
           False
-          1
+          n
         else
         MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
 
@@ -133,6 +137,67 @@ cntOf (Trunc _ _) = Nothing
 cntOf (Sel _ _ _) = Nothing
 cntOf (Unk _ _) = Nothing
 
+capT :: CTy -> Integer
+capT (Ty s w) = if s then (-) w 1 else w
+
+swP :: P -> Integer
+swP p = if pneg p then pw p else (+) (pw p) 1
+
+sameTy :: CTy -> CTy -> Bool
+sameTy (Ty s w) (Ty t v) = (==) w v && if s then t else not t
+
+litOf :: CE -> Maybe Integer
+litOf (ELit k _) = Just k
+litOf (EVar _ _) = Nothing
+litOf (ELoad _ _) = Nothing
+litOf (ECast _ _) = Nothing
+litOf (EBin _ _ _) = Nothing
+litOf (EUn _ _) = Nothing
+litOf (ESel _ _ _) = Nothing
+
+isLitE :: CE -> Bool
+isLitE e = maybe False (\ _ -> True) (litOf e)
+
+widenP :: P -> P
+widenP p
+  = if sameTy (pt p) u64 then p else
+      maybe
+        (MkP (ECast u64 (pe p)) u64 False (if pneg p then 64 else pw p))
+        (\ k ->
+           if pneg p then MkP (ECast u64 (pe p)) u64 False 64 else
+             MkP (ELit k u64) u64 False (pw p))
+        (litOf (pe p))
+
+widenTo :: Integer -> P -> P
+widenTo nd p
+  = if (<) 32 nd then widenP p else
+      if not (sgn (pt p)) && (<=) 32 (bits (pt p)) then p else
+        maybe
+          (MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False
+             (if pneg p then 32 else min 32 (pw p)))
+          (\ k ->
+             if not (pneg p) && (<=) (pw p) 32 && (==) (bits (pt p)) 32 then
+               MkP (ELit k (Ty False 32)) (Ty False 32) False (min 32 (pw p)) else
+               MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False
+                 (if pneg p then 32 else min 32 (pw p)))
+          (litOf (pe p))
+
+shrK :: Integer -> Integer -> P -> P
+shrK ib k a
+  = if (<=) (pw a) k then constP ib W32 0 else
+      if (<) k (bits (pt a)) then
+        MkP (EBin CShr (pe a) (ELit k (intT ib))) (pt a) False
+          ((-) (pw a) k)
+        else
+        MkP (EBin CShr (pe (widenP a)) (ELit k (intT ib))) u64 False
+          ((-) (pw a) k)
+
+asSigned :: Integer -> Integer -> P -> P
+asSigned ib n a
+  = if (<=) (swP a) n && sameTy (pt a) (promote ib (Ty True n)) then
+      a else
+      MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
+
 shiftP :: Integer -> ShOp -> Integer -> Integer -> P -> Maybe P
 shiftP ib Shl n k a
   = if (<=) 0 k && (<) k n then
@@ -143,19 +208,12 @@ shiftP ib Shl n k a
            (bits (wideTy n)))
       else Nothing
 shiftP ib Shr n k a
-  = if (<=) 0 k && (<) k n then
-      Just
-        (MkP
-           (EBin CShr (ECast (wideTy n) (pe (exactP ib n a)))
-              (ELit k (intT ib)))
-           (wideTy n)
-           False
-           n)
-      else Nothing
+  = if (<=) 0 k && (<) k n then Just (shrK ib k (exactP ib n a)) else
+      Nothing
 shiftP ib Sar n k a
   = if not ((==) n 1) && (<=) 0 k && (<) k n then
       Just
-        (MkP (EBin CShr (ECast (Ty True n) (pe a)) (ELit k (intT ib)))
+        (MkP (EBin CShr (pe (asSigned ib n a)) (ELit k (intT ib)))
            (promote ib (Ty True n))
            True
            (bits (promote ib (Ty True n))))
@@ -268,10 +326,8 @@ binC (Fp _) = Nothing
 
 divP :: COp -> Integer -> Integer -> P -> P -> P
 divP o ib n a b
-  = MkP
-      (EBin o (ECast (wideTy n) (pe (exactP ib n a)))
-         (ECast (wideTy n) (pe (exactP ib n b))))
-      (wideTy n)
+  = MkP (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
+      (commonTy (pt (exactP ib n a)) (pt (exactP ib n b)))
       False
       n
 
@@ -283,6 +339,156 @@ sdivP o ib n a b
       True
       (bits (promote ib (Ty True n)))
 
+natP :: COp -> P -> P -> Bool -> Integer -> P
+natP o a b neg w
+  = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) neg w
+
+okW :: Integer -> P -> Bool
+okW nd p
+  = not (sgn (pt p)) && (<=) (bits (wideTy nd)) (bits (pt p))
+
+fix64 :: Integer -> P -> P
+fix64 nd p
+  = if sgn (pt p) && (==) (bits (pt p)) 64 then widenTo nd p else p
+
+inW2 :: Integer -> COp -> P -> P -> Integer -> P
+inW2 nd o a b w
+  = if okW nd a || okW nd b then
+      MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False
+        (min (bits (commonTy (pt a) (pt b))) w)
+      else
+      if isLitE (pe a) then
+        MkP (EBin o (pe a) (pe (widenTo nd b)))
+          (commonTy (pt a) (pt (widenTo nd b)))
+          False
+          (min (bits (commonTy (pt a) (pt (widenTo nd b)))) w)
+        else
+        MkP (EBin o (pe (widenTo nd a)) (pe b))
+          (commonTy (pt (widenTo nd a)) (pt b))
+          False
+          (min (bits (commonTy (pt (widenTo nd a)) (pt b))) w)
+
+inW :: Integer -> COp -> P -> P -> Integer -> P
+inW nd o a b w = inW2 nd o (fix64 nd a) (fix64 nd b) w
+
+maskNoop :: P -> P -> Bool
+maskNoop a b
+  = not (pneg a) &&
+      maybe False
+        (\ k ->
+           (<=) ((-) (pow2 (pw a)) 1) k && (==) ((+) k 1) (pow2 (bitLenI k)))
+        (litOf (pe b))
+
+nonnegP :: P -> P -> Bool
+nonnegP a b = not (pneg a) && not (pneg b)
+
+w1P :: P -> P -> Integer
+w1P a b = (+) (max (pw a) (pw b)) 1
+
+sgn1P :: P -> P -> Integer
+sgn1P a b = (+) (max (swP a) (swP b)) 1
+
+wAnd :: P -> P -> Integer
+wAnd a b
+  = if pneg a then pw b else
+      if pneg b then pw a else min (pw a) (pw b)
+
+addP :: Integer -> P -> P -> P
+addP nd a b
+  = if nonnegP a b && (<=) (w1P a b) (capT (commonTy (pt a) (pt b)))
+      then natP CAdd a b False (w1P a b) else
+      if
+        sgn (commonTy (pt a) (pt b)) &&
+          (<=) (sgn1P a b) (bits (commonTy (pt a) (pt b)))
+        then natP CAdd a b True (sgn1P a b) else
+        if nonnegP a b then inW (min nd (w1P a b)) CAdd a b (w1P a b) else
+          inW nd CAdd a b 64
+
+subP :: Integer -> P -> P -> P
+subP nd a b
+  = if
+      sgn (commonTy (pt a) (pt b)) &&
+        (<=) (sgn1P a b) (bits (commonTy (pt a) (pt b)))
+      then natP CSub a b True (sgn1P a b) else inW nd CSub a b 64
+
+mulP :: Integer -> P -> P -> P
+mulP nd a b
+  = if
+      nonnegP a b &&
+        (<=) ((+) (pw a) (pw b)) (capT (commonTy (pt a) (pt b)))
+      then natP CMul a b False ((+) (pw a) (pw b)) else
+      if
+        sgn (commonTy (pt a) (pt b)) &&
+          (<=) ((+) (swP a) (swP b)) (bits (commonTy (pt a) (pt b)))
+        then natP CMul a b True ((+) (swP a) (swP b)) else
+        if nonnegP a b then
+          inW (min nd ((+) (pw a) (pw b))) CMul a b ((+) (pw a) (pw b)) else
+          inW nd CMul a b 64
+
+andP :: Integer -> P -> P -> P
+andP nd a b
+  = if not (pneg a) || not (pneg b) then
+      if maskNoop a b then a else natP CAnd a b False (wAnd a b) else
+      if sgn (commonTy (pt a) (pt b)) then
+        natP CAnd a b True (max (swP a) (swP b)) else inW nd CAnd a b 64
+
+orP :: COp -> Integer -> P -> P -> P
+orP o nd a b
+  = if nonnegP a b then natP o a b False (max (pw a) (pw b)) else
+      if sgn (commonTy (pt a) (pt b)) then
+        natP o a b True (max (swP a) (swP b)) else inW nd o a b 64
+
+negP :: Integer -> P -> P
+negP nd a
+  = if sgn (pt a) && (<) (swP a) (bits (pt a)) then
+      MkP (EUn CNeg (pe a)) (pt a) True ((+) (swP a) 1) else
+      MkP (EUn CNeg (pe (widenTo nd a))) (pt (widenTo nd a)) False
+        (bits (pt (widenTo nd a)))
+
+invP :: Integer -> P -> P
+invP nd a
+  = if sgn (pt a) then MkP (EUn CInv (pe a)) (pt a) True (swP a) else
+      MkP (EUn CInv (pe (widenTo nd a))) (pt (widenTo nd a)) False
+        (bits (pt (widenTo nd a)))
+
+bigLit :: Integer -> P -> Bool
+bigLit n b
+  = (<=) 8 n &&
+      maybe False (\ k -> (<=) (pow2 ((-) n 1)) (modI k (pow2 n)))
+        (litOf (pe b))
+
+negLit :: Integer -> Integer -> P -> P
+negLit ib n b
+  = constP ib W64
+      ((-) (pow2 n) (modI (maybe 0 id (litOf (pe b))) (pow2 n)))
+
+onesLit :: Integer -> P -> Bool
+onesLit n b
+  = maybe False (\ k -> (==) (modI ((+) k 1) (pow2 n)) 0)
+      (litOf (pe b))
+
+arithP :: Integer -> COp -> Integer -> P -> P -> P
+arithP ib CAdd n a b
+  = if bigLit n b then subP n a (negLit ib n b) else addP n a b
+arithP _ CSub n a b = subP n a b
+arithP _ CMul n a b = mulP n a b
+arithP _ CAnd n a b = andP n a b
+arithP _ COr n a b = orP COr n a b
+arithP _ CXor n a b
+  = if onesLit n b then invP n a else orP CXor n a b
+arithP _ CDiv n a b = modP CDiv n a b
+arithP _ CMod n a b = modP CMod n a b
+arithP _ CShl n a b = modP CShl n a b
+arithP _ CShr n a b = modP CShr n a b
+arithP _ CLt n a b = modP CLt n a b
+arithP _ CLe n a b = modP CLe n a b
+arithP _ CGt n a b = modP CGt n a b
+arithP _ CGe n a b = modP CGe n a b
+arithP _ CEq n a b = modP CEq n a b
+arithP _ CNe n a b = modP CNe n a b
+arithP _ CLAnd n a b = modP CLAnd n a b
+arithP _ CLOr n a b = modP CLOr n a b
+
 binP ::
      Integer -> (COp, (Bool, Bool)) -> Integer -> P -> P -> Maybe P
 binP ib cb n a b
@@ -290,85 +496,109 @@ binP ib cb n a b
       if snd (snd cb) then
         if (==) n 1 then Nothing else Just (sdivP (fst cb) ib n a b) else
         Just (divP (fst cb) ib n a b)
-      else Just (modP (fst cb) n a b)
+      else Just (arithP ib (fst cb) n a b)
+
+sNum :: P -> Integer -> Bool
+sNum a n = (<=) (swP a) n
+
+sRelL :: Integer -> Integer -> P -> P -> P
+sRelL ib n a b
+  = if
+      sNum a n &&
+        sNum b n &&
+          (not (pneg a) && not (pneg b) || sgn (commonTy (pt a) (pt b)))
+      then a else signedP ib n a
 
 relP :: Integer -> Integer -> COp -> Bool -> P -> P -> P
 relP ib n o sg a b
   = if sg then
-      truthP ib (EBin o (pe (signedP ib n a)) (pe (signedP ib n b))) else
+      truthP ib (EBin o (pe (sRelL ib n a b)) (pe (sRelL ib n b a))) else
       truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
 
-prE :: PCfg -> Expr -> Maybe P
-prE c (Const w k) = Just (constP (pib c) w k)
-prE c (RegE r) = Just (regP c r)
-prE c (Bin o a b)
+wB :: Expr -> Integer
+wB e = wBits (widthOf e)
+
+dLeft :: BinOp -> Integer -> Expr -> Integer
+dLeft o nd b
+  = if isAnd o then
+      maybe nd (\ k -> if (<) 0 k then min nd (bitLenI k) else nd)
+        (cntOf b)
+      else nd
+
+prD :: PCfg -> Integer -> Expr -> Maybe P
+prD c _ (Const w k) = Just (constP (pib c) w k)
+prD c _ (RegE r) = Just (regP c r)
+prD c nd (Bin o a b)
   = do cb <- binC o
-       pa <- prE c a
-       prE c b >>= binP (pib c) cb (wBits (widthOf a)) pa
-prE c (Rel o a b)
+       if fst (snd cb) then
+         do pa <- prD c (wB a) a
+            prD c (wB a) b >>= binP (pib c) cb (wB a) pa
+         else
+         do pa <- prD c (dLeft o (min nd (wB a)) b) a
+            pb <- prD c (min nd (wB a)) b
+            Just (arithP (pib c) (fst cb) (min nd (wB a)) pa pb)
+prD c _ (Rel o a b)
   = do os <- relC o
-       pa <- prE c a
-       pb <- prE c b
-       if snd os && (==) (wBits (widthOf a)) 1 then Nothing else
-         Just (relP (pib c) (wBits (widthOf a)) (fst os) (snd os) pa pb)
-prE c (Logic LAnd a b)
-  = do pa <- prE c a
-       pb <- prE c b
+       pa <- prD c (wB a) a
+       pb <- prD c (wB a) b
+       if snd os && (==) (wB a) 1 then Nothing else
+         Just (relP (pib c) (wB a) (fst os) (snd os) pa pb)
+prD c _ (Logic LAnd a b)
+  = do pa <- prD c (wB a) a
+       pb <- prD c (wB b) b
        Just
          (truthP (pib c)
-            (EBin CLAnd (pe (exactP (pib c) (wBits (widthOf a)) pa))
-               (pe (exactP (pib c) (wBits (widthOf b)) pb))))
-prE c (Logic LOr a b)
-  = do pa <- prE c a
-       pb <- prE c b
+            (EBin CLAnd (pe (exactP (pib c) (wB a) pa))
+               (pe (exactP (pib c) (wB b) pb))))
+prD c _ (Logic LOr a b)
+  = do pa <- prD c (wB a) a
+       pb <- prD c (wB b) b
        Just
          (truthP (pib c)
-            (EBin CLOr (pe (exactP (pib c) (wBits (widthOf a)) pa))
-               (pe (exactP (pib c) (wBits (widthOf b)) pb))))
-prE c (Not a)
-  = do pa <- prE c a
-       Just
-         (truthP (pib c)
-            (EUn CNot (pe (exactP (pib c) (wBits (widthOf a)) pa))))
-prE c (ZExt _ a)
-  = do pa <- prE c a
-       Just (exactP (pib c) (wBits (widthOf a)) pa)
-prE c (Trunc _ a) = prE c a
-prE c (SExt _ a)
-  = do pa <- prE c a
-       if (==) (wBits (widthOf a)) 1 then Nothing else
-         Just (signedP (pib c) (wBits (widthOf a)) pa)
-prE c (Sel x a b)
-  = do px <- prE c x
-       pa <- prE c a
-       pb <- prE c b
+            (EBin CLOr (pe (exactP (pib c) (wB a) pa))
+               (pe (exactP (pib c) (wB b) pb))))
+prD c _ (Not a)
+  = do pa <- prD c (wB a) a
+       Just (truthP (pib c) (EUn CNot (pe (exactP (pib c) (wB a) pa))))
+prD c nd (ZExt _ a)
+  = if (<=) nd (wB a) then prD c nd a else
+      do pa <- prD c (wB a) a
+         Just (exactP (pib c) (wB a) pa)
+prD c nd (Trunc _ a) = prD c nd a
+prD c nd (SExt _ a)
+  = if (<=) nd (wB a) then prD c nd a else
+      do pa <- prD c (wB a) a
+         if (==) (wB a) 1 then Nothing else Just (signedP (pib c) (wB a) pa)
+prD c nd (Sel x a b)
+  = do px <- prD c (wB x) x
+       pa <- prD c nd a
+       pb <- prD c nd b
        Just
          (MkP
-            (ESel (pe (exactP (pib c) (wBits (widthOf x)) px))
-               (pe (exactP (pib c) (wBits (widthOf a)) pa))
-               (pe (exactP (pib c) (wBits (widthOf a)) pb)))
-            (commonTy (pt (exactP (pib c) (wBits (widthOf a)) pa))
-               (pt (exactP (pib c) (wBits (widthOf a)) pb)))
+            (ESel (pe (exactP (pib c) (wB x) px)) (pe (exactP (pib c) nd pa))
+               (pe (exactP (pib c) nd pb)))
+            (commonTy (pt (exactP (pib c) nd pa)) (pt (exactP (pib c) nd pb)))
             False
-            (wBits (widthOf a)))
-prE c (MemE w a)
-  = prE c a >>= memP (pib c) (wBits w) (wBits (widthOf a))
-prE c (Shift o a e)
-  = shiftE (pib c) o (wBits (widthOf a)) (wBits (widthOf e))
-      (cntOf e)
-      (maskOf e)
-      (prE c a)
-      (prE c e)
-prE c (Un Neg a)
-  = do pa <- prE c a
-       Just (unP CNeg (wBits (widthOf a)) pa)
-prE c (Un Inv a)
-  = do pa <- prE c a
-       Just (unP CInv (wBits (widthOf a)) pa)
-prE _ (Un Popcnt _) = Nothing
-prE _ (Un Ctz _) = Nothing
-prE _ (Un Clz _) = Nothing
-prE _ (Un Sat32 _) = Nothing
-prE _ (Un (FpTo _) _) = Nothing
-prE _ (Unk _ _) = Nothing
+            nd)
+prD c _ (MemE w a)
+  = prD c (wB a) a >>= memP (pib c) (wBits w) (wB a)
+prD c _ (Shift o a e)
+  = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e)
+      (prD c (wB a) a)
+      (prD c (wB e) e)
+prD c nd (Un Neg a)
+  = do pa <- prD c nd a
+       Just (negP nd pa)
+prD c nd (Un Inv a)
+  = do pa <- prD c nd a
+       Just (invP nd pa)
+prD _ _ (Un Popcnt _) = Nothing
+prD _ _ (Un Ctz _) = Nothing
+prD _ _ (Un Clz _) = Nothing
+prD _ _ (Un Sat32 _) = Nothing
+prD _ _ (Un (FpTo _) _) = Nothing
+prD _ _ (Unk _ _) = Nothing
+
+prE :: PCfg -> Expr -> Maybe P
+prE c e = prD c (wB e) e
 
