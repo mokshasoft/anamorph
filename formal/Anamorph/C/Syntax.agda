@@ -43,6 +43,9 @@ data CE : Set where
   -- an object in memory by its name (a global variable, a device
   -- register), of its declared type: a load from where it is
   EGlob : String → CTy → CE
+  -- a variable declared a pointer, read as a number of the type (the
+  -- address it holds): (uintN_t)v
+  EPVar : String → CTy → CE
   -- a cast to a declared type
   ECast : CTy → CE → CE
   EBin  : COp → CE → CE → CE

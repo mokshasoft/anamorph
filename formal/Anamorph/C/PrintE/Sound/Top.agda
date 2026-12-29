@@ -185,7 +185,7 @@ notT : ∀ x → HP.not x ≡ true → x ≡ false
 notT false e = refl
 notT true  ()
 
-module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : ℤ → ℤ → HM.Maybe HP.String)
+module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : ℤ → ℤ → HM.Maybe HP.String) (isPtr : HP.String → Bool)
            (j6 : 6 ≤ j) (j31 : j < 32)
            (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
            (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x))
@@ -194,7 +194,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   module IM = IMeaning M
 
   c : PCfg
-  c = MkPCfg (+ suc j) sg sy
+  c = MkPCfg (+ suc j) sg sy isPtr
 
   j1 : 1 ≤ j
   j1 = ≤-trans (ℕ.s≤s ℕ.z≤n) j6
@@ -211,7 +211,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
             Ok (bits w) x p
   caseReg nm w x p he hp =
     subst₂ (Ok (bits w)) (just-inj he) (hjust hp)
-           (reg-ok sg sy nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
+           (reg-ok sg sy isPtr nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
 
   -- ---------------------------------------------------------------------------
   -- Operators modulo 2^32 or 2^64

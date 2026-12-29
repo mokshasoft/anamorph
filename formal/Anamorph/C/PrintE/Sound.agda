@@ -42,7 +42,7 @@ open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; EGlob; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
+open import Anamorph.C.Syntax using (EVar; EGlob; EPVar; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit; ELoad)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -147,7 +147,7 @@ module Meaning (j : ℕ) (ρ : CEnv) where
 
   -- A register, its variable holding its value u: by its sign and width.
   regB : ∀ b w nm u → var ρ nm ≡ u → u < 2 ^ bits w →
-         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing)) (MkReg nm w))
+         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → false)) (MkReg nm w))
   regB true  W1  nm u e h = okVar nm true 7 u 1 u false 1 e (up h (le 1 8 tt))
                               (trans (cong (mod2 1) (signed-small 8 u (up h (le 1 7 tt)))) (mod2-id 1 h))
                               (trans (cong (fits (Ty false (+ 1))) (signed-small 8 u (up h (le 1 7 tt)))) (ufits W1 u h))
@@ -161,10 +161,31 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   regB false W32 nm u e h = okVar nm false 31 u 32 u false 32 e h (mod2-id 32 h) (ufits W32 u h)
   regB false W64 nm u e h = okVar nm false 63 u 64 u false 64 e h (mod2-id 64 h) (ufits W64 u h)
 
+  -- A register whose variable is declared a pointer: the unsigned number
+  -- of the address it holds.
+  ptrV : ∀ nm m u n → var ρ nm ≡ u → u < 2 ^ suc m → u < 2 ^ n →
+         Ok n u (MkP (EPVar nm (Ty false (+ suc m))) (promote (+ suc j) (Ty false (+ suc m))) false (+ n))
+  ptrV nm m u n e h hn =
+    okSrc (EPVar nm (Ty false (+ suc m))) false m (var ρ nm) u n u false n refl refl (xeq nm m u e h) h
+          (mod2-id n hn) (ufitsB n u hn)
+
+  ptrB : ∀ b w nm u → var ρ nm ≡ u → u < 2 ^ bits w →
+         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → true)) (MkReg nm w))
+  ptrB b W1  nm u e h = ptrV nm 7  u 1  e (up h (le 1 8 tt)) h
+  ptrB b W8  nm u e h = ptrV nm 7  u 8  e h h
+  ptrB b W16 nm u e h = ptrV nm 15 u 16 e h h
+  ptrB b W32 nm u e h = ptrV nm 31 u 32 e h h
+  ptrB b W64 nm u e h = ptrV nm 63 u 64 e h h
+
+  regC : ∀ pt b w nm u → var ρ nm ≡ u → u < 2 ^ bits w →
+         Ok (bits w) u (regP (MkPCfg (+ suc j) (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → pt)) (MkReg nm w))
+  regC true  b w nm u e h = ptrB b w nm u e h
+  regC false b w nm u e h = regB b w nm u e h
+
   -- So any register whose variable holds its value (int of suc j bits).
-  reg-ok : ∀ sg sy nm w u → var ρ nm ≡ u → u < 2 ^ bits w →
-           Ok (bits w) u (regP (MkPCfg (+ suc j) sg sy) (MkReg nm w))
-  reg-ok sg sy nm w u e h = regB (sg nm) w nm u e h
+  reg-ok : ∀ sg sy pt nm w u → var ρ nm ≡ u → u < 2 ^ bits w →
+           Ok (bits w) u (regP (MkPCfg (+ suc j) sg sy pt) (MkReg nm w))
+  reg-ok sg sy pt nm w u e h = regC (pt nm) (sg nm) w nm u e h
 
   -- (the value p prints is below 2^n)
   ok-< : ∀ {n v p} → Ok n v p → v < 2 ^ n

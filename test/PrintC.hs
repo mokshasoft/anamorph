@@ -70,6 +70,7 @@ import           Test.Tasty.QuickCheck
   , conjoin
   , counterexample
   , elements
+  , sublistOf
   , forAll
   , frequency
   , ioProperty
@@ -191,7 +192,12 @@ kindsOf = M.fromList <$> mapM (\(v, n) -> (,) v <$> elements ([Unsigned, Signed]
 -- the functions are compiled to LLVM's language for such a machine (MSP430),
 -- in which the width of every operation is written out, and that for the host.
 runTexts :: Bool -> M.Map String Kind -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
-runTexts int16 sg decls ens texts vss = ioProperty $ do
+runTexts int16 = runTextsP int16 []
+
+-- (the variables of ptrs declared pointers, holding the arguments as
+-- addresses)
+runTextsP :: Bool -> [String] -> M.Map String Kind -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
+runTextsP int16 ptrs sg decls ens texts vss = ioProperty $ do
   tmp <- getTemporaryDirectory
   hdr <- fwdecH
   (src, h) <- openTempFile tmp "p3.c"
@@ -204,7 +210,8 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
       fn i t = (if int16 then "" else "static ") ++ "uint64_t f" ++ show (i :: Int)
                ++ "(uint8_t a8, uint16_t a16, uint32_t a32, uint64_t a64) { " ++ params ++ "return "
                ++ t ++ "; }"
-      params = concat [ stype k n ++ " " ++ v ++ " = " ++ (if k == Floating then "as_f" ++ show n ++ "(a" ++ show n ++ ")" else 'a' : show n) ++ "; (void)" ++ v ++ "; "
+      params = concat [ (if v `elem` ptrs then "uint8_t *" ++ v ++ " = (uint8_t *)(uintptr_t)a" ++ show n
+                         else stype k n ++ " " ++ v ++ " = " ++ (if k == Floating then "as_f" ++ show n ++ "(a" ++ show n ++ ")" else 'a' : show n)) ++ "; (void)" ++ v ++ "; "
                       | (v, n) <- vars, let k = M.findWithDefault Unsigned v sg ]
       header = [ "#include <stdint.h>", if int16 then "" else "#include <stdio.h>", "#include \"" ++ hdr ++ "\"" ]
       functions = header ++ decls ++ zipWith fn [0 ..] texts
@@ -327,13 +334,14 @@ instance Arbitrary EBatch where
 -- most its width: what is printed has those bits right)
 propPrintE :: EBatch -> Property
 propPrintE (EBatch (es, vss)) = forAll (M.fromList <$> mapM (\(v, _) -> (,) v <$> elements [Unsigned, Signed]) vars) $ \sg ->
+  forAll (sublistOf (map fst vars)) $ \ptrs ->
   forAll (vectorOf (length es) (elements [1, 8, 16, 32, 64])) $ \ds ->
-  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing)
+  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing) (`elem` ptrs)
       printed = [ (Lo.exact e, d, ceText 32 (pe p)) | ((T.SomeExpr e, n), d0) <- zip es ds, let d = min n d0
                                                    , Just p <- [prD cfg (toInteger d) (toU e)] ]
       text n t = if n == 64 then "(uint64_t)(" ++ t ++ ")" else "((uint64_t)(" ++ t ++ ") & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"
   in counterexample (show (length printed) ++ " printed") $
-       runTexts False sg [] [ (if n == 64 then e else Bin And e (Const (2 ^ n - 1)), 64) | (e, n, _) <- printed ] [ text n t | (_, n, t) <- printed ] vss
+       runTextsP False ptrs sg [] [ (if n == 64 then e else Bin And e (Const (2 ^ n - 1)), 64) | (e, n, _) <- printed ] [ text n t | (_, n, t) <- printed ] vss
 
 -- ---------------------------------------------------------------------------
 -- Accesses to arrays and records at fixed addresses

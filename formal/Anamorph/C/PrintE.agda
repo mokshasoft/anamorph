@@ -58,8 +58,9 @@ open P public
 {-# COMPILE AGDA2HS P #-}
 
 -- How the printer prints: int's width, whether a variable is declared
--- signed, and the object in memory a name is (at an address, of so many
--- bits: a global variable declared so, a device register).
+-- signed, the object in memory a name is (at an address, of so many
+-- bits: a global variable declared so, a device register), and whether a
+-- variable is declared a pointer.
 record PCfg : Set where
   no-eta-equality
   pattern
@@ -68,6 +69,7 @@ record PCfg : Set where
     pib    : Integer
     pSgned : String → Bool
     pSym   : Integer → Integer → Maybe String
+    pPtr   : String → Bool
 open PCfg public
 {-# COMPILE AGDA2HS PCfg #-}
 
@@ -113,10 +115,13 @@ constP ib w k = MkP (ELit (modI k (pow2 (wBits w))) (litTy ib (modI k (pow2 (wBi
 {-# COMPILE AGDA2HS constP #-}
 
 -- A register: its variable, declared of its C width; one declared signed
--- of that whole width may read negative.
+-- of that whole width may read negative; one declared a pointer is read
+-- as the unsigned number of its address.
 regP : PCfg → Reg → P
 regP c r =
-  if pSgned c (regName r) && eqI (cBits (regW r)) (wBits (regW r))
+  if pPtr c (regName r)
+  then MkP (EPVar (regName r) (Ty False (cBits (regW r)))) (promote (pib c) (Ty False (cBits (regW r)))) False (wBits (regW r))
+  else if pSgned c (regName r) && eqI (cBits (regW r)) (wBits (regW r))
   then MkP (EVar (regName r) (Ty True (cBits (regW r)))) (promote (pib c) (Ty True (cBits (regW r)))) True (wBits (regW r))
   else MkP (EVar (regName r) (Ty (pSgned c (regName r)) (cBits (regW r))))
            (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r)))) False (wBits (regW r))
@@ -212,6 +217,7 @@ litOf (ELit k _)   = Just k
 litOf (EVar _ _)   = Nothing
 litOf (ELoad _ _)  = Nothing
 litOf (EGlob _ _)  = Nothing
+litOf (EPVar _ _)  = Nothing
 litOf (ECast _ _)  = Nothing
 litOf (EBin _ _ _) = Nothing
 litOf (EUn _ _)    = Nothing

@@ -1,7 +1,7 @@
 module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
-  ( CE(EBin, ECast, EGlob, ELit, ELoad, ESel, EUn, EVar)
+  ( CE(EBin, ECast, EGlob, ELit, ELoad, EPVar, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
@@ -38,7 +38,7 @@ cBits W64 = 64
 data P = MkP{pe :: CE, pt :: CTy, pneg :: Bool, pw :: Integer}
 
 data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
-                   pSym :: Integer -> Integer -> Maybe String}
+                   pSym :: Integer -> Integer -> Maybe String, pPtr :: String -> Bool}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -73,17 +73,23 @@ constP ib w k
 
 regP :: PCfg -> Reg -> P
 regP c r
-  = if pSgned c (regName r) && (==) (cBits (regW r)) (wBits (regW r))
-      then
-      MkP (EVar (regName r) (Ty True (cBits (regW r))))
-        (promote (pib c) (Ty True (cBits (regW r))))
-        True
-        (wBits (regW r))
-      else
-      MkP (EVar (regName r) (Ty (pSgned c (regName r)) (cBits (regW r))))
-        (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r))))
+  = if pPtr c (regName r) then
+      MkP (EPVar (regName r) (Ty False (cBits (regW r))))
+        (promote (pib c) (Ty False (cBits (regW r))))
         False
         (wBits (regW r))
+      else
+      if pSgned c (regName r) && (==) (cBits (regW r)) (wBits (regW r))
+        then
+        MkP (EVar (regName r) (Ty True (cBits (regW r))))
+          (promote (pib c) (Ty True (cBits (regW r))))
+          True
+          (wBits (regW r))
+        else
+        MkP (EVar (regName r) (Ty (pSgned c (regName r)) (cBits (regW r))))
+          (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r))))
+          False
+          (wBits (regW r))
 
 globP :: PCfg -> String -> W -> P
 globP c nm w
@@ -169,6 +175,7 @@ litOf (ELit k _) = Just k
 litOf (EVar _ _) = Nothing
 litOf (ELoad _ _) = Nothing
 litOf (EGlob _ _) = Nothing
+litOf (EPVar _ _) = Nothing
 litOf (ECast _ _) = Nothing
 litOf (EBin _ _ _) = Nothing
 litOf (EUn _ _) = Nothing
