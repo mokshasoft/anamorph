@@ -183,7 +183,7 @@ capT (Ty s w) = if s then subI w 1 else w
 
 -- Bits of the number as a signed one (a sign bit for one not negative).
 swP : P → Integer
-swP p = if pneg p then pw p else addI (pw p) 1
+swP p = if pneg p then maxI 1 (pw p) else addI (pw p) 1
 {-# COMPILE AGDA2HS swP #-}
 
 sameTy : CTy → CTy → Bool
@@ -407,23 +407,24 @@ fix64 : Integer → P → P
 fix64 nd p = if sgn (pt p) && eqI (bits (pt p)) 64 then widenTo nd p else p
 {-# COMPILE AGDA2HS fix64 #-}
 
-wideAt : COp → P → P → Integer → P
-wideAt o a b w = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False (minI (bits (commonTy (pt a) (pt b))) w)
+wideAt : COp → P → P → P
+wideAt o a b = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False (bits (commonTy (pt a) (pt b)))
 {-# COMPILE AGDA2HS wideAt #-}
 
 -- (as they are where their common type is such; else a literal kept and
--- the other converted, or the left converted; else both)
-inW2 : Integer → COp → P → P → Integer → P
-inW2 nd o a b w =
-  if wideOk nd a b then wideAt o a b w
-  else if isLitE (pe a) && wideOk nd a (widenTo nd b) then wideAt o a (widenTo nd b) w
-  else if wideOk nd (widenTo nd a) b then wideAt o (widenTo nd a) b w
-  else wideAt o (widenTo nd a) (widenTo nd b) w
+-- the other converted, or the left converted; else both, which always is)
+inW2 : Integer → COp → P → P → P
+inW2 nd o a b =
+  if wideOk nd a b then wideAt o a b
+  else if isLitE (pe a) && wideOk nd a (widenTo nd b) then wideAt o a (widenTo nd b)
+  else if wideOk nd (widenTo nd a) b then wideAt o (widenTo nd a) b
+  else if wideOk nd (widenTo nd a) (widenTo nd b) then wideAt o (widenTo nd a) (widenTo nd b)
+  else modP o nd a b
 {-# COMPILE AGDA2HS inW2 #-}
 
--- The low nd bits, computed modulo 2^32 or 2^64 (the result below 2^w).
-inW : Integer → COp → P → P → Integer → P
-inW nd o a b w = inW2 nd o (fix64 nd a) (fix64 nd b) w
+-- The low nd bits, computed modulo 2^32 or 2^64.
+inW : Integer → COp → P → P → P
+inW nd o a b = inW2 nd o (fix64 nd a) (fix64 nd b)
 {-# COMPILE AGDA2HS inW #-}
 
 -- (& with a literal mask of a's bits or more, all ones: a)
@@ -454,36 +455,34 @@ addP : Integer → P → P → P
 addP nd a b =
   if nonnegP a b && leI (w1P a b) (capT (commonTy (pt a) (pt b))) then natP CAdd a b False (w1P a b)
   else if sgn (commonTy (pt a) (pt b)) && leI (sgn1P a b) (bits (commonTy (pt a) (pt b))) then natP CAdd a b True (sgn1P a b)
-  else if nonnegP a b then inW (minI nd (w1P a b)) CAdd a b (w1P a b)
-  else inW nd CAdd a b 64
+  else inW nd CAdd a b
 {-# COMPILE AGDA2HS addP #-}
 
 subP : Integer → P → P → P
 subP nd a b =
   if sgn (commonTy (pt a) (pt b)) && leI (sgn1P a b) (bits (commonTy (pt a) (pt b))) then natP CSub a b True (sgn1P a b)
-  else inW nd CSub a b 64
+  else inW nd CSub a b
 {-# COMPILE AGDA2HS subP #-}
 
 mulP : Integer → P → P → P
 mulP nd a b =
   if nonnegP a b && leI (addI (pw a) (pw b)) (capT (commonTy (pt a) (pt b))) then natP CMul a b False (addI (pw a) (pw b))
   else if sgn (commonTy (pt a) (pt b)) && leI (addI (swP a) (swP b)) (bits (commonTy (pt a) (pt b))) then natP CMul a b True (addI (swP a) (swP b))
-  else if nonnegP a b then inW (minI nd (addI (pw a) (pw b))) CMul a b (addI (pw a) (pw b))
-  else inW nd CMul a b 64
+  else inW nd CMul a b
 {-# COMPILE AGDA2HS mulP #-}
 
 andP : Integer → P → P → P
 andP nd a b =
   if not (pneg a) || not (pneg b) then (if maskNoop a b then a else natP CAnd a b False (wAnd a b))
   else if sgn (commonTy (pt a) (pt b)) then natP CAnd a b True (maxI (swP a) (swP b))
-  else inW nd CAnd a b 64
+  else inW nd CAnd a b
 {-# COMPILE AGDA2HS andP #-}
 
 orP : COp → Integer → P → P → P
 orP o nd a b =
   if nonnegP a b then natP o a b False (maxI (pw a) (pw b))
   else if sgn (commonTy (pt a) (pt b)) then natP o a b True (maxI (swP a) (swP b))
-  else inW nd o a b 64
+  else inW nd o a b
 {-# COMPILE AGDA2HS orP #-}
 
 -- -x and ~x: in the operand's signed type where the result fits, else in
