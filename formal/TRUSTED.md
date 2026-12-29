@@ -777,7 +777,8 @@ run as Flow.Sem's and its values are `evalS`'s.
   a negative number is arithmetic, as GCC, Clang and TI's compiler
   document. Everything C11 leaves undefined the model leaves undefined
   (a signed left shift into the sign bit included, which the compilers
-  define). Tested against clang's UBSan (`tools/cint-agrees.py`).
+  define). Tested against clang's UBSan and against Cerberus, the Cambridge C
+  semantics (`tools/cint-agrees.py --cerberus`).
 
 ## What a run is
 
