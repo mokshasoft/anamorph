@@ -430,7 +430,7 @@ inW nd o a b = inW2 nd o (fix64 nd a) (fix64 nd b)
 -- (& with a literal mask of a's bits or more, all ones: a)
 maskNoop : P → P → Bool
 maskNoop a b =
-  not (pneg a) && maybe False (λ k → leI (subI (pow2 (pw a)) 1) k && eqI (addI k 1) (pow2 (bitLenI k))) (litOf (pe b))
+  not (pneg a) && maybe False (λ k → litKeep b k && leI (subI (pow2 (pw a)) 1) k && eqI (addI k 1) (pow2 (bitLenI k))) (litOf (pe b))
 {-# COMPILE AGDA2HS maskNoop #-}
 
 nonnegP : P → P → Bool

@@ -18,19 +18,22 @@ import Data.Nat.Properties as ℕP
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; subst₂; sym)
 import Haskell.Prelude as HP
 
-open import Anamorph.C.Syntax using (CTy; Ty; COp; CAnd; EBin) renaming (bits to tbits)
+open import Anamorph.C.Syntax using (CTy; Ty; COp; CAnd; EBin; ELit) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; cast; common; CEnv)
 open import Anamorph.C.IntLaws using (lt-T; le-T; ∧-r)
 open import Anamorph.Word using (mod2; andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.BitLaws using (andN-comm; andN-assoc; andN-ones; mod2-andN; andN-<ˡ; andN-<ʳ)
 open import Anamorph.Word.Slice using (slice; and-slice)
-open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; commonTy; natP; wAnd)
+open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; commonTy; natP; wAnd; litKeep)
 open import Anamorph.C.PrintE.Sound using (Bound; module Meaning)
-open import Anamorph.C.PrintE.Sound.Base using (F-T; Shape; ufitsB; nn-fits; nn-<; fitsIn+; num-conv-sh; conv-num-sh; num-fits; fitsL-sh; fitsR-sh; fits-lt-sh; bitCut; F-ge; up)
+open import Anamorph.C.PrintE.Sound.Base using (F-T; Shape; ufitsB; nn-fits; nn-<; fitsIn+; num-conv-sh; conv-num-sh; num-fits; fitsL-sh; fitsR-sh; fits-lt-sh; bitCut; F-ge; up; pow-le)
 open import Anamorph.C.PrintE.Sound.Nat using (module NatM)
 open import Anamorph.C.PrintE.Sound.NatCases using (module NC; maxP)
-open import Anamorph.Prim using (maxI; minI)
+open import Anamorph.Prim using (maxI; minI; leI; eqI; subI; addI; pow2; bitLenI)
+open import Anamorph.Word using (bitLen)
+open import Anamorph.C.PrintE.Sound.Widen using (module WU; hand-l; handR)
+open import Anamorph.C.PrintE.Sound.Arith using (bT)
 
 -- ---------------------------------------------------------------------------
 -- Numbers
@@ -87,6 +90,10 @@ bitLow : ∀ (bop : ℕ → ℕ → ℕ) →
          mod2 n (+ bop x y) ≡ mod2 n (+ bop (mod2 n zx) (mod2 n zy))
 bitLow bop S n W x y zx zy ex ey hx hy = bitLowSel bop S n W x y zx zy ex ey hx hy (n ℕ.≤ᵇ W) refl
 
+-- (one less, of a positive number)
+sub1 : ∀ m → 0 < m → subI (+ m) (+ 1) ≡ + (m ∸ 1)
+sub1 (suc m) _ = refl
+
 -- (a number of a type fits it)
 ownSel : ∀ U → Shape U → ∀ x → x < 2 ^ ℤ.∣ tbits U ∣ → fits U (num U x) ≡ true
 ownSel .(Ty s (+ suc m)) (s , m , refl) x h = num-fits s m x h
@@ -140,6 +147,7 @@ module BC (j : ℕ) (ρ : CEnv) where
        (subst (λ U → R < 2 ^ ℤ.∣ tbits U ∣) (tcEq a b oa ob) hR)
 
   open NC j ρ using (kOf; kEq; natOf)
+  open WU j ρ using (module KL)
 
   -- (an operand's number fits its own printed type)
   ownFits : ∀ p {n v} (o : Ok n v p) → fits (pt p) (zOf p o) ≡ true
@@ -293,3 +301,44 @@ module BC (j : ℕ) (ρ : CEnv) where
                  (trans (cong (λ r → mod2 n (+ r)) (andN-comm (mod2 n (zOf b ob)) (mod2 n (zOf a oa))))
                         (cong₂ (λ u v → mod2 n (+ andN u v)) (zLow a oa) (zLow b ob)))))
                  (ufitsB (kOf b ob) R (andN-<ʳ (kOf b ob) X xb hb)))
+
+  -- x & k, k all ones over x's bits (maskNoop): x itself.
+  module MaskN {n va vb} (a b : P) (oa : Ok n va a) (ob : Ok n vb b) (ea : pneg a ≡ false) (kz : ℤ) (t : CTy) (ep : pe b ≡ ELit kz t)
+               (c : (litKeep b kz HP.&& (leI (subI (pow2 (pw a)) (+ 1)) kz HP.&& eqI (addI kz (+ 1)) (pow2 (bitLenI kz)))) ≡ true) where
+    lk : litKeep b kz ≡ true
+    lk = hand-l (litKeep b kz) _ c
+    k L : ℕ
+    k = KL.k b ob kz t ep lk
+    L = bitLen k
+    ek : kz ≡ + k
+    ek = KL.ek b ob kz t ep lk
+    c2 : (leI (subI (pow2 (pw a)) (+ 1)) kz HP.&& eqI (addI kz (+ 1)) (pow2 (bitLenI kz))) ≡ true
+    c2 = handR (litKeep b kz) _ c
+    kL : k ℕ.+ 1 ≡ 2 ^ L
+    kL = ℕP.≡ᵇ⇒≡ (k ℕ.+ 1) (2 ^ L)
+           (bT _ (subst (λ z → eqI (addI z (+ 1)) (pow2 (bitLenI z)) ≡ true) ek (handR (leI (subI (pow2 (pw a)) (+ 1)) kz) _ c2)))
+    k< : k < 2 ^ L
+    k< = subst (k <_) kL (ℕP.m<m+n k (ℕ.s≤s ℕ.z≤n))
+    kOnes : k ≡ 2 ^ L ∸ 1
+    kOnes = trans (sym (ℕP.m+n∸n≡m k 1)) (cong (_∸ 1) kL)
+    ka : ℕ
+    ka = kOf a oa
+    kaL : ka ≤ L
+    kaL = pow-le ka L (ℕP.≤-<-trans
+            (le-T (2 ^ ka ∸ 1) k (subst₂ (λ q z → leI q z ≡ true) (trans (cong (λ q → subI (pow2 q) (+ 1)) (kEq a oa)) (sub1 (2 ^ ka) (ℕP.m^n>0 2 ka))) ek
+                                   (hand-l (leI (subI (pow2 (pw a)) (+ 1)) kz) _ c2)))
+            k<)
+    xa : ℕ
+    xa = proj₁ (natOf a oa ea)
+    za : zOf a oa ≡ + xa
+    za = proj₁ (proj₂ (natOf a oa ea))
+    hxa : xa < 2 ^ L
+    hxa = up (proj₂ (proj₂ (natOf a oa ea))) kaL
+    chain : mod2 n (+ andN va vb) ≡ va
+    chain =
+      trans (cong₂ (λ u v → mod2 n (+ andN u v)) (sym (zLow a oa)) (sym (KL.low b ob kz t ep lk)))
+      (trans (sym (bitLow andN and-slice n L xa k (zOf a oa) (+ k) za refl hxa k<))
+      (trans (cong (λ r → mod2 n (+ r)) (trans (cong (andN xa) kOnes) (andN-ones L xa hxa)))
+      (trans (cong (mod2 n) (sym za)) (zLow a oa))))
+    res : Ok n (mod2 n (+ andN va vb)) a
+    res = subst (λ v → Ok n v a) (sym chain) oa

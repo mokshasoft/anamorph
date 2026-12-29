@@ -285,3 +285,30 @@ module WU (j : ℕ) (ρ : CEnv) where
     -- So: for a demand of n bits (at most 64), widened, the same value.
     widenTo-ok : ∀ {n v} p (o : Ok n v p) → n ℕ.≤ 64 → Ok n v (PE.widenTo (+ n) p)
     widenTo-ok {n} p o le = widenTo-sel p o le (32 ℕ.<ᵇ n) refl
+
+  -- A literal the printer can retype (litKeep): its number, not negative,
+  -- and that number's low n bits the value.
+  module KL {n v} (p : P) (o : Ok n v p) (kz : ℤ) (t : CTy) (ep : pe p ≡ ELit kz t) (lk : litKeep p kz ≡ true) where
+    b : ℕ
+    b = proj₁ (Ok.okPos o)
+    eb : pw p ≡ + b
+    eb = proj₂ (Ok.okPos o)
+    en : pneg p ≡ false
+    en = notF (pneg p) (hand-l (HP.not (pneg p)) _ lk)
+    r1 : (leI (+ 0) kz HP.&& (ltI kz (pow2 (pw p)) HP.&& leI (pw p) (tbits (pt p)))) ≡ true
+    r1 = handR (HP.not (pneg p)) _ lk
+    k : ℕ
+    k = proj₁ (le0 kz (hand-l (leI (+ 0) kz) _ r1))
+    ek : kz ≡ + k
+    ek = proj₂ (le0 kz (hand-l (leI (+ 0) kz) _ r1))
+    r2 : (ltI kz (pow2 (pw p)) HP.&& leI (pw p) (tbits (pt p))) ≡ true
+    r2 = handR (leI (+ 0) kz) _ r1
+    kb : k < 2 ^ b
+    kb = lt-T k (2 ^ b) (subst₂ (λ z q → ltI z (pow2 q) ≡ true) ek eb (hand-l (ltI kz (pow2 (pw p))) _ r2))
+    tyEq : t ≡ pt p
+    tyEq = trans (cong CS.tyOf (sym ep)) (Ok.okTy o)
+    bt : b ℕ.≤ ℤ.∣ tbits t ∣
+    bt = subst (λ U → b ℕ.≤ ℤ.∣ tbits U ∣) (sym tyEq)
+           (leShape (pt p) (Ok.okSh o) b (subst (λ q → leI q (tbits (pt p)) ≡ true) eb (handR (ltI kz (pow2 (pw p))) _ r2)))
+    low : mod2 n (+ k) ≡ v
+    low = Re.lowK p o k t (trans ep (cong (λ z → ELit z t) ek)) b en eb kb bt
