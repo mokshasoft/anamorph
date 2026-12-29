@@ -19,7 +19,8 @@ open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ t
 open import Data.Nat.Properties using (m^n>0; ≤-<-trans; ≤∧≢⇒<; ≡⇒≡ᵇ; <⇒<ᵇ; ≤ᵇ⇒≤; ≤⇒≤ᵇ; ^-monoʳ-≤; <-≤-trans; ≮⇒≥; m<n⇒0<n∸m; ∸-monoʳ-≤; m+n∸m≡n; +-identityʳ; ≤-trans; ≤-reflexive; <⇒≤; ≤-refl; n≤1+n; ≤-antisym)
 open import Data.Integer.Properties using (m-n≡m⊖n; ⊖-<)
 open import Data.Empty using (⊥-elim)
-open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m; m/n<m; n/1≡n; _/_; m%n≤m; _%_)
+open import Data.Nat.DivMod using (m<n⇒m%n≡m; m/n≤m; m/n<m; n/1≡n; _/_; m%n≤m; _%_; m≡m%n+[m/n]*n; m%n<n)
+import Data.Nat.Properties as ℕP
 open import Relation.Nullary using (¬_)
 import Data.Sign.Base as Sign
 open import Data.Unit.Base using (tt)
@@ -29,13 +30,13 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; CEnv; var; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; tdiv; tmod; sdivOf; isMin)
+open import Anamorph.Word using (mod2; signed; modulus; andN; tdiv; tmod; sdivOf; isMin; bitLen; bitLenF)
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
-open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
+open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T; half-<)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
 open import Anamorph.C.Syntax using (EVar; ECast; EBin; COp; CAnd)
 open import Anamorph.IR.Expr using (Reg; MkReg)
@@ -62,33 +63,66 @@ neg-le : ∀ n k → (ℤ.- (+ n) ℤ.≤ᵇ + k) ≡ true
 neg-le zero    k = refl
 neg-le (suc n) k = refl
 
--- The type litTy picks holds the number, by litTy's three tests.
-litSel : ∀ j k → k < 2 ^ 64 → ∀ b1 b2 b3 →
-         (k ℕ.<ᵇ 2 ^ j) ≡ b1 → (k ℕ.<ᵇ 2 ^ suc j) ≡ b2 → (k ℕ.<ᵇ 2 ^ 63) ≡ b3 →
-         fits (HP.if b1 then Ty true (+ suc j) else (HP.if b2 then Ty false (+ suc j)
-               else (HP.if b3 then Ty true (+ 64) else Ty false (+ 64)))) (+ k) ≡ true
-litSel j k h true  b2    b3    e1 e2 e3 = trans (cong (_∧ (k ℕ.<ᵇ 2 ^ j)) (neg-le (2 ^ j) k)) e1
-litSel j k h false true  b3    e1 e2 e3 = e2
-litSel j k h false false true  e1 e2 e3 = trans (cong (_∧ (k ℕ.<ᵇ 2 ^ 63)) (neg-le (2 ^ 63) k)) e3
-litSel j k h false false false e1 e2 e3 = T-true (k ℕ.<ᵇ 2 ^ 64) (<⇒<ᵇ h)
+-- (the second of a conjunction that holds)
+hand-r : ∀ a b → (a HP.&& b) ≡ true → b ≡ true
+hand-r true  b e = e
+hand-r false b ()
+
+-- (litTy's types, by its tests)
+LT : ℕ → Bool → Bool → Bool → Bool → Bool → CTy
+LT j b1 b2 b3 b4 b5 = HP.if b1 then Ty true (+ suc j) else (HP.if b2 then Ty false (+ suc j)
+                      else (HP.if b3 then Ty true (+ 32) else (HP.if b4 then Ty false (+ 32)
+                      else (HP.if b5 then Ty true (+ 64) else Ty false (+ 64)))))
+
+-- The type litTy picks holds the number, by litTy's tests.
+litSel : ∀ j k → k < 2 ^ 64 → ∀ b1 b2 b3 b4 b5 →
+         (k ℕ.<ᵇ 2 ^ j) ≡ b1 → (k ℕ.<ᵇ 2 ^ suc j) ≡ b2 → ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 31)) ≡ b3 →
+         ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 32)) ≡ b4 → (k ℕ.<ᵇ 2 ^ 63) ≡ b5 →
+         fits (LT j b1 b2 b3 b4 b5) (+ k) ≡ true
+litSel j k h true  b2    b3    b4    b5    e1 e2 e3 e4 e5 = trans (cong (_∧ (k ℕ.<ᵇ 2 ^ j)) (neg-le (2 ^ j) k)) e1
+litSel j k h false true  b3    b4    b5    e1 e2 e3 e4 e5 = e2
+litSel j k h false false true  b4    b5    e1 e2 e3 e4 e5 =
+  trans (cong (_∧ (k ℕ.<ᵇ 2 ^ 31)) (neg-le (2 ^ 31) k)) (hand-r (j ℕ.<ᵇ 31) (k ℕ.<ᵇ 2 ^ 31) e3)
+litSel j k h false false false true  b5    e1 e2 e3 e4 e5 = hand-r (j ℕ.<ᵇ 31) (k ℕ.<ᵇ 2 ^ 32) e4
+litSel j k h false false false false true  e1 e2 e3 e4 e5 = trans (cong (_∧ (k ℕ.<ᵇ 2 ^ 63)) (neg-le (2 ^ 63) k)) e5
+litSel j k h false false false false false e1 e2 e3 e4 e5 = T-true (k ℕ.<ᵇ 2 ^ 64) (<⇒<ᵇ h)
 
 -- So: the literal litTy types holds k (int of suc j bits).
 litFits : ∀ j k → k < 2 ^ 64 → fits (litTy (+ suc j) (+ k)) (+ k) ≡ true
-litFits j k h = litSel j k h (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) (k ℕ.<ᵇ 2 ^ 63) refl refl refl
+litFits j k h = litSel j k h (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 31)) ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 32)) (k ℕ.<ᵇ 2 ^ 63) refl refl refl refl refl
 
 -- And its number, read back at that type, is k: the literal means k.
-litNumSel : ∀ j k → (h : k < 2 ^ 64) → ∀ b1 b2 b3 →
-            (e1 : (k ℕ.<ᵇ 2 ^ j) ≡ b1) → (e2 : (k ℕ.<ᵇ 2 ^ suc j) ≡ b2) → (e3 : (k ℕ.<ᵇ 2 ^ 63) ≡ b3) →
-            let t = HP.if b1 then Ty true (+ suc j) else (HP.if b2 then Ty false (+ suc j)
-                    else (HP.if b3 then Ty true (+ 64) else Ty false (+ 64)))
-            in num t (conv t (+ k)) ≡ + k
-litNumSel j k h true  b2    b3    e1 e2 e3 = num-conv true  j  (+ k) (litSel j k h true  b2    b3    e1 e2 e3)
-litNumSel j k h false true  b3    e1 e2 e3 = num-conv false j  (+ k) (litSel j k h false true  b3    e1 e2 e3)
-litNumSel j k h false false true  e1 e2 e3 = num-conv true  63 (+ k) (litSel j k h false false true  e1 e2 e3)
-litNumSel j k h false false false e1 e2 e3 = num-conv false 63 (+ k) (litSel j k h false false false e1 e2 e3)
+litNumSel : ∀ j k → (h : k < 2 ^ 64) → ∀ b1 b2 b3 b4 b5 →
+            (e1 : (k ℕ.<ᵇ 2 ^ j) ≡ b1) → (e2 : (k ℕ.<ᵇ 2 ^ suc j) ≡ b2) → (e3 : ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 31)) ≡ b3) →
+            (e4 : ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 32)) ≡ b4) → (e5 : (k ℕ.<ᵇ 2 ^ 63) ≡ b5) →
+            num (LT j b1 b2 b3 b4 b5) (conv (LT j b1 b2 b3 b4 b5) (+ k)) ≡ + k
+litNumSel j k h true  b2    b3    b4    b5    e1 e2 e3 e4 e5 = num-conv true  j  (+ k) (litSel j k h true  b2 b3 b4 b5 e1 e2 e3 e4 e5)
+litNumSel j k h false true  b3    b4    b5    e1 e2 e3 e4 e5 = num-conv false j  (+ k) (litSel j k h false true b3 b4 b5 e1 e2 e3 e4 e5)
+litNumSel j k h false false true  b4    b5    e1 e2 e3 e4 e5 = num-conv true  31 (+ k) (litSel j k h false false true b4 b5 e1 e2 e3 e4 e5)
+litNumSel j k h false false false true  b5    e1 e2 e3 e4 e5 = num-conv false 31 (+ k) (litSel j k h false false false true b5 e1 e2 e3 e4 e5)
+litNumSel j k h false false false false true  e1 e2 e3 e4 e5 = num-conv true  63 (+ k) (litSel j k h false false false false true e1 e2 e3 e4 e5)
+litNumSel j k h false false false false false e1 e2 e3 e4 e5 = num-conv false 63 (+ k) (litSel j k h false false false false false e1 e2 e3 e4 e5)
 
 litNum : ∀ j k → k < 2 ^ 64 → num (litTy (+ suc j) (+ k)) (conv (litTy (+ suc j) (+ k)) (+ k)) ≡ + k
-litNum j k h = litNumSel j k h (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) (k ℕ.<ᵇ 2 ^ 63) refl refl refl
+litNum j k h = litNumSel j k h (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 31)) ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 32)) (k ℕ.<ᵇ 2 ^ 63) refl refl refl refl refl
+
+-- ---------------------------------------------------------------------------
+-- Bit lengths
+
+-- (n is below 2 to its bit length, the fuel f at least n)
+bitLenF-< : ∀ f n → n ℕ.≤ f → n < 2 ^ bitLenF f n
+bitLenF-< zero    zero    le = ℕ.s≤s ℕ.z≤n
+bitLenF-< (suc f) zero    le = ℕ.s≤s ℕ.z≤n
+bitLenF-< (suc f) (suc m) (ℕ.s≤s le) =
+  ≤-trans (≤-reflexive (cong suc (trans (m≡m%n+[m/n]*n (suc m) 2) (ℕP.+-comm (suc m % 2) (suc m / 2 ℕ.* 2)))))
+    (≤-trans (≤-reflexive (sym (ℕP.+-suc (suc m / 2 ℕ.* 2) (suc m % 2))))
+    (≤-trans (ℕP.+-monoʳ-≤ (suc m / 2 ℕ.* 2) (m%n<n (suc m) 2))
+      (≤-trans (≤-reflexive (ℕP.+-comm (suc m / 2 ℕ.* 2) 2))
+        (≤-trans (ℕP.*-monoˡ-≤ 2 (bitLenF-< f (suc m / 2) (≤-trans (ℕP.≤-pred (m/n<m (suc m) 2 (ℕ.s≤s (ℕ.s≤s ℕ.z≤n)))) le)))
+          (≤-reflexive (ℕP.*-comm (2 ^ bitLenF f (suc m / 2)) 2))))))
+
+bitLen-< : ∀ n → n < 2 ^ bitLen n
+bitLen-< n = bitLenF-< n n ≤-refl
 
 -- ---------------------------------------------------------------------------
 -- Constants
@@ -130,6 +164,10 @@ const-pt ib w n h = cong (litTy ib) (modW w n h)
 -- (a value of w bits fits the unsigned type of w bits)
 ufits : ∀ w n → n < 2 ^ bits w → fits (Ty false (wBits w)) (+ n) ≡ true
 ufits w n h = T-true (n ℕ.<ᵇ 2 ^ ℤ.∣ wBits w ∣) (<⇒<ᵇ (subst (λ b → n < 2 ^ b) (sym (cong ℤ.∣_∣ (wBits-ok w))) h))
+
+-- (a number below 2^b fits the unsigned type of b bits)
+ufitsB : ∀ b n → n < 2 ^ b → fits (Ty false (+ b)) (+ n) ≡ true
+ufitsB b n h = T-true (n ℕ.<ᵇ 2 ^ b) (<⇒<ᵇ h)
 
 -- (a false test, as the order it gives)
 F-ge : ∀ x a → (x ℕ.<ᵇ a) ≡ false → a ℕ.≤ x
@@ -327,15 +365,21 @@ promSh j s m false = s , m , refl
 promote-sh : ∀ j s m → Shape (promote (+ suc j) (Ty s (+ suc m)))
 promote-sh j s m = subst Shape (sym (promote-eq j s (suc m))) (promSh j s m (m ℕ.<ᵇ j))
 
-litSh : ∀ j b1 b2 b3 → Shape (HP.if b1 then Ty true (+ suc j) else (HP.if b2 then Ty false (+ suc j)
-                              else (HP.if b3 then Ty true (+ 64) else Ty false (+ 64))))
-litSh j true  b2    b3    = true , j , refl
-litSh j false true  b3    = false , j , refl
-litSh j false false true  = true , 63 , refl
-litSh j false false false = false , 63 , refl
+litSh : ∀ j b1 b2 b3 b4 b5 → Shape (LT j b1 b2 b3 b4 b5)
+litSh j true  b2    b3    b4    b5    = true , j , refl
+litSh j false true  b3    b4    b5    = false , j , refl
+litSh j false false true  b4    b5    = true , 31 , refl
+litSh j false false false true  b5    = false , 31 , refl
+litSh j false false false false true  = true , 63 , refl
+litSh j false false false false false = false , 63 , refl
 
 lit-sh : ∀ j k → Shape (litTy (+ suc j) (+ k))
-lit-sh j k = litSh j (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) (k ℕ.<ᵇ 2 ^ 63)
+lit-sh j k = litSh j (k ℕ.<ᵇ 2 ^ j) (k ℕ.<ᵇ 2 ^ suc j) ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 31)) ((j ℕ.<ᵇ 31) HP.&& (k ℕ.<ᵇ 2 ^ 32)) (k ℕ.<ᵇ 2 ^ 63)
+
+-- (any literal's type is shaped: a negative number has the last one's)
+litTySh : ∀ {j} kz → Shape (litTy (+ suc j) kz)
+litTySh {j} (+ k)      = lit-sh j k
+litTySh {j} -[1+ k ]   = litSh j true false false false false
 
 -- (1 is below 2^(k+1))
 one< : ∀ k → 1 < 2 ^ suc k
@@ -395,6 +439,54 @@ opvalR .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) y v e h
   trans (cong (λ z → num (common (Ty s (+ suc m)) (Ty t (+ suc k))) (conv (common (Ty s (+ suc m)) (Ty t (+ suc k))) z)) e)
         (num-conv-sh (common (Ty s (+ suc m)) (Ty t (+ suc k))) (common-sh _ _ (s , m , refl) (t , k , refl)) (+ v)
                      (common-fitsR s t m k v (subst (λ z → fits (Ty t (+ suc k)) z ≡ true) e (num-fits t k y h))))
+
+-- (the printer's common type is C's, on shaped types)
+cty2 : ∀ A B → Shape A → Shape B → commonTy A B ≡ common A B
+cty2 .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) = commonTy-eq s (suc m) t (suc k)
+
+-- (a number that fits the second, not negative, fits the common type)
+fitsR-sh : ∀ A B → Shape A → Shape B → ∀ x → fits B (+ x) ≡ true → fits (common A B) (+ x) ≡ true
+fitsR-sh .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) x h = common-fitsR s t m k x h
+
+fitsL-sh : ∀ A B → Shape A → Shape B → ∀ x → fits A (+ x) ≡ true → fits (common A B) (+ x) ≡ true
+fitsL-sh .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) x h = common-fitsL s t m k x h
+
+-- (a number that fits a type is below 2^ its bits)
+fitsLt : ∀ s m x → fits (Ty s (+ suc m)) (+ x) ≡ true → x < 2 ^ suc m
+fitsLt false m x h = lt-T x (2 ^ suc m) (∧-r h)
+fitsLt true  m x h = half-< m x (lt-T x (2 ^ m) (∧-r h))
+
+fits-lt-sh : ∀ U → Shape U → ∀ x → fits U (+ x) ≡ true → x < 2 ^ ℤ.∣ tbits U ∣
+fits-lt-sh .(Ty s (+ suc m)) (s , m , refl) x h = fitsLt s m x h
+
+-- (a smaller number, not negative, fits too)
+fitsMono : ∀ s m x y → fits (Ty s (+ suc m)) (+ x) ≡ true → y ℕ.≤ x → fits (Ty s (+ suc m)) (+ y) ≡ true
+fitsMono false m x y h le = T-true (y ℕ.<ᵇ 2 ^ suc m) (<⇒<ᵇ (ℕP.≤-<-trans le (lt-T x (2 ^ suc m) (∧-r h))))
+fitsMono true  m x y h le =
+  trans (cong (_∧ (y ℕ.<ᵇ 2 ^ m)) (neg-le (2 ^ m) y)) (T-true (y ℕ.<ᵇ 2 ^ m) (<⇒<ᵇ (ℕP.≤-<-trans le (lt-T x (2 ^ m) (∧-r h)))))
+
+fits-mono-sh : ∀ U → Shape U → ∀ x y → fits U (+ x) ≡ true → y ℕ.≤ x → fits U (+ y) ≡ true
+fits-mono-sh .(Ty s (+ suc m)) (s , m , refl) x y h le = fitsMono s m x y h le
+
+-- (one less is less)
+pred< : ∀ n → 0 < n → n ∸ 1 < n
+pred< (suc n) _ = ℕP.n<1+n n
+
+-- (x < y: x at most y less one)
+lt-pred : ∀ x y → x < y → x ℕ.≤ y ∸ 1
+lt-pred x (suc y) (ℕ.s≤s h) = h
+
+-- (2^a less one below 2^b: a is at most b)
+pow-le : ∀ a b → 2 ^ a ∸ 1 < 2 ^ b → a ℕ.≤ b
+pow-le a b h = ≮⇒≥ (λ ba → ℕP.<-irrefl refl (ℕP.<-≤-trans h (lt-pred (2 ^ b) (2 ^ a) (ℕP.^-monoʳ-< 2 (ℕ.s≤s (ℕ.s≤s ℕ.z≤n)) ba))))
+
+-- (2^(m+1) less one, as the printer computes it)
+mask-eq : ∀ m → (+ (2 ^ suc m) ℤ.- + 1) ≡ + (2 ^ suc m ∸ 1)
+mask-eq m = trans (m-n≡m⊖n (2 ^ suc m) 1) (ℤP.⊖-≥ (m^n>0 2 (suc m)))
+
+-- (a pattern of a shaped type, its number converted back)
+conv-num-sh : ∀ U → Shape U → ∀ x → x < 2 ^ ℤ.∣ tbits U ∣ → conv U (num U x) ≡ x
+conv-num-sh .(Ty s (+ suc m)) (s , m , refl) x h = conv-num s m x h
 
 -- (no number is below itself)
 ltb-irr : ∀ m → (m ℕ.<ᵇ m) ≡ false

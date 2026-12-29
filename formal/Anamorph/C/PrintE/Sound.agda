@@ -30,9 +30,10 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; tmod; sdivOf; sdiv; smod)
+open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; tmod; sdivOf; sdiv; smod; bitLen)
 open import Data.Nat.Base using (_/_)
-open import Data.Nat.Properties using (m^n≢0)
+open import Data.Nat.Properties using (m^n≢0; m^n>0)
+import Data.Nat.Properties as ℕP
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.Word.Slice using (slice)
@@ -46,7 +47,7 @@ open import Anamorph.C.Syntax using (ELit; ELoad)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.EvalI.Model using (modI-pos; pow2-pos)
-open import Anamorph.Prim using (modI; pow2; leI; eqI)
+open import Anamorph.Prim using (modI; pow2; leI; eqI; bitLenI)
 
 open import Anamorph.C.PrintE.Sound.Base
 
@@ -77,15 +78,15 @@ module Meaning (j : ℕ) (ρ : CEnv) where
 
   -- A literal of a value of w bits.
   lit-ok : ∀ w n → (h : n < 2 ^ bits w) →
-           Ok (bits w) n (MkP (ELit (+ n) (litTy (+ suc j) (+ n))) (litTy (+ suc j) (+ n)) false (wBits w))
+           Ok (bits w) n (MkP (ELit (+ n) (litTy (+ suc j) (+ n))) (litTy (+ suc j) (+ n)) false (bitLenI (+ n)))
   lit-ok w n h = ok refl (conv (litTy (+ suc j) (+ n)) (+ n)) refl
                     (trans (cong (mod2 (bits w)) (litNum j n (below64 w n h))) (mod2-id (bits w) h))
-                    (trans (cong (fits (Ty false (wBits w))) (litNum j n (below64 w n h))) (ufits w n h))
-                    (lit-sh j n) (bits w , wBits-ok w) (mod2-< ℤ.∣ tbits (litTy (+ suc j) (+ n)) ∣ (+ n))
+                    (trans (cong (fits (Ty false (+ bitLen n))) (litNum j n (below64 w n h))) (ufitsB (bitLen n) n (bitLen-< n)))
+                    (lit-sh j n) (bitLen n , refl) (mod2-< ℤ.∣ tbits (litTy (+ suc j) (+ n)) ∣ (+ n))
 
   -- So a typed constant (the IR's value of Const w (+ n) is n).
   const-ok : ∀ w n → (h : n < 2 ^ bits w) → Ok (bits w) n (constP (+ suc j) w (+ n))
-  const-ok w n h = subst (λ z → Ok (bits w) n (MkP (ELit z (litTy (+ suc j) z)) (litTy (+ suc j) z) false (wBits w)))
+  const-ok w n h = subst (λ z → Ok (bits w) n (MkP (ELit z (litTy (+ suc j) z)) (litTy (+ suc j) z) false (bitLenI z)))
                          (sym (modW w n h)) (lit-ok w n h)
 
   -- (the variable's pattern at its width is u)
@@ -375,20 +376,90 @@ module Meaning (j : ℕ) (ρ : CEnv) where
     subst (λ z → ℤ.∣ z ∣ ℕ.≤ suc m) (sym (proj₂ (Ok.okPos o)))
           (le-T (proj₁ (Ok.okPos o)) (suc m) (subst (λ z → leI z (+ suc m) ≡ true) (proj₂ (Ok.okPos o)) y))
 
+  -- ---------------------------------------------------------------------------
+  -- The value & (2^(m+1) - 1): its low m + 1 bits, exactly (the mask a
+  -- literal of the type C gives it)
+
+  MASKk : ℕ → ℤ → P → P
+  MASKk m kz a = MkP (EBin CAnd (pe a) (ELit kz (litTy (+ suc j) kz))) (commonTy (pt a) (litTy (+ suc j) kz)) false (+ suc m)
+
+  module Mask (m : ℕ) (v : ℕ) (a : P) (m64 : suc m < 64) (o : Ok (suc m) v a) where
+    K : ℕ
+    K = 2 ^ suc m ∸ 1
+    L : CTy
+    L = litTy (+ suc j) (+ K)
+    A : CTy
+    A = CS.tyOf (pe a)
+    TT : CTy
+    TT = common A L
+    bT : ℕ
+    bT = ℤ.∣ tbits TT ∣
+    shA : Shape A
+    shA = shTA a o
+    shL : Shape L
+    shL = lit-sh j K
+    shT : Shape TT
+    shT = common-sh A L shA shL
+    kLt : K < 2 ^ suc m
+    kLt = pred< (2 ^ suc m) (m^n>0 2 (suc m))
+    k64 : K < 2 ^ 64
+    k64 = up kLt (<⇒≤ m64)
+    kT : fits TT (+ K) ≡ true
+    kT = fitsR-sh A L shA shL K (litFits j K k64)
+    kbT : K < 2 ^ bT
+    kbT = fits-lt-sh TT shT K kT
+    mle : suc m ℕ.≤ bT
+    mle = pow-le (suc m) bT kbT
+    za : ℤ
+    za = num A (Ok.okX o)
+    -- (the result)
+    R0 : ℕ
+    R0 = andN (conv TT (num TT (cast TT A (Ok.okX o)))) (conv TT (num TT (cast TT L (conv L (+ K)))))
+    ev : CS.eval (EBin CAnd (pe a) (ELit (+ K) L)) ≡ just R0
+    ev = cong (λ q → q >>= λ x → just (andN (conv TT (num TT (cast TT A x))) (conv TT (num TT (cast TT L (conv L (+ K))))))) (Ok.okEv o)
+    lowA : mod2 (suc m) za ≡ v
+    lowA = trans (cong (λ U → mod2 (suc m) (num U (Ok.okX o))) (Ok.okTy o)) (Ok.okLow o)
+    r-v : R0 ≡ v
+    r-v = trans (cong₂ andN (conv-num-sh TT shT (cast TT A (Ok.okX o)) (mod2-< bT za))
+                            (trans (conv-num-sh TT shT (cast TT L (conv L (+ K))) (mod2-< bT (num L (conv L (+ K)))))
+                                   (trans (cong (mod2 bT) (litNum j K k64)) (mod2-id bT kbT))))
+          (trans (sym (mod2-andN (suc m) (mod2 bT za)))
+          (trans (mod2-mod2ℤ mle za) lowA))
+    vK : v ℕ.≤ K
+    vK = lt-pred v (2 ^ suc m) (ok-< o)
+    vT : fits TT (+ v) ≡ true
+    vT = fits-mono-sh TT shT K v kT vK
+    vbT : v < 2 ^ bT
+    vbT = fits-lt-sh TT shT v vT
+    numV : num TT v ≡ + v
+    numV = trans (cong (num TT) (sym (mod2-id bT vbT))) (num-conv-sh TT shT (+ v) vT)
+    ptEq2 : commonTy (pt a) L ≡ TT
+    ptEq2 = trans (cty2 (pt a) L (Ok.okSh o) shL) (cong (λ U → common U L) (sym (Ok.okTy o)))
+    numR : num (commonTy (pt a) L) R0 ≡ + v
+    numR = trans (cong₂ num ptEq2 r-v) numV
+    mask-ok : Exact (suc m) v (MASKk m (+ K) a)
+    mask-ok =
+      ok (sym ptEq2) R0 ev
+         (trans (cong (mod2 (suc m)) numR) (mod2-id (suc m) (ok-< o)))
+         (trans (cong (fits (Ty false (+ suc m))) numR) (ufitsB (suc m) v (ok-< o)))
+         (subst Shape (sym ptEq2) shT) (suc m , refl)
+         (subst (λ U → R0 < 2 ^ ℤ.∣ tbits U ∣) (sym ptEq2) (subst (_< 2 ^ bT) (sym r-v) vbT))
+      , numR
+
   exactSel : 1 ℕ.≤ j → ∀ m v a (o : Ok (suc m) v a) → ∀ b → (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) ≡ b →
-             ∀ b2 → eqI (+ suc m) (+ 1) ≡ b2 →
-             Exact (suc m) v (HP.if b then a else (HP.if b2 then AND1 a
+             ∀ b2 → (m ℕ.<ᵇ 63) ≡ b2 →
+             Exact (suc m) v (HP.if b then a else (HP.if b2 then MASKk m (+ (2 ^ suc m) ℤ.- + 1) a
                                 else MkP (ECast (tU m) (pe a)) (promote (+ suc j) (tU m)) false (+ suc m)))
   exactSel j1 m v a o true e b2 e2 =
     o , exact-keep o (proj₁ (andSplit (pneg a) (leI (pw a) (+ suc m)) e))
                      (pwLe m a o (proj₂ (andSplit (pneg a) (leI (pw a) (+ suc m)) e)))
-  exactSel j1 zero    v a o false e true  e2 = and1-ok j1 v a o , trans (numPT j1 v a o) (cong +_ (x1-v j1 v a o))
-  exactSel j1 (suc m) v a o false e true  ()
-  exactSel j1 m       v a o false e false e2 = castU-ok m v a o , numX m v a o
+  exactSel j1 m v a o false e true  e2 =
+    subst (λ kz → Exact (suc m) v (MASKk m kz a)) (sym (mask-eq m)) (Mask.mask-ok m v a (ℕ.s≤s (lt-T m 63 e2)) o)
+  exactSel j1 m v a o false e false e2 = castU-ok m v a o , numX m v a o
 
   -- So exactP prints the value, exactly.
   exact-ok : 1 ℕ.≤ j → ∀ m v a → Ok (suc m) v a → Exact (suc m) v (exactP (+ suc j) (+ suc m) a)
-  exact-ok j1 m v a o = exactSel j1 m v a o (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) refl (eqI (+ suc m) (+ 1)) refl
+  exact-ok j1 m v a o = exactSel j1 m v a o (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) refl (m ℕ.<ᵇ 63) refl
 
   -- ---------------------------------------------------------------------------
   -- Comparisons: int, 0 or 1
@@ -731,15 +802,21 @@ module Meaning (j : ℕ) (ρ : CEnv) where
                    (subst Shape (sym (ctyEq (pt a) (Static.stSh sa))) (common-sh (pt a) INT (Static.stSh sa) (true , j , refl)))
                    (1 , refl)
 
+  maskSt : ∀ m kz a → Static a → Static (MASKk m kz a)
+  maskSt m kz a sa =
+    st (trans (cong (λ U → common U (litTy (+ suc j) kz)) (Static.stTy sa)) (sym (cty2 (pt a) (litTy (+ suc j) kz) (Static.stSh sa) (litTySh kz))))
+       (subst Shape (sym (cty2 (pt a) (litTy (+ suc j) kz) (Static.stSh sa) (litTySh kz))) (common-sh (pt a) (litTy (+ suc j) kz) (Static.stSh sa) (litTySh kz)))
+       (suc m , refl)
+
   exactStSel : ∀ m a → Static a → ∀ b b2 →
-               Static (HP.if b then a else (HP.if b2 then AND1 a
+               Static (HP.if b then a else (HP.if b2 then MASKk m (+ (2 ^ suc m) ℤ.- + 1) a
                          else MkP (ECast (tU m) (pe a)) (promote (+ suc j) (tU m)) false (+ suc m)))
   exactStSel m a sa true  b2    = sa
-  exactStSel m a sa false true  = and1St a sa
+  exactStSel m a sa false true  = maskSt m _ a sa
   exactStSel m a sa false false = st (sym (promote-eq j false (suc m))) (promote-sh j false m) (suc m , refl)
 
   exactSt : ∀ m a → Static a → Static (exactP (+ suc j) (+ suc m) a)
-  exactSt m a sa = exactStSel m a sa (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) (eqI (+ suc m) (+ 1))
+  exactSt m a sa = exactStSel m a sa (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) (m ℕ.<ᵇ 63)
 
   -- &&, ||: the right operand only when C evaluates it
   land-0 : 1 ℕ.≤ j → ∀ {n} qa qb → Exact n 0 qa → Ok 1 (bool false) (MkP (EBin CLAnd (pe qa) (pe qb)) INT false (+ 1))
