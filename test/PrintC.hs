@@ -10,7 +10,7 @@
 -- where the IR has no value (division by zero, Unk), the C is not run.
 module PrintC (printTests) where
 
-import           Anamorph.C.PrintE (PCfg(MkPCfg), pe, prE)
+import           Anamorph.C.PrintE (PCfg(MkPCfg), pe, prD)
 import           Data.Char (isDigit)
 import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
@@ -323,13 +323,17 @@ instance Arbitrary EBatch where
       pure (T.SomeExpr e, T.bitsW w)
     EBatch . (,) es <$> vectorOf 6 genVals
 
+-- (each expression printed where only its low d bits are wanted, d at
+-- most its width: what is printed has those bits right)
 propPrintE :: EBatch -> Property
 propPrintE (EBatch (es, vss)) = forAll (M.fromList <$> mapM (\(v, _) -> (,) v <$> elements [Unsigned, Signed]) vars) $ \sg ->
+  forAll (vectorOf (length es) (elements [1, 8, 16, 32, 64])) $ \ds ->
   let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed)
-      printed = [ (Lo.exact e, n, ceText 32 (pe p)) | (T.SomeExpr e, n) <- es, Just p <- [prE cfg (toU e)] ]
-      text n t = if n == 64 then "(uint64_t)" ++ t else "((uint64_t)" ++ t ++ " & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"
+      printed = [ (Lo.exact e, d, ceText 32 (pe p)) | ((T.SomeExpr e, n), d0) <- zip es ds, let d = min n d0
+                                                   , Just p <- [prD cfg (toInteger d) (toU e)] ]
+      text n t = if n == 64 then "(uint64_t)(" ++ t ++ ")" else "((uint64_t)(" ++ t ++ ") & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"
   in counterexample (show (length printed) ++ " printed") $
-       runTexts False sg [] [ (e, 64) | (e, _, _) <- printed ] [ text n t | (_, n, t) <- printed ] vss
+       runTexts False sg [] [ (if n == 64 then e else Bin And e (Const (2 ^ n - 1)), 64) | (e, n, _) <- printed ] [ text n t | (_, n, t) <- printed ] vss
 
 -- ---------------------------------------------------------------------------
 -- Accesses to arrays and records at fixed addresses
