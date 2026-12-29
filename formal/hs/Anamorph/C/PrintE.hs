@@ -706,10 +706,22 @@ sRelL ib n a b
           (not (pneg a) && not (pneg b) || sgn (commonTy (pt a) (pt b)))
       then a else signedP ib n a
 
+sKeep :: Integer -> Integer -> P -> P
+sKeep ib n a = if sNum a n then a else signedP ib n a
+
+sOp :: Integer -> Integer -> P -> P -> P
+sOp ib n a b
+  = if
+      sNum (sKeep ib n a) n &&
+        sNum (sKeep ib n b) n &&
+          (not (pneg (sKeep ib n a)) && not (pneg (sKeep ib n b)) ||
+             sgn (commonTy (pt (sKeep ib n a)) (pt (sKeep ib n b))))
+      then sKeep ib n a else sRelL ib n a b
+
 relP :: Integer -> Integer -> COp -> Bool -> P -> P -> P
 relP ib n o sg a b
   = if sg then
-      truthP ib (EBin o (pe (sRelL ib n a b)) (pe (sRelL ib n b a))) else
+      truthP ib (EBin o (pe (sOp ib n a b)) (pe (sOp ib n b a))) else
       truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
 
 wB :: Expr -> Integer

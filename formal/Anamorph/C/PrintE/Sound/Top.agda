@@ -48,7 +48,7 @@ open import Data.Unit.Base using (tt; ⊤)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<)
 
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
-open import Anamorph.C.PrintE using (prD; dLeft; wB; arithP; shrK; asSigned; sRelL; negP; invP; sdivP; pneg; pw; pib)
+open import Anamorph.C.PrintE using (prD; dLeft; wB; arithP; shrK; asSigned; sOp; negP; invP; sdivP; pneg; pw; pib)
 import Anamorph.C.PrintE as PE
 open import Anamorph.Prim using (minI; bitLenI; andI)
 open import Anamorph.C.PrintE.Sound.Static using (module ST)
@@ -239,7 +239,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
 
   open ST j ρ pT32 pT64 using (arithSt; constSt; divPSt; shrKSt; sarSt; negPSt; invPSt)
   open OpsM j ρ pT32 pT64 using (arithAdd-ok; subP-ok; mulP-ok; andP-ok; arithXor-ok; module OrO)
-  open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn-ok)
+  open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn2-ok)
   open UM j ρ using (module NP)
   open NP pT32 pT64 using (negP-ok; invP-ok)
 
@@ -764,15 +764,15 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   -- (signed: of the values as signed numbers of the width)
   relS : ∀ o cop → relC o ≡ HM.Just (cop HT., true) → ∀ m va vb pa pb → Ok (suc m) va pa → Ok (suc m) vb pb →
          ∀ r → IM.relOp o (suc m) va vb ≡ just r →
-         Ok 1 (bool r) (truthP (+ suc j) (EBin cop (pe (sRelL (+ suc j) (+ suc m) pa pb)) (pe (sRelL (+ suc j) (+ suc m) pb pa))))
+         Ok 1 (bool r) (truthP (+ suc j) (EBin cop (pe (sOp (+ suc j) (+ suc m) pa pb)) (pe (sOp (+ suc j) (+ suc m) pb pa))))
   relS Lt cop refl m va vb pa pb oa ob _ refl =
-    relSgn-ok CLt ℤ._<ᵇ_ (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
+    relSgn2-ok CLt ℤ._<ᵇ_ (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
   relS Gt cop refl m va vb pa pb oa ob _ refl =
-    relSgn-ok CGt (λ x y → y ℤ.<ᵇ x) (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
+    relSgn2-ok CGt (λ x y → y ℤ.<ᵇ x) (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
   relS Le cop refl m va vb pa pb oa ob _ refl =
-    relSgn-ok CLe ℤ._≤ᵇ_ (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
+    relSgn2-ok CLe ℤ._≤ᵇ_ (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
   relS Ge cop refl m va vb pa pb oa ob _ refl =
-    relSgn-ok CGe (λ x y → y ℤ.≤ᵇ x) (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
+    relSgn2-ok CGe (λ x y → y ℤ.≤ᵇ x) (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob
   relS Eq       cop () m va vb pa pb oa ob r q
   relS Ne       cop () m va vb pa pb oa ob r q
   relS ULt      cop () m va vb pa pb oa ob r q

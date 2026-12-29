@@ -540,3 +540,39 @@ module FM (j : ℕ) (ρ : CEnv) (j6 : 6 ≤ j)
               Ok 1 (bool (rel (signed (suc m) va) (signed (suc m) vb)))
                  (PE.truthP (+ suc j) (EBin cop (pe (PE.sRelL (+ suc j) (+ suc m) a b)) (pe (PE.sRelL (+ suc j) (+ suc m) b a))))
   relSgn-ok cop rel arC eb tb m va vb a b oa ob = relSel cop rel arC eb tb m va vb a b oa ob _ refl _ refl
+
+  -- Each operand cast only where it is not a signed number of n bits (sOp)
+  keepSel : ∀ m va a → Ok (suc m) va a → ∀ c → PE.sNum a (+ suc m) ≡ c →
+            Ok (suc m) va (HP.if c then a else PE.signedP (+ suc j) (+ suc m) a)
+  keepSel m va a oa true  e = oa
+  keepSel m va a oa false e = castS-ok m va a oa
+
+  keepOk : ∀ m va a → Ok (suc m) va a → Ok (suc m) va (PE.sKeep (+ suc j) (+ suc m) a)
+  keepOk m va a oa = keepSel m va a oa (PE.sNum a (+ suc m)) refl
+
+  relSel2 : ∀ (cop : COp) (rel : ℤ → ℤ → Bool) →
+            (∀ C x y → CS.arith cop C x y ≡ just (CS.truth (rel x y))) →
+            (∀ X Y → CS.evalBin cop X Y ≡ CS.both cop X Y) →
+            (∀ X Y → CS.tyBin cop X Y ≡ INT) →
+            ∀ m va vb a b (oa : Ok (suc m) va a) (ob : Ok (suc m) vb b) →
+            ∀ c → TestR m (PE.sKeep (+ suc j) (+ suc m) a) (PE.sKeep (+ suc j) (+ suc m) b) ≡ c →
+            ∀ c' → TestR m (PE.sKeep (+ suc j) (+ suc m) b) (PE.sKeep (+ suc j) (+ suc m) a) ≡ c' →
+            Ok 1 (bool (rel (signed (suc m) va) (signed (suc m) vb)))
+               (PE.truthP (+ suc j) (EBin cop (pe (HP.if c then PE.sKeep (+ suc j) (+ suc m) a else PE.sRelL (+ suc j) (+ suc m) a b))
+                                              (pe (HP.if c' then PE.sKeep (+ suc j) (+ suc m) b else PE.sRelL (+ suc j) (+ suc m) b a))))
+  relSel2 cop rel arC eb tb m va vb a b oa ob true  e true  e' =
+    Kept.relK (PE.sKeep (+ suc j) (+ suc m) a) (PE.sKeep (+ suc j) (+ suc m) b) (keepOk m va a oa) (keepOk m vb b ob) e cop rel arC eb tb
+  relSel2 cop rel arC eb tb m va vb a b oa ob false e false e' = relSgn-ok cop rel arC eb tb m va vb a b oa ob
+  relSel2 cop rel arC eb tb m va vb a b oa ob true  e false e' =
+    ⊥-elim (ft (trans (sym e') (trans (sym (testSym m (PE.sKeep (+ suc j) (+ suc m) a) (PE.sKeep (+ suc j) (+ suc m) b) (Ok.okSh (keepOk m va a oa)) (Ok.okSh (keepOk m vb b ob)))) e)))
+  relSel2 cop rel arC eb tb m va vb a b oa ob false e true  e' =
+    ⊥-elim (ft (trans (sym e) (trans (testSym m (PE.sKeep (+ suc j) (+ suc m) a) (PE.sKeep (+ suc j) (+ suc m) b) (Ok.okSh (keepOk m va a oa)) (Ok.okSh (keepOk m vb b ob))) e')))
+
+  relSgn2-ok : ∀ (cop : COp) (rel : ℤ → ℤ → Bool) →
+               (∀ C x y → CS.arith cop C x y ≡ just (CS.truth (rel x y))) →
+               (∀ X Y → CS.evalBin cop X Y ≡ CS.both cop X Y) →
+               (∀ X Y → CS.tyBin cop X Y ≡ INT) →
+               ∀ m va vb a b (oa : Ok (suc m) va a) (ob : Ok (suc m) vb b) →
+               Ok 1 (bool (rel (signed (suc m) va) (signed (suc m) vb)))
+                  (PE.truthP (+ suc j) (EBin cop (pe (PE.sOp (+ suc j) (+ suc m) a b)) (pe (PE.sOp (+ suc j) (+ suc m) b a))))
+  relSgn2-ok cop rel arC eb tb m va vb a b oa ob = relSel2 cop rel arC eb tb m va vb a b oa ob _ refl _ refl

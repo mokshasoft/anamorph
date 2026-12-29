@@ -748,10 +748,24 @@ sRelL ib n a b =
   if sNum a n && sNum b n && ((not (pneg a) && not (pneg b)) || sgn (commonTy (pt a) (pt b))) then a else signedP ib n a
 {-# COMPILE AGDA2HS sRelL #-}
 
+-- (an operand of a signed comparison as a signed number of n bits: cast
+-- only if it is not one)
+sKeep : Integer → Integer → P → P
+sKeep ib n a = if sNum a n then a else signedP ib n a
+{-# COMPILE AGDA2HS sKeep #-}
+
+-- (each operand cast only where needed, if then the two read as signed
+-- numbers of n bits in their common type; else both cast)
+sOp : Integer → Integer → P → P → P
+sOp ib n a b =
+  if sNum (sKeep ib n a) n && sNum (sKeep ib n b) n && ((not (pneg (sKeep ib n a)) && not (pneg (sKeep ib n b))) || sgn (commonTy (pt (sKeep ib n a)) (pt (sKeep ib n b))))
+  then sKeep ib n a else sRelL ib n a b
+{-# COMPILE AGDA2HS sOp #-}
+
 -- (a comparison of two printed operands of width n)
 relP : Integer → Integer → COp → Bool → P → P → P
 relP ib n o sg a b =
-  if sg then truthP ib (EBin o (pe (sRelL ib n a b)) (pe (sRelL ib n b a)))
+  if sg then truthP ib (EBin o (pe (sOp ib n a b)) (pe (sOp ib n b a)))
   else truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
 {-# COMPILE AGDA2HS relP #-}
 
