@@ -13,7 +13,10 @@ open import Data.Bool.Base using (Bool; true; false; if_then_else_; not; T; _∧
 open import Data.Empty using (⊥-elim)
 open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _^_; _<_; _≤_; _∸_; _/_)
-open import Data.Nat.DivMod using (m<n⇒m/n≡0; m<n*o⇒m/o<n; m/n≤m)
+open import Data.Nat.DivMod using (m<n⇒m/n≡0; m<n*o⇒m/o<n; m/n≤m; m%n≤m; _%_)
+open import Data.Integer.Properties using (+◃n≡+n)
+open import Data.Integer.Base using (_◃_)
+import Data.Sign.Base as Sign
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
 open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ to _⊗_)
 import Data.Nat.Properties as ℕP
@@ -22,9 +25,9 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; con
 import Haskell.Prelude as HP
 open import Haskell.Prim.Integer using (iNumberInteger)
 
-open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CShr; EBin; ECast; ELit; EVar; ELoad; EUn; ESel; sgn) renaming (bits to tbits)
-open import Anamorph.C.Int using (fits; num; conv; cast; common; prom; CEnv)
-open import Anamorph.C.IntLaws using (le-T; lt-T; ft)
+open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CShr; CDiv; CMod; EBin; ECast; ELit; EVar; ELoad; EUn; ESel; sgn) renaming (bits to tbits)
+open import Anamorph.C.Int using (fits; num; conv; cast; common; prom; result; CEnv)
+open import Anamorph.C.IntLaws using (le-T; lt-T; ft; result-fits)
 open import Anamorph.Prim using (leI; ltI; subI; minI; eqI; pow2)
 open import Anamorph.Word using (mod2; signed; shiftRℕ; shiftRℤ)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<; signed-small; signed-neg)
@@ -37,7 +40,8 @@ open import Anamorph.C.PrintE.Sound.BitCases using (gtF)
 open import Anamorph.C.PrintE using (litTy)
 open import Anamorph.Prim using (bitLenI)
 open import Anamorph.Word.Laws using (mod2-0; mod2-signed; mod2-mod2ℤ)
-open import Anamorph.C.PrintE.Sound.Base using (signed-fits; promote-sh)
+open import Anamorph.C.PrintE.Sound.Base using (signed-fits; promote-sh; cty2; common-sh; fitsL-sh; fitsR-sh)
+open import Anamorph.C.PrintE using (commonTy)
 open import Anamorph.C.PrintE using (promote)
 open import Anamorph.C.PrintE.Sound.Arith using (SB-mono)
 open import Anamorph.C.PrintE.Sound.Arith using (SB; SB-abs; sgnSB; bT)
@@ -148,6 +152,14 @@ sameSel false true  a b () q
 sameEq : ∀ U V → Shape U → Shape V → sameTy U V ≡ true → U ≡ V
 sameEq .(Ty s (+ suc a)) .(Ty t (+ suc b)) (s , a , refl) (t , b , refl) e =
   sameSel s t a b (handR (eqI (+ suc a) (+ suc b)) _ e) (ℕP.suc-injective (ℕP.≡ᵇ⇒≡ (suc a) (suc b) (bT _ (hand-l (eqI (+ suc a) (+ suc b)) _ e))))
+
+-- (a number that fits: result's conversion)
+resultSh : ∀ U → Shape U → ∀ z → fits U z ≡ true → result U z ≡ just (conv U z)
+resultSh .(Ty s (+ suc m)) (s , m , refl) z h = result-fits s m z h
+
+-- (a quotient or remainder of numbers not negative: not more than the dividend)
+fitsLe : ∀ U → Shape U → ∀ a b → b ≤ a → fits U (+ a) ≡ true → fits U (+ b) ≡ true
+fitsLe .(Ty s (+ suc m)) (s , m , refl) a b le h = fitsDown s m a b le h
 
 -- (the literal 0 as compiled)
 czero : ∀ ib w → constP ib w (HP.Number.fromNat iNumberInteger 0) ≡ constP ib w (+ 0)
@@ -327,3 +339,69 @@ module FM (j : ℕ) (ρ : CEnv) (j6 : 6 ≤ j)
              Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))
                 (MkP (EBin CShr (pe (PE.asSigned (+ suc j) (+ suc m) p)) (ELit (+ k) INT)) (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m))))
   sarAs-ok m p o k km kj = sarSel m p o k km kj _ refl
+
+  -- ---------------------------------------------------------------------------
+  -- Division of two exact operands, in their common type (divP)
+
+  module DivC {n va vb} (qa qb : P) (xa : Exact n va qa) (xb : Exact n (suc vb) qb) where
+    oa : Ok n va qa
+    oa = proj₁ xa
+    ob : Ok n (suc vb) qb
+    ob = proj₁ xb
+    Ta Tb U : CTy
+    Ta = CS.tyOf (pe qa)
+    Tb = CS.tyOf (pe qb)
+    U = common Ta Tb
+    shU : Shape U
+    shU = subst Shape (sym (cong₂ common (Ok.okTy oa) (Ok.okTy ob))) (common-sh (pt qa) (pt qb) (Ok.okSh oa) (Ok.okSh ob))
+    tEq : commonTy (pt qa) (pt qb) ≡ U
+    tEq = trans (cty2 (pt qa) (pt qb) (Ok.okSh oa) (Ok.okSh ob)) (sym (cong₂ common (Ok.okTy oa) (Ok.okTy ob)))
+    -- (each operand's number: its value, which fits the common type)
+    fA : fits (pt qa) (+ va) ≡ true
+    fA = subst (λ z → fits (pt qa) z ≡ true) (proj₂ xa) (fitsSh (pt qa) (Ok.okSh oa) (Ok.okX oa) (Ok.okXlt oa))
+    fB : fits (pt qb) (+ suc vb) ≡ true
+    fB = subst (λ z → fits (pt qb) z ≡ true) (proj₂ xb) (fitsSh (pt qb) (Ok.okSh ob) (Ok.okX ob) (Ok.okXlt ob))
+    fUA : fits U (+ va) ≡ true
+    fUA = subst (λ V → fits V (+ va) ≡ true) (sym (cong₂ common (Ok.okTy oa) (Ok.okTy ob))) (fitsL-sh (pt qa) (pt qb) (Ok.okSh oa) (Ok.okSh ob) va fA)
+    fUB : fits U (+ suc vb) ≡ true
+    fUB = subst (λ V → fits V (+ suc vb) ≡ true) (sym (cong₂ common (Ok.okTy oa) (Ok.okTy ob))) (fitsR-sh (pt qa) (pt qb) (Ok.okSh oa) (Ok.okSh ob) (suc vb) fB)
+    nA : num U (cast U Ta (Ok.okX oa)) ≡ + va
+    nA = trans (cong (λ z → num U (conv U z)) (trans (cong (λ V → num V (Ok.okX oa)) (Ok.okTy oa)) (proj₂ xa))) (num-conv-sh U shU (+ va) fUA)
+    nB : num U (cast U Tb (Ok.okX ob)) ≡ + suc vb
+    nB = trans (cong (λ z → num U (conv U z)) (trans (cong (λ V → num V (Ok.okX ob)) (Ok.okTy ob)) (proj₂ xb))) (num-conv-sh U shU (+ suc vb) fUB)
+    -- (both operands, in the common type)
+    evC : ∀ cop → CS.evalBin cop (pe qa) (pe qb) ≡ CS.both cop (pe qa) (pe qb) → CS.eval (EBin cop (pe qa) (pe qb)) ≡ CS.arith cop U (+ va) (+ suc vb)
+    evC cop eb =
+      trans eb (trans (cong₂ (λ ma mb → ma >>= λ x1 → mb >>= λ y1 → CS.arith cop U (num U (cast U Ta x1)) (num U (cast U Tb y1))) (Ok.okEv oa) (Ok.okEv ob))
+                      (cong₂ (CS.arith cop U) nA nB))
+    -- (a quotient or remainder q ≤ va: below 2^n, its own pattern)
+    qlF : ∀ q → q ≤ va → q < 2 ^ n
+    qlF q le = ℕP.≤-<-trans le (ok-< oa)
+    nqF : ∀ q → q ≤ va → num U (conv U (+ q)) ≡ + q
+    nqF q le = num-conv-sh U shU (+ q) (fitsLe U shU va q le fUA)
+    okQ : ∀ cop q → CS.tyBin cop Ta Tb ≡ U → q ≤ va → CS.eval (EBin cop (pe qa) (pe qb)) ≡ just (conv U (+ q)) →
+          Ok n q (MkP (EBin cop (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
+    okQ cop q ty le ev =
+      ok (trans ty (sym tEq)) (conv U (+ q)) ev
+         (trans (cong (λ V → mod2 n (num V (conv U (+ q)))) tEq) (trans (cong (mod2 n) (nqF q le)) (mod2-id n (qlF q le))))
+         (trans (cong (λ V → fits (Ty false (+ n)) (num V (conv U (+ q)))) tEq) (trans (cong (fits (Ty false (+ n))) (nqF q le)) (ufitsB n q (qlF q le))))
+         (subst Shape (sym tEq) shU) (n , refl)
+         (subst (λ V → conv U (+ q) < 2 ^ ℤ.∣ tbits V ∣) (sym tEq) (mod2-< ℤ.∣ tbits U ∣ (+ q)))
+
+    -- /: the quotient, va / (vb + 1)
+    qd : ℕ
+    qd = va / suc vb
+    qdLe : qd ≤ va
+    qdLe = m/n≤m va (suc vb)
+    resDiv : Ok n qd (MkP (EBin CDiv (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
+    resDiv = okQ CDiv qd refl qdLe
+               (trans (evC CDiv refl) (trans (cong (result U) (+◃n≡+n qd)) (resultSh U shU (+ qd) (fitsLe U shU va qd qdLe fUA))))
+    -- %: the remainder (C checks the quotient fits)
+    qm : ℕ
+    qm = va % suc vb
+    resMod : Ok n qm (MkP (EBin CMod (pe qa) (pe qb)) (commonTy (pt qa) (pt qb)) false (+ n))
+    resMod = okQ CMod qm refl (m%n≤m va (suc vb))
+               (trans (evC CMod refl)
+               (trans (cong (λ z → if fits U z then just (conv U (Sign.+ ◃ qm)) else nothing) (+◃n≡+n qd))
+               (trans (cong (λ t → if t then just (conv U (Sign.+ ◃ qm)) else nothing) (fitsLe U shU va qd qdLe fUA))
+                      (cong (λ z → just (conv U z)) (+◃n≡+n qm)))))
