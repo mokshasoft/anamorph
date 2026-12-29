@@ -4,10 +4,11 @@ import           Anamorph.C.Syntax
   ( AtS
   , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPVar, ESel, EUn, EVar)
   , COp
-        ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
-          CSub, CXor )
+        ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CMulHi, CNe, COr,
+          CShl, CShr, CShv, CSub, CXor )
+  , CSh(CSa, CSl, CSr)
   , CTy(Ty, bits, sgn)
-  , CUop(CInv, CNeg, CNot)
+  , CUop(CClz, CCtz, CInv, CNeg, CNot, CPop, CSat)
   , PE(PCast, PStep, PVar)
   )
 import           Anamorph.IR.Expr
@@ -482,6 +483,25 @@ shiftVP ib o n nc k c a
   = if (<=) 0 k && (<) k n then shiftB ib o n (pe (exactP ib nc c)) a
       else Nothing
 
+shK :: ShOp -> CSh
+shK Shl = CSl
+shK Shr = CSr
+shK Sar = CSa
+
+shvP :: Integer -> ShOp -> Integer -> Integer -> P -> P -> P
+shvP ib o n nc a c
+  = MkP
+      (EBin (CShv (shK o) n) (pe (exactP ib n a)) (pe (exactP ib nc c)))
+      (Ty False 64)
+      False
+      n
+
+shvQ :: Integer -> ShOp -> Integer -> Integer -> P -> P -> P
+shvQ ib Shl n nc a c = shvP ib Shl n nc a c
+shvQ ib Shr n nc a c = shvP ib Shr n nc a c
+shvQ ib Sar n nc a c
+  = if (==) n 1 then exactP ib n a else shvP ib Sar n nc a c
+
 shiftE ::
        Integer ->
          ShOp ->
@@ -492,8 +512,11 @@ shiftE ib o n _ (Just k) _ ma _ = ma >>= shiftP ib o n k
 shiftE ib o n nc Nothing (Just k) ma mc
   = do a <- ma
        c <- mc
-       shiftVP ib o n nc k c a
-shiftE _ _ _ _ Nothing Nothing _ _ = Nothing
+       maybe (Just (shvQ ib o n nc a c)) Just (shiftVP ib o n nc k c a)
+shiftE ib o n nc Nothing Nothing ma mc
+  = do a <- ma
+       c <- mc
+       Just (shvQ ib o n nc a c)
 
 signedP :: Integer -> Integer -> P -> P
 signedP ib n a
@@ -690,6 +713,8 @@ arithP _ CEq n a b = modP CEq n a b
 arithP _ CNe n a b = modP CNe n a b
 arithP _ CLAnd n a b = modP CLAnd n a b
 arithP _ CLOr n a b = modP CLOr n a b
+arithP _ (CMulHi s k) n a b = modP (CMulHi s k) n a b
+arithP _ (CShv s k) n a b = modP (CShv s k) n a b
 
 binP ::
      Integer -> (COp, (Bool, Bool)) -> Integer -> P -> P -> Maybe P
@@ -723,6 +748,36 @@ sOp ib n a b
              sgn (commonTy (pt (sKeep ib n a)) (pt (sKeep ib n b))))
       then sKeep ib n a else sRelL ib n a b
 
+bitP :: (Integer -> CUop) -> Integer -> Integer -> P -> P
+bitP f ib n a
+  = MkP (EUn (f n) (pe (exactP ib n a))) (Ty False 64) False 7
+
+satP :: Integer -> Integer -> P -> P
+satP ib n a
+  = MkP (EUn (CSat n) (pe (exactP ib n a))) (Ty False 64) False n
+
+hiP :: Integer -> Bool -> Integer -> P -> P -> P
+hiP ib s n a b
+  = MkP (EBin (CMulHi s n) (pe (exactP ib n a)) (pe (exactP ib n b)))
+      (Ty False 64)
+      False
+      n
+
+hiC :: BinOp -> Maybe Bool
+hiC Add = Nothing
+hiC Sub = Nothing
+hiC Mul = Nothing
+hiC And = Nothing
+hiC Or = Nothing
+hiC Xor = Nothing
+hiC UDiv = Nothing
+hiC UMod = Nothing
+hiC SDiv = Nothing
+hiC SMod = Nothing
+hiC UMulHi = Just False
+hiC SMulHi = Just True
+hiC (Fp _) = Nothing
+
 eqS :: COp -> Integer -> P -> P -> Bool
 eqS CAdd _ _ _ = False
 eqS CSub _ _ _ = False
@@ -744,6 +799,8 @@ eqS CNe n a b
   = sNum a n && sNum b n && sgn (commonTy (pt a) (pt b))
 eqS CLAnd _ _ _ = False
 eqS CLOr _ _ _ = False
+eqS (CMulHi _ _) _ _ _ = False
+eqS (CShv _ _) _ _ _ = False
 
 relQ :: Integer -> Integer -> COp -> Bool -> P -> P -> P
 relQ ib n o s a b
@@ -844,7 +901,10 @@ andIn :: PCfg -> Integer -> BinOp -> Expr -> Expr -> Maybe P
 andIn c d o a b
   = if isAnd o then
       maybe Nothing (\ m2 -> andNest c d a m2 (widthOf b)) (cntOf b) else
-      Nothing
+      do s <- hiC o
+         pa <- prD c (wB a) a
+         pb <- prD c (wB a) b
+         Just (hiP (pib c) s (wB a) pa pb)
 
 prD :: PCfg -> Integer -> Expr -> Maybe P
 prD c _ (Const w k) = Just (constP (pib c) w k)
@@ -919,10 +979,18 @@ prD c nd (Un Neg a)
 prD c nd (Un Inv a)
   = do pa <- prD c nd a
        Just (invP nd pa)
-prD _ _ (Un Popcnt _) = Nothing
-prD _ _ (Un Ctz _) = Nothing
-prD _ _ (Un Clz _) = Nothing
-prD _ _ (Un Sat32 _) = Nothing
+prD c _ (Un Popcnt a)
+  = do pa <- prD c (wB a) a
+       Just (bitP CPop (pib c) (wB a) pa)
+prD c _ (Un Ctz a)
+  = do pa <- prD c (wB a) a
+       Just (bitP CCtz (pib c) (wB a) pa)
+prD c _ (Un Clz a)
+  = do pa <- prD c (wB a) a
+       Just (bitP CClz (pib c) (wB a) pa)
+prD c _ (Un Sat32 a)
+  = do pa <- prD c (wB a) a
+       Just (satP (pib c) (wB a) pa)
 prD _ _ (Un (FpTo _) _) = Nothing
 prD _ _ (Unk _ _) = Nothing
 

@@ -780,6 +780,54 @@ run as Flow.Sem's and its values are `evalS`'s.
   define). Tested against clang's UBSan and against Cerberus, the Cambridge C
   semantics (`tools/cint-agrees.py --cerberus`).
 
+## The expression printer (`Anamorph.C.PrintE`, section 4, C6)
+
+Proved (`PrintE.Sound.Top`: `prE-ok`, `prP-ok`): a value the IR evaluates
+(`IR.Eval`) prints, where `prE` gives a text, as a C expression whose value
+in the model's C (`C.Int`) has the IR value's low bits of its width (`Ok`),
+and the value exactly when cut by `exactP` (`Exact`); a pointer target
+prints as an expression of the pointer the IR address is. Print.hs prints
+through it every assignment, store, test, switch, return and call argument
+it can (`emitSet`, `exactText`, `retText`, `callText`'s `formal`,
+`asPointerT`), with these premises, which `cfgOf` and the guards there
+supply:
+
+- **The declarations agree with the configuration:** a variable is
+  declared of the C type of its width (`cBits`), signed where `pSgned`
+  says; a pointer variable points at what `pAt`/`pElem` say; a global is
+  named only where it is declared of the width read and is no float; an
+  array is named only where `arrayDecls` declares it, a record field only
+  as `recordsOf` lays it out. A variable holds exactly its register's
+  value: an assignment of a narrower value prints it exact (`exactP`), and
+  a guard (`declaredIn`) refuses a value reading a variable the lowered
+  statement does not (one the declarations may not have).
+- **Whole values where C reads them whole:** a test, a switch and a field
+  of `fw_ret` print `exactP` of the value (the low bits are not enough
+  there); an assignment, a store, a return and an argument rely on C's
+  conversion to the type (modular for a signed one, as above).
+- **Flat memory:** an address computed as a number and converted to a
+  pointer (`toPointer`) designates the object at that address; a printed
+  load used as the place of a store designates the object it reads.
+- **The target has the model's types** (integers of 8, 16, 32 and 64
+  bits): where the smallest unit is wider than 8 bits (C2000) no text
+  naming an 8-bit type is used (`units`).
+- **The helpers of `include/fwdec.h` compute the model's operators:**
+  `fw_clz`, `fw_ctz`, `fw_popcnt` (`CClz`, `CCtz`, `CPop`), `fw_sat32`
+  (`CSat`), `fw_umulhi`, `fw_smulhi` (`CMulHi`), `fw_shl`, `fw_shr`,
+  `fw_sar` (`CShv`), plain C of 64-bit unsigned arithmetic (`fw_sar`: and
+  `>>` of a negative `int64_t` arithmetic, as the compilers do it), are
+  what `C.Int` says those operators give. Tested, not proved: the formal
+  printer's random test (P3, under UBSan) and a test of the high
+  multiplies, the saturation and the shifts against the IR's definitions
+  (`Anamorph.Word`) on 200,000 inputs each, of every width, with UBSan.
+- **A result in a pair of registers** (`rmPair`) is the integer whose high
+  half is the high register's value, `hi << n | lo` (`pairFE`, constants
+  folded): printed by the formal printer as that IR expression.
+- **Not through the formal printer:** floats (`asFloat`, `bitsOfFloat`
+  and the float conversions, by the older printer `cP`); code addresses
+  and symbols' addresses (`codeConst`, `rmPtrSym`); control registers'
+  setters.
+
 ## What a run is
 
 `Flow.Sem.Graph`, the meaning every theorem is stated in: from a block,
@@ -866,5 +914,7 @@ listed; and a function's results are among what a call to it clobbers.
   arguments and `got`), and the pointers (`Pointers.hs`, typing for the
   printer: section 4). Where a
   function's code ends (`functionCode`, with its table bounds).
-- The printer (section 4, C6) and C2 against C's own semantics
-  (Cerberus, C7); the bytes to the IR (plan 0.18).
+- The rest of the printer (section 4, C6): statements' layout, the
+  declarations themselves, and what the expression printer does not print
+  (listed above); C2 against C's own semantics (Cerberus, C7); the bytes to
+  the IR (plan 0.18).

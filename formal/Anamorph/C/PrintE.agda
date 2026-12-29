@@ -523,11 +523,32 @@ shiftVP : Integer → ShOp → Integer → Integer → Integer → P → P → M
 shiftVP ib o n nc k c a = if leI 0 k && ltI k n then shiftB ib o n (pe (exactP ib nc c)) a else Nothing
 {-# COMPILE AGDA2HS shiftVP #-}
 
--- A shift: by a constant count, or by a masked one.
+-- (a shift a helper prints)
+shK : ShOp → CSh
+shK Shl = CSl
+shK Shr = CSr
+shK Sar = CSa
+{-# COMPILE AGDA2HS shK #-}
+
+-- A shift of a value of n bits by a count of nc bits, by its helper (as the
+-- IR shifts: by n or more, 0 or all sign bits): of the exact values.
+shvP : Integer → ShOp → Integer → Integer → P → P → P
+shvP ib o n nc a c = MkP (EBin (CShv (shK o) n) (pe (exactP ib n a)) (pe (exactP ib nc c))) (Ty False 64) False n
+{-# COMPILE AGDA2HS shvP #-}
+
+-- (an arithmetic shift of one bit is the bit, whatever the count)
+shvQ : Integer → ShOp → Integer → Integer → P → P → P
+shvQ ib Shl n nc a c = shvP ib Shl n nc a c
+shvQ ib Shr n nc a c = shvP ib Shr n nc a c
+shvQ ib Sar n nc a c = if eqI n 1 then exactP ib n a else shvP ib Sar n nc a c
+{-# COMPILE AGDA2HS shvQ #-}
+
+-- A shift: by a constant count, or by a masked one below the width; else
+-- by its helper.
 shiftE : Integer → ShOp → Integer → Integer → Maybe Integer → Maybe Integer → Maybe P → Maybe P → Maybe P
 shiftE ib o n _  (Just k) _        ma _  = ma >>= λ a → shiftP ib o n k a
-shiftE ib o n nc Nothing  (Just k) ma mc = ma >>= λ a → mc >>= λ c → shiftVP ib o n nc k c a
-shiftE _  _ _ _  Nothing  Nothing  _  _  = Nothing
+shiftE ib o n nc Nothing  (Just k) ma mc = ma >>= λ a → mc >>= λ c → maybe (Just (shvQ ib o n nc a c)) Just (shiftVP ib o n nc k c a)
+shiftE ib o n nc Nothing  Nothing  ma mc = ma >>= λ a → mc >>= λ c → Just (shvQ ib o n nc a c)
 {-# COMPILE AGDA2HS shiftE #-}
 
 -- The value as a signed number of the width (8 bits or more): converted to
@@ -736,6 +757,8 @@ arithP _ CEq   n a b = modP CEq n a b
 arithP _ CNe   n a b = modP CNe n a b
 arithP _ CLAnd n a b = modP CLAnd n a b
 arithP _ CLOr  n a b = modP CLOr n a b
+arithP _ (CMulHi s k) n a b = modP (CMulHi s k) n a b
+arithP _ (CShv s k) n a b = modP (CShv s k) n a b
 {-# COMPILE AGDA2HS arithP #-}
 
 binP : Integer → COp × (Bool × Bool) → Integer → P → P → Maybe P
@@ -771,6 +794,41 @@ sOp ib n a b =
 {-# COMPILE AGDA2HS sOp #-}
 
 -- (a comparison of two printed operands of width n)
+-- (a count over the n bits of a value: of the value exactly, which the
+-- helper reads as a uint64_t; at most 64, so below 2^7)
+bitP : (Integer → CUop) → Integer → Integer → P → P
+bitP f ib n a = MkP (EUn (f n) (pe (exactP ib n a))) (Ty False 64) False 7
+{-# COMPILE AGDA2HS bitP #-}
+
+-- (the nearest int32_t to the signed number of n bits, its low n bits:
+-- of the value exactly, which the helper reads as a uint64_t)
+satP : Integer → Integer → P → P
+satP ib n a = MkP (EUn (CSat n) (pe (exactP ib n a))) (Ty False 64) False n
+{-# COMPILE AGDA2HS satP #-}
+
+-- (the high half of the 2n-bit product of two numbers of n bits, unsigned
+-- or signed: of the values exactly, which the helper reads as uint64_t)
+hiP : Integer → Bool → Integer → P → P → P
+hiP ib s n a b = MkP (EBin (CMulHi s n) (pe (exactP ib n a)) (pe (exactP ib n b))) (Ty False 64) False n
+{-# COMPILE AGDA2HS hiP #-}
+
+-- (the operators printed by a helper: whether signed)
+hiC : BinOp → Maybe Bool
+hiC Add    = Nothing
+hiC Sub    = Nothing
+hiC Mul    = Nothing
+hiC And    = Nothing
+hiC Or     = Nothing
+hiC Xor    = Nothing
+hiC UDiv   = Nothing
+hiC UMod   = Nothing
+hiC SDiv   = Nothing
+hiC SMod   = Nothing
+hiC UMulHi = Just False
+hiC SMulHi = Just True
+hiC (Fp _) = Nothing
+{-# COMPILE AGDA2HS hiC #-}
+
 -- (an equality of two signed numbers of n bits in a signed common type: of
 -- those numbers, equal just where the patterns are)
 eqS : COp → Integer → P → P → Bool
@@ -792,6 +850,8 @@ eqS CEq n a b = sNum a n && sNum b n && sgn (commonTy (pt a) (pt b))
 eqS CNe n a b = sNum a n && sNum b n && sgn (commonTy (pt a) (pt b))
 eqS CLAnd _ _ _ = False
 eqS CLOr _ _ _ = False
+eqS (CMulHi _ _) _ _ _ = False
+eqS (CShv _ _) _ _ _ = False
 {-# COMPILE AGDA2HS eqS #-}
 
 -- (the operands: as signed numbers where s, else exact)
@@ -832,6 +892,8 @@ ixSub : PCfg → Expr → Maybe P
 memIx : PCfg → W → Expr → Maybe P
 ixWhole : PCfg → W → Integer → Integer → Expr → Ix → Maybe P
 andNest : PCfg → Integer → Expr → Integer → W → Maybe P
+-- (an operator printed whole rather than by binC: an & of an &, folded;
+-- a high multiply, by its helper)
 andIn : PCfg → Integer → BinOp → Expr → Expr → Maybe P
 
 prD : PCfg → Integer → Expr → Maybe P
@@ -870,10 +932,10 @@ prD c _  (MemE w a)      =
 prD c _  (Shift o a e)   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e) (prD c (wB a) a) (prD c (wB e) e)
 prD c nd (Un Neg a)      = prD c nd a >>= λ pa → Just (negP nd pa)
 prD c nd (Un Inv a)      = prD c nd a >>= λ pa → Just (invP nd pa)
-prD _ _  (Un Popcnt _)   = Nothing
-prD _ _  (Un Ctz _)      = Nothing
-prD _ _  (Un Clz _)      = Nothing
-prD _ _  (Un Sat32 _)    = Nothing
+prD c _  (Un Popcnt a)   = prD c (wB a) a >>= λ pa → Just (bitP CPop (pib c) (wB a) pa)
+prD c _  (Un Ctz a)      = prD c (wB a) a >>= λ pa → Just (bitP CCtz (pib c) (wB a) pa)
+prD c _  (Un Clz a)      = prD c (wB a) a >>= λ pa → Just (bitP CClz (pib c) (wB a) pa)
+prD c _  (Un Sat32 a)    = prD c (wB a) a >>= λ pa → Just (satP (pib c) (wB a) pa)
 prD _ _  (Un (FpTo _) _) = Nothing
 prD _ _  (Unk _ _)       = Nothing
 {-# COMPILE AGDA2HS prD #-}
@@ -901,7 +963,9 @@ andNest c d (Sel _ _ _)   m2 w = Nothing
 andNest c d (Unk _ _)     m2 w = Nothing
 {-# COMPILE AGDA2HS andNest #-}
 
-andIn c d o a b = if isAnd o then maybe Nothing (λ m2 → andNest c d a m2 (widthOf b)) (cntOf b) else Nothing
+andIn c d o a b =
+  if isAnd o then maybe Nothing (λ m2 → andNest c d a m2 (widthOf b)) (cntOf b)
+  else (hiC o >>= λ s → prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb → Just (hiP (pib c) s (wB a) pa pb))
 {-# COMPILE AGDA2HS andIn #-}
 
 -- The printed index of an index term.

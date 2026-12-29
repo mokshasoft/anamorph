@@ -14,6 +14,7 @@ open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _^_; _∸_)
 open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ to _⊗_)
 import Data.Nat.Properties as ℕP
+import Data.Nat.DivMod as ℕD
 import Data.Integer.Properties as ℤP
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; sym)
 
@@ -21,6 +22,7 @@ open import Anamorph.C.Syntax using (Ty)
 open import Anamorph.C.Int using (fits)
 open import Anamorph.C.IntLaws using (lt-T; le-T; ∧-l; ∧-r)
 open import Anamorph.Prim using (maxI; minI)
+open import Anamorph.Word using (clz; clzFrom; ctz; popcnt; shiftRℕ)
 open import Anamorph.C.PrintE.Sound.Base using (T-true; up; fitsIn+; fitsIn-; nn-fits; fitsNeg)
 
 -- The half range of k bits.
@@ -112,3 +114,31 @@ add-nat a b c la lb x y hx hy = ℕP.<-≤-trans (ℕP.+-mono-< hx hy) (pow2-sum
 
 mul-nat : ∀ a b x y → x ℕ.< 2 ^ a → y ℕ.< 2 ^ b → x ℕ.* y ℕ.< 2 ^ (a ℕ.+ b)
 mul-nat a b x y hx hy = subst (x ℕ.* y ℕ.<_) (sym (ℕP.^-distribˡ-+-* 2 a b)) (ℕP.*-mono-< hx hy)
+
+-- (a count over w bits is at most w: Word's clz, ctz, popcnt)
+popcnt-≤ : ∀ w x → popcnt w x ℕ.≤ w
+popcnt-≤ zero    x = ℕ.z≤n
+popcnt-≤ (suc w) x = ℕP.+-mono-≤ (ℕP.≤-pred (ℕD.m%n<n x 2)) (popcnt-≤ w (x ℕ./ 2))
+
+ctzS : ∀ b w x → (if b then 0 else suc (ctz w (x ℕ./ 2))) ℕ.≤ suc w
+ctz-≤ : ∀ w x → ctz w x ℕ.≤ w
+ctzS true  w x = ℕ.z≤n
+ctzS false w x = ℕ.s≤s (ctz-≤ w (x ℕ./ 2))
+ctz-≤ zero    x = ℕ.z≤n
+ctz-≤ (suc w) x = ctzS (x ℕ.% 2 ℕ.≡ᵇ 1) w x
+
+clzS : ∀ b x i → (if b then 0 else suc (clzFrom x i)) ℕ.≤ suc i
+clzFrom-≤ : ∀ x i → clzFrom x i ℕ.≤ i
+clzS true  x i = ℕ.z≤n
+clzS false x i = ℕ.s≤s (clzFrom-≤ x i)
+clzFrom-≤ x zero    = ℕ.z≤n
+clzFrom-≤ x (suc i) = clzS (shiftRℕ x i ℕ.% 2 ℕ.≡ᵇ 1) x i
+
+clz-≤ : ∀ w x → clz w x ℕ.≤ w
+clz-≤ w x = clzFrom-≤ x w
+
+-- (w below 2^w)
+n<2^n : ∀ n → n ℕ.< 2 ^ n
+n<2^n zero    = ℕ.s≤s ℕ.z≤n
+n<2^n (suc n) = ℕP.<-≤-trans (ℕ.s≤s (n<2^n n)) (subst (suc (2 ^ n) ℕ.≤_) (cong (2 ^ n ℕ.+_) (sym (ℕP.+-identityʳ (2 ^ n))))
+                  (subst (ℕ._≤ 2 ^ n ℕ.+ 2 ^ n) (ℕP.+-comm (2 ^ n) 1) (ℕP.+-monoʳ-≤ (2 ^ n) (ℕP.m^n>0 2 n))))

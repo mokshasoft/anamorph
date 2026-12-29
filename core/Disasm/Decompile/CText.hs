@@ -21,10 +21,11 @@ import           Anamorph.C.Syntax
   , CE(EBin, ECast, EGlob, EIx, ELit, EPAt, EPVar, ELoad, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
-          CSub, CXor )
+          CSub, CXor, CMulHi, CShv )
+  , CSh(CSa, CSl, CSr)
   , CTy(Ty)
   , PE(PCast, PStep, PVar)
-  , CUop(CInv, CNeg, CNot)
+  , CUop(CClz, CCtz, CInv, CNeg, CNot, CPop, CSat)
   )
 
 -- | The text of a C expression of the formal printer (Anamorph.C.Syntax),
@@ -58,8 +59,17 @@ ceIn ib e = case e of
   EIx v _ i _ _ s _ -> v ++ "[" ++ strip (ceIn ib i) ++ "]" ++ (case s of { AFld f -> '.' : f; _ -> "" })
   ELoad t a -> "*(" ++ (if usesSp0 a then "" else "volatile ") ++ tyText t ++ " *)(" ++ strip (ceIn ib a) ++ ")"
   ECast t a -> "(" ++ tyText t ++ ")" ++ ceIn ib a
+  -- (the high half of a product: fwdec.h's helpers, of the values and the width)
+  EBin (CMulHi s n) a b -> (if s then "fw_smulhi(" else "fw_umulhi(") ++ strip (ceIn ib a) ++ ", " ++ strip (ceIn ib b) ++ ", " ++ show n ++ ")"
+  -- (a shift by a count not known below the width: fwdec.h's helpers)
+  EBin (CShv k n) a b -> (case k of { CSl -> "fw_shl("; CSr -> "fw_shr("; CSa -> "fw_sar(" }) ++ strip (ceIn ib a) ++ ", " ++ strip (ceIn ib b) ++ ", " ++ show n ++ ")"
   EBin o a b -> "(" ++ ceIn ib a ++ " " ++ opText o ++ " " ++ ceIn ib b ++ ")"
   -- (- -x would be --x)
+  -- (the counts: fwdec.h's helpers, of the value and its width)
+  EUn (CClz n) a -> "fw_clz(" ++ strip (ceIn ib a) ++ ", " ++ show n ++ ")"
+  EUn (CCtz n) a -> "fw_ctz(" ++ strip (ceIn ib a) ++ ", " ++ show n ++ ")"
+  EUn (CPop n) a -> "fw_popcnt(" ++ strip (ceIn ib a) ++ ", " ++ show n ++ ")"
+  EUn (CSat n) a -> "fw_sat32(" ++ strip (ceIn ib a) ++ ", " ++ show n ++ ")"
   EUn o a@(EUn _ _) -> unText o ++ "(" ++ ceIn ib a ++ ")"
   EUn o a -> unText o ++ ceIn ib a
   ESel c a b -> "(" ++ ceIn ib c ++ " ? " ++ ceIn ib a ++ " : " ++ ceIn ib b ++ ")"
@@ -126,6 +136,8 @@ opText o = case o of
   CAdd -> "+"; CSub -> "-"; CMul -> "*"; CDiv -> "/"; CMod -> "%"; CShl -> "<<"; CShr -> ">>"
   CAnd -> "&"; COr -> "|"; CXor -> "^"; CLt -> "<"; CLe -> "<="; CGt -> ">"; CGe -> ">="
   CEq -> "=="; CNe -> "!="; CLAnd -> "&&"; CLOr -> "||"
+  CMulHi _ _ -> ""
+  CShv _ _ -> ""
 
 unText :: CUop -> String
-unText o = case o of { CNeg -> "-"; CInv -> "~"; CNot -> "!" }
+unText o = case o of { CNeg -> "-"; CInv -> "~"; CNot -> "!"; _ -> "" }

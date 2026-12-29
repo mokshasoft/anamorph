@@ -22,14 +22,36 @@ record CTy : Set where
 open CTy public
 {-# COMPILE AGDA2HS CTy deriving (Eq, Show) #-}
 
+-- (the shifts a helper prints: left, right, right arithmetically)
+data CSh : Set where
+  CSl CSr CSa : CSh
+{-# COMPILE AGDA2HS CSh deriving (Eq, Show) #-}
+
 data COp : Set where
   CAdd CSub CMul CDiv CMod CShl CShr CAnd COr CXor : COp
   CLt CLe CGt CGe CEq CNe : COp
   CLAnd CLOr : COp
+  -- the high half of the n-bit product of the arguments converted to
+  -- uint64_t (their low n bits), unsigned or (true) of the signed n-bit
+  -- numbers (fwdec.h's fw_umulhi, fw_smulhi), of type uint64_t
+  CMulHi : Bool → Integer → COp
+  -- the low n bits of the left argument converted to uint64_t, shifted by
+  -- the right one converted to uint64_t, as the IR shifts a value of n
+  -- bits (0, or all sign bits, by n or more), its low n bits (fwdec.h's
+  -- fw_shl, fw_shr, fw_sar), of type uint64_t
+  CShv : CSh → Integer → COp
 {-# COMPILE AGDA2HS COp deriving (Eq, Show) #-}
 
 data CUop : Set where
   CNeg CInv CNot : CUop
+  -- a count over the low n bits of the argument converted to uint64_t:
+  -- leading zeros, trailing zeros, ones (fwdec.h's fw_clz, fw_ctz,
+  -- fw_popcnt; n for a zero), of type uint64_t
+  CClz CCtz CPop : Integer → CUop
+  -- the low n bits of the argument converted to uint64_t, as a signed
+  -- n-bit number made the nearest int32_t, its low n bits (fwdec.h's
+  -- fw_sat32), of type uint64_t
+  CSat : Integer → CUop
 {-# COMPILE AGDA2HS CUop deriving (Eq, Show) #-}
 
 -- How a load through a pointer variable reads: *v, v[j], v->f.

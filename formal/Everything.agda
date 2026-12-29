@@ -193,6 +193,7 @@ import Anamorph.C.PrintE.Sound.Unary
 import Anamorph.C.PrintE.Sound.Ops
 import Anamorph.C.PrintE.Sound.Forms
 import Anamorph.C.PrintE.Sound.Static
+import Anamorph.C.PrintE.Sound.Helpers
 import Anamorph.C.PrintE.Sound.Top
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link

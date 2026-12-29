@@ -46,8 +46,9 @@ module Disasm.Decompile.Print
   , printAccesses
   ) where
 
+import           Control.Monad (guard)
 import           Data.Char (isAlphaNum)
-import           Data.List (intercalate, isPrefixOf, stripPrefix)
+import           Data.List (intercalate, isPrefixOf, stripPrefix, isInfixOf)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
@@ -110,6 +111,11 @@ import           Disasm.IR.Float
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Anamorph.C.PrintE (Ix(MkIx), PCfg(MkPCfg), cBits, exactP, pe, prE, prP, wB)
+import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt))
+import qualified Anamorph.IR.Expr as FE
+import           Disasm.Decompile.CText (ceText, peText)
+import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(fdName, fdOffset, fdType)
   , GlobalNote(gnType)
@@ -276,21 +282,23 @@ intoStructs rm unitBits known = mapExprs go
             (i, o) = (k - kaBase arr) `divMod` size
       , i >= 0, i < kaCount arr, all (isJust . elementIndex size) ts, o * toInteger unitBits + toInteger n <= toInteger (kaBits arr) ]
     mapExprs f c = case c of
-      PStmt s       -> PStmt (stmt f s)
+      PStmt s       -> PStmt (ts f s)
       PIf e a b     -> PIf (cond f e) (map (mapExprs f) a) (map (mapExprs f) b)
       PLoop k b     -> PLoop (loop f k) (map (mapExprs f) b)
       PIfGoto e l   -> PIfGoto (cond f e) l
       PIfBreak e    -> PIfBreak (cond f e)
-      PRet rs       -> PRet [ (r, f e) | (r, e) <- rs ]
-      PSwitch e ts  -> PSwitch (f e) ts
-      PRetCall s    -> PRetCall (stmt f s)
-      PSwitchS e as -> PSwitchS (f e) [ (is, map (mapExprs f) b) | (is, b) <- as ]
+      PRet rs fe    -> PRet [ (r, f e) | (r, e) <- rs ] fe
+      PSwitch e ts  -> PSwitch (te f e) ts
+      PRetCall s    -> PRetCall (ts f s)
+      PSwitchS e as -> PSwitchS (te f e) [ (is, map (mapExprs f) b) | (is, b) <- as ]
       _             -> c
-    cond f = mapCond (stmt f) f
+    te f (TExpr x t) = TExpr (f x) t
+    ts f (TStmt s t) = TStmt (stmt f s) t
+    cond f = mapCond (ts f) (te f)
     loop f k = case k of
       PDoWhile e -> PDoWhile (cond f e)
       PWhile e   -> PWhile (cond f e)
-      PFor a e b -> PFor (stmt f a) (cond f e) (stmt f b)
+      PFor a e b -> PFor (ts f a) (cond f e) (ts f b)
       PForever   -> PForever
     stmt f s = case s of
       Set r e           -> Set r (f e)
@@ -416,13 +424,14 @@ data Ctx = Ctx
   , cxParam   :: Word64 -> String -> Maybe Layout -- ^ and other functions' parameters
   , cxCode    :: Word64 -> Bool        -- ^ is there a function at this address?
   , cxKnown   :: Known                 -- ^ what the notes say is at fixed addresses
+  , cxArgT    :: [FE.Expr]             -- ^ the arguments of the call printed, typed (or none)
   }
 
 -- | The structured C in the lowered IR (64-bit patterns), which the
 -- printer reads: the structurer's typed tree with every expression
 -- lowered and simplified ('lowerStmtS').
 data PC
-  = PStmt    !Stmt
+  = PStmt    !TStmt
   | PIf      !PCond ![PC] ![PC]
   | PLoop    !PLoopKind ![PC]
   | PGoto    !Word64
@@ -431,18 +440,45 @@ data PC
   | PIfBreak !PCond
   | PContinue
   | PLabel   !Word64
-  | PRet     ![(String, Expr)]
-  | PSwitch  !Expr !Cases
-  | PRetCall !Stmt
-  | PSwitchS !Expr ![([Label], [PC])]
+  | PRet     ![(String, Expr)] ![FE.Expr]  -- ^ and the results' values, typed (or none)
+  | PSwitch  !TExpr !Cases
+  | PRetCall !TStmt
+  | PSwitchS !TExpr ![([Label], [PC])]
 
-type PCond = Cond Stmt Expr
+type PCond = Cond TStmt TExpr
 
-data PLoopKind = PDoWhile !PCond | PForever | PWhile !PCond | PFor !Stmt !PCond !Stmt
+-- | A statement, lowered, and its values as they were typed (for the formal
+-- printer): an assignment's or a store's, or a call's arguments.
+data TStmt = TStmt { tsS :: !Stmt, tsT :: !Typed }
+
+data Typed = TNone | TVal !FE.Expr | TStore !FE.Expr !FE.Expr | TArgs ![FE.Expr]
+
+typedOf :: T.Stmt -> Typed
+typedOf s = case s of
+  T.Set _ e        -> TVal (toU e)
+  T.Store a e      -> TStore (toU a) (toU e)
+  T.Call _ _ as _  -> TArgs [ toU e | T.Arg _ e <- as ]
+  _                -> TNone
+
+-- | A statement, by the formal printer where it has its typed values.
+emitT :: Ctx -> TStmt -> [String]
+emitT ctx (TStmt s t) = case t of
+  TVal fe      -> emitSet ctx s Nothing fe
+  TStore fa fe -> emitSet ctx s (Just fa) fe
+  _            -> emitStmt (withT t ctx) s
+
+-- | The context for printing this statement: with its call's arguments.
+withT :: Typed -> Ctx -> Ctx
+withT t ctx = ctx { cxArgT = case t of { TArgs as -> as; _ -> [] } }
+
+-- | A test, lowered, and as it was typed (for the formal printer).
+data TExpr = TExpr !Expr !FE.Expr
+
+data PLoopKind = PDoWhile !PCond | PForever | PWhile !PCond | PFor !TStmt !PCond !TStmt
 
 lowerC :: C -> PC
 lowerC c = case c of
-  CStmt s      -> PStmt (ls s)
+  CStmt s      -> PStmt (tl s)
   CIf e a b    -> PIf (cond e) (map go a) (map go b)
   CLoop k b    -> PLoop (loop k) (map go b)
   CGoto t      -> PGoto t
@@ -451,21 +487,22 @@ lowerC c = case c of
   CIfBreak e   -> PIfBreak (cond e)
   CContinue    -> PContinue
   CLabel a     -> PLabel a
-  CRet rs      -> PRet [ (T.regName r, v) | T.Arg r e <- rs, Set _ v <- [ls (T.Set r e)] ]
-  CSwitch (T.SomeExpr e) ts -> PSwitch (lx e) ts
-  CRetCall s   -> PRetCall (ls s)
-  CSwitchS (T.SomeExpr e) arms -> PSwitchS (lx e) [ (is, map go b) | (is, b) <- arms ]
+  CRet rs      -> PRet [ (T.regName r, v) | T.Arg r e <- rs, Set _ v <- [ls (T.Set r e)] ] [ toU e | T.Arg _ e <- rs ]
+  CSwitch (T.SomeExpr e) ts -> PSwitch (TExpr (lx e) (toU e)) ts
+  CRetCall s   -> PRetCall (tl s)
+  CSwitchS (T.SomeExpr e) arms -> PSwitchS (TExpr (lx e) (toU e)) [ (is, map go b) | (is, b) <- arms ]
   where
     go = lowerC
-    cond = mapCond ls lx
+    cond = mapCond tl (\e -> TExpr (lx e) (toU e))
     ls = lowerStmtS
+    tl s = TStmt (ls s) (typedOf s)
     lx :: T.Expr w -> Expr
     lx = simplifyE . Lo.exact
     loop k = case k of
       DoWhile e -> PDoWhile (cond e)
       Forever   -> PForever
       While e   -> PWhile (cond e)
-      For a e b -> PFor (ls a) (cond e) (ls b)
+      For a e b -> PFor (tl a) (cond e) (tl b)
 
 -- | Global variables used, each declared with its widest access (one whose
 -- address is all that is used, as a byte).
@@ -489,8 +526,8 @@ setBy s = case s of
 -- | Every statement, also those in conditions and loop heads.
 stmtsOf :: PC -> [Stmt]
 stmtsOf c = case c of
-  PStmt s         -> [s]
-  PRetCall s      -> [s]
+  PStmt s         -> [tsS s]
+  PRetCall s      -> [tsS s]
   PIf e a b       -> inCond e ++ concatMap stmtsOf a ++ concatMap stmtsOf b
   PIfGoto e _     -> inCond e
   PIfBreak e      -> inCond e
@@ -498,9 +535,9 @@ stmtsOf c = case c of
   PLoop k b       -> loopHead k ++ concatMap stmtsOf b
   _               -> []
   where
-    inCond e = [ s | Left s <- condParts e ]
+    inCond e = [ tsS s | Left s <- condParts e ]
     loopHead k = case k of
-      PFor a e b -> a : inCond e ++ [b]
+      PFor a e b -> tsS a : inCond e ++ [tsS b]
       PDoWhile e -> inCond e
       PWhile e   -> inCond e
       PForever   -> []
@@ -560,7 +597,7 @@ pointerFacts rm unitBits bits entry params noted may floats cs = Facts access (v
         ++ [ (p, Var entry r) | Store a n (RegE r) <- stmts, isPtr r, Just p <- [place (MemE a n)] ]
         ++ concat [ sameAs (Var (fromInteger g) (paramName p)) e | Call (Const g) _ as _ <- stmts, (p, e) <- as, handable e ]
         ++ [ (Result (fromInteger g), Var entry r) | Call (Const g) _ _ [(_, r)] <- stmts, isPtr r ]
-        ++ [ (Result entry, Var entry r) | PRet [(_, RegE r)] <- concatMap flat cs, isPtr r ]
+        ++ [ (Result entry, Var entry r) | PRet [(_, RegE r)] _ <- concatMap flat cs, isPtr r ]
     consts = M.fromListWith S.union $
       [ (Var entry r, S.singleton k) | Set r (Const k) <- stmts, isPtr r ]
       ++ [ (Var (fromInteger g) (paramName p), S.singleton k) | Call (Const g) _ as _ <- stmts, (p, Const k) <- as ]
@@ -640,7 +677,12 @@ pointedVars rm unitBits known isPtr isParam cs = [ v | Const k <- given', isNoth
 
 -- | A value for a variable of this type.
 asPointer :: Ctx -> Layout -> Expr -> String
-asPointer ctx l e = case e of
+asPointer ctx l e = asPointerT ctx l e Nothing
+
+-- | As 'asPointer', and where a typed value is given, its number by the
+-- formal printer: exactly, as the address it is converted to.
+asPointerT :: Ctx -> Layout -> Expr -> Maybe FE.Expr -> String
+asPointerT ctx l e mfe = case e of
   Const k | Just s <- pointedSym (cxRm ctx) (cxUnit ctx) k -> case s of
     MemIO p | Just d <- rmDevice (cxRm ctx) k, loChip l, dvStruct d == loName l -> p
             | otherwise -> "(" ++ pointerType l ++ ")" ++ p
@@ -652,8 +694,9 @@ asPointer ctx l e = case e of
   -- some elements on
   _ | Just (r, k) <- pointerBase e, Just l == M.lookup r (cxPointers ctx), Just size <- elementSize, (j, 0) <- k `divMod` size ->
         r ++ (if j < 0 then " - " else " + ") ++ show (abs j)
-  _ -> toPointer l (cValN ctx (rmAddrBits (cxRm ctx)) e)
+  _ -> toPointer l (fromMaybe (cValN ctx (rmAddrBits (cxRm ctx)) e) (mfe >>= number))
   where
+    number fe = if wB fe <= toInteger (rmAddrBits (cxRm ctx)) then exactText ctx e fe else Nothing
     elementSize = case loOnly l of
       Just (n, _) -> Just (unitsIn (cxUnit ctx) n)
       Nothing | loStep l -> Just (loSize l)
@@ -678,15 +721,15 @@ codeAddress ctx f = "(" ++ ctype (rmAddrBits (cxRm ctx)) ++ ")sub_" ++ showHex f
 
 cExprs :: PC -> [Expr]
 cExprs c = case c of
-  PStmt s      -> stmtE s
+  PStmt s      -> stmtE (tsS s)
   PIf e a b    -> condE e ++ concatMap cExprs a ++ concatMap cExprs b
   PLoop k b    -> loopE k ++ concatMap cExprs b
   PIfGoto e _  -> condE e
   PIfBreak e   -> condE e
-  PRet rs      -> map snd rs
-  PSwitch e _  -> [e]
-  PRetCall s   -> stmtE s
-  PSwitchS e arms -> e : concatMap (concatMap cExprs . snd) arms
+  PRet rs _    -> map snd rs
+  PSwitch (TExpr e _) _  -> [e]
+  PRetCall s   -> stmtE (tsS s)
+  PSwitchS (TExpr e _) arms -> e : concatMap (concatMap cExprs . snd) arms
   _            -> []
   where
     stmtE s = case s of
@@ -694,31 +737,43 @@ cExprs c = case c of
       Store a n e     -> [MemE a n, e]
       Call t _ args _ -> t : map snd args
       _               -> []
-    condE = concatMap (either stmtE pure) . condParts
+    condE = concatMap (either (stmtE . tsS) (\(TExpr x _) -> [x])) . condParts
     loopE k = case k of
       PDoWhile e -> condE e
       PWhile e   -> condE e
-      PFor a e b -> condE e ++ stmtE a ++ stmtE b
+      PFor a e b -> condE e ++ stmtE (tsS a) ++ stmtE (tsS b)
       PForever   -> []
 
 render :: Ctx -> Int -> PC -> [String]
 render ctx ind c = case c of
-  PStmt s     -> map pad (emitStmt ctx s)
-  PRet []     -> [pad "return;"]
-  PRet [(r0, e)] -> [pad ("return " ++ kindly ctx (resultKind ctx r0) (cxBits ctx r0) e ++ ";")]
+  PStmt ts -> map pad (emitT ctx ts)
+  PRetCall (TStmt s t@(TArgs _)) -> render (withT t ctx) ind (PRetCall (TStmt s TNone))
+  PRet [] _   -> [pad "return;"]
+  PRet [(r0, e)] fes ->
+    [pad ("return " ++ fromMaybe (kindly ctx (resultKind ctx r0) (cxBits ctx r0) e) (listToMaybe fes >>= retText r0 e) ++ ";")]
   -- several return registers: a struct (fw_ret, include/fwdec.h)
-  PRet rs
+  PRet rs fes
     | Just (lo, hi) <- rmPair (cxRm ctx), isPair (cxRm ctx) (map fst rs), Just l <- lookup lo rs, Just h <- lookup hi rs ->
         let n = cxBits ctx lo
-        in [pad ("return " ++ cValN ctx 64 (simplifyE (Bin Or (Bin Shl (low n h) (Const (toInteger n))) (low n l))) ++ ";")]
-    | otherwise -> [pad ("return (fw_ret){{" ++ intercalate ", " [ cValN ctx (cxBits ctx r) e | (r, e) <- rs ] ++ "}};")]
-  PRetCall s@(Call _ _ _ [(r, _)]) | Just m <- multiRet ctx s, Just v <- resultFrom ctx m (callText ctx s) r ->
+            x = simplifyE (Bin Or (Bin Shl (low n h) (Const (toInteger n))) (low n l))
+            -- (the two registers' values as one: by the formal printer where it can)
+            typed = M.fromList (zip (map fst rs) fes)
+            whole = do
+              guard (length fes == length rs && n < 64)
+              fl <- M.lookup lo typed
+              fh <- M.lookup hi typed
+              w <- feW n
+              guard (FE.widthOf fl == w && FE.widthOf fh == w)
+              exactText ctx x (pairFE (toInteger n) fl fh)
+        in [pad ("return " ++ fromMaybe (cValN ctx 64 x) whole ++ ";")]
+    | otherwise -> [pad ("return (fw_ret){{" ++ intercalate ", " (zipWith field (if length fes == length rs then map Just fes else repeat Nothing) rs) ++ "}};")]
+  PRetCall (TStmt s@(Call _ _ _ [(r, _)]) _) | Just m <- multiRet ctx s, Just v <- resultFrom ctx m (callText ctx s) r ->
     [pad ("return " ++ asKind (resultKind ctx r) (cxBits ctx r) v ++ ";")]
-  PRetCall s@(Call _ _ _ rs@(_ : _ : _)) | maybe True ((/= map fst rs) . inOrder) (multiRet ctx s) ->
-    map pad (emitStmt ctx s) ++ render ctx ind (PRet [ (r, RegE v) | (r, v) <- rs ])
+  PRetCall (TStmt s@(Call _ _ _ rs@(_ : _ : _)) _) | maybe True ((/= map fst rs) . inOrder) (multiRet ctx s) ->
+    map pad (emitStmt ctx s) ++ render ctx ind (PRet [ (r, RegE v) | (r, v) <- rs ] [])
     where inOrder m = case m of { Several q -> q; Whole | isPair (cxRm ctx) (map fst rs) -> map fst rs; _ -> [] }
-  PRetCall s@(Call _ _ _ [(r, _)]) -> [pad ("return " ++ asKind (resultKind ctx r) (cxBits ctx r) (callValue ctx s) ++ ";")]
-  PRetCall s  -> [pad ("return " ++ callText ctx s ++ ";")]
+  PRetCall (TStmt s@(Call _ _ _ [(r, _)]) _) -> [pad ("return " ++ asKind (resultKind ctx r) (cxBits ctx r) (callValue ctx s) ++ ";")]
+  PRetCall (TStmt s _) -> [pad ("return " ++ callText ctx s ++ ";")]
   PGoto t     -> [pad ("goto L_" ++ hexA t ++ ";")]
   PIfGoto e t -> [pad ("if (" ++ condText ctx e ++ ") goto L_" ++ hexA t ++ ";")]
   PLabel a
@@ -727,12 +782,12 @@ render ctx ind c = case c of
   PBreak      -> [pad "break;"]
   PContinue   -> [pad "continue;"]
   PIfBreak e  -> [pad ("if (" ++ condText ctx e ++ ") break;")]
-  PSwitch e ts ->
-    [pad ("switch (" ++ cCond ctx e ++ ") {")]
+  PSwitch (TExpr e t) ts ->
+    [pad ("switch (" ++ fromMaybe (cCond ctx e) (exactText ctx e t) ++ ") {")]
     ++ [ pad ("    " ++ unwords (map label ls) ++ " goto L_" ++ hexA t ++ ";") | (ls, t) <- labelled ts ]
     ++ [pad "}"]
-  PSwitchS e arms ->
-    [pad ("switch (" ++ cCond ctx e ++ ") {")]
+  PSwitchS (TExpr e t) arms ->
+    [pad ("switch (" ++ fromMaybe (cCond ctx e) (exactText ctx e t) ++ ") {")]
     ++ concat [ pad (unwords (map label ls)) : concatMap (render ctx (ind + 1)) body
               | (ls, body) <- arms ]
     ++ [pad "}"]
@@ -750,11 +805,23 @@ render ctx ind c = case c of
         else [pad "} else {"] ++ concatMap (render ctx (ind + 1)) el ++ [pad "}"])
   where
     pad s = replicate (ind * 4) ' ' ++ s
+    -- (a result converted to the function's type, of its width, as an
+    -- assignment is: by the formal printer where it can)
+    retText r0 e fe
+      | resultKind ctx r0 == Unsigned, isNothing (codeConst ctx (cxBits ctx r0) e), noPtrSym e
+      , wB fe <= toInteger (cWidth (cxBits ctx r0)), declaredIn ctx e fe
+      = (strip . ceText ib . pe . (if wB fe < toInteger (cWidth (cxBits ctx r0)) then exactP ib (wB fe) else id) <$> prE (cfgOf ctx) fe) >>= units ctx
+      | otherwise = Nothing
+    noPtrSym e = case e of { Const c | Just _ <- rmPtrSym (cxRm ctx) c -> False; _ -> True }
+    ib = toInteger (rmIntBits (cxRm ctx))
+    -- (a field of fw_ret, of 64 bits: the value exactly, by the formal
+    -- printer where it can)
+    field fe (r, e) = fromMaybe (cValN ctx (cxBits ctx r) e) (fe >>= \f -> if resultKind ctx r == Unsigned && noPtrSym e then exactText ctx e f else Nothing)
     label l = case l of
       Is k | k > 0xFFFF -> "case 0x" ++ showHex k ":"      -- (hex: any unsigned type will do)
            | otherwise  -> "case " ++ show k ++ ":"
       Default -> "default:"
-    assign s = case emitStmt ctx s of
+    assign ts = case emitT ctx ts of
       [l] -> init l
       ls  -> concat ls
 
@@ -764,17 +831,19 @@ condText :: Ctx -> PCond -> String
 condText ctx = go
   where
     go c = case c of
-      Test e    -> cCond ctx e
+      Test e    -> test e
       Both a b  -> paren a ++ " && " ++ paren b
       OneOf a b -> paren a ++ " || " ++ paren b
-      After s (Test e) | Just r <- written s, filter (== r) (regsOf e) == [r]
-                       , Just rest <- stripPrefix (r ++ " ") (cCond ctx e) -> "(" ++ inline s ++ ") " ++ rest
+      After s (Test e@(TExpr x _)) | Just r <- written (tsS s), filter (== r) (regsOf x) == [r]
+                       , Just rest <- stripPrefix (r ++ " ") (test e) -> "(" ++ inline s ++ ") " ++ rest
       After s d -> inline s ++ ", " ++ go d
     paren c = "(" ++ go c ++ ")"
+    -- (by the formal printer, as before where it refuses)
+    test (TExpr x t) = fromMaybe (cCond ctx x) (exactText ctx x t)
     written s = case s of { Set r _ -> Just r; Call _ _ _ [(_, v)] -> Just v; _ -> Nothing }
-    inline s = case s of
-      Call _ _ _ [(r, v)] | Just m <- multiRet ctx s, Just x <- resultFrom ctx m (callText ctx s) r -> v ++ " = " ++ given ctx v x
-      _ -> concatMap init (emitStmt ctx s)
+    inline (TStmt s t) = let cx = withT t ctx in case s of
+      Call _ _ _ [(r, v)] | Just m <- multiRet cx s, Just x <- resultFrom cx m (callText cx s) r -> v ++ " = " ++ given cx v x
+      _ -> concatMap init (emitT ctx (TStmt s t))
 
 emitStmt :: Ctx -> Stmt -> [String]
 emitStmt ctx s = case s of
@@ -795,6 +864,153 @@ emitStmt ctx s = case s of
   Comment t     -> ["/* " ++ t ++ " */"]
   Intrinsic t   -> [t ++ ";"]
   Todo t _      -> ["/* TODO: " ++ t ++ " */"]
+
+-- | An assignment or a store printed by the formal printer
+-- ("Anamorph.C.PrintE"), from its typed value: a variable or memory through
+-- 'prE', a pointer through 'prP'. A control register, a float, a code
+-- address are printed as before ('emitStmt'), and so is what the formal
+-- printer refuses.
+emitSet :: Ctx -> Stmt -> Maybe FE.Expr -> FE.Expr -> [String]
+emitSet ctx s ma fe = case s of
+  -- (a constant pointer: a name where it has one, else its number by the
+  -- formal printer, converted)
+  Set r e@(Const _) | Just l <- M.lookup r (cxPointers ctx), Nothing <- rmControl (cxRm ctx) r ->
+    [r ++ " = " ++ asPointerT ctx l e (Just fe) ++ ";"]
+  Set r e | declaredIn ctx e fe, general r e, Just t <- text r -> [r ++ " = " ++ t ++ ";"]
+  Store a n e | declaredIn ctx e fe, plain (kindAt ctx a n) n e, Just t <- value (toInteger (cWidth n)) ->
+    [fromMaybe (cLval ctx a n) (ma >>= place a n) ++ " = " ++ t ++ ";"]
+  _ -> emitStmt ctx s
+  where
+    -- (the place stored to: as a load from it reads, where that is a place)
+    place a n fa
+      | declaredIn ctx a fa, Just w <- feW n, Just p <- prE (cfgOf ctx) (FE.MemE w fa), isPlace (pe p)
+      = units ctx (strip (ceText ib (pe p)))
+      | otherwise = Nothing
+    isPlace e = case e of { ELoad{} -> True; EGlob{} -> True; EPAt{} -> True; EIx{} -> True; _ -> False }
+    ib = toInteger (rmIntBits (cxRm ctx))
+    general r e = case e of
+      Unk t | take 1 (reverse t) == "?" -> False
+      _ | Just _ <- rmControl (cxRm ctx) r -> False
+      Const _ | M.member r (cxPointers ctx) -> False
+      _ | M.member r (cxPointers ctx) -> True
+        | otherwise -> plain (kindOfVar ctx r) (cxBits ctx r) e
+    -- (as 'kindly' and 'cValN' print a value of this kind)
+    plain k n e = case e of
+      Const c | Just _ <- rmPtrSym (cxRm ctx) c -> False
+      _ -> case k of
+        Floating -> False
+        Unsigned -> isNothing (codeConst ctx n e)
+        _ -> True
+    -- (into c bits: of that width, its low bits are all it keeps; narrower,
+    -- the value exactly, as a variable or a place holds it; wider, refused)
+    value c
+      | wB fe == c = (strip . ceText ib . pe <$> prE (cfgOf ctx) fe) >>= units ctx
+      | wB fe < c  = (strip . ceText ib . pe . exactP ib (wB fe) <$> prE (cfgOf ctx) fe) >>= units ctx
+      | otherwise  = Nothing
+    text r
+      | M.member r (cxPointers ctx) = (peText ib <$> prP (cfgOf ctx) r fe) >>= units ctx
+      | otherwise = value (toInteger (cWidth (cxBits ctx r)))
+
+-- | Every variable a typed expression reads is declared as the formal
+-- printer reads it: an integer, of the C type of its width. (A float's
+-- bits are read as 'asFloat' says, not by C's conversion.)
+declared :: Ctx -> FE.Expr -> Bool
+declared ctx = all ok . feRegs
+  where
+    ok (FE.MkReg n w) = kindOfVar ctx n /= Floating && toInteger (cWidth (cxBits ctx n)) == cBits w
+
+-- | As 'declared', and every variable it reads is one the lowered
+-- expression reads too (so one the declarations know, 'usedRegs').
+declaredIn :: Ctx -> Expr -> FE.Expr -> Bool
+declaredIn ctx x fe = declared ctx fe && all (\(FE.MkReg n _) -> n `elem` regsOf x) (feRegs fe)
+
+-- | A typed value printed by the formal printer as exactly its value (for a
+-- test or a switch, which read all of it): the low bits right are not enough.
+-- | One integer in two registers of n bits, the high one's value above the
+-- low one's: hi << n | lo, its constants folded.
+pairFE :: Integer -> FE.Expr -> FE.Expr -> FE.Expr
+pairFE n fl fh = case (fl, fh) of
+  (FE.Const _ l, FE.Const _ k) -> FE.Const FE.W64 (k * 2 ^ n + l)
+  (FE.Const _ 0, _)            -> hiPart
+  (_, FE.Const _ k)            -> FE.Bin FE.Or (FE.Const FE.W64 (k * 2 ^ n)) (FE.ZExt FE.W64 fl)
+  _                            -> FE.Bin FE.Or hiPart (FE.ZExt FE.W64 fl)
+  where hiPart = FE.Shift FE.Shl (FE.ZExt FE.W64 fh) (FE.Const FE.W8 n)
+
+-- | The formal IR's width of n bits.
+feW :: Int -> Maybe FE.W
+feW n = case n of { 8 -> Just FE.W8; 16 -> Just FE.W16; 32 -> Just FE.W32; 64 -> Just FE.W64; _ -> Nothing }
+
+exactText :: Ctx -> Expr -> FE.Expr -> Maybe String
+exactText ctx x fe
+  | declaredIn ctx x fe = ((\p -> strip (ceText ib (pe (exactP ib (wB fe) p)))) <$> prE (cfgOf ctx) fe) >>= units ctx
+  | otherwise = Nothing
+  where ib = toInteger (rmIntBits (cxRm ctx))
+
+-- | The formal printer's text where the target has its types: one whose
+-- smallest unit is wider than 8 bits (C2000) has no 8-bit integer types,
+-- which the formal printer's C has.
+units :: Ctx -> String -> Maybe String
+units ctx t
+  | cxUnit ctx > 8, "int8_t" `isInfixOf` t = Nothing
+  | otherwise = Just t
+
+-- | The variables a typed expression reads.
+feRegs :: FE.Expr -> [FE.Reg]
+feRegs = regs
+  where
+    regs e = case e of
+      FE.Const _ _  -> []
+      FE.RegE r     -> [r]
+      FE.MemE _ a   -> regs a
+      FE.Bin _ a b  -> regs a ++ regs b
+      FE.Shift _ a b -> regs a ++ regs b
+      FE.Rel _ a b  -> regs a ++ regs b
+      FE.Logic _ a b -> regs a ++ regs b
+      FE.Not a      -> regs a
+      FE.Un _ a     -> regs a
+      FE.ZExt _ a   -> regs a
+      FE.SExt _ a   -> regs a
+      FE.Trunc _ a  -> regs a
+      FE.Sel x a b  -> regs x ++ regs a ++ regs b
+      FE.Unk _ _    -> []
+
+-- | The formal printer's configuration, from this printer's own: the
+-- variables' kinds, the globals' names, the pointers and what they point
+-- to (as 'asPointer' and 'cLval' read them).
+cfgOf :: Ctx -> PCfg
+cfgOf ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == Signed) sym (`M.member` cxPointers ctx) at atSg ix ixSg same elm pty
+  where
+    -- (a global by its name only as it is declared: of this width, an integer)
+    sym k n = case rmMemSym (cxRm ctx) k (fromInteger n) of
+      Just (MemVar v) | M.lookup v (cxGlobals ctx) == Just (fromInteger n), kindOfVar ctx v /= Floating -> Just v
+      Just (MemIO v)  -> Just v
+      _               -> Nothing
+    aw = rmAddrBits (cxRm ctx)
+    signedOff o = if o >= 2 ^ (aw - 1) then o - 2 ^ aw else o
+    pointee v o0 n = let o = signedOff o0 in M.lookup v (cxPointers ctx) >>= \l -> case loOnly l of
+      Just (m, kd) | m == fromInteger n, kd /= Floating, (j, 0) <- o `divMod` unitsIn (cxUnit ctx) (fromInteger n) -> Just (if j == 0 then ADeref else AIdx j, kd)
+      Nothing | Just (n2, f, kd) <- M.lookup o (loFields l), n2 == fromInteger n, kd /= Floating -> Just (AFld f, kd)
+      _ -> Nothing
+    at v o n = fst <$> pointee v o n
+    atSg v o n = (snd <$> pointee v o n) == Just Signed
+    rm = cxRm ctx
+    -- (as cLval: a record's field, else an array's element)
+    indexed k sc n0 = let n = fromInteger n0; size = unitsIn (cxUnit ctx) n in
+      if k < 0x1000 || n < cxUnit ctx || not (isMemVar (rmMemSym rm k n)) then Nothing
+      else case [ r | sc > size, sc < 0x10000, r <- cxRecords ctx, recStride r == sc, (k - recBase r, n) `elem` recFields r ] of
+        r : _ -> Just (MkIx (recordName r) (k - recBase r) (AFld (fieldName r (k - recBase r))), fieldKind (cxFloatAt ctx) r (k - recBase r) n)
+        -- (an array by its name only as it is declared: 'arrayDecls')
+        [] | sc == size, maybe False (n `elem`) (M.lookup k (cxArrays ctx)) -> Just (MkIx (arrayName (cxArrays ctx) k n) 0 ADeref, elementKind (cxKnown ctx) (cxFloatAt ctx) k n)
+        _ -> Nothing
+    isMemVar m = case m of { Just (MemVar _) -> True; _ -> False }
+    ix k sc n = indexed k sc n >>= \(i, kd) -> if kd == Floating then Nothing else Just i
+    ixSg k sc n = (snd <$> indexed k sc n) == Just Signed
+    same p q = isJust (M.lookup p (cxPointers ctx)) && M.lookup p (cxPointers ctx) == M.lookup q (cxPointers ctx)
+    elm p = M.lookup p (cxPointers ctx) >>= \l -> case loOnly l of
+      Just (n, _) -> Just (unitsIn (cxUnit ctx) n)
+      Nothing | loStep l -> Just (loSize l)
+      _ -> Nothing
+    pty p = maybe "void *" pointerType (M.lookup p (cxPointers ctx))
 
 -- | The low n bits of a value.
 low :: Int -> Expr -> Expr
@@ -862,7 +1078,7 @@ resultFrom ctx m t r = case m of
         | otherwise -> Nothing
 
 callText :: Ctx -> Stmt -> String
-callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg args) ++ ")"
+callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith arg typedArgs args) ++ ")"
   where
     callee (Const a) = "sub_" ++ showHex a ""
     callee e         = "(*(" ++ retT ++ " (*)(" ++ argTs ++ "))" ++ cExpr ctx (pointer e) ++ ")"
@@ -884,29 +1100,42 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (map arg 
       _ | Just Whole <- multiRet ctx (Call t [] args res) -> ctype 64
       ((r, _) : _) -> stype (resultKind ctx r) (cxBits ctx r)
       []           -> "void"
-    arg (r, e)
+    -- (the arguments as they were typed, where the statement printed has them)
+    typedArgs = if length (cxArgT ctx) == length args then map Just (cxArgT ctx) else repeat Nothing
+    arg fe (r, e)
       -- (which register it is, where the place among the arguments does not say)
-      | all (`elem` concat (concat (rmArgOrder (cxRm ctx)))) (usualArgs (cxRm ctx)) = passing r e
-      | otherwise                   = "/*" ++ paramName r ++ "*/ " ++ passing r e
-    passing r e
+      | all (`elem` concat (concat (rmArgOrder (cxRm ctx)))) (usualArgs (cxRm ctx)) = passing fe r e
+      | otherwise                   = "/*" ++ paramName r ++ "*/ " ++ passing fe r e
+    passing fe r e
       | resultKind ctx r == Floating = kindly ctx Floating (argBits r) e
       | Nothing <- typed r, Just f <- codeConst ctx (argBits r) e = codeAddress ctx f
       | indirect, inPointerReg r = case e of
           RegE v | M.member v (cxPointers ctx) -> "(void *)" ++ v
-          _ -> "(void *)(uintptr_t)(" ++ cValN ctx (argBits r) e ++ ")"
-      | otherwise = maybe (value (argBits r) e) (\l -> asPointer ctx l e) (typed r)
+          _ -> "(void *)(uintptr_t)(" ++ fromMaybe (cValN ctx (argBits r) e) (fe >>= exactText ctx e) ++ ")"
+      | otherwise = maybe (value fe (argBits r) e) (\l -> asPointerT ctx l e fe) (typed r)
     -- A function pointer has no parameter types to convert to: a 64-bit
     -- expression for a 32-bit register would be passed as 64 bits, on a
     -- 32-bit machine in other registers. (And an int where it has 16 bits
     -- would not be passed as 32.)
     typed r = case t of { Const g -> cxParam ctx (fromInteger g) (paramName r); _ -> Nothing }
     indirect = case t of { Const _ -> False; _ -> True }
-    value n e = case t of
-      Const _ -> cValN ctx n e
-      _ | unlike (ctBits (pTy (cP ctx n e))) -> "(" ++ ctype n ++ ")" ++ pTxt (cP ctx n e)
+    value fe n e = case t of
+      Const _ -> fromMaybe (cValN ctx n e) (fe >>= formal n e)
+      -- (through the cast to the function's type: converted to the parameter's)
+      _ | Just v <- fe >>= formal n e -> v
+        | unlike (ctBits (pTy (cP ctx n e))) -> "(" ++ ctype n ++ ")" ++ pTxt (cP ctx n e)
         | otherwise -> cValN ctx n e
       where unlike w = w > max 32 n || cxInt ctx < 32 && w /= max (cxInt ctx) n
     argBits r = if isStackArg r then 64 else cxBits ctx r
+    -- (converted to the parameter's type, as an assignment is: by the formal
+    -- printer where it can)
+    formal n e fe
+      | noPtrSym, wB fe <= c, declaredIn ctx e fe
+      = (strip . ceText ib . pe . (if wB fe < c then exactP ib (wB fe) else id) <$> prE (cfgOf ctx) fe) >>= units ctx
+      | otherwise = Nothing
+      where c = toInteger (cWidth n)
+            noPtrSym = case e of { Const k | Just _ <- rmPtrSym (cxRm ctx) k -> False; _ -> True }
+    ib = toInteger (rmIntBits (cxRm ctx))
 callText _ _ = ""
 
 -- | The address of an element of an array from the notes, as a pointer.
@@ -1065,15 +1294,15 @@ signVotes rm bits cs = (M.fromListWith (+) [ (v, k) | (Left v, k) <- votes ], [ 
   where
     votes = concatMap piece cs
     piece c = case c of
-      PStmt s      -> stmt s
+      PStmt s      -> stmt (tsS s)
       PIf e a b    -> cond e ++ concatMap piece a ++ concatMap piece b
       PLoop k b    -> loop k ++ concatMap piece b
       PIfGoto e _  -> cond e
       PIfBreak e   -> cond e
-      PRet rs      -> concat [ at (if isStackArg r then 64 else bits r) e | (r, e) <- rs ]
-      PSwitch e _  -> at 64 e
-      PRetCall s   -> stmt s
-      PSwitchS e arms -> at 64 e ++ concatMap (concatMap piece . snd) arms
+      PRet rs _    -> concat [ at (if isStackArg r then 64 else bits r) e | (r, e) <- rs ]
+      PSwitch (TExpr e _) _  -> at 64 e
+      PRetCall s   -> stmt (tsS s)
+      PSwitchS (TExpr e _) arms -> at 64 e ++ concatMap (concatMap piece . snd) arms
       _            -> []
     stmt s = case s of
       Set r e         -> at (bits r) e
@@ -1083,9 +1312,9 @@ signVotes rm bits cs = (M.fromListWith (+) [ (v, k) | (Left v, k) <- votes ], [ 
     loop k = case k of
       PDoWhile e -> cond e
       PWhile e   -> cond e
-      PFor a e b -> stmt a ++ cond e ++ stmt b
+      PFor a e b -> stmt (tsS a) ++ cond e ++ stmt (tsS b)
       PForever   -> []
-    cond = concatMap (either stmt (at 64)) . condParts
+    cond = concatMap (either (stmt . tsS) (\(TExpr x _) -> at 64 x)) . condParts
     address = at (rmAddrBits rm)
     at :: Int -> Expr -> [(Either String Expr, Int)]
     at nd e = case e of
@@ -1164,10 +1393,10 @@ floatVotes rm bits unitBits params results entry cs = FloatVotes
       (_, Call _ _ _ [(r, v)]) | rmFloatReg rm r -> [(RegE v, 1)]
       _ -> []
     returned c = case c of
-      PRet [(r, e)] | Just [_] <- lookup entry results -> if rmFloatReg rm r then floating (bits r) e else neutral e
-      PRet rs -> concatMap (neutral . snd) rs
-      PSwitch e _ -> integer e
-      PSwitchS e _ -> integer e
+      PRet [(r, e)] _ | Just [_] <- lookup entry results -> if rmFloatReg rm r then floating (bits r) e else neutral e
+      PRet rs _ -> concatMap (neutral . snd) rs
+      PSwitch (TExpr e _) _ -> integer e
+      PSwitchS (TExpr e _) _ -> integer e
       _ -> []
     -- the expressions of conditions
     loose c = case c of
@@ -1177,7 +1406,7 @@ floatVotes rm bits unitBits params results entry cs = FloatVotes
       PIfBreak e      -> tests e
       PSwitchS _ arms -> concatMap (concatMap loose . snd) arms
       _               -> []
-    tests e = [ x | Right x <- condParts e ]
+    tests e = [ x | Right (TExpr x _) <- condParts e ]
     flat c = c : case c of
       PIf _ a b       -> concatMap flat (a ++ b)
       PLoop _ b       -> concatMap flat b
@@ -1657,11 +1886,11 @@ log2 n = length (takeWhile (< n) (iterate (* 2) 1))
 -- | Print one expression as C (for tests): variable widths from the
 -- function given.
 printExpr :: RegModel -> (String -> Int) -> M.Map String Kind -> Expr -> String
-printExpr rm bits kinds = cCond (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []))
+printExpr rm bits kinds = cCond (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []) [])
 
 -- | Print one expression whose value is kept only to its low nd bits.
 printExprN :: RegModel -> (String -> Int) -> M.Map String Kind -> Int -> Expr -> String
-printExprN rm bits kinds nd = cValN (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] [])) nd
+printExprN rm bits kinds nd = cValN (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []) []) nd
 
 -- | An expression in a position that supplies its own parentheses.
 -- | Memory accesses (address, width) as lvalues, with the declarations they
@@ -1674,7 +1903,7 @@ printAccesses notes rm bits kinds unitBits as0 = (recordDecls unitBits S.empty (
     es   = [ MemE a n | (a, n) <- as ]
     recs = recordsOf unitBits (knRecords known) mempty { gStrided = stridedIn rm unitBits es }
     arrs = arraysOf rm unitBits known recs es
-    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) known
+    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) known []
 
 cCond :: Ctx -> Expr -> String
 cCond ctx e = strip (cExpr ctx e)

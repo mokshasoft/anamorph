@@ -3,6 +3,11 @@ module Anamorph.C.Syntax where
 data CTy = Ty{sgn :: Bool, bits :: Integer}
              deriving (Eq, Show)
 
+data CSh = CSl
+         | CSr
+         | CSa
+             deriving (Eq, Show)
+
 data COp = CAdd
          | CSub
          | CMul
@@ -21,11 +26,17 @@ data COp = CAdd
          | CNe
          | CLAnd
          | CLOr
+         | CMulHi Bool Integer
+         | CShv CSh Integer
              deriving (Eq, Show)
 
 data CUop = CNeg
           | CInv
           | CNot
+          | CClz Integer
+          | CCtz Integer
+          | CPop Integer
+          | CSat Integer
               deriving (Eq, Show)
 
 data AtS = ADeref

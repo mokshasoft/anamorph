@@ -30,19 +30,20 @@ import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
-open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; addr; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; tmod; sdivOf; sdiv; smod; bitLen)
+open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; addr; module Sem; shvOf)
+open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; tmod; sdivOf; sdiv; smod; bitLen; sat32; umulhi; smulhi)
 open import Data.Nat.Base using (_/_)
 open import Data.Nat.Properties using (m^n≢0; m^n>0)
 import Data.Nat.Properties as ℕP
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
+open import Anamorph.C.PrintE.Sound.Arith using (n<2^n)
 open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
 open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; EGlob; EPVar; EPAt; EIx; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE)
+open import Anamorph.C.Syntax using (EVar; EGlob; EPVar; EPAt; EIx; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE; CUop; CSat; CMulHi; CShv)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit; ELoad)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -674,6 +675,89 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   not-ok : 1 ℕ.≤ j → ∀ {n} v q → Exact n v q → Ok 1 (bool (v ℕ.≡ᵇ 0)) (MkP (EUn CNot (pe q)) INT false (+ 1))
   not-ok j1 v q x = truthOk j1 (EUn CNot (pe q)) (v ℕ.≡ᵇ 0) refl
                       (cong (λ m → m >>= λ y → just (CS.truth (y ℕ.≡ᵇ 0))) (exEv q x))
+
+  -- (an exact value of at most 64 bits, converted to uint64_t: itself)
+  bitCast : ∀ {w v} q (x : Exact w v q) → w ℕ.≤ 64 → cast (Ty false (+ 64)) (CS.tyOf (pe q)) v ≡ v
+  bitCast {w} {v} q x w64 =
+    trans (cong (λ U → mod2 64 (num U v)) (Ok.okTy (proj₁ x)))
+          (trans (cong (mod2 64) (trans (cong (num (pt q)) (sym (exPat q x))) (proj₂ x)))
+                 (mod2-id 64 (<-≤-trans (subst (λ u → u ℕ.< 2 ^ w) (Ok.okLow (proj₁ x)) (mod2-< w (num (pt q) (Ok.okX (proj₁ x)))))
+                                        (^-monoʳ-≤ 2 w64))))
+
+  -- A count over the w bits of an exact value (fwdec.h's fw_clz, fw_ctz,
+  -- fw_popcnt): the count itself, at most w.
+  bit-ok : ∀ (f : ℤ → CUop) (g : ℕ → ℕ → ℕ) → (∀ w x → g w x ℕ.≤ w) →
+           (∀ n e → CS.tyOf (EUn (f n) e) ≡ Ty false (+ 64)) →
+           (∀ n e → CS.eval (EUn (f n) e) ≡ (CS.eval e >>= λ x → just (g ℤ.∣ n ∣ (cast (Ty false (+ 64)) (CS.tyOf e) x)))) →
+           ∀ n w v q → ℤ.∣ n ∣ ≡ w → w ℕ.≤ 64 → (x : Exact w v q) →
+           Ok w (g w v) (MkP (EUn (f n) (pe q)) (Ty false (+ 64)) false (+ 7))
+  bit-ok f g gle tyE evE n w v q nw w64 x =
+    ok (tyE n (pe q)) (g w v)
+       (trans (evE n (pe q)) (trans (cong (λ m → m >>= λ y → just (g ℤ.∣ n ∣ (cast (Ty false (+ 64)) (CS.tyOf (pe q)) y))) (exEv q x))
+              (cong just (cong₂ g nw (bitCast q x w64)))))
+       (mod2-id w (≤-<-trans (gle w v) (n<2^n w)))
+       (T-true (g w v ℕ.<ᵇ 2 ^ 7) (<⇒<ᵇ (≤-<-trans (≤-trans (gle w v) w64) (≤ᵇ⇒≤ 65 128 tt))))
+       (false , 63 , refl)
+       (7 , refl)
+       (≤-<-trans (≤-trans (gle w v) w64) (n<2^n 64))
+
+  -- The nearest int32_t to the signed number of w bits, its low w bits
+  -- (fwdec.h's fw_sat32): of the exact value.
+  sat-ok : ∀ n w v q → ℤ.∣ n ∣ ≡ w → w ℕ.≤ 64 → (x : Exact w v q) →
+           Ok w (sat32 w v) (MkP (EUn (CSat n) (pe q)) (Ty false (+ 64)) false (+ w))
+  sat-< : ∀ w v → sat32 w v < 2 ^ w
+  sat-< w v = mod2-< w ((ℤ.- + 2147483648) ℤ.⊔ ((+ 2147483647) ℤ.⊓ signed w v))
+
+  sat-ok n w v q nw w64 x =
+    ok refl (sat32 w v)
+       (trans (cong (λ m → m >>= λ y → just (sat32 ℤ.∣ n ∣ (cast (Ty false (+ 64)) (CS.tyOf (pe q)) y))) (exEv q x))
+              (cong just (cong₂ sat32 nw (bitCast q x w64))))
+       (mod2-id w (sat-< w v))
+       (T-true (sat32 w v ℕ.<ᵇ 2 ^ w) (<⇒<ᵇ (sat-< w v)))
+       (false , 63 , refl)
+       (w , refl)
+       (<-≤-trans (sat-< w v) (^-monoʳ-≤ 2 w64))
+
+  -- (the high half of a product: of w bits)
+  hiOf : Bool → ℕ → ℕ → ℕ → ℕ
+  hiOf s = if s then smulhi else umulhi
+
+  hi-< : ∀ s w x y → hiOf s w x y < 2 ^ w
+  hi-< true  w x y = mod2-< w (shiftRℤ (signed w x ℤ.* signed w y) w)
+  hi-< false w x y = mod2-< w (shiftRℤ (+ x ℤ.* + y) w)
+
+  -- The high half of the 2w-bit product of two numbers of w bits
+  -- (fwdec.h's fw_umulhi, fw_smulhi): of the exact values.
+  hi-ok : ∀ s n w va vb qa qb → ℤ.∣ n ∣ ≡ w → w ℕ.≤ 64 → (xa : Exact w va qa) → (xb : Exact w vb qb) →
+          Ok w (hiOf s w va vb) (MkP (EBin (CMulHi s n) (pe qa) (pe qb)) (Ty false (+ 64)) false (+ w))
+  hi-ok s n w va vb qa qb nw w64 xa xb =
+    ok refl (hiOf s w va vb)
+       (trans (cong (λ m → m >>= λ x → CS.eval (pe qb) >>= λ y →
+                       just (hiOf s ℤ.∣ n ∣ (cast (Ty false (+ 64)) (CS.tyOf (pe qa)) x) (cast (Ty false (+ 64)) (CS.tyOf (pe qb)) y))) (exEv qa xa))
+              (trans (cong (λ m → m >>= λ y → just (hiOf s ℤ.∣ n ∣ (cast (Ty false (+ 64)) (CS.tyOf (pe qa)) va) (cast (Ty false (+ 64)) (CS.tyOf (pe qb)) y))) (exEv qb xb))
+                     (cong just (trans (cong₂ (hiOf s ℤ.∣ n ∣) (bitCast qa xa w64) (bitCast qb xb w64)) (cong (λ k → hiOf s k va vb) nw)))))
+       (mod2-id w (hi-< s w va vb))
+       (T-true (hiOf s w va vb ℕ.<ᵇ 2 ^ w) (<⇒<ᵇ (hi-< s w va vb)))
+       (false , 63 , refl)
+       (w , refl)
+       (<-≤-trans (hi-< s w va vb) (^-monoʳ-≤ 2 w64))
+
+  -- A shift of a value of w bits by a count of wc bits (fwdec.h's fw_shl,
+  -- fw_shr, fw_sar): of the exact values, its low w bits.
+  shv-ok : ∀ k n w wc va vc qa qc → ℤ.∣ n ∣ ≡ w → w ℕ.≤ 64 → wc ℕ.≤ 64 → (xa : Exact w va qa) → (xc : Exact wc vc qc) →
+           Ok w (mod2 w (+ shvOf k w va vc)) (MkP (EBin (CShv k n) (pe qa) (pe qc)) (Ty false (+ 64)) false (+ w))
+  shv-ok k n w wc va vc qa qc nw w64 wc64 xa xc =
+    ok refl (mod2 w (+ shvOf k w va vc))
+       (trans (cong (λ m → m >>= λ x → CS.eval (pe qc) >>= λ y →
+                       just (mod2 ℤ.∣ n ∣ (+ shvOf k ℤ.∣ n ∣ (cast (Ty false (+ 64)) (CS.tyOf (pe qa)) x) (cast (Ty false (+ 64)) (CS.tyOf (pe qc)) y)))) (exEv qa xa))
+              (trans (cong (λ m → m >>= λ y → just (mod2 ℤ.∣ n ∣ (+ shvOf k ℤ.∣ n ∣ (cast (Ty false (+ 64)) (CS.tyOf (pe qa)) va) (cast (Ty false (+ 64)) (CS.tyOf (pe qc)) y)))) (exEv qc xc))
+                     (cong just (trans (cong₂ (λ X Y → mod2 ℤ.∣ n ∣ (+ shvOf k ℤ.∣ n ∣ X Y)) (bitCast qa xa w64) (bitCast qc xc wc64))
+                                       (cong (λ K → mod2 K (+ shvOf k K va vc)) nw)))))
+       (mod2-id w (mod2-< w (+ shvOf k w va vc)))
+       (T-true (mod2 w (+ shvOf k w va vc) ℕ.<ᵇ 2 ^ w) (<⇒<ᵇ (mod2-< w (+ shvOf k w va vc))))
+       (false , 63 , refl)
+       (w , refl)
+       (<-≤-trans (mod2-< w (+ shvOf k w va vc)) (^-monoʳ-≤ 2 w64))
 
   -- ---------------------------------------------------------------------------
   -- Widths: ZExt, Trunc, SExt

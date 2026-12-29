@@ -27,7 +27,7 @@ open import Agda.Builtin.List using (List)
 open import Agda.Builtin.Char using (Char)
 
 open import Anamorph.C.Syntax
-open import Anamorph.Word using (mod2; signed; andN; orN; xorN; tdiv; tmod; shiftRℤ; inv)
+open import Anamorph.Word using (mod2; signed; andN; orN; xorN; tdiv; tmod; shiftRℤ; inv; clz; ctz; popcnt; umulhi; smulhi; sat32; shl; shr; sar)
 
 -- ---------------------------------------------------------------------------
 -- Types (Anamorph.C.Syntax's)
@@ -86,6 +86,12 @@ record CEnv : Set where
     addr : List Char → ℕ  -- the address of an object in memory, by its name
 open CEnv public
 
+-- (a helper's shift of a value of w bits)
+shvOf : CSh → ℕ → ℕ → ℕ → ℕ
+shvOf CSl = shl
+shvOf CSr = shr
+shvOf CSa = sar
+
 -- (`san`: a signed left shift as the compilers' sanitizers check it, for
 -- the test against them, tools/cint-agrees.py: undefined only of a negative
 -- number or where a bit goes past the width, not into the sign bit. C11's
@@ -107,6 +113,10 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   tyOf (EUn CNot _)  = intT ib
   tyOf (EUn CNeg a)  = tyOf a
   tyOf (EUn CInv a)  = tyOf a
+  tyOf (EUn (CClz _) _) = Ty false (+ 64)
+  tyOf (EUn (CCtz _) _) = Ty false (+ 64)
+  tyOf (EUn (CPop _) _) = Ty false (+ 64)
+  tyOf (EUn (CSat _) _) = Ty false (+ 64)
   tyOf (ESel _ a b)  = common (tyOf a) (tyOf b)
   -- (a shift has its left operand's type; a comparison and a logical
   -- operator, int)
@@ -128,6 +138,8 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   tyBin CAnd  a b = common a b
   tyBin COr   a b = common a b
   tyBin CXor  a b = common a b
+  tyBin (CMulHi _ _) _ _ = Ty false (+ 64)
+  tyBin (CShv _ _) _ _ = Ty false (+ 64)
 
   -- (a truth as int)
   truth : Bool → ℕ
@@ -156,6 +168,8 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   arith CShr  _ _ _ = nothing
   arith CLAnd _ _ _ = nothing
   arith CLOr  _ _ _ = nothing
+  arith (CMulHi _ _) _ _ _ = nothing
+  arith (CShv _ _) _ _ _ = nothing
 
   -- A shift (6.5.7): of the promoted left operand t by a count c.
   shiftL shiftR : CTy → ℤ → ℤ → Maybe ℕ
@@ -213,6 +227,12 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   evalBin CGe   a b = both CGe a b
   evalBin CEq   a b = both CEq a b
   evalBin CNe   a b = both CNe a b
+  evalBin (CShv k n) a b =
+    eval a >>= λ x → eval b >>= λ y →
+      just (mod2 ℤ.∣ n ∣ (+ shvOf k ℤ.∣ n ∣ (cast (Ty false (+ 64)) (tyOf a) x) (cast (Ty false (+ 64)) (tyOf b) y)))
+  evalBin (CMulHi s n) a b =
+    eval a >>= λ x → eval b >>= λ y →
+      just ((if s then smulhi else umulhi) ℤ.∣ n ∣ (cast (Ty false (+ 64)) (tyOf a) x) (cast (Ty false (+ 64)) (tyOf b) y))
 
   both o a b =
     eval a >>= λ x → eval b >>= λ y →
@@ -223,6 +243,10 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   evalUn CNeg a = eval a >>= λ x → result (tyOf a) (ℤ.- num (tyOf a) x)
   evalUn CInv a = eval a >>= λ x → just (inv ℤ.∣ bits (tyOf a) ∣ x)
   evalUn CNot a = eval a >>= λ x → just (truth (x ≡ᵇ 0))
+  evalUn (CClz n) a = eval a >>= λ x → just (clz ℤ.∣ n ∣ (cast (Ty false (+ 64)) (tyOf a) x))
+  evalUn (CCtz n) a = eval a >>= λ x → just (ctz ℤ.∣ n ∣ (cast (Ty false (+ 64)) (tyOf a) x))
+  evalUn (CPop n) a = eval a >>= λ x → just (popcnt ℤ.∣ n ∣ (cast (Ty false (+ 64)) (tyOf a) x))
+  evalUn (CSat n) a = eval a >>= λ x → just (sat32 ℤ.∣ n ∣ (cast (Ty false (+ 64)) (tyOf a) x))
 
   -- The address a pointer expression gives (addresses of aw bits): the
   -- variable's; some elements on from it; a number converted (as the
