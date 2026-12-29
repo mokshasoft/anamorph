@@ -36,7 +36,9 @@ open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; constP; shrK; wid
 import Anamorph.C.PrintE as PE
 open import Anamorph.C.PrintE.Sound using (module Meaning)
 open import Anamorph.C.PrintE.Sound.Base using (Shape; ufitsB; nn-fits; fitsLt; leF; up; F-ge; lit-sh; litNum; promote-eq; fitsSh; num-conv-sh; modW)
-open import Anamorph.C.PrintE.Sound.BitCases using (gtF)
+open import Anamorph.C.PrintE.Sound.BitCases using (gtF; fitsSgnC; fitsSgnCR)
+open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
+import Data.Bool.Properties as BP
 open import Anamorph.C.PrintE using (litTy)
 open import Anamorph.Prim using (bitLenI)
 open import Anamorph.Word.Laws using (mod2-0; mod2-signed; mod2-mod2ℤ)
@@ -160,6 +162,38 @@ resultSh .(Ty s (+ suc m)) (s , m , refl) z h = result-fits s m z h
 -- (a quotient or remainder of numbers not negative: not more than the dividend)
 fitsLe : ∀ U → Shape U → ∀ a b → b ≤ a → fits U (+ a) ≡ true → fits U (+ b) ≡ true
 fitsLe .(Ty s (+ suc m)) (s , m , refl) a b le h = fitsDown s m a b le h
+
+-- (the common type's sign: the same both ways)
+sgnSel : ∀ s t m k b1 b2 → (m ℕ.<ᵇ k) ≡ b1 → (k ℕ.<ᵇ m) ≡ b2 →
+         sgn (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m)))
+         ≡ sgn (if b2 then Ty s (+ suc m) else (if b1 then Ty t (+ suc k) else Ty (t ∧ s) (+ suc k)))
+sgnSel s t m k true  true  e1 e2 = ⊥-elim (ℕP.<-asym (ℕP.<ᵇ⇒< m k (bT _ e1)) (ℕP.<ᵇ⇒< k m (bT _ e2)))
+sgnSel s t m k true  false e1 e2 = refl
+sgnSel s t m k false true  e1 e2 = refl
+sgnSel s t m k false false e1 e2 = BP.∧-comm s t
+
+sgnSym : ∀ A B → Shape A → Shape B → sgn (common A B) ≡ sgn (common B A)
+sgnSym .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) = sgnSel s t m k (m ℕ.<ᵇ k) (k ℕ.<ᵇ m) refl refl
+
+sgnSymT : ∀ A B → Shape A → Shape B → sgn (commonTy A B) ≡ sgn (commonTy B A)
+sgnSymT A B sa sb = trans (cong sgn (cty2 A B sa sb)) (trans (sgnSym A B sa sb) (cong sgn (sym (cty2 B A sb sa))))
+
+-- (Haskell's && and ||, swapped)
+andC : ∀ x y → (x HP.&& y) ≡ (y HP.&& x)
+andC true  true  = refl
+andC true  false = refl
+andC false true  = refl
+andC false false = refl
+
+swap3 : ∀ x y r → (x HP.&& (y HP.&& r)) ≡ (y HP.&& (x HP.&& r))
+swap3 true  true  r = refl
+swap3 true  false r = refl
+swap3 false true  r = refl
+swap3 false false r = refl
+
+orT : ∀ x y → (x HP.|| y) ≡ true → ∀ c → x ≡ c → (c ≡ true) ⊎ (y ≡ true)
+orT x y h true  e = inj₁ refl
+orT x y h false e = inj₂ (subst (λ q → (q HP.|| y) ≡ true) e h)
 
 -- (the literal 0 as compiled)
 czero : ∀ ib w → constP ib w (HP.Number.fromNat iNumberInteger 0) ≡ constP ib w (+ 0)
@@ -405,3 +439,85 @@ module FM (j : ℕ) (ρ : CEnv) (j6 : 6 ≤ j)
                (trans (cong (λ z → if fits U z then just (conv U (Sign.+ ◃ qm)) else nothing) (+◃n≡+n qd))
                (trans (cong (λ t → if t then just (conv U (Sign.+ ◃ qm)) else nothing) (fitsLe U shU va qd qdLe fUA))
                       (cong (λ z → just (conv U z)) (+◃n≡+n qm)))))
+
+  -- ---------------------------------------------------------------------------
+  -- Signed comparisons (sRelL): both operands kept where both read as signed
+  -- numbers of n bits and fit their common type, else both cast
+
+  j1 : 1 ≤ j
+  j1 = ℕP.≤-trans (ℕ.s≤s ℕ.z≤n) j6
+
+  -- (the test, for either operand)
+  TestR : ℕ → P → P → Bool
+  TestR m a b = PE.sNum a (+ suc m) HP.&& (PE.sNum b (+ suc m) HP.&& ((HP.not (pneg a) HP.&& HP.not (pneg b)) HP.|| sgn (commonTy (pt a) (pt b))))
+
+  testSym : ∀ m a b → Shape (pt a) → Shape (pt b) → TestR m a b ≡ TestR m b a
+  testSym m a b sa sb =
+    trans (cong (λ r → PE.sNum a (+ suc m) HP.&& (PE.sNum b (+ suc m) HP.&& r))
+                (cong₂ HP._||_ (andC (HP.not (pneg a)) (HP.not (pneg b))) (sgnSymT (pt a) (pt b) sa sb)))
+          (swap3 (PE.sNum a (+ suc m)) (PE.sNum b (+ suc m)) _)
+
+  -- (a kept operand's number fits the common type)
+  module Kept {m va vb} (a b : P) (oa : Ok (suc m) va a) (ob : Ok (suc m) vb b) (t : TestR m a b ≡ true) where
+    A B : CTy
+    A = pt a
+    B = pt b
+    shA = Ok.okSh oa
+    shB = Ok.okSh ob
+    rT : ((HP.not (pneg a) HP.&& HP.not (pneg b)) HP.|| sgn (commonTy A B)) ≡ true
+    rT = handR (PE.sNum b (+ suc m)) _ (handR (PE.sNum a (+ suc m)) _ t)
+    xT : Bool
+    xT = HP.not (pneg a) HP.&& HP.not (pneg b)
+    fitASel : (xT ≡ true) ⊎ (sgn (commonTy A B) ≡ true) → fits (common A B) (num A (Ok.okX oa)) ≡ true
+    fitASel (inj₁ h) =
+      subst (λ z → fits (common A B) z ≡ true) (sym (exNumF a oa (notF (pneg a) (hand-l (HP.not (pneg a)) _ h))))
+            (fitsL-sh A B shA shB _ (subst (λ z → fits A z ≡ true) (exNumF a oa (notF (pneg a) (hand-l (HP.not (pneg a)) _ h)))
+                                           (fitsSh A shA (Ok.okX oa) (Ok.okXlt oa))))
+    fitASel (inj₂ h) = fitsSgnC A B shA shB _ (fitsSh A shA (Ok.okX oa) (Ok.okXlt oa)) (trans (cong sgn (sym (cty2 A B shA shB))) h)
+    fitBSel : (xT ≡ true) ⊎ (sgn (commonTy A B) ≡ true) → fits (common A B) (num B (Ok.okX ob)) ≡ true
+    fitBSel (inj₁ h) =
+      subst (λ z → fits (common A B) z ≡ true) (sym (exNumF b ob (notF (pneg b) (handR (HP.not (pneg a)) _ h))))
+            (fitsR-sh A B shA shB _ (subst (λ z → fits B z ≡ true) (exNumF b ob (notF (pneg b) (handR (HP.not (pneg a)) _ h)))
+                                           (fitsSh B shB (Ok.okX ob) (Ok.okXlt ob))))
+    fitBSel (inj₂ h) = fitsSgnCR A B shA shB _ (fitsSh B shB (Ok.okX ob) (Ok.okXlt ob)) (trans (cong sgn (sym (cty2 A B shA shB))) h)
+    sm : (xT ≡ true) ⊎ (sgn (commonTy A B) ≡ true)
+    sm = orT xT (sgn (commonTy A B)) rT xT refl
+    sA : leI (PE.swP a) (+ suc m) ≡ true
+    sA = hand-l (PE.sNum a (+ suc m)) _ t
+    sB : leI (PE.swP b) (+ suc m) ≡ true
+    sB = hand-l (PE.sNum b (+ suc m)) _ (handR (PE.sNum a (+ suc m)) _ t)
+    cA : num (common A B) (conv (common A B) (num A (Ok.okX oa))) ≡ signed (suc m) va
+    cA = trans (num-conv-sh (common A B) (common-sh A B shA shB) _ (fitASel sm)) (numSigned m a oa sA)
+    cB : num (common A B) (conv (common A B) (num B (Ok.okX ob))) ≡ signed (suc m) vb
+    cB = trans (num-conv-sh (common A B) (common-sh A B shA shB) _ (fitBSel sm)) (numSigned m b ob sB)
+    relK : ∀ (cop : COp) (rel : ℤ → ℤ → Bool) →
+           (∀ C x y → CS.arith cop C x y ≡ just (CS.truth (rel x y))) →
+           (∀ X Y → CS.evalBin cop X Y ≡ CS.both cop X Y) →
+           (∀ X Y → CS.tyBin cop X Y ≡ INT) →
+           Ok 1 (bool (rel (signed (suc m) va) (signed (suc m) vb))) (MkP (EBin cop (pe a) (pe b)) INT false (+ 1))
+    relK cop rel arC eb tb =
+      cmp-ok j1 cop rel arC eb tb a b (Ok.okX oa) (Ok.okX ob) (Ok.okEv oa) (Ok.okEv ob) _ _
+        (subst₂ (λ U V → num (common U V) (cast (common U V) U (Ok.okX oa)) ≡ signed (suc m) va) (sym (Ok.okTy oa)) (sym (Ok.okTy ob)) cA)
+        (subst₂ (λ U V → num (common U V) (cast (common U V) V (Ok.okX ob)) ≡ signed (suc m) vb) (sym (Ok.okTy oa)) (sym (Ok.okTy ob)) cB)
+
+  -- (by the test: both kept, or both cast)
+  relSel : ∀ (cop : COp) (rel : ℤ → ℤ → Bool) →
+           (∀ C x y → CS.arith cop C x y ≡ just (CS.truth (rel x y))) →
+           (∀ X Y → CS.evalBin cop X Y ≡ CS.both cop X Y) →
+           (∀ X Y → CS.tyBin cop X Y ≡ INT) →
+           ∀ m va vb a b (oa : Ok (suc m) va a) (ob : Ok (suc m) vb b) → ∀ c → TestR m a b ≡ c → ∀ c' → TestR m b a ≡ c' →
+           Ok 1 (bool (rel (signed (suc m) va) (signed (suc m) vb)))
+              (PE.truthP (+ suc j) (EBin cop (pe (HP.if c then a else PE.signedP (+ suc j) (+ suc m) a)) (pe (HP.if c' then b else PE.signedP (+ suc j) (+ suc m) b))))
+  relSel cop rel arC eb tb m va vb a b oa ob true  e true  e' = Kept.relK a b oa ob e cop rel arC eb tb
+  relSel cop rel arC eb tb m va vb a b oa ob false e false e' = relS-ok j1 cop rel arC eb tb m va vb a b oa ob
+  relSel cop rel arC eb tb m va vb a b oa ob true  e false e' = ⊥-elim (ft (trans (sym e') (trans (sym (testSym m a b (Ok.okSh oa) (Ok.okSh ob))) e)))
+  relSel cop rel arC eb tb m va vb a b oa ob false e true  e' = ⊥-elim (ft (trans (sym e) (trans (testSym m a b (Ok.okSh oa) (Ok.okSh ob)) e')))
+
+  relSgn-ok : ∀ (cop : COp) (rel : ℤ → ℤ → Bool) →
+              (∀ C x y → CS.arith cop C x y ≡ just (CS.truth (rel x y))) →
+              (∀ X Y → CS.evalBin cop X Y ≡ CS.both cop X Y) →
+              (∀ X Y → CS.tyBin cop X Y ≡ INT) →
+              ∀ m va vb a b (oa : Ok (suc m) va a) (ob : Ok (suc m) vb b) →
+              Ok 1 (bool (rel (signed (suc m) va) (signed (suc m) vb)))
+                 (PE.truthP (+ suc j) (EBin cop (pe (PE.sRelL (+ suc j) (+ suc m) a b)) (pe (PE.sRelL (+ suc j) (+ suc m) b a))))
+  relSgn-ok cop rel arC eb tb m va vb a b oa ob = relSel cop rel arC eb tb m va vb a b oa ob _ refl _ refl
