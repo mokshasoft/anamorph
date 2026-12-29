@@ -771,10 +771,37 @@ sOp ib n a b =
 {-# COMPILE AGDA2HS sOp #-}
 
 -- (a comparison of two printed operands of width n)
+-- (an equality of two signed numbers of n bits in a signed common type: of
+-- those numbers, equal just where the patterns are)
+eqS : COp → Integer → P → P → Bool
+eqS CAdd _ _ _ = False
+eqS CSub _ _ _ = False
+eqS CMul _ _ _ = False
+eqS CDiv _ _ _ = False
+eqS CMod _ _ _ = False
+eqS CShl _ _ _ = False
+eqS CShr _ _ _ = False
+eqS CAnd _ _ _ = False
+eqS COr _ _ _ = False
+eqS CXor _ _ _ = False
+eqS CLt _ _ _ = False
+eqS CLe _ _ _ = False
+eqS CGt _ _ _ = False
+eqS CGe _ _ _ = False
+eqS CEq n a b = sNum a n && sNum b n && sgn (commonTy (pt a) (pt b))
+eqS CNe n a b = sNum a n && sNum b n && sgn (commonTy (pt a) (pt b))
+eqS CLAnd _ _ _ = False
+eqS CLOr _ _ _ = False
+{-# COMPILE AGDA2HS eqS #-}
+
+-- (the operands: as signed numbers where s, else exact)
+relQ : Integer → Integer → COp → Bool → P → P → P
+relQ ib n o s a b =
+  truthP ib (EBin o (pe (if s then sOp ib n a b else exactP ib n a)) (pe (if s then sOp ib n b a else exactP ib n b)))
+{-# COMPILE AGDA2HS relQ #-}
+
 relP : Integer → Integer → COp → Bool → P → P → P
-relP ib n o sg a b =
-  if sg then truthP ib (EBin o (pe (sOp ib n a b)) (pe (sOp ib n b a)))
-  else truthP ib (EBin o (pe (exactP ib n a)) (pe (exactP ib n b)))
+relP ib n o sg a b = relQ ib n o (sg || eqS o n a b) a b
 {-# COMPILE AGDA2HS relP #-}
 
 -- (a conditional: both branches as they are where neither may be negative,

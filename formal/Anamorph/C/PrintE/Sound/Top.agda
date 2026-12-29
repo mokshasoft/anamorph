@@ -23,7 +23,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
 open import Anamorph.C.Syntax using (CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num)
@@ -34,6 +34,7 @@ open import Anamorph.IR.Typing using (bits; _∶_; tConst; tReg; tMem; tBin; tSh
 open import Anamorph.IR.Eval using (Machine) renaming (module Meaning to IMeaning)
 open import Anamorph.Word using (mod2; modulus; andN; orN; xorN; sext; trunc; neg; inv; shl; shr; sar; shiftRℕ; shiftRℤ; signed)
 import Data.Integer.Properties as ℤP
+import Data.Nat.Properties as ℕP
 open import Data.Nat.Properties using (^-monoʳ-≤; <-≤-trans; ≤-<-trans; m^n≢0)
 open import Anamorph.Word.Residue using (%ℕ-+ℤkd)
 open import Data.Nat.DivMod using (m/n≤m; m%n≤m; _%_)
@@ -91,6 +92,40 @@ eqb zero    zero    = refl
 eqb zero    (suc y) = refl
 eqb (suc x) zero    = refl
 eqb (suc x) (suc y) = trans (cong₂ _∧_ (sym (leb x y)) (sym (leb y x))) (eqb x y)
+
+-- (equal signed numbers of n bits: equal patterns)
+andT1 : ∀ a b → (a ∧ b) ≡ true → a ≡ true
+andT1 true  b e = refl
+andT1 false b ()
+
+andT2 : ∀ a b → (a ∧ b) ≡ true → b ≡ true
+andT2 true  b e = e
+andT2 false b ()
+
+eqZ : ∀ x y → ((x ℤ.≤ᵇ y) ∧ (y ℤ.≤ᵇ x)) ≡ true → x ≡ y
+eqZ x y e = ℤP.≤-antisym (ℤP.≤ᵇ⇒≤ (subst T (sym (andT1 _ _ e)) tt)) (ℤP.≤ᵇ⇒≤ (subst T (sym (andT2 _ _ e)) tt))
+
+eqZr : ∀ z → ((z ℤ.≤ᵇ z) ∧ (z ℤ.≤ᵇ z)) ≡ true
+eqZr z = cong₂ _∧_ (T-true (z ℤ.≤ᵇ z) (ℤP.≤⇒≤ᵇ (ℤP.≤-refl {z}))) (T-true (z ℤ.≤ᵇ z) (ℤP.≤⇒≤ᵇ (ℤP.≤-refl {z})))
+
+sgnInj : ∀ n x y → x < 2 ^ n → y < 2 ^ n → signed n x ≡ signed n y → x ≡ y
+sgnInj n x y hx hy e =
+  trans (sym (mod2-id n hx)) (trans (sym (mod2-signed {n} {n} ℕP.≤-refl x))
+        (trans (cong (mod2 n) e) (trans (mod2-signed {n} {n} ℕP.≤-refl y) (mod2-id n hy))))
+
+sgnEqR : ∀ n x y → x ≡ y → ((signed n x ℤ.≤ᵇ signed n y) ∧ (signed n y ℤ.≤ᵇ signed n x)) ≡ true
+sgnEqR n x .x refl = eqZr (signed n x)
+
+sgnEqC : ∀ n x y → x < 2 ^ n → y < 2 ^ n → ∀ s t → ((signed n x ℤ.≤ᵇ signed n y) ∧ (signed n y ℤ.≤ᵇ signed n x)) ≡ s →
+         (x ℕ.≡ᵇ y) ≡ t → s ≡ t
+sgnEqC n x y hx hy true  true  e1 e2 = refl
+sgnEqC n x y hx hy false false e1 e2 = refl
+sgnEqC n x y hx hy true  false e1 e2 =
+  trans (sym (T-true _ (ℕP.≡⇒≡ᵇ x y (sgnInj n x y hx hy (eqZ _ _ e1))))) e2
+sgnEqC n x y hx hy false true e1 e2 = trans (sym e1) (sgnEqR n x y (ℕP.≡ᵇ⇒≡ x y (subst T (sym e2) tt)))
+
+sgnEq : ∀ n x y → x < 2 ^ n → y < 2 ^ n → ((signed n x ℤ.≤ᵇ signed n y) ∧ (signed n y ℤ.≤ᵇ signed n x)) ≡ (x ℕ.≡ᵇ y)
+sgnEq n x y hx hy = sgnEqC n x y hx hy _ _ refl refl
 
 -- (the IR's truths as the printer's)
 selEv : ∀ b (m n : Maybe ℕ) {u v} → m ≡ just u → n ≡ just v → (if b then m else n) ≡ just (if b then u else v)
@@ -731,17 +766,35 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   -- Comparisons
 
   -- (unsigned: of the exact values)
-  relU : ∀ o cop → relC o ≡ HM.Just (cop HT., false) → ∀ m va vb pa pb → Ok (suc m) va pa → Ok (suc m) vb pb →
-         ∀ r → IM.relOp o (suc m) va vb ≡ just r →
-         Ok 1 (bool r) (truthP (+ suc j) (EBin cop (pe (exactP (+ suc j) (+ suc m) pa)) (pe (exactP (+ suc j) (+ suc m) pb))))
-  relU Eq cop refl m va vb pa pb oa ob _ refl =
+  okLt2 : ∀ m va pa → Ok (suc m) va pa → va < 2 ^ suc m
+  okLt2 m va pa oa = subst (λ v → v < 2 ^ suc m) (Ok.okLow oa) (mod2-< (suc m) (num (pt pa) (Ok.okX oa)))
+
+  -- (an equality: of the signed numbers where both are, else of the exact values)
+  relEq : ∀ m va vb pa pb → Ok (suc m) va pa → Ok (suc m) vb pb → ∀ s →
+          Ok 1 (bool (va ℕ.≡ᵇ vb)) (relQ (+ suc j) (+ suc m) CEq s pa pb)
+  relEq m va vb pa pb oa ob false =
     subst (λ b → Ok 1 (bool b) _) (eqb va vb)
           (relU-ok j1 CEq (λ x y → (x ℤ.≤ᵇ y) ∧ (y ℤ.≤ᵇ x)) (λ C x y → refl) (λ A B → refl) (λ A B → refl)
                    va vb _ _ (exact-ok j1 m va pa oa) (exact-ok j1 m vb pb ob))
-  relU Ne cop refl m va vb pa pb oa ob _ refl =
+  relEq m va vb pa pb oa ob true =
+    subst (λ b → Ok 1 (bool b) _) (sgnEq (suc m) va vb (okLt2 m va pa oa) (okLt2 m vb pb ob))
+          (relSgn2-ok CEq (λ x y → (x ℤ.≤ᵇ y) ∧ (y ℤ.≤ᵇ x)) (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob)
+
+  relNe : ∀ m va vb pa pb → Ok (suc m) va pa → Ok (suc m) vb pb → ∀ s →
+          Ok 1 (bool (not (va ℕ.≡ᵇ vb))) (relQ (+ suc j) (+ suc m) CNe s pa pb)
+  relNe m va vb pa pb oa ob false =
     subst (λ b → Ok 1 (bool (not b)) _) (eqb va vb)
           (relU-ok j1 CNe (λ x y → not ((x ℤ.≤ᵇ y) ∧ (y ℤ.≤ᵇ x))) (λ C x y → refl) (λ A B → refl) (λ A B → refl)
                    va vb _ _ (exact-ok j1 m va pa oa) (exact-ok j1 m vb pb ob))
+  relNe m va vb pa pb oa ob true =
+    subst (λ b → Ok 1 (bool (not b)) _) (sgnEq (suc m) va vb (okLt2 m va pa oa) (okLt2 m vb pb ob))
+          (relSgn2-ok CNe (λ x y → not ((x ℤ.≤ᵇ y) ∧ (y ℤ.≤ᵇ x))) (λ C x y → refl) (λ A B → refl) (λ A B → refl) m va vb pa pb oa ob)
+
+  relU : ∀ o cop → relC o ≡ HM.Just (cop HT., false) → ∀ m va vb pa pb → Ok (suc m) va pa → Ok (suc m) vb pb →
+         ∀ r → IM.relOp o (suc m) va vb ≡ just r →
+         Ok 1 (bool r) (relQ (+ suc j) (+ suc m) cop (eqS cop (+ suc m) pa pb) pa pb)
+  relU Eq cop refl m va vb pa pb oa ob _ refl = relEq m va vb pa pb oa ob (eqS CEq (+ suc m) pa pb)
+  relU Ne cop refl m va vb pa pb oa ob _ refl = relNe m va vb pa pb oa ob (eqS CNe (+ suc m) pa pb)
   relU ULt cop refl m va vb pa pb oa ob _ refl =
     relU-ok j1 CLt ℤ._<ᵇ_ (λ C x y → refl) (λ A B → refl) (λ A B → refl)
             va vb _ _ (exact-ok j1 m va pa oa) (exact-ok j1 m vb pb ob)
