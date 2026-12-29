@@ -9,7 +9,7 @@
 -- negative, too (the other's pattern then only masked).
 module Anamorph.C.PrintE.Sound.BitCases where
 
-open import Data.Bool.Base using (Bool; true; false; if_then_else_)
+open import Data.Bool.Base using (Bool; true; false; if_then_else_; _∧_; _∨_; _xor_)
 open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _^_; _<_; _≤_; _∸_)
 open import Data.Maybe.Base using (just; _>>=_)
@@ -18,22 +18,24 @@ import Data.Nat.Properties as ℕP
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; subst₂; sym)
 import Haskell.Prelude as HP
 
-open import Anamorph.C.Syntax using (CTy; Ty; COp; CAnd; EBin; ELit) renaming (bits to tbits)
+open import Anamorph.C.Syntax using (CTy; Ty; COp; CAnd; EBin; ELit; sgn) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; cast; common; CEnv)
 open import Anamorph.C.IntLaws using (lt-T; le-T; ∧-r)
-open import Anamorph.Word using (mod2; andN)
+open import Anamorph.Word using (mod2; andN; orN; xorN; signed)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<; mod2-mod2ℤ)
-open import Anamorph.Word.BitLaws using (andN-comm; andN-assoc; andN-ones; mod2-andN; andN-<ˡ; andN-<ʳ)
+open import Anamorph.Word.BitLaws using (andN-comm; andN-assoc; andN-ones; mod2-andN; andN-<ˡ; andN-<ʳ; andN-idem; andN-0; orN-idem; orN-0; orN-comm; xorN-self; xorN-0; xorN-comm; orN-<; xorN-<)
+open import Anamorph.Word.Bits using (andN-bit; orN-bit; xorN-bit)
+open import Anamorph.C.PrintE.Sound.SignBits using (BitOp; bitOp; Q; module OnPat; neg; patV; bopV; sgnRead; zPat; zSB; modU) renaming (zOf to zS)
 open import Anamorph.Word.Slice using (slice; and-slice)
-open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; commonTy; natP; wAnd; litKeep)
+open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; commonTy; natP; wAnd; litKeep; swP)
 open import Anamorph.C.PrintE.Sound using (Bound; module Meaning)
-open import Anamorph.C.PrintE.Sound.Base using (F-T; Shape; ufitsB; nn-fits; nn-<; fitsIn+; num-conv-sh; conv-num-sh; num-fits; fitsL-sh; fitsR-sh; fits-lt-sh; bitCut; F-ge; up; pow-le)
+open import Anamorph.C.PrintE.Sound.Base using (F-T; Shape; ufitsB; nn-fits; nn-<; fitsIn+; num-conv-sh; conv-num-sh; num-fits; fitsL-sh; fitsR-sh; fits-lt-sh; bitCut; F-ge; up; pow-le; widen; same; lt-pred)
 open import Anamorph.C.PrintE.Sound.Nat using (module NatM)
 open import Anamorph.C.PrintE.Sound.NatCases using (module NC; maxP)
 open import Anamorph.Prim using (maxI; minI; leI; eqI; subI; addI; pow2; bitLenI)
 open import Anamorph.Word using (bitLen)
 open import Anamorph.C.PrintE.Sound.Widen using (module WU; hand-l; handR)
-open import Anamorph.C.PrintE.Sound.Arith using (bT)
+open import Anamorph.C.PrintE.Sound.Arith using (bT; SB; SB-sgn; sgnSB; SB-mono)
 
 -- ---------------------------------------------------------------------------
 -- Numbers
@@ -342,3 +344,193 @@ module BC (j : ℕ) (ρ : CEnv) where
       (trans (cong (mod2 n) (sym za)) (zLow a oa))))
     res : Ok n (mod2 n (+ andN va vb)) a
     res = subst (λ v → Ok n v a) (sym chain) oa
+
+-- ---------------------------------------------------------------------------
+-- Signed: the common type signed, the operands maybe negative
+
+-- (a signed common type holds either operand's number)
+fitsSgnL : ∀ s t m k z → fits (Ty s (+ suc m)) z ≡ true → ∀ b1 b2 → (m ℕ.<ᵇ k) ≡ b1 → (k ℕ.<ᵇ m) ≡ b2 →
+           sgn (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m))) ≡ true →
+           fits (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m))) z ≡ true
+fitsSgnL s true  m k z h true  b2    e1 e2 sg = widen k s m z (lt-T m k e1) h
+fitsSgnL s false m k z h true  b2    e1 e2 ()
+fitsSgnL s t     m k z h false true  e1 e2 sg = h
+fitsSgnL true  true  m k z h false false e1 e2 sg = h
+fitsSgnL true  false m k z h false false e1 e2 ()
+fitsSgnL false t     m k z h false false e1 e2 ()
+
+fitsSgnR : ∀ s t m k z → fits (Ty t (+ suc k)) z ≡ true → ∀ b1 b2 → (m ℕ.<ᵇ k) ≡ b1 → (k ℕ.<ᵇ m) ≡ b2 →
+           sgn (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m))) ≡ true →
+           fits (if b1 then Ty t (+ suc k) else (if b2 then Ty s (+ suc m) else Ty (s ∧ t) (+ suc m))) z ≡ true
+fitsSgnR s     t     m k z h true  b2    e1 e2 sg = h
+fitsSgnR true  t     m k z h false true  e1 e2 sg = widen m t k z (lt-T k m e2) h
+fitsSgnR false t     m k z h false true  e1 e2 ()
+fitsSgnR true  true  m k z h false false e1 e2 sg = subst (λ q → fits (Ty true (+ suc q)) z ≡ true) (sym (same m k e1 e2)) h
+fitsSgnR true  false m k z h false false e1 e2 ()
+fitsSgnR false t     m k z h false false e1 e2 ()
+
+fitsSgnC : ∀ A B → Shape A → Shape B → ∀ z → fits A z ≡ true → sgn (common A B) ≡ true → fits (common A B) z ≡ true
+fitsSgnC .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) z h sg = fitsSgnL s t m k z h (m ℕ.<ᵇ k) (k ℕ.<ᵇ m) refl refl sg
+
+fitsSgnCR : ∀ A B → Shape A → Shape B → ∀ z → fits B z ≡ true → sgn (common A B) ≡ true → fits (common A B) z ≡ true
+fitsSgnCR .(Ty s (+ suc m)) .(Ty t (+ suc k)) (s , m , refl) (t , k , refl) z h sg = fitsSgnR s t m k z h (m ℕ.<ᵇ k) (k ℕ.<ᵇ m) refl refl sg
+
+-- &, |, ^ as bitwise operators (the ones above bit k: closed under them)
+qcAnd : ∀ e c1 c2 → andN (Q e c1) (Q e c2) ≡ Q e (c1 ∧ c2)
+qcAnd e true  true  = andN-idem (Q e true)
+qcAnd e true  false = andN-0 (Q e true)
+qcAnd e false true  = trans (andN-comm 0 (Q e true)) (andN-0 (Q e true))
+qcAnd e false false = andN-0 0
+
+qcOr : ∀ e c1 c2 → orN (Q e c1) (Q e c2) ≡ Q e (c1 ∨ c2)
+qcOr e true  true  = orN-idem (Q e true)
+qcOr e true  false = orN-0 (Q e true)
+qcOr e false true  = trans (orN-comm 0 (Q e true)) (orN-0 (Q e true))
+qcOr e false false = orN-0 0
+
+qcXor : ∀ e c1 c2 → xorN (Q e c1) (Q e c2) ≡ Q e (c1 xor c2)
+qcXor e true  true  = xorN-self (Q e true)
+qcXor e true  false = xorN-0 (Q e true)
+qcXor e false true  = trans (xorN-comm 0 (Q e true)) (xorN-0 (Q e true))
+qcXor e false false = xorN-0 0
+
+andB orB xorB : BitOp
+andB = bitOp andN _∧_ andN-bit (λ W x y hx hy → andN-<ˡ W x y hx) qcAnd
+orB  = bitOp orN _∨_ orN-bit orN-< qcOr
+xorB = bitOp xorN _xor_ xorN-bit xorN-< qcXor
+
+-- (a half range no wider than two others that both hold a number)
+pickK : ∀ K m c → (K ℕ.≤ᵇ m) ≡ c → Σ ℕ (λ kk → (kk ≤ K) ⊗ ((kk ≤ m) ⊗ (∀ z → SB K z → SB m z → SB kk z)))
+pickK K m true  e = K , ℕP.≤-refl , le-T K m e , (λ z h1 h2 → h1)
+pickK K m false e = m , leF K m e , ℕP.≤-refl , (λ z h1 h2 → h2)
+
+-- (below or not)
+gtF : ∀ n k → (n ℕ.≤ᵇ k) ≡ false → k < n
+gtF n k e = ℕP.≰⇒> (λ le → F-T (n ℕ.≤ᵇ k) e (ℕP.≤⇒≤ᵇ le))
+
+module BS (j : ℕ) (ρ : CEnv) where
+  open Meaning j ρ
+  open NatM j ρ
+  open NC j ρ using (ixOf; sbOf; swOf; tcP)
+  open BC j ρ using (evB; ownFits; tcC)
+
+  module SgnB (B : BitOp) (cop : COp)
+              (eb : ∀ X Y → CS.evalBin cop X Y ≡ CS.both cop X Y)
+              (ty : ∀ A B → CS.tyBin cop A B ≡ common A B)
+              (ar : ∀ U x y → CS.arith cop U x y ≡ just (BitOp.bop B (conv U x) (conv U y)))
+              {n va vb} (a b : P) (oa : Ok n va a) (ob : Ok n vb b) (sgC : sgn (commonTy (pt a) (pt b)) ≡ true) where
+    open BitOp B
+    open OnPat B
+    sh : Shape (TC a b)
+    sh = tcSh a b oa ob
+    m : ℕ
+    m = proj₁ (proj₂ sh)
+    tEq : TC a b ≡ Ty (proj₁ sh) (+ suc m)
+    tEq = proj₂ (proj₂ sh)
+    sgTC : sgn (TC a b) ≡ true
+    sgTC = subst (λ U → sgn U ≡ true) (tcP a b oa ob) sgC
+    tT : TC a b ≡ Ty true (+ suc m)
+    tT = trans tEq (cong (λ s → Ty s (+ suc m)) (trans (cong sgn (sym tEq)) sgTC))
+    sgP : sgn (common (pt a) (pt b)) ≡ true
+    sgP = subst (λ U → sgn U ≡ true) (tcC a b oa ob) sgTC
+    -- (both operands in the type's half range)
+    fa : fits (TC a b) (zOf a oa) ≡ true
+    fa = subst (λ U → fits U (zOf a oa) ≡ true) (sym (tcC a b oa ob))
+           (fitsSgnC (pt a) (pt b) (Ok.okSh oa) (Ok.okSh ob) (zOf a oa) (ownFits a oa) sgP)
+    fb : fits (TC a b) (zOf b ob) ≡ true
+    fb = subst (λ U → fits U (zOf b ob) ≡ true) (sym (tcC a b oa ob))
+           (fitsSgnCR (pt a) (pt b) (Ok.okSh oa) (Ok.okSh ob) (zOf b ob) (ownFits b ob) sgP)
+    smA : SB m (zOf a oa)
+    smA = sgnSB (suc m) _ (subst (λ U → fits U (zOf a oa) ≡ true) tT fa)
+    smB : SB m (zOf b ob)
+    smB = sgnSB (suc m) _ (subst (λ U → fits U (zOf b ob) ≡ true) tT fb)
+    -- (the printed bound: one sign bit more than the wider half range)
+    ia ib c' K : ℕ
+    ia = ixOf a oa
+    ib = ixOf b ob
+    c' = proj₁ (maxP (suc ia) (suc ib))
+    K = c' ∸ 1
+    iaK : ia ≤ K
+    iaK = lt-pred ia c' (proj₁ (proj₂ (proj₂ (maxP (suc ia) (suc ib)))))
+    ibK : ib ≤ K
+    ibK = lt-pred ib c' (proj₂ (proj₂ (proj₂ (maxP (suc ia) (suc ib)))))
+    wEq : maxI (swP a) (swP b) ≡ + c'
+    wEq = trans (cong₂ maxI (swOf a oa) (swOf b ob)) (proj₁ (proj₂ (maxP (suc ia) (suc ib))))
+    -- (a half range of kk bits below the type's, holding both)
+    pk : Σ ℕ (λ kk → (kk ≤ K) ⊗ ((kk ≤ m) ⊗ (∀ z → SB K z → SB m z → SB kk z)))
+    pk = pickK K m (K ℕ.≤ᵇ m) refl
+    kk d : ℕ
+    kk = proj₁ pk
+    d = m ∸ kk
+    kkK : kk ≤ K
+    kkK = proj₁ (proj₂ pk)
+    kkm : kk ≤ m
+    kkm = proj₁ (proj₂ (proj₂ pk))
+    skA : SB kk (zOf a oa)
+    skA = proj₂ (proj₂ (proj₂ pk)) _ (SB-mono iaK (sbOf a oa)) smA
+    skB : SB kk (zOf b ob)
+    skB = proj₂ (proj₂ (proj₂ pk)) _ (SB-mono ibK (sbOf b ob)) smB
+    mEq : suc m ≡ kk ℕ.+ suc d
+    mEq = trans (cong suc (sym (ℕP.m+[n∸m]≡n kkm))) (sym (ℕP.+-suc kk d))
+    -- (the operands' patterns, their low kk bits under their signs)
+    r1 r2 : ℕ
+    r1 = mod2 kk (zOf a oa)
+    r2 = mod2 kk (zOf b ob)
+    pA : conv (TC a b) (zOf a oa) ≡ r1 ℕ.+ Q d (neg (zOf a oa)) ℕ.* 2 ^ kk
+    pA = trans (cong (λ U → conv U (zOf a oa)) tT) (trans (cong (λ q → mod2 q (zOf a oa)) mEq) (patV kk d (zOf a oa) skA))
+    pB : conv (TC a b) (zOf b ob) ≡ r2 ℕ.+ Q d (neg (zOf b ob)) ℕ.* 2 ^ kk
+    pB = trans (cong (λ U → conv U (zOf b ob)) tT) (trans (cong (λ q → mod2 q (zOf b ob)) mEq) (patV kk d (zOf b ob) skB))
+    r : ℕ
+    r = bop r1 r2
+    c : Bool
+    c = f (neg (zOf a oa)) (neg (zOf b ob))
+    hr : r < 2 ^ kk
+    hr = bd kk r1 r2 (mod2-< kk (zOf a oa)) (mod2-< kk (zOf b ob))
+    R : ℕ
+    R = bop (conv (TC a b) (zOf a oa)) (conv (TC a b) (zOf b ob))
+    rEq : R ≡ r ℕ.+ Q d c ℕ.* 2 ^ kk
+    rEq = trans (cong₂ bop pA pB) (bopV kk d r1 r2 (neg (zOf a oa)) (neg (zOf b ob)) (mod2-< kk (zOf a oa)) (mod2-< kk (zOf b ob)))
+    zR : ℤ
+    zR = zS kk r c
+    numR : num (TC a b) R ≡ zR
+    numR = trans (cong (λ U → num U R) tT) (trans (cong (λ q → signed q R) mEq) (trans (cong (signed (kk ℕ.+ suc d)) rEq) (sgnRead kk d r c hr)))
+    -- (n past kk)
+    ee : ℕ
+    ee = n ∸ suc kk
+    nEqF : (n ℕ.≤ᵇ kk) ≡ false → n ≡ kk ℕ.+ suc ee
+    nEqF e = sym (trans (ℕP.+-suc kk ee) (ℕP.m+[n∸m]≡n (gtF n kk e)))
+    -- (its low n bits: the operator's of theirs)
+    lowSel : ∀ c0 → (n ℕ.≤ᵇ kk) ≡ c0 → mod2 n zR ≡ bop (mod2 n (zOf a oa)) (mod2 n (zOf b ob))
+    lowSel true e =
+      trans (sym (mod2-mod2ℤ (ℕP.≤-trans (le-T n kk e) (ℕP.n≤1+n kk)) zR))
+      (trans (cong (λ q → mod2 n (+ q)) (trans (cong (λ q → mod2 q zR) (sym (ℕP.+-comm kk 1))) (zPat kk 0 r c hr)))
+      (trans (sym (mod2-mod2ℤ (le-T n kk e) (+ (r ℕ.+ Q 0 c ℕ.* 2 ^ kk))))
+      (trans (cong (λ q → mod2 n (+ q)) (modU kk r (Q 0 c) hr))
+      (trans (loOp n r1 r2)
+             (cong₂ bop (mod2-mod2ℤ (le-T n kk e) (zOf a oa)) (mod2-mod2ℤ (le-T n kk e) (zOf b ob)))))))
+    lowSel false e =
+      trans (cong (λ q → mod2 q zR) (nEqF e))
+      (trans (zPat kk ee r c hr)
+      (sym (trans (cong₂ (λ u v → bop (mod2 u (zOf a oa)) (mod2 v (zOf b ob))) (nEqF e) (nEqF e))
+           (trans (cong₂ bop (patV kk ee (zOf a oa) skA) (patV kk ee (zOf b ob) skB))
+                  (bopV kk ee r1 r2 (neg (zOf a oa)) (neg (zOf b ob)) (mod2-< kk (zOf a oa)) (mod2-< kk (zOf b ob)))))))
+    -- The result.
+    vLt : va < 2 ^ n
+    vLt = subst (_< 2 ^ n) (zLow a oa) (mod2-< n (zOf a oa))
+    wLt : vb < 2 ^ n
+    wLt = subst (_< 2 ^ n) (zLow b ob) (mod2-< n (zOf b ob))
+    low : mod2 n zR ≡ mod2 n (+ bop va vb)
+    low = trans (lowSel (n ℕ.≤ᵇ kk) refl)
+                (trans (cong₂ bop (zLow a oa) (zLow b ob)) (sym (mod2-id n (bd n va vb vLt wLt))))
+    sbR : SB kk zR
+    sbR = zSB kk r c hr
+    hR : R < 2 ^ ℤ.∣ tbits (TC a b) ∣
+    hR = bd ℤ.∣ tbits (TC a b) ∣ _ _ (mod2-< ℤ.∣ tbits (TC a b) ∣ (zOf a oa)) (mod2-< ℤ.∣ tbits (TC a b) ∣ (zOf b ob))
+    res : Ok n (mod2 n (+ bop va vb)) (natP cop a b true (maxI (swP a) (swP b)))
+    res = subst (λ q → Ok n (mod2 n (+ bop va vb)) (natP cop a b true q)) (sym wEq)
+            (ok (trans (ty (CS.tyOf (pe a)) (CS.tyOf (pe b))) (tcEq a b oa ob)) R (evB cop bop eb ar a b oa ob)
+                (subst (λ U → mod2 n (num U R) ≡ mod2 n (+ bop va vb)) (tcEq a b oa ob) (trans (cong (mod2 n) numR) low))
+                (subst (λ U → Bound true (+ c') (num U R)) (tcEq a b oa ob)
+                       (subst (Bound true (+ c')) (sym numR) (SB-sgn c' zR (SB-mono kkK sbR))))
+                (subst Shape (tcEq a b oa ob) sh) (c' , refl)
+                (subst (λ U → R < 2 ^ ℤ.∣ tbits U ∣) (tcEq a b oa ob) hR))
