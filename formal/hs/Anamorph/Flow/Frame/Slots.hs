@@ -11,7 +11,7 @@ import           Anamorph.Flow.Frame.Slots.Types
   , rgVar
   )
 import           Anamorph.Flow.Frame.Sp
-  ( SpCfg(scSp)
+  ( SpCfg(scShared, scSp)
   , constOf
   , mapE
   , regsIn
@@ -271,10 +271,14 @@ accessOk u down gs c n = (<) 0 n && isJust (regionAt u down gs c n)
 ownSide :: Integer -> Bool -> Integer -> Integer -> Bool
 ownSide u down c n = if down then (<=) ((+) c n) 0 else (<=) 0 c
 
-memOk :: Integer -> Bool -> [Region] -> Integer -> Integer -> Bool
-memOk u down gs c n
+sideOk :: Integer -> Bool -> SpCfg -> Integer -> Integer -> Bool
+sideOk u down sc c n = scShared sc || ownSide u down c n
+
+memOk ::
+      Integer -> Bool -> SpCfg -> [Region] -> Integer -> Integer -> Bool
+memOk u down sc gs c n
   = accessOk u down gs c n ||
-      (<) 0 n && ownSide u down c n && all (apart u down c n) gs
+      (<) 0 n && sideOk u down sc c n && all (apart u down c n) gs
 
 readReg :: Integer -> Bool -> [Region] -> Reg -> Bool
 readReg u down gs r = isSp0N u down r || plainReg u down gs r
@@ -282,7 +286,7 @@ readReg u down gs r = isSp0N u down r || plainReg u down gs r
 exprOkS :: Integer -> Bool -> SpCfg -> [Region] -> Expr -> Bool
 exprOkS u down sc gs (MemE w a)
   = maybe (exprOkS u down sc gs a)
-      (\ c -> typedE a && memOk u down gs c (bytesOf u down w))
+      (\ c -> typedE a && memOk u down sc gs c (bytesOf u down w))
       (slotOff sc a)
 exprOkS u down _ gs (RegE r) = readReg u down gs r
 exprOkS u down _ _ (Const _ _) = True
@@ -308,7 +312,8 @@ addrOkS ::
         Integer -> Bool -> SpCfg -> [Region] -> Expr -> Expr -> Bool
 addrOkS u down sc gs a e
   = maybe (exprOkS u down sc gs a)
-      (\ c -> typedE a && memOk u down gs c (bytesOf u down (widthOf e)))
+      (\ c ->
+         typedE a && memOk u down sc gs c (bytesOf u down (widthOf e)))
       (slotOff sc a)
 
 depthAt :: Integer -> Bool -> [Region] -> Expr -> Bool
@@ -575,11 +580,18 @@ ownAt u down so gs c n
              (fiOwn so))
         (regionAt u down gs c n)
 
+ownAcc ::
+       Integer ->
+         Bool -> SpCfg -> FrameIO -> [Region] -> Integer -> Integer -> Bool
+ownAcc u down sc so gs c n
+  = ownAt u down so gs c n ||
+      scShared sc && maybe True (\ _ -> False) (regionAt u down gs c n)
+
 ownE ::
      Integer -> Bool -> SpCfg -> [Region] -> FrameIO -> Expr -> Bool
 ownE u down sc gs so (MemE w a)
   = maybe (ownE u down sc gs so a)
-      (\ c -> ownAt u down so gs c (bytesOf u down w))
+      (\ c -> ownAcc u down sc so gs c (bytesOf u down w))
       (slotOff sc a)
 ownE u down _ _ _ (RegE _) = True
 ownE u down _ _ _ (Const _ _) = True
@@ -605,7 +617,7 @@ stmtOwn ::
         Integer -> Bool -> SpCfg -> [Region] -> FrameIO -> Stmt -> Bool
 stmtOwn u down sc gs so (Store a e)
   = maybe (ownE u down sc gs so a)
-      (\ c -> ownAt u down so gs c (bytesOf u down (widthOf e)))
+      (\ c -> ownAcc u down sc so gs c (bytesOf u down (widthOf e)))
       (slotOff sc a)
       && ownE u down sc gs so e
 stmtOwn u down sc gs so (Assign _ e) = ownE u down sc gs so e

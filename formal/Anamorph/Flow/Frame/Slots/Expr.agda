@@ -654,7 +654,7 @@ module Rel (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (sc : SpCfg) (gs :
 
     -- An expression's value.
     mem-in : ∀ w a c x → slotOff sc a ≡ HM.Just c → ev σ a ≡ just x → ev τ a ≡ just x → + s0 ℤ.+ c ≡ + x → (r : HM.Maybe Region) → regionAt gs c (bytesOf w) ≡ r
-           → ((ltI (+ 0) (bytesOf w) && isJust r) || (ltI (+ 0) (bytesOf w) && (ownSide c (bytesOf w) && all (apart c (bytesOf w)) gs))) ≡ True → x + nB w ≤ 2 ^ 64
+           → ((ltI (+ 0) (bytesOf w) && isJust r) || (ltI (+ 0) (bytesOf w) && (sideOk sc c (bytesOf w) && all (apart c (bytesOf w)) gs))) ≡ True → x + nB w ≤ 2 ^ 64
            → (regionAt gs c (bytesOf w) ≡ HM.Nothing → ∀ i → In i (accIdx w) → Dd (mod2 64 (+ x ℤ.+ + i)) ≡ False)
            → HP.maybe True (λ g → not (elem (rgName g) ds)) r ≡ True
            → ev τ (HP.maybe (MemE w a) id (HP.maybe HM.Nothing (λ g → HM.Just (loadOf g w c)) r)) ≡ ev σ (MemE w a)
@@ -667,12 +667,12 @@ module Rel (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (sc : SpCfg) (gs :
     mem-in w a c x e ex ex′ es HM.Nothing er ok lim dd lv =
       trans (cong (map (λ y → mod2 (bits w) (Eτ.load (bits w) y))) ex′)
             (trans (cong (λ z → just (mod2 (bits w) z))
-                         (load-out w x (λ i t → out-apart-r w c x es lim (nB-pos w (&&-l _ _ (or-r (ltI (+ 0) (bytesOf w)) (ltI (+ 0) (bytesOf w) && (ownSide c (bytesOf w) && all (apart c (bytesOf w)) gs)) ok)))
-                                                     (&&-r (ownSide c (bytesOf w)) _ (&&-r (ltI (+ 0) (bytesOf w)) _ (or-r (ltI (+ 0) (bytesOf w)) (ltI (+ 0) (bytesOf w) && (ownSide c (bytesOf w) && all (apart c (bytesOf w)) gs)) ok))) i t , dd er i t)))
+                         (load-out w x (λ i t → out-apart-r w c x es lim (nB-pos w (&&-l _ _ (or-r (ltI (+ 0) (bytesOf w)) (ltI (+ 0) (bytesOf w) && (sideOk sc c (bytesOf w) && all (apart c (bytesOf w)) gs)) ok)))
+                                                     (&&-r (sideOk sc c (bytesOf w)) _ (&&-r (ltI (+ 0) (bytesOf w)) _ (or-r (ltI (+ 0) (bytesOf w)) (ltI (+ 0) (bytesOf w) && (sideOk sc c (bytesOf w) && all (apart c (bytesOf w)) gs)) ok))) i t , dd er i t)))
                    (sym (cong (map (λ y → mod2 (bits w) (Eσ.load (bits w) y))) ex)))
 
     mem-sim : ∀ w a (m : HM.Maybe ℤ) → slotOff sc a ≡ m
-            → HP.maybe (exprOkS sc gs a) (λ c → typedE a && memOk gs c (bytesOf w)) m ≡ True
+            → HP.maybe (exprOkS sc gs a) (λ c → typedE a && memOk sc gs c (bytesOf w)) m ≡ True
             → HP.maybe (readsLive sc gs ds a) (λ c → liveAt gs ds c (bytesOf w)) m ≡ True
             → AccAt σ w a m → (exprOkS sc gs a ≡ True → readsLive sc gs ds a ≡ True → ev τ (L a) ≡ ev σ a)
             → ev τ (L (MemE w a)) ≡ ev σ (MemE w a)
@@ -684,7 +684,7 @@ module Rel (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (sc : SpCfg) (gs :
       subst (λ z → ev τ (HP.maybe (MemE w z) id (loadAt sc gs w z)) ≡ ev σ (MemE w a)) (sym (slot-loads a e))
             (trans (cong (λ z → ev τ (HP.maybe (MemE w a) id z)) (loadAt-just w a e))
                    (mem-in w a c x e ex (trans (cong (ev τ) (sym (slot-loads a e))) (trans (ih (slot-ok a e) (slot-live ds a e)) ex)) es
-                           (regionAt gs c (bytesOf w)) refl (&&-r (typedE a) (memOk gs c (bytesOf w)) h) lim dd lv))
+                           (regionAt gs c (bytesOf w)) refl (&&-r (typedE a) (memOk sc gs c (bytesOf w)) h) lim dd lv))
 
     reg-sim : ∀ r → (isSp0N r ≡ True) ⊎ (plainReg gs r ≡ True) → ev τ (RegE r) ≡ ev σ (RegE r)
     reg-sim r (inj₁ q) = cong (λ z → just (mod2 (bits (regW r)) z)) (s-regs R (regName r) (sp0r-nv r q) (sp0-ns r q))

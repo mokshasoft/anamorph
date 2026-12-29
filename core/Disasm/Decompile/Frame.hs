@@ -192,7 +192,15 @@ framePass = framePassS False False False []
 -- @rets@: the function's results, which each return is given (the Agda's
 -- `retsAnn`, framePass's first step: formal/Anamorph/Flow/Frame/Rets.agda).
 framePassS :: Bool -> Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
+framePassS shared reached = framePassR shared reached reached
+
+-- | 'framePassS', the frame reached (its saves its only regions) and on
+-- the shared stack or not: one the program's closure holds (pReached) is,
+-- its callers on it too; a plain frame the proved check refuses, given
+-- the saves as its only regions again, is not (its callers may keep
+-- what they pass it in variables: what it reads is on its own side).
+framePassR :: Bool -> Bool -> Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
   Nothing -> Frame annotated [] M.empty M.empty [] annotated Nothing (0, 0) [] False Nothing annotatedU
   Just (SomeReg sp) -> withSp sp)
   where
@@ -217,7 +225,9 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
         Just us2 -> (finish offs (spRange offs bs0) (blocksFrom bs0 us2))
                       { frRewritten = fromMaybe [] (A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) annotatedU), frBlocksU = us2 }
     where
-    scA = A.MkSpCfg (L.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp))
+    -- (a frame on the shared stack: an access apart from its regions may be
+    -- on its callers' side, Slots.agda's sideOk)
+    scA = A.MkSpCfg (L.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp)) onShared
     -- Every use of a register that holds a frame address now says so itself.
     -- A write of one that nothing reads any more goes, or it would count as
     -- the address escaping: setting up the frame pointer, and an epilogue
@@ -424,6 +434,14 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
           -- pointer were guessed so before: on ARM and x86 pushed registers,
           -- never an argument.)
           slotsOf = calleeSlots
+          -- (a frame on the shared stack, the proved pass's: its calls'
+          -- stack arguments and its results stay in memory, Link's; each
+          -- callee's C parameters given from its slots there, and each
+          -- return its results, printing only, as the raw frame's)
+          withStk b = b { bStmts = map stkCall (bStmts b) }
+          stkCall s = case s of
+            Call t ks args res -> Call t ks (args ++ concat [ stackArgs ks (SomeExpr t) (signedAt k k') | Arg r k@(Const k') <- args, regName r == "@sp" ]) res
+            _ -> s
           rewrite s = case s of
             Call t ks args res ->
               let extra = concat [ stackArgs ks (SomeExpr t) (signedAt k k')
@@ -508,16 +526,20 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
             in if m' == m then m else deadFix m'
           -- Step 3c: the slots each call's callee reads, at the caller's
           -- offsets, and the argument each is given as (stackArgs' list)
-          soA t ks o = [ (stackBase rm (convB ks) o + c, AE.MkReg (stackArg (slotName rm c)) w)
+          -- (a frame on the shared stack keeps its calls' stack arguments
+          -- and results, its own and what it leaves, in memory: its
+          -- callees on the shared stack read them there, Link's coversOwn
+          -- checks one that is not)
+          soA t ks o = if onShared then [] else [ (stackBase rm (convB ks) o + c, AE.MkReg (stackArg (slotName rm c)) w)
                        | (c, n) <- slotsOf (exprB t)
                        , Just w <- [wA n] ]
           -- the results a call's callee leaves in the caller's slots, and
           -- this function's ('withResults')
-          goA t ks o = [ (stackBase rm (convB ks) o + a, AE.MkReg (stackArg (slotName rm a)) w)
+          goA t ks o = if onShared then [] else [ (stackBase rm (convB ks) o + a, AE.MkReg (stackArg (slotName rm a)) w)
                        | (a, n) <- osLeaves (onStack (exprB t)), Just w <- [wA n] ]
           -- (its own slots: the stack arguments it reads, the results it leaves)
-          ownA = [ (c, w) | (c, n) <- calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64)) ++ leaves, Just w <- [wA n] ]
-          lsA = [ (c, AE.MkReg (stackArg (slotName rm c)) w) | (c, n) <- leaves, Just w <- [wA n] ]
+          ownA = if onShared then [] else [ (c, w) | (c, n) <- calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64)) ++ leaves, Just w <- [wA n] ]
+          lsA = if onShared then [] else [ (c, AE.MkReg (stackArg (slotName rm c)) w) | (c, n) <- leaves, Just w <- [wA n] ]
           wA n = lookup n [(8, AE.W8), (16, AE.W16), (32, AE.W32), (64, AE.W64)]
           -- (a save's variable, its save and restores gone, is none)
           usedRegions us = [ g | g <- regionsA, AT.rgName g `S.notMember` saveVars
@@ -546,17 +568,17 @@ framePassS shared reached raw rets rm unitBits onStack leaves entry bs0 = (case 
                   (Just "on the shared stack as the proved pass keeps it: no object bounds assumed") range [] True Nothing []
        else case viaAgda of
        Just us ->
-         Frame (blocksFrom bs1A us) (nub [ x | (_, _, x) <- hidden ])
+         Frame ((if onShared then map (withStk . withResults) else id) (blocksFrom bs1A us)) (nub [ x | (_, _, x) <- hidden ])
                (M.fromList [ (AT.rgName g, fromInteger (uA * AS.bytesOf uA dA (AT.rgW g))) | g <- usedRegions us ])
                (M.fromList [ (AT.rgName g, AT.rgOff g) | g <- usedRegions us ])
-               [] atEntry Nothing range [] escaped
+               (if onShared then calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64)) else []) atEntry Nothing range [] escaped
                (Just (\pointed own isC2 -> AS.linkOk uA dA (callPushes rm . convB) pointed own isC2 regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA, ownA, (regionsA, AT.MkFrameIO soA goA lsA deadA ownA, bsA))) []
        -- A plain function the Agda's check refuses (a slot read after a
        -- call that may have written it, step 3's link, 3) has no proved
        -- rewrite: its frame is the shared stack's, as an escaped one's
        -- (in pReached; here, the pass again as reached: not plain then).
        Nothing | plain ->
-        (framePassS shared True raw rets rm unitBits onStack leaves entry bs0)
+        (framePassR shared True False raw rets rm unitBits onStack leaves entry bs0)
           { frNote = Just "the frame's slots fail the proved check: kept as memory" }
        Nothing ->
         Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits

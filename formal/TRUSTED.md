@@ -669,7 +669,22 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   nor writes what its caller saved; broken by stack walkers, whose callers
   get the strict printing, and by `--no-object-bounds`'s choice). This
   is the correction of item 5's discipline for frames that never escape;
-  tested by `propFrame` and the corpus round trip. Of a frame whose
+  tested by `propFrame` and the corpus round trip.
+  A frame on the shared stack (in the closure, pReached) is checked with
+  `scShared` (Sp.agda's SpCfg): an access in none of its regions may be
+  on its callers' side (Slots.agda's `sideOk`, `ownAcc`). The check's
+  sides guard nothing the proofs use (no proof reads `ownSide` or
+  `blockOwn`); they make `AccAt` plausible: on the shared stack its
+  callers are on it too, their regions only their saves, which the ABI
+  keeps from callees. Such a frame keeps its calls' stack arguments and
+  results, its own and those it leaves, in memory (no slot in its
+  FrameIO); printing only, outside the proof (Frame.hs `withStk`,
+  `withResults`, as the raw frame's): its prototype takes its stack
+  arguments as C parameters and its entry stores them in their slots,
+  each call gives its callee's from the slots, and each return its
+  results. A plain frame the check refuses, given its saves as its only
+  regions again (the fallback), is not on the shared stack: no
+  `scShared` there. Of a frame whose
   address escapes (step 3 takes one where only its saves and, if no
   address above sp0 or in the home area escapes, its incoming slots are
   regions; the home area: the argument registers the entry stores next to

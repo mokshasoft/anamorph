@@ -255,15 +255,15 @@ module StmtSim (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : 
   stJ a e c r = HP.maybe (Store (L a) (L e)) id (HP.maybe HM.Nothing (λ g → HM.Just (storeOf g c (L e))) r)
 
   store-r : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v c → slotOff sc a ≡ HM.Just c → (r : HM.Maybe Region) → regionAt gs c (bytesOf (widthOf (L e))) ≡ r
-          → (typedE a && memOk gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True
+          → (typedE a && memOk sc gs c (bytesOf (widthOf e))) ≡ True → typedE e ≡ True
           → + s0 ℤ.+ c ≡ + x → x + nB (widthOf e) ≤ 2 ^ 64 → ev σ a ≡ just x → ev τ (L a) ≡ just x → ev σ e ≡ just v → ev τ (L e) ≡ just v
           → (regionAt gs c (bytesOf (widthOf e)) ≡ HM.Nothing → ∀ i → In i (accIdx (widthOf e)) → Dd (mod2 64 (+ x ℤ.+ + i)) ≡ False)
           → lvR ds (widthOf (L e)) r ≡ True
           → Σ St (λ τ′ → O.Exec1 τ (stJ a e c r) τ′ [] × SR (dsR ds (widthOf (L e)) r) (st (regs σ) (storeAt cp (bits (widthOf e)) x v (bytes σ))) τ′)
   store-r {ds} {σ} {τ} R a e x v c ec HM.Nothing er ok te es lim ha hτ he hv dd lv =
     st-plain R (L a) e x v hτ hv
-      (λ i t → out-apart-r (widthOf e) c x es lim (nB-pos (widthOf e) (&&-l _ _ (or-r (ltI (+ 0) (bytesOf (widthOf e))) (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs)) (subst (λ r → ((ltI (+ 0) (bytesOf (widthOf e)) && isJust r) || (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs))) ≡ True) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) (&&-r (typedE a) _ ok)))))
-                 (&&-r (ownSide c (bytesOf (widthOf e))) _ (&&-r (ltI (+ 0) (bytesOf (widthOf e))) _ (or-r (ltI (+ 0) (bytesOf (widthOf e))) (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs)) (subst (λ r → ((ltI (+ 0) (bytesOf (widthOf e)) && isJust r) || (ltI (+ 0) (bytesOf (widthOf e)) && (ownSide c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs))) ≡ True) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) (&&-r (typedE a) _ ok))))) i t
+      (λ i t → out-apart-r (widthOf e) c x es lim (nB-pos (widthOf e) (&&-l _ _ (or-r (ltI (+ 0) (bytesOf (widthOf e))) (ltI (+ 0) (bytesOf (widthOf e)) && (sideOk sc c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs)) (subst (λ r → ((ltI (+ 0) (bytesOf (widthOf e)) && isJust r) || (ltI (+ 0) (bytesOf (widthOf e)) && (sideOk sc c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs))) ≡ True) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) (&&-r (typedE a) _ ok)))))
+                 (&&-r (sideOk sc c (bytesOf (widthOf e))) _ (&&-r (ltI (+ 0) (bytesOf (widthOf e))) _ (or-r (ltI (+ 0) (bytesOf (widthOf e))) (ltI (+ 0) (bytesOf (widthOf e)) && (sideOk sc c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs)) (subst (λ r → ((ltI (+ 0) (bytesOf (widthOf e)) && isJust r) || (ltI (+ 0) (bytesOf (widthOf e)) && (sideOk sc c (bytesOf (widthOf e)) && all (apart c (bytesOf (widthOf e))) gs))) ≡ True) (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) (&&-r (typedE a) _ ok))))) i t
              , dd (trans (cong (λ u → regionAt gs c (bytesOf u)) (sym (wd-loads e))) er) i t)
   store-r {ds} {σ} {τ} R a e x v c ec (HM.Just g) er ok te es lim ha hτ he hv dd lv =
     store-reg R g c e x v
@@ -274,7 +274,7 @@ module StmtSim (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (Wld Wld′ : 
       (range (mach F σ) (typedE-ok e te) he) lv
 
   store-m : ∀ {ds σ τ} → SR ds σ τ → ∀ a e x v → (m : HM.Maybe ℤ) → slotOff sc a ≡ m
-          → HP.maybe (exprOkS sc gs a) (λ c → typedE a && memOk gs c (bytesOf (widthOf e))) m ≡ True → typedE e ≡ True → exprOkS sc gs e ≡ True
+          → HP.maybe (exprOkS sc gs a) (λ c → typedE a && memOk sc gs c (bytesOf (widthOf e))) m ≡ True → typedE e ≡ True → exprOkS sc gs e ≡ True
           → HP.maybe (readsLive sc gs ds a) (λ c → lvR ds (widthOf (L e)) (regionAt gs c (bytesOf (widthOf (L e))))) m ≡ True → readsLive sc gs ds e ≡ True
           → AccAt σ (widthOf e) a m → Acc σ a → Acc σ e → ev σ a ≡ just x → ev σ e ≡ just v
           → Σ St (λ τ′ → O.Exec1 τ (stO a e m) τ′ []

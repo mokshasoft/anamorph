@@ -37,7 +37,7 @@ open import Anamorph.Flow.Live
 open import Anamorph.Flow.Prop using (regsOf; mapStmtE; mapTerm)
 open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Cases using (typedE)
-open import Anamorph.Flow.Frame.Sp using (SpCfg; scSp; slotOff; sp0Name; sp0Of; constOf; mapE; regsIn)
+open import Anamorph.Flow.Frame.Sp using (SpCfg; scShared; scSp; slotOff; sp0Name; sp0Of; constOf; mapE; regsIn)
 open import Anamorph.Flow.FixCall using (nameOff; isSlot)
 open import Anamorph.Prim.Names using (memberM)
 -- (the types: of no cell)
@@ -257,8 +257,16 @@ ownSide c n = if down then leI (addI c n) 0 else leI 0 c
 -- An access at sp0 + c: inside one region, or (plan 0.16, G3) apart from
 -- all on the frame's own side, kept as memory (a frame whose address
 -- escapes: its objects stay in the stack).
-memOk : List Region → Integer → Integer → Bool
-memOk gs c n = accessOk gs c n || (ltI 0 n && ownSide c n && all (apart c n) gs)
+-- (the side an access apart from the regions may be on: its own frame;
+-- or, of a frame on the shared stack, any: its callers' are on it too,
+-- their regions only their saves, which no callee reaches, the stack
+-- discipline's premise, Link.Top.RunC's AccAt)
+sideOk : SpCfg → Integer → Integer → Bool
+sideOk sc c n = scShared sc || ownSide c n
+{-# COMPILE AGDA2HS sideOk #-}
+
+memOk : SpCfg → List Region → Integer → Integer → Bool
+memOk sc gs c n = accessOk gs c n || (ltI 0 n && sideOk sc c n && all (apart c n) gs)
 {-# COMPILE AGDA2HS memOk #-}
 
 -- A register an expression reads: the code's, or sp0 (a frame address
@@ -270,7 +278,7 @@ readReg gs r = isSp0N r || plainReg gs r
 
 -- Every load in the frame fine.
 exprOkS : SpCfg → List Region → Expr → Bool
-exprOkS sc gs (MemE w a)    = maybe (exprOkS sc gs a) (λ c → typedE a && memOk gs c (bytesOf w)) (slotOff sc a)
+exprOkS sc gs (MemE w a)    = maybe (exprOkS sc gs a) (λ c → typedE a && memOk sc gs c (bytesOf w)) (slotOff sc a)
 exprOkS _ gs (RegE r)       = readReg gs r
 exprOkS _ _ (Const _ _)     = True
 exprOkS sc gs (Bin _ a b)   = exprOkS sc gs a && exprOkS sc gs b
@@ -288,7 +296,7 @@ exprOkS _ _ (Unk _ _)       = True
 
 -- A store's address: in the frame and fine, or sp0 nowhere in it.
 addrOkS : SpCfg → List Region → Expr → Expr → Bool
-addrOkS sc gs a e = maybe (exprOkS sc gs a) (λ c → typedE a && memOk gs c (bytesOf (widthOf e))) (slotOff sc a)
+addrOkS sc gs a e = maybe (exprOkS sc gs a) (λ c → typedE a && memOk sc gs c (bytesOf (widthOf e))) (slotOff sc a)
 {-# COMPILE AGDA2HS addrOkS #-}
 
 -- A call's depth: a constant (the regions below it are dead after the call:
@@ -497,8 +505,15 @@ ownAt so gs c n =
   || maybe False (λ g → any (λ cw → eqI (fst cw) (rgOff g) && eqW (snd cw) (rgW g)) (fiOwn so)) (regionAt gs c n)
 {-# COMPILE AGDA2HS ownAt #-}
 
+-- An access of the code: its own, or, of a frame on the shared stack, in
+-- none of its regions (its callers' side is theirs on the shared stack,
+-- their regions only their saves: sideOk)
+ownAcc : SpCfg → FrameIO → List Region → Integer → Integer → Bool
+ownAcc sc so gs c n = ownAt so gs c n || (scShared sc && maybe True (λ _ → False) (regionAt gs c n))
+{-# COMPILE AGDA2HS ownAcc #-}
+
 ownE : SpCfg → List Region → FrameIO → Expr → Bool
-ownE sc gs so (MemE w a)    = maybe (ownE sc gs so a) (λ c → ownAt so gs c (bytesOf w)) (slotOff sc a)
+ownE sc gs so (MemE w a)    = maybe (ownE sc gs so a) (λ c → ownAcc sc so gs c (bytesOf w)) (slotOff sc a)
 ownE _  _  _  (RegE _)      = True
 ownE _  _  _  (Const _ _)   = True
 ownE sc gs so (Bin _ a b)   = ownE sc gs so a && ownE sc gs so b
@@ -515,7 +530,7 @@ ownE _  _  _  (Unk _ _)     = True
 {-# COMPILE AGDA2HS ownE #-}
 
 stmtOwn : SpCfg → List Region → FrameIO → Stmt → Bool
-stmtOwn sc gs so (Store a e)      = maybe (ownE sc gs so a) (λ c → ownAt so gs c (bytesOf (widthOf e))) (slotOff sc a) && ownE sc gs so e
+stmtOwn sc gs so (Store a e)      = maybe (ownE sc gs so a) (λ c → ownAcc sc so gs c (bytesOf (widthOf e))) (slotOff sc a) && ownE sc gs so e
 stmtOwn sc gs so (Assign _ e)     = ownE sc gs so e
 stmtOwn sc gs so (Call t c xs _)  = ownE sc gs so t && all (λ x → ownE sc gs so (argVal x)) (xs ++ stkArgs sc so t c xs)
 stmtOwn sc gs so (IfGoto c _)     = ownE sc gs so c

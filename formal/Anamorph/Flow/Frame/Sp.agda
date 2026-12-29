@@ -49,6 +49,7 @@ record SpCfg : Set where
     scMachine : MachineI
     scSp      : Reg
     scOver    : List String      -- ^ the names that overlap the stack pointer
+    scShared  : Bool             -- ^ the frame is on the shared stack (plan 0.16, item 5)
 open SpCfg public
 {-# COMPILE AGDA2HS SpCfg #-}
 

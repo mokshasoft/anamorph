@@ -40,7 +40,7 @@ import           Data.Maybe (fromMaybe, isJust)
 type SpAt = (Integer, NameMap Integer)
 
 data SpCfg = MkSpCfg{scMachine :: MachineI, scSp :: Reg,
-                     scOver :: [String]}
+                     scOver :: [String], scShared :: Bool}
 
 sp0Name :: String
 sp0Name = "sp0"
