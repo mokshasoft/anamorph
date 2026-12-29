@@ -23,18 +23,19 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
-open import Anamorph.Prim using (eqI; ltI; leI)
-open import Anamorph.C.Syntax using (CE; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
+open import Anamorph.C.PrintE using (P; MkP; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
+open import Anamorph.C.Syntax using (CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num)
 open import Anamorph.C.PrintE.Sound using () renaming (module Meaning to CMeaning)
 open import Anamorph.C.PrintE.Sound.Base using (commonSame; promote-eq; promote-sh; common-sh; Shape)
 open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel; ShOp; Shl; Shr; Sar; UnOp; Neg; Inv; Popcnt; Ctz; Clz; Sat32; FpTo)
 open import Anamorph.IR.Typing using (bits; _∶_; tConst; tReg; tMem; tBin; tShift; tRel; tLogic; tNot; tUn; tZExt; tSExt; tTrunc; tSel; tUnk)
 open import Anamorph.IR.Eval using (Machine) renaming (module Meaning to IMeaning)
-open import Anamorph.Word using (mod2; andN; orN; xorN; sext; trunc; neg; inv; shl; shr; sar; shiftRℕ; shiftRℤ; signed)
+open import Anamorph.Word using (mod2; modulus; andN; orN; xorN; sext; trunc; neg; inv; shl; shr; sar; shiftRℕ; shiftRℤ; signed)
 import Data.Integer.Properties as ℤP
-open import Data.Nat.Properties using (^-monoʳ-≤; <-≤-trans; ≤-<-trans)
+open import Data.Nat.Properties using (^-monoʳ-≤; <-≤-trans; ≤-<-trans; m^n≢0)
+open import Anamorph.Word.Residue using (%ℕ-+ℤkd)
 open import Data.Nat.DivMod using (m/n≤m; m%n≤m; _%_)
 open import Data.Nat.Base using (_/_)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
@@ -188,6 +189,7 @@ notT true  ()
 module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : ℤ → ℤ → HM.Maybe HP.String) (isPtr : HP.String → Bool)
            (sa : HP.String → ℤ → ℤ → HM.Maybe AtS) (sas : HP.String → ℤ → ℤ → Bool)
            (si : ℤ → ℤ → ℤ → HM.Maybe Ix) (sis : ℤ → ℤ → ℤ → Bool)
+           (same : HP.String → HP.String → Bool) (elm : HP.String → HM.Maybe ℤ) (pty : HP.String → HP.String)
            (j6 : 6 ≤ j) (j31 : j < 32)
            (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
            (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x))
@@ -197,7 +199,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   module IM = IMeaning M
 
   c : PCfg
-  c = MkPCfg (+ suc j) sg sy isPtr sa sas si sis
+  c = MkPCfg (+ suc j) sg sy isPtr sa sas si sis same elm pty
 
   j1 : 1 ≤ j
   j1 = ≤-trans (ℕ.s≤s ℕ.z≤n) j6
@@ -214,7 +216,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
             Ok (bits w) x p
   caseReg nm w x p he hp =
     subst₂ (Ok (bits w)) (just-inj he) (hjust hp)
-           (reg-ok sg sy isPtr sa sas si sis nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
+           (reg-ok sg sy isPtr sa sas si sis same elm pty nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
 
   -- ---------------------------------------------------------------------------
   -- Operators modulo 2^32 or 2^64
@@ -1863,3 +1865,93 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
 
   prE-static : ∀ {e w} p → e ∶ w → prE c e ≡ HM.Just p → Static p
   prE-static {e} p h hp = prD-static h (wB e) (wPosS (widthOf e)) p hp
+
+  -- ---------------------------------------------------------------------------
+  -- What a pointer variable is given: the address the expression is
+
+  -- (an offset one back of all the addresses is the same)
+  dropM : ∀ w z → mod2 w (z ℤ.- + modulus w) ≡ mod2 w z
+  dropM w z = trans (cong (λ v → mod2 w (z ℤ.+ v)) (sym (ℤP.-1*i≡-i (+ modulus w)))) (%ℕ-+ℤkd z (ℤ.- + 1) (modulus w) ⦃ m^n≢0 2 w ⦄)
+
+  pw2 : ∀ w → pow2 (wBits w) ≡ + modulus (bits w)
+  pw2 W1  = refl
+  pw2 W8  = refl
+  pw2 W16 = refl
+  pw2 W32 = refl
+  pw2 W64 = refl
+
+  normB : ∀ w z k (b : Bool) → mod2 (bits w) (z ℤ.+ (HP.if b then subI k (pow2 (wBits w)) else k)) ≡ mod2 (bits w) (z ℤ.+ k)
+  normB w z k false = refl
+  normB w z k true  =
+    trans (cong (λ v → mod2 (bits w) (z ℤ.+ (k ℤ.- v))) (pw2 w))
+          (trans (cong (mod2 (bits w)) (sym (ℤP.+-assoc z k (ℤ.- + modulus (bits w))))) (dropM (bits w) (z ℤ.+ k)))
+
+  eq0 : ∀ z → eqI z (+ 0) ≡ true → z ≡ + 0
+  eq0 (+ zero)  e = refl
+  eq0 (+ suc m) ()
+  eq0 -[1+ m ]  ()
+
+  andIf : ∀ {A : Set} (b1 b2 : Bool) {X : HM.Maybe A} {q : A} → (HP.if (b1 HP.&& b2) then X else HM.Nothing) ≡ HM.Just q → (b2 ≡ true) ⊗ (X ≡ HM.Just q)
+  andIf true  true  e = refl , e
+  andIf true  false ()
+  andIf false b2    ()
+
+  -- (whole elements on)
+  stepJOk : ∀ q aw k sz pe → stepJ q aw k sz ≡ HM.Just pe → (pe ≡ PStep q aw (divI k sz) sz) ⊗ (divI k sz ℤ.* sz ≡ k)
+  stepJOk q aw k sz pe e =
+    let (m0 , e2) = andIf (ltI (+ 0) sz) (eqI (modI k sz) (+ 0)) e
+    in sym (hjust e2) , trans (ℤP.*-comm (divI k sz) sz) (sym (ℤP.i-j≡0⇒i≡j k (sz ℤ.* divI k sz) (eq0 (modI k sz) m0)))
+
+  -- (the size of p's elements)
+  stepE : ∀ nm w k x pe → x ≡ mod2 ℤ.∣ wBits w ∣ (+ var ρ nm ℤ.+ k) → ∀ (ms : HM.Maybe ℤ) →
+          HP.maybe HM.Nothing (stepJ nm (wBits w) (normOff (wBits w) k)) ms ≡ HM.Just pe → CS.evalP pe ≡ just x
+  stepE nm w k x pe X HM.Nothing ()
+  stepE nm w k x pe X (HM.Just sz) hp =
+    let (epe , dk) = stepJOk nm (wBits w) (normOff (wBits w) k) sz pe hp
+    in trans (cong (λ q → CS.evalP q) epe)
+             (cong just (sym (trans X (trans (cong (λ B → mod2 B (+ var ρ nm ℤ.+ k)) (wAbs w))
+                  (sym (trans (cong (λ B → mod2 B (+ var ρ nm ℤ.+ divI (normOff (wBits w) k) sz ℤ.* sz)) (wAbs w))
+                              (trans (cong (λ K → mod2 (bits w) (+ var ρ nm ℤ.+ K)) dk)
+                                     (normB w (+ var ρ nm) k (leI (pow2 (subI (wBits w) (+ 1))) k)))))))))
+
+  stepOk : ∀ p r k x pe → x ≡ mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ k) → ∀ (b : Bool) → eqI k (+ 0) ≡ b →
+           (HP.if b then HM.Just (PVar (regName r))
+            else HP.maybe HM.Nothing (stepJ (regName r) (wBits (regW r)) (normOff (wBits (regW r)) k)) (elm p)) ≡ HM.Just pe →
+           CS.evalP pe ≡ just x
+  stepOk p (MkReg nm w) k x pe X true eb hp =
+    trans (cong (λ q → CS.evalP q) (sym (hjust hp)))
+          (cong just (sym (trans X (trans (cong (λ K → mod2 ℤ.∣ wBits w ∣ (+ var ρ nm ℤ.+ K)) (eq0 k eb))
+                                          (sym (regAddr nm w (var ρ nm) (cong just (sym (regs (MkReg nm w))))))))))
+  stepOk p (MkReg nm w) k x pe X false eb hp = stepE nm w k x pe X (elm p) hp
+
+
+  -- (else the number, converted)
+  castOk : ∀ {e w} p → e ∶ w → ∀ x pq → IM.eval e ≡ just x → castPE c p e ≡ HM.Just pq → CS.evalP pq ≡ just x
+  castOk {e} {w} p h x pq ex hp =
+    let (a , ea , hp2) = hbind (prE c e) _ hp
+        o = subst (λ v → Ok (bits v) x a) (sym (widthOf-sound h)) (prE-ok h x a ex ea)
+        (oi , ni) = exAt (widthOf e) x a o
+        nx = trans (cong (λ T → num T (Ok.okX oi)) (Ok.okTy oi)) ni
+        lt = subst (λ v → x < 2 ^ bits v) (sym (widthOf-sound h)) (range M h ex)
+    in trans (cong (λ q → CS.evalP q) (sym (hjust hp2)))
+             (trans (cong (λ m → m >>= λ v → just (mod2 ℤ.∣ wBits (widthOf e) ∣ (num (CS.tyOf (pe (exactP (+ suc j) (wBits (widthOf e)) a))) v))) (Ok.okEv oi))
+                    (cong just (trans (cong₂ mod2 (wAbs (widthOf e)) nx) (mod2-id (bits (widthOf e)) lt))))
+
+  ptrSm : ∀ {e w} p → e ∶ w → ∀ x pe → IM.eval e ≡ just x → ∀ r → ptrReg e ≡ HM.Just r → ∀ (b : Bool) (ms : HM.Maybe PE) → stepP c p r (ptrOff e) ≡ ms →
+         HP.maybe (castPE c p e) HM.Just (HP.if b then ms else HM.Nothing) ≡ HM.Just pe → CS.evalP pe ≡ just x
+  ptrSm p h x pe ex r er false ms es hp = castOk p h x pe ex hp
+  ptrSm p h x pe ex r er true HM.Nothing es hp = castOk p h x pe ex hp
+  ptrSm {e} p h x pe ex r er true (HM.Just q) es hp =
+    trans (cong (λ z → CS.evalP z) (sym (hjust hp)))
+          (stepOk p r (ptrOff e) x q (addrR r h er x ex) (eqI (ptrOff e) (+ 0)) refl es)
+
+  ptrOk : ∀ {e w} p → e ∶ w → ∀ x pe → IM.eval e ≡ just x → ∀ (mr : HM.Maybe Reg) → ptrReg e ≡ mr →
+          HP.maybe (castPE c p e) HM.Just (mr HP.>>= λ q → HP.if same p (regName q) then stepP c p q (ptrOff e) else HM.Nothing) ≡ HM.Just pe →
+          CS.evalP pe ≡ just x
+  ptrOk p h x pe ex HM.Nothing er hp = castOk p h x pe ex hp
+  ptrOk {e} p h x pe ex (HM.Just r) er hp = ptrSm p h x pe ex r er (same p (regName r)) (stepP c p r (ptrOff e)) refl hp
+
+
+  -- So what a pointer variable is given gives the expression's address.
+  prP-ok : ∀ {e w} p → e ∶ w → ∀ x pe → IM.eval e ≡ just x → prP c p e ≡ HM.Just pe → CS.evalP pe ≡ just x
+  prP-ok {e} p h x pe ex hp = ptrOk p h x pe ex (ptrReg e) refl hp

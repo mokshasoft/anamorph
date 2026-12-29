@@ -17,7 +17,7 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.C.Syntax
-open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; modI; addI; minI; maxI; bitLenI)
+open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; modI; divI; addI; minI; maxI; bitLenI)
 
 -- ---------------------------------------------------------------------------
 -- Widths
@@ -70,7 +70,8 @@ data Ix : Set where
 -- variable is declared a pointer, and what it points at: at an offset, of
 -- so many bits, how it is read (*v, v[j], v->f) and whether signed; and
 -- the indexed loads at a fixed address (of the address, the scale and the
--- bits).
+-- bits); and of what a pointer variable is given: whether another points
+-- at the same, the size its steps are (if they are), its type's text.
 record PCfg : Set where
   no-eta-equality
   pattern
@@ -84,6 +85,9 @@ record PCfg : Set where
     pAtSg  : String → Integer → Integer → Bool
     pIx    : Integer → Integer → Integer → Maybe Ix
     pIxSg  : Integer → Integer → Integer → Bool
+    pSame  : String → String → Bool
+    pElem  : String → Maybe Integer
+    pPTy   : String → String
 open PCfg public
 {-# COMPILE AGDA2HS PCfg #-}
 
@@ -843,3 +847,34 @@ memIx c w (Unk _ _)     = Nothing
 prE : PCfg → Expr → Maybe P
 prE c e = prD c (wB e) e
 {-# COMPILE AGDA2HS prE #-}
+
+-- ---------------------------------------------------------------------------
+-- What a pointer variable p is given
+
+-- (an offset of more than half the addresses is one back)
+normOff : Integer → Integer → Integer
+normOff aw k = if leI (pow2 (subI aw 1)) k then subI k (pow2 aw) else k
+{-# COMPILE AGDA2HS normOff #-}
+
+stepJ : String → Integer → Integer → Integer → Maybe PE
+stepJ q aw k sz = if ltI 0 sz && eqI (modI k sz) 0 then Just (PStep q aw (divI k sz) sz) else Nothing
+{-# COMPILE AGDA2HS stepJ #-}
+
+-- A pointer of p's kind, or some elements on from one.
+stepP : PCfg → String → Reg → Integer → Maybe PE
+stepP c p q k =
+  if eqI k 0 then Just (PVar (regName q))
+  else maybe Nothing (stepJ (regName q) (wBits (regW q)) (normOff (wBits (regW q)) k)) (pElem c p)
+{-# COMPILE AGDA2HS stepP #-}
+
+-- Else the number, converted to p's type.
+castPE : PCfg → String → Expr → Maybe PE
+castPE c p e = prE c e >>= λ a → Just (PCast (pPTy c p) (wB e) (pe (exactP (pib c) (wB e) a)))
+{-# COMPILE AGDA2HS castPE #-}
+
+prP : PCfg → String → Expr → Maybe PE
+prP c p e =
+  maybe (castPE c p e) Just
+        (ptrReg e >>= λ q → if pSame c p (regName q) then stepP c p q (ptrOff e) else Nothing)
+{-# COMPILE AGDA2HS prP #-}
+

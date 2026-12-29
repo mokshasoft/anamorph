@@ -8,6 +8,7 @@ import           Anamorph.C.Syntax
           CSub, CXor )
   , CTy(Ty, bits, sgn)
   , CUop(CInv, CNeg, CNot)
+  , PE(PCast, PStep, PVar)
   )
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
@@ -20,7 +21,7 @@ import           Anamorph.IR.Expr
   , W(W1, W16, W32, W64, W8)
   , widthOf
   )
-import           Anamorph.Prim.GHC (bitLenI, modI, pow2)
+import           Anamorph.Prim.GHC (bitLenI, divI, modI, pow2)
 
 wBits :: W -> Integer
 wBits W1 = 1
@@ -46,7 +47,9 @@ data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
                    pAt :: String -> Integer -> Integer -> Maybe AtS,
                    pAtSg :: String -> Integer -> Integer -> Bool,
                    pIx :: Integer -> Integer -> Integer -> Maybe Ix,
-                   pIxSg :: Integer -> Integer -> Integer -> Bool}
+                   pIxSg :: Integer -> Integer -> Integer -> Bool,
+                   pSame :: String -> String -> Bool,
+                   pElem :: String -> Maybe Integer, pPTy :: String -> String}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -831,4 +834,31 @@ ixAt c w k aw t (MkIx nm o s)
 
 prE :: PCfg -> Expr -> Maybe P
 prE c e = prD c (wB e) e
+
+normOff :: Integer -> Integer -> Integer
+normOff aw k
+  = if (<=) (pow2 ((-) aw 1)) k then (-) k (pow2 aw) else k
+
+stepJ :: String -> Integer -> Integer -> Integer -> Maybe PE
+stepJ q aw k sz
+  = if (<) 0 sz && (==) (modI k sz) 0 then
+      Just (PStep q aw (divI k sz) sz) else Nothing
+
+stepP :: PCfg -> String -> Reg -> Integer -> Maybe PE
+stepP c p q k
+  = if (==) k 0 then Just (PVar (regName q)) else
+      maybe Nothing
+        (stepJ (regName q) (wBits (regW q)) (normOff (wBits (regW q)) k))
+        (pElem c p)
+
+castPE :: PCfg -> String -> Expr -> Maybe PE
+castPE c p e
+  = do a <- prE c e
+       Just (PCast (pPTy c p) (wB e) (pe (exactP (pib c) (wB e) a)))
+
+prP :: PCfg -> String -> Expr -> Maybe PE
+prP c p e
+  = maybe (castPE c p e) Just
+      (do q <- ptrReg e
+          if pSame c p (regName q) then stepP c p q (ptrOff e) else Nothing)
 

@@ -46,3 +46,8 @@ data CE = ELit Integer CTy
         | ESel CE CE CE
             deriving (Eq, Show)
 
+data PE = PVar String
+        | PStep String Integer Integer Integer
+        | PCast String Integer CE
+            deriving (Eq, Show)
+

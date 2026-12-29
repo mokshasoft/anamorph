@@ -9,9 +9,11 @@
 -- (formal/TRUSTED.md).
 module Disasm.Decompile.CText
   ( ceText
+  , peText
   , tyText
   ) where
 
+import           Data.Char (isAlphaNum)
 import           Numeric (showHex)
 
 import           Anamorph.C.Syntax
@@ -21,6 +23,7 @@ import           Anamorph.C.Syntax
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor )
   , CTy(Ty)
+  , PE(PCast, PStep, PVar)
   , CUop(CInv, CNeg, CNot)
   )
 
@@ -29,6 +32,16 @@ import           Anamorph.C.Syntax
 -- the suffix that gives it its type.
 ceText :: Integer -> CE -> String
 ceText ib e = strip (ceIn ib e)
+
+-- | The text of what a pointer variable is given: a pointer, some elements
+-- on from one, or a number converted to the pointer's type (in
+-- parentheses unless a name).
+peText :: Integer -> PE -> String
+peText ib p = case p of
+  PVar q -> q
+  PStep q _ j _ -> q ++ (if j < 0 then " - " else " + ") ++ show (abs j)
+  PCast t _ e -> let x = ceText ib e in
+    "(" ++ t ++ ")" ++ (if all (\ch -> isAlphaNum ch || ch == '_') x then x else "(" ++ x ++ ")")
 
 -- (a binary operation and ?: in parentheses, so every operand stands
 -- alone; the whole without them)

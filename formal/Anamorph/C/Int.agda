@@ -224,5 +224,13 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   evalUn CInv a = eval a >>= λ x → just (inv ℤ.∣ bits (tyOf a) ∣ x)
   evalUn CNot a = eval a >>= λ x → just (truth (x ≡ᵇ 0))
 
+  -- The address a pointer expression gives (addresses of aw bits): the
+  -- variable's; some elements on from it; a number converted (as the
+  -- implementations do, in a flat memory: its pattern).
+  evalP : PE → Maybe ℕ
+  evalP (PVar q)          = just (var ρ q)
+  evalP (PStep q aw j sz) = just (mod2 ℤ.∣ aw ∣ (+ var ρ q ℤ.+ j ℤ.* sz))
+  evalP (PCast _ aw e)    = eval e >>= λ x → just (mod2 ℤ.∣ aw ∣ (num (tyOf e) x))
+
 -- The model: C11's rules.
 module Sem (ib : ℕ) (ρ : CEnv) = SemWith ib ρ false

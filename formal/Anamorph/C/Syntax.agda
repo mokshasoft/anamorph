@@ -69,3 +69,12 @@ data CE : Set where
   -- c ? a : b
   ESel  : CE → CE → CE → CE
 {-# COMPILE AGDA2HS CE deriving (Eq, Show) #-}
+
+-- What a variable declared a pointer is given: a pointer of the same kind,
+-- some elements on from one (q + j, q - j), or a number converted to the
+-- pointer's type (its text given), of addresses of aw bits.
+data PE : Set where
+  PVar  : String → PE
+  PStep : String → Integer → Integer → Integer → PE   -- q, aw, j, the element's size
+  PCast : String → Integer → CE → PE
+{-# COMPILE AGDA2HS PE deriving (Eq, Show) #-}
