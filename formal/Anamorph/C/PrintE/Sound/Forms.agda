@@ -1,0 +1,254 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
+--
+-- The printer's other forms of plan 0.16's port (section 4, C6b): x >> k
+-- of an exact operand in its own type (shrK), x >> k of a signed operand
+-- kept where it already is one (asSigned), division in the operands'
+-- common type, signed comparisons of operands kept where both fit.
+module Anamorph.C.PrintE.Sound.Forms where
+
+open import Data.Bool.Base using (Bool; true; false; if_then_else_; not; T; _∧_)
+open import Data.Empty using (⊥-elim)
+open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
+open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _^_; _<_; _≤_; _∸_; _/_)
+open import Data.Nat.DivMod using (m<n⇒m/n≡0; m<n*o⇒m/o<n; m/n≤m)
+open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_)
+open import Data.Product.Base using (Σ; _,_; proj₁; proj₂) renaming (_×_ to _⊗_)
+import Data.Nat.Properties as ℕP
+import Data.Integer.Properties as ℤP
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; subst₂; sym)
+import Haskell.Prelude as HP
+open import Haskell.Prim.Integer using (iNumberInteger)
+
+open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CShr; EBin; ECast; ELit; EVar; ELoad; EUn; ESel; sgn) renaming (bits to tbits)
+open import Anamorph.C.Int using (fits; num; conv; cast; common; prom; CEnv)
+open import Anamorph.C.IntLaws using (le-T; lt-T; ft)
+open import Anamorph.Prim using (leI; ltI; subI; minI; eqI; pow2)
+open import Anamorph.Word using (mod2; signed; shiftRℕ; shiftRℤ)
+open import Anamorph.Word.Laws using (mod2-id; mod2-<; signed-small; signed-neg)
+open import Anamorph.IR.Expr using (W32)
+open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; constP; shrK; widenP; widenU; castWP; litKeep; litOf; sameTy; u64; exactP; intT)
+import Anamorph.C.PrintE as PE
+open import Anamorph.C.PrintE.Sound using (module Meaning)
+open import Anamorph.C.PrintE.Sound.Base using (Shape; ufitsB; nn-fits; fitsLt; leF; up; F-ge; lit-sh; litNum; promote-eq; fitsSh; num-conv-sh; modW)
+open import Anamorph.C.PrintE.Sound.BitCases using (gtF)
+open import Anamorph.C.PrintE using (litTy)
+open import Anamorph.Prim using (bitLenI)
+open import Anamorph.Word.Laws using (mod2-0)
+open import Anamorph.C.PrintE.Sound.Arith using (SB; SB-abs; sgnSB; bT)
+open import Anamorph.C.PrintE.Sound.NatCases using (module NC)
+open import Anamorph.C.PrintE.Sound.Widen using (module WU; hand-l; handR; notF)
+open import Anamorph.C.PrintE.Sound.Unary using (widenU-ty; sameU64)
+open import Anamorph.C.PrintE.Sound.Ops using (subN)
+
+-- ---------------------------------------------------------------------------
+-- Numbers
+
+-- (a number in a half range: read back from its low bits)
+sgnBack : ∀ k z → SB k z → signed (suc k) (mod2 (suc k) z) ≡ z
+sgnBack k (+ x)    h =
+  trans (cong (signed (suc k)) (mod2-id (suc k) (ℕP.<-≤-trans (ℤP.drop‿+<+ (proj₂ h)) (ℕP.^-monoʳ-≤ 2 (ℕP.n≤1+n k)))))
+        (signed-small (suc k) x (ℤP.drop‿+<+ (proj₂ h)))
+sgnBack k -[1+ i ] h = signed-neg k i (SB-abs k -[1+ i ] h)
+
+-- (a smaller number, not negative, fits too)
+fitsDown : ∀ s m a b → b ≤ a → fits (Ty s (+ suc m)) (+ a) ≡ true → fits (Ty s (+ suc m)) (+ b) ≡ true
+fitsDown false m a b le h = ufitsB (suc m) b (ℕP.≤-<-trans le (fitsLt false m a h))
+fitsDown true  m a b le h = nn-fits true m b (ℕP.≤-<-trans le (ℤP.drop‿+<+ (proj₂ (sgnSB (suc m) (+ a) h))))
+
+-- (x >> k: below 2^(P - k))
+shrLe : ∀ v k → shiftRℕ v k ≤ v
+shrLe v k = m/n≤m v (2 ^ k) ⦃ ℕP.m^n≢0 2 k ⦄
+
+shrBound : ∀ P k v → k ≤ P → v < 2 ^ P → shiftRℕ v k < 2 ^ (P ∸ k)
+shrBound P k v le h =
+  m<n*o⇒m/o<n ⦃ ℕP.m^n≢0 2 k ⦄
+    (subst (v <_) (trans (cong (2 ^_) (sym (ℕP.m∸n+n≡m le))) (ℕP.^-distribˡ-+-* 2 (P ∸ k) k)) h)
+
+shrZero : ∀ P k v → P ≤ k → v < 2 ^ P → shiftRℕ v k ≡ 0
+shrZero P k v le h = m<n⇒m/n≡0 ⦃ ℕP.m^n≢0 2 k ⦄ (ℕP.<-≤-trans h (ℕP.^-monoʳ-≤ 2 le))
+
+-- (the smaller of two widths)
+minSelL : ∀ a b → b ≤ a → ∀ c → (a ℕ.≤ᵇ b) ≡ c → (if c then + a else + b) ≡ + b
+minSelL a b le true  e = cong +_ (ℕP.≤-antisym (le-T a b e) le)
+minSelL a b le false e = refl
+
+minLe : ∀ a b → b ≤ a → minI (+ a) (+ b) ≡ + b
+minLe a b le = minSelL a b le (a ℕ.≤ᵇ b) refl
+
+
+-- (widenP: not negative, and of an operand's width where that is not)
+pwC : ∀ w Pb p → pneg p ≡ false → pw p ≡ + Pb → Pb ≤ w → pw (castWP (+ w) p) ≡ + Pb
+pwC w Pb p en eP le = trans (cong (λ b → HP.if b then + w else minI (+ w) (pw p)) en) (trans (cong (minI (+ w)) eP) (minLe w Pb le))
+
+pwSel : ∀ w Pb p k → pneg p ≡ false → pw p ≡ + Pb → Pb ≤ w → ∀ c →
+        pw (HP.if c then MkP (ELit k (Ty false (+ w))) (Ty false (+ w)) false (pw p) else castWP (+ w) p) ≡ + Pb
+pwSel w Pb p k en eP le true  = eP
+pwSel w Pb p k en eP le false = pwC w Pb p en eP le
+
+pwU : ∀ w chk Pb p → pneg p ≡ false → pw p ≡ + Pb → Pb ≤ w → ∀ e →
+      pw (HP.maybe (castWP (+ w) p) (λ k → HP.if litKeep p k HP.&& (leI (pw p) (+ w) HP.&& chk) then MkP (ELit k (Ty false (+ w))) (Ty false (+ w)) false (pw p) else castWP (+ w) p) (litOf e))
+      ≡ + Pb
+pwU w chk Pb p en eP le (ELit k t)   = pwSel w Pb p k en eP le (litKeep p k HP.&& (leI (pw p) (+ w) HP.&& chk))
+pwU w chk Pb p en eP le (EVar _ _)   = pwC w Pb p en eP le
+pwU w chk Pb p en eP le (ELoad _ _)  = pwC w Pb p en eP le
+pwU w chk Pb p en eP le (ECast _ _)  = pwC w Pb p en eP le
+pwU w chk Pb p en eP le (EBin _ _ _) = pwC w Pb p en eP le
+pwU w chk Pb p en eP le (EUn _ _)    = pwC w Pb p en eP le
+pwU w chk Pb p en eP le (ESel _ _ _) = pwC w Pb p en eP le
+
+pwWSel : ∀ Pb p → pneg p ≡ false → pw p ≡ + Pb → Pb ≤ 64 → ∀ c → pw (HP.if c then p else widenU (+ 64) true p) ≡ + Pb
+pwWSel Pb p en eP le true  = eP
+pwWSel Pb p en eP le false = pwU 64 true Pb p en eP le (pe p)
+
+pwW : ∀ Pb p → pneg p ≡ false → pw p ≡ + Pb → Pb ≤ 64 → pw (widenP p) ≡ + Pb
+pwW Pb p en eP le = pwWSel Pb p en eP le (sameTy (pt p) u64)
+
+pnSel : ∀ w p k → ∀ c → pneg (HP.if c then MkP (ELit k (Ty false w)) (Ty false w) false (pw p) else castWP w p) ≡ false
+pnSel w p k true  = refl
+pnSel w p k false = refl
+
+pnU : ∀ w chk p e →
+      pneg (HP.maybe (castWP w p) (λ k → HP.if litKeep p k HP.&& (leI (pw p) w HP.&& chk) then MkP (ELit k (Ty false w)) (Ty false w) false (pw p) else castWP w p) (litOf e))
+      ≡ false
+pnU w chk p (ELit k t)   = pnSel w p k (litKeep p k HP.&& (leI (pw p) w HP.&& chk))
+pnU w chk p (EVar _ _)   = refl
+pnU w chk p (ELoad _ _)  = refl
+pnU w chk p (ECast _ _)  = refl
+pnU w chk p (EBin _ _ _) = refl
+pnU w chk p (EUn _ _)    = refl
+pnU w chk p (ESel _ _ _) = refl
+
+pnWSel : ∀ p → pneg p ≡ false → ∀ c → pneg (HP.if c then p else widenU (+ 64) true p) ≡ false
+pnWSel p en true  = en
+pnWSel p en false = pnU (+ 64) true p (pe p)
+
+pnW : ∀ p → pneg p ≡ false → pneg (widenP p) ≡ false
+pnW p en = pnWSel p en (sameTy (pt p) u64)
+
+ptWSel : ∀ p → Shape (pt p) → ∀ c → sameTy (pt p) u64 ≡ c → pt (HP.if c then p else widenU (+ 64) true p) ≡ Ty false (+ 64)
+ptWSel p sh true  e = sameU64 (pt p) sh e
+ptWSel p sh false e = widenU-ty (+ 64) true p
+
+ptW : ∀ p → Shape (pt p) → pt (widenP p) ≡ Ty false (+ 64)
+ptW p sh = ptWSel p sh (sameTy (pt p) u64) refl
+
+-- (the literal 0 as compiled)
+czero : ∀ ib w → constP ib w (HP.Number.fromNat iNumberInteger 0) ≡ constP ib w (+ 0)
+czero ib w = refl
+
+-- ---------------------------------------------------------------------------
+-- The forms
+
+module FM (j : ℕ) (ρ : CEnv) (j6 : 6 ≤ j)
+          (pT32 : prom (suc j) (Ty false (+ 32)) ≡ Ty false (+ 32))
+          (pT64 : prom (suc j) (Ty false (+ 64)) ≡ Ty false (+ 64)) where
+  open Meaning j ρ
+  open NC j ρ using (kOf; natOf)
+  open WU j ρ using (module Wd)
+  open Wd pT32 pT64 using (widenP-ok)
+
+  -- An operand not negative, of at most n bits: exact.
+  exX : ∀ {n v} q (o : Ok n v q) → pneg q ≡ false → ℕ
+  exX q o en = proj₁ (natOf q o en)
+
+  exNumF : ∀ {n v} q (o : Ok n v q) (en : pneg q ≡ false) → num (pt q) (Ok.okX o) ≡ + exX q o en
+  exNumF q o en = trans (cong (λ U → num U (Ok.okX o)) (sym (Ok.okTy o))) (proj₁ (proj₂ (natOf q o en)))
+
+  exLt : ∀ {n v} q (o : Ok n v q) (en : pneg q ≡ false) → exX q o en < 2 ^ kOf q o
+  exLt q o en = proj₂ (proj₂ (natOf q o en))
+
+  exactFrom : ∀ {n v} q (o : Ok n v q) → pneg q ≡ false → kOf q o ≤ n → Exact n v q
+  exactFrom {n} {v} q o en le =
+    o , trans (exNumF q o en)
+              (cong +_ (trans (sym (mod2-id n (up (exLt q o en) le))) (trans (cong (mod2 n) (sym (exNumF q o en))) (Ok.okLow o))))
+
+  -- (an exact operand: its value below 2^k)
+  exBound : ∀ {n v} q (x : Exact n v q) (en : pneg q ≡ false) → v < 2 ^ kOf q (proj₁ x)
+  exBound q x en = subst (_< 2 ^ kOf q (proj₁ x)) (ℤP.+-injective (trans (sym (exNumF q (proj₁ x) en)) (proj₂ x))) (exLt q (proj₁ x) en)
+
+  -- x >> k of an exact operand q of at most P bits, in q's own type, k
+  -- below its width: below 2^(P - k).
+  module ShrC {n va} (q : P) (x : Exact n va q) (Pb : ℕ) (vl : va < 2 ^ Pb) (Pn : Pb ≤ n)
+              (s : Bool) (m : ℕ) (eT : pt q ≡ Ty s (+ suc m)) (k : ℕ) (kP : k ≤ Pb) (km : k < suc m) (kj : k < 2 ^ j) where
+    o : Ok n va q
+    o = proj₁ x
+    X R : ℕ
+    X = Ok.okX o
+    R = shiftRℕ va k
+    Y : ℕ
+    Y = conv (pt q) (+ R)
+    ev : CS.eval (EBin CShr (pe q) (ELit (+ k) INT)) ≡ just Y
+    ev = trans (cong (λ mm → mm >>= λ x1 → CS.shiftR (CS.tyOf (pe q)) (num (CS.tyOf (pe q)) x1) (num INT (conv INT (+ k)))) (Ok.okEv o))
+         (trans (cong (CS.shiftR (CS.tyOf (pe q)) (num (CS.tyOf (pe q)) X)) (cntN k kj))
+         (trans (cong (λ U → CS.shiftR U (num U X) (+ k)) (Ok.okTy o))
+         (trans (cong (λ z → CS.shiftR (pt q) z (+ k)) (proj₂ x))
+         (trans (cong (λ U → CS.shiftR U (+ va) (+ k)) eT)
+         (trans (cong (λ b → if b then nothing else just (conv (Ty s (+ suc m)) (+ R))) (leF (suc m) k km))
+                (cong (λ U → just (conv U (+ R))) (sym eT)))))))
+    fq : fits (pt q) (+ va) ≡ true
+    fq = subst (λ z → fits (pt q) z ≡ true) (proj₂ x) (fitsSh (pt q) (Ok.okSh o) X (Ok.okXlt o))
+    fR : fits (pt q) (+ R) ≡ true
+    fR = subst (λ U → fits U (+ R) ≡ true) (sym eT) (fitsDown s m va R (shrLe va k) (subst (λ U → fits U (+ va) ≡ true) eT fq))
+    numY : num (pt q) Y ≡ + R
+    numY = num-conv-sh (pt q) (Ok.okSh o) (+ R) fR
+    rB : R < 2 ^ (Pb ∸ k)
+    rB = shrBound Pb k va kP vl
+    res : Ok n R (MkP (EBin CShr (pe q) (ELit (+ k) INT)) (pt q) false (+ (Pb ∸ k)))
+    res = ok (Ok.okTy o) Y ev
+             (trans (cong (mod2 n) numY) (mod2-id n (ℕP.≤-<-trans (shrLe va k) (ok-< o))))
+             (trans (cong (fits (Ty false (+ (Pb ∸ k)))) numY) (ufitsB (Pb ∸ k) R rB))
+             (Ok.okSh o) (Pb ∸ k , refl) (mod2-< ℤ.∣ tbits (pt q) ∣ (+ R))
+
+  -- (the constant 0, at any demand)
+  zeroOk : ∀ n → Ok n 0 (constP (+ suc j) W32 (+ 0))
+  zeroOk n =
+    subst (λ z → Ok n 0 (MkP (ELit z (litTy (+ suc j) z)) (litTy (+ suc j) z) false (bitLenI z))) (sym (modW W32 0 (ℕP.m^n>0 2 32)))
+          (retarget (lit-ok W32 0 (ℕP.m^n>0 2 32)) n 0 (trans (cong (mod2 n) (litNum j 0 (ℕP.m^n>0 2 64))) (mod2-0 n)))
+
+  -- x >> k (shrK), of an exact operand not negative of Pb ≤ n bits.
+  module ShrK {n va} (a : P) (x : Exact n va a) (en : pneg a ≡ false) (Pb : ℕ) (eP : pw a ≡ + Pb) (Pn : Pb ≤ n) (n64 : n ≤ 64)
+              (k : ℕ) (kn : k < n) where
+    kO : kOf a (proj₁ x) ≡ Pb
+    kO = ℤP.+-injective (trans (sym (proj₂ (Ok.okPos (proj₁ x)))) eP)
+    vl : va < 2 ^ Pb
+    vl = subst (λ q → va < 2 ^ q) kO (exBound a x en)
+    kj : k < 2 ^ j
+    kj = ℕP.<-≤-trans (ℕP.<-≤-trans kn n64) (ℕP.^-monoʳ-≤ 2 j6)
+    R : ℕ
+    R = shiftRℕ va k
+    subE : k ≤ Pb → subI (pw a) (+ k) ≡ + (Pb ∸ k)
+    subE le = trans (cong (λ w → subI w (+ k)) eP) (subN Pb k le)
+    sh : Shape (pt a)
+    sh = Ok.okSh (proj₁ x)
+    -- (in its own type)
+    own : k < Pb → ∀ s m → pt a ≡ Ty s (+ suc m) → ltI (+ k) (tbits (pt a)) ≡ true →
+          Ok n R (MkP (EBin CShr (pe a) (ELit (+ k) (intT (+ suc j)))) (pt a) false (subI (pw a) (+ k)))
+    own kP s m eT lt =
+      subst (λ w → Ok n R (MkP (EBin CShr (pe a) (ELit (+ k) INT)) (pt a) false w)) (sym (subE (ℕP.<⇒≤ kP)))
+            (ShrC.res a x Pb vl Pn s m eT k (ℕP.<⇒≤ kP) (ℕP.<ᵇ⇒< k (suc m) (bT _ (subst (λ U → ltI (+ k) (tbits U) ≡ true) eT lt))) kj)
+    -- (else as uint64_t)
+    wo : Ok n va (widenP a)
+    wo = widenP-ok a (proj₁ x) n64
+    wx : Exact n va (widenP a)
+    wx = exactFrom (widenP a) wo (pnW a en)
+                   (subst (_≤ n) (sym (ℤP.+-injective (trans (sym (proj₂ (Ok.okPos wo))) (pwW Pb a en eP (ℕP.≤-trans Pn n64))))) Pn)
+    wide : k < Pb → Ok n R (MkP (EBin CShr (pe (widenP a)) (ELit (+ k) (intT (+ suc j)))) u64 false (subI (pw a) (+ k)))
+    wide kP =
+      subst₂ (λ U w → Ok n R (MkP (EBin CShr (pe (widenP a)) (ELit (+ k) INT)) U false w)) (ptW a sh) (sym (subE (ℕP.<⇒≤ kP)))
+             (ShrC.res (widenP a) wx Pb vl Pn false 63 (ptW a sh) k (ℕP.<⇒≤ kP) (ℕP.<-≤-trans kn n64) kj)
+    sel2 : k < Pb → ∀ c → ltI (+ k) (tbits (pt a)) ≡ c →
+           Ok n R (HP.if c then MkP (EBin CShr (pe a) (ELit (+ k) (intT (+ suc j)))) (pt a) false (subI (pw a) (+ k))
+                   else MkP (EBin CShr (pe (widenP a)) (ELit (+ k) (intT (+ suc j)))) u64 false (subI (pw a) (+ k)))
+    sel2 kP true  e = own kP (proj₁ sh) (proj₁ (proj₂ sh)) (proj₂ (proj₂ sh)) e
+    sel2 kP false e = wide kP
+    sel1 : ∀ c → leI (pw a) (+ k) ≡ c →
+           Ok n R (HP.if c then constP (+ suc j) W32 (HP.Number.fromNat iNumberInteger 0)
+                   else (HP.if ltI (+ k) (tbits (pt a)) then MkP (EBin CShr (pe a) (ELit (+ k) (intT (+ suc j)))) (pt a) false (subI (pw a) (+ k))
+                         else MkP (EBin CShr (pe (widenP a)) (ELit (+ k) (intT (+ suc j)))) u64 false (subI (pw a) (+ k))))
+    sel1 true  e = subst₂ (Ok n) (sym (shrZero Pb k va (le-T Pb k (subst (λ w → leI w (+ k) ≡ true) eP e)) vl)) (sym (czero (+ suc j) W32)) (zeroOk n)
+    sel1 false e = sel2 (gtF Pb k (subst (λ w → leI w (+ k) ≡ false) eP e)) _ refl
+    res : Ok n R (shrK (+ suc j) (+ k) a)
+    res = sel1 _ refl
