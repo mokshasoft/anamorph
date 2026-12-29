@@ -36,7 +36,10 @@ open import Anamorph.C.PrintE.Sound.Base using (Shape; ufitsB; nn-fits; fitsLt; 
 open import Anamorph.C.PrintE.Sound.BitCases using (gtF)
 open import Anamorph.C.PrintE using (litTy)
 open import Anamorph.Prim using (bitLenI)
-open import Anamorph.Word.Laws using (mod2-0)
+open import Anamorph.Word.Laws using (mod2-0; mod2-signed; mod2-mod2ℤ)
+open import Anamorph.C.PrintE.Sound.Base using (signed-fits; promote-sh)
+open import Anamorph.C.PrintE using (promote)
+open import Anamorph.C.PrintE.Sound.Arith using (SB-mono)
 open import Anamorph.C.PrintE.Sound.Arith using (SB; SB-abs; sgnSB; bT)
 open import Anamorph.C.PrintE.Sound.NatCases using (module NC)
 open import Anamorph.C.PrintE.Sound.Widen using (module WU; hand-l; handR; notF)
@@ -134,6 +137,17 @@ ptWSel p sh false e = widenU-ty (+ 64) true p
 
 ptW : ∀ p → Shape (pt p) → pt (widenP p) ≡ Ty false (+ 64)
 ptW p sh = ptWSel p sh (sameTy (pt p) u64) refl
+
+-- (the same type: it)
+sameSel : ∀ s t a b → (HP.if s then t else HP.not t) ≡ true → a ≡ b → Ty s (+ suc a) ≡ Ty t (+ suc b)
+sameSel true  true  a b e refl = refl
+sameSel false false a b e refl = refl
+sameSel true  false a b () q
+sameSel false true  a b () q
+
+sameEq : ∀ U V → Shape U → Shape V → sameTy U V ≡ true → U ≡ V
+sameEq .(Ty s (+ suc a)) .(Ty t (+ suc b)) (s , a , refl) (t , b , refl) e =
+  sameSel s t a b (handR (eqI (+ suc a) (+ suc b)) _ e) (ℕP.suc-injective (ℕP.≡ᵇ⇒≡ (suc a) (suc b) (bT _ (hand-l (eqI (+ suc a) (+ suc b)) _ e))))
 
 -- (the literal 0 as compiled)
 czero : ∀ ib w → constP ib w (HP.Number.fromNat iNumberInteger 0) ≡ constP ib w (+ 0)
@@ -252,3 +266,64 @@ module FM (j : ℕ) (ρ : CEnv) (j6 : 6 ≤ j)
     sel1 false e = sel2 (gtF Pb k (subst (λ w → leI w (+ k) ≡ false) eP e)) _ refl
     res : Ok n R (shrK (+ suc j) (+ k) a)
     res = sel1 _ refl
+
+  -- ---------------------------------------------------------------------------
+  -- x >> k as a signed number (asSigned): an operand kept where it is of the
+  -- promoted signed type already, its number in the half range
+
+  open NC j ρ using (ixOf; sbOf; swOf)
+
+  -- (its number: the value read as signed)
+  sbM : ∀ m {v} p (o : Ok (suc m) v p) → leI (PE.swP p) (+ suc m) ≡ true → SB m (num (pt p) (Ok.okX o))
+  sbM m p o h =
+    subst (λ U → SB m (num U (Ok.okX o))) (Ok.okTy o)
+          (SB-mono (ℕ.s≤s⁻¹ (le-T (suc (ixOf p o)) (suc m) (subst (λ w → leI w (+ suc m) ≡ true) (swOf p o) h))) (sbOf p o))
+
+  numSigned : ∀ m {v} p (o : Ok (suc m) v p) → leI (PE.swP p) (+ suc m) ≡ true → num (pt p) (Ok.okX o) ≡ signed (suc m) v
+  numSigned m p o h = trans (sym (sgnBack m _ (sbM m p o h))) (cong (signed (suc m)) (Ok.okLow o))
+
+  -- (C's >> of it: in its own type)
+  module SarK {m v} (p : P) (o : Ok (suc m) v p) (w2 : ℕ) (eT : pt p ≡ Ty true (+ suc w2)) (le : suc m ≤ suc w2)
+              (nS : num (pt p) (Ok.okX o) ≡ signed (suc m) v) (k : ℕ) (km : k < suc m) (kj : k < 2 ^ j) where
+    Z : ℤ
+    Z = shiftRℤ (signed (suc m) v) k
+    X' : ℕ
+    X' = mod2 (suc w2) Z
+    ev : CS.eval (EBin CShr (pe p) (ELit (+ k) INT)) ≡ just X'
+    ev = trans (cong (λ mm → mm >>= λ x1 → CS.shiftR (CS.tyOf (pe p)) (num (CS.tyOf (pe p)) x1) (num INT (conv INT (+ k)))) (Ok.okEv o))
+         (trans (cong (CS.shiftR (CS.tyOf (pe p)) (num (CS.tyOf (pe p)) (Ok.okX o))) (cntN k kj))
+         (trans (cong (λ U → CS.shiftR U (num U (Ok.okX o)) (+ k)) (Ok.okTy o))
+         (trans (cong (λ z → CS.shiftR (pt p) z (+ k)) nS)
+         (trans (cong (λ U → CS.shiftR U (signed (suc m) v) (+ k)) eT)
+                (cong (λ b → if b then nothing else just X') (leF (suc w2) k (ℕP.<-≤-trans km le)))))))
+    res : Ok (suc m) (mod2 (suc m) Z) (MkP (EBin CShr (pe p) (ELit (+ k) INT)) (Ty true (+ suc w2)) true (+ suc w2))
+    res = ok (trans (Ok.okTy o) eT) X' ev
+             (trans (mod2-signed le X') (mod2-mod2ℤ le Z))
+             (signed-fits w2 X' (mod2-< (suc w2) Z))
+             (true , w2 , refl) (suc w2 , refl) (mod2-< (suc w2) Z)
+
+  -- (the promoted signed type of m + 1 bits)
+  promS : ∀ m → ∀ b → (m ℕ.<ᵇ j) ≡ b → Σ ℕ (λ w2 → (promote (+ suc j) (tS m) ≡ Ty true (+ suc w2)) ⊗ (suc m ≤ suc w2))
+  promS m true  e = j , trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) , ℕ.s≤s (ℕP.<⇒≤ (ℕP.<ᵇ⇒< m j (bT _ e)))
+  promS m false e = m , trans (promote-eq j true (suc m)) (cong (λ b → if b then Ty true (+ suc j) else Ty true (+ suc m)) e) , ℕP.≤-refl
+
+  psOf : ∀ m → Σ ℕ (λ w2 → (promote (+ suc j) (tS m) ≡ Ty true (+ suc w2)) ⊗ (suc m ≤ suc w2))
+  psOf m = promS m (m ℕ.<ᵇ j) refl
+
+  -- So: asSigned, then >> k.
+  sarSel : ∀ m {v} p (o : Ok (suc m) v p) k → k < suc m → k < 2 ^ j → ∀ c →
+           (leI (PE.swP p) (+ suc m) HP.&& sameTy (pt p) (promote (+ suc j) (Ty true (+ suc m)))) ≡ c →
+           Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))
+              (MkP (EBin CShr (pe (HP.if c then p else MkP (ECast (Ty true (+ suc m)) (pe p)) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m)))
+                         (ELit (+ k) INT))
+                   (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m))))
+  sarSel m p o k km kj true  e =
+    subst (λ U → Ok (suc m) _ (MkP (EBin CShr (pe p) (ELit (+ k) INT)) U true (tbits U))) (sym (proj₁ (proj₂ (psOf m))))
+          (SarK.res p o (proj₁ (psOf m)) (trans (sameEq (pt p) _ (Ok.okSh o) (promote-sh j true m) (handR (leI (PE.swP p) (+ suc m)) _ e)) (proj₁ (proj₂ (psOf m))))
+                    (proj₂ (proj₂ (psOf m))) (numSigned m p o (hand-l (leI (PE.swP p) (+ suc m)) _ e)) k km kj)
+  sarSel m p o k km kj false e = sar-ok m _ p k km kj o
+
+  sarAs-ok : ∀ m {v} p (o : Ok (suc m) v p) k → k < suc m → k < 2 ^ j →
+             Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))
+                (MkP (EBin CShr (pe (PE.asSigned (+ suc j) (+ suc m) p)) (ELit (+ k) INT)) (promote (+ suc j) (tS m)) true (tbits (promote (+ suc j) (tS m))))
+  sarAs-ok m p o k km kj = sarSel m p o k km kj _ refl
