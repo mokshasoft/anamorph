@@ -772,6 +772,21 @@ module Meaning (j : ℕ) (ρ : CEnv) where
              Ok n (mod2 n (+ v ℤ.* + (2 ^ k))) (MkP (EBin CShl (ECast TU (pe p)) (ELit (+ k) INT)) TU false (+ W))
     shl-ok n v p k le kn kj o = shl-okB n v p k (ELit (+ k) INT) (conv INT (+ k)) le kn refl (cntNum k kj) o
 
+    -- (an operand of that type already: not converted)
+    shl-okS : ∀ n v p k → n ℕ.≤ W → k < n → k < 2 ^ j → (o : Ok n v p) → pt p ≡ TU →
+              Ok n (mod2 n (+ v ℤ.* + (2 ^ k))) (MkP (EBin CShl (pe p) (ELit (+ k) INT)) TU false (+ W))
+    shl-okS n v p k le kn kj o e =
+      unOk (λ a → a ℤ.* + (2 ^ k)) (λ n2 a → mod2-*ˡ n2 a (+ (2 ^ k))) (EBin CShl (pe p) (ELit (+ k) INT)) n v p le o
+           (trans (Ok.okTy o) e)
+           (trans (cong (λ m → m >>= λ x → CS.shiftL (CS.tyOf (pe p)) (num (CS.tyOf (pe p)) x) (num INT (conv INT (+ k)))) (Ok.okEv o))
+           (trans (cong (CS.shiftL (CS.tyOf (pe p)) (num (CS.tyOf (pe p)) (Ok.okX o))) (cntNum k kj))
+           (trans (cong (λ U → CS.shiftL U (num U (Ok.okX o)) (+ k)) (trans (Ok.okTy o) e))
+           (trans (cong (λ b → if b then nothing else just (mod2 W (+ Ok.okX o ℤ.* + (2 ^ k)))) (leF W k (<-≤-trans kn le)))
+                  (cong (λ z → just (mod2 W (+ z ℤ.* + (2 ^ k))))
+                        (sym (trans (cong (λ y → mod2 W (+ y)) (trans (cong (λ U → cast TU U (Ok.okX o)) (trans (Ok.okTy o) e))
+                                                                           (mod2-id W (subst (λ U → Ok.okX o < 2 ^ ℤ.∣ tbits U ∣) e (Ok.okXlt o)))))
+                                    (mod2-id W (subst (λ U → Ok.okX o < 2 ^ ℤ.∣ tbits U ∣) e (Ok.okXlt o))))))))))
+
     -- (an exact operand converted to the type of W bits is its value)
     yEx : ∀ {n v} q (x : Exact n v q) → n ℕ.≤ W → yU q (proj₁ x) ≡ v
     yEx q x le = trans (cong (λ U → mod2 W (num U (Ok.okX (proj₁ x)))) (Ok.okTy (proj₁ x)))

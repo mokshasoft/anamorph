@@ -399,15 +399,20 @@ asSigned ib n a
       a else
       MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
 
+shlP :: Integer -> Integer -> Integer -> P -> P
+shlP ib n k a
+  = if sameTy (pt a) (wideTy n) then
+      MkP (EBin CShl (pe a) (ELit k (intT ib))) (wideTy n) False
+        (bits (wideTy n))
+      else
+      MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib)))
+        (wideTy n)
+        False
+        (bits (wideTy n))
+
 shiftP :: Integer -> ShOp -> Integer -> Integer -> P -> Maybe P
 shiftP ib Shl n k a
-  = if (<=) 0 k && (<) k n then
-      Just
-        (MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib)))
-           (wideTy n)
-           False
-           (bits (wideTy n)))
-      else Nothing
+  = if (<=) 0 k && (<) k n then Just (shlP ib n k a) else Nothing
 shiftP ib Shr n k a
   = if (<=) 0 k && (<) k n then Just (shrK ib k (exactP ib n a)) else
       Nothing

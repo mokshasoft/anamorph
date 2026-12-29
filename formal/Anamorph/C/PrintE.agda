@@ -452,9 +452,17 @@ asSigned ib n a = if leI (swP a) n && sameTy (pt a) (promote ib (Ty True n)) the
 -- or more is undefined): << of the operand in the unsigned type of 32 or
 -- 64 bits, >> of its exact value there; the arithmetic >> of the value as
 -- a signed number of the width (of 8 bits or more), in its promoted type.
+-- (x << k in the unsigned type of n bits or 32: x converted to it, unless
+-- it has that type)
+shlP : Integer → Integer → Integer → P → P
+shlP ib n k a =
+  if sameTy (pt a) (wideTy n) then MkP (EBin CShl (pe a) (ELit k (intT ib))) (wideTy n) False (bits (wideTy n))
+  else MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib))) (wideTy n) False (bits (wideTy n))
+{-# COMPILE AGDA2HS shlP #-}
+
 shiftP : Integer → ShOp → Integer → Integer → P → Maybe P
 shiftP ib Shl n k a =
-  if leI 0 k && ltI k n then Just (MkP (EBin CShl (ECast (wideTy n) (pe a)) (ELit k (intT ib))) (wideTy n) False (bits (wideTy n)))
+  if leI 0 k && ltI k n then Just (shlP ib n k a)
   else Nothing
 shiftP ib Shr n k a =
   if leI 0 k && ltI k n then Just (shrK ib k (exactP ib n a))
