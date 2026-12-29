@@ -141,7 +141,7 @@ capT :: CTy -> Integer
 capT (Ty s w) = if s then (-) w 1 else w
 
 swP :: P -> Integer
-swP p = if pneg p then pw p else (+) (pw p) 1
+swP p = if pneg p then max 1 (pw p) else (+) (pw p) 1
 
 sameTy :: CTy -> CTy -> Bool
 sameTy (Ty s w) (Ty t v) = (==) w v && if s then t else not t
@@ -158,29 +158,33 @@ litOf (ESel _ _ _) = Nothing
 isLitE :: CE -> Bool
 isLitE e = maybe False (\ _ -> True) (litOf e)
 
+litKeep :: P -> Integer -> Bool
+litKeep p k
+  = not (pneg p) &&
+      (<=) 0 k && (<) k (pow2 (pw p)) && (<=) (pw p) (bits (pt p))
+
+castWP :: Integer -> P -> P
+castWP w p
+  = MkP (ECast (Ty False w) (pe p)) (Ty False w) False
+      (if pneg p then w else min w (pw p))
+
+widenU :: Integer -> Bool -> P -> P
+widenU w chk p
+  = maybe (castWP w p)
+      (\ k ->
+         if litKeep p k && (<=) (pw p) w && chk then
+           MkP (ELit k (Ty False w)) (Ty False w) False (pw p) else
+           castWP w p)
+      (litOf (pe p))
+
 widenP :: P -> P
-widenP p
-  = if sameTy (pt p) u64 then p else
-      maybe
-        (MkP (ECast u64 (pe p)) u64 False (if pneg p then 64 else pw p))
-        (\ k ->
-           if pneg p then MkP (ECast u64 (pe p)) u64 False 64 else
-             MkP (ELit k u64) u64 False (pw p))
-        (litOf (pe p))
+widenP p = if sameTy (pt p) u64 then p else widenU 64 True p
 
 widenTo :: Integer -> P -> P
 widenTo nd p
   = if (<) 32 nd then widenP p else
       if not (sgn (pt p)) && (<=) 32 (bits (pt p)) then p else
-        maybe
-          (MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False
-             (if pneg p then 32 else min 32 (pw p)))
-          (\ k ->
-             if not (pneg p) && (<=) (pw p) 32 && (==) (bits (pt p)) 32 then
-               MkP (ELit k (Ty False 32)) (Ty False 32) False (min 32 (pw p)) else
-               MkP (ECast (Ty False 32) (pe p)) (Ty False 32) False
-                 (if pneg p then 32 else min 32 (pw p)))
-          (litOf (pe p))
+        widenU 32 ((==) (bits (pt p)) 32) p
 
 shrK :: Integer -> Integer -> P -> P
 shrK ib k a
@@ -343,40 +347,39 @@ natP :: COp -> P -> P -> Bool -> Integer -> P
 natP o a b neg w
   = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) neg w
 
-okW :: Integer -> P -> Bool
-okW nd p
-  = not (sgn (pt p)) && (<=) (bits (wideTy nd)) (bits (pt p))
+wideOk :: Integer -> P -> P -> Bool
+wideOk nd a b
+  = not (sgn (commonTy (pt a) (pt b))) &&
+      (<=) (bits (wideTy nd)) (bits (commonTy (pt a) (pt b)))
 
 fix64 :: Integer -> P -> P
 fix64 nd p
   = if sgn (pt p) && (==) (bits (pt p)) 64 then widenTo nd p else p
 
-inW2 :: Integer -> COp -> P -> P -> Integer -> P
-inW2 nd o a b w
-  = if okW nd a || okW nd b then
-      MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False
-        (min (bits (commonTy (pt a) (pt b))) w)
-      else
-      if isLitE (pe a) then
-        MkP (EBin o (pe a) (pe (widenTo nd b)))
-          (commonTy (pt a) (pt (widenTo nd b)))
-          False
-          (min (bits (commonTy (pt a) (pt (widenTo nd b)))) w)
-        else
-        MkP (EBin o (pe (widenTo nd a)) (pe b))
-          (commonTy (pt (widenTo nd a)) (pt b))
-          False
-          (min (bits (commonTy (pt (widenTo nd a)) (pt b))) w)
+wideAt :: COp -> P -> P -> P
+wideAt o a b
+  = MkP (EBin o (pe a) (pe b)) (commonTy (pt a) (pt b)) False
+      (bits (commonTy (pt a) (pt b)))
 
-inW :: Integer -> COp -> P -> P -> Integer -> P
-inW nd o a b w = inW2 nd o (fix64 nd a) (fix64 nd b) w
+inW2 :: Integer -> COp -> P -> P -> P
+inW2 nd o a b
+  = if wideOk nd a b then wideAt o a b else
+      if isLitE (pe a) && wideOk nd a (widenTo nd b) then
+        wideAt o a (widenTo nd b) else
+        if wideOk nd (widenTo nd a) b then wideAt o (widenTo nd a) b else
+          if wideOk nd (widenTo nd a) (widenTo nd b) then
+            wideAt o (widenTo nd a) (widenTo nd b) else modP o nd a b
+
+inW :: Integer -> COp -> P -> P -> P
+inW nd o a b = inW2 nd o (fix64 nd a) (fix64 nd b)
 
 maskNoop :: P -> P -> Bool
 maskNoop a b
   = not (pneg a) &&
       maybe False
         (\ k ->
-           (<=) ((-) (pow2 (pw a)) 1) k && (==) ((+) k 1) (pow2 (bitLenI k)))
+           litKeep b k &&
+             (<=) ((-) (pow2 (pw a)) 1) k && (==) ((+) k 1) (pow2 (bitLenI k)))
         (litOf (pe b))
 
 nonnegP :: P -> P -> Bool
@@ -400,16 +403,14 @@ addP nd a b
       if
         sgn (commonTy (pt a) (pt b)) &&
           (<=) (sgn1P a b) (bits (commonTy (pt a) (pt b)))
-        then natP CAdd a b True (sgn1P a b) else
-        if nonnegP a b then inW (min nd (w1P a b)) CAdd a b (w1P a b) else
-          inW nd CAdd a b 64
+        then natP CAdd a b True (sgn1P a b) else inW nd CAdd a b
 
 subP :: Integer -> P -> P -> P
 subP nd a b
   = if
       sgn (commonTy (pt a) (pt b)) &&
         (<=) (sgn1P a b) (bits (commonTy (pt a) (pt b)))
-      then natP CSub a b True (sgn1P a b) else inW nd CSub a b 64
+      then natP CSub a b True (sgn1P a b) else inW nd CSub a b
 
 mulP :: Integer -> P -> P -> P
 mulP nd a b
@@ -420,23 +421,20 @@ mulP nd a b
       if
         sgn (commonTy (pt a) (pt b)) &&
           (<=) ((+) (swP a) (swP b)) (bits (commonTy (pt a) (pt b)))
-        then natP CMul a b True ((+) (swP a) (swP b)) else
-        if nonnegP a b then
-          inW (min nd ((+) (pw a) (pw b))) CMul a b ((+) (pw a) (pw b)) else
-          inW nd CMul a b 64
+        then natP CMul a b True ((+) (swP a) (swP b)) else inW nd CMul a b
 
 andP :: Integer -> P -> P -> P
 andP nd a b
   = if not (pneg a) || not (pneg b) then
       if maskNoop a b then a else natP CAnd a b False (wAnd a b) else
       if sgn (commonTy (pt a) (pt b)) then
-        natP CAnd a b True (max (swP a) (swP b)) else inW nd CAnd a b 64
+        natP CAnd a b True (max (swP a) (swP b)) else inW nd CAnd a b
 
 orP :: COp -> Integer -> P -> P -> P
 orP o nd a b
   = if nonnegP a b then natP o a b False (max (pw a) (pw b)) else
       if sgn (commonTy (pt a) (pt b)) then
-        natP o a b True (max (swP a) (swP b)) else inW nd o a b 64
+        natP o a b True (max (swP a) (swP b)) else inW nd o a b
 
 negP :: Integer -> P -> P
 negP nd a
@@ -454,7 +452,8 @@ invP nd a
 bigLit :: Integer -> P -> Bool
 bigLit n b
   = (<=) 8 n &&
-      maybe False (\ k -> (<=) (pow2 ((-) n 1)) (modI k (pow2 n)))
+      maybe False
+        (\ k -> litKeep b k && (<=) (pow2 ((-) n 1)) (modI k (pow2 n)))
         (litOf (pe b))
 
 negLit :: Integer -> Integer -> P -> P
@@ -464,7 +463,8 @@ negLit ib n b
 
 onesLit :: Integer -> P -> Bool
 onesLit n b
-  = maybe False (\ k -> (==) (modI ((+) k 1) (pow2 n)) 0)
+  = maybe False
+      (\ k -> litKeep b k && (==) (modI ((+) k 1) (pow2 n)) 0)
       (litOf (pe b))
 
 arithP :: Integer -> COp -> Integer -> P -> P -> P
