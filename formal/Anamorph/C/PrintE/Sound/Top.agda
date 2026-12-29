@@ -23,7 +23,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE using (P; MkP; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
+open import Anamorph.C.PrintE using (P; MkP; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
 open import Anamorph.C.Syntax using (CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num)
@@ -239,7 +239,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
 
   open ST j ρ pT32 pT64 using (arithSt; divPSt; shrKSt; sarSt; negPSt; invPSt)
   open OpsM j ρ pT32 pT64 using (arithAdd-ok; subP-ok; mulP-ok; andP-ok; arithXor-ok; module OrO)
-  open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; relSgn-ok)
+  open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn-ok)
   open UM j ρ using (module NP)
   open NP pT32 pT64 using (negP-ok; invP-ok)
 
@@ -767,14 +767,14 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
 
   -- (a sign extension: none of one bit)
   SExtTail : W → P → HM.Maybe P
-  SExtTail v pa = HP.if_then_else_ (eqI (wBits v) (+ 1)) HM.Nothing (HM.Just (signedP (+ suc j) (wBits v) pa))
+  SExtTail v pa = HP.if_then_else_ (eqI (wBits v) (+ 1)) HM.Nothing (HM.Just (asSigned (+ suc j) (wBits v) pa))
 
   sextAt : ∀ v w va pa p → Ok (bits v) va pa → SExtTail v pa ≡ HM.Just p → Ok (bits w) (sext (bits v) (bits w) va) p
   sextAt W1  w va pa p o ()
-  sextAt W8  w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sext-ok 7 va pa o (bits w))
-  sextAt W16 w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sext-ok 15 va pa o (bits w))
-  sextAt W32 w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sext-ok 31 va pa o (bits w))
-  sextAt W64 w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sext-ok 63 va pa o (bits w))
+  sextAt W8  w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sextAs-ok 7 pa o (bits w))
+  sextAt W16 w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sextAs-ok 15 pa o (bits w))
+  sextAt W32 w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sextAs-ok 31 pa o (bits w))
+  sextAt W64 w va pa p o hp = subst (Ok (bits w) _) (hjust hp) (sextAs-ok 63 pa o (bits w))
 
 
   wPos : ∀ w → Σ ℕ (λ k → wBits w ≡ + k)
@@ -816,7 +816,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   sV : ∀ v w a m va x p → a ∶ v → suc m ≤ bits w → IHD a v → IHF a v → IM.eval a ≡ just va → sext (bits v) (bits w) va ≡ x →
        ∀ bb → leI (+ suc m) (wB a) ≡ bb →
        (HP.if bb then prD c (+ suc m) a
-        else (prD c (wB a) a HP.>>= λ pa → HP.if eqI (wB a) (+ 1) then HM.Nothing else HM.Just (signedP (+ suc j) (wB a) pa))) ≡ HM.Just p →
+        else (prD c (wB a) a HP.>>= λ pa → HP.if eqI (wB a) (+ 1) then HM.Nothing else HM.Just (asSigned (+ suc j) (wB a) pa))) ≡ HM.Just p →
        Ok (suc m) (mod2 (suc m) (+ x)) p
   sV v w a m va x p ha le iha ihf ea ex true  e hp =
     subst (λ y → Ok (suc m) y p)
@@ -1100,12 +1100,17 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   varSt Sar W32 B pa p hp = subst Static (hjust hp) (sarStB 31 (pe pa) B)
   varSt Sar W64 B pa p hp = subst Static (hjust hp) (sarStB 63 (pe pa) B)
 
-  sextSt : ∀ v pa p → SExtTail v pa ≡ HM.Just p → Static p
-  sextSt W1  pa p ()
-  sextSt W8  pa p hp = subst Static (hjust hp) (st (sym (promote-eq j true 8)) (promote-sh j true 7) (8 , refl))
-  sextSt W16 pa p hp = subst Static (hjust hp) (st (sym (promote-eq j true 16)) (promote-sh j true 15) (16 , refl))
-  sextSt W32 pa p hp = subst Static (hjust hp) (st (sym (promote-eq j true 32)) (promote-sh j true 31) (32 , refl))
-  sextSt W64 pa p hp = subst Static (hjust hp) (st (sym (promote-eq j true 64)) (promote-sh j true 63) (64 , refl))
+  asSt : ∀ m pa → Static pa → ∀ cc → (leI (PE.swP pa) (+ suc m) HP.&& PE.sameTy (pt pa) (promote (+ suc j) (Ty true (+ suc m)))) ≡ cc →
+         Static (HP.if cc then pa else MkP (ECast (Ty true (+ suc m)) (pe pa)) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m))
+  asSt m pa sp true  e = sp
+  asSt m pa sp false e = st (sym (promote-eq j true (suc m))) (promote-sh j true m) (suc m , refl)
+
+  sextSt : ∀ v pa p → Static pa → SExtTail v pa ≡ HM.Just p → Static p
+  sextSt W1  pa p sp ()
+  sextSt W8  pa p sp hp = subst Static (hjust hp) (asSt 7 pa sp _ refl)
+  sextSt W16 pa p sp hp = subst Static (hjust hp) (asSt 15 pa sp _ refl)
+  sextSt W32 pa p sp hp = subst Static (hjust hp) (asSt 31 pa sp _ refl)
+  sextSt W64 pa p sp hp = subst Static (hjust hp) (asSt 63 pa sp _ refl)
 
   memSt : ∀ w u pa p → memP (+ suc j) (wBits w) (wBits u) pa ≡ HM.Just p → Static p
   memSt W1  u pa p ()
@@ -1166,11 +1171,11 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
 
   sSt : ∀ a m p → RecSt a → ∀ bb →
         (HP.if bb then prD c (+ suc m) a
-         else (prD c (wB a) a HP.>>= λ pa → HP.if eqI (wB a) (+ 1) then HM.Nothing else HM.Just (signedP (+ suc j) (wB a) pa))) ≡ HM.Just p → Static p
+         else (prD c (wB a) a HP.>>= λ pa → HP.if eqI (wB a) (+ 1) then HM.Nothing else HM.Just (asSigned (+ suc j) (wB a) pa))) ≡ HM.Just p → Static p
   sSt a m p ra true  hp = ra _ (m , refl) p hp
   sSt a m p ra false hp =
     let (pa , epa , q1) = hbind (prD c (wB a) a) _ hp
-    in sextSt (widthOf a) pa p q1
+    in sextSt (widthOf a) pa p (ra (wB a) (wPosS (widthOf a)) pa epa) q1
 
   ifNo : ∀ {A : Set} (b : Bool) {X : HM.Maybe A} {q : A} → (HP.if b then HM.Nothing else X) ≡ HM.Just q → X ≡ HM.Just q
   ifNo true  ()

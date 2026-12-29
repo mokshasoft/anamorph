@@ -797,7 +797,7 @@ prD c nd (ZExt _ a)      =
 prD c nd (Trunc _ a)     = prD c nd a
 prD c nd (SExt _ a)      =
   if leI nd (wB a) then prD c nd a
-  else (prD c (wB a) a >>= λ pa → if eqI (wB a) 1 then Nothing else Just (signedP (pib c) (wB a) pa))
+  else (prD c (wB a) a >>= λ pa → if eqI (wB a) 1 then Nothing else Just (asSigned (pib c) (wB a) pa))
 prD c nd (Sel x a b)     =
   prD c (wB x) x >>= λ px → prD c nd a >>= λ pa → prD c nd b >>= λ pb →
     Just (MkP (ESel (pe (exactP (pib c) (wB x) px)) (pe (exactP (pib c) nd pa)) (pe (exactP (pib c) nd pb)))

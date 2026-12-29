@@ -29,7 +29,7 @@ open import Anamorph.C.Syntax using (CTy; Ty; CE; COp; CShr; CDiv; CMod; EBin; E
 open import Anamorph.C.Int using (fits; num; conv; cast; common; prom; result; CEnv)
 open import Anamorph.C.IntLaws using (le-T; lt-T; ft; result-fits)
 open import Anamorph.Prim using (leI; ltI; subI; minI; eqI; pow2)
-open import Anamorph.Word using (mod2; signed; shiftRℕ; shiftRℤ)
+open import Anamorph.Word using (mod2; signed; sext; shiftRℕ; shiftRℤ)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<; signed-small; signed-neg)
 open import Anamorph.IR.Expr using (W32)
 open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; constP; shrK; widenP; widenU; castWP; litKeep; litOf; sameTy; u64; exactP; intT)
@@ -376,6 +376,17 @@ module FM (j : ℕ) (ρ : CEnv) (j6 : 6 ≤ j)
           (SarK.res p o (proj₁ (psOf m)) (trans (sameEq (pt p) _ (Ok.okSh o) (promote-sh j true m) (handR (leI (PE.swP p) (+ suc m)) _ e)) (proj₁ (proj₂ (psOf m))))
                     (proj₂ (proj₂ (psOf m))) (numSigned m p o (hand-l (leI (PE.swP p) (+ suc m)) _ e)) k km kj)
   sarSel m p o k km kj false e = sar-ok m _ p k km kj o
+
+  -- A sign extension: the value as a signed number of the width, cast only
+  -- where it is not one already.
+  sextSel : ∀ m {v} p (o : Ok (suc m) v p) n → ∀ c →
+            (leI (PE.swP p) (+ suc m) HP.&& sameTy (pt p) (promote (+ suc j) (Ty true (+ suc m)))) ≡ c →
+            Ok n (sext (suc m) n v) (HP.if c then p else MkP (ECast (Ty true (+ suc m)) (pe p)) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m))
+  sextSel m p o n true  e = retarget o n _ (cong (mod2 n) (numSigned m p o (hand-l (leI (PE.swP p) (+ suc m)) _ e)))
+  sextSel m p o n false e = sext-ok m _ p o n
+
+  sextAs-ok : ∀ m {v} p (o : Ok (suc m) v p) n → Ok n (sext (suc m) n v) (PE.asSigned (+ suc j) (+ suc m) p)
+  sextAs-ok m p o n = sextSel m p o n _ refl
 
   sarAs-ok : ∀ m {v} p (o : Ok (suc m) v p) k → k < suc m → k < 2 ^ j →
              Ok (suc m) (mod2 (suc m) (shiftRℤ (signed (suc m) v) k))

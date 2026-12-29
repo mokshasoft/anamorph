@@ -805,7 +805,8 @@ prD c nd (Trunc _ a) = prD c nd a
 prD c nd (SExt _ a)
   = if (<=) nd (wB a) then prD c nd a else
       do pa <- prD c (wB a) a
-         if (==) (wB a) 1 then Nothing else Just (signedP (pib c) (wB a) pa)
+         if (==) (wB a) 1 then Nothing else
+           Just (asSigned (pib c) (wB a) pa)
 prD c nd (Sel x a b)
   = do px <- prD c (wB x) x
        pa <- prD c nd a
