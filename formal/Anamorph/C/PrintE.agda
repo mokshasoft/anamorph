@@ -17,7 +17,7 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.C.Syntax
-open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; negI; andI; modI; divI; addI; minI; maxI; bitLenI)
+open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; negI; andI; modI; divI; mulI; addI; minI; maxI; bitLenI)
 
 -- ---------------------------------------------------------------------------
 -- Widths
@@ -1033,8 +1033,28 @@ ixAt c w k aw t (MkIx nm o s) = ixSub c t >>= λ i → Just (ixP c w k aw (ixSc 
 ixWhole c w k aw t (MkIx nm o s) = prE c t >>= λ i → Just (ixP c w k aw 1 nm (exactP (pib c) aw i) o s)
 {-# COMPILE AGDA2HS ixWhole #-}
 
+-- Where the scale is m times the size of the elements of an object the
+-- configuration names: the index times m (only its low aw bits matter to
+-- the address, which wraps around there).
+ixAtM : PCfg → W → Integer → Integer → Expr → Integer → Ix → Maybe P
+ixAtM c w k aw t m (MkIx nm o s) =
+  ixSub c t >>= λ i → Just (ixP c w k aw (divI (ixSc t) m) nm (exactP (pib c) aw (mulP aw i (constP (pib c) (widthOf t) m))) o s)
+{-# COMPILE AGDA2HS ixAtM #-}
+
+ixMul : PCfg → W → Integer → Integer → Expr → Integer → Maybe P
+ixMul c w k aw t m =
+  if not (eqI aw 1) && eqI (ixSc t) (mulI (divI (ixSc t) m) m)
+  then (pIx c k (divI (ixSc t) m) (wBits w) >>= λ ix → ixAtM c w k aw t m ix)
+  else Nothing
+{-# COMPILE AGDA2HS ixMul #-}
+
+-- (the elements 2, 4 or 8 times smaller than the scale)
+ixMuls : PCfg → W → Integer → Integer → Expr → Maybe P
+ixMuls c w k aw t = maybe (maybe (ixMul c w k aw t 8) Just (ixMul c w k aw t 4)) Just (ixMul c w k aw t 2)
+{-# COMPILE AGDA2HS ixMuls #-}
+
 ixTry : PCfg → W → Integer → Expr → Maybe P
-ixTry c w k t = maybe (maybe Nothing (ixWhole c w k (wB t) t) (pIx c k 1 (wBits w))) (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w))
+ixTry c w k t = maybe (maybe (ixMuls c w k (wB t) t) (ixWhole c w k (wB t) t) (pIx c k 1 (wBits w))) (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w))
 {-# COMPILE AGDA2HS ixTry #-}
 
 memIx c w (Const _ _)   = Nothing

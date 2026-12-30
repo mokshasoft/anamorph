@@ -1071,10 +1071,33 @@ ixAt c w k aw t (MkIx nm o s)
   = do i <- ixSub c t
        Just (ixP c w k aw (ixSc t) nm (exactP (pib c) aw i) o s)
 
+ixAtM ::
+      PCfg -> W -> Integer -> Integer -> Expr -> Integer -> Ix -> Maybe P
+ixAtM c w k aw t m (MkIx nm o s)
+  = do i <- ixSub c t
+       Just
+         (ixP c w k aw (divI (ixSc t) m) nm
+            (exactP (pib c) aw (mulP aw i (constP (pib c) (widthOf t) m)))
+            o
+            s)
+
+ixMul ::
+      PCfg -> W -> Integer -> Integer -> Expr -> Integer -> Maybe P
+ixMul c w k aw t m
+  = if not ((==) aw 1) && (==) (ixSc t) ((*) (divI (ixSc t) m) m)
+      then pIx c k (divI (ixSc t) m) (wBits w) >>= ixAtM c w k aw t m
+      else Nothing
+
+ixMuls :: PCfg -> W -> Integer -> Integer -> Expr -> Maybe P
+ixMuls c w k aw t
+  = maybe (maybe (ixMul c w k aw t 8) Just (ixMul c w k aw t 4)) Just
+      (ixMul c w k aw t 2)
+
 ixTry :: PCfg -> W -> Integer -> Expr -> Maybe P
 ixTry c w k t
   = maybe
-      (maybe Nothing (ixWhole c w k (wB t) t) (pIx c k 1 (wBits w)))
+      (maybe (ixMuls c w k (wB t) t) (ixWhole c w k (wB t) t)
+         (pIx c k 1 (wBits w)))
       (ixAt c w k (wB t) t)
       (pIx c k (ixSc t) (wBits w))
 
