@@ -22,7 +22,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE renaming (shK to shKC) using (P; MkP; bitP; satP; hiP; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
+open import Anamorph.C.PrintE renaming (shK to shKC) using (P; MkP; bitP; satP; hiP; hiU; hiH; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
 open import Anamorph.C.Syntax using (CUop; CClz; CCtz; CPop; CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num; cast)
@@ -50,7 +50,7 @@ open import Data.Unit.Base using (tt; ⊤)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<)
 
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
-open import Anamorph.C.PrintE using (prD; dLeft; wB; arithP; shrK; asSigned; sOp; negP; invP; sdivP; pneg; pw; pib)
+open import Anamorph.C.PrintE using (prD; dLeft; wB; arithP; shrK; asSigned; sOp; negP; invP; sdivP; pneg; pw; pib; cTyW)
 import Anamorph.C.PrintE as PE
 open import Anamorph.Prim using (minI; maxI; bitLenI; andI)
 open import Anamorph.C.PrintE.Sound.Static using (module ST)
@@ -60,7 +60,10 @@ open import Anamorph.C.PrintE.Sound.Unary using (module UM)
 open import Anamorph.C.PrintE.Sound.Base using (bitCut; T-true)
 open import Anamorph.C.PrintE.Sound.BitCases using (gtF)
 open import Anamorph.C.IntLaws using (le-T; lt-T; ∧-r)
-open import Anamorph.C.PrintE.Sound.Widen using (hand-l; handR; notF)
+open import Anamorph.C.PrintE.Sound.Widen using (hand-l; handR; notF; module WU)
+open import Anamorph.C.PrintE.Sound.Arith using (mul-nat)
+open import Anamorph.Word using (umulhi)
+import Data.Nat.Properties as NatP
 open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Simplify.Value.Bounds using (bitLen-<)
 open import Anamorph.Word using (bitLen; bitLenF; clz; ctz; popcnt)
@@ -280,6 +283,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn2-ok; exNumF; exX)
   open UM j ρ using (module NP)
   open HelpersM j ρ using (satW; hiW; shvQW)
+  open WU j ρ using (castWP-ok)
   open NP pT32 pT64 using (negP-ok; invP-ok)
 
   -- ---------------------------------------------------------------------------
@@ -346,7 +350,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   SubIH (Unk w s) u = IHF (Unk w s) u
 
   IxIH : Expr → W → Set
-  IxIH (Bin o t b) u = SubIH t u
+  IxIH (Bin o t b) u = SubIH t u ⊗ SubIH b u
   IxIH (Const w k) u = ⊤
   IxIH (RegE r) u = ⊤
   IxIH (MemE w a) u = ⊤
@@ -400,7 +404,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
     le-T (proj₁ (Static.stPos sa)) n (subst (λ w → leI w (+ n) ≡ true) (proj₂ (Static.stPos sa)) (proj₂ (hAnd _ _ e)))
 
   exNF : ∀ n a → Static a → (pneg (exactP (+ suc j) (+ n) a) ≡ false) ⊗ Σ ℕ (λ K → (pw (exactP (+ suc j) (+ n) a) ≡ + K) ⊗ (K ≤ n))
-  exNF n a sa = exSel a n (HP.not (pneg a) HP.&& leI (pw a) (+ n)) (ltI (+ n) (+ 64)) (exTrue n a sa)
+  exNF n a sa = exSel a n (HP.not (pneg a) HP.&& leI (pw a) (+ n)) (ltI (+ n) (+ 64) HP.&& HP.not (cTyW (+ n))) (exTrue n a sa)
 
   -- Division: of the exact values, in their common type
   divW : ∀ w va b pa pb → Ok (bits w) va pa → Ok (bits w) (suc b) pb → Ok (bits w) (va / suc b) (divP CDiv (+ suc j) (wBits w) pa pb)
@@ -733,9 +737,61 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
                 (subst₂ (λ z v → andNest c (+ suc m) a z v ≡ HM.Just q) kn (widthOf-sound hb) hq))
 
   -- (the high half of a product, by its helper: of the exact values)
+  shrW : ∀ m va pa n → n < suc m → suc m ≤ 64 → Ok (suc m) va pa → Ok (suc m) (shiftRℕ va n) (shrK (+ suc j) (+ n) (exactP (+ suc j) (+ suc m) pa))
+  shrW m va pa n h l64 o =
+    ShrK.res (exactP (+ suc j) (+ suc m) pa) (exact-ok j1 m va pa o) (proj₁ (exNF (suc m) pa (okSt o)))
+             (proj₁ (proj₂ (exNF (suc m) pa (okSt o)))) (proj₁ (proj₂ (proj₂ (exNF (suc m) pa (okSt o))))) (proj₂ (proj₂ (proj₂ (exNF (suc m) pa (okSt o)))))
+             l64 n h
+
+  -- (the high half, unsigned, of two numbers of 32 bits or fewer: their
+  -- product in 64 bits, shifted)
+  hiU-okM : ∀ m va vb pa pb → suc m ℕ.+ suc m ≤ 64 → Ok (suc m) va pa → Ok (suc m) vb pb →
+            Ok (suc m) (umulhi (suc m) va vb) (hiU (+ suc j) (+ suc m) pa pb)
+  hiU-okM m va vb pa pb l oa ob =
+    let m64 = ≤-trans (NatP.m≤m+n (suc m) (suc m)) l
+        m63 = <-≤-trans (NatP.m<m+n (suc m) (ℕ.s≤s ℕ.z≤n)) l
+        ca = castWP-ok 63 pT64 (exactP (+ suc j) (+ suc m) pa) (zext-ok (exact-ok j1 m va pa oa) 64 m64) NatP.≤-refl
+        cb = zext-ok (exact-ok j1 m vb pb ob) 64 m64
+        om = mulP-ok 64 va vb _ _ ca cb NatP.≤-refl
+        lt = <-≤-trans (mul-nat (suc m) (suc m) va vb (ok-< oa) (ok-< ob)) (^-monoʳ-≤ 2 l)
+        eX = trans (cong (mod2 64) (ℤP.pos-distrib-* va vb)) (mod2-id 64 lt)
+        ot = trunc-ok (shrW 63 _ _ (suc m) m63 NatP.≤-refl om) (suc m) m64
+    in subst (λ v → Ok (suc m) v (hiU (+ suc j) (+ suc m) pa pb))
+             (trans (cong (λ z → mod2 (suc m) (+ shiftRℕ z (suc m))) eX)
+                    (cong (λ z → mod2 (suc m) (shiftRℤ z (suc m))) (sym (ℤP.pos-distrib-* va vb))))
+             ot
+
+  hiU-ok : ∀ m va vb pa pb → suc m ℕ.+ suc m ≤ 64 → Ok (suc m) va pa → Ok (suc m) vb pb → ∀ n → + suc m ≡ n →
+           Ok (suc m) (umulhi (suc m) va vb) (hiU (+ suc j) n pa pb)
+  hiU-ok m va vb pa pb l oa ob n en = subst (λ N → Ok (suc m) (umulhi (suc m) va vb) (hiU (+ suc j) N pa pb)) en (hiU-okM m va vb pa pb l oa ob)
+
+  -- (hiP's two forms, by its test, for any widths: no unfolding of either)
+  hiPB : ∀ n w v pa pb b → leI n (+ 32) ≡ b →
+         (b ≡ true → Ok w v (hiU (+ suc j) n pa pb)) → (b ≡ false → Ok w v (hiH (+ suc j) false n pa pb)) →
+         Ok w v (hiP (+ suc j) false n pa pb)
+  hiPB n w v pa pb true  e ku kh = subst (λ b → Ok w v (HP.if b then hiU (+ suc j) n pa pb else hiH (+ suc j) false n pa pb)) (sym e) (ku refl)
+  hiPB n w v pa pb false e ku kh = subst (λ b → Ok w v (HP.if b then hiU (+ suc j) n pa pb else hiH (+ suc j) false n pa pb)) (sym e) (kh refl)
+
+  hiPW : ∀ s w va vb pa pb → Ok (bits w) va pa → Ok (bits w) vb pb →
+         Ok (bits w) (hiOf s (bits w) va vb) (hiP (+ suc j) s (wBits w) pa pb)
+  hiPW true  w   va vb pa pb oa ob = hiW j1 true w va vb pa pb oa ob
+  hiPW false W1  va vb pa pb oa ob = hiPB (wBits W1) _ _ pa pb true refl (λ _ → hiU-ok 0 va vb pa pb (≤ᵇ⇒≤ 2 64 tt) oa ob (wBits W1) refl) (λ ())
+  hiPW false W8  va vb pa pb oa ob = hiPB (wBits W8) _ _ pa pb true refl (λ _ → hiU-ok 7 va vb pa pb (≤ᵇ⇒≤ 16 64 tt) oa ob (wBits W8) refl) (λ ())
+  hiPW false W16 va vb pa pb oa ob = hiPB (wBits W16) _ _ pa pb true refl (λ _ → hiU-ok 15 va vb pa pb (≤ᵇ⇒≤ 32 64 tt) oa ob (wBits W16) refl) (λ ())
+  hiPW false W32 va vb pa pb oa ob = hiPB (wBits W32) _ _ pa pb true refl (λ _ → hiU-ok 31 va vb pa pb (≤ᵇ⇒≤ 64 64 tt) oa ob (wBits W32) refl) (λ ())
+  hiPW false W64 va vb pa pb oa ob = hiPB (wBits W64) _ _ pa pb false refl (λ ()) (λ _ → hiW j1 false W64 va vb pa pb oa ob)
+
+  -- (the printed width a variable: hiP is never unfolded)
+  hiAt : ∀ s w n ib va vb pa pb q → wBits w ≡ n → + suc j ≡ ib → hiP ib s n pa pb ≡ q → Ok (bits w) va pa → Ok (bits w) vb pb →
+         Ok (bits w) (hiOf s (bits w) va vb) q
+  hiAt s w n ib va vb pa pb q en ei eq oa ob =
+    subst (Ok (bits w) (hiOf s (bits w) va vb)) eq
+      (subst (λ I → Ok (bits w) (hiOf s (bits w) va vb) (hiP I s n pa pb)) ei
+        (subst (λ N → Ok (bits w) (hiOf s (bits w) va vb) (hiP (+ suc j) s N pa pb)) en (hiPW s w va vb pa pb oa ob)))
+
   hiCase : ∀ s o → (∀ W x y → IM.binOp o W x y ≡ just (hiOf s W x y)) → ∀ a b w m x q → a ∶ w → b ∶ w → suc m ≤ bits w →
            IHD a w → IHD b w → IM.eval (Bin o a b) ≡ just x →
-           (prD c (wB a) a HP.>>= λ pa → prD c (wB a) b HP.>>= λ pb → HM.Just (hiP (+ suc j) s (wB a) pa pb)) ≡ HM.Just q →
+           (prD c (wB a) a HP.>>= λ pa → prD c (wB a) b HP.>>= λ pb → HM.Just (hiP (pib c) s (wB a) pa pb)) ≡ HM.Just q →
            Ok (suc m) (mod2 (suc m) (+ x)) q
   hiCase s o hE a b w m x q ha hb le iha ihb he hq =
     let (pa , epa , q2) = hbind (prD c (wB a) a) _ hq
@@ -744,8 +800,8 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
         (vb , eb , r2) = bind-just (IM.eval b) _ r1
     in trunc-ok (subst₂ (Ok (bits w))
                    (just-inj (trans (sym (hE (bits w) va vb)) (subst (λ u → IM.binOp o (bits u) va vb ≡ just x) (widthOf-sound ha) r2)))
-                   (subst (λ u → hiP (+ suc j) s (wBits u) pa pb ≡ q) (widthOf-sound ha) (hjust q3))
-                   (hiW j1 s w va vb pa pb (full ha iha va pa ea epa)
+                   refl
+                   (hiAt s w (wB a) (pib c) va vb pa pb q (sym (cong wBits (widthOf-sound ha))) refl (hjust q3) (full ha iha va pa ea epa)
                         (full hb ihb vb pb eb (subst (λ d → prD c d b ≡ HM.Just pb) (trans (cong wBits (widthOf-sound ha)) (sym (cong wBits (widthOf-sound hb)))) epb))))
                 (suc m) le
 
@@ -1198,12 +1254,6 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   shlAt : ∀ w n va pa → n < bits w → Ok (bits w) va pa →
           Ok (bits w) (mod2 (bits w) (+ va ℤ.* + (2 ^ n))) (SHLP w n pa)
   shlAt w n va pa h o = shlT w n va pa h o _ refl
-
-  shrW : ∀ m va pa n → n < suc m → suc m ≤ 64 → Ok (suc m) va pa → Ok (suc m) (shiftRℕ va n) (shrK (+ suc j) (+ n) (exactP (+ suc j) (+ suc m) pa))
-  shrW m va pa n h l64 o =
-    ShrK.res (exactP (+ suc j) (+ suc m) pa) (exact-ok j1 m va pa o) (proj₁ (exNF (suc m) pa (okSt o)))
-             (proj₁ (proj₂ (exNF (suc m) pa (okSt o)))) (proj₁ (proj₂ (proj₂ (exNF (suc m) pa (okSt o))))) (proj₂ (proj₂ (proj₂ (exNF (suc m) pa (okSt o)))))
-             l64 n h
 
   shiftAt : ∀ o w n va pa p → Ok (bits w) va pa → shiftP (+ suc j) o (wBits w) (+ n) pa ≡ HM.Just p →
             Ok (bits w) (IM.shOp o (bits w) va n) p

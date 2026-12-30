@@ -807,7 +807,10 @@ supply:
   conversion to the type (modular for a signed one, as above).
 - **Flat memory:** an address computed as a number and converted to a
   pointer (`toPointer`) designates the object at that address; a printed
-  load used as the place of a store designates the object it reads.
+  load used as the place of a store designates the object it reads; `v[i]`
+  of a pointer variable v reads at v's address plus i times the size of
+  what v points at (`EPIx`), wherever that lands (C defines it only within
+  one array).
 - **The target has the model's types** (integers of 8, 16, 32 and 64
   bits): where the smallest unit is wider than 8 bits (C2000) no text
   naming an 8-bit type is used (`units`).

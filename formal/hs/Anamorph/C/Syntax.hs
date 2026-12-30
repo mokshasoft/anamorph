@@ -51,6 +51,7 @@ data CE = ELit Integer CTy
         | EPVar String CTy
         | EPAt String Integer Integer AtS CTy
         | EIx String Integer CE Integer Integer AtS CTy
+        | EPIx String Integer CE Integer CTy
         | ECast CTy CE
         | EBin COp CE CE
         | EUn CUop CE

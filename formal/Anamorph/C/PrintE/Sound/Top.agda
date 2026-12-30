@@ -23,9 +23,9 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE renaming (shK to shKC) using (P; MkP; bitP; satP; hiP; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
+open import Anamorph.C.PrintE renaming (shK to shKC) using (P; MkP; bitP; satP; hiP; hiU; hiH; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; pixTry; pixM; pixP; isDeref; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
-open import Anamorph.C.Syntax using (CUop; CClz; CCtz; CPop; CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
+open import Anamorph.C.Syntax using (CUop; CClz; CCtz; CPop; CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EPIx; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num; cast)
 open import Anamorph.C.PrintE.Sound using (Bound) renaming (module Meaning to CMeaning)
 open import Anamorph.C.PrintE.Sound.Helpers using (module HelpersM)
@@ -87,7 +87,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
            (ixs : ∀ k sc n nm o s → si k sc n ≡ HM.Just (MkIx nm o s) → + addr ρ nm ℤ.+ o ≡ k) where
   open TopB M j ρ sg sy isPtr sa sas si sis same elm pty j6 j31 regs mem syms ixs
   open CMeaning j ρ
-  open ST j ρ pT32 pT64 using (arithSt; constSt; divPSt; shrKSt; sarSt; negPSt; invPSt)
+  open ST j ρ pT32 pT64 using (arithSt; castSt; constSt; divPSt; shrKSt; sarSt; negPSt; invPSt)
   open OpsM j ρ pT32 pT64 using (arithAdd-ok; subP-ok; mulP-ok; andP-ok; arithXor-ok; module OrO)
   open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn2-ok; exNumF; exX)
   open UM j ρ using (module NP)
@@ -343,26 +343,63 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   andInSK d pd b ha ra q HM.Nothing ()
   andInSK d pd b ha ra q (HM.Just m2) hq = andNestSt d pd ha ra m2 (widthOf b) q hq
 
-  hiSt : ∀ s a b q → (prD c (wB a) a HP.>>= λ pa → prD c (wB a) b HP.>>= λ pb → HM.Just (hiP (+ suc j) s (wB a) pa pb)) ≡ HM.Just q → Static q
-  hiSt s a b q hq =
+  hiUStM : ∀ m pa pb → Static pa → Static pb → Static (hiU (+ suc j) (+ suc m) pa pb)
+  hiUStM m pa pb sa sb = shrKSt (suc m) _ (exactSt 63 _ (arithSt Mul CMul refl (+ 64) _ _ (castSt 63 pT64 _ (exactSt m pa sa)) (exactSt m pb sb)))
+
+  hiUSt : ∀ m pa pb → Static pa → Static pb → ∀ n → + suc m ≡ n → Static (hiU (+ suc j) n pa pb)
+  hiUSt m pa pb sa sb n en = subst (λ N → Static (hiU (+ suc j) N pa pb)) en (hiUStM m pa pb sa sb)
+
+  hiPSB : ∀ n pa pb b → leI n (+ 32) ≡ b →
+          (b ≡ true → Static (hiU (+ suc j) n pa pb)) → (b ≡ false → Static (hiH (+ suc j) false n pa pb)) → Static (hiP (+ suc j) false n pa pb)
+  hiPSB n pa pb true  e ku kh = subst (λ b → Static (HP.if b then hiU (+ suc j) n pa pb else hiH (+ suc j) false n pa pb)) (sym e) (ku refl)
+  hiPSB n pa pb false e ku kh = subst (λ b → Static (HP.if b then hiU (+ suc j) n pa pb else hiH (+ suc j) false n pa pb)) (sym e) (kh refl)
+
+  hiHSt : ∀ s w pa pb → Static (hiH (+ suc j) s (wBits w) pa pb)
+  hiHSt s w pa pb = st refl (false , 63 , refl) (suc (proj₁ (wPosS w)) , proj₂ (wPosS w))
+
+  hiPSt : ∀ s w pa pb → Static pa → Static pb → Static (hiP (+ suc j) s (wBits w) pa pb)
+  hiPSt true  w   pa pb sa sb = hiHSt true w pa pb
+  hiPSt false W64 pa pb sa sb = hiPSB (wBits W64) pa pb false refl (λ ()) (λ _ → hiHSt false W64 pa pb)
+  hiPSt false W1 pa pb sa sb = hiPSB (wBits W1) pa pb true refl (λ _ → hiUSt 0 pa pb sa sb (wBits W1) refl) (λ ())
+  hiPSt false W8 pa pb sa sb = hiPSB (wBits W8) pa pb true refl (λ _ → hiUSt 7 pa pb sa sb (wBits W8) refl) (λ ())
+  hiPSt false W16 pa pb sa sb = hiPSB (wBits W16) pa pb true refl (λ _ → hiUSt 15 pa pb sa sb (wBits W16) refl) (λ ())
+  hiPSt false W32 pa pb sa sb = hiPSB (wBits W32) pa pb true refl (λ _ → hiUSt 31 pa pb sa sb (wBits W32) refl) (λ ())
+
+  -- (the width and ib variables: hiP is never unfolded)
+  hiStAt : ∀ s w n ib pa pb q → wBits w ≡ n → + suc j ≡ ib → hiP ib s n pa pb ≡ q → Static pa → Static pb → Static q
+  hiStAt s w n ib pa pb q en ei eq sa sb =
+    subst Static eq (subst (λ I → Static (hiP I s n pa pb)) ei (subst (λ N → Static (hiP (+ suc j) s N pa pb)) en (hiPSt s w pa pb sa sb)))
+
+  ibE : + suc j ≡ pib c
+  ibE = refl
+
+  nE : ∀ a → wBits (widthOf a) ≡ wB a
+  nE a = refl
+
+  hiStG : ∀ s a b q n ib → wBits (widthOf a) ≡ n → + suc j ≡ ib → RecSt a → RecSt b →
+          (prD c (wB a) a HP.>>= λ pa → prD c (wB a) b HP.>>= λ pb → HM.Just (hiP ib s n pa pb)) ≡ HM.Just q → Static q
+  hiStG s a b q n ib en ei ra rb hq =
     let (pa , epa , q2) = hbind (prD c (wB a) a) _ hq
         (pb , epb , q3) = hbind (prD c (wB a) b) _ q2
-    in subst Static (hjust q3) (st refl (false , 63 , refl) (suc (proj₁ (wPosS (widthOf a))) , proj₂ (wPosS (widthOf a))))
+    in hiStAt s (widthOf a) n ib pa pb q en ei (hjust q3) (ra (wB a) (wPosS (widthOf a)) pa epa) (rb (wB a) (wPosS (widthOf a)) pb epb)
 
-  andInSt : ∀ d → Pos d → ∀ o {a u} b → a ∶ u → AndRS a → ∀ q → andIn c d o a b ≡ HM.Just q → Static q
-  andInSt d pd And b ha ra q hq = andInSK d pd b ha ra q (cntOf b) hq
-  andInSt d pd Add b ha ra q ()
-  andInSt d pd Sub b ha ra q ()
-  andInSt d pd Mul b ha ra q ()
-  andInSt d pd Or b ha ra q ()
-  andInSt d pd Xor b ha ra q ()
-  andInSt d pd UDiv b ha ra q ()
-  andInSt d pd UMod b ha ra q ()
-  andInSt d pd SDiv b ha ra q ()
-  andInSt d pd SMod b ha ra q ()
-  andInSt d pd UMulHi {a} b ha ra q hq = hiSt false a b q hq
-  andInSt d pd SMulHi {a} b ha ra q hq = hiSt true a b q hq
-  andInSt d pd (Fp _) b ha ra q ()
+  hiSt : ∀ s a b q → RecSt a → RecSt b → (prD c (wB a) a HP.>>= λ pa → prD c (wB a) b HP.>>= λ pb → HM.Just (hiP (pib c) s (wB a) pa pb)) ≡ HM.Just q → Static q
+  hiSt s a b q ra rb hq = hiStG s a b q (wB a) (pib c) (nE a) ibE ra rb hq
+
+  andInSt : ∀ d → Pos d → ∀ o {a u} b → a ∶ u → AndRS a → RecSt a → RecSt b → ∀ q → andIn c d o a b ≡ HM.Just q → Static q
+  andInSt d pd And b ha ra rx ry q hq = andInSK d pd b ha ra q (cntOf b) hq
+  andInSt d pd Add b ha ra rx ry q ()
+  andInSt d pd Sub b ha ra rx ry q ()
+  andInSt d pd Mul b ha ra rx ry q ()
+  andInSt d pd Or b ha ra rx ry q ()
+  andInSt d pd Xor b ha ra rx ry q ()
+  andInSt d pd UDiv b ha ra rx ry q ()
+  andInSt d pd UMod b ha ra rx ry q ()
+  andInSt d pd SDiv b ha ra rx ry q ()
+  andInSt d pd SMod b ha ra rx ry q ()
+  andInSt d pd UMulHi {a} b ha ra rx ry q hq = hiSt false a b q rx ry hq
+  andInSt d pd SMulHi {a} b ha ra rx ry q hq = hiSt true a b q rx ry hq
+  andInSt d pd (Fp _) b ha ra rx ry q ()
 
   binS : ∀ o cb → binC o ≡ HM.Just cb → ∀ a b m p → RecSt a → RecSt b → BinBody o a b (+ suc m) cb ≡ HM.Just p → Static p
   binS o (co HT., (true HT., false)) ec a b m p ra rb q1 =
@@ -387,7 +424,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
     let (cb , ec , q1) = hbind (binC o) _ hp
     in binS o cb ec a b m p ra rb q1
   binSM o a b m p ha ra rb aa (HM.Just q) eq hp =
-    subst Static (hjust hp) (andInSt _ (minPos (+ suc m) (wB a) (m , refl) (wPosS (widthOf a))) o b ha aa q eq)
+    subst Static (hjust hp) (andInSt _ (minPos (+ suc m) (wB a) (m , refl) (wPosS (widthOf a))) o b ha aa ra rb q eq)
 
   shvW-St : ∀ o v u pa pc → Static pa → Static (shvQ (+ suc j) o (wBits v) (wBits u) pa pc)
   shvW-St Shl v u pa pc sa = st refl (false , 63 , refl) (suc (proj₁ (wPosS v)) , proj₂ (wPosS v))
@@ -408,11 +445,19 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
     in varSt o (widthOf a) (pe (exactP (+ suc j) (wB e) pc)) pa p xp
   shVSt o a e k pa pc p sa HM.Nothing er q = subst Static (hjust q) (shvSt o a e pa pc sa)
 
+  -- (a constant count at or past the width: the helper)
+  shKR : ∀ o a e k pa p → Static pa → ∀ r → shiftP (+ suc j) o (wB a) k pa ≡ r →
+         HP.maybe (prD c (wB e) e HP.>>= λ pc → HM.Just (shvQ (+ suc j) o (wB a) (wB e) pa pc)) HM.Just r ≡ HM.Just p → Static p
+  shKR o a e k pa p sa (HM.Just p2) er q = shiftSt o (widthOf a) k pa p sa (trans er q)
+  shKR o a e k pa p sa HM.Nothing er q =
+    let (pc , epc , q2) = hbind (prD c (wB e) e) _ q
+    in subst Static (hjust q2) (shvSt o a e pa pc sa)
+
   shK : ∀ o a e p mk mm → (∀ pa → prD c (wB a) a ≡ HM.Just pa → Static pa) →
         shiftE (+ suc j) o (wB a) (wB e) mk mm (prD c (wB a) a) (prD c (wB e) e) ≡ HM.Just p → Static p
   shK o a e p (HM.Just k) mm sa hp =
     let (pa , epa , q2) = hbind (prD c (wB a) a) _ hp
-    in shiftSt o (widthOf a) k pa p (sa pa epa) q2
+    in shKR o a e k pa p (sa pa epa) (shiftP (+ suc j) o (wB a) k pa) refl q2
   shK o a e p HM.Nothing (HM.Just k) sa hp =
     let (pa , epa , q1) = hbind (prD c (wB a) a) _ hp
         (pc , epc , q2) = hbind (prD c (wB e) e) _ q1
@@ -495,13 +540,49 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   ixTrySt w k aw t p HM.Nothing hp = ixWhSt w k aw t p (si k (+ 1) (wBits w)) hp
   ixTrySt w k aw t p (HM.Just ix) hp = ixNmSt w k aw t p (HM.Just ix) hp
 
-  ixCntSt : ∀ w t p (mk : HM.Maybe ℤ) →
-            HP.maybe HM.Nothing (λ k → ixTry c w k t) mk ≡ HM.Just p → Static p
-  ixCntSt w t p HM.Nothing ()
-  ixCntSt w t p (HM.Just k) hp = ixTrySt w k (wB t) t p (si k (ixSc t) (wBits w)) hp
+  -- (the index scaled by the size of what r points at, or the whole term)
+  pixIf : ∀ {Y Z : HM.Maybe P} {R : Set} {p0 : P} (b1 b2 : Bool) → (Y ≡ HM.Just p0 → R) → (Z ≡ HM.Just p0 → R) →
+          (HP.if b1 then Y else (HP.if b2 then Z else HM.Nothing)) ≡ HM.Just p0 → R
+  pixIf true  b2 ky kz e = ky e
+  pixIf false true  ky kz e = kz e
+  pixIf false false ky kz ()
+
+  pSt : ∀ b nm aw i sc m → Static (HP.if b then MkP (EPIx nm aw i sc (Ty true (+ suc m))) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m)
+                                    else MkP (EPIx nm aw i sc (Ty false (+ suc m))) (promote (+ suc j) (Ty false (+ suc m))) false (+ suc m))
+  pSt true  nm aw i sc m = st (sym (promote-eq j true (suc m))) (promote-sh j true m) (suc m , refl)
+  pSt false nm aw i sc m = st (sym (promote-eq j false (suc m))) (promote-sh j false m) (suc m , refl)
+
+  pixPSt : ∀ w r sc i → Static (pixP c r w sc i)
+  pixPSt W1 r sc i = pSt (sas (regName r) (+ 0) (+ 1)) (regName r) (wBits (regW r)) (pe i) sc 0
+  pixPSt W8 r sc i = pSt (sas (regName r) (+ 0) (+ 8)) (regName r) (wBits (regW r)) (pe i) sc 7
+  pixPSt W16 r sc i = pSt (sas (regName r) (+ 0) (+ 16)) (regName r) (wBits (regW r)) (pe i) sc 15
+  pixPSt W32 r sc i = pSt (sas (regName r) (+ 0) (+ 32)) (regName r) (wBits (regW r)) (pe i) sc 31
+  pixPSt W64 r sc i = pSt (sas (regName r) (+ 0) (+ 64)) (regName r) (wBits (regW r)) (pe i) sc 63
+
+  pixTrySt : ∀ w r t p → pixTry c w r t ≡ HM.Just p → Static p
+  pixTrySt w r t p hp =
+    let (sz , _ , hp1) = hbind (elm (regName r)) _
+                           (ifYesS (isPtr (regName r) HP.&& HP.maybe false isDeref (sa (regName r) (+ 0) (wBits w))) hp)
+    in pixIf (eqI (ixSc t) sz) (eqI sz (+ 1))
+         (λ e → let (q , hq , hp2) = hbind (ixSub c t) _ e in subst Static (hjust hp2) (pixPSt w r (ixSc t) (exactP (+ suc j) (wB t) q)))
+         (λ e → let (q , hq , hp2) = hbind (prE c t) _ e in subst Static (hjust hp2) (pixPSt w r (+ 1) (exactP (+ suc j) (wB t) q)))
+         hp1
+
+  pixRSt : ∀ w t p (mr : HM.Maybe Reg) → HP.maybe HM.Nothing (λ r → pixTry c w r t) mr ≡ HM.Just p → Static p
+  pixRSt w t p HM.Nothing ()
+  pixRSt w t p (HM.Just r) hp = pixTrySt w r t p hp
+
+  pixMSt : ∀ w t b p (mr : HM.Maybe Reg) → HP.maybe (HP.maybe HM.Nothing (λ r → pixTry c w r t) (regOf b)) (λ r → pixTry c w r b) mr ≡ HM.Just p → Static p
+  pixMSt w t b p HM.Nothing hp = pixRSt w t p (regOf b) hp
+  pixMSt w t b p (HM.Just r) hp = pixTrySt w r b p hp
+
+  ixCntSt : ∀ w t b p (mk : HM.Maybe ℤ) →
+            HP.maybe (pixM c w t b) (λ k → ixTry c w k t) mk ≡ HM.Just p → Static p
+  ixCntSt w t b p HM.Nothing hp = pixMSt w t b p (regOf t) hp
+  ixCntSt w t b p (HM.Just k) hp = ixTrySt w k (wB t) t p (si k (ixSc t) (wBits w)) hp
 
   memIxSt : ∀ w a p → memIx c w a ≡ HM.Just p → Static p
-  memIxSt w (Bin Add t b) p hp = ixCntSt w t p (cntOf b) (ifYesS (HP.not (eqI (wBits w) (+ 1))) hp)
+  memIxSt w (Bin Add t b) p hp = ixCntSt w t b p (cntOf b) (ifYesS (HP.not (eqI (wBits w) (+ 1))) hp)
   memIxSt w (Bin Sub t b) p ()
   memIxSt w (Bin Mul t b) p ()
   memIxSt w (Bin And t b) p ()
@@ -961,17 +1042,86 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   ixNm w t b u x p k n ht hb sih he kn eb HM.Nothing ei hp = ixWhN w t b u x p k n ht sih he kn eb (si k (+ 1) (wBits w)) refl hp
   ixNm w t b u x p k n ht hb sih he kn eb (HM.Just (MkIx nm o s)) ei hp = ixFound w t b u x p k n nm o s ht hb sih he kn eb ei hp
 
-  ixCnt : ∀ w t b u x p → t ∶ u → b ∶ u → SubIH t u → IM.eval (MemE w (Bin Add t b)) ≡ just x → ∀ mk → cntOf b ≡ mk →
-          HP.maybe HM.Nothing (λ k → ixTry c w k t) mk ≡ HM.Just p → Ok (bits w) x p
-  ixCnt w t b u x p ht hb sih he HM.Nothing ek ()
-  ixCnt w t b u x p ht hb sih he (HM.Just k) ek hp =
+  -- (what r points at, at the index: of the load's width)
+  pixPOk : ∀ w r sc i x vi → CS.eval (pe i) ≡ just vi →
+           mod2 (bits w) (+ load ρ (bits w) (mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ sc ℤ.* num (CS.tyOf (pe i)) vi))) ≡ x → Ok (bits w) x (pixP c r w sc i)
+  pixPOk W1 r sc i x vi ei X = pixV (sas (regName r) (+ 0) (+ 1)) (regName r) (wBits (regW r)) (pe i) sc 0 x vi ei X (subst (_< 2 ^ 1) X (mod2-< 1 (+ load ρ 1 (mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ sc ℤ.* num (CS.tyOf (pe i)) vi)))))
+  pixPOk W8 r sc i x vi ei X = pixV (sas (regName r) (+ 0) (+ 8)) (regName r) (wBits (regW r)) (pe i) sc 7 x vi ei X (subst (_< 2 ^ 8) X (mod2-< 8 (+ load ρ 8 (mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ sc ℤ.* num (CS.tyOf (pe i)) vi)))))
+  pixPOk W16 r sc i x vi ei X = pixV (sas (regName r) (+ 0) (+ 16)) (regName r) (wBits (regW r)) (pe i) sc 15 x vi ei X (subst (_< 2 ^ 16) X (mod2-< 16 (+ load ρ 16 (mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ sc ℤ.* num (CS.tyOf (pe i)) vi)))))
+  pixPOk W32 r sc i x vi ei X = pixV (sas (regName r) (+ 0) (+ 32)) (regName r) (wBits (regW r)) (pe i) sc 31 x vi ei X (subst (_< 2 ^ 32) X (mod2-< 32 (+ load ρ 32 (mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ sc ℤ.* num (CS.tyOf (pe i)) vi)))))
+  pixPOk W64 r sc i x vi ei X = pixV (sas (regName r) (+ 0) (+ 64)) (regName r) (wBits (regW r)) (pe i) sc 63 x vi ei X (subst (_< 2 ^ 64) X (mod2-< 64 (+ load ρ 64 (mod2 ℤ.∣ wBits (regW r) ∣ (+ var ρ (regName r) ℤ.+ sc ℤ.* num (CS.tyOf (pe i)) vi)))))
+
+  -- A load through a pointer variable r at an index term t: the index's
+  -- value (from fact), scaled by sc, plus the address r holds.
+  pixFoundG : ∀ w r t u x p va tv sc q → t ∶ u → regW r ≡ u → mod2 (bits w) (IM.load (bits w) va) ≡ x →
+              IM.eval t ≡ just tv → va ≡ mod2 (bits u) (+ var ρ (regName r) ℤ.+ + tv) →
+              (∀ tv → IM.eval t ≡ just tv → Σ ℕ (λ xv → Ok (bits u) xv q ⊗ (tv ≡ mod2 (bits u) (+ xv ℤ.* sc)))) →
+              HM.Just (pixP c r w sc (exactP (+ suc j) (wBits u) q)) ≡ HM.Just p → Ok (bits w) x p
+  pixFoundG w r t u x p va tv sc q ht ru ex et ev fact hp2 =
+    let (xv , oq , te) = fact tv et
+        (oi , ni) = exAt u xv q oq
+        nx = trans (cong (λ T → num T (Ok.okX oi)) (Ok.okTy oi)) ni
+        V = + var ρ (regName r)
+        ad = trans (cong₂ (λ B N → mod2 B (V ℤ.+ sc ℤ.* N)) (trans (wAbs (regW r)) (cong bits ru)) nx)
+               (trans (cong (λ z → mod2 (bits u) (V ℤ.+ z)) (ℤP.*-comm sc (+ xv)))
+                 (trans (sym (mod2-+ʳ (bits u) V (+ xv ℤ.* sc)))
+                   (trans (cong (λ T → mod2 (bits u) (V ℤ.+ + T)) (sym te)) (sym ev))))
+    in subst (Ok (bits w) x) (hjust hp2)
+         (pixPOk w r sc (exactP (+ suc j) (wBits u) q) x (Ok.okX oi) (Ok.okEv oi)
+                 (trans (cong (λ z → mod2 (bits w) (+ load ρ (bits w) z)) ad) (trans (mem (bits w) va) ex)))
+
+  pixTryOk : ∀ w r t u x p va tv → t ∶ u → SubIH t u → regW r ≡ u → mod2 (bits w) (IM.load (bits w) va) ≡ x →
+             IM.eval t ≡ just tv → va ≡ mod2 (bits u) (+ var ρ (regName r) ℤ.+ + tv) → pixTry c w r t ≡ HM.Just p → Ok (bits w) x p
+  pixTryOk w r t u x p va tv ht sih ru ex et ev hp =
+    let (sz , _ , hp1) = hbind (elm (regName r)) _
+                           (ifYes (isPtr (regName r) HP.&& HP.maybe false isDeref (sa (regName r) (+ 0) (wBits w))) hp)
+        wu = cong wBits (widthOf-sound ht)
+    in pixIf (eqI (ixSc t) sz) (eqI sz (+ 1))
+         (λ e → let (q , hq , hp2) = hbind (ixSub c t) _ e
+                in pixFoundG w r t u x p va tv (ixSc t) q ht ru ex et ev (λ tv2 et2 → ixSubOk ht sih q tv2 hq et2)
+                     (subst (λ B → HM.Just (pixP c r w (ixSc t) (exactP (+ suc j) B q)) ≡ HM.Just p) wu hp2))
+         (λ e → let (q , hq , hp2) = hbind (prE c t) _ e
+                in pixFoundG w r t u x p va tv (+ 1) q ht ru ex et ev (λ tv2 et2 → ixDef ht (subF ht sih) q tv2 hq et2)
+                     (subst (λ B → HM.Just (pixP c r w (+ 1) (exactP (+ suc j) B q)) ≡ HM.Just p) wu hp2))
+         hp1
+
+  pixMR : ∀ w t b u x p → t ∶ u → b ∶ u → SubIH t u → IM.eval (MemE w (Bin Add t b)) ≡ just x →
+          ∀ mr → regOf b ≡ mr → HP.maybe HM.Nothing (λ r → pixTry c w r t) mr ≡ HM.Just p → Ok (bits w) x p
+  pixMR w t b u x p ht hb sih he HM.Nothing er ()
+  pixMR w t b u x p ht hb sih he (HM.Just r) er hp =
+    let (va , ea , ex) = map-just (λ y → mod2 (bits w) (IM.load (bits w) y)) (IM.eval (Bin Add t b)) he
+        (eb , wb) = regOfE r hb er
+        (tv , et , r1) = bind-just (IM.eval t) _ ea
+        r2 = trans (sym (cong (λ m → m >>= λ z → IM.binOp Add (bits (widthOf t)) tv z) eb)) r1
+        ru = trans (sym wb) (widthOf-sound hb)
+    in pixTryOk w r t u x p va tv ht sih ru ex et
+         (trans (sym (just-inj r2)) (cong₂ mod2 (cong bits (widthOf-sound ht)) (ℤP.+-comm (+ tv) (+ var ρ (regName r))))) hp
+
+  -- (which operand is the pointer variable: the left one, else the right)
+  pixMOk : ∀ w t b u x p → t ∶ u → b ∶ u → SubIH t u → SubIH b u → IM.eval (MemE w (Bin Add t b)) ≡ just x →
+           ∀ mr → regOf t ≡ mr → HP.maybe (HP.maybe HM.Nothing (λ r → pixTry c w r t) (regOf b)) (λ r → pixTry c w r b) mr ≡ HM.Just p →
+           Ok (bits w) x p
+  pixMOk w t b u x p ht hb siht sihb he (HM.Just r) er hp =
+    let (va , ea , ex) = map-just (λ y → mod2 (bits w) (IM.load (bits w) y)) (IM.eval (Bin Add t b)) he
+        (et , wt) = regOfE r ht er
+        r1 = trans (sym (cong (λ m → m >>= λ y → IM.eval b >>= λ z → IM.binOp Add (bits (widthOf t)) y z) et)) ea
+        (tv , eb , r2) = bind-just (IM.eval b) _ r1
+        ru = trans (sym wt) (widthOf-sound ht)
+    in pixTryOk w r b u x p va tv hb sihb ru ex eb
+         (trans (sym (just-inj r2)) (cong (λ B → mod2 B (+ var ρ (regName r) ℤ.+ + tv)) (cong bits (widthOf-sound ht)))) hp
+  pixMOk w t b u x p ht hb siht sihb he HM.Nothing er hp = pixMR w t b u x p ht hb siht he (regOf b) refl hp
+
+  ixCnt : ∀ w t b u x p → t ∶ u → b ∶ u → SubIH t u → SubIH b u → IM.eval (MemE w (Bin Add t b)) ≡ just x → ∀ mk → cntOf b ≡ mk →
+          HP.maybe (pixM c w t b) (λ k → ixTry c w k t) mk ≡ HM.Just p → Ok (bits w) x p
+  ixCnt w t b u x p ht hb sih sihb he HM.Nothing ek hp = pixMOk w t b u x p ht hb sih sihb he (regOf t) refl hp
+  ixCnt w t b u x p ht hb sih sihb he (HM.Just k) ek hp =
     let (n , kn , eb) = cntConst k hb ek
     in ixNm w t b u x p k n ht hb sih he kn eb (si k (ixSc t) (wBits w)) refl
             (subst (λ v → HP.maybe (HP.maybe HM.Nothing (ixWhole c w k (wBits v) t) (si k (+ 1) (wBits w))) (ixAt c w k (wBits v) t) (si k (ixSc t) (wBits w)) ≡ HM.Just p) (widthOf-sound ht) hp)
 
   memIxOk : ∀ w a u x p → a ∶ u → IxIH a u → IM.eval (MemE w a) ≡ just x → memIx c w a ≡ HM.Just p → Ok (bits w) x p
   memIxOk w a u x p (tBin {Add} {t} {b} ht hb) sih he hp =
-    ixCnt w t b u x p ht hb sih he (cntOf b) refl (ifYes (HP.not (eqI (wBits w) (+ 1))) hp)
+    ixCnt w t b u x p ht hb (proj₁ sih) (proj₂ sih) he (cntOf b) refl (ifYes (HP.not (eqI (wBits w) (+ 1))) hp)
   memIxOk w a u x p (tBin {Sub} ht hb) sih he ()
   memIxOk w a u x p (tBin {Mul} ht hb) sih he ()
   memIxOk w a u x p (tBin {And} ht hb) sih he ()
@@ -1189,6 +1339,27 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
         (pc , epc , q2) = hbind (prE c e) _ q1
     in shvCase o a e w x p pa pc ha hc iha ihe he epa epc (hjust q2)
 
+  caseShiftKR : ∀ o a e w x p k pa → a ∶ w → ∀ {u} → e ∶ u →
+               (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
+               (∀ x p → IM.eval e ≡ just x → prE c e ≡ HM.Just p → Ok (bits u) x p) →
+               IM.eval (Shift o a e) ≡ just x → cntOf e ≡ HM.Just k → prE c a ≡ HM.Just pa →
+               ∀ r → shiftP (+ suc j) o (wBits (widthOf a)) k pa ≡ r →
+               HP.maybe (prE c e HP.>>= λ pc → HM.Just (shvQ (+ suc j) o (wBits (widthOf a)) (wBits (widthOf e)) pa pc)) HM.Just r ≡ HM.Just p →
+               Ok (bits w) x p
+  caseShiftKR o a e w x p k pa ha hc iha ihe he ek epa HM.Nothing er q =
+    let (pc , epc , q2) = hbind (prE c e) _ q
+    in shvCase o a e w x p pa pc ha hc iha ihe he epa epc (hjust q2)
+  caseShiftKR o a e w x p k pa ha hc iha ihe he ek epa (HM.Just p2) er q0 =
+    let q2 = trans er q0
+        (n , kn , ec) = cntConst k hc ek
+        (va , ea , r1) = bind-just (IM.eval a) _ he
+    in subst (λ y → Ok (bits w) y p)
+             (just-inj (trans (sym (cong (map (IM.shOp o (bits w) va)) ec))
+                              (subst (λ u → map (IM.shOp o (bits u) va) (IM.eval e) ≡ just x) (widthOf-sound ha) r1)))
+             (shiftAt o w n va pa p (iha va pa ea epa)
+                      (subst (λ u → shiftP (+ suc j) o (wBits u) (+ n) pa ≡ HM.Just p) (widthOf-sound ha)
+                             (subst (λ kk → shiftP (+ suc j) o (wBits (widthOf a)) kk pa ≡ HM.Just p) kn q2)))
+
   caseShiftK : ∀ o a e w x p → a ∶ w → ∀ {u} → e ∶ u →
                (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
                (∀ x p → IM.eval e ≡ just x → prE c e ≡ HM.Just p → Ok (bits u) x p) →
@@ -1198,14 +1369,8 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   caseShiftK o a e w x p ha hc iha ihe he HM.Nothing ek hp = caseShiftM o a e w x p ha hc iha ihe he (maskOf e) refl hp
   caseShiftK o a e w x p ha hc iha ihe he (HM.Just k) ek hp =
     let (pa , epa , q2) = hbind (prE c a) _ hp
-        (n , kn , ec) = cntConst k hc ek
-        (va , ea , r1) = bind-just (IM.eval a) _ he
-    in subst (λ y → Ok (bits w) y p)
-             (just-inj (trans (sym (cong (map (IM.shOp o (bits w) va)) ec))
-                              (subst (λ u → map (IM.shOp o (bits u) va) (IM.eval e) ≡ just x) (widthOf-sound ha) r1)))
-             (shiftAt o w n va pa p (iha va pa ea epa)
-                      (subst (λ u → shiftP (+ suc j) o (wBits u) (+ n) pa ≡ HM.Just p) (widthOf-sound ha)
-                             (subst (λ kk → shiftP (+ suc j) o (wBits (widthOf a)) kk pa ≡ HM.Just p) kn q2)))
+    in caseShiftKR o a e w x p k pa ha hc iha ihe he ek epa (shiftP (+ suc j) o (wBits (widthOf a)) k pa) refl q2
+
 
   caseShift : ∀ o a e w x p → a ∶ w → ∀ {u} → e ∶ u →
               (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
@@ -1265,7 +1430,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   subIH hh@(tSel hc ha hb) = full hh (prD-ok hh)
   subIH hh@(tUnk) = full hh (prD-ok hh)
 
-  ixIH (tBin ht hb) = subIH ht
+  ixIH (tBin ht hb) = subIH ht , subIH hb
   ixIH (tConst lt) = tt
   ixIH (tReg) = tt
   ixIH (tMem h) = tt

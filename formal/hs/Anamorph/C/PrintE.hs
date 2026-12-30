@@ -1,8 +1,8 @@
 module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
-  ( AtS
-  , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPVar, ESel, EUn, EVar)
+  ( AtS(ADeref, AFld, AIdx)
+  , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPIx, EPVar, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CMulHi, CNe, COr,
           CShl, CShr, CShv, CSub, CXor )
@@ -136,10 +136,13 @@ unP o n a
   = MkP (EUn o (ECast (wideTy n) (pe a))) (wideTy n) False
       (bits (wideTy n))
 
+cTyW :: Integer -> Bool
+cTyW n = (==) n 8 || (==) n 16 || (==) n 32
+
 exactP :: Integer -> Integer -> P -> P
 exactP ib n a
   = if not (pneg a) && (<=) (pw a) n then a else
-      if (<) n 64 then
+      if (<) n 64 && not (cTyW n) then
         MkP
           (EBin CAnd (pe a)
              (ELit ((-) (pow2 n) 1) (litTy ib ((-) (pow2 n) 1))))
@@ -288,6 +291,26 @@ ixP c w k aw sc nm i o s
         False
         (wBits w)
 
+isDeref :: AtS -> Bool
+isDeref ADeref = True
+isDeref (AIdx _) = False
+isDeref (AFld _) = False
+
+pixP :: PCfg -> Reg -> W -> Integer -> P -> P
+pixP c r w sc i
+  = if pAtSg c (regName r) 0 (wBits w) then
+      MkP
+        (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty True (wBits w)))
+        (promote (pib c) (Ty True (wBits w)))
+        True
+        (wBits w)
+      else
+      MkP
+        (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty False (wBits w)))
+        (promote (pib c) (Ty False (wBits w)))
+        False
+        (wBits w)
+
 ptrOff :: Expr -> Integer
 ptrOff (Const _ _) = 0
 ptrOff (RegE _) = 0
@@ -347,6 +370,7 @@ litOf (ELoad _ _) = Nothing
 litOf (EGlob _ _) = Nothing
 litOf (EPVar _ _) = Nothing
 litOf (EPAt _ _ _ _ _) = Nothing
+litOf (EPIx _ _ _ _ _) = Nothing
 litOf (EIx _ _ _ _ _ _ _) = Nothing
 litOf (ECast _ _) = Nothing
 litOf (EBin _ _ _) = Nothing
@@ -508,7 +532,13 @@ shiftE ::
            Integer ->
              Integer ->
                Maybe Integer -> Maybe Integer -> Maybe P -> Maybe P -> Maybe P
-shiftE ib o n _ (Just k) _ ma _ = ma >>= shiftP ib o n k
+shiftE ib o n nc (Just k) _ ma mc
+  = do a <- ma
+       maybe
+         (do c <- mc
+             Just (shvQ ib o n nc a c))
+         Just
+         (shiftP ib o n k a)
 shiftE ib o n nc Nothing (Just k) ma mc
   = do a <- ma
        c <- mc
@@ -756,12 +786,23 @@ satP :: Integer -> Integer -> P -> P
 satP ib n a
   = MkP (EUn (CSat n) (pe (exactP ib n a))) (Ty False 64) False n
 
-hiP :: Integer -> Bool -> Integer -> P -> P -> P
-hiP ib s n a b
+hiH :: Integer -> Bool -> Integer -> P -> P -> P
+hiH ib s n a b
   = MkP (EBin (CMulHi s n) (pe (exactP ib n a)) (pe (exactP ib n b)))
       (Ty False 64)
       False
       n
+
+hiU :: Integer -> Integer -> P -> P -> P
+hiU ib n a b
+  = shrK ib n
+      (exactP ib 64
+         (mulP 64 (castWP 64 (exactP ib n a)) (exactP ib n b)))
+
+hiP :: Integer -> Bool -> Integer -> P -> P -> P
+hiP ib True n a b = hiH ib True n a b
+hiP ib False n a b
+  = if (<=) n 32 then hiU ib n a b else hiH ib False n a b
 
 hiC :: BinOp -> Maybe Bool
 hiC Add = Nothing
@@ -861,7 +902,7 @@ memIx c w (RegE _) = Nothing
 memIx c w (MemE _ _) = Nothing
 memIx c w (Bin o t b)
   = if isAdd o && not ((==) (wBits w) 1) then
-      maybe Nothing (\ k -> ixTry c w k t) (cntOf b) else Nothing
+      maybe (pixM c w t b) (\ k -> ixTry c w k t) (cntOf b) else Nothing
 memIx c w (Shift _ _ _) = Nothing
 memIx c w (Rel _ _ _) = Nothing
 memIx c w (Logic _ _ _) = Nothing
@@ -872,6 +913,29 @@ memIx c w (SExt _ _) = Nothing
 memIx c w (Trunc _ _) = Nothing
 memIx c w (Sel _ _ _) = Nothing
 memIx c w (Unk _ _) = Nothing
+
+pixTry :: PCfg -> W -> Reg -> Expr -> Maybe P
+pixTry c w r t
+  = if
+      pPtr c (regName r) &&
+        maybe False isDeref (pAt c (regName r) 0 (wBits w))
+      then
+      do sz <- pElem c (regName r)
+         if (==) (ixSc t) sz then
+           do i <- ixSub c t
+              Just (pixP c r w (ixSc t) (exactP (pib c) (wB t) i))
+           else
+           if (==) sz 1 then
+             do i <- prE c t
+                Just (pixP c r w 1 (exactP (pib c) (wB t) i))
+             else Nothing
+      else Nothing
+
+pixM :: PCfg -> W -> Expr -> Expr -> Maybe P
+pixM c w t b
+  = maybe (maybe Nothing (\ r -> pixTry c w r t) (regOf b))
+      (\ r -> pixTry c w r b)
+      (regOf t)
 
 ixWhole :: PCfg -> W -> Integer -> Integer -> Expr -> Ix -> Maybe P
 ixWhole c w k aw t (MkIx nm o s)

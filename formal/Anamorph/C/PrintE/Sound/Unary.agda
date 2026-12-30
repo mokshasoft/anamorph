@@ -19,7 +19,7 @@ import Data.Integer.Properties as ℤP
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; cong; cong₂; subst; subst₂; sym)
 import Haskell.Prelude as HP
 
-open import Anamorph.C.Syntax using (CTy; Ty; CE; ELit; EVar; ELoad; EGlob; EPVar; EPAt; EIx; ECast; EBin; EUn; ESel; CNeg; CInv; sgn) renaming (bits to tbits)
+open import Anamorph.C.Syntax using (CTy; Ty; CE; ELit; EVar; ELoad; EGlob; EPVar; EPAt; EPIx; EIx; ECast; EBin; EUn; ESel; CNeg; CInv; sgn) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; result; prom; CEnv)
 open import Anamorph.C.IntLaws using (lt-T; le-T; ∧-l; ∧-r; ft)
 open import Anamorph.Prim using (leI; ltI; eqI; addI)
@@ -54,6 +54,7 @@ wUty w chk p (ELoad _ _)  = refl
 wUty w chk p (EGlob _ _)  = refl
 wUty w chk p (EPVar _ _)  = refl
 wUty w chk p (EPAt _ _ _ _ _)  = refl
+wUty w chk p (EPIx _ _ _ _ _)  = refl
 wUty w chk p (EIx _ _ _ _ _ _ _)  = refl
 wUty w chk p (ECast _ _)  = refl
 wUty w chk p (EBin _ _ _) = refl

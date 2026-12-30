@@ -42,8 +42,8 @@ open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)
-open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP)
-open import Anamorph.C.Syntax using (EVar; EGlob; EPVar; EPAt; EIx; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE; CUop; CSat; CMulHi; CShv)
+open import Anamorph.C.PrintE using (litTy; constP; wBits; cBits; P; MkP; pe; pt; pneg; pw; promote; regP; PCfg; MkPCfg; commonTy; exactP; cTyW)
+open import Anamorph.C.Syntax using (EVar; EGlob; EPVar; EPAt; EPIx; EIx; ECast; EBin; EUn; ESel; COp; CAnd; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; CE; CUop; CSat; CMulHi; CShv)
 open import Anamorph.IR.Expr using (Reg; MkReg)
 open import Anamorph.C.Syntax using (ELit; ELoad)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
@@ -172,6 +172,25 @@ module Meaning (j : ℕ) (ρ : CEnv) where
           u (suc m) u false (suc m) refl
           (cong (λ z → z >>= λ v → just (cast (prom (suc j) (Ty false (+ suc m))) (Ty false (+ suc m))
                          (mod2 (suc m) (+ load ρ (suc m) (mod2 ℤ.∣ aw ∣ ((+ addr ρ nm ℤ.+ o) ℤ.+ sc ℤ.* num (CS.tyOf i) v)))))) ei)
+          x h (mod2-id (suc m) h) (ufitsB (suc m) u h)
+
+  -- A load through a pointer variable at an index evaluating to vi, whose
+  -- low suc m bits are u: of the signed type or the unsigned one.
+  pixV : ∀ b nm aw i sc m u vi → CS.eval i ≡ just vi →
+        mod2 (suc m) (+ load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ sc ℤ.* num (CS.tyOf i) vi))) ≡ u → u < 2 ^ suc m →
+        Ok (suc m) u (HP.if b then MkP (EPIx nm aw i sc (Ty true (+ suc m))) (promote (+ suc j) (Ty true (+ suc m))) true (+ suc m)
+                      else MkP (EPIx nm aw i sc (Ty false (+ suc m))) (promote (+ suc j) (Ty false (+ suc m))) false (+ suc m))
+  pixV true  nm aw i sc m u vi ei x h =
+    okSrc (EPIx nm aw i sc (Ty true (+ suc m))) true m (load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ sc ℤ.* num (CS.tyOf i) vi)))
+          u (suc m) u true (suc m) refl
+          (cong (λ z → z >>= λ v → just (cast (prom (suc j) (Ty true (+ suc m))) (Ty true (+ suc m))
+                         (mod2 (suc m) (+ load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ sc ℤ.* num (CS.tyOf i) v)))))) ei)
+          x h (trans (mod2-signed {suc m} {suc m} ≤-refl u) (mod2-id (suc m) h)) (signed-fits m u h)
+  pixV false nm aw i sc m u vi ei x h =
+    okSrc (EPIx nm aw i sc (Ty false (+ suc m))) false m (load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ sc ℤ.* num (CS.tyOf i) vi)))
+          u (suc m) u false (suc m) refl
+          (cong (λ z → z >>= λ v → just (cast (prom (suc j) (Ty false (+ suc m))) (Ty false (+ suc m))
+                         (mod2 (suc m) (+ load ρ (suc m) (mod2 ℤ.∣ aw ∣ (+ var ρ nm ℤ.+ sc ℤ.* num (CS.tyOf i) v)))))) ei)
           x h (mod2-id (suc m) h) (ufitsB (suc m) u h)
 
   -- (literal orders)
@@ -447,6 +466,9 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   andSplit : ∀ x y → (HP.not x HP.&& y) ≡ true → (x ≡ false) ⊗ (y ≡ true)
   andSplit false y e = refl , e
 
+  andL : ∀ x y → (x HP.&& y) ≡ true → x ≡ true
+  andL true y e = refl
+
   -- (the bound's width within m + 1 bits, from the printer's test)
   pwLe : ∀ {n v} m a (o : Ok n v a) → leI (pw a) (+ suc m) ≡ true → ℤ.∣ pw a ∣ ℕ.≤ suc m
   pwLe m a o y =
@@ -524,19 +546,19 @@ module Meaning (j : ℕ) (ρ : CEnv) where
       , numR
 
   exactSel : 1 ℕ.≤ j → ∀ m v a (o : Ok (suc m) v a) → ∀ b → (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) ≡ b →
-             ∀ b2 → (m ℕ.<ᵇ 63) ≡ b2 →
+             ∀ b2 → ((m ℕ.<ᵇ 63) HP.&& HP.not (cTyW (+ suc m))) ≡ b2 →
              Exact (suc m) v (HP.if b then a else (HP.if b2 then MASKk m (+ (2 ^ suc m) ℤ.- + 1) a
                                 else MkP (ECast (tU m) (pe a)) (promote (+ suc j) (tU m)) false (+ suc m)))
   exactSel j1 m v a o true e b2 e2 =
     o , exact-keep o (proj₁ (andSplit (pneg a) (leI (pw a) (+ suc m)) e))
                      (pwLe m a o (proj₂ (andSplit (pneg a) (leI (pw a) (+ suc m)) e)))
   exactSel j1 m v a o false e true  e2 =
-    subst (λ kz → Exact (suc m) v (MASKk m kz a)) (sym (mask-eq m)) (Mask.mask-ok m v a (ℕ.s≤s (lt-T m 63 e2)) o)
+    subst (λ kz → Exact (suc m) v (MASKk m kz a)) (sym (mask-eq m)) (Mask.mask-ok m v a (ℕ.s≤s (lt-T m 63 (andL (m ℕ.<ᵇ 63) _ e2))) o)
   exactSel j1 m v a o false e false e2 = castU-ok m v a o , numX m v a o
 
   -- So exactP prints the value, exactly.
   exact-ok : 1 ℕ.≤ j → ∀ m v a → Ok (suc m) v a → Exact (suc m) v (exactP (+ suc j) (+ suc m) a)
-  exact-ok j1 m v a o = exactSel j1 m v a o (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) refl (m ℕ.<ᵇ 63) refl
+  exact-ok j1 m v a o = exactSel j1 m v a o (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) refl ((m ℕ.<ᵇ 63) HP.&& HP.not (cTyW (+ suc m))) refl
 
   -- ---------------------------------------------------------------------------
   -- Comparisons: int, 0 or 1
@@ -991,7 +1013,7 @@ module Meaning (j : ℕ) (ρ : CEnv) where
   exactStSel m a sa false false = st (sym (promote-eq j false (suc m))) (promote-sh j false m) (suc m , refl)
 
   exactSt : ∀ m a → Static a → Static (exactP (+ suc j) (+ suc m) a)
-  exactSt m a sa = exactStSel m a sa (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) (m ℕ.<ᵇ 63)
+  exactSt m a sa = exactStSel m a sa (HP.not (pneg a) HP.&& leI (pw a) (+ suc m)) ((m ℕ.<ᵇ 63) HP.&& HP.not (cTyW (+ suc m)))
 
   -- &&, ||: the right operand only when C evaluates it
   land-0 : 1 ℕ.≤ j → ∀ {n} qa qb → Exact n 0 qa → Ok 1 (bool false) (MkP (EBin CLAnd (pe qa) (pe qb)) INT false (+ 1))

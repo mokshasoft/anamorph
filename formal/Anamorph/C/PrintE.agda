@@ -178,13 +178,18 @@ unP : CUop → Integer → P → P
 unP o n a = MkP (EUn o (ECast (wideTy n) (pe a))) (wideTy n) False (bits (wideTy n))
 {-# COMPILE AGDA2HS unP #-}
 
+-- (the width of a C integer type below 64 bits)
+cTyW : Integer → Bool
+cTyW n = eqI n 8 || eqI n 16 || eqI n 32
+{-# COMPILE AGDA2HS cTyW #-}
+
 -- The value itself (for an operator that reads all of it): as it is where
--- the bound says it is; else its low n bits taken with a mask (as
--- Print.hs, from the lowering's), of 64 bits converted to uint64_t.
+-- the bound says it is; else its low n bits: converted to the unsigned
+-- type of n bits where C has one, taken with a mask where it does not.
 exactP : Integer → Integer → P → P
 exactP ib n a =
   if not (pneg a) && leI (pw a) n then a
-  else if ltI n 64
+  else if ltI n 64 && not (cTyW n)
   then MkP (EBin CAnd (pe a) (ELit (subI (pow2 n) 1) (litTy ib (subI (pow2 n) 1)))) (commonTy (pt a) (litTy ib (subI (pow2 n) 1))) False n
   else MkP (ECast (Ty False n) (pe a)) (promote ib (Ty False n)) False n
 {-# COMPILE AGDA2HS exactP #-}
@@ -331,6 +336,22 @@ ixP c w k aw sc nm i o s =
   else MkP (EIx nm aw (pe i) sc o s (Ty False (wBits w))) (promote (pib c) (Ty False (wBits w))) False (wBits w)
 {-# COMPILE AGDA2HS ixP #-}
 
+-- (what a pointer variable points at, read as it is: *v)
+isDeref : AtS → Bool
+isDeref ADeref   = True
+isDeref (AIdx _) = False
+isDeref (AFld _) = False
+{-# COMPILE AGDA2HS isDeref #-}
+
+-- A load through a pointer variable at an index (the index's printed
+-- exact value), of its declared type: v[i].
+pixP : PCfg → Reg → W → Integer → P → P
+pixP c r w sc i =
+  if pAtSg c (regName r) 0 (wBits w)
+  then MkP (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty True (wBits w))) (promote (pib c) (Ty True (wBits w))) True (wBits w)
+  else MkP (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty False (wBits w))) (promote (pib c) (Ty False (wBits w))) False (wBits w)
+{-# COMPILE AGDA2HS pixP #-}
+
 ptrOff : Expr → Integer
 ptrOff (Const _ _)   = 0
 ptrOff (RegE _)      = 0
@@ -388,6 +409,7 @@ litOf (ELoad _ _)  = Nothing
 litOf (EGlob _ _)  = Nothing
 litOf (EPVar _ _)  = Nothing
 litOf (EPAt _ _ _ _ _)  = Nothing
+litOf (EPIx _ _ _ _ _)  = Nothing
 litOf (EIx _ _ _ _ _ _ _)  = Nothing
 litOf (ECast _ _)  = Nothing
 litOf (EBin _ _ _) = Nothing
@@ -546,7 +568,7 @@ shvQ ib Sar n nc a c = if eqI n 1 then exactP ib n a else shvP ib Sar n nc a c
 -- A shift: by a constant count, or by a masked one below the width; else
 -- by its helper.
 shiftE : Integer → ShOp → Integer → Integer → Maybe Integer → Maybe Integer → Maybe P → Maybe P → Maybe P
-shiftE ib o n _  (Just k) _        ma _  = ma >>= λ a → shiftP ib o n k a
+shiftE ib o n nc (Just k) _        ma mc = ma >>= λ a → maybe (mc >>= λ c → Just (shvQ ib o n nc a c)) Just (shiftP ib o n k a)
 shiftE ib o n nc Nothing  (Just k) ma mc = ma >>= λ a → mc >>= λ c → maybe (Just (shvQ ib o n nc a c)) Just (shiftVP ib o n nc k c a)
 shiftE ib o n nc Nothing  Nothing  ma mc = ma >>= λ a → mc >>= λ c → Just (shvQ ib o n nc a c)
 {-# COMPILE AGDA2HS shiftE #-}
@@ -808,8 +830,18 @@ satP ib n a = MkP (EUn (CSat n) (pe (exactP ib n a))) (Ty False 64) False n
 
 -- (the high half of the 2n-bit product of two numbers of n bits, unsigned
 -- or signed: of the values exactly, which the helper reads as uint64_t)
+hiH : Integer → Bool → Integer → P → P → P
+hiH ib s n a b = MkP (EBin (CMulHi s n) (pe (exactP ib n a)) (pe (exactP ib n b))) (Ty False 64) False n
+{-# COMPILE AGDA2HS hiH #-}
+
+-- (unsigned, of 32 bits or fewer: the product in uint64_t, shifted)
+hiU : Integer → Integer → P → P → P
+hiU ib n a b = shrK ib n (exactP ib 64 (mulP 64 (castWP 64 (exactP ib n a)) (exactP ib n b)))
+{-# COMPILE AGDA2HS hiU #-}
+
 hiP : Integer → Bool → Integer → P → P → P
-hiP ib s n a b = MkP (EBin (CMulHi s n) (pe (exactP ib n a)) (pe (exactP ib n b))) (Ty False 64) False n
+hiP ib True  n a b = hiH ib True n a b
+hiP ib False n a b = if leI n 32 then hiU ib n a b else hiH ib False n a b
 {-# COMPILE AGDA2HS hiP #-}
 
 -- (the operators printed by a helper: whether signed)
@@ -890,6 +922,11 @@ dLeft o nd b = if isAnd o then maybe nd (λ k → if ltI 0 k then minI nd (bitLe
 -- of nd bits, an operand of + whose result is wanted to nd bits).
 ixSub : PCfg → Expr → Maybe P
 memIx : PCfg → W → Expr → Maybe P
+-- (a load through the pointer variable r at the index term t: where r is
+-- declared to point at values of the width read, the index of t scaled by
+-- their size, or t itself where they are single units)
+pixTry : PCfg → W → Reg → Expr → Maybe P
+pixM : PCfg → W → Expr → Expr → Maybe P
 ixWhole : PCfg → W → Integer → Integer → Expr → Ix → Maybe P
 andNest : PCfg → Integer → Expr → Integer → W → Maybe P
 -- (an operator printed whole rather than by binC: an & of an &, folded;
@@ -1005,7 +1042,7 @@ memIx c w (RegE _)      = Nothing
 memIx c w (MemE _ _)    = Nothing
 memIx c w (Bin o t b)   =
   if isAdd o && not (eqI (wBits w) 1)
-  then maybe Nothing (λ k → ixTry c w k t) (cntOf b)
+  then maybe (pixM c w t b) (λ k → ixTry c w k t) (cntOf b)
   else Nothing
 memIx c w (Shift _ _ _) = Nothing
 memIx c w (Rel _ _ _)   = Nothing
@@ -1018,6 +1055,18 @@ memIx c w (Trunc _ _)   = Nothing
 memIx c w (Sel _ _ _)   = Nothing
 memIx c w (Unk _ _)     = Nothing
 {-# COMPILE AGDA2HS memIx #-}
+
+pixTry c w r t =
+  if pPtr c (regName r) && maybe False isDeref (pAt c (regName r) 0 (wBits w))
+  then (pElem c (regName r) >>= λ sz →
+          if eqI (ixSc t) sz then (ixSub c t >>= λ i → Just (pixP c r w (ixSc t) (exactP (pib c) (wB t) i)))
+          else if eqI sz 1 then (prE c t >>= λ i → Just (pixP c r w 1 (exactP (pib c) (wB t) i)))
+          else Nothing)
+  else Nothing
+{-# COMPILE AGDA2HS pixTry #-}
+
+pixM c w t b = maybe (maybe Nothing (λ r → pixTry c w r t) (regOf b)) (λ r → pixTry c w r b) (regOf t)
+{-# COMPILE AGDA2HS pixM #-}
 
 prE c e = prD c (wB e) e
 {-# COMPILE AGDA2HS prE #-}

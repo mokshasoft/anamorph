@@ -21,7 +21,7 @@ open import Anamorph.Word using (sat32; mod2; sar)
 open import Anamorph.C.Int using (shvOf)
 open import Anamorph.C.Syntax using (CSh)
 open import Anamorph.C.Int using (CEnv)
-open import Anamorph.C.PrintE using (satP; hiP; shvP; shvQ; shK; wBits; exactP)
+open import Anamorph.C.PrintE using (satP; hiH; shvP; shvQ; shK; wBits; exactP)
 open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64; ShOp; Shl; Shr; Sar)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.C.PrintE.Sound using (module Meaning)
@@ -37,7 +37,7 @@ module HelpersM (j : ℕ) (ρ : CEnv) where
   satW j1 W64 va pa oa = sat-ok (+ 64) 64 va _ refl (≤ᵇ⇒≤ 64 64 tt) (exact-ok j1 63 va pa oa)
 
   hiW : 1 ≤ j → ∀ s w va vb pa pb → Ok (bits w) va pa → Ok (bits w) vb pb →
-        Ok (bits w) (hiOf s (bits w) va vb) (hiP (+ suc j) s (wBits w) pa pb)
+        Ok (bits w) (hiOf s (bits w) va vb) (hiH (+ suc j) s (wBits w) pa pb)
   hiW j1 s W1  va vb pa pb oa ob = hi-ok s (+ 1) 1 va vb _ _ refl (≤ᵇ⇒≤ 1 64 tt) (exact-ok j1 0 va pa oa) (exact-ok j1 0 vb pb ob)
   hiW j1 s W8  va vb pa pb oa ob = hi-ok s (+ 8) 8 va vb _ _ refl (≤ᵇ⇒≤ 8 64 tt) (exact-ok j1 7 va pa oa) (exact-ok j1 7 vb pb ob)
   hiW j1 s W16 va vb pa pb oa ob = hi-ok s (+ 16) 16 va vb _ _ refl (≤ᵇ⇒≤ 16 64 tt) (exact-ok j1 15 va pa oa) (exact-ok j1 15 vb pb ob)

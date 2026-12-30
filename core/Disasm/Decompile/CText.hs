@@ -18,7 +18,7 @@ import           Numeric (showHex)
 
 import           Anamorph.C.Syntax
   ( AtS(ADeref, AFld, AIdx)
-  , CE(EBin, ECast, EGlob, EIx, ELit, EPAt, EPVar, ELoad, ESel, EUn, EVar)
+  , CE(EBin, ECast, EGlob, EIx, ELit, EPAt, EPIx, EPVar, ELoad, ESel, EUn, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor, CMulHi, CShv )
@@ -57,6 +57,7 @@ ceIn ib e = case e of
     AIdx j -> v ++ "[" ++ show j ++ "]"
     AFld f -> v ++ "->" ++ f
   EIx v _ i _ _ s _ -> v ++ "[" ++ strip (ceIn ib i) ++ "]" ++ (case s of { AFld f -> '.' : f; _ -> "" })
+  EPIx v _ i _ _ -> v ++ "[" ++ strip (ceIn ib i) ++ "]"
   ELoad t a -> "*(" ++ (if usesSp0 a then "" else "volatile ") ++ tyText t ++ " *)(" ++ strip (ceIn ib a) ++ ")"
   ECast t a -> "(" ++ tyText t ++ ")" ++ ceIn ib a
   -- (the high half of a product: fwdec.h's helpers, of the values and the width)
@@ -109,6 +110,7 @@ usesSp0 e = case e of
   EPVar v _ -> v == "sp0"
   EPAt v _ _ _ _ -> v == "sp0"
   EIx _ _ i _ _ _ _ -> usesSp0 i
+  EPIx v _ i _ _ -> v == "sp0" || usesSp0 i
   ELoad _ a -> usesSp0 a
   ECast _ a -> usesSp0 a
   EBin _ a b -> usesSp0 a || usesSp0 b

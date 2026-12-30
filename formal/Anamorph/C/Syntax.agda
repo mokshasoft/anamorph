@@ -84,6 +84,10 @@ data CE : Set where
   -- scale and offset (in address units), read as the shape says:
   -- nm[i], nm[i].f
   EIx : String → Integer → CE → Integer → Integer → AtS → CTy → CE
+  -- an indexed load of its declared type through a variable declared a
+  -- pointer to it: the address bits, the index and the scale (the size of
+  -- what it points at, in address units): v[i]
+  EPIx : String → Integer → CE → Integer → CTy → CE
   -- a cast to a declared type
   ECast : CTy → CE → CE
   EBin  : COp → CE → CE → CE

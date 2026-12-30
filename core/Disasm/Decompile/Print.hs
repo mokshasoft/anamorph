@@ -112,7 +112,7 @@ import           Disasm.IR.Float
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
 import           Anamorph.C.PrintE (Ix(MkIx), PCfg(MkPCfg), cBits, exactP, pe, prE, prP, wB)
-import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt))
+import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt, EPIx))
 import qualified Anamorph.IR.Expr as FE
 import           Disasm.Decompile.CText (ceText, peText)
 import           Disasm.IR.Typed.Simplify (toU)
@@ -886,7 +886,7 @@ emitSet ctx s ma fe = case s of
       | declaredIn ctx a fa, Just w <- feW n, Just p <- prE (cfgOf ctx) (FE.MemE w fa), isPlace (pe p)
       = units ctx (strip (ceText ib (pe p)))
       | otherwise = Nothing
-    isPlace e = case e of { ELoad{} -> True; EGlob{} -> True; EPAt{} -> True; EIx{} -> True; _ -> False }
+    isPlace e = case e of { ELoad{} -> True; EGlob{} -> True; EPAt{} -> True; EIx{} -> True; EPIx{} -> True; _ -> False }
     ib = toInteger (rmIntBits (cxRm ctx))
     general r e = case e of
       Unk t | take 1 (reverse t) == "?" -> False
