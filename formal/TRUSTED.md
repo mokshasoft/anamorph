@@ -826,8 +826,21 @@ supply:
 - **A result in a pair of registers** (`rmPair`) is the integer whose high
   half is the high register's value, `hi << n | lo` (`pairFE`, constants
   folded): printed by the formal printer as that IR expression.
-- **Not through the formal printer:** floats (`asFloat`, `bitsOfFloat`
-  and the float conversions, by the older printer `cP`); code addresses
+- **The float printer** (Print.hs's `fltOf`, `fltVal`, `fltPlace`: the
+  configuration's `pFlt`, premise `flts` of `PrintE.Sound.Top`): a float,
+  or a value computed of floats (the IR's `Fp`, `FpIs`, `FpTo`; a variable,
+  an object that holds a float), prints as C text that the formal printer
+  reads as a variable holding the IR's value of it: the float's bits
+  (`as_u32`, `as_u64`), a comparison's 0 or 1, a conversion's integer of the
+  helper's type (`f64_to_s64`; `f64_to_s32`, `sat_s16`, `sat_u16`,
+  `sat_s32`, `sat_u32` cast to 64 bits). That the text has that value is
+  trusted: C's float arithmetic (IEEE 754, to nearest) and these helpers
+  are the model's float operations (`FloatsOK`), and a float of 32 bits is
+  in the low half of 64 as `Disasm.IR.Float` holds it. Its integer parts
+  (an index, an integer converted, bits read as a float) it prints by the
+  formal printer.
+- **Not through the formal printer:** what it refuses, as before by the
+  older printer `cP`; code addresses
   and symbols' addresses (`codeConst`, `rmPtrSym`); control registers'
   setters.
 

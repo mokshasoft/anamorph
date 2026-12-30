@@ -48,7 +48,7 @@ module Disasm.Decompile.Print
 
 import           Control.Monad (guard)
 import           Data.Char (isAlphaNum)
-import           Data.List (intercalate, isPrefixOf, stripPrefix, isInfixOf)
+import           Data.List (intercalate, isPrefixOf, isSuffixOf, stripPrefix, isInfixOf)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
@@ -111,8 +111,8 @@ import           Disasm.IR.Float
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
-import           Anamorph.C.PrintE (Ix(MkIx), PCfg(MkPCfg), cBits, exactP, pe, prE, prP, wB)
-import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt, EPIx))
+import           Anamorph.C.PrintE (Flt(MkFlt), Ix(MkIx), PCfg(MkPCfg), asSigned, cBits, exactP, pe, pneg, prE, prMem, prP, pt, pw, wB)
+import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt, EPIx), CTy(Ty))
 import qualified Anamorph.IR.Expr as FE
 import           Disasm.Decompile.CText (ceText, peText)
 import           Disasm.IR.Typed.Simplify (toU)
@@ -876,6 +876,14 @@ emitSet ctx s ma fe = case s of
   -- formal printer, converted)
   Set r e@(Const _) | Just l <- M.lookup r (cxPointers ctx), Nothing <- rmControl (cxRm ctx) r ->
     [r ++ " = " ++ asPointerT ctx l e (Just fe) ++ ";"]
+  -- (a float, by the float printer: to a variable, to an object by its
+  -- name; to memory by no name, its bits)
+  Set r e | kindOfVar ctx r == Floating, Nothing <- rmControl (cxRm ctx) r, not (M.member r (cxPointers ctx)), declaredIn ctx e fe
+          , Just k <- feW (cxBits ctx r) >>= fpW, Just t <- fltVal ctx k fe -> [r ++ " = " ++ strip t ++ ";"]
+  Store a n e | kindAt ctx a n == Floating, declaredIn ctx e fe, Just fa <- ma, declaredIn ctx a fa, Just w <- feW n, Just k <- fpW w
+              , Just pl <- fltPlace ctx w fa, Just t <- fltVal ctx k fe -> [pl ++ " = " ++ strip t ++ ";"]
+  Store a n e | kindAt ctx a n == Floating, declaredIn ctx e fe, Just t <- value (toInteger (cWidth n)) ->
+    [fromMaybe (cLval ctx a n) (ma >>= place a n) ++ " = " ++ t ++ ";"]
   Set r e | declaredIn ctx e fe, general r e, Just t <- text r -> [r ++ " = " ++ t ++ ";"]
   Store a n e | declaredIn ctx e fe, plain (kindAt ctx a n) n e, Just t <- value (toInteger (cWidth n)) ->
     [fromMaybe (cLval ctx a n) (ma >>= place a n) ++ " = " ++ t ++ ";"]
@@ -917,7 +925,7 @@ emitSet ctx s ma fe = case s of
 declared :: Ctx -> FE.Expr -> Bool
 declared ctx = all ok . feRegs
   where
-    ok (FE.MkReg n w) = kindOfVar ctx n /= Floating && toInteger (cWidth (cxBits ctx n)) == cBits w
+    ok (FE.MkReg n w) = (kindOfVar ctx n /= Floating || isJust (fpW w)) && toInteger (cWidth (cxBits ctx n)) == cBits w
 
 -- | As 'declared', and every variable it reads is one the lowered
 -- expression reads too (so one the declarations know, 'usedRegs').
@@ -978,18 +986,24 @@ feRegs = regs
 -- variables' kinds, the globals' names, the pointers and what they point
 -- to (as 'asPointer' and 'cLval' read them).
 cfgOf :: Ctx -> PCfg
-cfgOf ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == Signed) sym (`M.member` cxPointers ctx) at atSg ix ixSg same elm pty
+cfgOf = cfgWith False
+
+-- | As 'cfgOf'; with floats, also the objects that hold floats by their
+-- names ('fltPlace').
+cfgWith :: Bool -> Ctx -> PCfg
+cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == Signed) sym (`M.member` cxPointers ctx) at atSg ix ixSg same elm pty (fltOf ctx)
   where
+    notFloat kd = floats || kd /= Floating
     -- (a global by its name only as it is declared: of this width, an integer)
     sym k n = case rmMemSym (cxRm ctx) k (fromInteger n) of
-      Just (MemVar v) | M.lookup v (cxGlobals ctx) == Just (fromInteger n), kindOfVar ctx v /= Floating -> Just v
+      Just (MemVar v) | M.lookup v (cxGlobals ctx) == Just (fromInteger n), notFloat (kindOfVar ctx v) -> Just v
       Just (MemIO v)  -> Just v
       _               -> Nothing
     aw = rmAddrBits (cxRm ctx)
     signedOff o = if o >= 2 ^ (aw - 1) then o - 2 ^ aw else o
     pointee v o0 n = let o = signedOff o0 in M.lookup v (cxPointers ctx) >>= \l -> case loOnly l of
-      Just (m, kd) | m == fromInteger n, kd /= Floating, (j, 0) <- o `divMod` unitsIn (cxUnit ctx) (fromInteger n) -> Just (if j == 0 then ADeref else AIdx j, kd)
-      Nothing | Just (n2, f, kd) <- M.lookup o (loFields l), n2 == fromInteger n, kd /= Floating -> Just (AFld f, kd)
+      Just (m, kd) | m == fromInteger n, notFloat kd, (j, 0) <- o `divMod` unitsIn (cxUnit ctx) (fromInteger n) -> Just (if j == 0 then ADeref else AIdx j, kd)
+      Nothing | Just (n2, f, kd) <- M.lookup o (loFields l), n2 == fromInteger n, notFloat kd -> Just (AFld f, kd)
       _ -> Nothing
     at v o n = fst <$> pointee v o n
     atSg v o n = (snd <$> pointee v o n) == Just Signed
@@ -1003,7 +1017,7 @@ cfgOf ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == 
         [] | sc == size, maybe False (n `elem`) (M.lookup k (cxArrays ctx)) -> Just (MkIx (arrayName (cxArrays ctx) k n) 0 ADeref, elementKind (cxKnown ctx) (cxFloatAt ctx) k n)
         _ -> Nothing
     isMemVar m = case m of { Just (MemVar _) -> True; _ -> False }
-    ix k sc n = indexed k sc n >>= \(i, kd) -> if kd == Floating then Nothing else Just i
+    ix k sc n = indexed k sc n >>= \(i, kd) -> if notFloat kd then Just i else Nothing
     ixSg k sc n = (snd <$> indexed k sc n) == Just Signed
     same p q = isJust (M.lookup p (cxPointers ctx)) && M.lookup p (cxPointers ctx) == M.lookup q (cxPointers ctx)
     elm p = M.lookup p (cxPointers ctx) >>= \l -> case loOnly l of
@@ -1011,6 +1025,105 @@ cfgOf ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == 
       Nothing | loStep l -> Just (loSize l)
       _ -> Nothing
     pty p = maybe "void *" pointerType (M.lookup p (cxPointers ctx))
+
+-- | The float printer: the bits of a float, or of a value computed of
+-- floats, as C text of the expression's width ('pFlt' of the formal
+-- printer, which reads the text as a variable holding that value: trusted,
+-- formal/TRUSTED.md). Its parts that are integers it prints by the formal
+-- printer. A float of 32 bits in 64 is in the low 32 ("Disasm.IR.Float").
+fltOf :: Ctx -> FE.Expr -> Maybe Flt
+fltOf ctx e = case e of
+  FE.RegE (FE.MkReg r w) | kindOfVar ctx r == Floating, Just n <- fpW w -> Just (MkFlt (fpBits n ++ "(" ++ r ++ ")") False)
+  FE.MemE w a | Just n <- fpW w, Just t <- fltPlace ctx w a -> Just (MkFlt (fpBits n ++ "(" ++ t ++ ")") False)
+  FE.Bin (FE.Fp _) _ _ | Just n <- fpW (FE.widthOf e), Just t <- fltVal ctx n e -> Just (MkFlt (fpBits n ++ "(" ++ strip t ++ ")") False)
+  FE.Rel (FE.FpIs o) a b | Just n <- fpW (FE.widthOf a), Just x <- fltVal ctx n a, Just y <- fltVal ctx n b ->
+    Just (MkFlt ("(" ++ x ++ (case o of { FE.FEq -> " == "; FE.FLt -> " < "; FE.FLe -> " <= " }) ++ y ++ ")") False)
+  FE.Un (FE.FpTo f) a | FE.widthOf a == FE.W64 -> case f of
+    FE.F32ToF64 -> asU64 <$> fltVal ctx 64 e
+    FE.S64ToF64 -> asU64 <$> fltVal ctx 64 e
+    FE.F64Sqrt  -> asU64 <$> fltVal ctx 64 e
+    FE.F64ToF32 -> asU32 <$> fltVal ctx 32 e
+    FE.S64ToF32 -> asU32 <$> fltVal ctx 32 e
+    FE.F32Sqrt  -> asU32 <$> fltVal ctx 32 e
+    FE.F64ToS64 -> (\x -> MkFlt ("f64_to_s64(" ++ x ++ ")") True) <$> arg
+    FE.F64ToS32 -> (\x -> MkFlt ("(int64_t)f64_to_s32(" ++ x ++ ")") True) <$> arg
+    FE.F64SatS16 -> (\x -> MkFlt ("(int64_t)sat_s16(" ++ x ++ ")") True) <$> arg
+    FE.F64SatS32 -> (\x -> MkFlt ("(int64_t)sat_s32(" ++ x ++ ")") True) <$> arg
+    FE.F64SatU16 -> (\x -> MkFlt ("(uint64_t)sat_u16(" ++ x ++ ")") False) <$> arg
+    FE.F64SatU32 -> (\x -> MkFlt ("(uint64_t)sat_u32(" ++ x ++ ")") False) <$> arg
+    -- (a float as the argument becomes a double by itself)
+    where arg = (\t -> let t' = strip t in maybe t' strip (stripPrefix "(double)" t' >>= \r -> if take 1 r == "(" && strip r /= r then Just r else Nothing)) <$> fltVal ctx 64 a
+  -- (a single in the low half of 64, its 32 bits)
+  FE.Trunc FE.W32 x@(FE.Un (FE.FpTo f) _) | f `elem` [FE.F64ToF32, FE.S64ToF32, FE.F32Sqrt] ->
+    (\t -> MkFlt ("as_u32(" ++ strip t ++ ")") False) <$> fltVal ctx 32 x
+  _ -> Nothing
+  where
+    asU64 t = MkFlt ("as_u64(" ++ strip t ++ ")") False
+    -- (a single's bits, the high 32 of 64 nought)
+    asU32 t = MkFlt ("(uint64_t)as_u32(" ++ strip t ++ ")") False
+
+-- | Of a float of n bits (32 or 64) held in an expression of n bits (or a
+-- single in the low half of 64): the float, as C text.
+fltVal :: Ctx -> Int -> FE.Expr -> Maybe String
+fltVal ctx n e = case e of
+  FE.Bin (FE.Fp o) a b | wOf e == n -> case a of
+    -- (-0.0 - b: b negated, of a NaN too)
+    FE.Const _ k | o == FE.FSub, k == 2 ^ (n - 1) -> ("-" ++) . paren <$> fltVal ctx n b
+    _ -> (\x y -> "(" ++ x ++ (case o of { FE.FAdd -> " + "; FE.FSub -> " - "; FE.FMul -> " * "; FE.FDiv -> " / " }) ++ y ++ ")")
+           <$> fltVal ctx n a <*> fltVal ctx n b
+  FE.Un (FE.FpTo f) a | wOf a == 64 -> case (n, f) of
+    (64, FE.F32ToF64) -> ("(double)" ++) . paren <$> fltVal ctx 32 a
+    (32, FE.F64ToF32) -> ("(float)" ++) . paren <$> fltVal ctx 64 a
+    (64, FE.S64ToF64) -> ("(double)" ++) <$> int64 a
+    (32, FE.S64ToF32) -> ("(float)" ++) <$> int64 a
+    (64, FE.F64Sqrt)  -> (\x -> "sqrt(" ++ strip x ++ ")") <$> fltVal ctx 64 a
+    (32, FE.F32Sqrt)  -> (\x -> "sqrtf(" ++ strip x ++ ")") <$> fltVal ctx 32 a
+    _ -> bits
+  FE.RegE (FE.MkReg r w) | kindOfVar ctx r == Floating, fpW w == Just n -> Just r
+  FE.MemE w a | fpW w == Just n, Just t <- fltPlace ctx w a -> Just t
+  FE.Const _ k | Just l <- fpLiteral n (k `mod` 2 ^ n) -> Just (if take 1 l == "-" then "(" ++ l ++ ")" else l)
+  FE.ZExt _ x | wOf x == n -> fltVal ctx n x
+  FE.Trunc _ x | n == 32, wOf x == 64, single x -> fltVal ctx 32 x
+  _ -> bits
+  where
+    wOf = fromInteger . cBits' . FE.widthOf
+    cBits' w = case w of { FE.W1 -> 1; FE.W8 -> 8; FE.W16 -> 16; FE.W32 -> 32; FE.W64 -> 64 :: Integer }
+    -- (a single in the low half: what makes one)
+    single x = case x of { FE.Un (FE.FpTo f) _ -> f `elem` [FE.F64ToF32, FE.S64ToF32, FE.F32Sqrt]; _ -> False }
+    -- the bits, as the float they are
+    bits = (\t -> "as_f" ++ show n ++ "(" ++ t ++ ")") <$> exactly n (if wOf e > n then FE.Trunc (fw n) e else e)
+    fw k = if k == 32 then FE.W32 else FE.W64
+    exactly k x = guard (wOf x == k) >> (strip . ceText ib . pe . exactP ib (toInteger k) <$> prE (cfgOf ctx) x)
+    -- (as a signed number: as it is where its type is signed, or where it
+    -- is below 2^63, of all its 64 bits right, so of that value)
+    int64 x = guard (wOf x == 64) >> ((\p -> paren (ceText ib (pe (if signedTy (pt p) || not (pneg p) && pw p < 64 then p else asSigned ib 64 p)))) <$> prE (cfgOf ctx) x)
+    signedTy t = case t of { Ty sg k -> sg && k <= 64 }
+    ib = toInteger (rmIntBits (cxRm ctx))
+    -- (a name, a number, a call need none)
+    paren t = let t' = strip t in if closed t' then t' else "(" ++ t' ++ ")"
+    closed t
+      | '(' : t1 <- t, (ty, ')' : rest) <- span (\c -> isAlphaNum c || c == '_') t1, "_t" `isSuffixOf` ty = closed rest   -- a cast
+      | take 1 t == "(", strip t /= t = True                                  -- one group
+      | otherwise = case span (\c -> isAlphaNum c || c `elem` "_.") t of
+          (w, rest) -> not (null w) && (null rest || take 1 rest == "(" && strip rest /= rest)
+
+-- | A float's place by its name: where the formal printer names it only
+-- if it may name objects that hold floats.
+fltPlace :: Ctx -> FE.W -> FE.Expr -> Maybe String
+fltPlace ctx w a = do
+  pa <- prMem (cfgWith True ctx) w a
+  guard (named (pe pa))
+  let t = strip (ceText ib (pe pa))
+  case prMem (cfgOf ctx) w a of
+    Just pn | strip (ceText ib (pe pn)) == t -> Nothing
+    _ -> Just t
+  where
+    ib = toInteger (rmIntBits (cxRm ctx))
+    named x = case x of { EGlob{} -> True; EPAt{} -> True; EIx{} -> True; EPIx{} -> True; _ -> False }
+
+-- | The width of a float: 32 or 64 bits.
+fpW :: FE.W -> Maybe Int
+fpW w = case w of { FE.W32 -> Just 32; FE.W64 -> Just 64; _ -> Nothing }
 
 -- | The low n bits of a value.
 low :: Int -> Expr -> Expr

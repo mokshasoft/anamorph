@@ -22,9 +22,9 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE renaming (shK to shKC) using (P; MkP; bitP; satP; hiP; hiU; hiH; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
+open import Anamorph.C.PrintE renaming (shK to shKC) using (P; MkP; Flt; MkFlt; fltP; fltE; prBin; prRel; prMem; bitP; satP; hiP; hiU; hiH; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI)
-open import Anamorph.C.Syntax using (CUop; CClz; CCtz; CPop; CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
+open import Anamorph.C.Syntax using (CUop; CClz; CCtz; CPop; CE; EVar; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num; cast)
 open import Anamorph.C.PrintE.Sound using (Bound) renaming (module Meaning to CMeaning)
 open import Anamorph.C.PrintE.Sound.Helpers using (module HelpersM)
@@ -235,12 +235,14 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
            (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
            (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x))
            (syms : ∀ k n nm → sy (+ k) n ≡ HM.Just nm → addr ρ nm ≡ k)
-           (ixs : ∀ k sc n nm o s → si k sc n ≡ HM.Just (MkIx nm o s) → + addr ρ nm ℤ.+ o ≡ k) where
+           (ixs : ∀ k sc n nm o s → si k sc n ≡ HM.Just (MkIx nm o s) → + addr ρ nm ℤ.+ o ≡ k)
+           (fl : Expr → HM.Maybe Flt)
+           (flts : ∀ e s b x → fl e ≡ HM.Just (MkFlt s b) → IMeaning.eval M e ≡ just x → var ρ s ≡ x) where
   open CMeaning j ρ
   module IM = IMeaning M
 
   c : PCfg
-  c = MkPCfg (+ suc j) sg sy isPtr sa sas si sis same elm pty
+  c = MkPCfg (+ suc j) sg sy isPtr sa sas si sis same elm pty fl
 
   j1 : 1 ≤ j
   j1 = ≤-trans (ℕ.s≤s ℕ.z≤n) j6
@@ -248,16 +250,61 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   -- ---------------------------------------------------------------------------
   -- Constants and registers
 
+  -- ---------------------------------------------------------------------------
+  -- What the float printer prints: the premise says its text holds the value
+
+  fltV : ∀ e w x b s → e ∶ w → IM.eval e ≡ just x → fl e ≡ HM.Just (MkFlt s b) → Ok (bits w) x (fltP c (MkFlt s b) (widthOf e))
+  fltV e w x b s ht he hf =
+    subst (λ v → Ok (bits w) x (fltP c (MkFlt s b) v)) (sym (widthOf-sound ht))
+      (reg-ok (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → false) (λ _ _ _ → HM.Nothing) (λ _ _ _ → false) (λ _ _ _ → HM.Nothing) (λ _ _ _ → false)
+              (λ _ _ → false) (λ _ → HM.Nothing) (λ v → v) (λ _ → HM.Nothing) s w x (flts e s b x hf he) (range M ht he))
+
+  fltF : ∀ e w x p (f : Flt) → e ∶ w → IM.eval e ≡ just x → fl e ≡ HM.Just f → HM.Just (fltP c f (widthOf e)) ≡ HM.Just p → Ok (bits w) x p
+  fltF e w x p (MkFlt s b) ht he hf hp = subst (Ok (bits w) x) (hjust hp) (fltV e w x b s ht he hf)
+
+  fltOk : ∀ e w x p → e ∶ w → IM.eval e ≡ just x → fltE c e ≡ HM.Just p → Ok (bits w) x p
+  fltOk e w x p ht he hp =
+    let (f , hf , hp2) = hbind (fl e) _ hp
+    in fltF e w x p f ht he hf hp2
+
+  vSt : ∀ s b m neg k → Static (MkP (EVar s (Ty b (+ suc m))) (promote (+ suc j) (Ty b (+ suc m))) neg (+ k))
+  vSt s b m neg k = st (sym (promote-eq j b (suc m))) (promote-sh j b m) (k , refl)
+
+  fltS : ∀ b w s → Static (fltP c (MkFlt s b) w)
+  fltS true  W1  s = vSt s true 7 false 1
+  fltS true  W8  s = vSt s true 7 true 8
+  fltS true  W16 s = vSt s true 15 true 16
+  fltS true  W32 s = vSt s true 31 true 32
+  fltS true  W64 s = vSt s true 63 true 64
+  fltS false W1  s = vSt s false 7 false 1
+  fltS false W8  s = vSt s false 7 false 8
+  fltS false W16 s = vSt s false 15 false 16
+  fltS false W32 s = vSt s false 31 false 32
+  fltS false W64 s = vSt s false 63 false 64
+
+  fltFS : ∀ e p (f : Flt) → HM.Just (fltP c f (widthOf e)) ≡ HM.Just p → Static p
+  fltFS e p (MkFlt s b) hp = subst Static (hjust hp) (fltS b (widthOf e) s)
+
+  fltSt : ∀ e p → fltE c e ≡ HM.Just p → Static p
+  fltSt e p hp =
+    let (f , _ , hp2) = hbind (fl e) _ hp
+    in fltFS e p f hp2
+
+  -- (one of two printings: the first where it prints)
+  orE : ∀ {A : Set} (m : HM.Maybe P) X p → (m ≡ HM.Just p → A) → (X ≡ HM.Just p → A) → HP.maybe X HM.Just m ≡ HM.Just p → A
+  orE (HM.Just q) X p k1 k2 hp = k1 hp
+  orE HM.Nothing X p k1 k2 hp = k2 hp
+
   caseConst : ∀ w n x p → n < 2 ^ bits w → IM.eval (Const w (+ n)) ≡ just x → prE c (Const w (+ n)) ≡ HM.Just p →
               Ok (bits w) x p
   caseConst w n x p lt he hp =
     subst₂ (Ok (bits w)) (trans (sym (mod2-id (bits w) lt)) (just-inj he)) (hjust hp) (const-ok w n lt)
 
-  caseReg : ∀ nm w x p → IM.eval (RegE (MkReg nm w)) ≡ just x → prE c (RegE (MkReg nm w)) ≡ HM.Just p →
+  caseReg : ∀ nm w x p → IM.eval (RegE (MkReg nm w)) ≡ just x → HM.Just (regP c (MkReg nm w)) ≡ HM.Just p →
             Ok (bits w) x p
   caseReg nm w x p he hp =
     subst₂ (Ok (bits w)) (just-inj he) (hjust hp)
-           (reg-ok sg sy isPtr sa sas si sis same elm pty nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
+           (reg-ok sg sy isPtr sa sas si sis same elm pty fl nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
 
   -- ---------------------------------------------------------------------------
   -- Operators modulo 2^32 or 2^64
@@ -833,7 +880,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
          (trans (cong (λ d → andIn c d o a b) (sym (trans (cong (λ u → minI (+ suc m) (wBits u)) (widthOf-sound ha)) (trans (cong (minI (+ suc m)) (wEq w)) (minLeL (suc m) (bits w) le))))) eq))
 
   caseBin : ∀ o a b w m x p → a ∶ w → b ∶ w → suc m ≤ bits w → IHD a w → IHD b w → AndIH a w →
-            IM.eval (Bin o a b) ≡ just x → prD c (+ suc m) (Bin o a b) ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
+            IM.eval (Bin o a b) ≡ just x → prBin c (+ suc m) o a b ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
   caseBin o a b w m x p ha hb le iha ihb aih he hp =
     caseBinM o a b w m x p ha hb le iha ihb aih he (andIn c (minI (+ suc m) (wB a)) o a b) refl hp
 
@@ -947,7 +994,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   caseRel : ∀ o a b w x p → a ∶ w → b ∶ w →
             (∀ x p → IM.eval a ≡ just x → prE c a ≡ HM.Just p → Ok (bits w) x p) →
             (∀ x p → IM.eval b ≡ just x → prE c b ≡ HM.Just p → Ok (bits w) x p) →
-            IM.eval (Rel o a b) ≡ just x → prE c (Rel o a b) ≡ HM.Just p → Ok 1 x p
+            IM.eval (Rel o a b) ≡ just x → prRel c o a b ≡ HM.Just p → Ok 1 x p
   caseRel o a b w x p ha hb iha ihb he hp =
     let (va , ea , r1) = bind-just (IM.eval a) _ he
         (vb , eb , r2) = bind-just (IM.eval b) _ r1
@@ -1113,7 +1160,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   caseZExt v w a m x p lt ha le iha ihf he hp = zV v w a m x p lt ha le iha ihf he (leI (+ suc m) (wB a)) refl hp
 
   caseTrunc : ∀ v w a m x p → w <W v → a ∶ v → suc m ≤ bits w → IHD a v →
-              IM.eval (Trunc w a) ≡ just x → prD c (+ suc m) (Trunc w a) ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
+              IM.eval (Trunc w a) ≡ just x → prD c (+ suc m) a ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
   caseTrunc v w a m x p lt ha le iha he hp =
     let (va , ea , ex) = map-just (trunc (bits (widthOf a)) (bits w)) (IM.eval a) he
     in subst (λ y → Ok (suc m) y p) (trans (sym (mod2-mod2ℤ le (+ va))) (cong (λ t → mod2 (suc m) (+ t)) ex))

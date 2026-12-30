@@ -64,6 +64,12 @@ data Ix : Set where
   MkIx : String → Integer → AtS → Ix
 {-# COMPILE AGDA2HS Ix deriving (Eq, Show) #-}
 
+-- A float's bits (or a value computed of floats), as the float printer
+-- prints them: its text and whether that has a signed type.
+data Flt : Set where
+  MkFlt : String → Bool → Flt
+{-# COMPILE AGDA2HS Flt deriving (Eq, Show) #-}
+
 -- How the printer prints: int's width, whether a variable is declared
 -- signed, the object in memory a name is (at an address, of so many
 -- bits: a global variable declared so, a device register), and whether a
@@ -88,6 +94,7 @@ record PCfg : Set where
     pSame  : String → String → Bool
     pElem  : String → Maybe Integer
     pPTy   : String → String
+    pFlt   : Expr → Maybe Flt
 open PCfg public
 {-# COMPILE AGDA2HS PCfg #-}
 
@@ -144,6 +151,14 @@ regP c r =
   else MkP (EVar (regName r) (Ty (pSgned c (regName r)) (cBits (regW r))))
            (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r)))) False (wBits (regW r))
 {-# COMPILE AGDA2HS regP #-}
+
+-- What the float printer prints, read as a variable of the expression's
+-- width that holds it (its text the variable's name).
+fltP : PCfg → Flt → W → P
+fltP c (MkFlt s sg) w =
+  regP (MkPCfg (pib c) (λ _ → sg) (λ _ _ → Nothing) (λ _ → False) (λ _ _ _ → Nothing) (λ _ _ _ → False)
+               (λ _ _ _ → Nothing) (λ _ _ _ → False) (λ _ _ → False) (λ _ → Nothing) (λ v → v) (λ _ → Nothing)) (MkReg s w)
+{-# COMPILE AGDA2HS fltP #-}
 
 -- An object in memory by its name, as a register's variable: declared of
 -- its C width; one declared signed of that whole width may read negative.
@@ -917,6 +932,11 @@ dLeft : BinOp → Integer → Expr → Integer
 dLeft o nd b = if isAnd o then maybe nd (λ k → if ltI 0 k then minI nd (bitLenI k) else nd) (cntOf b) else nd
 {-# COMPILE AGDA2HS dLeft #-}
 
+-- An expression the float printer prints, at its width.
+fltE : PCfg → Expr → Maybe P
+fltE c e = pFlt c e >>= λ f → Just (fltP c f (widthOf e))
+{-# COMPILE AGDA2HS fltE #-}
+
 -- An expression, printed, where only its low nd bits are wanted (nd at
 -- most its width): what the context reads (an assignment to a variable
 -- of nd bits, an operand of + whose result is wanted to nd bits).
@@ -932,22 +952,18 @@ andNest : PCfg → Integer → Expr → Integer → W → Maybe P
 -- (an operator printed whole rather than by binC: an & of an &, folded;
 -- a high multiply, by its helper)
 andIn : PCfg → Integer → BinOp → Expr → Expr → Maybe P
+-- (a register, a load, an operator, a comparison: where the float printer
+-- prints none of them)
+prMem : PCfg → W → Expr → Maybe P
+prBin : PCfg → Integer → BinOp → Expr → Expr → Maybe P
+prRel : PCfg → RelOp → Expr → Expr → Maybe P
 
 prD : PCfg → Integer → Expr → Maybe P
 prE : PCfg → Expr → Maybe P
 prD c _  (Const w k)     = Just (constP (pib c) w k)
-prD c _  (RegE r)        = Just (regP c r)
-prD c nd (Bin o a b)     =
-  maybe (binC o >>= λ cb →
-    if fst (snd cb)
-    then (prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb → binP (pib c) cb (wB a) pa pb)
-    else (prD c (dLeft o (minI nd (wB a)) b) a >>= λ pa → prD c (minI nd (wB a)) b >>= λ pb →
-            Just (arithP (pib c) (fst cb) (minI nd (wB a)) pa pb)))
-        Just (andIn c (minI nd (wB a)) o a b)
-prD c _  (Rel o a b)     =
-  relC o >>= λ os → prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb →
-    (if snd os && eqI (wB a) 1 then Nothing
-     else Just (relP (pib c) (wB a) (fst os) (snd os) pa pb))
+prD c _  (RegE r)        = maybe (Just (regP c r)) Just (fltE c (RegE r))
+prD c nd (Bin o a b)     = maybe (prBin c nd o a b) Just (fltE c (Bin o a b))
+prD c _  (Rel o a b)     = maybe (prRel c o a b) Just (fltE c (Rel o a b))
 prD c _  (Logic LAnd a b) =
   prD c (wB a) a >>= λ pa → prD c (wB b) b >>= λ pb →
     Just (truthP (pib c) (EBin CLAnd (pe (exactP (pib c) (wB a) pa)) (pe (exactP (pib c) (wB b) pb))))
@@ -957,15 +973,13 @@ prD c _  (Logic LOr a b) =
 prD c _  (Not a)         = prD c (wB a) a >>= λ pa → Just (truthP (pib c) (EUn CNot (pe (exactP (pib c) (wB a) pa))))
 prD c nd (ZExt _ a)      =
   if leI nd (wB a) then prD c nd a else (prD c (wB a) a >>= λ pa → Just (exactP (pib c) (wB a) pa))
-prD c nd (Trunc _ a)     = prD c nd a
+prD c nd (Trunc w a)     = maybe (prD c nd a) Just (fltE c (Trunc w a))
 prD c nd (SExt _ a)      =
   if leI nd (wB a) then prD c nd a
   else (prD c (wB a) a >>= λ pa → if eqI (wB a) 1 then Nothing else Just (asSigned (pib c) (wB a) pa))
 prD c nd (Sel x a b)     =
   prD c (wB x) x >>= λ px → prD c nd a >>= λ pa → prD c nd b >>= λ pb → Just (selP (pib c) nd (wB x) px pa pb)
-prD c _  (MemE w a)      =
-  maybe (maybe (maybe (prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa) Just (memIx c w a)) Just (atM c w a)) (λ nm → globM c nm w)
-        (cntOf a >>= λ k → pSym c k (wBits w))
+prD c _  (MemE w a)      = maybe (prMem c w a) Just (fltE c (MemE w a))
 prD c _  (Shift o a e)   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e) (prD c (wB a) a) (prD c (wB e) e)
 prD c nd (Un Neg a)      = prD c nd a >>= λ pa → Just (negP nd pa)
 prD c nd (Un Inv a)      = prD c nd a >>= λ pa → Just (invP nd pa)
@@ -973,9 +987,29 @@ prD c _  (Un Popcnt a)   = prD c (wB a) a >>= λ pa → Just (bitP CPop (pib c) 
 prD c _  (Un Ctz a)      = prD c (wB a) a >>= λ pa → Just (bitP CCtz (pib c) (wB a) pa)
 prD c _  (Un Clz a)      = prD c (wB a) a >>= λ pa → Just (bitP CClz (pib c) (wB a) pa)
 prD c _  (Un Sat32 a)    = prD c (wB a) a >>= λ pa → Just (satP (pib c) (wB a) pa)
-prD _ _  (Un (FpTo _) _) = Nothing
+prD c _  (Un (FpTo f) a) = fltE c (Un (FpTo f) a)
 prD _ _  (Unk _ _)       = Nothing
 {-# COMPILE AGDA2HS prD #-}
+
+prMem c w a =
+  maybe (maybe (maybe (prD c (wB a) a >>= λ pa → memP (pib c) (wBits w) (wB a) pa) Just (memIx c w a)) Just (atM c w a)) (λ nm → globM c nm w)
+        (cntOf a >>= λ k → pSym c k (wBits w))
+{-# COMPILE AGDA2HS prMem #-}
+
+prBin c nd o a b =
+  maybe (binC o >>= λ cb →
+    if fst (snd cb)
+    then (prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb → binP (pib c) cb (wB a) pa pb)
+    else (prD c (dLeft o (minI nd (wB a)) b) a >>= λ pa → prD c (minI nd (wB a)) b >>= λ pb →
+            Just (arithP (pib c) (fst cb) (minI nd (wB a)) pa pb)))
+        Just (andIn c (minI nd (wB a)) o a b)
+
+prRel c o a b =
+  relC o >>= λ os → prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb →
+    (if snd os && eqI (wB a) 1 then Nothing
+     else Just (relP (pib c) (wB a) (fst os) (snd os) pa pb))
+{-# COMPILE AGDA2HS prBin #-}
+{-# COMPILE AGDA2HS prRel #-}
 
 -- An expression, printed: all of its bits.
 -- (x & m1) & m2 is x & (m1 & m2), at the demand d: x where only the

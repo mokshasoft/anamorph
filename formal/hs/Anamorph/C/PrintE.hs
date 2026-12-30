@@ -15,7 +15,7 @@ import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd, LOr)
-  , Reg(regName, regW)
+  , Reg(MkReg, regName, regW)
   , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , ShOp(Sar, Shl, Shr)
   , UnOp(Clz, Ctz, FpTo, Inv, Neg, Popcnt, Sat32)
@@ -44,6 +44,9 @@ data P = MkP{pe :: CE, pt :: CTy, pneg :: Bool, pw :: Integer}
 data Ix = MkIx String Integer AtS
             deriving (Eq, Show)
 
+data Flt = MkFlt String Bool
+             deriving (Eq, Show)
+
 data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
                    pSym :: Integer -> Integer -> Maybe String, pPtr :: String -> Bool,
                    pAt :: String -> Integer -> Integer -> Maybe AtS,
@@ -51,7 +54,8 @@ data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
                    pIx :: Integer -> Integer -> Integer -> Maybe Ix,
                    pIxSg :: Integer -> Integer -> Integer -> Bool,
                    pSame :: String -> String -> Bool,
-                   pElem :: String -> Maybe Integer, pPTy :: String -> String}
+                   pElem :: String -> Maybe Integer, pPTy :: String -> String,
+                   pFlt :: Expr -> Maybe Flt}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -103,6 +107,20 @@ regP c r
           (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r))))
           False
           (wBits (regW r))
+
+fltP :: PCfg -> Flt -> W -> P
+fltP c (MkFlt s sg) w
+  = regP
+      (MkPCfg (pib c) (\ _ -> sg) (\ _ _ -> Nothing) (\ _ -> False)
+         (\ _ _ _ -> Nothing)
+         (\ _ _ _ -> False)
+         (\ _ _ _ -> Nothing)
+         (\ _ _ _ -> False)
+         (\ _ _ -> False)
+         (\ _ -> Nothing)
+         (\ v -> v)
+         (\ _ -> Nothing))
+      (MkReg s w)
 
 globP :: PCfg -> String -> W -> P
 globP c nm w
@@ -877,6 +895,11 @@ dLeft o nd b
         (cntOf b)
       else nd
 
+fltE :: PCfg -> Expr -> Maybe P
+fltE c e
+  = do f <- pFlt c e
+       Just (fltP c f (widthOf e))
+
 ixSub :: PCfg -> Expr -> Maybe P
 ixSub c (Const w k) = prD c (wB (Const w k)) (Const w k)
 ixSub c (RegE r) = prD c (wB (RegE r)) (RegE r)
@@ -970,10 +993,20 @@ andIn c d o a b
          pb <- prD c (wB a) b
          Just (hiP (pib c) s (wB a) pa pb)
 
-prD :: PCfg -> Integer -> Expr -> Maybe P
-prD c _ (Const w k) = Just (constP (pib c) w k)
-prD c _ (RegE r) = Just (regP c r)
-prD c nd (Bin o a b)
+prMem :: PCfg -> W -> Expr -> Maybe P
+prMem c w a
+  = maybe
+      (maybe
+         (maybe (prD c (wB a) a >>= memP (pib c) (wBits w) (wB a)) Just
+            (memIx c w a))
+         Just
+         (atM c w a))
+      (\ nm -> globM c nm w)
+      (do k <- cntOf a
+          pSym c k (wBits w))
+
+prBin :: PCfg -> Integer -> BinOp -> Expr -> Expr -> Maybe P
+prBin c nd o a b
   = maybe
       (do cb <- binC o
           if fst (snd cb) then
@@ -985,12 +1018,22 @@ prD c nd (Bin o a b)
                Just (arithP (pib c) (fst cb) (min nd (wB a)) pa pb))
       Just
       (andIn c (min nd (wB a)) o a b)
-prD c _ (Rel o a b)
+
+prRel :: PCfg -> RelOp -> Expr -> Expr -> Maybe P
+prRel c o a b
   = do os <- relC o
        pa <- prD c (wB a) a
        pb <- prD c (wB a) b
        if snd os && (==) (wB a) 1 then Nothing else
          Just (relP (pib c) (wB a) (fst os) (snd os) pa pb)
+
+prD :: PCfg -> Integer -> Expr -> Maybe P
+prD c _ (Const w k) = Just (constP (pib c) w k)
+prD c _ (RegE r) = maybe (Just (regP c r)) Just (fltE c (RegE r))
+prD c nd (Bin o a b)
+  = maybe (prBin c nd o a b) Just (fltE c (Bin o a b))
+prD c _ (Rel o a b)
+  = maybe (prRel c o a b) Just (fltE c (Rel o a b))
 prD c _ (Logic LAnd a b)
   = do pa <- prD c (wB a) a
        pb <- prD c (wB b) b
@@ -1012,7 +1055,7 @@ prD c nd (ZExt _ a)
   = if (<=) nd (wB a) then prD c nd a else
       do pa <- prD c (wB a) a
          Just (exactP (pib c) (wB a) pa)
-prD c nd (Trunc _ a) = prD c nd a
+prD c nd (Trunc w a) = maybe (prD c nd a) Just (fltE c (Trunc w a))
 prD c nd (SExt _ a)
   = if (<=) nd (wB a) then prD c nd a else
       do pa <- prD c (wB a) a
@@ -1023,16 +1066,7 @@ prD c nd (Sel x a b)
        pa <- prD c nd a
        pb <- prD c nd b
        Just (selP (pib c) nd (wB x) px pa pb)
-prD c _ (MemE w a)
-  = maybe
-      (maybe
-         (maybe (prD c (wB a) a >>= memP (pib c) (wBits w) (wB a)) Just
-            (memIx c w a))
-         Just
-         (atM c w a))
-      (\ nm -> globM c nm w)
-      (do k <- cntOf a
-          pSym c k (wBits w))
+prD c _ (MemE w a) = maybe (prMem c w a) Just (fltE c (MemE w a))
 prD c _ (Shift o a e)
   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e)
       (prD c (wB a) a)
@@ -1055,7 +1089,7 @@ prD c _ (Un Clz a)
 prD c _ (Un Sat32 a)
   = do pa <- prD c (wB a) a
        Just (satP (pib c) (wB a) pa)
-prD _ _ (Un (FpTo _) _) = Nothing
+prD c _ (Un (FpTo f) a) = fltE c (Un (FpTo f) a)
 prD _ _ (Unk _ _) = Nothing
 
 prE :: PCfg -> Expr -> Maybe P
