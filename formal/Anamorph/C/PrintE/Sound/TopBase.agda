@@ -385,7 +385,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   SubIH (Const w k) u = IHF (Const w k) u
   SubIH (RegE r) u = IHF (RegE r) u
   SubIH (MemE w a) u = IHF (MemE w a) u
-  SubIH (Shift o a b) u = IHF (Shift o a b) u
+  SubIH (Shift o a b) u = IHF (Shift o a b) u ⊗ IHF a u
   SubIH (Rel o a b) u = IHF (Rel o a b) u
   SubIH (Logic o a b) u = IHF (Logic o a b) u
   SubIH (Not a) u = IHF (Not a) u

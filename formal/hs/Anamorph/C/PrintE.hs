@@ -274,12 +274,19 @@ ptrReg (Trunc _ _) = Nothing
 ptrReg (Sel _ _ _) = Nothing
 ptrReg (Unk _ _) = Nothing
 
+shlK :: ShOp -> Expr -> Expr -> Maybe Integer
+shlK Shl a b
+  = do k <- cntOf b
+       if (<) k (wBits (widthOf a)) then Just (pow2 k) else Nothing
+shlK Shr a b = Nothing
+shlK Sar a b = Nothing
+
 mulK :: Expr -> Maybe Integer
 mulK (Const _ _) = Nothing
 mulK (RegE _) = Nothing
 mulK (MemE _ _) = Nothing
 mulK (Bin o _ b) = if isMul o then cntOf b else Nothing
-mulK (Shift _ _ _) = Nothing
+mulK (Shift o a b) = shlK o a b
 mulK (Rel _ _ _) = Nothing
 mulK (Logic _ _ _) = Nothing
 mulK (Not _) = Nothing
@@ -908,7 +915,10 @@ ixSub c (Bin o x b)
   = maybe (prD c (wB (Bin o x b)) (Bin o x b))
       (\ _ -> prD c (wB x) x)
       (mulK (Bin o x b))
-ixSub c (Shift o a b) = prD c (wB (Shift o a b)) (Shift o a b)
+ixSub c (Shift o a b)
+  = maybe (prD c (wB (Shift o a b)) (Shift o a b))
+      (\ _ -> prD c (wB a) a)
+      (mulK (Shift o a b))
 ixSub c (Rel o a b) = prD c (wB (Rel o a b)) (Rel o a b)
 ixSub c (Logic o a b) = prD c (wB (Logic o a b)) (Logic o a b)
 ixSub c (Not a) = prD c (wB (Not a)) (Not a)

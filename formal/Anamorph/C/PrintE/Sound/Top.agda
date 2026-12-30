@@ -23,7 +23,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.C.Int using (CEnv; var; load; addr)
 open import Anamorph.C.Syntax using () renaming (bits to tbits)
-open import Anamorph.C.PrintE renaming (shK to shKC; ixMul to ixMulC) using (P; MkP; Flt; MkFlt; fltE; prRel; prMem; bitP; satP; hiP; hiU; hiH; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; mulP; ixAtM; ixMuls; pixTry; pixM; pixP; isDeref; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
+open import Anamorph.C.PrintE renaming (shK to shKC; ixMul to ixMulC) using (P; MkP; Flt; MkFlt; fltE; prRel; prMem; bitP; satP; hiP; hiU; hiH; shvQ; selP; shlP; sameTy; ixWhole; ixTry; andIn; andNest; andFold; dLeft; asSigned; prP; castPE; stepP; stepJ; normOff; globM; Ix; MkIx; ixSub; memIx; ixAt; ixP; mulP; ixAtM; shlK; ixMuls; pixTry; pixM; pixP; isDeref; ixSc; mulK; atM; atR; atP; ptrReg; ptrOff; regOf; pe; pt; commonTy; promote; PCfg; MkPCfg; prE; constP; regP; binC; binP; divP; memP; cntOf; shiftP; maskOf; isAnd; shiftB; shiftVP; shiftE; wideTy; wBits; relC; relP; relQ; eqS; truthP; exactP; signedP)
 open import Anamorph.Prim using (eqI; ltI; leI; pow2; subI; modI; divI; mulI)
 open import Anamorph.C.Syntax using (CUop; CClz; CCtz; CPop; CE; PE; PVar; PStep; PCast; ELit; EGlob; EPAt; EPIx; EIx; AtS; CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; CXor; CEq; CNe; CLt; CGt; CLe; CGe; CLAnd; CLOr; CNot; CNeg; CInv; CShl; CShr; CDiv; CMod; EBin; EUn; ECast; ESel)
 open import Anamorph.C.Int using (conv; prom; common; num; cast)
@@ -968,13 +968,40 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   ixBin SMulHi x b u hx hb iht ihx (HM.Just k) () q tv hq et
   ixBin (Fp _) x b u hx hb iht ihx (HM.Just k) () q tv hq et
 
+  -- (i << k, k below the width: the index i, scaled by 2^k)
+  shlEq : ∀ B x n → (n ℕ.<ᵇ B) ≡ true → shl B x n ≡ mod2 B (+ (x ℕ.* 2 ^ n))
+  shlEq B x n e = cong (λ b → if b then mod2 B (+ (x ℕ.* 2 ^ n)) else 0) e
+
+  ixShl : ∀ a e u v s → a ∶ u → e ∶ v → IHF a u → shlK Shl a e ≡ HM.Just s → ∀ q tv → prE c a ≡ HM.Just q →
+          IM.eval (Shift Shl a e) ≡ just tv → Σ ℕ (λ xv → Ok (bits u) xv q ⊗ (tv ≡ mod2 (bits u) (+ xv ℤ.* s)))
+  ixShl a e u v s ha he iha es q tv hq et =
+    let (k , ek , es2) = hbind (cntOf e) _ es
+        (n , kn , en) = cntConst k he ek
+        (lt , es3) = hifJ (ltI k (wBits (widthOf a))) (pow2 k) s es2
+        (xv , ex , r1) = bind-just (IM.eval a) _ et
+        (n2 , en2 , r2) = map-just (IM.shOp Shl (bits (widthOf a)) xv) (IM.eval e) r1
+        nn = just-inj (trans (sym en2) en)
+        ltb = trans (sym (ltW (widthOf a) n)) (subst (λ K → ltI K (wBits (widthOf a)) ≡ true) kn lt)
+        Bu = cong bits (widthOf-sound ha)
+    in xv , iha xv q ex hq ,
+       trans (sym r2) (trans (cong (shl (bits (widthOf a)) xv) nn) (trans (shlEq (bits (widthOf a)) xv n ltb)
+         (cong₂ (λ B K → mod2 B K) Bu (trans (ℤP.pos-* xv (2 ^ n)) (cong (λ K → + xv ℤ.* K) (trans (cong pow2 (sym kn)) es3))))))
+
+  ixSh : ∀ o a e u v → a ∶ u → e ∶ v → IHF (Shift o a e) u → IHF a u → ∀ mk → shlK o a e ≡ mk → ∀ q tv →
+         HP.maybe (prE c (Shift o a e)) (λ _ → prE c a) mk ≡ HM.Just q → IM.eval (Shift o a e) ≡ just tv →
+         Σ ℕ (λ xv → Ok (bits u) xv q ⊗ (tv ≡ mod2 (bits u) (+ xv ℤ.* HP.maybe (+ 1) HP.id mk)))
+  ixSh o a e u v ha he iht iha HM.Nothing ek q tv hq et = ixDef {Shift o a e} {u} (tShift ha he) iht q tv hq et
+  ixSh Shl a e u v ha he iht iha (HM.Just s) ek q tv hq et = ixShl a e u v s ha he iha ek q tv hq et
+  ixSh Shr a e u v ha he iht iha (HM.Just s) () q tv hq et
+  ixSh Sar a e u v ha he iht iha (HM.Just s) () q tv hq et
+
   ixSubOk : ∀ {t u} → t ∶ u → SubIH t u → ∀ q tv → ixSub c t ≡ HM.Just q → IM.eval t ≡ just tv →
             Σ ℕ (λ xv → Ok (bits u) xv q ⊗ (tv ≡ mod2 (bits u) (+ xv ℤ.* ixSc t)))
   ixSubOk (tBin {o} {x} {b} hx hb) (iht , ihx) q tv hq et = ixBin o x b _ hx hb iht ihx (mulK (Bin o x b)) refl q tv hq et
   ixSubOk hh@(tConst lt) ih q tv hq et = ixDef hh ih q tv hq et
   ixSubOk hh@(tReg) ih q tv hq et = ixDef hh ih q tv hq et
   ixSubOk hh@(tMem h) ih q tv hq et = ixDef hh ih q tv hq et
-  ixSubOk hh@(tShift ha hc) ih q tv hq et = ixDef hh ih q tv hq et
+  ixSubOk (tShift {o} {a} {e} ha hc) (iht , iha) q tv hq et = ixSh o a e _ _ ha hc iht iha (shlK o a e) refl q tv hq et
   ixSubOk hh@(tRel ha hb) ih q tv hq et = ixDef hh ih q tv hq et
   ixSubOk hh@(tLogic ha hb) ih q tv hq et = ixDef hh ih q tv hq et
   ixSubOk hh@(tNot ha) ih q tv hq et = ixDef hh ih q tv hq et
@@ -1040,7 +1067,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   subF (tConst lt) ih = ih
   subF tReg ih = ih
   subF (tMem h) ih = ih
-  subF (tShift ha hc) ih = ih
+  subF (tShift ha hc) (iht , iha) = iht
   subF (tRel ha hb) ih = ih
   subF (tLogic ha hb) ih = ih
   subF (tNot ha) ih = ih
@@ -1533,7 +1560,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   subIH hh@(tConst lt) = full hh (prD-ok hh)
   subIH hh@(tReg) = full hh (prD-ok hh)
   subIH hh@(tMem h) = full hh (prD-ok hh)
-  subIH hh@(tShift ha hc) = full hh (prD-ok hh)
+  subIH hh@(tShift ha hc) = full hh (prD-ok hh) , full ha (prD-ok ha)
   subIH hh@(tRel ha hb) = full hh (prD-ok hh)
   subIH hh@(tLogic ha hb) = full hh (prD-ok hh)
   subIH hh@(tNot ha) = full hh (prD-ok hh)
