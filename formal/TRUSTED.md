@@ -57,15 +57,18 @@ the library; there is none. Each entry says how it is tested.
   call the extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
   Hexagon 60) and the property tests.
 
-- **The frames of (2) as Frame.hs rewrites them.** framePass (all three
+- **The frames of (2) as they are printed.** framePass (all three
   steps, `framePassA`) is proved; a frame of (2) (on the shared stack: one
   an address of whose incoming arguments or home area escapes,
   Frame.hs's `argEscapes`, a superset of the Agda's `homeEdge`; one step
-  3's check refuses; and their callers) the theorem keeps as it is. Frame.hs still rewrites such a frame outside
-  the theorem: saves hidden, calls given stack arguments, incoming slots
-  read as parameters, results taken back (plan 0.16, fork G3, open:
-  kept as the theorem says, a save reads a register with no C value).
-  Tested by the round trips.
+  3's check refuses; and their callers) the whole program's
+  theorem keeps as it is. What runs is `framePassA` with the frame's saves
+  as its only regions, where step 3's check takes it, and Frame.hs's own
+  rewrite in Haskell where it does not (in the corpus on 2026-12-29: x86
+  42 frames, C28x 12, Hexagon 2, ARM and A32 none). Either way outside
+  the whole program's theorem: the saves hidden, and the stack arguments
+  and results given and taken back in the printing. Tested by the round
+  trips.
 
 ## The machine: premises of the theorems
 
@@ -885,6 +888,16 @@ that lists it, else the default); a value they do not list, with no
 default, goes nowhere (the run is cut). The statements' meaning is `core/Disasm/IR/Eval.hs`'s on the
 typed IR, with the register file a parameter.
 
+**An unspecified value has no meaning, so the theorems are silent after
+one.** `Unk`, which the lifters write for a value the manual leaves
+unspecified (a flag after some shifts) and for a fault (a division whose
+quotient does not fit), evaluates to nothing: a statement that needs one
+has no step, and a run that reaches it does not exist for the theorems. Of
+the first 405 x86 functions of the corpus, 50 (12%) had no run at all
+(2026-12-24): of those the theorems hold, and say nothing. The machine does
+go on there, with some value. Tested only, by the round trips; giving `Unk`
+a meaning is plan 0.18's.
+
 What a call does is a relation, the `World`: which end states and events a
 call may give (`done`), and which events it may give before it is cut
 inside (`cut`), from the value of its target, its arguments' registers and
@@ -955,10 +968,9 @@ listed; and a function's results are among what a call to it clobbers.
 
 - What propagation gives where its checks fail: the function as it was,
   which needs no proof but the identity (not written down).
-- The frame's steps after the dead frame addresses (`Frame.hs`: the slots
-  as variables, the hidden saves, the stack
-  arguments and `got`), and the pointers (`Pointers.hs`, typing for the
-  printer: section 4). Where a
+- The frames of (2) in the whole program as they are printed (above, "The
+  Haskell that is modelled"), and the pointers (`Pointers.hs`, typing for
+  the printer). Where a
   function's code ends (`functionCode`, with its table bounds).
 - The rest of the printer (section 4, C6): statements' layout, the
   declarations themselves, and what the expression printer does not print

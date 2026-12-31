@@ -384,8 +384,8 @@ Haskell; run it after a change there and commit `formal/hs` with it.
   (`Anamorph.C.PrintE`, `Anamorph.C.PrintS`), against a semantics of the C
   subset that clang and Cerberus were run against
   (`tools/cint-agrees.py`, `cstmt-agrees.py`, `cctl-agrees.py`).
-- **Not proved:** the lifters and decoders, and calls as printed (plan
-  0.18); the frames plan 0.19 names; notes and `replace` (plan 0.17).
+- **Not proved:** the lifters and decoders, calls as printed, and any run
+  that reaches a value the manual leaves unspecified (plan 0.18); the frames plan 0.19 names; notes and `replace` (plan 0.17).
 - **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate
   or a pragma that turns a check off fails `check.sh`.
 - **Checking cost.** Agda runs under a memory cap, and no module may take

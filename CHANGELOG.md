@@ -12,8 +12,9 @@ One entry for each plan merged into `main`, newest first. Each plan's file in
   printer; the C subset's semantics is checked against clang and Cerberus.
 - A frame whose address escapes is on one shared stack in the C;
   `--no-object-bounds` drops the premise that a pointer stays in its object.
-- What the proofs trust is `formal/TRUSTED.md`. Not in it: the lifters and
-  the printed calls (plan 0.18), some frame-pointer frames (0.19).
+- What the proofs trust is `formal/TRUSTED.md`. Not proved: the
+  lifters, the printed calls, runs that reach an unspecified value (plan
+  0.18), some frame-pointer frames (0.19).
 
 ## Plan 0.9 (2026-12-18): from the C back to an image
 

@@ -33,53 +33,53 @@ Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| lift | 19 | 7 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 54 |
+| lift | 19 | 8 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 55 |
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 7 | 59 |
-| pass | 16 | 5 |  | 4 |  | 3 | 4 | 2 |  | 1 |  | 11 | 46 |
+| pass | 16 | 6 |  | 4 |  | 3 | 4 | 2 |  | 1 |  | 12 | 48 |
 | struct |  |  |  | 3 |  |  |  |  |  |  |  |  | 3 |
 | print | 6 | 1 |  | 12 | 3 | 6 |  | 3 | 1 |  |  | 3 | 35 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 9 | 6 | 3 | 2 | 9 | 2 |  |  |  |  |  |  | 31 |
-| all | 67 | 31 | 22 | 26 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 22 | 237 |
+| all | 67 | 33 | 22 | 27 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 24 | 242 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 18 | 10 | 1 | 4 | 3 | 4 | 1 | 3 | 1 |  |  |  | 45 |
+| missing | 18 | 11 | 1 | 4 | 3 | 4 | 1 | 3 | 1 |  |  | 1 | 47 |
 | assume | 14 | 7 | 9 | 4 | 7 | 6 | 2 |  | 3 |  |  | 14 | 66 |
 | width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 2 | 43 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
-| order | 4 |  | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 12 |
+| order | 4 | 1 | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 13 |
 | unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  |  | 10 |
-| undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  | 1 | 7 |
+| undefined | 2 | 2 |  | 2 |  | 1 |  |  |  |  |  | 2 | 9 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 31 | 22 | 26 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 22 | 237 |
+| all | 67 | 33 | 22 | 27 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 24 | 242 |
 
 What they say:
 
-- The lifters have the most (54), just ahead of what crosses a call (52):
+- The lifters have 55, just behind what crosses a call (59):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 131 of the 210 are in the generic part (all but `lift` and
+  rest, 156 of the 242 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 115. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 120. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found most of the widths
-  and signs (17 of 39), and those are 17 of the 42 they found. The CPU
+  and signs (18 of 43), and those are 18 of the 49 they found. The CPU
   found lifter bugs (18 of 22; the others a rewrite loop and three in the
   tests' own random cases). The round trips found most cases not
-  handled (31 of 43). Real images (use, image) found where functions begin
+  handled (32 of 47). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
 - A guess taken as a fact (`unknown`, 10) is mostly in what crosses a call
   (6), found by the round trips, the surveys and the images: never by a
   property or the CPU, whose programs have no code that is not lifted and
   no callers that are not known.
-- One thing decided in two places (`twice`, 5): three of them came with
+- One thing decided in two places (`twice`, 7): three of them came with
   `replace`, the C printed with one analysis and the image checked with
   another.
 - The structurer had 3, all found by the property of random trees; no
@@ -90,7 +90,10 @@ What they say:
   in the generic part. A new architecture now finds mostly its own bugs:
   the core is close to general, though A32 and Hexagon have had no random
   programs yet.
-- The test programs and the harness are 26: a round trip is code too, and
+- The proofs (`proof`, 24) found bugs in code every round trip passed: 12 in
+  the passes, 7 in what crosses a call. 14 are a wrong assumption, one
+  the tests shared with the code.
+- The test programs and the harness are 31: a round trip is code too, and
   wrong in the same ways (a width, a name, an unspecified order), and in
   assuming where an interrupt can come (three of plan 0.10's eight).
 
