@@ -952,9 +952,19 @@ widthsOK : PropCfg → List Block → Bool
 widthsOK cfg bs = all (λ b → all (oneWidth cfg) (blockRegs b)) bs
 {-# COMPILE AGDA2HS widthsOK #-}
 
--- The virtual registers the function assigns.
+-- Each name once, the first of each kept.
+once : List String → List String → List String
+once _    []       = []
+once seen (x ∷ xs) = if elem x seen then once seen xs else x ∷ once (x ∷ seen) xs
+{-# COMPILE AGDA2HS once #-}
+
+-- The virtual registers the function assigns, each once: every register an
+-- expression reads is looked for among them, and a function has far fewer
+-- of them than assignments (an image's unused bytes, zeros, are thousands
+-- of instructions on x86, each assigning the same few). The proofs ask
+-- nothing of the list.
 assigned : PropCfg → List Block → List String
-assigned cfg bs = filter (pcVirtual cfg) (concatMap (λ b → concatMap setNames (bStmts b)) bs)
+assigned cfg bs = once [] (filter (pcVirtual cfg) (concatMap (λ b → concatMap setNames (bStmts b)) bs))
 {-# COMPILE AGDA2HS assigned #-}
 
 -- A block given reads none of them, and assigns no virtual register.

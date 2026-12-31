@@ -883,10 +883,16 @@ oneWidth cfg r
 widthsOK :: PropCfg -> [Block] -> Bool
 widthsOK cfg bs = all (\ b -> all (oneWidth cfg) (blockRegs b)) bs
 
+once :: [String] -> [String] -> [String]
+once _ [] = []
+once seen (x : xs)
+  = if elem x seen then once seen xs else x : once (x : seen) xs
+
 assigned :: PropCfg -> [Block] -> [String]
 assigned cfg bs
-  = filter (pcVirtual cfg)
-      (concatMap (\ b -> concatMap setNames (bStmts b)) bs)
+  = once []
+      (filter (pcVirtual cfg)
+         (concatMap (\ b -> concatMap setNames (bStmts b)) bs))
 
 isRetE :: Reg -> Expr -> Bool
 isRetE _ (Const _ _) = False
