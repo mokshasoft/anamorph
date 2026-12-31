@@ -88,6 +88,9 @@ data CE : Set where
   -- pointer to it: the address bits, the index and the scale (the size of
   -- what it points at, in address units): v[i]
   EPIx : String → Integer → CE → Integer → CTy → CE
+  -- a value the decompiler does not know, of the type: unknown("what")
+  -- (fwdec.h's, which stops the program): it has no value
+  EUnk : String → CTy → CE
   -- a cast to a declared type
   ECast : CTy → CE → CE
   EBin  : COp → CE → CE → CE

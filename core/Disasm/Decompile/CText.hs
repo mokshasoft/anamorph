@@ -10,6 +10,7 @@
 module Disasm.Decompile.CText
   ( ceText
   , peText
+  , renameVars
   , tyText
   ) where
 
@@ -18,7 +19,7 @@ import           Numeric (showHex)
 
 import           Anamorph.C.Syntax
   ( AtS(ADeref, AFld, AIdx)
-  , CE(EBin, ECast, EGlob, EIx, ELit, EPAt, EPIx, EPVar, ELoad, ESel, EUn, EVar)
+  , CE(EBin, ECast, EGlob, EIx, ELit, EPAt, EPIx, EPVar, ELoad, ESel, EUn, EUnk, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
           CSub, CXor, CMulHi, CShv )
@@ -31,6 +32,22 @@ import           Anamorph.C.Syntax
 -- | The text of a C expression of the formal printer (Anamorph.C.Syntax),
 -- where int has ib bits: every operation in parentheses, each literal with
 -- the suffix that gives it its type.
+-- | The expression with its variables renamed (a control register read by
+-- its getter, whose text names it as a variable does).
+renameVars :: (String -> String) -> CE -> CE
+renameVars f = go
+  where
+    go e = case e of
+      EVar v t            -> EVar (f v) t
+      ELoad t a           -> ELoad t (go a)
+      EIx s k i sc n a t  -> EIx s k (go i) sc n a t
+      EPIx s k i n t      -> EPIx s k (go i) n t
+      ECast t a           -> ECast t (go a)
+      EBin o a b          -> EBin o (go a) (go b)
+      EUn o a             -> EUn o (go a)
+      ESel c a b          -> ESel (go c) (go a) (go b)
+      _                   -> e
+
 ceText :: Integer -> CE -> String
 ceText ib e = strip (ceIn ib e)
 
@@ -58,6 +75,8 @@ ceIn ib e = case e of
     AFld f -> v ++ "->" ++ f
   EIx v _ i _ _ s _ -> v ++ "[" ++ strip (ceIn ib i) ++ "]" ++ (case s of { AFld f -> '.' : f; _ -> "" })
   EPIx v _ i _ _ -> v ++ "[" ++ strip (ceIn ib i) ++ "]"
+  -- (fwdec.h's: it stops the program)
+  EUnk w _ -> "unknown(" ++ show w ++ ")"
   ELoad t a -> "*(" ++ (if usesSp0 a then "" else "volatile ") ++ tyText t ++ " *)(" ++ strip (ceIn ib a) ++ ")"
   ECast t a -> "(" ++ tyText t ++ ")" ++ ceIn ib a
   -- (the high half of a product: fwdec.h's helpers, of the values and the width)
@@ -111,6 +130,7 @@ usesSp0 e = case e of
   EPAt v _ _ _ _ -> v == "sp0"
   EIx _ _ i _ _ _ _ -> usesSp0 i
   EPIx v _ i _ _ -> v == "sp0" || usesSp0 i
+  EUnk _ _ -> False
   ELoad _ a -> usesSp0 a
   ECast _ a -> usesSp0 a
   EBin _ a b -> usesSp0 a || usesSp0 b

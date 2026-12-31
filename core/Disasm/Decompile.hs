@@ -41,7 +41,7 @@ import qualified Anamorph.Flow.Pipeline as PL
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (listToMaybe, mapMaybe)
+import           Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -611,8 +611,11 @@ decompileWith isa sem img valid prog entry =
         TTIf c _ _   -> T.regsOf c
         TTSwitch e _ -> T.regsOf e
         _            -> []
-      -- (sp0 is declared so: 'frameStorage')
-      varBits v | v == "sp0" = rmAddrBits rm
+      -- (sp0 is declared so, 'frameStorage': of the width the typed IR
+      -- gives it, the stack pointer's, which on the C28x (16 bits) is not
+      -- the address's (22); else of the address's)
+      sp0Bits = fromMaybe (rmAddrBits rm) (rmSP rm >>= \sp -> T.someBits <$> M.lookup sp (rmRegs rm))
+      varBits v | v == "sp0" = sp0Bits
                 | otherwise  = M.findWithDefault (error ("no width for " ++ v)) v widths
       retType  = case retsOf entry of
                    [r]     -> stypeHere (passedKind rm r) (varBits r)
@@ -637,7 +640,7 @@ decompileWith isa sem img valid prog entry =
       -- a frame whose address escapes stays memory: give it storage
       frameDecl
         | pShared prog = sharedDecl
-        | otherwise = frameStorage (rmAddrBits rm) unitBits (rmStackDown rm) (frSpRange frame)
+        | otherwise = frameStorage sp0Bits unitBits (rmStackDown rm) (frSpRange frame)
                         ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
       -- The program's stack is the shared stack, laid out as the machine's
       -- (plan 0.16, item 5): the stack pointer on entry is what the caller
@@ -647,7 +650,7 @@ decompileWith isa sem img valid prog entry =
         | frEscaped frame || any telling (concatMap bStmts bs3) =
             [ "extern uint" ++ show unitBits ++ "_t stack_[];"
             , "extern volatile " ++ ctype (rmAddrBits rm) ++ " stack_sp;"
-            , ctype (rmAddrBits rm) ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack: "
+            , ctype sp0Bits ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack: "
                 ++ M.findWithDefault "not its frame, it tells a callee on it where that one's starts" entry (pWhy prog) ++ " */"
             -- past the whole frame, as the machine's stack pointer is at
             -- its farthest: what interrupts it (or what it calls before it
@@ -667,7 +670,7 @@ decompileWith isa sem img valid prog entry =
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed
           pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits known (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
-          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known []
+          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known [] Nothing
           loaded e = placeOf rm entry (`M.member` pointers) e >>= (`M.lookup` solved)
           pointers = M.fromList [ (v, l) | (Var f v, l) <- M.toList solved, f == entry ]
           -- declared signed: the variables mostly read that way

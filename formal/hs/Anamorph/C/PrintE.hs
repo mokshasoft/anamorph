@@ -2,7 +2,7 @@ module Anamorph.C.PrintE where
 
 import           Anamorph.C.Syntax
   ( AtS(ADeref, AFld, AIdx)
-  , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPIx, EPVar, ESel, EUn, EVar)
+  , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPIx, EPVar, ESel, EUn, EUnk, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CMulHi, CNe, COr,
           CShl, CShr, CShv, CSub, CXor )
@@ -44,6 +44,9 @@ data P = MkP{pe :: CE, pt :: CTy, pneg :: Bool, pw :: Integer}
 data Ix = MkIx String Integer AtS
             deriving (Eq, Show)
 
+data IxB = MkIxB Integer Integer
+             deriving (Eq, Show)
+
 data Flt = MkFlt String Bool
              deriving (Eq, Show)
 
@@ -55,7 +58,7 @@ data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
                    pIxSg :: Integer -> Integer -> Integer -> Bool,
                    pSame :: String -> String -> Bool,
                    pElem :: String -> Maybe Integer, pPTy :: String -> String,
-                   pFlt :: Expr -> Maybe Flt}
+                   pFlt :: Expr -> Maybe Flt, pIxB :: Integer -> Integer -> Maybe IxB}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -119,7 +122,8 @@ fltP c (MkFlt s sg) w
          (\ _ _ -> False)
          (\ _ -> Nothing)
          (\ v -> v)
-         (\ _ -> Nothing))
+         (\ _ -> Nothing)
+         (\ _ _ -> Nothing))
       (MkReg s w)
 
 globP :: PCfg -> String -> W -> P
@@ -300,41 +304,60 @@ mulK (Unk _ _) = Nothing
 ixSc :: Expr -> Integer
 ixSc t = maybe 1 id (mulK t)
 
+signedP :: Integer -> Integer -> P -> P
+signedP ib n a
+  = MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
+
+ixIdx :: Integer -> Integer -> P -> P
+ixIdx ib aw (MkP e t ng w)
+  = if not ng && (<) w aw || not (cTyW aw || (==) aw 64) then
+      MkP e t ng w else signedP ib aw (MkP e t ng w)
+
+ixQ ::
+    PCfg ->
+      W ->
+        Integer ->
+          Integer -> Integer -> String -> CE -> Integer -> AtS -> P
+ixQ c w k aw sc nm e o s
+  = if pIxSg c k sc (wBits w) then
+      MkP (EIx nm aw e sc o s (Ty True (wBits w)))
+        (promote (pib c) (Ty True (wBits w)))
+        True
+        (wBits w)
+      else
+      MkP (EIx nm aw e sc o s (Ty False (wBits w)))
+        (promote (pib c) (Ty False (wBits w)))
+        False
+        (wBits w)
+
 ixP ::
     PCfg ->
       W ->
         Integer -> Integer -> Integer -> String -> P -> Integer -> AtS -> P
 ixP c w k aw sc nm i o s
-  = if pIxSg c k sc (wBits w) then
-      MkP (EIx nm aw (pe i) sc o s (Ty True (wBits w)))
-        (promote (pib c) (Ty True (wBits w)))
-        True
-        (wBits w)
-      else
-      MkP (EIx nm aw (pe i) sc o s (Ty False (wBits w)))
-        (promote (pib c) (Ty False (wBits w)))
-        False
-        (wBits w)
+  = ixQ c w k aw sc nm (pe (ixIdx (pib c) aw i)) o s
 
 isDeref :: AtS -> Bool
 isDeref ADeref = True
 isDeref (AIdx _) = False
 isDeref (AFld _) = False
 
-pixP :: PCfg -> Reg -> W -> Integer -> P -> P
-pixP c r w sc i
+pixQ :: PCfg -> Reg -> W -> Integer -> CE -> P
+pixQ c r w sc e
   = if pAtSg c (regName r) 0 (wBits w) then
-      MkP
-        (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty True (wBits w)))
+      MkP (EPIx (regName r) (wBits (regW r)) e sc (Ty True (wBits w)))
         (promote (pib c) (Ty True (wBits w)))
         True
         (wBits w)
       else
-      MkP
-        (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty False (wBits w)))
+      MkP (EPIx (regName r) (wBits (regW r)) e sc (Ty False (wBits w)))
         (promote (pib c) (Ty False (wBits w)))
         False
         (wBits w)
+
+pixP :: PCfg -> Reg -> W -> Integer -> P -> P
+pixP c r w sc i
+  = pixQ c r w sc (pe (ixIdx (pib c) (wBits (regW r)) i))
 
 ptrOff :: Expr -> Integer
 ptrOff (Const _ _) = 0
@@ -395,6 +418,7 @@ litOf (ELoad _ _) = Nothing
 litOf (EGlob _ _) = Nothing
 litOf (EPVar _ _) = Nothing
 litOf (EPAt _ _ _ _ _) = Nothing
+litOf (EUnk _ _) = Nothing
 litOf (EPIx _ _ _ _ _) = Nothing
 litOf (EIx _ _ _ _ _ _ _) = Nothing
 litOf (ECast _ _) = Nothing
@@ -572,10 +596,6 @@ shiftE ib o n nc Nothing Nothing ma mc
   = do a <- ma
        c <- mc
        Just (shvQ ib o n nc a c)
-
-signedP :: Integer -> Integer -> P -> P
-signedP ib n a
-  = MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
 
 truthP :: Integer -> CE -> P
 truthP ib e = MkP e (intT ib) False 1
@@ -930,7 +950,7 @@ ixSub c (Sel x a b) = prD c (wB (Sel x a b)) (Sel x a b)
 ixSub c (Unk w s) = prD c (wB (Unk w s)) (Unk w s)
 
 memIx :: PCfg -> W -> Expr -> Maybe P
-memIx c w (Const _ _) = Nothing
+memIx c w (Const v k) = pIxB c k (wBits w) >>= cstB c w v k
 memIx c w (RegE _) = Nothing
 memIx c w (MemE _ _) = Nothing
 memIx c w (Bin o t b)
@@ -1100,7 +1120,10 @@ prD c _ (Un Sat32 a)
   = do pa <- prD c (wB a) a
        Just (satP (pib c) (wB a) pa)
 prD c _ (Un (FpTo f) a) = fltE c (Un (FpTo f) a)
-prD _ _ (Unk _ _) = Nothing
+prD c _ (Unk _ s)
+  = Just
+      (MkP (EUnk s (Ty False 64)) (promote (pib c) (Ty False 64)) False
+         64)
 
 prE :: PCfg -> Expr -> Maybe P
 prE c e = prD c (wB e) e
@@ -1109,6 +1132,32 @@ andFold :: PCfg -> Integer -> Expr -> Integer -> W -> Maybe P
 andFold c d x k w
   = do px <- prD c (dLeft And d (Const w k)) x
        Just (arithP (pib c) CAnd d px (constP (pib c) w k))
+
+cstAt ::
+      PCfg -> W -> W -> Integer -> Integer -> Integer -> Ix -> Maybe P
+cstAt c w v kb sc jj (MkIx nm o s)
+  = Just
+      (ixP c w kb (wBits v) sc nm
+         (exactP (pib c) (wBits v) (constP (pib c) v jj))
+         o
+         s)
+
+jOk :: Integer -> Integer -> Integer -> Integer -> Bool
+jOk aw sz kb k
+  = ((<=) 0 (divI ((-) k kb) sz) &&
+       (<) (divI ((-) k kb) sz) (pow2 aw))
+      && (==) ((+) kb ((*) (divI ((-) k kb) sz) sz)) k
+
+mOk :: Integer -> Integer -> Integer -> Bool
+mOk aw sz sc
+  = ((<=) 0 (divI sc sz) && (<) (divI sc sz) (pow2 aw)) &&
+      (==) ((*) (divI sc sz) sz) sc
+
+cstB :: PCfg -> W -> W -> Integer -> IxB -> Maybe P
+cstB c w v k (MkIxB kb sc)
+  = if jOk (wBits v) sc kb k then
+      pIx c kb sc (wBits w) >>= cstAt c w v kb sc (divI ((-) k kb) sc)
+      else Nothing
 
 ixAt :: PCfg -> W -> Integer -> Integer -> Expr -> Ix -> Maybe P
 ixAt c w k aw t (MkIx nm o s)
@@ -1137,10 +1186,60 @@ ixMuls c w k aw t
   = maybe (maybe (ixMul c w k aw t 8) Just (ixMul c w k aw t 4)) Just
       (ixMul c w k aw t 2)
 
+offI :: Integer -> Integer -> W -> Integer -> P -> P
+offI ib aw v jj (MkP e t ng w)
+  = addP aw (MkP e t ng w) (constP ib v jj)
+
+offMI :: Integer -> Integer -> W -> Integer -> Integer -> P -> P
+offMI ib aw v m jj (MkP e t ng w)
+  = addP aw (mulP aw (MkP e t ng w) (constP ib v m)) (constP ib v jj)
+
+ixOffAt ::
+        PCfg ->
+          W ->
+            Integer -> Integer -> Expr -> Integer -> Integer -> Ix -> Maybe P
+ixOffAt c w kb aw t sz jj (MkIx nm o s)
+  = do i <- ixSub c t
+       Just
+         (ixP c w kb aw sz nm
+            (exactP (pib c) aw (offI (pib c) aw (widthOf t) jj i))
+            o
+            s)
+
+ixOffAtM ::
+         PCfg ->
+           W ->
+             Integer ->
+               Integer -> Expr -> Integer -> Integer -> Integer -> Ix -> Maybe P
+ixOffAtM c w kb aw t sz m jj (MkIx nm o s)
+  = do i <- ixSub c t
+       Just
+         (ixP c w kb aw sz nm
+            (exactP (pib c) aw (offMI (pib c) aw (widthOf t) m jj i))
+            o
+            s)
+
+ixOffOk ::
+        Integer -> Integer -> Integer -> Integer -> Integer -> Bool
+ixOffOk aw sz sc kb k = jOk aw sz kb k && mOk aw sz sc
+
+ixOffB :: PCfg -> W -> Integer -> Integer -> Expr -> IxB -> Maybe P
+ixOffB c w k aw t (MkIxB kb sz)
+  = if ixOffOk aw sz (ixSc t) kb k then
+      do ix <- pIx c kb sz (wBits w)
+         if (==) (ixSc t) sz then
+           ixOffAt c w kb aw t sz (divI ((-) k kb) sz) ix else
+           ixOffAtM c w kb aw t sz (divI (ixSc t) sz) (divI ((-) k kb) sz) ix
+      else Nothing
+
+ixOff :: PCfg -> W -> Integer -> Integer -> Expr -> Maybe P
+ixOff c w k aw t = pIxB c k (wBits w) >>= ixOffB c w k aw t
+
 ixTry :: PCfg -> W -> Integer -> Expr -> Maybe P
 ixTry c w k t
   = maybe
-      (maybe (ixMuls c w k (wB t) t) (ixWhole c w k (wB t) t)
+      (maybe (maybe (ixOff c w k (wB t) t) Just (ixMuls c w k (wB t) t))
+         (ixWhole c w k (wB t) t)
          (pIx c k 1 (wBits w)))
       (ixAt c w k (wB t) t)
       (pIx c k (ixSc t) (wBits w))

@@ -12,7 +12,7 @@
 -- Virtual registers, which the lifter uses to carry state from one
 -- instruction to the next:
 --
---  * @cmp.w@ (8 bits): the width, 16 or 32, of the last compare or
+--  * @cmp.w@ (16 bits): the width, 16 or 32, of the last compare or
 --    flag-setting result; @cmp.lhs@, @cmp.rhs@ (32 bits): its operands,
 --    zero-extended. They give N and Z, as @lhs < rhs@ and @lhs == rhs@.
 --  * @cmp.c@ (1 bit): the carry; after a subtraction, 1 for no borrow. It
@@ -21,7 +21,7 @@
 --    old one is stored.) A conditional branch is read from these
 --    ("Disasm.ISA.C28x.Cond").
 --  * @cmp.v@ (1 bit): the overflow flag, set until a condition tests it
---    (@cmp.vwas@ is what that condition saw); @cmp.ovc@ (8 bits, of which the
+--    (@cmp.vwas@ is what that condition saw); @cmp.ovc@ (16 bits, of which the
 --    CPU has 6): the overflow counter, signed.
 --  * @cmp.fl@, @cmp.fr@ (32 bits): the operands of the FPU's last compare, as
 --    floats; they give its flags NF and ZF. (A value loaded is compared with
@@ -29,8 +29,8 @@
 --    (1 bit): the FPU's test flag. MOVST0 moves them to N and Z; then @cmp.w@
 --    is 1 and @cmp.lhs@, @cmp.rhs@ are floats.
 --  * @cmp.tc@ (1 bit): the test/control flag (TBIT).
---  * @sxm@ (1 bit): sign-extension mode; @pm@ (8 bits): the product shift;
---    @ovm@ (1 bit): overflow mode, in which ACC saturates; @arp@ (8 bits, of
+--  * @sxm@ (1 bit): sign-extension mode; @pm@ (16 bits): the product shift;
+--    @ovm@ (1 bit): overflow mode, in which ACC saturates; @arp@ (16 bits, of
 --    which the CPU has 3): the auxiliary register that @*@ means, which is
 --    the last one an access went through.
 --  * @cmp.q@ (32 bits): scratch, for a result that is set after the registers
@@ -100,7 +100,7 @@ xar n = r32 ("XAR" ++ show n)
 ar :: Integer -> Reg 'W16
 ar n = r16 ("AR" ++ show n)
 
-cmpW, pm, ovc, arp :: Reg 'W8
+cmpW, pm, ovc, arp :: Reg 'W16
 arp = reg "arp"
 ovc = reg "cmp.ovc"
 cmpW = reg "cmp.w"
@@ -130,7 +130,7 @@ regBits :: String -> Int
 regBits n
   | n `elem` ["AL", "AH", "PL", "PH", "T", "TL", "SP", "DP", "IER", "IFR", "ST1", "DBGIER"] || take 2 n == "AR" = 16
   | n `elem` ["cmp.tc", "sxm", "ovm", "cmp.c", "cmp.cnew", "cmp.v", "cmp.vwas", "cmp.ftf"] = 1
-  | n `elem` ["cmp.w", "cmp.ovc", "pm", "arp"] = 8
+  | n `elem` ["cmp.w", "cmp.ovc", "pm", "arp"] = 16
   | otherwise = 32
 
 -- | A register by name, at its width.

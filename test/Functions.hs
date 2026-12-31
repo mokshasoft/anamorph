@@ -167,7 +167,7 @@ functionTests = testGroup "whole functions"
     -- a pointer stays in its object), so its stack argument is a parameter
     -- like any, passed as one, and no frame is on a shared stack.
     together "a parameter only passed on, on the stack" stackArg
-      ["sub_8000000(volatile uint32_t *r0, uint32_t r1)", "sub_8000040(r0, r1 & 0xffff)", "uint16_t stk_0)", "return stk_0;"] ["r1 = 0", "stack_sp"]
+      ["sub_8000000(volatile uint32_t *r0, uint32_t r1)", "sub_8000040(r0, (uint16_t)r1)", "uint16_t stk_0)", "return stk_0;"] ["r1 = 0", "stack_sp"]
   , -- push {lr}; sub sp,#12; ldr r2,[sp,#16]; str r2,[sp]; bl (ldr r0,[sp]; bx lr); add sp,#12; pop {pc}
     -- Nothing calls it, so the registers before the stack are parameters too.
     check "a stack argument passed on as a stack argument" 0
@@ -186,7 +186,7 @@ functionTests = testGroup "whole functions"
   , -- push {r4,r5,r6,lr}; lsr.w r1,r5,r4; blx r3; pop {r4,r5,r6,pc}
     check "an argument of a call through a pointer has its register's width" 0
       [[0xB570, 0xFA25, 0xF104, 0x4798, 0xBD70]]
-      ["(uint32_t)shr64("] []
+      ["fw_shr(r5, r4 & 0xff, 32)"] []
   , -- push {lr}; sub sp,#12; str r3,[sp]; blx r3; add sp,#12; pop {pc}
     -- A call through a pointer passes the stack arguments some function of
     -- the program takes, the widest at each offset: here none (its only
@@ -266,7 +266,7 @@ functionTests = testGroup "whole functions"
         _ -> property False
     -- ldr r2,[r1,r0,lsl #2]; movs r1,#8; loop: adds r2,r2,r0; subs r1,#1; bne loop; mov r0,r2; bx lr
   , check "a count in a register that held a pointer is no pointer" 0 [[0xF851, 0x2020, 0x2108, 0x1812, 0x3901, 0xD1FC, 0x4610, 0x4770]]
-      ["volatile uint32_t *r1", "r1[r0]", "r1_2 = 8;"] ["*)8"]
+      ["volatile uint32_t *r1", "r1[(int32_t)r0]", "r1_2 = 8;"] ["*)8"]
     -- bx lr | .word 0x08000081 | movs r0,#1; bx lr: the third only reached through the word
   , testProperty "a function only reached through its address in data is one" $ once $
       let fs = functionsOf (analyse isa (image [[0x4770], [0x0081, 0x0800], [0x2001, 0x4770]]) [])

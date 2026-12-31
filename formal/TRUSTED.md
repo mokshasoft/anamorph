@@ -797,7 +797,10 @@ supply:
   says; a pointer variable points at what `pAt`/`pElem` say; a global is
   named only where it is declared of the width read and is no float; an
   array is named only where `arrayDecls` declares it, a record field only
-  as `recordsOf` lays it out. A variable holds exactly its register's
+  as `recordsOf` lays it out. The hint of where an array or a record
+  starts (`pIxB`, from noted and inferred ones) needs no premise: the
+  printer checks that the address is the base plus a whole number of
+  elements (`jOk`, `mOk`) and names it only through `pIx`'s premise. A variable holds exactly its register's
   value: an assignment of a narrower value prints it exact (`exactP`), and
   a guard (`declaredIn`) refuses a value reading a variable the lowered
   statement does not (one the declarations may not have).
@@ -810,7 +813,9 @@ supply:
   load used as the place of a store designates the object it reads; `v[i]`
   of a pointer variable v reads at v's address plus i times the size of
   what v points at (`EPIx`), wherever that lands (C defines it only within
-  one array).
+  one array). An index that may reach the address width's top bit is
+  printed signed at that width (`ixIdx`), so `a[i]` and `v[i]` step back
+  for an address below the base, as the IR's wrapping address does.
 - **The target has the model's types** (integers of 8, 16, 32 and 64
   bits): where the smallest unit is wider than 8 bits (C2000) no text
   naming an 8-bit type is used (`units`).
@@ -839,10 +844,15 @@ supply:
   in the low half of 64 as `Disasm.IR.Float` holds it. Its integer parts
   (an index, an integer converted, bits read as a float) it prints by the
   formal printer.
-- **Not through the formal printer:** what it refuses, as before by the
-  older printer `cP`; code addresses
-  and symbols' addresses (`codeConst`, `rmPtrSym`); control registers'
-  setters.
+- **Not through the formal printer:** code addresses
+  and symbols' addresses (`codeConst`, `rmPtrSym`). A control register's
+  value is the formal printer's; that it is read and set as written is
+  trusted: a variable the CPU's model declares (`Declared`, volatile) holds
+  the register; else its getter (`Accessors`, printed in the place of the
+  variable's name, `cText`) returns it and its setter sets it. What the
+  formal printer refuses (no text) Print.hs prints as
+  `FW_REFUSED`, which does not compile: the older printer `cP` is gone,
+  and a round trip finds every such place.
 
 ## What a run is
 

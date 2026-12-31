@@ -339,10 +339,10 @@ liftOne insn = case opOf syntax of
     nz32of (Sel (RegE vf) (Sel (Rel Eq accP (cnst 0)) (Unk "cmp64_of_overflow_to_0") (Bin Or (Bin Xor accOrP (k32 0x80000000)) (k32 1))) accOrP) (k32 0)
     ++ [Set vf (cnst 0)]
   Just op | op `elem` [Op.CLRC_OVC, Op.ZAP_OVC] -> [Set ovc (cnst 0)]
-  Just Op.MOV_OVC_loc16    -> load16 (\v -> [Set ovc (Trunc (Shift Sar v (k16 10)))])
-  Just Op.MOVU_OVC_loc16   -> load16 (\v -> [Set ovc (sixBits (Trunc v))])
-  Just Op.MOV_loc16_OVC    -> move16 (Shift Shl (SExt (RegE ovc)) (k16 10))
-  Just Op.MOVU_loc16_OVC   -> move16 (Bin And (SExt (RegE ovc)) (k16 0x3F))
+  Just Op.MOV_OVC_loc16    -> load16 (\v -> [Set ovc (Shift Sar v (k16 10))])
+  Just Op.MOVU_OVC_loc16   -> load16 (\v -> [Set ovc (sixBits v)])
+  Just Op.MOV_loc16_OVC    -> move16 (Shift Shl (RegE ovc) (k16 10))
+  Just Op.MOVU_loc16_OVC   -> move16 (Bin And (RegE ovc) (k16 0x3F))
 
   Just Op.SETC_SXM         -> [Set sxm (cnst 1)]
   Just Op.CLRC_SXM         -> [Set sxm (cnst 0)]
@@ -941,7 +941,7 @@ liftOne insn = case opOf syntax of
     shiftPM v = Sel pmLeft (Shift Shl v (RegE pm)) (Shift Sar v (Un Neg (RegE pm)))
     pmLeft    = Rel Ge (RegE pm) (cnst 0)
     -- the bits of ST0 for it: 0 is +1, 1 is 0, 2 is -1 and so on (AMODE = 0)
-    pmOf :: E32 -> Expr 'W8
+    pmOf :: E32 -> E16
     pmOf v    = Bin Sub (cnst 1) (Bin And (Trunc v) (cnst 7))
     high v   = Trunc (Shift Shr v (k32 16)) :: E16
     lowProduct :: (E32 -> Expr 'W64) -> E32 -> E32 -> E32
@@ -973,14 +973,14 @@ liftOne insn = case opOf syntax of
       [ Set acc (Sel (RegE tc) accE (Shift Shl accE (k32 1))) ] ++ nz32 acc
     loopWhile o = load16 (\v -> nz16of (Bin And v (k16 (f "C"))) (k16 0)) ++ [IfGoto (Rel o (RegE cmpL) (k32 0)) addr]
     -- ST0: the modes and flags are in registers of their own
-    st0Bits = foldr (Bin Or) (Shift Shl (SExt (RegE ovc)) (k16 10))
+    st0Bits = foldr (Bin Or) (Shift Shl (RegE ovc) (k16 10))
       [ ZExt (RegE sxm), up 1 (RegE ovm), up 6 (RegE vf), up 2 (RegE tc), up 3 (RegE cf), up 4 isEqual, up 5 isLess
-      , Shift Shl (ZExt (Bin And (Bin Sub (cnst 1) (RegE pm)) (cnst 7))) (k16 7) ]
+      , Shift Shl (Bin And (Bin Sub (cnst 1) (RegE pm)) (cnst 7)) (k16 7) ]
       where up :: Integer -> Expr 'W1 -> E16
             up n b = Shift Shl (ZExt b) (k16 n)
     setST0 :: E16 -> [Stmt]
     setST0 v =
-      [ Set cmpQ (ZExt v), Set sxm (bit 0), Set ovm (bit 1), Set vf (bit 6), Set ovc (Trunc (Shift Sar (Trunc q :: E16) (k16 10))), Set tc (bit 2), Set cf (bit 3), Set pm (pmOf (Shift Shr q (k32 7)))
+      [ Set cmpQ (ZExt v), Set sxm (bit 0), Set ovm (bit 1), Set vf (bit 6), Set ovc (Shift Sar (Trunc q :: E16) (k16 10)), Set tc (bit 2), Set cf (bit 3), Set pm (pmOf (Shift Shr q (k32 7)))
       , Set cmpW (cnst 32), Set cmpR (k32 0), Set cmpL (Sel (bit 4) (k32 0) (Sel (bit 5) (k32 0x80000000) (k32 1))) ]
       where q = RegE cmpQ
             bit :: Integer -> Expr 'W1
@@ -1193,7 +1193,7 @@ data Over
   | Afresh !(Expr 'W64)                 -- ^ sets or clears V
   | Saturates !(Expr 'W64)              -- ^ sets V; saturates (ABS, NEG)
   | Counts !(Expr 'W64)                 -- ^ sets V; saturates, or else counts
-  | Unsigned !(Expr 'W64) !(Expr 'W8)   -- ^ sets V; counts carries or borrows, as given
+  | Unsigned !(Expr 'W64) !(Expr 'W16)   -- ^ sets V; counts carries or borrows, as given
 
 -- | Store a result and set the flags but N and Z. The CPU does it all at
 -- once, from the values before: the new carry may need the register that
@@ -1238,8 +1238,8 @@ orV :: Expr 'W1 -> Stmt
 orV e = Set vf (Logic LOr e (RegE vf))
 
 -- | The overflow counter has six bits, and a sign.
-sixBits :: Expr 'W8 -> Expr 'W8
-sixBits e = Shift Sar (Shift Shl e (k16 2)) (k16 2)
+sixBits :: E16 -> E16
+sixBits e = Shift Sar (Shift Shl e (k16 10)) (k16 10)
 
 signed64, negated :: Expr w -> Expr 'W64
 signed64 e = case widthOf e of

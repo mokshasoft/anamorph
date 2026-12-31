@@ -41,8 +41,7 @@ module Disasm.Decompile.Print
   , FloatVotes(fvNamed)
   , floatVotes
   , hexA
-  , printExpr
-  , printExprN
+  , fltFor
   , printAccesses
   ) where
 
@@ -83,18 +82,17 @@ import           Disasm.Decompile.Structure
   )
 import           Disasm.IR
   ( BinOp
-        ( Add, And, Eq, Fp, FpIs, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64,
-          SDiv, SDiv64, Shl, Shr, SMod, SMod64, SMulHi64, Sub, UDiv, UGe, UGt, ULe, ULt, UMod,
-          UMulHi64, Xor )
-  , Control(Accessors)
+        ( Add, And, Eq, Fp, FpIs, Ge, Gt, Le, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64,
+          SDiv, SDiv64, Shl, Shr, SMod, SMod64, Sub, Xor )
+  , Control(Accessors, Declared)
   , Device(dvStruct)
   , Expr(Bin, Const, MemE, RegE, Sel, Un, Unk)
   , MemSym(MemIO, MemVar)
   , RegModel
-        ( rmAddrBits, rmArgOrder, rmCodeBits, rmCodePtr, rmControl, rmDevice, rmFloatReg,
-          rmIntBits, rmMemSym, rmPair, rmPointerArgs, rmPtrSym, rmSP, rmVirtual )
+        ( rmAddrBits, rmArgOrder, rmCodeBits, rmControl, rmDevice, rmFloatReg,
+          rmIntBits, rmMemSym, rmPair, rmPointerArgs, rmPtrSym, rmSP )
   , Stmt(Call, Comment, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
-  , UnOp(Clz64, Ctz64, FpTo, Inv, Neg, Not, Popcnt, Sat32, SExt16, SExt32, SExt64, SExt8)
+  , UnOp(FpTo, Inv, Neg, SExt16, SExt32, SExt64, SExt8)
   , isPair
   , pairSecond
   , simplifyE
@@ -102,19 +100,15 @@ import           Disasm.IR
   , usualArgs
   )
 import           Disasm.IR.Float
-  ( FpFun
-        ( F32Sqrt, F32ToF64, F64SatS16, F64SatS32, F64SatU16, F64SatU32, F64Sqrt, F64ToF32,
-          F64ToS32, F64ToS64, S64ToF32, S64ToF64 )
-  , FpOp(FAdd, FDiv, FMul, FSub)
-  , FpRel(FEq, FLe, FLt)
+  ( FpFun(F32ToF64, F64ToF32, S64ToF32, S64ToF64)
   , fpLiteral
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
-import           Anamorph.C.PrintE (Flt(MkFlt), Ix(MkIx), PCfg(MkPCfg), asSigned, cBits, exactP, pe, pneg, prE, prMem, prP, pt, pw, wB)
+import           Anamorph.C.PrintE (Flt(MkFlt), Ix(MkIx), IxB(MkIxB), PCfg(MkPCfg), asSigned, cBits, exactP, pe, pneg, prE, prMem, prP, pt, pw, wB)
 import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt, EPIx), CTy(Ty))
 import qualified Anamorph.IR.Expr as FE
-import           Disasm.Decompile.CText (ceText, peText)
+import           Disasm.Decompile.CText (ceText, peText, renameVars)
 import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(fdName, fdOffset, fdType)
@@ -134,8 +128,9 @@ import           Numeric (readHex, showHex)
 -- through a pointer: @lea rax, [rbp-0x66]@ then @[rax-0xa]@ in a loop),
 -- and sp0 pointing into it.
 --
--- sp0 is declared with the CPU's address width (the first argument,
--- 'rmAddrBits'), which is the width the printer reads it with: as
+-- sp0 is declared with the width the typed IR gives it (the first
+-- argument: the stack pointer's, the address's on all but the C28x), which
+-- is the width the printer reads it with: as
 -- @uintptr_t@ it had the compiling host's, and where that is 32 bits and
 -- the printer took 64, @(sp0 - k) << 32@ lost its high word.
 frameStorage :: Int -> Int -> Bool -> (Integer, Integer) -> [Expr] -> [String]
@@ -425,6 +420,7 @@ data Ctx = Ctx
   , cxCode    :: Word64 -> Bool        -- ^ is there a function at this address?
   , cxKnown   :: Known                 -- ^ what the notes say is at fixed addresses
   , cxArgT    :: [FE.Expr]             -- ^ the arguments of the call printed, typed (or none)
+  , cxTgtT    :: Maybe FE.Expr         -- ^ and what it calls, typed
   }
 
 -- | The structured C in the lowered IR (64-bit patterns), which the
@@ -451,13 +447,13 @@ type PCond = Cond TStmt TExpr
 -- printer): an assignment's or a store's, or a call's arguments.
 data TStmt = TStmt { tsS :: !Stmt, tsT :: !Typed }
 
-data Typed = TNone | TVal !FE.Expr | TStore !FE.Expr !FE.Expr | TArgs ![FE.Expr]
+data Typed = TNone | TVal !FE.Expr | TStore !FE.Expr !FE.Expr | TArgs !FE.Expr ![FE.Expr]
 
 typedOf :: T.Stmt -> Typed
 typedOf s = case s of
   T.Set _ e        -> TVal (toU e)
   T.Store a e      -> TStore (toU a) (toU e)
-  T.Call _ _ as _  -> TArgs [ toU e | T.Arg _ e <- as ]
+  T.Call t _ as _  -> TArgs (toU t) [ toU e | T.Arg _ e <- as ]
   _                -> TNone
 
 -- | A statement, by the formal printer where it has its typed values.
@@ -469,7 +465,7 @@ emitT ctx (TStmt s t) = case t of
 
 -- | The context for printing this statement: with its call's arguments.
 withT :: Typed -> Ctx -> Ctx
-withT t ctx = ctx { cxArgT = case t of { TArgs as -> as; _ -> [] } }
+withT t ctx = ctx { cxArgT = case t of { TArgs _ as -> as; _ -> [] }, cxTgtT = case t of { TArgs ft _ -> Just ft; _ -> Nothing } }
 
 -- | A test, lowered, and as it was typed (for the formal printer).
 data TExpr = TExpr !Expr !FE.Expr
@@ -652,10 +648,10 @@ throughPointer ctx a n = case pointerBase a of
     Nothing | Just (n', f, sg) <- M.lookup o (loFields l), n' == n -> Just (r ++ "->" ++ f, sg)
     _ -> Nothing
   _ | Just (r, i, j) <- indexedAccess (cxRm ctx) (cxUnit ctx) a n, Just l <- M.lookup r (cxPointers ctx), Just (m, kd) <- loOnly l, m == n
-    -> Just (r ++ "[" ++ cIndex ctx (if j == 0 then i else Bin Add i (Const j)) ++ "]", kd)
+    -> Just (refused, kd)
   _ | Just (b, o) <- loadedBase (rmAddrBits (cxRm ctx)) a, Just l <- cxLoaded ctx b, loOnly l == Nothing
     , Just (n', f, sg) <- M.lookup o (loFields l), n' == n ->
-        Just ("(" ++ toPointer l (cValN ctx (rmAddrBits (cxRm ctx)) b) ++ ")->" ++ f, sg)
+        Just (refused, sg)
   _ -> Nothing
   where size = unitsIn (cxUnit ctx) n
 
@@ -747,10 +743,10 @@ cExprs c = case c of
 render :: Ctx -> Int -> PC -> [String]
 render ctx ind c = case c of
   PStmt ts -> map pad (emitT ctx ts)
-  PRetCall (TStmt s t@(TArgs _)) -> render (withT t ctx) ind (PRetCall (TStmt s TNone))
+  PRetCall (TStmt s t@(TArgs _ _)) -> render (withT t ctx) ind (PRetCall (TStmt s TNone))
   PRet [] _   -> [pad "return;"]
   PRet [(r0, e)] fes ->
-    [pad ("return " ++ fromMaybe (kindly ctx (resultKind ctx r0) (cxBits ctx r0) e) (listToMaybe fes >>= retText r0 e) ++ ";")]
+    [pad ("return " ++ fromMaybe (kindlyT ctx (resultKind ctx r0) (cxBits ctx r0) e (listToMaybe fes)) (listToMaybe fes >>= retText r0 e) ++ ";")]
   -- several return registers: a struct (fw_ret, include/fwdec.h)
   PRet rs fes
     | Just (lo, hi) <- rmPair (cxRm ctx), isPair (cxRm ctx) (map fst rs), Just l <- lookup lo rs, Just h <- lookup hi rs ->
@@ -810,13 +806,13 @@ render ctx ind c = case c of
     retText r0 e fe
       | resultKind ctx r0 == Unsigned, isNothing (codeConst ctx (cxBits ctx r0) e), noPtrSym e
       , wB fe <= toInteger (cWidth (cxBits ctx r0)), declaredIn ctx e fe
-      = (strip . ceText ib . pe . (if wB fe < toInteger (cWidth (cxBits ctx r0)) then exactP ib (wB fe) else id) <$> prE (cfgOf ctx) fe) >>= units ctx
+      = (strip . cText ctx . pe . (if wB fe < toInteger (cWidth (cxBits ctx r0)) then exactP ib (wB fe) else id) <$> prE (cfgOf ctx) fe) >>= units ctx
       | otherwise = Nothing
     noPtrSym e = case e of { Const c | Just _ <- rmPtrSym (cxRm ctx) c -> False; _ -> True }
     ib = toInteger (rmIntBits (cxRm ctx))
     -- (a field of fw_ret, of 64 bits: the value exactly, by the formal
     -- printer where it can)
-    field fe (r, e) = fromMaybe (cValN ctx (cxBits ctx r) e) (fe >>= \f -> if resultKind ctx r == Unsigned && noPtrSym e then exactText ctx e f else Nothing)
+    field fe (r, e) = fromMaybe (cValN ctx (cxBits ctx r) e) (fe >>= \f -> if resultKind ctx r /= Signed && noPtrSym e then exactText ctx e f else Nothing)
     label l = case l of
       Is k | k > 0xFFFF -> "case 0x" ++ showHex k ":"      -- (hex: any unsigned type will do)
            | otherwise  -> "case " ++ show k ++ ":"
@@ -885,17 +881,25 @@ emitSet ctx s ma fe = case s of
   Store a n e | kindAt ctx a n == Floating, declaredIn ctx e fe, Just t <- value (toInteger (cWidth n)) ->
     [fromMaybe (cLval ctx a n) (ma >>= place a n) ++ " = " ++ t ++ ";"]
   Set r e | declaredIn ctx e fe, general r e, Just t <- text r -> [r ++ " = " ++ t ++ ";"]
+  -- (a control register: its value by the formal printer, as a variable's
+  -- of its width; set as the CPU's model says, by name or by its setter)
+  Set r e | Just ctl <- rmControl (cxRm ctx) r, declaredIn ctx e fe, known e, plain (kindOfVar ctx r) (cxBits ctx r) e
+          , Just t <- value (toInteger (cWidth (cxBits ctx r))) -> case ctl of
+      Declared _ -> [r ++ " = " ++ t ++ ";"]
+      Accessors _ set -> [set ++ "(" ++ t ++ ");"]
   Store a n e | declaredIn ctx e fe, plain (kindAt ctx a n) n e, Just t <- value (toInteger (cWidth n)) ->
     [fromMaybe (cLval ctx a n) (ma >>= place a n) ++ " = " ++ t ++ ";"]
+  Store a n e | Just fa <- ma, Just pl <- place a n fa -> [pl ++ " = " ++ kindlyT ctx (kindAt ctx a n) n e (Just fe) ++ ";"]
   _ -> emitStmt ctx s
   where
     -- (the place stored to: as a load from it reads, where that is a place)
     place a n fa
       | declaredIn ctx a fa, Just w <- feW n, Just p <- prE (cfgOf ctx) (FE.MemE w fa), isPlace (pe p)
-      = units ctx (strip (ceText ib (pe p)))
+      = units ctx (strip (cText ctx (pe p)))
       | otherwise = Nothing
     isPlace e = case e of { ELoad{} -> True; EGlob{} -> True; EPAt{} -> True; EIx{} -> True; EPIx{} -> True; _ -> False }
     ib = toInteger (rmIntBits (cxRm ctx))
+    known e = case e of { Unk t -> take 1 (reverse t) /= "?"; _ -> True }
     general r e = case e of
       Unk t | take 1 (reverse t) == "?" -> False
       _ | Just _ <- rmControl (cxRm ctx) r -> False
@@ -912,8 +916,8 @@ emitSet ctx s ma fe = case s of
     -- (into c bits: of that width, its low bits are all it keeps; narrower,
     -- the value exactly, as a variable or a place holds it; wider, refused)
     value c
-      | wB fe == c = (strip . ceText ib . pe <$> prE (cfgOf ctx) fe) >>= units ctx
-      | wB fe < c  = (strip . ceText ib . pe . exactP ib (wB fe) <$> prE (cfgOf ctx) fe) >>= units ctx
+      | wB fe == c = (strip . cText ctx . pe <$> prE (cfgOf ctx) fe) >>= units ctx
+      | wB fe < c  = (strip . cText ctx . pe . exactP ib (wB fe) <$> prE (cfgOf ctx) fe) >>= units ctx
       | otherwise  = Nothing
     text r
       | M.member r (cxPointers ctx) = (peText ib <$> prP (cfgOf ctx) r fe) >>= units ctx
@@ -950,9 +954,16 @@ feW n = case n of { 8 -> Just FE.W8; 16 -> Just FE.W16; 32 -> Just FE.W32; 64 ->
 
 exactText :: Ctx -> Expr -> FE.Expr -> Maybe String
 exactText ctx x fe
-  | declaredIn ctx x fe = ((\p -> strip (ceText ib (pe (exactP ib (wB fe) p)))) <$> prE (cfgOf ctx) fe) >>= units ctx
+  | declaredIn ctx x fe = ((\p -> strip (cText ctx (pe (exactP ib (wB fe) p)))) <$> prE (cfgOf ctx) fe) >>= units ctx
   | otherwise = Nothing
   where ib = toInteger (rmIntBits (cxRm ctx))
+
+-- | The formal printer's text, its control registers read by their getters
+-- where the CPU's model has them (trusted: the getter returns the register).
+cText :: Ctx -> CE -> String
+cText ctx = ceText (toInteger (rmIntBits (cxRm ctx))) . renameVars getter
+  where
+    getter v = case rmControl (cxRm ctx) v of { Just (Accessors get _) -> get; _ -> v }
 
 -- | The formal printer's text where the target has its types: one whose
 -- smallest unit is wider than 8 bits (C2000) has no 8-bit integer types,
@@ -991,7 +1002,7 @@ cfgOf = cfgWith False
 -- | As 'cfgOf'; with floats, also the objects that hold floats by their
 -- names ('fltPlace').
 cfgWith :: Bool -> Ctx -> PCfg
-cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == Signed) sym (`M.member` cxPointers ctx) at atSg ix ixSg same elm pty (fltOf ctx)
+cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == Signed) sym (`M.member` cxPointers ctx) at atSg ix ixSg same elm pty (fltOf ctx) ixb
   where
     notFloat kd = floats || kd /= Floating
     -- (a global by its name only as it is declared: of this width, an integer)
@@ -1025,6 +1036,15 @@ cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar 
       Nothing | loStep l -> Just (loSize l)
       _ -> Nothing
     pty p = maybe "void *" pointerType (M.lookup p (cxPointers ctx))
+    -- (where an address lies in an object: a field of a record of the
+    -- notes, as 'structAddr' placed it; an element of an array of them; a
+    -- field of records the code steps through)
+    ixb k n0 = let n = fromInteger n0 in listToMaybe $
+      [ MkIxB (recBase r + o) (recStride r) | (r, count) <- knRecords (cxKnown ctx), let (i, o) = (k - recBase r) `divMod` recStride r
+                                            , i >= 0, i < count, (o, n) `elem` recFields r ]
+      ++ [ MkIxB (kaBase a) (unitsIn (cxUnit ctx) n) | Just (a, _) <- [inKnown (cxUnit ctx) (cxKnown ctx) k], kaBits a == n ]
+      ++ [ MkIxB (recBase r + o) (recStride r) | r <- cxRecords ctx, let (i, o) = (k - recBase r) `divMod` recStride r
+                                               , i >= 0, i < 0x10000, (o, n) `elem` recFields r ]
 
 -- | The float printer: the bits of a float, or of a value computed of
 -- floats, as C text of the expression's width ('pFlt' of the formal
@@ -1093,10 +1113,10 @@ fltVal ctx n e = case e of
     -- the bits, as the float they are
     bits = (\t -> "as_f" ++ show n ++ "(" ++ t ++ ")") <$> exactly n (if wOf e > n then FE.Trunc (fw n) e else e)
     fw k = if k == 32 then FE.W32 else FE.W64
-    exactly k x = guard (wOf x == k) >> (strip . ceText ib . pe . exactP ib (toInteger k) <$> prE (cfgOf ctx) x)
+    exactly k x = guard (wOf x == k) >> (strip . cText ctx . pe . exactP ib (toInteger k) <$> prE (cfgOf ctx) x)
     -- (as a signed number: as it is where its type is signed, or where it
     -- is below 2^63, of all its 64 bits right, so of that value)
-    int64 x = guard (wOf x == 64) >> ((\p -> paren (ceText ib (pe (if signedTy (pt p) || not (pneg p) && pw p < 64 then p else asSigned ib 64 p)))) <$> prE (cfgOf ctx) x)
+    int64 x = guard (wOf x == 64) >> ((\p -> paren (cText ctx (pe (if signedTy (pt p) || not (pneg p) && pw p < 64 then p else asSigned ib 64 p)))) <$> prE (cfgOf ctx) x)
     signedTy t = case t of { Ty sg k -> sg && k <= 64 }
     ib = toInteger (rmIntBits (cxRm ctx))
     -- (a name, a number, a call need none)
@@ -1113,9 +1133,9 @@ fltPlace :: Ctx -> FE.W -> FE.Expr -> Maybe String
 fltPlace ctx w a = do
   pa <- prMem (cfgWith True ctx) w a
   guard (named (pe pa))
-  let t = strip (ceText ib (pe pa))
+  let t = strip (cText ctx (pe pa))
   case prMem (cfgOf ctx) w a of
-    Just pn | strip (ceText ib (pe pn)) == t -> Nothing
+    Just pn | strip (cText ctx (pe pn)) == t -> Nothing
     _ -> Just t
   where
     ib = toInteger (rmIntBits (cxRm ctx))
@@ -1145,8 +1165,14 @@ callValue ctx s = case s of
 kindly :: Ctx -> Kind -> Int -> Expr -> String
 kindly ctx k n e = case k of
   Unsigned | Just f <- codeConst ctx n e -> codeAddress ctx f
-  Floating -> strip (asFloat n (cP ctx n e))
+  Floating -> refused
   _ -> cValN ctx n e
+
+-- | As 'kindly', a float by the float printer where it has the value typed.
+kindlyT :: Ctx -> Kind -> Int -> Expr -> Maybe FE.Expr -> String
+kindlyT ctx k n e mfe
+  | Floating <- k, Just fe <- mfe, declaredIn ctx e fe, Just w <- feW n >>= fpW, Just t <- fltVal ctx w fe = strip t
+  | otherwise = kindly ctx k n e
 
 asKind :: Kind -> Int -> P -> String
 asKind k n t = strip (if k == Floating then asFloat n t else pTxt t)
@@ -1194,7 +1220,14 @@ callText :: Ctx -> Stmt -> String
 callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith arg typedArgs args) ++ ")"
   where
     callee (Const a) = "sub_" ++ showHex a ""
-    callee e         = "(*(" ++ retT ++ " (*)(" ++ argTs ++ "))" ++ cExpr ctx (pointer e) ++ ")"
+    callee e         = "(*(" ++ retT ++ " (*)(" ++ argTs ++ "))" ++ operand (fromMaybe (cExpr ctx (pointer e)) (cxTgtT ctx >>= exactText ctx (pointer e) . pointerT)) ++ ")"
+    -- (what the cast applies to: a name, or the whole text in parentheses)
+    operand t = let t' = strip t in if not (null t') && all (\c -> isAlphaNum c || c == '_') t' then t' else "(" ++ t' ++ ")"
+    -- (as 'pointer', typed)
+    pointerT fe = case (rmCodeBits (cxRm ctx), fe) of
+      (0, _) -> fe
+      (b, FE.Bin FE.And p (FE.Const _ m)) | m == 2 ^ rmAddrBits (cxRm ctx) - 1 - toInteger b -> p
+      (b, _) -> FE.Bin FE.Or fe (FE.Const (FE.widthOf fe) (toInteger b))
     -- The parameters' types: without them C passes a float as a double, and
     -- a value by its own type, which says where it is passed (a pointer in
     -- a register for pointers only).
@@ -1220,7 +1253,7 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
       | all (`elem` concat (concat (rmArgOrder (cxRm ctx)))) (usualArgs (cxRm ctx)) = passing fe r e
       | otherwise                   = "/*" ++ paramName r ++ "*/ " ++ passing fe r e
     passing fe r e
-      | resultKind ctx r == Floating = kindly ctx Floating (argBits r) e
+      | resultKind ctx r == Floating = kindlyT ctx Floating (argBits r) e fe
       | Nothing <- typed r, Just f <- codeConst ctx (argBits r) e = codeAddress ctx f
       | indirect, inPointerReg r = case e of
           RegE v | M.member v (cxPointers ctx) -> "(void *)" ++ v
@@ -1236,15 +1269,13 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
       Const _ -> fromMaybe (cValN ctx n e) (fe >>= formal n e)
       -- (through the cast to the function's type: converted to the parameter's)
       _ | Just v <- fe >>= formal n e -> v
-        | unlike (ctBits (pTy (cP ctx n e))) -> "(" ++ ctype n ++ ")" ++ pTxt (cP ctx n e)
         | otherwise -> cValN ctx n e
-      where unlike w = w > max 32 n || cxInt ctx < 32 && w /= max (cxInt ctx) n
     argBits r = if isStackArg r then 64 else cxBits ctx r
     -- (converted to the parameter's type, as an assignment is: by the formal
     -- printer where it can)
     formal n e fe
       | noPtrSym, wB fe <= c, declaredIn ctx e fe
-      = (strip . ceText ib . pe . (if wB fe < c then exactP ib (wB fe) else id) <$> prE (cfgOf ctx) fe) >>= units ctx
+      = (strip . cText ctx . pe . (if wB fe < c then exactP ib (wB fe) else id) <$> prE (cfgOf ctx) fe) >>= units ctx
       | otherwise = Nothing
       where c = toInteger (cWidth n)
             noPtrSym = case e of { Const k | Just _ <- rmPtrSym (cxRm ctx) k -> False; _ -> True }
@@ -1269,7 +1300,7 @@ cValN :: Ctx -> Int -> Expr -> String
 -- (An address is a number here, so a pointer is converted.)
 cValN ctx _ (Const k) | Just s <- rmPtrSym (cxRm ctx) k =
   "(uint" ++ show (cWidth (rmAddrBits (cxRm ctx))) ++ "_t)" ++ addressText ctx k s
-cValN ctx nd e = strip (pTxt (cP ctx nd e))
+cValN _ _ _ = refused
 
 cLval :: Ctx -> Expr -> Int -> String
 cLval ctx (Const a) n | a >= 0 = case rmMemSym (cxRm ctx) a n of
@@ -1278,13 +1309,13 @@ cLval ctx (Const a) n | a >= 0 = case rmMemSym (cxRm ctx) a n of
     | M.lookup nm (cxGlobals ctx) == Just n -> nm
     | otherwise -> "*(volatile " ++ ctype n ++ " *)&" ++ nm
   Nothing -> "*(volatile " ++ ctype n ++ " *)0x" ++ showHex a ""
-cLval ctx e n
-  | Just (r, i, o) <- fieldAccess (cxRm ctx) (cxUnit ctx) (cxRecords ctx) e n =
-      recordName r ++ "[" ++ cIndex ctx i ++ "]." ++ fieldName r o
-  | Just (k, i) <- arrayAccess (cxRm ctx) (cxUnit ctx) e n = arrayName (cxArrays ctx) k n ++ "[" ++ cIndex ctx i ++ "]"
-  | Just (t, _) <- throughPointer ctx e n = t
-  | "sp0" `elem` regsOf e = "*(" ++ ctype n ++ " *)(" ++ cAddr ctx e ++ ")"
-  | otherwise             = "*(volatile " ++ ctype n ++ " *)(" ++ cAddr ctx e ++ ")"
+cLval _ _ _ = refused
+
+-- | What the formal printer refuses (its premises do not hold, or a form it
+-- has no case for): no text, and C that does not compile, so that a round
+-- trip finds it. (The corpus has none.)
+refused :: String
+refused = "FW_REFUSED"
 
 -- | The kind that what 'cLval' prints has.
 kindAt :: Ctx -> Expr -> Int -> Kind
@@ -1355,39 +1386,10 @@ data P = P { pTxt :: String, pTy :: !CT, pNeg :: !Bool, pW :: !Int }
 intT :: Int -> CT
 intT = CT True
 
-i32T :: CT
-i32T = CT True 32
-
 -- | The type of a variable or load of n bits, after promotion.
 promoted :: Int -> Int -> CT
 promoted ib n | n < ib    = intT ib
               | otherwise = CT False (cWidth n)
-
--- | A read of an n-bit variable of which nd bits matter. One declared
--- signed holds the same bits; when more than those are wanted, they are
--- the zero-extended ones.
-readP :: Ctx -> Int -> String -> Int -> P
-readP ctx nd v = readKind (cxInt ctx) (kindOfVar ctx v) nd v
-
-readKind :: Int -> Kind -> Int -> String -> Int -> P
-readKind ib k nd v n = case k of
-  Unsigned -> varP ib v n
-  Signed   -> readSigned ib nd v n
-  Floating -> bitsOfFloat n v
-
-readSigned :: Int -> Int -> String -> Int -> P
-readSigned ib nd v n
-  | nd <= n   = signedP ib v n
-  | otherwise = varP ib ("(" ++ ctype n ++ ")" ++ v) n
-
-signedP :: Int -> String -> Int -> P
-signedP ib v n = P v (CT True (max ib n)) True n
-
--- | A variable declared signed, and its width.
-signedVar :: Ctx -> Expr -> Maybe (String, Int)
-signedVar ctx e = case variable (cxRm ctx) (cxBits ctx) e of
-  Just (v, n) | kindOfVar ctx v == Signed, maybe True (== n) (M.lookup v (cxGlobals ctx)) -> Just (v, n)
-  _ -> Nothing
 
 -- | A register, local or named global.
 variable :: RegModel -> (String -> Int) -> Expr -> Maybe (String, Int)
@@ -1564,44 +1566,8 @@ floatVotes rm bits unitBits params results entry cs = FloatVotes
 varP :: Int -> String -> Int -> P
 varP ib t n = P t (promoted ib n) False (min 64 n)
 
--- | The usual arithmetic conversions of two promoted types.
-common :: CT -> CT -> CT
-common a b
-  | ctBits a /= ctBits b = if ctBits a > ctBits b then a else b
-  | otherwise            = CT (ctSigned a && ctSigned b) (ctBits a)
-
--- | Bits a non-negative value can have in the type without overflow.
-cap :: CT -> Int
-cap (CT sg n) = if sg then n - 1 else n
-
--- | Bits of the value as a signed number (a sign bit for non-negatives).
-sw :: P -> Int
-sw p = if pNeg p then pW p else pW p + 1
-
 bitLen :: Integer -> Int
 bitLen k = length (takeWhile (> 0) (iterate (`div` 2) k))
-
-isLit :: String -> Bool
-isLit t = not (null t) && all (`elem` "0123456789abcdefx") t
-
--- | Widen to uint64_t: the C value then equals the IR's pattern exactly.
-widen :: P -> P
-widen p
-  | pTy p == u64T = p
-  | isLit (pTxt p) = P (pTxt p ++ "ULL") u64T False (pW p)
-  | otherwise = P ("(uint64_t)" ++ pTxt p) u64T False (if pNeg p then 64 else pW p)
-
--- | The unsigned type that computes the low nd bits right.
-wideT :: Int -> CT
-wideT nd = if nd <= 32 then CT False 32 else u64T
-
--- | Widen for a demand of nd bits: to unsigned (32-bit) when that is enough.
-widenTo :: Int -> P -> P
-widenTo nd p
-  | nd > 32 = widen p
-  | not (ctSigned (pTy p)), ctBits (pTy p) >= 32 = p
-  | isLit (pTxt p), pW p <= 32, ctBits (pTy p) == 32 = P (pTxt p ++ "u") (CT False 32) False (min 32 (pW p))
-  | otherwise = P ("(uint32_t)" ++ pTxt p) (CT False 32) False (if pNeg p then 32 else min 32 (pW p))
 
 -- | How many low bits of its left operand a non-modular operator reads.
 lowBits :: BinOp -> Int
@@ -1614,344 +1580,15 @@ lowBits op = case op of
   FpIs n _ -> n
   _     -> 64
 
-unDemand :: UnOp -> Int
-unDemand op = case op of
-  SExt8  -> 8
-  SExt16 -> 16
-  SExt32 -> 32
-  FpTo F32ToF64 -> 32
-  _      -> 64
-
 modular :: BinOp -> Bool
 modular op = op `elem` [Add, Sub, Mul, And, Or, Xor, Shl]
-
--- | A binary operator applied in uint64_t: widening one operand is enough,
--- the usual conversions then turn the other into its pattern mod 2^64.
--- (A literal is never the one widened when the other side can be.)
-in64 :: String -> P -> P -> Int -> P
-in64 = inW 64
-
--- | The same with a demand of nd bits: for a modular operator and nd <= 32,
--- unsigned 32-bit arithmetic gives the low bits right.
-inW :: Int -> String -> P -> P -> Int -> P
-inW nd op a b w =
-  let ty = wideT nd
-      ok p = not (ctSigned (pTy p)) && ctBits (pTy p) >= ctBits ty
-      -- a signed 64-bit operand would make the common type signed 64-bit
-      fix p = if ctSigned (pTy p) && ctBits (pTy p) == 64 then widenTo nd p else p
-      (a0, b0) = (fix a, fix b)
-      (a', b') | ok a0 || ok b0  = (a0, b0)
-               | isLit (pTxt a0) = (a0, widenTo nd b0)
-               | otherwise       = (widenTo nd a0, b0)
-      t = common (pTy a') (pTy b')
-  in P ("(" ++ pTxt a' ++ " " ++ op ++ " " ++ pTxt b' ++ ")") t False (min (ctBits t) w)
-
--- | In the natural common type.
-nat :: String -> P -> P -> CT -> Bool -> Int -> P
-nat op a b t neg w = P ("(" ++ pTxt a ++ " " ++ op ++ " " ++ pTxt b ++ ")") t neg w
-
-relP :: Int -> String -> P -> P -> P
-relP ib op a b = P ("(" ++ pTxt a ++ " " ++ op ++ " " ++ pTxt b ++ ")") (intT ib) False 1
-
--- | Where int has 16 bits: the operands in 32, if their values fit there.
--- (A literal is not the one converted when the other side can be.)
-in32 :: P -> P -> Maybe (P, P)
-in32 a b
-  | ctBits (common (pTy a) (pTy b)) > 16 || sw a > 32 || sw b > 32 = Nothing
-  | isLit (pTxt a) = Just (a, to32 b)
-  | otherwise      = Just (to32 a, b)
-
-to32 :: P -> P
-to32 p = P ("(int32_t)" ++ pTxt p) i32T (pNeg p) (pW p)
-
--- | Where int has 16 bits, and no more of a result are wanted: operands whose
--- arithmetic wraps around at 16 bits there, and does not overflow 32.
-low16 :: Int -> P -> P -> Maybe (P, P)
-low16 nd a b
-  | nd > 16 || ctBits t > 16 = Nothing
-  | not (ctSigned t)         = Just (a, b)
-  | isLit (pTxt a)           = Just (a, toU16 b)
-  | otherwise                = Just (toU16 a, b)
-  where t = common (pTy a) (pTy b)
-
-toU16 :: P -> P
-toU16 p | ctSigned (pTy p) = P ("(uint16_t)" ++ pTxt p) (CT False 16) False (if pNeg p then 16 else min 16 (pW p))
-        | otherwise        = p
-
--- | Is the count's value certainly below 2^k?
-below :: P -> Int -> Bool
-below c k = not (pNeg c) && pW c <= k
 
 -- | The width of int on the machine.
 cxInt :: Ctx -> Int
 cxInt = rmIntBits . cxRm
 
 cExpr :: Ctx -> Expr -> String
-cExpr ctx e = pTxt (cP ctx 64 e)
-
--- | Print with a demand: only the low @nd@ bits of the value matter (the
--- context truncates, e.g. an assignment to a 32-bit variable). Operators
--- whose low bits depend only on their operands' low bits (+ - * & | ^ <<
--- ~ neg) pass the demand down and may then compute in a narrower unsigned
--- type; every other operator demands all 64 bits of its operands.
-cP :: Ctx -> Int -> Expr -> P
-cP ctx nd ex = case ex of
-  Const k
-    | nd >= rmAddrBits (cxRm ctx), Just f <- rmCodePtr (cxRm ctx) k, cxCode ctx f -> varP ib (codeAddress ctx f) (rmAddrBits (cxRm ctx))
-    -- (not the least int: the literal 0x80000000 is unsigned in C, and so is
-    -- its negation)
-    | k < 0, k > negate (2 ^ (ib - 1)) -> P ("-0x" ++ showHex (negate k) "") (intT ib) True (bitLen (negate k) + 1)
-    | k < 0, k > negate (2 ^ (31 :: Int)) -> P ("-(int32_t)0x" ++ showHex (negate k) "") i32T True (bitLen (negate k) + 1)
-    | k < 0          -> P ("0x" ++ showHex (k `mod` 2 ^ (64 :: Int)) "" ++ "ULL") u64T False 64
-    | k < 10         -> P (show k) (intT ib) False (bitLen k)
-    | k < 2 ^ (63 :: Int) -> P ("0x" ++ showHex k "") (hexT (bitLen k)) False (bitLen k)
-    | otherwise      -> P ("0x" ++ showHex (k `mod` 2 ^ (64 :: Int)) "" ++ "ULL") u64T False 64
-  -- a pointer as a number
-  RegE r | M.member r (cxPointers ctx) -> let n = cxBits ctx r in varP ib ("(" ++ ctype n ++ ")" ++ r) n
-  -- plumbing that 'propagateSt' found no value to keep for
-  RegE r | '.' `elem` r, rmVirtual (cxRm ctx) r -> cP ctx nd (Unk r)
-  RegE r | Just (Accessors get _) <- rmControl (cxRm ctx) r -> varP ib get (cxBits ctx r)
-  RegE r             -> readP ctx nd r (cxBits ctx r)
-  MemE (Const a) n | a >= 0, Just (MemVar nm) <- rmMemSym (cxRm ctx) a n
-                   , M.lookup nm (cxGlobals ctx) /= Just n -> varP ib ("(" ++ ctype n ++ ")" ++ nm) n
-  MemE (Const a) n | a >= 0, Just (MemVar nm) <- rmMemSym (cxRm ctx) a n -> readP ctx nd nm n
-  MemE a n           -> readKind ib (kindAt ctx a n) nd (cLval ctx a n) n
-  -- a small constant compares with a signed variable as it is; one with
-  -- the sign bit set is the negative number the variable then holds
-  Bin op a (Const k) | op `elem` [Eq, Ne], Just (v, n) <- signedVar ctx a, k >= 0, k < 2 ^ n ->
-    relP ib (if op == Eq then "==" else "!=") (signedP ib v n) (cP ctx 64 (Const (if k < 2 ^ (n - 1) then k else k - 2 ^ n)))
-  Bin op a b | op `elem` [Eq, Ne], Just (v, n) <- signedVar ctx a, Just (w, m) <- signedVar ctx b, n == m ->
-    relP ib (if op == Eq then "==" else "!=") (signedP ib v n) (signedP ib w m)
-  -- x ^ 111...1 is ~x, as far as anyone looks
-  Bin Xor a (Const m) | nd < 64, (m + 1) `mod` 2 ^ nd == 0 -> unP ib nd Inv (cP ctx nd a)
-  -- x + 0xfff...f68 is x - 0x98 modulo 2^64
-  Bin Add a (Const k) | k >= 2 ^ (63 :: Int), k < 2 ^ (64 :: Int) -> cP ctx nd (Bin Sub a (Const (2 ^ (64 :: Int) - k)))
-  -- a constant mask needs only its own bits of the other operand
-  Bin And a (Const m) | m > 0, m < 2 ^ (64 :: Int) ->
-    binP ib nd And (cP ctx (min nd (bitLen m)) a) (cP ctx 64 (Const m))
-  Bin op a b         -> let na | modular op = nd
-                                 | otherwise  = lowBits op
-                            nb | modular op && op /= Shl = nd
-                               | op `elem` [SDiv, SMod] = 32
-                               | otherwise = 64
-                        in binP ib nd op (cP ctx na a) (cP ctx nb b)
-  -- (of floats, only == has an opposite that is right for a NaN)
-  Un Not (Bin (FpIs n FEq) a b) -> P ("(" ++ asFloat n (cP ctx n a) ++ " != " ++ asFloat n (cP ctx n b) ++ ")") (intT ib) False 1
-  Un op a            -> unP ib nd op (cP ctx (if op `elem` [Neg, Inv] then nd else unDemand op) a)
-  Sel c (Un SExt16 a) b | a == b ->
-    -- c ? (sign-extended low 16 bits of a) : a, as a uint64_t
-    P ("sext_if(" ++ cCond ctx c ++ ", " ++ cCond ctx a ++ ")") u64T False 64
-  Sel c a b          ->
-    let pc = cP ctx 64 c; pa = cP ctx nd a; pb = cP ctx nd b
-        t = common (pTy pa) (pTy pb)
-        sel x y ty neg w = P ("(" ++ pTxt pc ++ " ? " ++ pTxt x ++ " : " ++ pTxt y ++ ")") ty neg w
-        -- a choice between floats is one
-        floats = case [ n | n <- [32, 64], nd >= n, any (isBitsOf n) [pa, pb], all (\x -> isBitsOf n x || isNumber n x) [pa, pb] ] of
-          n : _ -> Just (bitsOfFloat n ("(" ++ pTxt pc ++ " ? " ++ asFloat n pa ++ " : " ++ asFloat n pb ++ ")"))
-          []    -> Nothing
-        isNumber n x = isJust (litVal (plainLit (pTxt x)) >>= fpLiteral n) && pW x <= n
-    in if isJust floats then fromMaybe pa floats
-       else if not (pNeg pa) && not (pNeg pb) then sel pa pb t False (max (pW pa) (pW pb))
-       else if ctSigned t then sel pa pb t True (max (sw pa) (sw pb))
-       else let pa' = widenTo nd pa; pb' = widenTo nd pb; t' = common (pTy pa') (pTy pb')
-            in sel pa' pb' t' False (ctBits t')
-  -- (what is called does not return: no value is better than a wrong one)
-  Unk s              -> P ("unknown(" ++ show s ++ ")") u64T False 64
-  where
-    ib = cxInt ctx
-    -- a hexadecimal number has the first type that holds it
-    hexT n = head [ CT sg w | w <- [ w | w <- [16, 32, 64], w >= ib ], sg <- [True, False], n <= cap (CT sg w) ]
-
-binP :: Int -> Int -> BinOp -> P -> P -> P
-binP ib nd op a b = case op of
-  Add | not (fits w1 sgn1), Just p <- narrower sgn1 -> p
-      | nonneg, w1 <= cap t       -> nat "+" a b t False w1
-      | ctSigned t, sgn1 <= ctBits t -> nat "+" a b t True sgn1
-      | otherwise                 -> inW (if nonneg then min nd w1 else nd) "+" a b (if nonneg then w1 else 64)
-  Sub | not (ctSigned t && sgn1 <= ctBits t), Just p <- narrower sgn1 -> p
-      | ctSigned t, sgn1 <= ctBits t -> nat "-" a b t True sgn1
-      | otherwise                 -> inW nd "-" a b 64
-  Mul | not (fits (pW a + pW b) (sw a + sw b)), Just p <- narrower (sw a + sw b) -> p
-      | nonneg, pW a + pW b <= cap t -> nat "*" a b t False (pW a + pW b)
-      | ctSigned t, sw a + sw b <= ctBits t -> nat "*" a b t True (sw a + sw b)
-      | otherwise                 -> inW (if nonneg then min nd (pW a + pW b) else nd) "*" a b (if nonneg then pW a + pW b else 64)
-  And | not (pNeg a) || not (pNeg b) ->
-          let w = minimum ([ pW a | not (pNeg a) ] ++ [ pW b | not (pNeg b) ])
-          in case b of
-               P t' _ _ _ | not (pNeg a), Just k <- litVal t', k >= 2 ^ pW a - 1, k + 1 == 2 ^ bitLen k -> a
-               -- a mask clearing low bits of a 32-bit unsigned value
-               -- (a non-negative value below 2^32 is unchanged by unsigned)
-               P t' _ _ _ | not (pNeg a), pW a <= 32, Just k <- litVal t', k >= 0xFF000000, k < 0xFFFFFFFF ->
-                 P ("(" ++ pTxt a ++ " & ~" ++ (if ib < 32 then "(uint32_t)" else "") ++ (if 0xFFFFFFFF - k < 10 then show (0xFFFFFFFF - k) else "0x" ++ showHex (0xFFFFFFFF - k) "") ++ (if ib < 32 then ")" else "u)")) (common (pTy a) (CT False 32)) False (pW a)
-               _ -> nat "&" a b t False w
-      | ctSigned t                 -> nat "&" a b t True (max (sw a) (sw b))
-      | Just p <- narrower (max (sw a) (sw b)) -> p
-      | otherwise                  -> inW nd "&" a b 64
-  Or  -> orLike "|"
-  Xor -> orLike "^"
-  Shl -> case litVal (pTxt b) of
-    Just k | k >= 64 -> P "0" (intT ib) False 0
-           -- (C needs the count below the type's width, even for a zero value)
-           | not (pNeg a), pW a + fromInteger k <= cap (pTy a), k < toInteger (ctBits (pTy a)) ->
-               P ("(" ++ pTxt a ++ " << " ++ pTxt b ++ ")") (pTy a) False (pW a + fromInteger k)
-           -- only the low nd bits are wanted: a shift in 16 or 32 bits unsigned
-           -- (of a uint16_t, cut back to it: C's << has the promoted type,
-           -- an int where int has 32 bits, which a next shift overflows)
-           | nd <= 16, ctBits (pTy a) == 16, a' <- toU16 a, not (pNeg a'), k < 16 ->
-               P ("((uint16_t)(" ++ pTxt a' ++ " << " ++ pTxt b ++ "))") (pTy a') False (min 16 (pW a' + fromInteger k))
-           | min nd (if pNeg a then 64 else pW a + fromInteger k) <= 32, k < 32 -> let a' = widenTo 32 a in
-               P ("(" ++ pTxt a' ++ " << " ++ pTxt b ++ ")") (pTy a') False (min (ctBits (pTy a')) (pW a' + fromInteger k))
-           | otherwise -> shiftIn64 "<<" (if pNeg a then 64 else pW a + fromInteger k)
-    Nothing -> shiftIn64 "<<" 64
-  Shr -> case litVal (pTxt b) of
-    Just k | k >= 64 -> P "0" (intT ib) False 0
-           | not (pNeg a), k >= toInteger (pW a) -> P "0" (intT ib) False 0
-           | not (pNeg a), k < toInteger (ctBits (pTy a)) ->
-               P ("(" ++ pTxt a ++ " >> " ++ pTxt b ++ ")") (pTy a) False (pW a - fromInteger k)
-           | otherwise -> shiftIn64 ">>" (64 - fromInteger k)
-    Nothing | not (pNeg a), below b (log2 (ctBits (pTy a))) ->
-                P ("(" ++ pTxt a ++ " >> " ++ pTxt b ++ ")") (pTy a) False (pW a)
-            | otherwise -> shiftIn64 ">>" (if pNeg a then 64 else pW a)
-  Sar16 -> sar 16
-  Sar32 -> sar 32
-  Sar64 -> sar 64
-  SDiv  -> P ("(" ++ s32 a ++ " / " ++ s32 b ++ ")") i32T True 32
-  SMod  -> P ("(" ++ s32 a ++ " % " ++ s32 b ++ ")") i32T True 32
-  SDiv64 -> P ("((int64_t)" ++ pTxt a ++ " / " ++ s64 b ++ ")") (CT True 64) True 64
-  SMod64 -> P ("((int64_t)" ++ pTxt a ++ " % " ++ s64 b ++ ")") (CT True 64) True 64
-  UDiv | nonneg    -> nat "/" a b t False (pW a)
-       | otherwise -> in64 "/" a b 64
-  UMod | nonneg    -> nat "%" a b t False (min (pW a) (pW b))
-       | otherwise -> in64 "%" a b 64
-  UMulHi64 -> P ("(uint64_t)(((unsigned __int128)" ++ pTxt (widen a) ++ " * " ++ pTxt (widen b) ++ ") >> 64)") u64T False 64
-  SMulHi64 -> P ("(uint64_t)(((__int128)(int64_t)" ++ pTxt a ++ " * (int64_t)" ++ pTxt b ++ ") >> 64)") u64T False 64
-  Eq  -> eqLike "=="
-  Ne  -> eqLike "!="
-  Lt  -> sRel "<"
-  Gt  -> sRel ">"
-  Le  -> sRel "<="
-  Ge  -> sRel ">="
-  ULt -> uRel "<"
-  UGt -> uRel ">"
-  ULe -> uRel "<="
-  UGe -> uRel ">="
-  Fp n FSub | Just k <- litVal (plainLit (pTxt a)), k == 2 ^ (n - 1) -> bitsOfFloat n (minus (asFloat n b))     -- -0.0 - b
-  Fp n o -> bitsOfFloat n ("(" ++ asFloat n a ++ (case o of { FAdd -> " + "; FSub -> " - "; FMul -> " * "; FDiv -> " / " }) ++ asFloat n b ++ ")")
-  FpIs n o -> P ("(" ++ asFloat n a ++ (case o of { FEq -> " == "; FLt -> " < "; FLe -> " <= " }) ++ asFloat n b ++ ")") (intT ib) False 1
-  LAnd -> relP ib "&&" a b
-  LOr  -> relP ib "||" a b
-  where
-    t = common (pTy a) (pTy b)
-    nonneg = not (pNeg a) && not (pNeg b)
-    w1 = max (pW a) (pW b) + 1
-    sgn1 = max (sw a) (sw b) + 1
-    sign = fromMaybe "" (lookup op [(Add, "+"), (Sub, "-"), (Mul, "*"), (And, "&"), (Or, "|"), (Xor, "^")])
-    -- does the common type hold a result of w bits, sg of them if it is signed?
-    fits w sg = if nonneg then w <= cap t else ctSigned t && sg <= ctBits t
-    -- where int has 16 bits: in 16 bits, or in 32, for a result of sg bits
-    narrower sg
-      | Just (x, y) <- low16 nd a b, sg' <- if op == Mul then sw x + sw y else max (sw x) (sw y) + (if op `elem` [Add, Sub] then 1 else 0), sg' <= 32 =
-          Just (nat sign x y (CT False 16) True sg')
-      | sg <= 32, Just (x, y) <- in32 a b = Just (nat sign x y i32T (op == Sub || not nonneg) (if op == Sub || not nonneg then sg else if op == Mul then pW a + pW b else w1))
-      | otherwise = Nothing
-    orLike o
-      | nonneg     = nat o a b t False (max (pW a) (pW b))
-      | ctSigned t = nat o a b t True (max (sw a) (sw b))
-      | Just p <- narrower (max (sw a) (sw b)) = p
-      | otherwise  = inW nd o a b 64
-    -- a shift computed in uint64_t; a count not known below 64 is guarded
-    -- (the IR gives 0 for counts of 64 or more)
-    shiftIn64 o w
-      | Just _ <- litVal (pTxt b) = P ("(" ++ pTxt (widen a) ++ " " ++ o ++ " " ++ pTxt b ++ ")") u64T False (min 64 w)
-      | below b 6 = P ("(" ++ pTxt (widen a) ++ " " ++ o ++ " " ++ pTxt b ++ ")") u64T False (min 64 w)
-      | otherwise = P ((if o == "<<" then "shl64(" else "shr64(") ++ strip (pTxt a) ++ ", " ++ strip (pTxt b) ++ ")") u64T False (min 64 w)
-    -- arithmetic shift of the low n bits, sign-extended; counts saturate
-    sar n =
-      let cnt = case litVal (pTxt b) of
-                  Just k -> if k > 63 then "63" else pTxt b
-                  Nothing -> pTxt b
-          ty = if n == 16 then intT ib else i32T
-          narrow = n < 64 && (maybe (below b (log2 (ctBits ty))) (< toInteger (ctBits ty)) (litVal (pTxt b)))
-          plain = isLit (pTxt b) || below b 6
-      in if not plain
-           then P ("sar64(" ++ (if n < 64 then lowSigned ib n (pTxt a) else pTxt a) ++ ", " ++ strip (pTxt b) ++ ")") u64T False 64
-         else if narrow
-           then P ("(" ++ (if pTy a == ty && sw a <= n then pTxt a else lowSigned ib n (pTxt a)) ++ " >> " ++ cnt ++ ")") ty True n
-           else P ("((int64_t)" ++ (if n < 64 then lowSigned ib n (pTxt a) else pTxt a) ++ " >> " ++ cnt ++ ")")
-                  (CT True 64) True 64
-    s32 x = if pTy x == i32T then pTxt x else "(int32_t)" ++ pTxt x
-    s64 x = if isLit (pTxt x) && maybe False (< 2 ^ (63 :: Int)) (litVal (pTxt x)) then pTxt x else "(int64_t)" ++ pTxt x
-    eqLike o
-      | nonneg || ctSigned t = relP ib o a b
-      | Just (x, y) <- in32 a b = relP ib o x y
-      | otherwise            = relP ib o (fst (pair64 a b)) (snd (pair64 a b))
-    sRel o
-      | nonneg, pW a <= 63, pW b <= 63 = relP ib o a b
-      | ctSigned t                     = relP ib o a b
-      | Just (x, y) <- in32 a b        = relP ib o x y
-      | otherwise = relP ib o (P ("(int64_t)" ++ pTxt a) (CT True 64) True 64) (P ("(int64_t)" ++ pTxt b) (CT True 64) True 64)
-    uRel o
-      | nonneg    = relP ib o a b
-      | otherwise = relP ib o (fst (pair64 a b)) (snd (pair64 a b))
-    pair64 x y | isLit (pTxt x) = (x, widen y)
-               | otherwise      = (widen x, y)
-
--- | The low n bits of a value, as a signed number: a cast to the signed
--- type of n bits. Where int has 16 bits there may be no type of 8 (TI's
--- C28x has none): the bits are shifted up and back.
-lowSigned :: Int -> Int -> String -> String
-lowSigned ib n t
-  | n == 8 && ib < 32 = "((int16_t)((uint16_t)(" ++ t ++ ") << 8) >> 8)"
-  | otherwise         = "(int" ++ show n ++ "_t)" ++ t
-
-unP :: Int -> Int -> UnOp -> P -> P
-unP ib nd op a = case op of
-  Neg | ctSigned (pTy a), sw a < ctBits (pTy a) -> P (minus (pTxt a)) (pTy a) True (sw a + 1)
-      | is16, nd <= 16, x <- toU16 a, sw x < 32 -> P (minus (pTxt x)) (pTy x) True (sw x + 1)
-      | is16, sw a < 32, x <- to32 a -> P (minus (pTxt x)) i32T True (sw x + 1)
-      | otherwise -> let a' = widenTo nd a in P (minus (pTxt a')) (pTy a') False (ctBits (pTy a'))
-  Not -> P ("!" ++ pTxt a) (intT ib) False 1
-  Inv | ctSigned (pTy a) -> P ("~" ++ pTxt a) (pTy a) True (sw a)
-      | is16, nd <= 16, x <- toU16 a -> P ("~" ++ pTxt x) (pTy x) True (sw x)
-      | is16, sw a <= 32, x <- to32 a -> P ("~" ++ pTxt x) i32T True (sw x)
-      | otherwise        -> let a' = widenTo nd a in P ("~" ++ pTxt a') (pTy a') False (ctBits (pTy a'))
-  -- already in the signed range: the cast would change nothing
-  SExt8  | sw a <= 8  -> a
-  SExt16 | sw a <= 16 -> a
-  SExt32 | sw a <= 32 -> a
-  SExt8  -> P (lowSigned ib 8 (pTxt a)) (intT ib) True 8
-  SExt16 -> P ("(int16_t)" ++ pTxt a) (intT ib) True 16
-  SExt32 -> P ("(int32_t)" ++ pTxt a) i32T True 32
-  SExt64 -> a
-  FpTo f -> case f of
-    F32ToF64 -> bitsOfFloat 64 ("(double)" ++ asFloat 32 a)
-    F64ToF32 -> bitsOfFloat 32 ("(float)" ++ asFloat 64 a)
-    S64ToF32 -> bitsOfFloat 32 ("(float)" ++ integer)
-    S64ToF64 -> bitsOfFloat 64 ("(double)" ++ integer)
-    F64ToS64 -> P ("f64_to_s64(" ++ argument ++ ")") (CT True 64) True 64
-    F64ToS32 -> P ("f64_to_s32(" ++ argument ++ ")") i32T True 32
-    F32Sqrt -> bitsOfFloat 32 ("sqrtf(" ++ strip (asFloat 32 a) ++ ")")
-    F64Sqrt -> bitsOfFloat 64 ("sqrt(" ++ strip (asFloat 64 a) ++ ")")
-    F64SatS16 -> saturated "s16" (intT ib) True 16
-    F64SatU16 -> saturated "u16" (promoted ib 16) False 16
-    F64SatS32 -> saturated "s32" i32T True 32
-    F64SatU32 -> saturated "u32" (CT False 32) False 32
-  Sat32 | ctSigned (pTy a), sw a <= 32 -> a
-        | otherwise -> P ("sat32(" ++ pTxt a ++ ")") i32T True 32
-  Popcnt -> P ("__builtin_popcountll(" ++ pTxt a ++ ")") (intT ib) False 7
-  -- the builtins are undefined for 0; the IR says 64 (GNU statement
-  -- expression, so the operand is evaluated once)
-  Ctz64  -> P ("({ uint64_t z_ = " ++ pTxt a ++ "; z_ ? (uint64_t)__builtin_ctzll(z_) : 64; })") u64T False 7
-  Clz64  -> P ("({ uint64_t z_ = " ++ pTxt a ++ "; z_ ? (uint64_t)__builtin_clzll(z_) : 64; })") u64T False 7
-
-  where
-    is16 = ctBits (pTy a) == 16
-    -- (a float as the argument becomes a double by itself)
-    saturated to = P ("sat_" ++ to ++ "(" ++ argument ++ ")")
-    argument = strip (maybe t id (stripPrefix "(double)" t)) where t = strip (asFloat 64 a)
-    -- the operand as the signed number it is
-    integer | ctSigned (pTy a) || sw a <= 64 = pTxt a
-            | otherwise = "(int64_t)" ++ pTxt a
+cExpr _ _ = refused
 
 -- | A float is held as its bits: what computes one is wrapped in a function
 -- that gives them, and where a float is needed that is taken off again.
@@ -1975,17 +1612,8 @@ asFloat n a
 plainLit :: String -> String
 plainLit = takeWhile (`notElem` "uUL")
 
--- | Is it the bits of a float of this width?
-isBitsOf :: Int -> P -> Bool
-isBitsOf n x = case stripPrefix (fpBits n) (pTxt x) of { Just t -> strip t /= t; Nothing -> False }
-
 fpBits :: Int -> String
 fpBits n = "as_u" ++ show n
-
--- | Negation: "- -x", never "--x" (a decrement).
-minus :: String -> String
-minus t@('-' : _) = "-(" ++ t ++ ")"
-minus t = "-" ++ t
 
 litVal :: String -> Maybe Integer
 litVal t = case t of
@@ -1993,56 +1621,30 @@ litVal t = case t of
   _ | not (null t), all (`elem` "0123456789") t -> Just (read t)
   _ -> Nothing
 
-log2 :: Int -> Int
-log2 n = length (takeWhile (< n) (iterate (* 2) 1))
-
 -- | Print one expression as C (for tests): variable widths from the
 -- function given.
-printExpr :: RegModel -> (String -> Int) -> M.Map String Kind -> Expr -> String
-printExpr rm bits kinds = cCond (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []) [])
+-- | The float printer for a context with these variables (for the test
+-- suite): what the formal printer's 'pFlt' is.
+fltFor :: RegModel -> (String -> Int) -> M.Map String Kind -> FE.Expr -> Maybe Flt
+fltFor rm bits kinds = fltOf (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []) [] Nothing)
 
--- | Print one expression whose value is kept only to its low nd bits.
-printExprN :: RegModel -> (String -> Int) -> M.Map String Kind -> Int -> Expr -> String
-printExprN rm bits kinds nd = cValN (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []) []) nd
-
--- | An expression in a position that supplies its own parentheses.
 -- | Memory accesses (address, width) as lvalues, with the declarations they
--- need (for the test suite).
-printAccesses :: Valid -> RegModel -> (String -> Int) -> M.Map String Kind -> Int -> [(Expr, Int)] -> ([String], [String])
-printAccesses notes rm bits kinds unitBits as0 = (recordDecls unitBits S.empty (recordsIn rm unitBits recs es) ++ arrayDecls known S.empty arrs, [ cLval ctx a n | (a, n) <- as ])
+-- need (for the test suite): the declarations from the lowered addresses,
+-- the lvalues by the formal printer, of the addresses typed by @typed@.
+printAccesses :: Valid -> RegModel -> (String -> Int) -> M.Map String Kind -> Int -> (Expr -> Maybe FE.Expr) -> [(Expr, Int)] -> ([String], [String])
+printAccesses notes rm bits kinds unitBits typed as0 = (recordDecls unitBits S.empty (recordsIn rm unitBits recs es) ++ arrayDecls known S.empty arrs, map lval as)
   where
+    lval (a, n) = fromMaybe refused (feW n >>= \w -> typed a >>= \fa -> prE (cfgOf ctx) (FE.MemE w fa) >>= units ctx . strip . cText ctx . pe)
+    ib = toInteger (rmIntBits rm)
     as   = [ (structAddr rm unitBits known n a, n) | (a, n) <- as0 ]
     known = knownFrom notes
     es   = [ MemE a n | (a, n) <- as ]
     recs = recordsOf unitBits (knRecords known) mempty { gStrided = stridedIn rm unitBits es }
     arrs = arraysOf rm unitBits known recs es
-    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) known []
+    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) known [] Nothing
 
 cCond :: Ctx -> Expr -> String
-cCond ctx e = strip (cExpr ctx e)
-
--- | An address: only the CPU's address bits matter.
-cAddr :: Ctx -> Expr -> String
-cAddr ctx e = strip (pTxt (addressP ctx e))
-
--- | An index. Only the address's bits of it matter, and an index that wraps
--- around does so in the address too; but C adds all the bits it has.
-cIndex :: Ctx -> Expr -> String
-cIndex ctx e
-  | ctBits (pTy p) > n, pNeg p || pW p > n = "(" ++ ctype n ++ ")" ++ pTxt p
-  | otherwise = strip (pTxt p)
-  where p = addressP ctx e
-        n = rmAddrBits (cxRm ctx)
-
-addressP :: Ctx -> Expr -> P
-addressP ctx e = cP ctx (rmAddrBits (cxRm ctx)) (tidy (addrSum (cxRm ctx) e))
-  where
-    -- the constants of a sum in one, at the end
-    tidy (ts, k)
-      | length ts < 2 || k == 0 = e
-      | k >= half = Bin Sub (foldl1 (Bin Add) ts) (Const (2 * half - k))
-      | otherwise = Bin Add (foldl1 (Bin Add) ts) (Const k)
-    half = 2 ^ (rmAddrBits (cxRm ctx) - 1) :: Integer
+cCond = cExpr
 
 strip :: String -> String
 strip str = case str of

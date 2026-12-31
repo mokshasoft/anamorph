@@ -30,6 +30,7 @@ import Anamorph.IR.Simplify.Value.BinSem
 import Anamorph.IR.Simplify.Value.Bin
 import Anamorph.IR.Simplify.Value.Shift
 import Anamorph.IR.Simplify.Value.Width
+import Anamorph.IR.Simplify.Value.Low
 import Anamorph.IR.Simplify.Value
 import Anamorph.IR.Range
 import Anamorph.Prim.Names

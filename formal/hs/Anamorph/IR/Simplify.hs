@@ -709,6 +709,24 @@ sextOf w a' (SExt _ x) = orElseM (sextTo w x) (SExt w a')
 sextOf w a' (ZExt _ x) = orElseM (zextTo w x) (SExt w a')
 sextOf w a' _ = SExt w a'
 
+sameLow :: Maybe Expr -> Maybe Expr -> Maybe Expr
+sameLow (Just x) (Just y) = if eqE x y then Just x else Nothing
+sameLow _ _ = Nothing
+
+truncLow :: W -> Expr -> Maybe Expr
+truncLow w (ZExt _ x)
+  = if eqW (widthOf x) w then Just x else Nothing
+truncLow w (SExt _ x)
+  = if eqW (widthOf x) w then Just x else Nothing
+truncLow w (Sel _ x y) = sameLow (truncLow w x) (truncLow w y)
+truncLow _ _ = Nothing
+
+shlLow :: W -> Expr -> W -> Integer -> Maybe Expr -> Expr
+shlLow w a' v k (Just y)
+  = if (<=) 0 k && (<) k (bitsI w) then Shift Shl y (Const v k) else
+      Trunc w a'
+shlLow w a' _ _ Nothing = Trunc w a'
+
 truncSelOf ::
            MachineI -> W -> Expr -> Expr -> Maybe Expr -> Maybe Expr -> Expr
 truncSelOf m _ _ c (Just x') (Just y')
@@ -719,7 +737,7 @@ truncSel ::
          MachineI -> W -> Expr -> Expr -> Expr -> Expr -> Bool -> Expr
 truncSel m w a' c x y True
   = truncSelOf m w a' c (truncTo w x) (truncTo w y)
-truncSel _ w a' _ _ _ False = Trunc w a'
+truncSel _ w a' _ _ _ False = orElseM (truncLow w a') (Trunc w a')
 
 truncOf :: MachineI -> W -> Expr -> Expr -> Expr
 truncOf _ w _ (ZExt _ x) = resize w x
@@ -727,6 +745,8 @@ truncOf _ w _ (SExt _ x) = sresize w x
 truncOf _ w a' (Trunc _ x) = orElseM (truncTo w x) (Trunc w a')
 truncOf m w a' (Sel c x y)
   = truncSel m w a' c x y (isConst x && isConst y)
+truncOf _ w a' (Shift Shl x (Const v k))
+  = shlLow w a' v k (truncLow w x)
 truncOf _ w a' _ = Trunc w a'
 
 unOf :: UnOp -> Expr -> Expr

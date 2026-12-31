@@ -30,7 +30,7 @@ open import Anamorph.IR.EvalI.Model using (hs)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
 open import Anamorph.IR.Simplify.Views
-open import Anamorph.IR.Simplify.Typing using (TM; truncTo-t; fold-t; simplifyT-t; simplifyNode-T)
+open import Anamorph.IR.Simplify.Typing using (TM; truncTo-t; fold-t; simplifyT-t; simplifyNode-T; truncLow-t)
 open import Anamorph.Word using (mod2; sext; trunc)
 open import Anamorph.Word.Laws using (mod2-id)
 
@@ -42,6 +42,7 @@ open import Anamorph.IR.Simplify.Value.Logic M L
 open import Anamorph.IR.Simplify.Value.Bin M L using (bin-ok; sel-ok; selCong)
 open import Anamorph.IR.Simplify.Value.Shift M L using (shift-ok)
 open import Anamorph.IR.Simplify.Value.Width M L
+open import Anamorph.IR.Simplify.Value.Low M L using (truncLow-ok; shlLow-ok)
 
 -- ---------------------------------------------------------------------------
 -- fold: a closed node, its value
@@ -66,12 +67,13 @@ truncSelOf-ok {w} {x = x} {y} (truncSelOf-1 _ _ _ c x' y') tc tx' ty' kx ky refl
       (sel-ok deep c (fold MI x') (fold MI y') tc (fold-t M MI C x' tx') (fold-t M MI C y' ty')))
 truncSelOf-ok (truncSelOf-2 _ _ _ _ _ _ eq) _ _ _ _ _ _ = ⊑-≡ eq ⊑-refl
 
-truncSel-ok : ∀ {u w a c x y b} → truncSel-V MI w a c x y b → c ∶ W1 → x ∶ u → y ∶ u → a ≡ Sel c x y →
+truncSel-ok : ∀ {v u w a c x y b} → truncSel-V MI w a c x y b → w <W v → a ∶ v → c ∶ W1 → x ∶ u → y ∶ u → a ≡ Sel c x y →
               Trunc w a ⊑ truncSel MI w a c x y b
-truncSel-ok (truncSel-1 _ w a c x y) tc tx ty e =
+truncSel-ok (truncSel-1 _ w a c x y) _ _ tc tx ty e =
   truncSelOf-ok {w} {a} {c} {x} {y} (truncSelOf-v MI w a c (truncTo w x) (truncTo w y)) tc
     (truncTo-t w x tx) (truncTo-t w y ty) (truncTo-ok w x tx) (truncTo-ok w y ty) e
-truncSel-ok (truncSel-2 _ _ _ _ _ _) _ _ _ _ = ⊑-refl
+truncSel-ok (truncSel-2 _ w a _ _ _) lt ta _ _ _ _ =
+  orElse-ok (truncLow w a) (Trunc w a) (truncLow-ok (truncLow-v w a) lt ta) ⊑-refl
 
 truncOf-ok : ∀ {v w a a'} → truncOf-V MI w a a' → w <W v → a ∶ v → a' ∶ v → a ≡ a' → Trunc w a ⊑ truncOf MI w a a'
 truncOf-ok (truncOf-1 _ w _ _ x) lt ta (tZExt _ tx) refl = truncZ tx
@@ -79,8 +81,10 @@ truncOf-ok (truncOf-2 _ w _ _ x) lt ta (tSExt _ tx) refl = truncS lt tx
 truncOf-ok (truncOf-3 _ w a _ x) lt ta (tTrunc _ tx) refl =
   orElse-ok (truncTo w x) (Trunc w a) (KE-pre (truncTo w x) (truncT lt) (truncTo-ok w x tx)) ⊑-refl
 truncOf-ok (truncOf-4 _ w a c x y) lt ta (tSel tc tx ty) refl =
-  truncSel-ok (truncSel-v MI w a c x y (isConst x && isConst y)) tc tx ty refl
-truncOf-ok (truncOf-5 _ _ _ _ eq) _ _ _ _ = ⊑-≡ eq ⊑-refl
+  truncSel-ok (truncSel-v MI w a c x y (isConst x && isConst y)) lt ta tc tx ty refl
+truncOf-ok (truncOf-5 _ w a x v k) lt ta (tShift tx tc) refl =
+  shlLow-ok (truncLow w x) lt tx (truncLow-t (truncLow-v w x) tx) (truncLow-ok (truncLow-v w x) lt tx)
+truncOf-ok (truncOf-6 _ _ _ _ eq) _ _ _ _ = ⊑-≡ eq ⊑-refl
 
 -- ---------------------------------------------------------------------------
 -- A node with its operands refined

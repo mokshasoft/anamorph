@@ -680,6 +680,25 @@ unOf-T (unOf-1 c w p _ q) (tSel tc (tConst _) (tConst _)) =
   tSel tc (cnst-t w (subI (negI 1) p)) (cnst-t w (subI (negI 1) q))
 unOf-T (unOf-2 _ _ eq) ta = back (_∶ _) eq (tUn ta)
 
+-- (truncLow and shlLow: of the width asked)
+sameLow-t : ∀ {w mx my} → sameLow-V mx my → TM w mx → TM w my → TM w (sameLow mx my)
+sameLow-t {w} (sameLow-1 x y) tx _ = if-elim (TM w) (eqE x y) (λ _ → tx) (λ _ → tt)
+sameLow-t {w} (sameLow-2 mx my eq) _ _ = back (TM w) eq tt
+
+truncLow-t : ∀ {u w e} → truncLow-V w e → e ∶ u → TM w (truncLow w e)
+truncLow-t {w = w} (truncLow-1 _ v x) (tZExt _ tx) =
+  if-elim (TM w) (eqW (widthOf x) w) (λ g → subst (x ∶_) (eqW-sound (widthOf x) w g) (self tx)) (λ _ → tt)
+truncLow-t {w = w} (truncLow-2 _ v x) (tSExt _ tx) =
+  if-elim (TM w) (eqW (widthOf x) w) (λ g → subst (x ∶_) (eqW-sound (widthOf x) w g) (self tx)) (λ _ → tt)
+truncLow-t {w = w} (truncLow-3 _ c x y) (tSel tc tx ty) =
+  sameLow-t {w} (sameLow-v (truncLow w x) (truncLow w y)) (truncLow-t (truncLow-v w x) tx) (truncLow-t (truncLow-v w y) ty)
+truncLow-t {w = w} (truncLow-4 _ _ eq) _ = back (TM w) eq tt
+
+shlLow-t : ∀ {u w a v k c my} → shlLow-V w a v k my → w <W u → a ∶ u → Const v k ∶ c → TM w my → shlLow w a v k my ∶ w
+shlLow-t {w = w} (shlLow-1 _ a v k y) lt ta tc ty =
+  if-elim (_∶ w) (leI 0 k && ltI k (bitsI w)) (λ _ → tShift ty tc) (λ _ → tTrunc lt ta)
+shlLow-t (shlLow-2 _ _ _ _) lt ta _ _ = tTrunc lt ta
+
 -- ---------------------------------------------------------------------------
 -- What folds: the evaluator, on a machine that a model gives meaning to
 
@@ -708,7 +727,7 @@ module _ (M : Machine) (MI : MachineI) (C : ClosedAgree M MI) where
                x ∶ u → y ∶ u → truncSel MI w a c x y b ∶ w
   truncSel-T (truncSel-1 _ w a c x y) lt ta tc tx ty =
     truncSelOf-T (truncSelOf-v MI w a c (truncTo w x) (truncTo w y)) lt ta tc (truncTo-t w x tx) (truncTo-t w y ty)
-  truncSel-T (truncSel-2 _ w a _ _ _) lt ta _ _ _ = tTrunc lt ta
+  truncSel-T (truncSel-2 _ w a _ _ _) lt ta _ _ _ = orElseM-t (truncLow w a) (Trunc w a) (truncLow-t (truncLow-v w a) ta) (tTrunc lt ta)
 
   truncOf-T : ∀ {v w a a'} → truncOf-V MI w a a' → w <W v → a ∶ v → a' ∶ v → truncOf MI w a a' ∶ w
   truncOf-T (truncOf-1 _ w _ _ x) lt ta (tZExt _ tx) = resize-t w x tx
@@ -716,7 +735,9 @@ module _ (M : Machine) (MI : MachineI) (C : ClosedAgree M MI) where
   truncOf-T (truncOf-3 _ w a _ x) lt ta (tTrunc _ tx) = orElseM-t (truncTo w x) (Trunc w a) (truncTo-t w x tx) (tTrunc lt ta)
   truncOf-T (truncOf-4 _ w a c x y) lt ta (tSel tc tx ty) =
     truncSel-T (truncSel-v MI w a c x y (isConst x && isConst y)) lt ta tc tx ty
-  truncOf-T (truncOf-5 _ _ _ _ eq) lt ta _ = back (_∶ _) eq (tTrunc lt ta)
+  truncOf-T (truncOf-5 _ w a x v k) lt ta (tShift tx tc) =
+    shlLow-t (shlLow-v w a v k (truncLow w x)) lt ta tc (truncLow-t (truncLow-v w x) tx)
+  truncOf-T (truncOf-6 _ _ _ _ eq) lt ta _ = back (_∶ _) eq (tTrunc lt ta)
 
   -- the simplifier
   mutual

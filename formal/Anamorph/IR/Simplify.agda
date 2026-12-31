@@ -757,6 +757,30 @@ sextOf w a' (ZExt _ x) = orElseM (zextTo w x) (SExt w a')   -- its sign bit is 0
 sextOf w a' _          = SExt w a'
 {-# COMPILE AGDA2HS sextOf #-}
 
+-- (Two expressions where they are the same: one of them.)
+sameLow : Maybe Expr → Maybe Expr → Maybe Expr
+sameLow (Just x) (Just y) = if eqE x y then Just x else Nothing
+sameLow _        _        = Nothing
+{-# COMPILE AGDA2HS sameLow #-}
+
+-- | The low w bits of a value, where they are an expression of w bits as
+-- it is: an extension of one, or a choice of two whose low w bits are the
+-- same one (the C28x's shift of a word sign- or zero-extended by its mode,
+-- of which only the word is kept: the mode does not matter).
+truncLow : W → Expr → Maybe Expr
+truncLow w (ZExt _ x)  = if eqW (widthOf x) w then Just x else Nothing
+truncLow w (SExt _ x)  = if eqW (widthOf x) w then Just x else Nothing
+truncLow w (Sel _ x y) = sameLow (truncLow w x) (truncLow w y)
+truncLow _ _           = Nothing
+{-# COMPILE AGDA2HS truncLow #-}
+
+-- | The low w bits of x shifted left by k: x's low w bits shifted, where
+-- they are an expression ('truncLow') and k is below w.
+shlLow : W → Expr → W → Integer → Maybe Expr → Expr
+shlLow w a' v k (Just y) = if leI 0 k && ltI k (bitsI w) then Shift Shl y (Const v k) else Trunc w a'
+shlLow w a' _ _ Nothing  = Trunc w a'
+{-# COMPILE AGDA2HS shlLow #-}
+
 truncSelOf : MachineI → W → Expr → Expr → Maybe Expr → Maybe Expr → Expr
 truncSelOf m _ _  c (Just x') (Just y') = sel deep c (fold m x') (fold m y')
 truncSelOf _ w a' _ _         _         = Trunc w a'
@@ -764,7 +788,7 @@ truncSelOf _ w a' _ _         _         = Trunc w a'
 
 truncSel : MachineI → W → Expr → Expr → Expr → Expr → Bool → Expr
 truncSel m w a' c x y True  = truncSelOf m w a' c (truncTo w x) (truncTo w y)
-truncSel _ w a' _ _ _ False = Trunc w a'
+truncSel _ w a' _ _ _ False = orElseM (truncLow w a') (Trunc w a')
 {-# COMPILE AGDA2HS truncSel #-}
 
 
@@ -775,6 +799,7 @@ truncOf _ w _  (ZExt _ x)  = resize w x
 truncOf _ w _  (SExt _ x)  = sresize w x
 truncOf _ w a' (Trunc _ x) = orElseM (truncTo w x) (Trunc w a')
 truncOf m w a' (Sel c x y) = truncSel m w a' c x y (isConst x && isConst y)
+truncOf _ w a' (Shift Shl x (Const v k)) = shlLow w a' v k (truncLow w x)
 truncOf _ w a' _           = Trunc w a'
 {-# COMPILE AGDA2HS truncOf #-}
 

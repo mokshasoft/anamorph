@@ -64,6 +64,14 @@ data Ix : Set where
   MkIx : String → Integer → AtS → Ix
 {-# COMPILE AGDA2HS Ix deriving (Eq, Show) #-}
 
+-- Where an address may lie in an object the configuration names: the
+-- address the object's elements start at and the size of its steps. Only a
+-- hint: the printer checks that the address is a whole number of steps on
+-- from there, and asks 'pIx' for that address.
+data IxB : Set where
+  MkIxB : Integer → Integer → IxB
+{-# COMPILE AGDA2HS IxB deriving (Eq, Show) #-}
+
 -- A float's bits (or a value computed of floats), as the float printer
 -- prints them: its text and whether that has a signed type.
 data Flt : Set where
@@ -95,6 +103,7 @@ record PCfg : Set where
     pElem  : String → Maybe Integer
     pPTy   : String → String
     pFlt   : Expr → Maybe Flt
+    pIxB   : Integer → Integer → Maybe IxB
 open PCfg public
 {-# COMPILE AGDA2HS PCfg #-}
 
@@ -157,7 +166,7 @@ regP c r =
 fltP : PCfg → Flt → W → P
 fltP c (MkFlt s sg) w =
   regP (MkPCfg (pib c) (λ _ → sg) (λ _ _ → Nothing) (λ _ → False) (λ _ _ _ → Nothing) (λ _ _ _ → False)
-               (λ _ _ _ → Nothing) (λ _ _ _ → False) (λ _ _ → False) (λ _ → Nothing) (λ v → v) (λ _ → Nothing)) (MkReg s w)
+               (λ _ _ _ → Nothing) (λ _ _ _ → False) (λ _ _ → False) (λ _ → Nothing) (λ v → v) (λ _ → Nothing) (λ _ _ → Nothing)) (MkReg s w)
 {-# COMPILE AGDA2HS fltP #-}
 
 -- An object in memory by its name, as a register's variable: declared of
@@ -349,13 +358,32 @@ ixSc : Expr → Integer
 ixSc t = maybe 1 id (mulK t)
 {-# COMPILE AGDA2HS ixSc #-}
 
+-- The value as a signed number of the width (8 bits or more): converted to
+-- the signed type of the width.
+signedP : Integer → Integer → P → P
+signedP ib n a = MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
+{-# COMPILE AGDA2HS signedP #-}
+
+-- (an index whose value may reach the top bit of the address, of a width
+-- C has a type of, read as a signed number: the same address, and in C one
+-- that does not wrap around)
+-- (by its fields: in a proof, it stays as it is until they are known)
+ixIdx : Integer → Integer → P → P
+ixIdx ib aw (MkP e t ng w) =
+  if (not ng && ltI w aw) || not (cTyW aw || eqI aw 64) then MkP e t ng w else signedP ib aw (MkP e t ng w)
+{-# COMPILE AGDA2HS ixIdx #-}
+
 -- An indexed load, its index printed (8 bits or more): of the type the
 -- object has there, a signed one of the whole width may read negative.
-ixP : PCfg → W → Integer → Integer → Integer → String → P → Integer → AtS → P
-ixP c w k aw sc nm i o s =
+ixQ : PCfg → W → Integer → Integer → Integer → String → CE → Integer → AtS → P
+ixQ c w k aw sc nm e o s =
   if pIxSg c k sc (wBits w)
-  then MkP (EIx nm aw (pe i) sc o s (Ty True (wBits w))) (promote (pib c) (Ty True (wBits w))) True (wBits w)
-  else MkP (EIx nm aw (pe i) sc o s (Ty False (wBits w))) (promote (pib c) (Ty False (wBits w))) False (wBits w)
+  then MkP (EIx nm aw e sc o s (Ty True (wBits w))) (promote (pib c) (Ty True (wBits w))) True (wBits w)
+  else MkP (EIx nm aw e sc o s (Ty False (wBits w))) (promote (pib c) (Ty False (wBits w))) False (wBits w)
+{-# COMPILE AGDA2HS ixQ #-}
+
+ixP : PCfg → W → Integer → Integer → Integer → String → P → Integer → AtS → P
+ixP c w k aw sc nm i o s = ixQ c w k aw sc nm (pe (ixIdx (pib c) aw i)) o s
 {-# COMPILE AGDA2HS ixP #-}
 
 -- (what a pointer variable points at, read as it is: *v)
@@ -367,11 +395,15 @@ isDeref (AFld _) = False
 
 -- A load through a pointer variable at an index (the index's printed
 -- exact value), of its declared type: v[i].
-pixP : PCfg → Reg → W → Integer → P → P
-pixP c r w sc i =
+pixQ : PCfg → Reg → W → Integer → CE → P
+pixQ c r w sc e =
   if pAtSg c (regName r) 0 (wBits w)
-  then MkP (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty True (wBits w))) (promote (pib c) (Ty True (wBits w))) True (wBits w)
-  else MkP (EPIx (regName r) (wBits (regW r)) (pe i) sc (Ty False (wBits w))) (promote (pib c) (Ty False (wBits w))) False (wBits w)
+  then MkP (EPIx (regName r) (wBits (regW r)) e sc (Ty True (wBits w))) (promote (pib c) (Ty True (wBits w))) True (wBits w)
+  else MkP (EPIx (regName r) (wBits (regW r)) e sc (Ty False (wBits w))) (promote (pib c) (Ty False (wBits w))) False (wBits w)
+{-# COMPILE AGDA2HS pixQ #-}
+
+pixP : PCfg → Reg → W → Integer → P → P
+pixP c r w sc i = pixQ c r w sc (pe (ixIdx (pib c) (wBits (regW r)) i))
 {-# COMPILE AGDA2HS pixP #-}
 
 ptrOff : Expr → Integer
@@ -431,6 +463,7 @@ litOf (ELoad _ _)  = Nothing
 litOf (EGlob _ _)  = Nothing
 litOf (EPVar _ _)  = Nothing
 litOf (EPAt _ _ _ _ _)  = Nothing
+litOf (EUnk _ _)  = Nothing
 litOf (EPIx _ _ _ _ _)  = Nothing
 litOf (EIx _ _ _ _ _ _ _)  = Nothing
 litOf (ECast _ _)  = Nothing
@@ -595,11 +628,6 @@ shiftE ib o n nc Nothing  (Just k) ma mc = ma >>= λ a → mc >>= λ c → maybe
 shiftE ib o n nc Nothing  Nothing  ma mc = ma >>= λ a → mc >>= λ c → Just (shvQ ib o n nc a c)
 {-# COMPILE AGDA2HS shiftE #-}
 
--- The value as a signed number of the width (8 bits or more): converted to
--- the signed type of the width.
-signedP : Integer → Integer → P → P
-signedP ib n a = MkP (ECast (Ty True n) (pe a)) (promote ib (Ty True n)) True n
-{-# COMPILE AGDA2HS signedP #-}
 
 -- (a comparison or a truth: int, 0 or 1)
 truthP : Integer → CE → P
@@ -995,7 +1023,7 @@ prD c _  (Un Ctz a)      = prD c (wB a) a >>= λ pa → Just (bitP CCtz (pib c) 
 prD c _  (Un Clz a)      = prD c (wB a) a >>= λ pa → Just (bitP CClz (pib c) (wB a) pa)
 prD c _  (Un Sat32 a)    = prD c (wB a) a >>= λ pa → Just (satP (pib c) (wB a) pa)
 prD c _  (Un (FpTo f) a) = fltE c (Un (FpTo f) a)
-prD _ _  (Unk _ _)       = Nothing
+prD c _  (Unk _ s)       = Just (MkP (EUnk s (Ty False 64)) (promote (pib c) (Ty False 64)) False 64)
 {-# COMPILE AGDA2HS prD #-}
 
 prMem c w a =
@@ -1046,6 +1074,29 @@ andIn c d o a b =
   else (hiC o >>= λ s → prD c (wB a) a >>= λ pa → prD c (wB a) b >>= λ pb → Just (hiP (pib c) s (wB a) pa pb))
 {-# COMPILE AGDA2HS andIn #-}
 
+-- A load at a fixed address j steps past the start of the elements of an
+-- object the configuration names: element j of it (obj[j], obj[j].f).
+cstAt : PCfg → W → W → Integer → Integer → Integer → Ix → Maybe P
+cstAt c w v kb sc jj (MkIx nm o s) = Just (ixP c w kb (wBits v) sc nm (exactP (pib c) (wBits v) (constP (pib c) v jj)) o s)
+{-# COMPILE AGDA2HS cstAt #-}
+
+-- (k a whole number j of steps of size sz past kb, j below 2^aw)
+jOk : Integer → Integer → Integer → Integer → Bool
+jOk aw sz kb k = (leI 0 (divI (subI k kb) sz) && ltI (divI (subI k kb) sz) (pow2 aw)) && eqI (addI kb (mulI (divI (subI k kb) sz) sz)) k
+{-# COMPILE AGDA2HS jOk #-}
+
+-- (sc a whole number m of steps of size sz, m below 2^aw)
+mOk : Integer → Integer → Integer → Bool
+mOk aw sz sc = (leI 0 (divI sc sz) && ltI (divI sc sz) (pow2 aw)) && eqI (mulI (divI sc sz) sz) sc
+{-# COMPILE AGDA2HS mOk #-}
+
+cstB : PCfg → W → W → Integer → IxB → Maybe P
+cstB c w v k (MkIxB kb sc) =
+  if jOk (wBits v) sc kb k
+  then (pIx c kb sc (wBits w) >>= λ ix → cstAt c w v kb sc (divI (subI k kb) sc) ix)
+  else Nothing
+{-# COMPILE AGDA2HS cstB #-}
+
 -- The printed index of an index term.
 ixSub c (Const w k)     = prD c (wB (Const w k)) (Const w k)
 ixSub c (RegE r)        = prD c (wB (RegE r)) (RegE r)
@@ -1094,11 +1145,53 @@ ixMuls : PCfg → W → Integer → Integer → Expr → Maybe P
 ixMuls c w k aw t = maybe (maybe (ixMul c w k aw t 8) Just (ixMul c w k aw t 4)) Just (ixMul c w k aw t 2)
 {-# COMPILE AGDA2HS ixMuls #-}
 
+-- Where the constant is j elements of size sz past the start of the
+-- elements of an object the configuration names, and the scale m of them:
+-- the index (times m) plus j, of that object (only the low aw bits of it
+-- matter to the address, which wraps there).
+-- (the index plus jj, and the index times m plus jj, of the index term's
+-- width v: by the index's fields, as ixIdx)
+offI : Integer → Integer → W → Integer → P → P
+offI ib aw v jj (MkP e t ng w) = addP aw (MkP e t ng w) (constP ib v jj)
+{-# COMPILE AGDA2HS offI #-}
+
+offMI : Integer → Integer → W → Integer → Integer → P → P
+offMI ib aw v m jj (MkP e t ng w) = addP aw (mulP aw (MkP e t ng w) (constP ib v m)) (constP ib v jj)
+{-# COMPILE AGDA2HS offMI #-}
+
+ixOffAt : PCfg → W → Integer → Integer → Expr → Integer → Integer → Ix → Maybe P
+ixOffAt c w kb aw t sz jj (MkIx nm o s) =
+  ixSub c t >>= λ i → Just (ixP c w kb aw sz nm (exactP (pib c) aw (offI (pib c) aw (widthOf t) jj i)) o s)
+{-# COMPILE AGDA2HS ixOffAt #-}
+
+ixOffAtM : PCfg → W → Integer → Integer → Expr → Integer → Integer → Integer → Ix → Maybe P
+ixOffAtM c w kb aw t sz m jj (MkIx nm o s) =
+  ixSub c t >>= λ i → Just (ixP c w kb aw sz nm (exactP (pib c) aw (offMI (pib c) aw (widthOf t) m jj i)) o s)
+{-# COMPILE AGDA2HS ixOffAtM #-}
+
+-- (j and m below 2^aw, whole numbers of elements)
+ixOffOk : Integer → Integer → Integer → Integer → Integer → Bool
+ixOffOk aw sz sc kb k = jOk aw sz kb k && mOk aw sz sc
+{-# COMPILE AGDA2HS ixOffOk #-}
+
+ixOffB : PCfg → W → Integer → Integer → Expr → IxB → Maybe P
+ixOffB c w k aw t (MkIxB kb sz) =
+  if ixOffOk aw sz (ixSc t) kb k
+  then (pIx c kb sz (wBits w) >>= λ ix →
+          if eqI (ixSc t) sz then ixOffAt c w kb aw t sz (divI (subI k kb) sz) ix
+          else ixOffAtM c w kb aw t sz (divI (ixSc t) sz) (divI (subI k kb) sz) ix)
+  else Nothing
+{-# COMPILE AGDA2HS ixOffB #-}
+
+ixOff : PCfg → W → Integer → Integer → Expr → Maybe P
+ixOff c w k aw t = pIxB c k (wBits w) >>= λ b → ixOffB c w k aw t b
+{-# COMPILE AGDA2HS ixOff #-}
+
 ixTry : PCfg → W → Integer → Expr → Maybe P
-ixTry c w k t = maybe (maybe (ixMuls c w k (wB t) t) (ixWhole c w k (wB t) t) (pIx c k 1 (wBits w))) (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w))
+ixTry c w k t = maybe (maybe (maybe (ixOff c w k (wB t) t) Just (ixMuls c w k (wB t) t)) (ixWhole c w k (wB t) t) (pIx c k 1 (wBits w))) (ixAt c w k (wB t) t) (pIx c k (ixSc t) (wBits w))
 {-# COMPILE AGDA2HS ixTry #-}
 
-memIx c w (Const _ _)   = Nothing
+memIx c w (Const v k)   = pIxB c k (wBits w) >>= λ b → cstB c w v k b
 memIx c w (RegE _)      = Nothing
 memIx c w (MemE _ _)    = Nothing
 memIx c w (Bin o t b)   =
