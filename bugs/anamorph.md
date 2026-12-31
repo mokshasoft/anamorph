@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-240 root causes. A row with two finders counts for the first, which found
+241 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 59, lift 55, pass 48, print 33, test 31, simp 6, build 5,
+By place: conv 59, lift 55, pass 48, print 34, test 31, simp 6, build 5,
 struct 3.
 
 By what found them: trip 67, random 33, cpu 22, prop 27, replace 20, read
-17, proof 22, survey 11, use 11, image 6, type 3, objdump 1.
+17, proof 23, survey 11, use 11, image 6, type 3, objdump 1.
 
-By kind: assume 66, missing 47, width 42, extent 24, name 17, order 13,
+By kind: assume 66, missing 47, width 43, extent 24, name 17, order 13,
 unknown 10, twice 7, cost 6, undefined 8.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 36; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 37; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 79, all 77, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 79, all 78, Thumb-2 35, x86 32, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
@@ -37,11 +37,11 @@ Place and what found them:
 | conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 7 | 59 |
 | pass | 16 | 5 |  | 4 |  | 3 | 4 | 2 |  | 1 |  | 11 | 46 |
 | struct |  |  |  | 3 |  |  |  |  |  |  |  |  | 3 |
-| print | 6 | 1 |  | 12 | 3 | 6 |  | 3 | 1 |  |  | 1 | 33 |
+| print | 6 | 1 |  | 12 | 3 | 6 |  | 3 | 1 |  |  | 2 | 34 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
 | test | 9 | 6 | 3 | 2 | 9 | 2 |  |  |  |  |  |  | 31 |
-| all | 67 | 31 | 22 | 26 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 235 |
+| all | 67 | 31 | 22 | 26 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 21 | 236 |
 
 Kind and what found them:
 
@@ -49,7 +49,7 @@ Kind and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 10 | 1 | 4 | 3 | 4 | 1 | 3 | 1 |  |  |  | 45 |
 | assume | 14 | 7 | 9 | 4 | 7 | 6 | 2 |  | 3 |  |  | 14 | 66 |
-| width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 1 | 42 |
+| width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 2 | 43 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
 | order | 4 |  | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 12 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 1 |  | 1 |  |  |  |  |  |  | 6 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 31 | 22 | 26 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 20 | 235 |
+| all | 67 | 31 | 22 | 26 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 21 | 236 |
 
 What they say:
 
@@ -268,6 +268,7 @@ What they say:
 | print | all | trip | width | 0.10 | sp0 was read as 64 bits on every CPU but declared `uintptr_t`, 32 bits on a 32-bit one: `(sp0 - k) << 32` (a frame address into the high half of a pair) lost it |
 | print | all | proof | undefined | 0.16 | the older printer `cP` printed an operation with a 64-bit literal in the literal's type (`int64_t`, the literal being below 2^63) where the other operand's bound did not keep the result in range: a product could overflow the signed type, which C leaves undefined (the binary's wraps). No round trip showed one; found writing the formal printer's case for it (`inW`), whose proof needs the common type wide enough. `cP` is gone; the formal printer casts to an unsigned type where the bound does not fit |
 | print | all | prop | undefined | 0.16 | an index of an array or through a pointer (`a[i]`, `v[i]`) was printed unsigned, as wide as the address: an index the machine's wrapping address makes negative (an access below the base) was a huge unsigned one in C, and the pointer arithmetic overflowed, which C leaves undefined (UBSan's pointer-overflow), in `cP` and in the formal printer alike. Found by the arrays-and-records test once ported to the formal printer, under UBSan. Such an index is now printed signed at the address's width where it may reach the top bit (`ixIdx`) |
+| print | all | proof | width | 0.16 | the formal printer's proof took as its premise that each C variable holds its register's value at every width the IR may read the register at (`regs`, over all registers of all widths), which a state meets only where every register is 0 or 1: the theorem said almost nothing. The printer did print a register read at another width than its variable's as the variable, right only by that premise. No output had one (160 sampled programs of the four sets unchanged); found stating what a printed assignment leaves (C6c), whose C state after could not meet the premise. A register is now printed only where it is read at its variable's width (`regAt`, PCfg's `pVW`), and the premise is of those alone |
 | simp | all | read | width | 0.1 | rewrite rules dropped a sign extension |
 | simp | all | cpu | cost | 0.2 | rewrite loop on 2^(w-1) |
 | simp | all | prop | width | 0.2 | sub-byte load lowered without a mask |

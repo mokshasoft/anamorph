@@ -176,8 +176,10 @@ import Anamorph.C.Check.Neg
 import Anamorph.C.Check.Sound
 import Anamorph.C.Run
 import Anamorph.C.Run.Sound
+import Anamorph.C.Run.Sim
 import Anamorph.C.Syntax
 import Anamorph.C.Stmt
+import Anamorph.C.Place
 import Anamorph.C.Exec
 import Anamorph.C.PrintS
 import Anamorph.C.Int
@@ -199,8 +201,13 @@ import Anamorph.C.PrintE.Sound.Forms
 import Anamorph.C.PrintE.Sound.Static
 import Anamorph.C.PrintE.Sound.Helpers
 import Anamorph.C.PrintE.Sound.TopBase
+import Anamorph.C.PrintE.Sound.Mem
 import Anamorph.C.PrintE.Sound.Top
+import Anamorph.C.PrintE.Sound.Place
 import Anamorph.C.PrintS.Sound
+import Anamorph.C.PrintS.Assign
+import Anamorph.C.PrintS.Store
+import Anamorph.C.PrintS.Run
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP

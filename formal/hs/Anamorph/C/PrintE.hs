@@ -58,7 +58,8 @@ data PCfg = MkPCfg{pib :: Integer, pSgned :: String -> Bool,
                    pIxSg :: Integer -> Integer -> Integer -> Bool,
                    pSame :: String -> String -> Bool,
                    pElem :: String -> Maybe Integer, pPTy :: String -> String,
-                   pFlt :: Expr -> Maybe Flt, pIxB :: Integer -> Integer -> Maybe IxB}
+                   pFlt :: Expr -> Maybe Flt, pIxB :: Integer -> Integer -> Maybe IxB,
+                   pVW :: String -> Integer}
 
 promote :: Integer -> CTy -> CTy
 promote ib (Ty s w) = if (<) w ib then Ty True ib else Ty s w
@@ -111,6 +112,11 @@ regP c r
           False
           (wBits (regW r))
 
+regAt :: PCfg -> Reg -> Maybe Reg
+regAt c r
+  = if (==) (wBits (regW r)) (pVW c (regName r)) then Just r else
+      Nothing
+
 fltP :: PCfg -> Flt -> W -> P
 fltP c (MkFlt s sg) w
   = regP
@@ -123,7 +129,8 @@ fltP c (MkFlt s sg) w
          (\ _ -> Nothing)
          (\ v -> v)
          (\ _ -> Nothing)
-         (\ _ _ -> Nothing))
+         (\ _ _ -> Nothing)
+         (\ _ -> wBits w))
       (MkReg s w)
 
 globP :: PCfg -> String -> W -> P
@@ -228,21 +235,21 @@ isMul UMulHi = False
 isMul SMulHi = False
 isMul (Fp _) = False
 
-regOf :: Expr -> Maybe Reg
-regOf (Const _ _) = Nothing
-regOf (RegE r) = Just r
-regOf (MemE _ _) = Nothing
-regOf (Bin _ _ _) = Nothing
-regOf (Shift _ _ _) = Nothing
-regOf (Rel _ _ _) = Nothing
-regOf (Logic _ _ _) = Nothing
-regOf (Not _) = Nothing
-regOf (Un _ _) = Nothing
-regOf (ZExt _ _) = Nothing
-regOf (SExt _ _) = Nothing
-regOf (Trunc _ _) = Nothing
-regOf (Sel _ _ _) = Nothing
-regOf (Unk _ _) = Nothing
+regOf :: PCfg -> Expr -> Maybe Reg
+regOf _ (Const _ _) = Nothing
+regOf c (RegE r) = regAt c r
+regOf _ (MemE _ _) = Nothing
+regOf _ (Bin _ _ _) = Nothing
+regOf _ (Shift _ _ _) = Nothing
+regOf _ (Rel _ _ _) = Nothing
+regOf _ (Logic _ _ _) = Nothing
+regOf _ (Not _) = Nothing
+regOf _ (Un _ _) = Nothing
+regOf _ (ZExt _ _) = Nothing
+regOf _ (SExt _ _) = Nothing
+regOf _ (Trunc _ _) = Nothing
+regOf _ (Sel _ _ _) = Nothing
+regOf _ (Unk _ _) = Nothing
 
 cntOf :: Expr -> Maybe Integer
 cntOf (Const _ k) = Just k
@@ -260,23 +267,23 @@ cntOf (Trunc _ _) = Nothing
 cntOf (Sel _ _ _) = Nothing
 cntOf (Unk _ _) = Nothing
 
-ptrReg :: Expr -> Maybe Reg
-ptrReg (Const _ _) = Nothing
-ptrReg (RegE r) = Just r
-ptrReg (MemE _ _) = Nothing
-ptrReg (Bin o a b)
+ptrReg :: PCfg -> Expr -> Maybe Reg
+ptrReg _ (Const _ _) = Nothing
+ptrReg c (RegE r) = regAt c r
+ptrReg _ (MemE _ _) = Nothing
+ptrReg c (Bin o a b)
   = if isAdd o || isSub o then
-      maybe Nothing (\ _ -> regOf a) (cntOf b) else Nothing
-ptrReg (Shift _ _ _) = Nothing
-ptrReg (Rel _ _ _) = Nothing
-ptrReg (Logic _ _ _) = Nothing
-ptrReg (Not _) = Nothing
-ptrReg (Un _ _) = Nothing
-ptrReg (ZExt _ _) = Nothing
-ptrReg (SExt _ _) = Nothing
-ptrReg (Trunc _ _) = Nothing
-ptrReg (Sel _ _ _) = Nothing
-ptrReg (Unk _ _) = Nothing
+      maybe Nothing (\ _ -> regOf c a) (cntOf b) else Nothing
+ptrReg _ (Shift _ _ _) = Nothing
+ptrReg _ (Rel _ _ _) = Nothing
+ptrReg _ (Logic _ _ _) = Nothing
+ptrReg _ (Not _) = Nothing
+ptrReg _ (Un _ _) = Nothing
+ptrReg _ (ZExt _ _) = Nothing
+ptrReg _ (SExt _ _) = Nothing
+ptrReg _ (Trunc _ _) = Nothing
+ptrReg _ (Sel _ _ _) = Nothing
+ptrReg _ (Unk _ _) = Nothing
 
 shlK :: ShOp -> Expr -> Expr -> Maybe Integer
 shlK Shl a b
@@ -400,7 +407,7 @@ atR c w o r
 atM :: PCfg -> W -> Expr -> Maybe P
 atM c w a
   = if (==) (wBits w) 1 then Nothing else
-      maybe Nothing (atR c w (ptrOff a)) (ptrReg a)
+      maybe Nothing (atR c w (ptrOff a)) (ptrReg c a)
 
 capT :: CTy -> Integer
 capT (Ty s w) = if s then (-) w 1 else w
@@ -986,9 +993,9 @@ pixTry c w r t
 
 pixM :: PCfg -> W -> Expr -> Expr -> Maybe P
 pixM c w t b
-  = maybe (maybe Nothing (\ r -> pixTry c w r t) (regOf b))
+  = maybe (maybe Nothing (\ r -> pixTry c w r t) (regOf c b))
       (\ r -> pixTry c w r b)
-      (regOf t)
+      (regOf c t)
 
 ixWhole :: PCfg -> W -> Integer -> Integer -> Expr -> Ix -> Maybe P
 ixWhole c w k aw t (MkIx nm o s)
@@ -1059,7 +1066,9 @@ prRel c o a b
 
 prD :: PCfg -> Integer -> Expr -> Maybe P
 prD c _ (Const w k) = Just (constP (pib c) w k)
-prD c _ (RegE r) = maybe (Just (regP c r)) Just (fltE c (RegE r))
+prD c _ (RegE r)
+  = maybe (maybe Nothing (\ q -> Just (regP c q)) (regAt c r)) Just
+      (fltE c (RegE r))
 prD c nd (Bin o a b)
   = maybe (prBin c nd o a b) Just (fltE c (Bin o a b))
 prD c _ (Rel o a b)
@@ -1272,6 +1281,6 @@ castPE c p e
 prP :: PCfg -> String -> Expr -> Maybe PE
 prP c p e
   = maybe (castPE c p e) Just
-      (do q <- ptrReg e
+      (do q <- ptrReg c e
           if pSame c p (regName q) then stepP c p q (ptrOff e) else Nothing)
 
