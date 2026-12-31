@@ -75,6 +75,9 @@ class X86:
     run = run_irq = []
     code = staticmethod(lambda v: v)
     thumb = False
+    # (what blanked code is in the image: no instruction, on any target; a
+    # return would say that the libraries' functions do nothing)
+    blank = 'ff'
 
 
 class Arm:
@@ -97,6 +100,7 @@ class Arm:
     run_irq = [*run, '-one-insn-per-tb']
     code = staticmethod(lambda v: v & ~1)      # (a function symbol has the Thumb bit)
     thumb = True
+    blank = '00b6'                 # (0xffffffff is mrc2)
 
 
 A32_GCC = ['arm-none-eabi-gcc', '-mcpu=cortex-a15', '-marm', '-mfloat-abi=soft']
@@ -115,6 +119,7 @@ class A32(Arm):
     run_irq = [*run, '-one-insn-per-tb']
     code = staticmethod(lambda v: v)
     thumb = False
+    blank = 'ff'
 
 
 class Hexagon:
@@ -142,6 +147,7 @@ class Hexagon:
     # the constants (jump tables) are linked before the code: the image
     # starts at them
     image_from_data = True
+    blank = 'ff'
     # The decompiled C without hardware loops: clang 21 makes a loop with
     # several exits (a counter, a compare, a goto out) a hardware loop of
     # the wrong count (15_mutual_recursion -Os, t_parity: right at -O0 and
@@ -316,7 +322,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # before. (-fno-reorder-functions: else gcc puts main first.)
     code_end = [hex(arch.code(min(v for v, _s, typ, _b, f, _n in syms(os.path.join(d, 'ref')) if f == 'harness.c' and typ == 2)))]
     rc, base, e = sh([sys.executable, '-I', ELFIMG, 'image', os.path.join(d, 'ref'), os.path.join(d, 'ref.bin'),
-                       *code_end, *(['--from-data'] if getattr(arch, 'image_from_data', False) else [])])
+                       *code_end, '--fill', arch.blank, *(['--from-data'] if getattr(arch, 'image_from_data', False) else [])])
     base = res['base'] = base.strip()
     os.makedirs(os.path.join(d, 'dec'))
     # the compiler's own helpers (64-bit division on ARM) are called by
