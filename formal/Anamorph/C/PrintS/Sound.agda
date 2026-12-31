@@ -56,16 +56,17 @@ module SetOk (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy :
            (sa : HP.String → ℤ → ℤ → HM.Maybe AtS) (sas : HP.String → ℤ → ℤ → Bool)
            (si : ℤ → ℤ → ℤ → HM.Maybe Ix) (sis : ℤ → ℤ → ℤ → Bool)
            (same : HP.String → HP.String → Bool) (elm : HP.String → HM.Maybe ℤ) (pty : HP.String → HP.String)
+           (vw : HP.String → ℤ)
            (j6 : 6 ≤ j) (j31 : j < 32)
-           (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
+           (regs : ∀ r → wBits (regW r) ≡ vw (regName r) → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
            (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x))
            (syms : ∀ k n nm → sy (+ k) n ≡ HM.Just nm → addr ρ nm ≡ k)
            (ixs : ∀ k sc n nm o s → si k sc n ≡ HM.Just (MkIx nm o s) → + addr ρ nm ℤ.+ o ≡ k)
            (fl : Expr → HM.Maybe Flt)
            (flts : ∀ e s b x → fl e ≡ HM.Just (Anamorph.C.PrintE.MkFlt s b) → IMeaning.eval M e ≡ just x → var ρ s ≡ x)
            (ixb : ℤ → ℤ → HM.Maybe IxB) where
-  open Top M j ρ sg sy isPtr sa sas si sis same elm pty j6 j31 regs mem syms ixs fl flts ixb using (prE-ok)
-  open TopB M j ρ sg sy isPtr sa sas si sis same elm pty j6 j31 regs mem syms ixs fl flts ixb using (c; exAt)
+  open Top M j ρ sg sy isPtr sa sas si sis same elm pty vw j6 j31 regs mem syms ixs fl flts ixb using (prE-ok)
+  open TopB M j ρ sg sy isPtr sa sas si sis same elm pty vw j6 j31 regs mem syms ixs fl flts ixb using (c; exAt)
   open Meaning j ρ using (Ok; module CS)
   module IM = IMeaning M
 

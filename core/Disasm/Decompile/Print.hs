@@ -105,12 +105,12 @@ import           Disasm.IR.Float
   )
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
-import           Anamorph.C.PrintE (Flt(MkFlt), Ix(MkIx), IxB(MkIxB), PCfg(MkPCfg), asSigned, cBits, exactP, pe, pneg, prE, prMem, prP, pt, pw, wB)
-import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt, EPIx), CTy(Ty))
+import           Anamorph.C.PrintE (Flt(MkFlt), Ix(MkIx), IxB(MkIxB), PCfg(MkPCfg), asSigned, cBits, exactP, pe, pneg, prE, prMem, pt, pw, wB)
+import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, EPAt, EPIx), CTy(Ty))
 import qualified Anamorph.IR.Expr as FE
 import           Disasm.Decompile.CText (ceText, csText, peText, renameVars)
 import           Anamorph.C.Stmt (CS(SSet, SSetP, SSetT, SSetter, SStore, SStoreT, SText))
-import           Anamorph.C.PrintS (setVal)
+import           Anamorph.C.PrintS (isPlace, prSet, prSetP, prSetter, prStore, setVal)
 import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(fdName, fdOffset, fdType)
@@ -889,22 +889,21 @@ setCS ctx s ma fe = case s of
   -- (a control register: its value by the formal printer, as a variable's
   -- of its width; set as the CPU's model says, by name or by its setter)
   Set r e | Just ctl <- rmControl (cxRm ctx) r, declaredIn ctx e fe, known e, plain (kindOfVar ctx r) (cxBits ctx r) e
-          , Just t <- value (toInteger (cWidth (cxBits ctx r))) -> case ctl of
-      Declared _ -> [SSet r t]
-      Accessors _ set -> [SSetter r set t]
+          , Just st <- setCtl ctl r -> [st]
   Store a n e | declaredIn ctx e fe, plain (kindAt ctx a n) n e, Just t <- value (toInteger (cWidth n)) -> [store a n t]
   Store a n e | Just fa <- ma, Just pl <- place a n fa -> [SStoreT pl (kindlyT ctx (kindAt ctx a n) n e (Just fe))]
   _ -> map SText (emitStmt ctx s)
   where
-    -- (a store: to the place PrintE prints, else to cLval's)
-    store a n t = case ma >>= place a n of
-      Just pl -> SStore pl t
-      Nothing -> SText (cLval ctx a n ++ " = " ++ strip (cText ctx t) ++ ";")
+    -- (a store: the formal statement printer's, to the place PrintE prints,
+    -- proved (Anamorph.C.PrintS.Store); else to cLval's)
+    store a n t = fromMaybe (SText (cLval ctx a n ++ " = " ++ strip (cText ctx t) ++ ";")) (ma >>= storeS a n)
+    storeS a n fa
+      | declaredIn ctx a fa, Just w <- feW n = prStore (cfgOf ctx) w fa fe >>= typedS
+      | otherwise = Nothing
     -- (the place stored to: as a load from it reads, where that is a place)
     place a n fa
       | declaredIn ctx a fa, Just w <- feW n, Just p <- prE (cfgOf ctx) (FE.MemE w fa), isPlace (pe p) = typed (pe p)
       | otherwise = Nothing
-    isPlace e = case e of { ELoad{} -> True; EGlob{} -> True; EPAt{} -> True; EIx{} -> True; EPIx{} -> True; _ -> False }
     -- (an expression whose text the target has the types of)
     typed ce = ce <$ units ctx (strip (cText ctx ce))
     ib = toInteger (rmIntBits (cxRm ctx))
@@ -926,9 +925,21 @@ setCS ctx s ma fe = case s of
     -- the value exactly, as a variable or a place holds it; wider, refused:
     -- the formal statement printer's setVal, proved)
     value c = prE (cfgOf ctx) fe >>= setVal ib c (wB fe) >>= typed
+    -- (a variable or a control register given a value: the formal statement
+    -- printer's statement, proved (Anamorph.C.PrintS.Assign), where the
+    -- target has the types of its text)
     text r
-      | M.member r (cxPointers ctx) = prP (cfgOf ctx) r fe >>= \p -> SSetP r p <$ units ctx (peText ib p)
-      | otherwise = SSet r <$> value (toInteger (cWidth (cxBits ctx r)))
+      | M.member r (cxPointers ctx) = prSetP (cfgOf ctx) r fe >>= typedS
+      | otherwise = prSet (cfgOf ctx) (cw r) r fe >>= typedS
+    setCtl (Declared _) r = prSet (cfgOf ctx) (cw r) r fe >>= typedS
+    setCtl (Accessors _ set) r = prSetter (cfgOf ctx) (cw r) r set fe >>= typedS
+    cw r = toInteger (cWidth (cxBits ctx r))
+    typedS st = st <$ case st of
+      SSet _ ce -> () <$ typed ce
+      SSetter _ _ ce -> () <$ typed ce
+      SSetP _ p -> () <$ units ctx (peText ib p)
+      SStore pl ce -> () <$ (typed pl >> typed ce)
+      _ -> Nothing
 
 -- | Every variable a typed expression reads is declared as the formal
 -- printer reads it: an integer, of the C type of its width. (A float's
@@ -1009,7 +1020,7 @@ cfgOf = cfgWith False
 -- | As 'cfgOf'; with floats, also the objects that hold floats by their
 -- names ('fltPlace').
 cfgWith :: Bool -> Ctx -> PCfg
-cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == Signed) sym (`M.member` cxPointers ctx) at atSg ix ixSg same elm pty (fltOf ctx) ixb
+cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar ctx v == Signed) sym (`M.member` cxPointers ctx) at atSg ix ixSg same elm pty (fltOf ctx) ixb (toInteger . cxBits ctx)
   where
     notFloat kd = floats || kd /= Floating
     -- (a global by its name only as it is declared: of this width, an integer)

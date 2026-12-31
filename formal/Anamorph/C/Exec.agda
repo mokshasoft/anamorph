@@ -24,11 +24,13 @@ import Data.Maybe.Base as DM
 open import Data.Nat.Base using (ℕ)
 open import Data.Integer.Base as ℤ using (ℤ; +_)
 open import Data.Product.Base using (_,_) renaming (_×_ to _⊗_)
+open import Relation.Binary.PropositionalEquality using (cong; trans)
 
 open import Anamorph.Word using (mod2)
 open import Anamorph.C.Syntax
 open import Anamorph.C.Int using (CEnv; module Sem; cast; prom)
 open import Anamorph.C.Stmt
+open import Anamorph.C.Place using (placeIn)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.Flow.Sem using (Floats; St; st; mach; storeAt)
 
@@ -65,24 +67,9 @@ module ExecC (ib : ℕ) {cp : ℕ} (F : Floats cp) (vty : String → CTy) (adr :
   tyC : CSt → CE → CTy
   tyC σ e = Sem.tyOf ib (envOf σ) e
 
-  -- The address and type of a place (an lvalue PrintE prints), as a load
-  -- from it reads them (Anamorph.C.Int's eval of the same expression).
+  -- The address and type of a place (Anamorph.C.Place).
   placeOf : CSt → CE → DM.Maybe (ℕ ⊗ CTy)
-  placeOf σ (ELoad t a)          = evalC σ a >>= λ x → just (x , t)
-  placeOf σ (EGlob v t)          = just (adr v , t)
-  placeOf σ (EPAt v aw o _ t)    = just (mod2 ℤ.∣ aw ∣ (+ cvars σ v ℤ.+ o) , t)
-  placeOf σ (EIx nm aw i sc o _ t) =
-    evalC σ i >>= λ x → just (mod2 ℤ.∣ aw ∣ ((+ adr nm ℤ.+ o) ℤ.+ sc ℤ.* Anamorph.C.Int.num (tyC σ i) x) , t)
-  placeOf σ (EPIx v aw i sc t)   =
-    evalC σ i >>= λ x → just (mod2 ℤ.∣ aw ∣ (+ cvars σ v ℤ.+ sc ℤ.* Anamorph.C.Int.num (tyC σ i) x) , t)
-  placeOf σ (ELit _ _)           = DM.nothing
-  placeOf σ (EVar _ _)           = DM.nothing
-  placeOf σ (EPVar _ _)          = DM.nothing
-  placeOf σ (EUnk _ _)           = DM.nothing
-  placeOf σ (ECast _ _)          = DM.nothing
-  placeOf σ (EBin _ _ _)         = DM.nothing
-  placeOf σ (EUn _ _)            = DM.nothing
-  placeOf σ (ESel _ _ _)         = DM.nothing
+  placeOf σ pl = placeIn ib (envOf σ) pl
 
   -- A statement run: the state after it.
   data ExecS : CSt → CS → CSt → Set where
@@ -94,3 +81,25 @@ module ExecC (ib : ℕ) {cp : ℕ} (F : Floats cp) (vty : String → CTy) (adr :
             → ExecS σ (SStore pl e) (setBytes (storeAt cp ℤ.∣ bits t ∣ a (cast t (tyC σ e) x) (cbytes σ)) σ)
     xSetter : ∀ {σ r f e x} → evalC σ e ≡ just x
             → ExecS σ (SSetter r f e) (setVar r (cast (vty r) (tyC σ e) x) σ)
+
+  -- The same, as a function (C.Run's exe runs it): none for the trusted
+  -- statements.
+  storeTo : CSt → CE → ℕ ⊗ CTy → DM.Maybe CSt
+  storeTo σ e (a , t) = evalC σ e >>= λ x → just (setBytes (storeAt cp ℤ.∣ bits t ∣ a (cast t (tyC σ e) x) (cbytes σ)) σ)
+
+  execC : CSt → CS → DM.Maybe CSt
+  execC σ (SSet v e)      = evalC σ e >>= λ x → just (setVar v (cast (vty v) (tyC σ e) x) σ)
+  execC σ (SSetP v p)     = Sem.evalP ib (envOf σ) p >>= λ x → just (setVar v x σ)
+  execC σ (SStore pl e)   = placeOf σ pl >>= storeTo σ e
+  execC σ (SSetter r f e) = evalC σ e >>= λ x → just (setVar r (cast (vty r) (tyC σ e) x) σ)
+  execC σ (SSetT _ _)     = DM.nothing
+  execC σ (SStoreT _ _)   = DM.nothing
+  execC σ (SText _)       = DM.nothing
+
+  -- (a run of the relation is the function's)
+  execC-of : ∀ {σ s σ′} → ExecS σ s σ′ → execC σ s ≡ just σ′
+  execC-of {σ} {SSet v e} (xSet ev) = cong (λ m → m >>= λ x → just (setVar v (cast (vty v) (tyC σ e) x) σ)) ev
+  execC-of {σ} {SSetP v p} (xSetP ev) = cong (λ m → m >>= λ x → just (setVar v x σ)) ev
+  execC-of {σ} {SStore pl e} (xStore {a = a} {t = t} ep ev) =
+    trans (cong (λ m → m >>= storeTo σ e) ep) (cong (λ m → m >>= λ x → just (setBytes (storeAt cp ℤ.∣ bits t ∣ a (cast t (tyC σ e) x) (cbytes σ)) σ)) ev)
+  execC-of {σ} {SSetter r f e} (xSetter ev) = cong (λ m → m >>= λ x → just (setVar r (cast (vty r) (tyC σ e) x) σ)) ev

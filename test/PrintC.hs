@@ -326,7 +326,7 @@ propPrintE :: EBatch -> Property
 propPrintE (EBatch (es, vss)) = forAll (M.fromList <$> mapM (\(v, _) -> (,) v <$> elements [Unsigned, Signed]) vars) $ \sg ->
   forAll (sublistOf (map fst vars)) $ \ptrs ->
   forAll (vectorOf (length es) (elements [1, 8, 16, 32, 64])) $ \ds ->
-  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing) (`elem` ptrs) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ -> False) (const Nothing) id (const Nothing) (\_ _ -> Nothing)
+  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing) (`elem` ptrs) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ -> False) (const Nothing) id (const Nothing) (\_ _ -> Nothing) (toInteger . bitsOf)
       printed = [ (Lo.exact e, d, ceText 32 (pe p), T.SomeExpr e) | ((T.SomeExpr e, n), d0) <- zip es ds, let d = min n d0
                                                    , Just p <- [prD cfg (toInteger d) (toU e)] ]
       text n t = if n == 64 then "(uint64_t)(" ++ t ++ ")" else "((uint64_t)(" ++ t ++ ") & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"
@@ -340,7 +340,7 @@ propPrintEF :: Integer -> Bool -> EBatch -> Property
 propPrintEF ib int16 (EBatch (es, vss)) = forAll kindsOf $ \sg ->
   forAll (vectorOf (length es) (elements [1, 8, 16, 32, 64])) $ \ds ->
   let m = rm { rmIntBits = fromInteger ib }
-      cfg = MkPCfg ib (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing) (const False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ -> False) (const Nothing) id (fltFor m bitsOf sg) (\_ _ -> Nothing)
+      cfg = MkPCfg ib (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing) (const False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ -> False) (const Nothing) id (fltFor m bitsOf sg) (\_ _ -> Nothing) (toInteger . bitsOf)
       printed = [ (Lo.exact e, d, ceText ib (pe p), T.SomeExpr e) | ((T.SomeExpr e, n), d0) <- zip es ds, let d = min n d0, not (int16 && wide (toU e))
                                                    , Just p <- [prD cfg (toInteger d) (toU e)] ]
       text n t = if n == 64 then "(uint64_t)(" ++ t ++ ")" else "((uint64_t)(" ++ t ++ ") & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"

@@ -227,12 +227,20 @@ notT : ∀ x → HP.not x ≡ true → x ≡ false
 notT false e = refl
 notT true  ()
 
+-- (eqI's meaning)
+eqI≡ : ∀ a b → eqI a b ≡ true → a ≡ b
+eqI≡ (+ m) (+ n) e = cong +_ (ℕP.≡ᵇ⇒≡ m n (subst T (sym e) tt))
+eqI≡ -[1+ m ] -[1+ n ] e = cong -[1+_] (ℕP.≡ᵇ⇒≡ m n (subst T (sym e) tt))
+eqI≡ (+ m) -[1+ n ] ()
+eqI≡ -[1+ m ] (+ n) ()
+
 module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : ℤ → ℤ → HM.Maybe HP.String) (isPtr : HP.String → Bool)
            (sa : HP.String → ℤ → ℤ → HM.Maybe AtS) (sas : HP.String → ℤ → ℤ → Bool)
            (si : ℤ → ℤ → ℤ → HM.Maybe Ix) (sis : ℤ → ℤ → ℤ → Bool)
            (same : HP.String → HP.String → Bool) (elm : HP.String → HM.Maybe ℤ) (pty : HP.String → HP.String)
+           (vw : HP.String → ℤ)
            (j6 : 6 ≤ j) (j31 : j < 32)
-           (regs : ∀ r → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
+           (regs : ∀ r → wBits (regW r) ≡ vw (regName r) → var ρ (regName r) ≡ mod2 (bits (regW r)) (Machine.reg M (regName r)))
            (mem : ∀ w2 x → mod2 w2 (+ load ρ w2 x) ≡ mod2 w2 (IMeaning.load M w2 x))
            (syms : ∀ k n nm → sy (+ k) n ≡ HM.Just nm → addr ρ nm ≡ k)
            (ixs : ∀ k sc n nm o s → si k sc n ≡ HM.Just (MkIx nm o s) → + addr ρ nm ℤ.+ o ≡ k)
@@ -243,7 +251,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   module IM = IMeaning M
 
   c : PCfg
-  c = MkPCfg (+ suc j) sg sy isPtr sa sas si sis same elm pty fl ixb
+  c = MkPCfg (+ suc j) sg sy isPtr sa sas si sis same elm pty fl ixb vw
 
   j1 : 1 ≤ j
   j1 = ≤-trans (ℕ.s≤s ℕ.z≤n) j6
@@ -258,7 +266,7 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   fltV e w x b s ht he hf =
     subst (λ v → Ok (bits w) x (fltP c (MkFlt s b) v)) (sym (widthOf-sound ht))
       (reg-ok (λ _ → b) (λ _ _ → HM.Nothing) (λ _ → false) (λ _ _ _ → HM.Nothing) (λ _ _ _ → false) (λ _ _ _ → HM.Nothing) (λ _ _ _ → false)
-              (λ _ _ → false) (λ _ → HM.Nothing) (λ v → v) (λ _ → HM.Nothing) (λ _ _ → HM.Nothing) s w x (flts e s b x hf he) (range M ht he))
+              (λ _ _ → false) (λ _ → HM.Nothing) (λ v → v) (λ _ → HM.Nothing) (λ _ _ → HM.Nothing) (λ _ → wBits (widthOf e)) s w x (flts e s b x hf he) (range M ht he))
 
   fltF : ∀ e w x p (f : Flt) → e ∶ w → IM.eval e ≡ just x → fl e ≡ HM.Just f → HM.Just (fltP c f (widthOf e)) ≡ HM.Just p → Ok (bits w) x p
   fltF e w x p (MkFlt s b) ht he hf hp = subst (Ok (bits w) x) (hjust hp) (fltV e w x b s ht he hf)
@@ -301,11 +309,20 @@ module TopB (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : 
   caseConst w n x p lt he hp =
     subst₂ (Ok (bits w)) (trans (sym (mod2-id (bits w) lt)) (just-inj he)) (hjust hp) (const-ok w n lt)
 
-  caseReg : ∀ nm w x p → IM.eval (RegE (MkReg nm w)) ≡ just x → HM.Just (regP c (MkReg nm w)) ≡ HM.Just p →
-            Ok (bits w) x p
-  caseReg nm w x p he hp =
+  -- (a register read at its variable's width, regAt's test)
+  caseRegB : ∀ nm w x p b → eqI (wBits w) (vw nm) ≡ b → IM.eval (RegE (MkReg nm w)) ≡ just x →
+             HP.maybe HM.Nothing (λ q → HM.Just (regP c q)) (HP.if b then HM.Just (MkReg nm w) else HM.Nothing) ≡ HM.Just p →
+             Ok (bits w) x p
+  caseRegB nm w x p true eb he hp =
     subst₂ (Ok (bits w)) (just-inj he) (hjust hp)
-           (reg-ok sg sy isPtr sa sas si sis same elm pty fl ixb nm w (mod2 (bits w) (Machine.reg M nm)) (regs (MkReg nm w)) (mod2-< (bits w) (Machine.reg M nm)))
+           (reg-ok sg sy isPtr sa sas si sis same elm pty fl ixb vw nm w (mod2 (bits w) (Machine.reg M nm))
+                   (regs (MkReg nm w) (eqI≡ (wBits w) (vw nm) eb)) (mod2-< (bits w) (Machine.reg M nm)))
+  caseRegB nm w x p false eb he ()
+
+  caseReg : ∀ nm w x p → IM.eval (RegE (MkReg nm w)) ≡ just x →
+            HP.maybe HM.Nothing (λ q → HM.Just (regP c q)) (PE.regAt c (MkReg nm w)) ≡ HM.Just p →
+            Ok (bits w) x p
+  caseReg nm w x p he hp = caseRegB nm w x p (eqI (wBits w) (vw nm)) refl he hp
 
   -- ---------------------------------------------------------------------------
   -- Operators modulo 2^32 or 2^64

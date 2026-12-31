@@ -104,6 +104,9 @@ record PCfg : Set where
     pPTy   : String → String
     pFlt   : Expr → Maybe Flt
     pIxB   : Integer → Integer → Maybe IxB
+    -- the bits of the register each variable holds (a register read at
+    -- another width is not printed: `regAt`)
+    pVW    : String → Integer
 open PCfg public
 {-# COMPILE AGDA2HS PCfg #-}
 
@@ -161,12 +164,19 @@ regP c r =
            (promote (pib c) (Ty (pSgned c (regName r)) (cBits (regW r)))) False (wBits (regW r))
 {-# COMPILE AGDA2HS regP #-}
 
+-- A register as PrintE reads it: at the width of the register its
+-- variable holds, else none (the premise that a variable holds its
+-- register, Anamorph.C.PrintE.Sound.Top's `regs`, is of that width).
+regAt : PCfg → Reg → Maybe Reg
+regAt c r = if eqI (wBits (regW r)) (pVW c (regName r)) then Just r else Nothing
+{-# COMPILE AGDA2HS regAt #-}
+
 -- What the float printer prints, read as a variable of the expression's
 -- width that holds it (its text the variable's name).
 fltP : PCfg → Flt → W → P
 fltP c (MkFlt s sg) w =
   regP (MkPCfg (pib c) (λ _ → sg) (λ _ _ → Nothing) (λ _ → False) (λ _ _ _ → Nothing) (λ _ _ _ → False)
-               (λ _ _ _ → Nothing) (λ _ _ _ → False) (λ _ _ → False) (λ _ → Nothing) (λ v → v) (λ _ → Nothing) (λ _ _ → Nothing)) (MkReg s w)
+               (λ _ _ _ → Nothing) (λ _ _ _ → False) (λ _ _ → False) (λ _ → Nothing) (λ v → v) (λ _ → Nothing) (λ _ _ → Nothing) (λ _ → wBits w)) (MkReg s w)
 {-# COMPILE AGDA2HS fltP #-}
 
 -- An object in memory by its name, as a register's variable: declared of
@@ -276,21 +286,21 @@ isMul SMulHi = False
 isMul (Fp _) = False
 {-# COMPILE AGDA2HS isMul #-}
 
-regOf : Expr → Maybe Reg
-regOf (Const _ _)   = Nothing
-regOf (RegE r)      = Just r
-regOf (MemE _ _)    = Nothing
-regOf (Bin _ _ _)   = Nothing
-regOf (Shift _ _ _) = Nothing
-regOf (Rel _ _ _)   = Nothing
-regOf (Logic _ _ _) = Nothing
-regOf (Not _)       = Nothing
-regOf (Un _ _)      = Nothing
-regOf (ZExt _ _)    = Nothing
-regOf (SExt _ _)    = Nothing
-regOf (Trunc _ _)   = Nothing
-regOf (Sel _ _ _)   = Nothing
-regOf (Unk _ _)     = Nothing
+regOf : PCfg → Expr → Maybe Reg
+regOf _ (Const _ _)   = Nothing
+regOf c (RegE r)      = regAt c r
+regOf _ (MemE _ _)    = Nothing
+regOf _ (Bin _ _ _)   = Nothing
+regOf _ (Shift _ _ _) = Nothing
+regOf _ (Rel _ _ _)   = Nothing
+regOf _ (Logic _ _ _) = Nothing
+regOf _ (Not _)       = Nothing
+regOf _ (Un _ _)      = Nothing
+regOf _ (ZExt _ _)    = Nothing
+regOf _ (SExt _ _)    = Nothing
+regOf _ (Trunc _ _)   = Nothing
+regOf _ (Sel _ _ _)   = Nothing
+regOf _ (Unk _ _)     = Nothing
 {-# COMPILE AGDA2HS regOf #-}
 
 -- A shift's count, if a constant.
@@ -311,21 +321,21 @@ cntOf (Sel _ _ _)   = Nothing
 cntOf (Unk _ _)     = Nothing
 {-# COMPILE AGDA2HS cntOf #-}
 
-ptrReg : Expr → Maybe Reg
-ptrReg (Const _ _)   = Nothing
-ptrReg (RegE r)      = Just r
-ptrReg (MemE _ _)    = Nothing
-ptrReg (Bin o a b)   = if isAdd o || isSub o then maybe Nothing (λ _ → regOf a) (cntOf b) else Nothing
-ptrReg (Shift _ _ _) = Nothing
-ptrReg (Rel _ _ _)   = Nothing
-ptrReg (Logic _ _ _) = Nothing
-ptrReg (Not _)       = Nothing
-ptrReg (Un _ _)      = Nothing
-ptrReg (ZExt _ _)    = Nothing
-ptrReg (SExt _ _)    = Nothing
-ptrReg (Trunc _ _)   = Nothing
-ptrReg (Sel _ _ _)   = Nothing
-ptrReg (Unk _ _)     = Nothing
+ptrReg : PCfg → Expr → Maybe Reg
+ptrReg _ (Const _ _)   = Nothing
+ptrReg c (RegE r)      = regAt c r
+ptrReg _ (MemE _ _)    = Nothing
+ptrReg c (Bin o a b)   = if isAdd o || isSub o then maybe Nothing (λ _ → regOf c a) (cntOf b) else Nothing
+ptrReg _ (Shift _ _ _) = Nothing
+ptrReg _ (Rel _ _ _)   = Nothing
+ptrReg _ (Logic _ _ _) = Nothing
+ptrReg _ (Not _)       = Nothing
+ptrReg _ (Un _ _)      = Nothing
+ptrReg _ (ZExt _ _)    = Nothing
+ptrReg _ (SExt _ _)    = Nothing
+ptrReg _ (Trunc _ _)   = Nothing
+ptrReg _ (Sel _ _ _)   = Nothing
+ptrReg _ (Unk _ _)     = Nothing
 {-# COMPILE AGDA2HS ptrReg #-}
 
 -- An index term: x * c is the index x, of scale c; any other term its own
@@ -438,7 +448,7 @@ atR c w o r = if pPtr c (regName r) then maybe Nothing (λ s → Just (atP c r o
 {-# COMPILE AGDA2HS atR #-}
 
 atM : PCfg → W → Expr → Maybe P
-atM c w a = if eqI (wBits w) 1 then Nothing else maybe Nothing (atR c w (ptrOff a)) (ptrReg a)
+atM c w a = if eqI (wBits w) 1 then Nothing else maybe Nothing (atR c w (ptrOff a)) (ptrReg c a)
 {-# COMPILE AGDA2HS atM #-}
 
 -- Bits a number that is not negative can have in the type.
@@ -996,7 +1006,7 @@ prRel : PCfg → RelOp → Expr → Expr → Maybe P
 prD : PCfg → Integer → Expr → Maybe P
 prE : PCfg → Expr → Maybe P
 prD c _  (Const w k)     = Just (constP (pib c) w k)
-prD c _  (RegE r)        = maybe (Just (regP c r)) Just (fltE c (RegE r))
+prD c _  (RegE r)        = maybe (maybe Nothing (λ q → Just (regP c q)) (regAt c r)) Just (fltE c (RegE r))
 prD c nd (Bin o a b)     = maybe (prBin c nd o a b) Just (fltE c (Bin o a b))
 prD c _  (Rel o a b)     = maybe (prRel c o a b) Just (fltE c (Rel o a b))
 prD c _  (Logic LAnd a b) =
@@ -1225,7 +1235,7 @@ pixTry c w r t =
   else Nothing
 {-# COMPILE AGDA2HS pixTry #-}
 
-pixM c w t b = maybe (maybe Nothing (λ r → pixTry c w r t) (regOf b)) (λ r → pixTry c w r b) (regOf t)
+pixM c w t b = maybe (maybe Nothing (λ r → pixTry c w r t) (regOf c b)) (λ r → pixTry c w r b) (regOf c t)
 {-# COMPILE AGDA2HS pixM #-}
 
 prE c e = prD c (wB e) e
@@ -1258,6 +1268,6 @@ castPE c p e = prE c e >>= λ a → Just (PCast (pPTy c p) (wB e) (pe (exactP (p
 prP : PCfg → String → Expr → Maybe PE
 prP c p e =
   maybe (castPE c p e) Just
-        (ptrReg e >>= λ q → if pSame c p (regName q) then stepP c p q (ptrOff e) else Nothing)
+        (ptrReg c e >>= λ q → if pSame c p (regName q) then stepP c p q (ptrOff e) else Nothing)
 {-# COMPILE AGDA2HS prP #-}
 

@@ -845,8 +845,13 @@ supply:
   (an index, an integer converted, bits read as a float) it prints by the
   formal printer.
 - **Statements (plan 0.16, C6c, begun):** Print.hs prints an assignment
-  or a store as a statement of `Anamorph.C.Stmt` (CText's `csText`), its
-  value and place PrintE's. Trusted there: the text of `SSetT`/`SStoreT`'s
+  or a store as a statement of `Anamorph.C.Stmt` (CText's `csText`). An
+  assignment to a variable, to a pointer variable, by a setter, and a store
+  to a place PrintE prints are the compiled statement printer's
+  (`Anamorph.C.PrintS`: prSet, prSetP, prSetter, prStore), proved to run as
+  the IR statement does where the C state holds the IR state
+  (`Anamorph.C.PrintS.Assign`, `.Store`); Print.hs only refuses some (the
+  target's types, `typedS`). Trusted there: the text of `SSetT`/`SStoreT`'s
   value (a float's, the float printer's; a constant pointer's, a symbol's
   address) and `SText`, every statement not yet in the syntax (calls and
   their results, intrinsics, comments, TODOs, a store to a place PrintE
