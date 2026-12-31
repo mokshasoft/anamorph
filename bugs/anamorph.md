@@ -69,7 +69,7 @@ What they say:
   replace) found 120. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
-- Finders find kinds. The properties and the CPU found most of the widths
+- Finders find kinds. The properties and the CPU found many of the widths
   and signs (18 of 43), and those are 18 of the 49 they found. The CPU
   found lifter bugs (18 of 22; the others a rewrite loop and three in the
   tests' own random cases). The round trips found most cases not
@@ -91,8 +91,7 @@ What they say:
   the core is close to general, though A32 and Hexagon have had no random
   programs yet.
 - The proofs (`proof`, 24) found bugs in code every round trip passed: 12 in
-  the passes, 7 in what crosses a call. 14 are a wrong assumption, one
-  the tests shared with the code.
+  the passes, 7 in what crosses a call. 14 are a wrong assumption.
 - The test programs and the harness are 31: a round trip is code too, and
   wrong in the same ways (a width, a name, an unspecified order), and in
   assuming where an interrupt can come (three of plan 0.10's eight).
