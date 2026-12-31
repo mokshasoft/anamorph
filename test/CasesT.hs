@@ -20,7 +20,7 @@ import           Disasm.Decompile.CFG
   , lowerBlock
   , tableCases
   )
-import           Disasm.Decompile.Cases (casesFromTests, casesFromTestsBy)
+import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
   )
@@ -42,7 +42,7 @@ import           Disasm.IR.Typed
   ( Arg(Arg)
   , BinOp(Add, And, Xor)
   , Expr(Bin, RegE, Rel, Shift, ZExt)
-  , Reg
+  , Reg(regName)
   , RelOp(Eq, Le, UGe, UGt, ULe)
   , ShOp(Shl)
   , SomeReg(SomeReg)
@@ -88,7 +88,11 @@ propDoubling = once $ within 20000000 $
       chain = [ Set b (Bin Xor (Shift Shl (RegE a) (cnst 1 :: Expr 'W8)) (Bin And (RegE a) (cnst 0x80))) | (a, b) <- zip rs (drop 1 rs) ]
       bs = [ Block 0 chain (TTIf (Rel Eq (RegE (last rs)) (cnst 0)) 16 32)
            , Block 16 [] (TTRet []), Block 32 [] (TTRet []) ]
-  in length (casesFromTests lcfg 0 bs) === 3
+  in length (casesFromTests True lcfg (retsOf bs) 0 bs) === 3
+
+-- | A function's results: what its first return gives.
+retsOf :: [TBlock] -> [String]
+retsOf bs = concat (take 1 [ [ regName r | Arg r _ <- xs ] | Block _ _ (TTRet xs) <- bs ])
 
 -- | How one step of the search is written: the kind, and an offset.
 type Style = (Int, Integer)
@@ -185,11 +189,11 @@ build signed table others to = go
 -- (1) fails) keeps its blocks: the theorem of a step needs it.
 propUnchecked :: Property
 propUnchecked = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Search bs _ _) ->
-  map show (casesFromTestsBy (const False) lcfg 0 bs) === map show bs
+  map show (casesFromTests False lcfg (retsOf bs) 0 bs) === map show bs
 
 propCases :: Property
 propCases = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Search bs vs n) ->
-  let after = casesFromTests lcfg 0 bs
+  let after = casesFromTests True lcfg (retsOf bs) 0 bs
       at v b = case runBlocks cfg 400 0 (map lowerBlock b) (initSt (\r -> if r == "x" then v else 0) (const 0)) of
         Done _ _ rs   -> Right rs
         Undefined why -> Left why

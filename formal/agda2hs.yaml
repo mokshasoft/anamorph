@@ -203,3 +203,6 @@ rewrites:
   - from: "Anamorph.Prim.Names.intersectionWithNM"
     to: "intersectionWithNM"
     importing: "Anamorph.Prim.Containers"
+  - from: "Anamorph.Prim.Table.tabulate"
+    to: "tabulate"
+    importing: "Anamorph.Prim.Containers"

@@ -426,7 +426,7 @@ data Rendered = Rendered
 -- globals, and 'solvedPointers').
 -- | A function's code with its calls annotated, and its frame
 -- (framePass, which decompileWith continues from): what the program's
--- check reads ('progCheck').
+-- check reads ('progFails').
 finalFrameAnn :: Isa -> Semantics -> Image -> Program -> Word64 -> ([TBlock], Frame)
 finalFrameAnn isa sem img prog entry =
   let rm0      = mirrorRegs (semRegs sem)

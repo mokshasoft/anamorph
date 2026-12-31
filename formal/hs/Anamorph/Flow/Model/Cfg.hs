@@ -19,7 +19,7 @@ import           Anamorph.Flow.Sep (SepCfg)
 import           Anamorph.IR.EvalI (MachineI)
 import           Anamorph.IR.Expr (Expr, Reg(regName))
 import           Anamorph.IR.Stmt (Arg, Block)
-import           Anamorph.Prim.Containers (NameSet, unionN)
+import           Anamorph.Prim.Containers (NameSet, tabulate, unionN)
 
 data ModelCfg = MkModelCfg{mdRows :: Rows, mdMach :: Rows,
                            mdRegAt :: String -> Maybe Reg, mdIO :: String -> Bool,
@@ -50,10 +50,14 @@ machResults at (r : rs)
 modelNames :: ModelCfg -> [String]
 modelNames m = rowNames (mdRows m) ++ mdSave m ++ mdRegs m
 
+tableNames :: ModelCfg -> [String]
+tableNames m = rowNames (mdRows m) ++ mdRegs m
+
 liveCfgOf :: ModelCfg -> FnCfg -> LiveCfg
 liveCfgOf m p
-  = MkLiveCfg (overlapsOf (mdRows m)) (partsOf (mdRows m))
-      (splitOf (mdRows m) (mdRegAt m))
+  = MkLiveCfg (tabulate (tableNames m) (overlapsOf (mdRows m)))
+      (tabulate (tableNames m) (partsOf (mdRows m)))
+      (tabulate (tableNames m) (splitOf (mdRows m) (mdRegAt m)))
       (map (\ r -> fst r) (mdRows m))
       (mdRegAt m)
       (mdIO m)

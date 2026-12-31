@@ -46,8 +46,10 @@ module Anamorph.Prim.Containers
   , unionNM
   , mapMaybeNM
   , intersectionWithNM
+  , tabulate
   ) where
 
+import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -172,3 +174,10 @@ mapMaybeNM = M.mapMaybe
 
 intersectionWithNM :: (a -> b -> c) -> NameMap a -> NameMap b -> NameMap c
 intersectionWithNM = M.intersectionWith
+
+-- | A function of names, its values at the given names kept: the same
+-- function. The table is made once for each partial application.
+tabulate :: [String] -> (String -> a) -> String -> a
+tabulate ks f = \n -> ML.findWithDefault (f n) n table
+  where table = ML.fromList [ (k, f k) | k <- ks ]
+{-# NOINLINE tabulate #-}

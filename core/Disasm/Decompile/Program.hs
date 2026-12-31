@@ -32,7 +32,6 @@ module Disasm.Decompile.Program
   , objectBounds
   , buildProgram
   , buildProgramB
-  , progCheck
   , progFails
   , progSigsU
   , slotTables
@@ -53,6 +52,7 @@ import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
 import qualified Anamorph.IR.Expr as UE (Reg)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
+import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isNothing, listToMaybe)
 import qualified Data.Set as S
@@ -243,11 +243,8 @@ checkNames rm unitBits = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure 
 -- the functions as they are printed: each function's code after
 -- framePass's first two steps ('frBlocksU', the theorem's third version)
 -- and, where step 3 takes its frame (not reached), its regions and lists.
-progCheck :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> Bool
-progCheck isa sem prog frameOf = null (progFails isa sem prog frameOf)
-
--- | Which parts of 'progCheck' fail (for the comment of a frame put on the
--- shared stack because of it).
+-- Which parts of it fail (none: it passes), for the comment of a frame put
+-- on the shared stack because of it.
 progFails :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> [String]
 progFails isa sem prog frameOf =
   [ "the calls' slots" | not (AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) fs) ]
@@ -279,7 +276,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     walks f = any (`S.member` bdWalkers bounds) (M.findWithDefault [] f calls)
     -- (a frame whose address escapes seeds the closure where the premise
     -- does not hold: --no-object-bounds, or its function calls a walker)
-    noBounds f = walks f || (bdStrict bounds && frEscaped (frameWith taken f))
+    noBounds f = walks f || (bdStrict bounds && frEscaped (framedAt f))
     -- (seeded by the program's own functions, those it prints: a function
     -- only found by the analysis is outside the output program, an
     -- external call at the convention's boundary, whatever its frame)
@@ -299,7 +296,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- reaches its callers' frames, and step 3 takes such a frame, its
     -- saves and incoming slots its only regions)
     closure = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
-                                                     , argEscapes rm unitBits f (frameWith taken f) || not (slotsOkAt ownAll noCheck f) || noBounds f ])
+                                                     , argEscapes rm unitBits f (framedAt f) || not (slotsOkAt ownAll noCheck f) || noBounds f ])
                                      (S.fromList [ f | f <- M.keys blocksOf, not (null (outsOf f)) ]))
                   ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
                   inR r' e = fromInteger e `S.member` r' || noCheck e
@@ -320,7 +317,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     why = M.fromList [ (f, reason f) | f <- S.toList reached ]
     reason f
       | reached /= closure = "the program's check of the closure failed"
-      | f `elem` extra && argEscapes rm unitBits f (frameWith taken f) = "an address of its incoming arguments escapes"
+      | f `elem` extra && argEscapes rm unitBits f (framedAt f) = "an address of its incoming arguments escapes"
       | f `elem` extra && not (slotsOkAt ownAll noCheck f) = "its stack slots fail the check"
       | f `elem` extra && walks f = "it calls a stack walker"
       | f `elem` extra && noBounds f = "its frame's address escapes (no object bounds assumed)"
@@ -337,19 +334,19 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     two r' g = g `S.member` r' || noCheck (toInteger g)
     -- (a call through a pointer may reach any function of the program:
     -- pointedTo is the analysis's, not trusted here)
-    slotsOkAt own isC2 f = maybe True (\(chk, _, _) -> chk (map toInteger (M.keys blocksOf)) own isC2) (frSlotCheck (frameWith taken f))
+    slotsOkAt own isC2 f = maybe True (\(chk, _, _) -> chk (map toInteger (M.keys blocksOf)) own isC2) (frSlotCheck (framedAt f))
     -- a function of the program the proved rewrite does not take (of (2)
     -- whatever the closure: a call through a pointer passes it no slot)
     noCheck e = case justKey (fromInteger e) of
-      Just f -> isNothing (frSlotCheck (frameWith taken f))
+      Just f -> isNothing (frSlotCheck (framedAt f))
       Nothing -> False
-    ownAll e = maybe [] (\(_, o, _) -> o) (frSlotCheck =<< fmap (frameWith taken) (justKey (fromInteger e)))
+    ownAll e = maybe [] (\(_, o, _) -> o) (frSlotCheck =<< fmap framedAt (justKey (fromInteger e)))
     -- the names no region of (1) may have (the Agda's check, step 3's
     -- link): the register model's, and the convention's registers
     modelNs = checkNames rm unitBits
     -- the program's check (the Agda's, progSlotsOk) of a choice: each
     -- function's blocks, and its regions and lists if of (1)
-    progFn r f = let fr = frameWith taken f
+    progFn r f = let fr = framedAt f
                  in case frSlotCheck fr of
                       Just (_, _, (gs, so, bsA)) -> (toInteger f, (bsA, if f `S.member` r then Nothing else Just (gs, so)))
                       Nothing -> (toInteger f, (frBlocksU fr, Nothing))
@@ -562,6 +559,10 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
 
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
     blocksOf = M.fromList [ (f, functionCode isa sem funcs img f) | f <- S.toList funcs ]
+    -- each function's frame, given what all of them take: asked for many
+    -- times below, worked out once
+    framedAt f = M.findWithDefault (frameWith taken f) f frameTable
+    frameTable = ML.fromList [ (f, frameWith taken f) | f <- M.keys blocksOf ]
     frameWith (ps, ss) f = framePass (if f `S.member` leavesRare then rm else rm { rmRareRets = [] }) unitBits (calleeSlots ss) (M.findWithDefault [] f onStack) f
                        (map (withoutFillers ps) (annotateCalls rm (fmap (map fst) . (`M.lookup` ps)) (`M.lookup` clobbers) leavesOf (M.findWithDefault [] f blocksOf)))
 
@@ -753,7 +754,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- can come from a function called last, a few calls deep
     leavesFloat = foldr (\_ m -> M.mapMaybe (floatResult rm unitBits (`M.lookup` m)) blocksOf) M.empty [1 .. 4 :: Int]
     firstResult f = maybe (take 1 (rmRetRegs rm)) pure (M.lookup f leavesFloat)
-    framed = M.mapWithKey (\f _ -> frBlocks (frameWith taken f)) blocksOf
+    framed = M.mapWithKey (\f _ -> frBlocks (framedAt f)) blocksOf
     -- the functions with callers that no direct call shows: their address is a
     -- constant in the code, or a word of the image (a table of handlers)
     pointedTo = S.fromList (ptrs ++ [ f | v <- constants ++ stored, Just f <- [M.lookup v byPointer] ])

@@ -447,6 +447,10 @@ lowered = lowerSimplified
 overlapping :: [String]
 overlapping = ["propagateAll", "boundSwitches+prune", "dse, overlapping"]
 
+-- | A function's results: what its first return gives.
+retsOf :: [TBlock] -> [String]
+retsOf bs = concat (take 1 [ [ T.regName r | T.Arg r _ <- xs ] | Block _ _ (TTRet xs) <- bs ])
+
 -- | The pipeline of Disasm.Decompile for one function, without the frame
 -- pass and call-argument annotation (those need a stack pointer and a
 -- whole program). Each typed stage is checked in its lowered form: up to
@@ -466,7 +470,7 @@ stages bs1 =
       consts = constBranches entry folded
       hops   = threadJumps entry consts
       conds  = foldConds entry hops
-      cases  = dse cfg (casesFromTests cfg entry conds)
+      cases  = dse cfg (casesFromTests True cfg (retsOf conds) entry conds)
       split  = fst (splitPointers testRm 8 (`elem` regNames) (\_ _ -> True) (const []) entry True cases)
       cs     = structured split
       over   = map (lowered . onWholes)

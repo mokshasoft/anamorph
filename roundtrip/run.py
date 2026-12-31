@@ -147,6 +147,10 @@ class Hexagon:
     # the wrong count (15_mutual_recursion -Os, t_parity: right at -O0 and
     # at -O1 without them, so the C is not what is wrong).
     cflags_dec = ['-mllvm', '-disable-hexagon-hwloops']
+    # Clang 21 makes a 16-bit CRC's loop carry-less multiplies that lose its
+    # high byte (bugs/llvm/hexagon-loop-idiom-crc16), and no option turns
+    # that off alone: C that got one is compiled without LLVM's passes.
+    cc_bug = ('pmpyw', ['-Xclang', '-disable-llvm-passes'])
 
 
 ARCHS = {'x86': X86, 'arm': Arm, 'a32': A32, 'hexagon': Hexagon}
@@ -355,7 +359,14 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # 3. compile the decompiled program
     gl = sorted(set(re.findall(r'\b((?:g|rom)_([0-9a-f]+))\b', dec_c)))
     defs = [f'-Wl,--defsym,{nm}=0x{g}' for nm, g in gl]
-    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), f'-I{os.path.dirname(FWDEC)}', '-fstack-usage', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+    cc_dec = [*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), f'-I{os.path.dirname(FWDEC)}']
+    if hasattr(arch, 'cc_bug'):
+        insn, around = arch.cc_bug
+        rc, asm, _e = sh([*cc_dec, '-S', 'dec.c', '-o', '-'], cwd=d)
+        if rc == 0 and insn in asm:
+            cc_dec += around
+            res['msg'] = f'(compiled around a bug of the compiler: {insn})'
+    rc, _o, e = sh([*cc_dec, '-fstack-usage', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
@@ -375,7 +386,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     res['stack'] = stack_growth(d, funcs, getattr(arch, 'red_zone', 0))
     if dec_out == ref_out:
         res['status'] = 'ok'
-        res['msg'] = ''
+        res.setdefault('msg', '')
         return res
     res['culprits'] = localise(arch, run, d, funcs, structs, sigs, defs, ref_out)
     rl, dl = ref_out.splitlines(), dec_out.splitlines()

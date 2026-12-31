@@ -63,7 +63,15 @@ if [ -n "$verify" ]; then
 fi
 
 # LIBRARY-DIR ROOT-MODULE-FILE: one per root; each library's modules hang off them.
+# Extracted.agda, written here, imports just the modules with Haskell to
+# write: agda2hs writes it only when a run ends, and only of the modules that
+# run checked, so these are checked in one process, before the proofs.
+{ echo "module Extracted where"
+  ( cd "$here" && grep -rl --include='*.agda' 'COMPILE AGDA2HS' Anamorph ) | sort | sed 's#/#.#g; s#\.agda$##; s#^#import #'
+} > "$here/Extracted.agda"
+trap 'rm -f "$here/Extracted.agda" "$here/hs/Extracted.hs"' EXIT
 roots=(
+  ". Extracted.agda"
   ". Everything.agda"
   ". Anamorph/Prim/Agrees.agda"
   "spike Spike/Expr.agda"
@@ -79,8 +87,22 @@ fi
 
 for r in "${roots[@]}"; do
   read -r lib file <<< "$r"
-  ( cd "$here/$lib" && WATCHDOG_QUIET=1 "${watch[@]}" agda2hs --library-file="$libs" --config="$here/agda2hs.yaml" -o hs "$file" +RTS -M"${heap}"m -c -A128m -RTS > _build.log 2>&1 ) \
-    || { cat "$here/$lib/_build.log"; echo "formal: $lib/$file FAILED"; exit 1; }
+  # Agda keeps each module it finished, so a run of the proofs out of heap
+  # (251, GHC's exit code for it: from nothing, one process holds every
+  # module) goes on in a new process, as long as each got further than the
+  # last. Not the extracted modules: their Haskell would be left out.
+  had=-1
+  while :; do
+    rc=0
+    ( cd "$here/$lib" && WATCHDOG_QUIET=1 "${watch[@]}" agda2hs --library-file="$libs" --config="$here/agda2hs.yaml" -o hs "$file" +RTS -M"${heap}"m -c -A"${ANAMORPH_AGDA_NURSERY:-128m}" -RTS > _build.log 2>&1 ) || rc=$?
+    [ "$rc" = 0 ] && break
+    has=$(find "$here/$lib" -name '*.agdai' | wc -l)
+    if [ "$rc" != 251 ] || [ "$file" = Extracted.agda ] || [ "$has" -le "$had" ]; then
+      cat "$here/$lib/_build.log"; echo "formal: $lib/$file FAILED ($rc)"; exit 1
+    fi
+    echo "formal: $lib/$file: out of heap with $has modules done, going on in a new process"
+    had=$has
+  done
   hs="$here/$lib/hs"
   n=$(find "$hs" -name '*.hs' 2> /dev/null | wc -l)
   if [ "$n" -gt 0 ]; then
@@ -88,6 +110,7 @@ for r in "${roots[@]}"; do
       || { echo "formal: the Haskell of $lib/$file FAILED"; exit 1; }
   fi
   echo "formal: $lib/$file: proofs checked, $n Haskell module(s) compiled"
+  rm -f "$here/hs/Extracted.hs"  # (empty; not of the library)
 done
 
 find "$here/hs" -name '*.hs' -print0 | xargs -0 python3 -I "$here/../tools/fmt-imports.py"

@@ -20,13 +20,12 @@
 -- default, the others list their values.
 module Disasm.Decompile.Cases
   ( casesFromTests
-  , casesFromTestsBy
   , Known
   , casesLook
   , casesPick
   ) where
 
-import qualified Anamorph.Flow.Cases as A
+import qualified Anamorph.Flow.Pipeline as PL
 import qualified Anamorph.IR.Expr as UE
 import qualified Anamorph.IR.Stmt as U
 import           Data.List (sortOn)
@@ -36,7 +35,7 @@ import           Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
-import           Disasm.Decompile.Bridge (blockB, blocksFrom, blockU, casesU)
+import           Disasm.Decompile.Bridge (blockB, blockU, casesU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , Cases(Cases, caseArms)
@@ -45,7 +44,7 @@ import           Disasm.Decompile.CFG
   , caseFor
   , caseTargets
   )
-import           Disasm.Decompile.Flow (LiveCfg, liveCfgA, liveIns, predMap, pruneUnreachable)
+import           Disasm.Decompile.Flow (LiveCfg, liveCfgA, liveIns, predMap)
 import           Disasm.Decompile.Propagate (exprSize)
 import           Disasm.IR.Eval (St(stRegs), initSt)
 import           Disasm.IR.Typed
@@ -77,22 +76,14 @@ import           Disasm.IR.Typed.Simplify (simplifyT, toU)
 -- switch, without what the region set (dse), where they agree and what the
 -- region set is dead where the switch goes. Where the check fails the root
 -- keeps its tests.
-casesFromTests :: LiveCfg -> Word64 -> [TBlock] -> [TBlock]
-casesFromTests = casesFromTestsBy (const True)
-
--- | The same, each step taken only where its input passes the check its
--- theorem needs (check (1): the returns give the function's results,
--- 'Anamorph.Flow.Rets').
-casesFromTestsBy :: ([TBlock] -> Bool) -> LiveCfg -> Word64 -> [TBlock] -> [TBlock]
-casesFromTestsBy ok cfg entry bs0 = go (map bStart bs0) bs0 (look bs0)
-  where
-    -- in order, so that the root of a search comes before its parts
-    go [] bs _ = bs
-    go (a : as) bs l@(byA, preds, live) = case switchAt live preds byA =<< M.lookup a byA of
-      Just (TTSwitch x cs) | ok bs, Just us <- A.casesStep (liveCfgA cfg) (map blockU bs) (toInteger a) (toU x) (casesU cs) ->
-        let bs' = pruneUnreachable entry (blocksFrom bs us) in go as bs' (look bs')
-      _ -> go as bs l
-    look bs = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveIns cfg bs))
+--
+-- The driver over the blocks is the proved one (Anamorph.Flow.Pipeline's
+-- casesFrom, as the decompiler runs it): each step taken only where its
+-- input passes the check its theorem needs (check (1): the returns give
+-- the function's results, @rets@, 'Anamorph.Flow.Rets') and @ok@ holds.
+casesFromTests :: Bool -> LiveCfg -> [String] -> Word64 -> [TBlock] -> [TBlock]
+casesFromTests ok cfg rets entry bs =
+  map blockB (PL.casesFrom PL.realPasses (casesLook cfg) casesPick ok (liveCfgA cfg) rets (toInteger entry) (map blockU bs))
 
 -- | What the analysis knows of the blocks: each by its address, its
 -- predecessors, what is live at each.

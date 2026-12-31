@@ -23,6 +23,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.Prim.Names using (NameSet; unionN)
+open import Anamorph.Prim.Table using (tabulate)
 open import Anamorph.Prim.Names.Laws using (_∈N_; eqS; ∈-unionˡ)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.FixCall using (Sigs)
@@ -96,9 +97,15 @@ modelNames : ModelCfg → List String
 modelNames m = rowNames (mdRows m) ++ (mdSave m ++ mdRegs m)
 {-# COMPILE AGDA2HS modelNames #-}
 
+-- The names the model's functions are asked at most: their values are kept.
+tableNames : ModelCfg → List String
+tableNames m = rowNames (mdRows m) ++ mdRegs m
+{-# COMPILE AGDA2HS tableNames #-}
+
 liveCfgOf : ModelCfg → FnCfg → LiveCfg
 liveCfgOf m p = MkLiveCfg
-  (overlapsOf (mdRows m)) (partsOf (mdRows m)) (splitOf (mdRows m) (mdRegAt m)) (map fst (mdRows m))
+  (tabulate (tableNames m) (overlapsOf (mdRows m))) (tabulate (tableNames m) (partsOf (mdRows m)))
+  (tabulate (tableNames m) (splitOf (mdRows m) (mdRegAt m))) (map fst (mdRows m))
   (mdRegAt m) (mdIO m) (mdIoRead m) (λ _ _ → True)
   (λ c → clobbersOf (mdMach m) (mdKept m) (mdSave m) (mdRegs m) (convOwn c) (convKeeps c))
   (fnAll p) (fnAtRet p) (fnCallRd p) (fnSigs p) (λ t live → machResults (mdRegAt m) (fnResults p t live)) (mdMachine m)

@@ -25,6 +25,10 @@ the library; there is none. Each entry says how it is tested.
   definition gives. Tested on edge cases (zero, negatives, 2^64 and its
   neighbours) by `ghc/Agrees.hs`, whose results `check.sh` writes into
   `Anamorph/Prim/Agrees.agda` and checks against the Agda.
+- **A function kept as a table** (`Anamorph.Prim.Table.tabulate`): in Agda
+  the function itself, whatever the names given; in Haskell its values at
+  those names are kept in a `Data.Map` and any other name is asked of the
+  function. Trusted: both give the same value at every name.
 - **Sets of names and maps by address or name** (`Anamorph.Prim.Names`):
   lists in Agda, `Data.Set` and `Data.Map` in Haskell. Trusted: each
   operation, read as a set or a map, is the Agda one. The proofs never look
@@ -730,7 +734,7 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   `oneWidth`), and each call of a function of (1) passes a slot with
   room in the table of each target the link may meet: those of (1) among
   its `callTargets`, every function of (2) (`progRoomOk`, in
-  `progCheck`). Left as premises: the stack pointer's width and push the
+  `progFails`). Left as premises: the stack pointer's width and push the
   convention's (`scW`, `pushP`, `spW21`).
 - **A slot is no machine register** (`virtNS`): every slot name is one
   of the world's virtual names (`pVirtual`), which a jump does not give
