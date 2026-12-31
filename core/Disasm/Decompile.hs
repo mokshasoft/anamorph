@@ -73,6 +73,7 @@ import           Disasm.Decompile.Flow
   , inOrderA
   , liveCfgA
   , liveIn
+  , liveAfterCalls
   , modelCfgA
   , rowsOkA
   , someRegOf
@@ -173,6 +174,7 @@ import           Disasm.IR
         ( rmAddrBits, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler, rmMemSym, rmPair,
           rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , flatModel
+  , callClobbers
   , isPair
   , keptNames
   , pairSecond
@@ -636,7 +638,13 @@ decompileWith isa sem img valid prog entry =
       -- being saved) has no value in C, and a compiler may assume anything
       -- of it. The machine code never depends on those bits, so 0 is as
       -- good as any value, and defined.
-      liveAtEntry = liveIn cfg entry bs3
+      -- So too a register a call may change that is read after it, where
+      -- it is not the call's result (the upper bits around a byte write
+      -- after the call; the callee leaves it alone, or ignores it as an
+      -- argument): its C variable may have no value before (bugs/anamorph.md).
+      liveAtEntry = liveIn cfg entry bs3 `S.union` S.fromList
+        [ n | (T.Call _ c _ rs, live) <- liveAfterCalls cfg bs3, n <- S.toList live, n `elem` callClobbers rm c
+            , all (`notElem` concatMap (rmOverlaps rm) [ T.regName v | T.Res _ v <- rs ]) (rmOverlaps rm n) ]
       -- a frame whose address escapes stays memory: give it storage
       frameDecl
         | pShared prog = sharedDecl
