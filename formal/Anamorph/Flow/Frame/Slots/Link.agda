@@ -278,6 +278,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     ExtTailP _ _ _ _ = ⊥
 
     module LP = LinkP cfg F RFof cfg RFof P E progP progQ G Site CallR EntryR OutR RetR RetFR AfterR enterG tailG RunP ExtP ExtTailP
+                  using (DoneP; CutP; BodyP; CallsSim; CallsCut; FinR; fr-ret; fr-out; fr-end; fr-cut; ResR; FunSim; Found; found; module Mapped)
 
     -- ---------------------------------------------------------------------------
     -- The keep lemma: a run whose premise holds keeps K
@@ -632,8 +633,8 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
       (spW21  : 21 ℕ.≤ PP.spW)
       (ownEq  : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv)) where
 
-      module SL = SlotsLeave cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (module LeaveR; ownF-of)
-      module LV = SL.LeaveR selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq using (module LN; module LJ; ownO-at)
+      -- (Leave.agda's theorems are used as functions of all their premises:
+      -- its modules applied here would be copied whole)
 
       own-no : ∀ tv s y → case1 tv ≡ HM.Nothing → ownRegion tv s y ≡ False
       own-no tv s y e = cong (HM.maybe False (λ r → isJust (regionAt (HT.fst r) (+ y ℤ.- + s) (+ 1)))) e
@@ -644,7 +645,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
            → ∀ y → aboveN fl y ≡ True → ownRegion tv s y ≡ False
       ownN tv s fl HM.Nothing    em neg FC y ab = own-no tv s y em
       ownN tv s fl (HM.Just r′) em neg FC y ab =
-        SL.ownF-of tv r′ em s fl (proj₁ (FC r′ em)) (proj₁ (proj₂ (FC r′ em))) (neg r′ em) y ab
+        SlotsLeave.ownF-of cfg F RFof P pd E progP sc frOf closed push pointed own isC2 tv r′ em s fl (proj₁ (FC r′ em)) (proj₁ (proj₂ (FC r′ em))) (neg r′ em) y ab
 
       -- a caller of (2)
       oFN : ∀ n k g x tv f args avs c σ σi ev σe → lookupM (+ tv) PP.byEntry ≡ HM.Just f → NegC tv
@@ -661,9 +662,9 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
              → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
              → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args avs) τ τe τ′ × Alike k (Dof g) σ′ τ′)
       leaveN n k e0 g x tv f args avs c σ τ σi ev σe τe σ′ hf A neg b p RR L =
-        proj₁ (LV.LN.O k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p))
-        , proj₁ (proj₂ (LV.LN.O k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p)))
-        , LV.LN.after k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p)
+        proj₁ (SlotsLeave.LeaveR.LN.O cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p))
+        , proj₁ (proj₂ (SlotsLeave.LeaveR.LN.O cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p)))
+        , SlotsLeave.LeaveR.LN.after cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq k e0 g x tv (fRets f) args avs c σ τ σe τe σ′ A RR L (oFN n k g x tv f args avs c σ σi ev σe hf neg b p)
 
       -- a caller of (1): the callee keeps K (keepB and the call's CallK)
       keptJ : ∀ n k g x tv args avs c σ σi ev σe σ′ rs → CallK k g x tv σ args avs c → PP.Enter tv σ args avs c σi
@@ -681,15 +682,15 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
              → PP.Leave k c (fRets f) (PP.callerBase σ args avs) σ σe σ′
              → Σ St (λ τ′ → PQ.Leave k c (fRets f) (PQ.callerBase τ args′ avs′) τ τe τ′ × AfterAt (HM.Just r) k g (t , c′ , xs) c σ τ σ′ τ′)
       leaveJ n k r e g t c′ xs tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ hf C Ei b p RR L =
-        LV.LJ.τ′ k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
+        SlotsLeave.LeaveR.LJ.τ′ cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
                  (keptJ n k g (t , c′ , xs) tv args avs c σ σi ev σe σ′ (fRets f) (proj₁ (proj₂ (proj₂ (proj₁ (proj₂ (proj₂ C)))))) Ei b p L)
-                 (LV.ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))
-        , proj₁ (proj₂ (LV.LJ.O k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
+                 (SlotsLeave.LeaveR.ownO-at cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))
+        , proj₁ (proj₂ (SlotsLeave.LeaveR.LJ.O cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
                  (keptJ n k g (t , c′ , xs) tv args avs c σ σi ev σe σ′ (fRets f) (proj₁ (proj₂ (proj₂ (proj₁ (proj₂ (proj₂ C)))))) Ei b p L)
-                 (LV.ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))))
-        , LV.LJ.after k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
+                 (SlotsLeave.LeaveR.ownO-at cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))))
+        , SlotsLeave.LeaveR.LJ.after cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq k r e g t c′ xs tv c σ args avs τ args′ avs′ (fRets f) σe τe σ′ C RR L
                  (keptJ n k g (t , c′ , xs) tv args avs c σ σi ev σe σ′ (fRets f) (proj₁ (proj₂ (proj₂ (proj₁ (proj₂ (proj₂ C)))))) Ei b p L)
-                 (LV.ownO-at {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))
+                 (SlotsLeave.LeaveR.ownO-at cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart slotNC ovR clobNV pfresh spNS sigNS scW pushP spW21 ownEq {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C (bodyFC n tv f hf (enterG k g (t , c′ , xs) tv σ args avs c) b p))
 
       leaveM : ∀ n k g x tv f args avs args′ avs′ c σ τ σi ev σe τe σ′ → lookupM (+ tv) PP.byEntry ≡ HM.Just f
              → (m : HM.Maybe C1) → case1 k ≡ m
@@ -728,7 +729,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
                → Σ (List ℕ) (λ vs′ → PQ.evalR τ (HP.map argVal xs′) ≡ just vs′
                                    × RetR tv g rs (PP.retSt tv (HP.map argReg xs) vs σ) (PQ.retSt tv (HP.map argReg xs′) vs′ τ))) where
 
-      open LP.Theorem funs MP.outside-map
+      open LinkP.Theorem cfg F RFof cfg RFof P E progP progQ G Site CallR EntryR OutR RetR RetFR AfterR enterG tailG RunP ExtP ExtTailP funs MP.outside-map
              (λ {k} {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} {x} → enterR {k} {g} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} {x})
              (λ {n} {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} {ev} {σe} {τe} {σ′} {x} →
                 leaveR {n} {k} {g} {tv} {f} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} {ev} {σe} {τe} {σ′} {x})
@@ -736,4 +737,5 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
              (λ {tv} {g} {σ} {τ} {σe} → extTail {tv} {g} {σ} {τ} {σe})
              (λ {tv} {g} {rs} {xs} {xs′} {σ} {τ} {vs} → retR {tv} {g} {rs} {xs} {xs′} {σ} {τ} {vs})
              (λ {tv} {g} {a} {σ} {τ} {σ′} → tailE {tv} {g} {a} {σ} {τ} {σ′})
-             (λ {n} {tv} {g} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {g} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
+             (λ {n} {tv} {g} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {g} {f} {σ} {e} {a} {σ1} {σe} {τe})
+             using (calls; done-step; cut-step; prog-sim) public

@@ -71,9 +71,9 @@ import           Disasm.Decompile.Flow
   , annotateCalls
   , fnCfgA
   , inOrderA
+  , liveAfterCalls
   , liveCfgA
   , liveIn
-  , liveAfterCalls
   , modelCfgA
   , rowsOkA
   , someRegOf
@@ -173,8 +173,8 @@ import           Disasm.IR
   , RegModel
         ( rmAddrBits, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler, rmMemSym, rmPair,
           rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
-  , flatModel
   , callClobbers
+  , flatModel
   , isPair
   , keptNames
   , pairSecond

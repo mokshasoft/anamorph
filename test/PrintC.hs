@@ -15,6 +15,7 @@ import qualified Anamorph.IR.Expr as FE
 import           Data.Char (isDigit)
 import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (isJust)
 import           Disasm.Decompile.CText (ceText)
 import           Disasm.Decompile.Pointers (Kind(Floating, Signed, Unsigned))
 import           Disasm.Decompile.Print (fltFor, printAccesses, stype)
@@ -34,11 +35,10 @@ import           Disasm.IR
   , simplifyE
   , views
   )
-import           Data.Maybe (isJust)
 import           Disasm.IR.Eval (St, evalE, initSt)
-import           Disasm.IR.Typed.Eval (evalT)
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Disasm.IR.Typed.Eval (evalT)
 import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(Field)
@@ -73,10 +73,10 @@ import           Test.Tasty.QuickCheck
   , conjoin
   , counterexample
   , elements
-  , sublistOf
   , forAll
   , frequency
   , ioProperty
+  , sublistOf
   , testProperty
   , vectorOf
   )

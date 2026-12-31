@@ -45,9 +45,29 @@ module Disasm.Decompile.Print
   , printAccesses
   ) where
 
+import           Anamorph.C.PrintE
+  ( Flt(MkFlt)
+  , Ix(MkIx)
+  , IxB(MkIxB)
+  , PCfg(MkPCfg)
+  , asSigned
+  , cBits
+  , exactP
+  , pe
+  , pneg
+  , prE
+  , prMem
+  , pt
+  , pw
+  , wB
+  )
+import           Anamorph.C.PrintS (isPlace, prSet, prSetP, prSetter, prStore, setVal)
+import           Anamorph.C.Stmt (CS(SSet, SSetP, SSetT, SSetter, SStore, SStoreT, SText))
+import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, EPAt, EPIx), CTy(Ty))
+import qualified Anamorph.IR.Expr as FE
 import           Control.Monad (guard)
 import           Data.Char (isAlphaNum)
-import           Data.List (intercalate, isPrefixOf, isSuffixOf, stripPrefix, isInfixOf)
+import           Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
@@ -63,6 +83,7 @@ import           Disasm.Decompile.Access
   , universeE
   )
 import           Disasm.Decompile.CFG (Cases, Label(Default, Is), labelled)
+import           Disasm.Decompile.CText (ceText, csText, peText, renameVars)
 import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test), condParts, mapCond)
 import           Disasm.Decompile.Expr (regsOf)
 import           Disasm.Decompile.Flow (lowerStmtS)
@@ -82,15 +103,15 @@ import           Disasm.Decompile.Structure
   )
 import           Disasm.IR
   ( BinOp
-        ( Add, And, Eq, Fp, FpIs, Ge, Gt, Le, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64,
-          SDiv, SDiv64, Shl, Shr, SMod, SMod64, Sub, Xor )
+        ( Add, And, Eq, Fp, FpIs, Ge, Gt, Le, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64, SDiv, SDiv64,
+          Shl, Shr, SMod, SMod64, Sub, Xor )
   , Control(Accessors, Declared)
   , Device(dvStruct)
   , Expr(Bin, Const, MemE, RegE, Sel, Un, Unk)
   , MemSym(MemIO, MemVar)
   , RegModel
-        ( rmAddrBits, rmArgOrder, rmCodeBits, rmControl, rmDevice, rmFloatReg,
-          rmIntBits, rmMemSym, rmPair, rmPointerArgs, rmPtrSym, rmSP )
+        ( rmAddrBits, rmArgOrder, rmCodeBits, rmControl, rmDevice, rmFloatReg, rmIntBits, rmMemSym,
+          rmPair, rmPointerArgs, rmPtrSym, rmSP )
   , Stmt(Call, Comment, Goto, IfGoto, Intrinsic, Ret, Set, Store, Switch, Todo)
   , UnOp(FpTo, Inv, Neg, SExt16, SExt32, SExt64, SExt8)
   , isPair
@@ -99,18 +120,9 @@ import           Disasm.IR
   , unitsIn
   , usualArgs
   )
-import           Disasm.IR.Float
-  ( FpFun(F32ToF64, F64ToF32, S64ToF32, S64ToF64)
-  , fpLiteral
-  )
+import           Disasm.IR.Float (FpFun(F32ToF64, F64ToF32, S64ToF32, S64ToF64), fpLiteral)
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
-import           Anamorph.C.PrintE (Flt(MkFlt), Ix(MkIx), IxB(MkIxB), PCfg(MkPCfg), asSigned, cBits, exactP, pe, pneg, prE, prMem, pt, pw, wB)
-import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, EPAt, EPIx), CTy(Ty))
-import qualified Anamorph.IR.Expr as FE
-import           Disasm.Decompile.CText (ceText, csText, peText, renameVars)
-import           Anamorph.C.Stmt (CS(SSet, SSetP, SSetT, SSetter, SStore, SStoreT, SText))
-import           Anamorph.C.PrintS (isPlace, prSet, prSetP, prSetter, prStore, setVal)
 import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(fdName, fdOffset, fdType)

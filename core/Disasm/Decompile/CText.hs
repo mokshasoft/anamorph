@@ -15,21 +15,20 @@ module Disasm.Decompile.CText
   , tyText
   ) where
 
-import           Data.Char (isAlphaNum)
-import           Numeric (showHex)
-
 import           Anamorph.C.Stmt (CS(SSet, SSetP, SSetT, SSetter, SStore, SStoreT, SText))
 import           Anamorph.C.Syntax
   ( AtS(ADeref, AFld, AIdx)
-  , CE(EBin, ECast, EGlob, EIx, ELit, EPAt, EPIx, EPVar, ELoad, ESel, EUn, EUnk, EVar)
+  , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPIx, EPVar, ESel, EUn, EUnk, EVar)
   , COp
-        ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CNe, COr, CShl, CShr,
-          CSub, CXor, CMulHi, CShv )
+        ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CMulHi, CNe, COr,
+          CShl, CShr, CShv, CSub, CXor )
   , CSh(CSa, CSl, CSr)
   , CTy(Ty)
-  , PE(PCast, PStep, PVar)
   , CUop(CClz, CCtz, CInv, CNeg, CNot, CPop, CSat)
+  , PE(PCast, PStep, PVar)
   )
+import           Data.Char (isAlphaNum)
+import           Numeric (showHex)
 
 -- | The text of a C expression of the formal printer (Anamorph.C.Syntax),
 -- where int has ib bits: every operation in parentheses, each literal with
