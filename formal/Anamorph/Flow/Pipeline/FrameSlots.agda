@@ -78,6 +78,16 @@ mem-tgt : ∀ ov entry (c : Bool) bs → TargetsIn entry bs (memWith ov c bs)
 mem-tgt ov entry True  bs = map-blk entry bs (memBlock ov) (λ b x j → j)
 mem-tgt ov entry False bs = tgt-refl entry bs
 
+-- The premises of Chain3b, as one value.
+-- (The fields' types are parameters: Agda normalises a record's
+-- fields, and these types unfold to whole programs.)
+record Prem3bR
+  (T-premD5 : Set)
+  (T-premD6 : Set) : Set where
+  field
+    premD5 : T-premD5
+    premD6 : T-premD6
+
 module FrameSlots (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp)
   (FO : FloatsOK cfg F)
   (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False)
@@ -169,17 +179,22 @@ module FrameSlots (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
   -- ---------------------------------------------------------------------------
   -- The chain: dse twice after step 3.
 
+  -- dse's premises, where its guard lets it run.
+  Prem3b : Set
+  Prem3b = Prem3bR
+    (∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog3) ≡ HM.Just f
+      → (ok3 f && retsKept (cfgSOf f) (retsOf f) (fBlocks (memF f))) ≡ True
+      → DseStage.DsePrem cfg F RFof P E FO progM prog5 spMach spNV ra selfPart tv (memF f) (cfgSOf f))
+    (∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog3) ≡ HM.Just f
+      → (ok3 f && retsKept (cfgSOf f) (retsOf f) (fBlocks (dse5F f))) ≡ True
+      → DseStage.DsePrem cfg F RFof P E FO prog5 prog6 spMach spNV ra selfPart tv (dse5F f) (cfgSOf f))
+
   module Chain3b (G : Good)
     -- step 3's input's tail calls return what their callers return
     (tails3 : TailsOf.Of.TailsOK cfg F RFof P E prog3)
     (retsAt3 : ∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog3) ≡ HM.Just f → retsOf f ≡ fRets f)
-    -- dse's premises, where its guard lets it run
-    (premD5 : ∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog3) ≡ HM.Just f
-            → (ok3 f && retsKept (cfgSOf f) (retsOf f) (fBlocks (memF f))) ≡ True
-            → DseStage.DsePrem cfg F RFof P E FO progM prog5 spMach spNV ra selfPart tv (memF f) (cfgSOf f))
-    (premD6 : ∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog3) ≡ HM.Just f
-            → (ok3 f && retsKept (cfgSOf f) (retsOf f) (fBlocks (dse5F f))) ≡ True
-            → DseStage.DsePrem cfg F RFof P E FO prog5 prog6 spMach spNV ra selfPart tv (dse5F f) (cfgSOf f)) where
+    (prem : Prem3b) where
+    open Prem3bR prem
 
     tails4 : TailsOf.Of.TailsOK cfg F RFof P E prog4
     tails4 = TailsOf.Mapped.tails-map cfg F RFof P E prog3 slotFun slot-entry slot-rets slot-tgt tails3

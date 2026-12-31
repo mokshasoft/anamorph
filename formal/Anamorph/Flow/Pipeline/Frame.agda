@@ -117,6 +117,59 @@ module Join {G : Good} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts
   join-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q n k tv args avs c σ → K₁ n k tv args avs c σ ev → K₄ n k tv args avs c σ ev
   join-cut n k g q x = chain-cut c2 n k g (s3cut n k q (chain-cut c1 n k g x))
 
+-- Join's two theorems, as one value: of the first version's calls and the
+-- last's, from a caller of G where Q holds of the call. (A theorem of the
+-- whole program is given as this record, not as an application of Join: a
+-- module's application copies its definitions with all its arguments.)
+record Joins (G : Good) (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set) (D₁ : Dones) (K₁ : Cuts) (D₄ : Dones) (K₄ : Cuts) : Set where
+  field
+    j-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q n k tv args avs c σ → D₁ n k tv args avs c σ σ′ ev
+           → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+    j-cut  : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q n k tv args avs c σ → K₁ n k tv args avs c σ ev → K₄ n k tv args avs c σ ev
+
+join : ∀ {G : Good} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts}
+     → (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set)
+     → Chain G D₁ K₁ D₂ K₂
+     → (∀ n k {tv args avs c σ σ′ ev} → Q n k tv args avs c σ → D₂ n k tv args avs c σ σ′ ev
+          → Σ St (λ τ′ → D₃ n k tv args avs c σ τ′ ev × SameMem σ′ τ′))
+     → (∀ n k {tv args avs c σ ev} → Q n k tv args avs c σ → K₂ n k tv args avs c σ ev → K₃ n k tv args avs c σ ev)
+     → Chain G D₃ K₃ D₄ K₄
+     → Joins G Q D₁ K₁ D₄ K₄
+join {G} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 = record
+  { j-done = λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} → Join.join-done {G} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 n k {tv} {args} {avs} {c} {σ} {σ′} {ev}
+  ; j-cut  = λ n k {tv} {args} {avs} {c} {σ} {ev} → Join.join-cut {G} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 n k {tv} {args} {avs} {c} {σ} {ev}
+  }
+
+-- The premises of Chain1, as one value.
+-- (The fields' types are parameters: Agda normalises a record's
+-- fields, and these types unfold to whole programs.)
+record Prem1R
+  (T-gOk : Set)
+  (T-tails0 : Set)
+  (T-retsAt0 : Set)
+  (T-ovSelf : Set)
+  (T-spKept : Set)
+  (T-sp0Kept : Set)
+  (T-retsPlain : Set)
+  (T-sp0Virt : Set)
+  (T-spCanon : Set)
+  (T-B64 : Set)
+  (T-frameIn : Set)
+  (T-premD : Set) : Set where
+  field
+    gOk : T-gOk
+    tails0 : T-tails0
+    retsAt0 : T-retsAt0
+    ovSelf : T-ovSelf
+    spKept : T-spKept
+    sp0Kept : T-sp0Kept
+    retsPlain : T-retsPlain
+    sp0Virt : T-sp0Virt
+    spCanon : T-spCanon
+    B64 : T-B64
+    frameIn : T-frameIn
+    premD : T-premD
+
 -- ---------------------------------------------------------------------------
 -- framePass's steps 1 and 2, of the whole program.
 
@@ -219,25 +272,32 @@ module FrameSound {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (dn : Bool
   tails3of : TailsOf.Of.TailsOK cfg F RFof P E prog0 → TailsOf.Of.TailsOK cfg F RFof P E prog3
   tails3of = TailsOf.Mapped.tails-map cfg F RFof P E prog0 dseF g2-entry (λ f → sp-rets (annF f)) dseF-tgt
 
-  module Chain1 (G : Good) (gOk : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → SPL.PP.OkAt k (regs σ))
+  -- What the chain asks: of the caller (G), the program, step 1 and step 2.
+  Prem1 : Good → Set
+  Prem1 G = Prem1R
+    (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → SPL.PP.OkAt k (regs σ))
     -- the lifted program's tail calls return what their callers return
-    (tails0 : TailsOf.Of.TailsOK cfg F RFof P E prog0)
+    (TailsOf.Of.TailsOK cfg F RFof P E prog0)
     -- each function's results, Frame.hs's, its own
-    (retsAt0 : ∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog0) ≡ HM.Just f → map regName (rsOf f) ≡ fRets f)
+    (∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog0) ≡ HM.Just f → map regName (rsOf f) ≡ fRets f)
     -- step 1's (Sp/Link's Linked)
-    (ovSelf : ∀ n → n ∈N lcOverlaps cfg n)
-    (spKept : ∀ c → SPL.PP.touchB c spN ≡ False) (sp0Kept : ∀ c → SPL.PP.touchB c sp0Name ≡ False)
-    (retsPlain : ∀ tv f → lookupM (+ tv) SPL.PP.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → plainN n ≡ True)
-    (sp0Virt : pVirtual P sp0Name ≡ True)
-    (spCanon : ∀ k ρ ρ′ → SPL.PP.OkAt k ρ → SPL.PP.OkAt k ρ′ → mod2 B (ρ spN) ≡ mod2 B (ρ′ spN) → (∀ n → plainN n ≡ True → ρ n ≡ ρ′ n)
-             → ∀ n → elem n (scOver sc) ≡ True → ρ n ≡ ρ′ n)
-    (B64 : B ≤ 64)
-    (frameIn : ∀ tv f → lookupM (+ tv) SPL.PP.byEntry ≡ HM.Just f → ∀ s0 → s0 < 2 ^ B → pStack P s0 ≡ True
-             → ∀ x → In x (spPoints (offsOf f) (fBlocks f)) → InFrame s0 x)
+    (∀ n → n ∈N lcOverlaps cfg n)
+    (∀ c → SPL.PP.touchB c spN ≡ False)
+    (∀ c → SPL.PP.touchB c sp0Name ≡ False)
+    (∀ tv f → lookupM (+ tv) SPL.PP.byEntry ≡ HM.Just f → ∀ n → elem n (fRets f) ≡ True → plainN n ≡ True)
+    (pVirtual P sp0Name ≡ True)
+    (∀ k ρ ρ′ → SPL.PP.OkAt k ρ → SPL.PP.OkAt k ρ′ → mod2 B (ρ spN) ≡ mod2 B (ρ′ spN) → (∀ n → plainN n ≡ True → ρ n ≡ ρ′ n)
+      → ∀ n → elem n (scOver sc) ≡ True → ρ n ≡ ρ′ n)
+    (B ≤ 64)
+    (∀ tv f → lookupM (+ tv) SPL.PP.byEntry ≡ HM.Just f → ∀ s0 → s0 < 2 ^ B → pStack P s0 ≡ True
+      → ∀ x → In x (spPoints (offsOf f) (fBlocks f)) → InFrame s0 x)
     -- step 2's, where its guard lets it run (Pipeline/Dse)
-    (premD : ∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog0) ≡ HM.Just f
-           → (okOf f && retsKept (cfgDOf f) (retsOf f) (fBlocks (g2 f))) ≡ True
-           → DseStage.DsePrem cfg F RFof P E FO prog2 prog3 spMach spNV ra selfPart tv (g2 f) (cfgDOf f)) where
+    (∀ tv f → lookupM (+ tv) (keyed fEntry (λ f → f) prog0) ≡ HM.Just f
+      → (okOf f && retsKept (cfgDOf f) (retsOf f) (fBlocks (g2 f))) ≡ True
+      → DseStage.DsePrem cfg F RFof P E FO prog2 prog3 spMach spNV ra selfPart tv (g2 f) (cfgDOf f))
+
+  module Chain1 (G : Good) (prem : Prem1 G) where
+    open Prem1R prem
 
     tails1 : TailsOf.Of.TailsOK cfg F RFof P E prog1
     tails1 = TailsOf.Mapped.tails-map cfg F RFof P E prog0 annF (λ _ → refl) (λ _ → refl) (λ f → ann-tgt cfg (rsOf f) (fEntry f) (fBlocks f)) tails0

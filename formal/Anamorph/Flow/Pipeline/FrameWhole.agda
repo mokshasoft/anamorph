@@ -7,25 +7,23 @@
 -- "framePass into the chain"): the returns given the results, step 1 and
 -- step 2 (Pipeline/Frame.agda's Chain1), step 3 from outside, at a call
 -- into the program by a caller of (2) such as the system's call of its
--- entry (Slots/Link/Final.agda), and dse twice after it (Pipeline/
+-- entry (Pipeline/FrameStep3.agda), and dse twice after it (Pipeline/
 -- FrameSlots.agda's Chain3b). Where the program passes step 3's check
--- (`WithOk`): `Step3At`, step 3 at a call (each run of the call in the
--- third version is one of the fourth's, the same events and memory, and a
--- run cut inside the call one of the fourth's), holds from outside of
--- Final's premises (`step3At`), and `Joined` joins the chains by it: from
--- the same caller, framePass's output makes the same events as the lifted
--- program and leaves the same memory (`join-done`), and a run cut inside
--- the call is one of the output's (`join-cut`); `Whole` the same with
--- the passes after framePass (Pipeline/Sound.agda's MidSound) appended
--- (Compose's `_++C_`), so from the lifted program to the last version.
+-- (`WithOk`), and step 3 holds at the call (`Step3At`: each run of the
+-- call in the third version is one of the fourth's, the same events and
+-- memory, and a run cut inside the call one of the fourth's; FrameStep3's
+-- `step3At` gives it): from the same caller, framePass's output makes the
+-- same events as the lifted program and leaves the same memory, and a run
+-- cut inside the call is one of the output's (`frame-whole`, a `Joins`);
+-- `whole` the same with any chain after framePass, and `whole-mid` with
+-- the passes after it (Pipeline/FrameMid.agda), so from the lifted program
+-- to the last version.
 -- `frame-eq`: the last version of framePass is the extracted code's
 -- (Frame/Pass.agda's framePassA, which Frame.hs runs). Where the program fails
 -- the check, step 3 takes no frame and dse's guard is off, so step 3 and
 -- its dse are the identity and Chain1 is the whole (`frame-eq-none`).
--- The premises' types are inferred from where they are
--- used: Final's (the trusted run premise for every run of the call, the
--- register file's widths and room, the convention's, the names'),
--- Chain1's and Chain3b's.
+-- Each step's premises are one value, stated where the step is (Prem1,
+-- Prem3b, MidPrem).
 -- (cp: the memory cell's bits less one; dn: the stack grows down)
 open import Data.Nat.Base using (ℕ)
 open import Data.Bool.Base using (Bool)
@@ -52,28 +50,18 @@ open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
 open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames)
 open import Anamorph.Flow.Pipeline.FrameModel using (framePassA-model; framePre-model)
-open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; Name; St; bytes; Event; done; cut)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; done; cut)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; _++C_)
-open import Anamorph.Flow.Pipeline.Sound using (module MidSound)
-open import Anamorph.Flow.Frame.Slots.Stale cp dn using (module StaleE)
+open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; _++C_)
 open import Anamorph.Flow.Frame.Slots.Link.Comp cp dn using (module SlotsComp)
-open import Anamorph.Flow.Frame.Slots.Link.Final cp dn using (module SlotsFinal)
-open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; module Join)
+open import Anamorph.Flow.Pipeline.FrameStep3 cp dn using (module FrameStep3)
+open import Anamorph.Flow.Pipeline.FrameMid using (MidIn; module FrameMid)
+open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; module Prem1R; Joins; join)
 import Anamorph.Flow.Frame.Pass as FP
 open import Anamorph.Flow.Frame.Rets using (retsAnn)
 open import Relation.Binary.PropositionalEquality using (cong)
 import Data.Integer.Base as ℤC
 open import Anamorph.Flow.Pipeline.FrameSlots cp dn using (module FrameSlots)
-
--- A type in Set (pins a binder's sort where the rest is inferred).
-OfSet : Set → Set
-OfSet A = A
-
--- Alike but on no address: the same memory.
-alike-mem : ∀ {F Ok σ τ} → StaleE.Alike F Ok (λ _ → False) σ τ → ∀ a → bytes σ a ≡ bytes τ a
-alike-mem A a = sym (StaleE.a-mem A a refl)
 
 -- framePassA's join of its steps: where framePre fails, so does step 3.
 glue : ∀ (S : HM.Maybe (List Region HT.× FrameIO) → List Block → List Block) → (∀ b → S HM.Nothing b ≡ b)
@@ -101,7 +89,7 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
   (md : ModelCfg) (p : FnCfg) (e : cfg ≡ liveCfgOf md p) (extra : List String) (ens : ns ≡ modelNames md ++ extra) where
 
   module FS = FrameSound F P E dn cfg RFof FO spMach spNV ra selfPart prog0 rsOf sc mi≡ ov≡ sigPlain offsOf spEq cfgDOf
-                 using (prog3; module Chain1; pre-eq; annF; dseF; sp-rets; tails3of)
+                 using (prog3; Prem1; module Chain1; pre-eq; annF; dseF; sp-rets; tails3of)
 
   module SC = SlotsComp cfg F RFof P pd E FS.prog3 sc frOf push ns
                  using (okP; frC; pointedC; ownC; isC2C; module Ok; progId)
@@ -119,80 +107,57 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
 
   -- Where the program passes step 3's check.
   module WithOk (ok : SC.okP ≡ True) where
-    module FN = SlotsFinal cfg F RFof P pd E FS.prog3 sc frOf push ns md p e extra ens ok using (outsideAllFinal; outsideCutAllFinal)
-
     module FSL = FrameSlots cfg F RFof P pd E FO spMach spNV ra selfPart FS.prog3 sc SC.frC (SC.Ok.closedC ok) push SC.pointedC SC.ownC SC.isC2C
-                   cfgSOf fRets using (module Chain3b; post-eq; prog4; prog6; dse6F)
+                   cfgSOf fRets using (Prem3b; module Chain3b; post-eq; prog4; prog6; dse6F)
 
-    -- From the same caller (one of (2), outside the program), framePass's
-    -- output makes the same events and leaves the same memory. (Chain1's,
-    -- Chain3b's and Final's premises, in that order; then the call: its
-    -- depth and site, step 3's case, the index's kept set, floor and entry
-    -- stack pointer, the call's data, Final's premises of the call, the
-    -- trusted run premise, the caller's G, and the input's run.)
-    -- Step 3 at a call: each run of the call in the third version is one
-    -- of the fourth's, the same events and memory, and a run cut inside the
-    -- call is one of the fourth's.
-    Step3At : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set
-    Step3At n k tv args avs c σ =
-      (∀ {σ′ ev} → done (Prog.callsAt cfg F RFof P E FS.prog3 n k) tv args avs c σ σ′ ev
-                 → Σ St (λ τ′ → done (Prog.callsAt cfg F RFof P E FSL.prog4 n k) tv args avs c σ τ′ ev × SameMem σ′ τ′))
-      × (∀ {ev} → cut (Prog.callsAt cfg F RFof P E FS.prog3 n k) tv args avs c σ ev → cut (Prog.callsAt cfg F RFof P E FSL.prog4 n k) tv args avs c σ ev)
+    -- Step 3 at a call (Pipeline/FrameStep3.agda, whose step3At gives it
+    -- of Final's premises, for this program).
+    module S3 = FrameStep3 cfg F RFof P pd E FS.prog3 sc frOf push ns md p e extra ens ok using (Step3At)
 
-    -- Step3At from a theorem whose runs end related by A, a relation
-    -- that gives the same memory.
-    asStep3 : ∀ {n k tv args avs c σ} (A : St → St → Set) → (∀ {σ′ τ′} → A σ′ τ′ → SameMem σ′ τ′)
-            → (∀ {σ′ ev} → done (Prog.callsAt cfg F RFof P E FS.prog3 n k) tv args avs c σ σ′ ev
-                         → Σ St (λ τ′ → done (Prog.callsAt cfg F RFof P E FSL.prog4 n k) tv args avs c σ τ′ ev × A σ′ τ′))
-            → (∀ {ev} → cut (Prog.callsAt cfg F RFof P E FS.prog3 n k) tv args avs c σ ev → cut (Prog.callsAt cfg F RFof P E FSL.prog4 n k) tv args avs c σ ev)
-            → Step3At n k tv args avs c σ
-    asStep3 A am sd sc′ = (λ d → proj₁ (sd d) , proj₁ (proj₂ (sd d)) , am (proj₂ (proj₂ (sd d)))) , sc′
+    -- The calls of a version of the program, done and cut, as the chains
+    -- have them.
+    Ds : List Func → Dones
+    Ds pr n k = done (Prog.callsAt cfg F RFof P E pr n k)
 
-    -- Step 3 holds at a call from outside, of Final's premises: theirs
-    -- (the register file's widths and room, the convention's, the names'),
-    -- then the call's (depth and site, step 3's case, the index's kept set,
-    -- floor and entry stack pointer, the call's data, the state's bytes
-    -- and laws, fresh arguments, a call of the program, the call's
-    -- registers) and the trusted run premise, for every run done or cut.
-    step3At : _
-    step3At = λ fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails n k e1 (K : ℕ → Bool) (fl s0 : ℕ)
-                tv args avs c σ t c′ xs hb okk af neg ga
-                (rp : ∀ {σ′ : St} {ev : List Event} → OfSet _) (rc : ∀ {ev : List Event} → OfSet _) →
-      asStep3 {suc n} {k} {tv} {args} {avs} {c} {σ} _ (λ al → alike-mem al)
-        (λ {σ′} {ev} d → FN.outsideAllFinal fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails n k e1
-                {K , ((λ _ → False) , (fl , s0))} {tv} {args} {avs} {c} {σ} {t} {c′} {xs} hb okk af neg ga (λ {σ″} {ev″} → rp {σ″} {ev″}) {σ′} {ev} d)
-        (λ {ev} x → FN.outsideCutAllFinal fitsV scW pushP spW21 roomS sigIn protoIn retIn virtNS tails n k e1
-                {K , ((λ _ → False) , (fl , s0))} {tv} {args} {avs} {c} {σ} {t} {c′} {xs} hb okk af neg ga (λ {ev″} → rc {ev″}) {ev} x)
+    Ks : List Func → Cuts
+    Ks pr n k = cut (Prog.callsAt cfg F RFof P E pr n k)
 
-    -- framePass, the whole of it, where step 3 holds at the call.
-    -- (Join's join-done and join-cut, Q = Step3At.)
-    module Joined (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD tails3 retsAt3 premD5 premD6 =
-      Join {G = G} Step3At (FS.Chain1.chain G gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD)
+    -- framePass's steps 1 and 2, step 3 where it holds at the call, then
+    -- any chain from step 3's output.
+    joined : ∀ G → FS.Prem1 G → ∀ {D : Dones} {K : Cuts} → Chain G (Ds FSL.prog4) (Ks FSL.prog4) D K
+           → Joins G S3.Step3At (Ds prog0) (Ks prog0) D K
+    joined G p1 {D} {K} post =
+      join {G} {Ds prog0} {Ds FS.prog3} {Ds FSL.prog4} {D} {Ks prog0} {Ks FS.prog3} {Ks FSL.prog4} {K} S3.Step3At (FS.Chain1.chain G p1)
         (λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} q d → proj₁ q {σ′} {ev} d)
         (λ n k {tv} {args} {avs} {c} {σ} {ev} q x → proj₂ q {ev} x)
-        (FSL.Chain3b.chain3b G tails3 retsAt3 premD5 premD6)
+        post
 
-    -- framePass and the passes after it (Pipeline/Sound.agda's MidSound,
-    -- its input framePass's output, of the same configuration and
-    -- register files): from the same caller, the last version makes the
-    -- same events as the lifted program and leaves the same memory
-    -- (join-done); a run cut inside the call is one of the last's
-    -- (join-cut). (Chain1's and Chain3b's premises, Chain3b's tails Chain1's mapped;
-    -- MidSound's, its Files'
-    -- and its Run's, in their order.)
-    module Whole (G : Good) gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD premD5 premD6
-      ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound cfgF RFf FOf mcAt (L : Integer → Set) lookAt pickAt wcAt bcAt kAt
-      pc seedsOf sigs spMachF raF selfPartF
-      okOF okMixF allSub clobOF listedF touchF clobFitF wFrameF listed8
-      gOkF tailsLift pp fnsP gP sgO namesB factsB premR fnOK premD1 premD2 prem4 prem5 prem6 facts6 premD7 premD8 =
-      Join {G = G} Step3At (FS.Chain1.chain G gOk tails0 retsAt0 ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn premD)
-        (λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} q d → proj₁ q {σ′} {ev} d)
-        (λ n k {tv} {args} {avs} {c} {σ} {ev} q x → proj₂ q {ev} x)
-        (FSL.Chain3b.chain3b G (FS.tails3of tails0) (λ _ _ _ → refl) premD5 premD6
-          ++C MidSound.Files.Run.chain ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound F P E cfg cfgF RFof RFf FO FOf
-                mcAt L lookAt pickAt wcAt bcAt kAt FSL.prog6 pc seedsOf sigs spMach spMachF spNV ra raF selfPart selfPartF
-                okOF okMixF allSub clobOF listedF touchF clobFitF wFrameF listed8
-                G gOkF tailsLift pp fnsP gP sgO namesB factsB premR fnOK premD1 premD2 prem4 prem5 prem6 facts6 premD7 premD8)
+    -- dse twice after step 3 (its input's tail calls and results: the
+    -- lifted program's, mapped)
+    post3 : ∀ G → FS.Prem1 G → FSL.Prem3b → Chain G (Ds FSL.prog4) (Ks FSL.prog4) (Ds FSL.prog6) (Ks FSL.prog6)
+    post3 G p1 p3 = FSL.Chain3b.chain3b G (FS.tails3of (Prem1R.tails0 p1)) (λ _ _ _ → refl) p3
+
+    -- framePass, the whole of it: from the same caller, its output makes
+    -- the same events as the lifted program and leaves the same memory
+    -- (j-done), and a run cut inside the call is one of the output's (j-cut).
+    frame-whole : ∀ G → FS.Prem1 G → FSL.Prem3b → Joins G S3.Step3At (Ds prog0) (Ks prog0) (Ds FSL.prog6) (Ks FSL.prog6)
+    frame-whole G p1 p3 = joined G p1 (post3 G p1 p3)
+
+    -- framePass and any chain after it, from its output.
+    whole : ∀ G → FS.Prem1 G → FSL.Prem3b → ∀ {D : Dones} {K : Cuts} → Chain G (Ds FSL.prog6) (Ks FSL.prog6) D K
+          → Joins G S3.Step3At (Ds prog0) (Ks prog0) D K
+    whole G p1 p3 {D} {K} mid = joined G p1 (post3 G p1 p3 ++C mid)
+
+    -- framePass and the passes after it (Pipeline/FrameMid.agda, their
+    -- input framePass's output, of the same configuration and register
+    -- files): from the same caller, the last version makes the same events
+    -- as the lifted program and leaves the same memory (j-done); a run cut
+    -- inside the call is one of the last's (j-cut).
+    whole-mid : ∀ G → FS.Prem1 G → FSL.Prem3b
+              → (mi : MidIn F P) → FrameMid.MidPrem F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6 G
+              → Joins G S3.Step3At (Ds prog0) (Ks prog0)
+                      (FrameMid.Dlast F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6) (FrameMid.Klast F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6)
+    whole-mid G p1 p3 mi mp = whole G p1 p3 (FrameMid.mid-chain F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6 G mp)
 
     -- The last version of framePass is the code's (Frame/Pass.agda's
     -- framePassA, which Frame.hs runs), given the function's choice there

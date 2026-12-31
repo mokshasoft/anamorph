@@ -86,6 +86,48 @@ map-id : ∀ (xs : List Func) → xs ≡ map (λ f → f) xs
 map-id []       = refl
 map-id (x ∷ xs) = cong (x ∷_) (map-id xs)
 
+-- The premises of MidSound's chain, as one value.
+-- (The fields' types are parameters: Agda normalises a record's
+-- fields, and these types unfold to whole programs.)
+record RunPremR
+  (T-gOk : Set)
+  (T-tailsLift : Set)
+  (T-pp : Set)
+  (T-fnsP : T-pp → Set)
+  (T-gP : Set)
+  (T-sgO : Set)
+  (T-namesB : Set)
+  (T-factsB : T-namesB → Set)
+  (T-premR : Set)
+  (T-fnOK : Set₁)
+  (T-premD1 : Set)
+  (T-premD2 : Set)
+  (T-prem4 : Set)
+  (T-prem5 : Set)
+  (T-prem6 : Set)
+  (T-facts6 : T-prem6 → Set)
+  (T-premD7 : Set)
+  (T-premD8 : Set) : Set₁ where
+  field
+    gOk : T-gOk
+    tailsLift : T-tailsLift
+    pp : T-pp
+    fnsP : T-fnsP pp
+    gP : T-gP
+    sgO : T-sgO
+    namesB : T-namesB
+    factsB : T-factsB namesB
+    premR : T-premR
+    fnOK : T-fnOK
+    premD1 : T-premD1
+    premD2 : T-premD2
+    prem4 : T-prem4
+    prem5 : T-prem5
+    prem6 : T-prem6
+    facts6 : T-facts6 prem6
+    premD7 : T-premD7
+    premD8 : T-premD8
+
 module MidSound (ps : Passes)
   (eDse : psDse ps ≡ dse) (eSep : psSep ps ≡ separate) (eFold : psFold ps ≡ foldTemps)
   (eConst : psConst ps ≡ constBranches) (eThread : psThread ps ≡ threadJumps) (eConds : psConds ps ≡ foldConds)
@@ -156,39 +198,45 @@ module MidSound (ps : Passes)
 
     sep-eq = sym (map-fuse (sepF′ scOf) vR vC sep-at prog0)
 
-    module Run (G : Good) (gOk : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → RegFile.Ok (RFf k) (regs σ))
-             -- the first version's tail calls return at least what their
-             -- callers return (Sem.Tails): so every version's (Pipeline.Tails)
-             (tailsLift : TailsOf.Of.TailsOK cfgO F RFo P E progLift)
-             -- propagation's premises: of the configuration, of each
-             -- function's code, and of its callers (machine registers)
-             (pp : PropPrem cfgO F RFo P E progLift progPre pc selfPartO spMachO spNV FOo)
-             (fnsP : PropStage.FnsOK cfgO F RFo P E progLift progPre pc selfPartO spMachO spNV FOo pp)
-             (gP : ∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs
-                 → Prog.OkAt cfgO F RFo P E progLift k (regs σ) × (∀ r → NM.In r args → Rels.Fresh cfgO pc F (RFo 0) (regName r) → HPr.⊥))
-             -- the call rule's signatures, fixCall's
-             (sgO : lcSigs cfgO ≡ sigs)
-             -- each pass's premises, of each function, where its guard lets it run
-             (namesB : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → Names cfgO (bcOf f))
-             (factsB : ∀ tv f (e : BaseAt (+ tv) ≡ HM.Just f) → ∀ n b → In b (fBlocks f) → ∀ s → In s (bStmts b)
-                     → BoundStage.Fn.Facts cfgO F RFo P E FOo prog0 progB spMachO spNV selfPartO tv f (bcOf f) (namesB tv f e) n s)
-             (premR : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkR (mOf f) && retsKept (mcLiveR (mOf f)) (fRets f) (fBlocks (vB f))) ≡ True
-                    → DseStage.DsePrem cfgO F RFo P E FOo progB progR spMachO spNV raO selfPartO tv (vB f) (mcLiveR (mOf f)))
-             (fnOK : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfgO F RFo P E progR) ≡ HM.Just f
-                   → SepLink.Linked.SepFn F P E progR progC cfgO cfgF RFo RFf okOF okMixF allSub clobOF listedF touchF clobFitF selfPartF tv (scOf f) f)
-             (premD1 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vC f))) ≡ True
-                     → DseStage.DsePrem cfgF F RFf P E FOf progC progD1 spMachF spNV raF selfPartF tv (vC f) (lfOf f))
-             (premD2 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD1 f))) ≡ True
-                     → FoldStage.FoldPrem cfgF F RFf P E FOf progD1 progD2 spMachF spNV selfPartF tv (vD1 f) (fcOf f) × Names cfgF (lfOf f))
-             (prem4 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → CondsT (fBlocks (vD3 f)))
-             (prem5 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → NoDupK bStart (fBlocks (vD4 f)) × CondsT (fBlocks (vD4 f)))
-             (prem6 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → CasesStage.CasesPrem cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f))
-             (facts6 : ∀ tv f (e : BaseAt (+ tv) ≡ HM.Just f) → ∀ bs → CasesStage.Fn.Reach cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) bs
-                     → ∀ n b → In b bs → ∀ s → In s (bStmts b) → CasesStage.Fn.Facts cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) n s)
-             (premD7 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD6 f))) ≡ True
-                     → DseStage.DsePrem cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF tv (vD6 f) (lfOf f))
-             (premD8 : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD7 f))) ≡ True
-                     → WebsStage.WebPrem cfgF F RFf P E progD7 progD8 selfPartF wFrameF listed8 spMachF spNV tv (vD7 f) (lfOf f) (wcOf f)) where
+    -- What the chain asks: of the caller (G), the program, and each pass's premises.
+    RunPrem : Good → Set₁
+    RunPrem G = RunPremR
+      (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → RegFile.Ok (RFf k) (regs σ))
+      -- the first version's tail calls return at least what their
+      -- callers return (Sem.Tails): so every version's (Pipeline.Tails)
+      (TailsOf.Of.TailsOK cfgO F RFo P E progLift)
+      -- propagation's premises: of the configuration, of each
+      -- function's code, and of its callers (machine registers)
+      (PropPrem cfgO F RFo P E progLift progPre pc selfPartO spMachO spNV FOo)
+      (λ pp → PropStage.FnsOK cfgO F RFo P E progLift progPre pc selfPartO spMachO spNV FOo pp)
+      (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs
+        → Prog.OkAt cfgO F RFo P E progLift k (regs σ) × (∀ r → NM.In r args → Rels.Fresh cfgO pc F (RFo 0) (regName r) → HPr.⊥))
+      -- the call rule's signatures, fixCall's
+      (lcSigs cfgO ≡ sigs)
+      -- each pass's premises, of each function, where its guard lets it run
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → Names cfgO (bcOf f))
+      (λ namesB → ∀ tv f (e : BaseAt (+ tv) ≡ HM.Just f) → ∀ n b → In b (fBlocks f) → ∀ s → In s (bStmts b)
+                → BoundStage.Fn.Facts cfgO F RFo P E FOo prog0 progB spMachO spNV selfPartO tv f (bcOf f) (namesB tv f e) n s)
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkR (mOf f) && retsKept (mcLiveR (mOf f)) (fRets f) (fBlocks (vB f))) ≡ True
+        → DseStage.DsePrem cfgO F RFo P E FOo progB progR spMachO spNV raO selfPartO tv (vB f) (mcLiveR (mOf f)))
+      (∀ tv f → lookupM (+ tv) (Prog.byEntry cfgO F RFo P E progR) ≡ HM.Just f
+        → SepLink.Linked.SepFn F P E progR progC cfgO cfgF RFo RFf okOF okMixF allSub clobOF listedF touchF clobFitF selfPartF tv (scOf f) f)
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vC f))) ≡ True
+        → DseStage.DsePrem cfgF F RFf P E FOf progC progD1 spMachF spNV raF selfPartF tv (vC f) (lfOf f))
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD1 f))) ≡ True
+        → FoldStage.FoldPrem cfgF F RFf P E FOf progD1 progD2 spMachF spNV selfPartF tv (vD1 f) (fcOf f) × Names cfgF (lfOf f))
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → CondsT (fBlocks (vD3 f)))
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → NoDupK bStart (fBlocks (vD4 f)) × CondsT (fBlocks (vD4 f)))
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → CasesStage.CasesPrem cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f))
+      (λ prem6 → ∀ tv f (e : BaseAt (+ tv) ≡ HM.Just f) → ∀ bs → CasesStage.Fn.Reach cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) bs
+               → ∀ n b → In b bs → ∀ s → In s (bStmts b) → CasesStage.Fn.Facts cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) n s)
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD6 f))) ≡ True
+        → DseStage.DsePrem cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF tv (vD6 f) (lfOf f))
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD7 f))) ≡ True
+        → WebsStage.WebPrem cfgF F RFf P E progD7 progD8 selfPartF wFrameF listed8 spMachF spNV tv (vD7 f) (lfOf f) (wcOf f))
+
+    module Run (G : Good) (prem : RunPrem G) where
+      open RunPremR prem
 
 
       open VersionsT ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound mcAt L lookAt pickAt wcAt bcAt kAt
