@@ -289,8 +289,8 @@ shlK :: ShOp -> Expr -> Expr -> Maybe Integer
 shlK Shl a b
   = do k <- cntOf b
        if (<) k (wBits (widthOf a)) then Just (pow2 k) else Nothing
-shlK Shr a b = Nothing
-shlK Sar a b = Nothing
+shlK Shr _ _ = Nothing
+shlK Sar _ _ = Nothing
 
 mulK :: Expr -> Maybe Integer
 mulK (Const _ _) = Nothing
@@ -958,21 +958,21 @@ ixSub c (Unk w s) = prD c (wB (Unk w s)) (Unk w s)
 
 memIx :: PCfg -> W -> Expr -> Maybe P
 memIx c w (Const v k) = pIxB c k (wBits w) >>= cstB c w v k
-memIx c w (RegE _) = Nothing
-memIx c w (MemE _ _) = Nothing
+memIx _ _ (RegE _) = Nothing
+memIx _ _ (MemE _ _) = Nothing
 memIx c w (Bin o t b)
   = if isAdd o && not ((==) (wBits w) 1) then
       maybe (pixM c w t b) (\ k -> ixTry c w k t) (cntOf b) else Nothing
-memIx c w (Shift _ _ _) = Nothing
-memIx c w (Rel _ _ _) = Nothing
-memIx c w (Logic _ _ _) = Nothing
-memIx c w (Not _) = Nothing
-memIx c w (Un _ _) = Nothing
-memIx c w (ZExt _ _) = Nothing
-memIx c w (SExt _ _) = Nothing
-memIx c w (Trunc _ _) = Nothing
-memIx c w (Sel _ _ _) = Nothing
-memIx c w (Unk _ _) = Nothing
+memIx _ _ (Shift _ _ _) = Nothing
+memIx _ _ (Rel _ _ _) = Nothing
+memIx _ _ (Logic _ _ _) = Nothing
+memIx _ _ (Not _) = Nothing
+memIx _ _ (Un _ _) = Nothing
+memIx _ _ (ZExt _ _) = Nothing
+memIx _ _ (SExt _ _) = Nothing
+memIx _ _ (Trunc _ _) = Nothing
+memIx _ _ (Sel _ _ _) = Nothing
+memIx _ _ (Unk _ _) = Nothing
 
 pixTry :: PCfg -> W -> Reg -> Expr -> Maybe P
 pixTry c w r t
@@ -1003,23 +1003,23 @@ ixWhole c w k aw t (MkIx nm o s)
        Just (ixP c w k aw 1 nm (exactP (pib c) aw i) o s)
 
 andNest :: PCfg -> Integer -> Expr -> Integer -> W -> Maybe P
-andNest c d (Const _ _) m2 w = Nothing
-andNest c d (RegE _) m2 w = Nothing
-andNest c d (MemE _ _) m2 w = Nothing
+andNest _ _ (Const _ _) _ _ = Nothing
+andNest _ _ (RegE _) _ _ = Nothing
+andNest _ _ (MemE _ _) _ _ = Nothing
 andNest c d (Bin o x b) m2 w
   = if isAnd o then
       maybe Nothing (\ m1 -> andFold c d x ((.&.) m1 m2) w) (cntOf b)
       else Nothing
-andNest c d (Shift _ _ _) m2 w = Nothing
-andNest c d (Rel _ _ _) m2 w = Nothing
-andNest c d (Logic _ _ _) m2 w = Nothing
-andNest c d (Not _) m2 w = Nothing
-andNest c d (Un _ _) m2 w = Nothing
-andNest c d (ZExt _ _) m2 w = Nothing
-andNest c d (SExt _ _) m2 w = Nothing
-andNest c d (Trunc _ _) m2 w = Nothing
-andNest c d (Sel _ _ _) m2 w = Nothing
-andNest c d (Unk _ _) m2 w = Nothing
+andNest _ _ (Shift _ _ _) _ _ = Nothing
+andNest _ _ (Rel _ _ _) _ _ = Nothing
+andNest _ _ (Logic _ _ _) _ _ = Nothing
+andNest _ _ (Not _) _ _ = Nothing
+andNest _ _ (Un _ _) _ _ = Nothing
+andNest _ _ (ZExt _ _) _ _ = Nothing
+andNest _ _ (SExt _ _) _ _ = Nothing
+andNest _ _ (Trunc _ _) _ _ = Nothing
+andNest _ _ (Sel _ _ _) _ _ = Nothing
+andNest _ _ (Unk _ _) _ _ = Nothing
 
 andIn :: PCfg -> Integer -> BinOp -> Expr -> Expr -> Maybe P
 andIn c d o a b
