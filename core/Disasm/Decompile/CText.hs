@@ -9,6 +9,7 @@
 -- (formal/TRUSTED.md).
 module Disasm.Decompile.CText
   ( ceText
+  , csText
   , peText
   , renameVars
   , tyText
@@ -17,6 +18,7 @@ module Disasm.Decompile.CText
 import           Data.Char (isAlphaNum)
 import           Numeric (showHex)
 
+import           Anamorph.C.Stmt (CS(SSet, SSetP, SSetT, SSetter, SStore, SStoreT, SText))
 import           Anamorph.C.Syntax
   ( AtS(ADeref, AFld, AIdx)
   , CE(EBin, ECast, EGlob, EIx, ELit, EPAt, EPIx, EPVar, ELoad, ESel, EUn, EUnk, EVar)
@@ -32,6 +34,18 @@ import           Anamorph.C.Syntax
 -- | The text of a C expression of the formal printer (Anamorph.C.Syntax),
 -- where int has ib bits: every operation in parentheses, each literal with
 -- the suffix that gives it its type.
+-- | A statement's text, of its expressions' and pointer expressions'
+-- texts.
+csText :: (CE -> String) -> (PE -> String) -> CS -> String
+csText ce pe s = case s of
+  SSet v e     -> v ++ " = " ++ ce e ++ ";"
+  SSetP v p    -> v ++ " = " ++ pe p ++ ";"
+  SStore pl e  -> ce pl ++ " = " ++ ce e ++ ";"
+  SSetter f e  -> f ++ "(" ++ ce e ++ ");"
+  SSetT v t    -> v ++ " = " ++ t ++ ";"
+  SStoreT pl t -> ce pl ++ " = " ++ t ++ ";"
+  SText t      -> t
+
 -- | The expression with its variables renamed (a control register read by
 -- its getter, whose text names it as a variable does).
 renameVars :: (String -> String) -> CE -> CE

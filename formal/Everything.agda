@@ -177,6 +177,7 @@ import Anamorph.C.Check.Sound
 import Anamorph.C.Run
 import Anamorph.C.Run.Sound
 import Anamorph.C.Syntax
+import Anamorph.C.Stmt
 import Anamorph.C.Int
 import Anamorph.C.IntAgrees
 import Anamorph.C.IntLaws

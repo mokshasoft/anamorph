@@ -108,7 +108,8 @@ import qualified Disasm.IR.Typed as T
 import           Anamorph.C.PrintE (Flt(MkFlt), Ix(MkIx), IxB(MkIxB), PCfg(MkPCfg), asSigned, cBits, exactP, pe, pneg, prE, prMem, prP, pt, pw, wB)
 import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoad, EPAt, EPIx), CTy(Ty))
 import qualified Anamorph.IR.Expr as FE
-import           Disasm.Decompile.CText (ceText, peText, renameVars)
+import           Disasm.Decompile.CText (ceText, csText, peText, renameVars)
+import           Anamorph.C.Stmt (CS(SSet, SSetP, SSetT, SSetter, SStore, SStoreT, SText))
 import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(fdName, fdOffset, fdType)
@@ -867,37 +868,44 @@ emitStmt ctx s = case s of
 -- address are printed as before ('emitStmt'), and so is what the formal
 -- printer refuses.
 emitSet :: Ctx -> Stmt -> Maybe FE.Expr -> FE.Expr -> [String]
-emitSet ctx s ma fe = case s of
+emitSet ctx s ma fe = map (csText (strip . cText ctx) (peText (toInteger (rmIntBits (cxRm ctx))))) (setCS ctx s ma fe)
+
+-- | As 'emitSet', the statements ("Anamorph.C.Stmt").
+setCS :: Ctx -> Stmt -> Maybe FE.Expr -> FE.Expr -> [CS]
+setCS ctx s ma fe = case s of
   -- (a constant pointer: a name where it has one, else its number by the
   -- formal printer, converted)
   Set r e@(Const _) | Just l <- M.lookup r (cxPointers ctx), Nothing <- rmControl (cxRm ctx) r ->
-    [r ++ " = " ++ asPointerT ctx l e (Just fe) ++ ";"]
+    [SSetT r (asPointerT ctx l e (Just fe))]
   -- (a float, by the float printer: to a variable, to an object by its
   -- name; to memory by no name, its bits)
   Set r e | kindOfVar ctx r == Floating, Nothing <- rmControl (cxRm ctx) r, not (M.member r (cxPointers ctx)), declaredIn ctx e fe
-          , Just k <- feW (cxBits ctx r) >>= fpW, Just t <- fltVal ctx k fe -> [r ++ " = " ++ strip t ++ ";"]
+          , Just k <- feW (cxBits ctx r) >>= fpW, Just t <- fltVal ctx k fe -> [SSetT r (strip t)]
   Store a n e | kindAt ctx a n == Floating, declaredIn ctx e fe, Just fa <- ma, declaredIn ctx a fa, Just w <- feW n, Just k <- fpW w
-              , Just pl <- fltPlace ctx w fa, Just t <- fltVal ctx k fe -> [pl ++ " = " ++ strip t ++ ";"]
-  Store a n e | kindAt ctx a n == Floating, declaredIn ctx e fe, Just t <- value (toInteger (cWidth n)) ->
-    [fromMaybe (cLval ctx a n) (ma >>= place a n) ++ " = " ++ t ++ ";"]
-  Set r e | declaredIn ctx e fe, general r e, Just t <- text r -> [r ++ " = " ++ t ++ ";"]
+              , Just pl <- fltPlaceE ctx w fa, Just t <- fltVal ctx k fe -> [SStoreT pl (strip t)]
+  Store a n e | kindAt ctx a n == Floating, declaredIn ctx e fe, Just t <- value (toInteger (cWidth n)) -> [store a n t]
+  Set r e | declaredIn ctx e fe, general r e, Just c <- text r -> [c]
   -- (a control register: its value by the formal printer, as a variable's
   -- of its width; set as the CPU's model says, by name or by its setter)
   Set r e | Just ctl <- rmControl (cxRm ctx) r, declaredIn ctx e fe, known e, plain (kindOfVar ctx r) (cxBits ctx r) e
           , Just t <- value (toInteger (cWidth (cxBits ctx r))) -> case ctl of
-      Declared _ -> [r ++ " = " ++ t ++ ";"]
-      Accessors _ set -> [set ++ "(" ++ t ++ ");"]
-  Store a n e | declaredIn ctx e fe, plain (kindAt ctx a n) n e, Just t <- value (toInteger (cWidth n)) ->
-    [fromMaybe (cLval ctx a n) (ma >>= place a n) ++ " = " ++ t ++ ";"]
-  Store a n e | Just fa <- ma, Just pl <- place a n fa -> [pl ++ " = " ++ kindlyT ctx (kindAt ctx a n) n e (Just fe) ++ ";"]
-  _ -> emitStmt ctx s
+      Declared _ -> [SSet r t]
+      Accessors _ set -> [SSetter set t]
+  Store a n e | declaredIn ctx e fe, plain (kindAt ctx a n) n e, Just t <- value (toInteger (cWidth n)) -> [store a n t]
+  Store a n e | Just fa <- ma, Just pl <- place a n fa -> [SStoreT pl (kindlyT ctx (kindAt ctx a n) n e (Just fe))]
+  _ -> map SText (emitStmt ctx s)
   where
+    -- (a store: to the place PrintE prints, else to cLval's)
+    store a n t = case ma >>= place a n of
+      Just pl -> SStore pl t
+      Nothing -> SText (cLval ctx a n ++ " = " ++ strip (cText ctx t) ++ ";")
     -- (the place stored to: as a load from it reads, where that is a place)
     place a n fa
-      | declaredIn ctx a fa, Just w <- feW n, Just p <- prE (cfgOf ctx) (FE.MemE w fa), isPlace (pe p)
-      = units ctx (strip (cText ctx (pe p)))
+      | declaredIn ctx a fa, Just w <- feW n, Just p <- prE (cfgOf ctx) (FE.MemE w fa), isPlace (pe p) = typed (pe p)
       | otherwise = Nothing
     isPlace e = case e of { ELoad{} -> True; EGlob{} -> True; EPAt{} -> True; EIx{} -> True; EPIx{} -> True; _ -> False }
+    -- (an expression whose text the target has the types of)
+    typed ce = ce <$ units ctx (strip (cText ctx ce))
     ib = toInteger (rmIntBits (cxRm ctx))
     known e = case e of { Unk t -> take 1 (reverse t) /= "?"; _ -> True }
     general r e = case e of
@@ -916,12 +924,12 @@ emitSet ctx s ma fe = case s of
     -- (into c bits: of that width, its low bits are all it keeps; narrower,
     -- the value exactly, as a variable or a place holds it; wider, refused)
     value c
-      | wB fe == c = (strip . cText ctx . pe <$> prE (cfgOf ctx) fe) >>= units ctx
-      | wB fe < c  = (strip . cText ctx . pe . exactP ib (wB fe) <$> prE (cfgOf ctx) fe) >>= units ctx
+      | wB fe == c = prE (cfgOf ctx) fe >>= typed . pe
+      | wB fe < c  = prE (cfgOf ctx) fe >>= typed . pe . exactP ib (wB fe)
       | otherwise  = Nothing
     text r
-      | M.member r (cxPointers ctx) = (peText ib <$> prP (cfgOf ctx) r fe) >>= units ctx
-      | otherwise = value (toInteger (cWidth (cxBits ctx r)))
+      | M.member r (cxPointers ctx) = prP (cfgOf ctx) r fe >>= \p -> SSetP r p <$ units ctx (peText ib p)
+      | otherwise = SSet r <$> value (toInteger (cWidth (cxBits ctx r)))
 
 -- | Every variable a typed expression reads is declared as the formal
 -- printer reads it: an integer, of the C type of its width. (A float's
@@ -1130,13 +1138,17 @@ fltVal ctx n e = case e of
 -- | A float's place by its name: where the formal printer names it only
 -- if it may name objects that hold floats.
 fltPlace :: Ctx -> FE.W -> FE.Expr -> Maybe String
-fltPlace ctx w a = do
+fltPlace ctx w a = strip . cText ctx <$> fltPlaceE ctx w a
+
+-- | As 'fltPlace', the place.
+fltPlaceE :: Ctx -> FE.W -> FE.Expr -> Maybe CE
+fltPlaceE ctx w a = do
   pa <- prMem (cfgWith True ctx) w a
   guard (named (pe pa))
   let t = strip (cText ctx (pe pa))
   case prMem (cfgOf ctx) w a of
     Just pn | strip (cText ctx (pe pn)) == t -> Nothing
-    _ -> Just t
+    _ -> Just (pe pa)
   where
     ib = toInteger (rmIntBits (cxRm ctx))
     named x = case x of { EGlob{} -> True; EPAt{} -> True; EIx{} -> True; EPIx{} -> True; _ -> False }

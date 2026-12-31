@@ -844,6 +844,13 @@ supply:
   in the low half of 64 as `Disasm.IR.Float` holds it. Its integer parts
   (an index, an integer converted, bits read as a float) it prints by the
   formal printer.
+- **Statements (plan 0.16, C6c, begun):** Print.hs prints an assignment
+  or a store as a statement of `Anamorph.C.Stmt` (CText's `csText`), its
+  value and place PrintE's. Trusted there: the text of `SSetT`/`SStoreT`'s
+  value (a float's, the float printer's; a constant pointer's, a symbol's
+  address) and `SText`, every statement not yet in the syntax (calls and
+  their results, intrinsics, comments, TODOs, a store to a place PrintE
+  does not print).
 - **Not through the formal printer:** code addresses
   and symbols' addresses (`codeConst`, `rmPtrSym`). A control register's
   value is the formal printer's; that it is read and set as written is

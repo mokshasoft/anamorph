@@ -66,6 +66,7 @@ library formal
       Anamorph.C.Check
       Anamorph.C.PrintE
       Anamorph.C.Run
+      Anamorph.C.Stmt
       Anamorph.C.Syntax
       Anamorph.Prim.Containers
       Anamorph.Prim.GHC
