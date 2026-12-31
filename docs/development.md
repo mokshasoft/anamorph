@@ -29,7 +29,7 @@ Builds and tests run under a cgroup memory cap (`tools/safe.sh`; caps in
 
 ## Layout
 
-One cabal package, six libraries; each has its own source directory:
+One cabal package; each library has its own source directory:
 
 ```
 core/        library core: CPU-agnostic
@@ -47,6 +47,8 @@ isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
 isa/armv7a/  library isa-armv7a: Disasm.ISA.ARMv7A.*  (A32 decoder; its lifter is Thumb-2's)
 isa/hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets, lifter)
+formal/      the proofs (Agda) and library formal: hs/, the Haskell agda2hs writes from them,
+             which the decompiler runs (below, "The proofs")
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
@@ -366,6 +368,32 @@ runs a sample of both, and the property `Hexagon decoder`). LLVM's own
 disassembler drops the extender of a compare with -1 and jump (it adds the
 -1 after it decodes the target, so it looks one operand too far); this one
 applies it, and the script counts those apart.
+
+## The proofs
+
+`formal/` holds the decompiler's passes from the IR to the C, written in
+Agda and proved; agda2hs writes them as Haskell (`formal/hs`, committed),
+and that is what runs. `formal/check.sh` checks every proof and compiles the
+Haskell; run it after a change there and commit `formal/hs` with it.
+
+- **Proved:** the simplifier; the passes on a whole program, from the lifted
+  functions to the last version (`Anamorph.Flow.Pipeline.FrameWhole`,
+  `whole-mid`: the same events, the same memory); the structured C against
+  the graph it came from (`Anamorph.C.Check`, run on every function); the
+  expressions, assignments, stores and tests as printed
+  (`Anamorph.C.PrintE`, `Anamorph.C.PrintS`), against a semantics of the C
+  subset that clang and Cerberus were run against
+  (`tools/cint-agrees.py`, `cstmt-agrees.py`, `cctl-agrees.py`).
+- **Not proved:** the lifters and decoders, and calls as printed (plan
+  0.18); the frames plan 0.19 names; notes and `replace` (plan 0.17).
+- **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate
+  or a pragma that turns a check off fails `check.sh`.
+- **Checking cost.** Agda runs under a memory cap, and no module may take
+  more than 60 s of its own. What makes one slow is mostly the application
+  of a module with many arguments, which copies its definitions with all of
+  them: use its theorems as functions, or give its premises as one value (a
+  record generic in its fields' types, as `Pipeline/Frame.agda`'s
+  `Prem1R`). `using` on a module's application copies only what is named.
 
 ## Known gaps
 

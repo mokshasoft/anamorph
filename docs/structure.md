@@ -2,9 +2,10 @@
 
 Written 2026-12-15. This is the mathematical picture behind the design: what
 "correct" means for a decompiler, why the tests look the way they do, and
-where the annotation layer fits in. The picture has no proof
-behind it. Each claim below is checked by a property test (named in §6), not
-proved.
+where the annotation layer fits in. The squares from the IR to the C are
+proved in Agda since plan 0.16 (`formal/`; what the proofs trust, and what
+they leave out, is `formal/TRUSTED.md`); the others, and the lifters', are
+checked by property tests and round trips, not proved.
 
 ## 1. A tower of languages
 
@@ -108,9 +109,9 @@ In that space:
 
 This is a vocabulary, not a formalization. In Haskell its computational
 content is the property tests: each one samples a path and checks that its
-two ends behave the same. Proving the squares would need a proof assistant.
-Agda (cubical, where paths are a primitive) could state them directly, but
-so far nothing in Anamorph needs that.
+two ends behave the same. The proofs in `formal/` state the squares as
+refinements between runs (the same events, the same memory at the end), in
+plain Agda; nothing there needs paths as a primitive (cubical Agda).
 
 ## 5. The annotation layer as a lens
 

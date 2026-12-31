@@ -78,6 +78,7 @@ cabal run -v0 anamorph -- disasm C28x fw.bin --base 0x3d8000
 - `docs/usage.md`: every command, the notes file, replacing a function.
 - `docs/development.md`: the source layout, the pipeline, the tests.
 - `docs/structure.md`: what "correct" means for each layer, and why.
+- `formal/TRUSTED.md`: what is proved in Agda, and what the proofs trust.
 - `CHANGELOG.md`: what each plan added. `plans/`: what comes next.
 
 ## License
