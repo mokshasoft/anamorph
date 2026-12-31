@@ -1067,14 +1067,13 @@ cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar 
       _ -> Nothing
     pty p = maybe "void *" pointerType (M.lookup p (cxPointers ctx))
     -- (where an address lies in an object: a field of a record of the
-    -- notes, as 'structAddr' placed it; an element of an array of them; a
-    -- field of records the code steps through)
+    -- notes, as 'structAddr' placed it; an element of an array of them. Not
+    -- a field of records that only this code's steps suggest: nothing says
+    -- how many there are, so any address after them would be one's)
     ixb k n0 = let n = fromInteger n0 in listToMaybe $
       [ MkIxB (recBase r + o) (recStride r) | (r, count) <- knRecords (cxKnown ctx), let (i, o) = (k - recBase r) `divMod` recStride r
                                             , i >= 0, i < count, (o, n) `elem` recFields r ]
       ++ [ MkIxB (kaBase a) (unitsIn (cxUnit ctx) n) | Just (a, _) <- [inKnown (cxUnit ctx) (cxKnown ctx) k], kaBits a == n ]
-      ++ [ MkIxB (recBase r + o) (recStride r) | r <- cxRecords ctx, let (i, o) = (k - recBase r) `divMod` recStride r
-                                               , i >= 0, i < 0x10000, (o, n) `elem` recFields r ]
 
 -- | The float printer: the bits of a float, or of a value computed of
 -- floats, as C text of the expression's width ('pFlt' of the formal

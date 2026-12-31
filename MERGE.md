@@ -55,13 +55,13 @@ gate finds before `main` sees it.
 | Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left. No `DIFFERS`, no `TIMEOUT`; and the same, with the C28x round trip, on the random programs of `roundtrip/random_c.py --seed 918 --count 12` |
 | The proofs | `formal/check.sh`: every proof checked, the extracted Haskell compiled with `-Wall -Werror` |
 | The A32 decoder against llvm-objdump | `isa/armv7a/tools/a32_check.py --lib --random 200000`: no text differs, nothing only one side decodes |
-| The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus`, and `random --seed 2 --count 25000`: the same |
 | The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus` (the corpus at four levels) and `random --seed 2 --count 25000`: no text differs, nothing only this decoder refuses |
 | The flake | `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) |
 
 `tools/gate.sh OUTDIR NOTES.anamorph.toml...` runs every row but the flake's,
 in the flake's shell, the image rows on the images the notes name; then
-`nix flake check`. It takes about an hour and a half. If it finds something: fix it in fast dev mode, then
+`nix flake check`. It takes several hours (each row's time is in
+progress.txt). If it finds something: fix it in fast dev mode, then
 run again what failed and what the fix can reach; the whole gate again only
 if the fix is in the generic passes.
 

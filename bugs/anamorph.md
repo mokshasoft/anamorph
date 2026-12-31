@@ -10,60 +10,60 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-242 root causes. A row with two finders counts for the first, which found
+245 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 59, lift 55, pass 48, print 35, test 31, simp 6, build 5,
+By place: conv 60, lift 55, pass 48, print 36, test 32, simp 6, build 5,
 struct 3.
 
 By what found them: trip 67, random 33, cpu 22, prop 27, replace 20, read
-17, proof 24, survey 11, use 11, image 6, type 3, objdump 1.
+17, proof 24, survey 11, use 11, image 9, type 3, objdump 1.
 
-By kind: assume 66, missing 47, width 43, extent 24, name 17, order 13,
+By kind: assume 66, missing 48, width 43, extent 26, name 17, order 13,
 unknown 10, twice 7, cost 6, undefined 9.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 38; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 41; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 80, all 78, Thumb-2 35, x86 33, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 81, all 80, Thumb-2 36, x86 33, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 8 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 55 |
-| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 5 |  |  | 7 | 59 |
+| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 6 |  |  | 7 | 60 |
 | pass | 16 | 6 |  | 4 |  | 3 | 4 | 2 |  | 1 |  | 12 | 48 |
 | struct |  |  |  | 3 |  |  |  |  |  |  |  |  | 3 |
-| print | 6 | 1 |  | 12 | 3 | 6 |  | 3 | 1 |  |  | 3 | 35 |
+| print | 6 | 1 |  | 12 | 3 | 6 |  | 3 | 2 |  |  | 3 | 36 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
-| test | 9 | 6 | 3 | 2 | 9 | 2 |  |  |  |  |  |  | 31 |
-| all | 67 | 33 | 22 | 27 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 24 | 242 |
+| test | 9 | 6 | 3 | 2 | 9 | 2 |  |  | 1 |  |  |  | 32 |
+| all | 67 | 33 | 22 | 27 | 20 | 17 | 11 | 11 | 9 | 3 | 1 | 24 | 245 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 18 | 11 | 1 | 4 | 3 | 4 | 1 | 3 | 1 |  |  | 1 | 47 |
+| missing | 18 | 11 | 1 | 4 | 3 | 4 | 1 | 3 | 2 |  |  | 1 | 48 |
 | assume | 14 | 7 | 9 | 4 | 7 | 6 | 2 |  | 3 |  |  | 14 | 66 |
 | width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 2 | 43 |
-| extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 |  |  |  |  | 24 |
+| extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 26 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
 | order | 4 | 1 | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 13 |
 | unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  |  | 10 |
 | undefined | 2 | 2 |  | 2 |  | 1 |  |  |  |  |  | 2 | 9 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 1 |  |  |  |  |  |  |  | 6 |
-| all | 67 | 33 | 22 | 27 | 20 | 17 | 11 | 11 | 6 | 3 | 1 | 24 | 242 |
+| all | 67 | 33 | 22 | 27 | 20 | 17 | 11 | 11 | 9 | 3 | 1 | 24 | 245 |
 
 What they say:
 
-- The lifters have 55, just behind what crosses a call (59):
+- The lifters have 55, just behind what crosses a call (60):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 156 of the 242 are in the generic part (all but `lift` and
+  rest, 158 of the 245 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
   replace) found 120. Each new one found many at once: x86-64 in 0.1, ARM
@@ -342,3 +342,6 @@ What they say:
 | test | C28x | read | assume | 0.16 | the IR's reference semantics (`IR/Eval.hs`, and the proofs' `Meaning.load`, `storeAt`) read a w-bit access as w/8 bytes at a, a + 1, ..., but the IR's addresses are in the ISA's units and the C28x's are 16-bit words: a 16-bit store at word a showed its high byte at word a + 1, and every theorem about the C28x's memory spoke of a machine that is not it (found generalising framePass step 3 to the C28x). Memory is now of cells of the ISA's unit (`Floats cp`, `stCell`) |
 | test | C28x | read | assume | 0.16 | the proofs' semantics of a call (`Sem.Prog`'s `enterMem`) put the pushed return address at the callee's entry stack pointer, as on a stack growing down; on one growing up (the C28x: LCR writes RPC at SP, then adds 2) it is below it, in the push's cells: the callee's first local held the return address in the model and the cells below sp0 the caller's old bytes (found generalising framePass step 3 to stacks growing up). Now `raAt`: the push's cells between the caller's base and the entry stack pointer, either way |
 | test | all | prop | assume | 0.16 | the test interpreter (`IR/Eval.hs`) gave an external call's event, and the values that stand for its results, every argument of the call: the callee's entry stack pointer (`@sp`) and the slot arguments (`stk.c`) too, where the semantics gives the real ones (`Sem.Prog`'s `realArgs`). Hidden while framePass dropped `@sp` before the passes (found keeping it, as the semantics reads it: propFrame's events differed) |
+| conv | all | image | extent | 0.16 | a call through a register that holds a function's address (startup code: `ldr r3, =f; blx r3`) was given, while its target was still unknown, every stack argument any function of the program takes, and kept them once the address was known: a call of `f(void)` with two arguments, C that does not compile. Printed now with the arguments that function has (`Decompile.hs`, `declaredArgs`). The register arguments were never wrong. The class: what is assumed of an unknown callee is asked again when it is known. Test: "a call through a register that holds a function has that one's arguments" |
+| print | all | image | extent | 0.16 | an access at a constant address was matched to a record that only an indexed access suggests, however far past it (up to 65536 records): the low byte of a 16-bit global printed as `rec_20000101[0x7f].f1`, and the record, declared for the indexed accesses only, was not declared: 65 functions of an image did not compile. No such match any more (`cfgWith`'s `ixb`), only to the records and arrays the notes give, which have a length. Test: "an address after some records is none of them" |
+| test | Thumb-2, C28x | image | missing | 0.16 | the checks of an image's functions against its code (`roundtrip/functions.py`, `functions_c28x.py`) did not give the C the shared stack (`stack_`, `stack_sp`) that item 5 of the plan introduced: no function on it linked, 310 of an image's 595 were not tested and the C28x's test did not build. Seen only by the full gate, whose image rows are not in fast dev mode |

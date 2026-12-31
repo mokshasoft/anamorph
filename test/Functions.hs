@@ -196,6 +196,15 @@ functionTests = testGroup "whole functions"
     check "a call through a pointer passes the program's stack arguments" 0
       [[0xB500, 0xB083, 0x9300, 0x4798, 0xB003, 0xBD00]]
       ["))r3)(r0, r1, r2, r3);"] ["sp0"]
+  , -- push {r4,lr}; ldr r3,=f1|1; blx r3; pop {r4,pc} | movs r0,#1; bx lr | ldr r0,[sp]; bx lr
+    check "a call through a register that holds a function has that one's arguments" 0
+      [[0xB510, 0x4B01, 0x4798, 0xBD10, 0x0041, 0x0800], [0x2001, 0x4770], [0x9800, 0x4770]]
+      ["sub_8000040()"] ["sub_8000040(*", "stk_"]
+  , -- two bytes of a record of two at r0 * 2 + 0x20000101; then ldrb r1,[r2]; strb r1,[r2,#4];
+    -- ldrh r1,[r2]; lsrs r0,r1,#8; adds r0,r0,r3; bx lr with r2 = 0x20000200
+    check "an address after some records is none of them" 0
+      [[0x4A06, 0x0041, 0x1889, 0x780B, 0x7849, 0x185B, 0x4A04, 0x7811, 0x7111, 0x8811, 0x0A08, 0x18C0, 0x4770, 0xBF00, 0x0101, 0x2000, 0x0200, 0x2000]]
+      ["#define rec_20000101 ", "].f1"] ["rec_20000101[0x"]
   , -- b T; B: adds r1,#1; T: cmp r1,r0; blt B; mov r0,r1; bx lr
     check "a loop entered at its test is a while" 0 [[0xE000, 0x3101, 0x4281, 0xDBFC, 0x4608, 0x4770]]
       ["while ("] ["goto", "for (;;)"]

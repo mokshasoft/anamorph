@@ -45,11 +45,18 @@ from unicorn import arm_const as A
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INCLUDE = os.environ.get('FWDEC_DIR') or os.path.join(HERE, '..', 'include')
+# (no IT blocks: after a load in one from memory made when it is touched,
+# unicorn 2.1.4 sometimes runs astray; the same machine code is right once a
+# hook watches the reads. bugs/README.md, "Looked at, and not here")
 CC = ['arm-none-eabi-gcc', '-mcpu=cortex-m3', '-mthumb', '-mlong-calls', '-std=gnu11', '-O1', '-w', '-ffreestanding',
-      '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', f'-I{INCLUDE}']
+      '-fno-if-conversion', '-fno-if-conversion2', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', f'-I{INCLUDE}']
 NEW = 0x10000000                # the compiled C
 BACK = 0x18000000               # where a function returns to
 STACK, STACK_SIZE = 0x30000000, 0x40000
+# The C's shared stack (stack_, stack_sp: frames whose address escapes) in the
+# same memory, below the compiled C's own; what it finds there is the same (a
+# multiple of 256 below, 'run'). Its stack pointer is a variable at the bottom.
+SHARED, SHARED_SP = STACK + STACK_SIZE - 0x400 - 0x20000, STACK
 DEVICES = [(0x40000000, 0x20000000), (0xE0000000, 0x100000)]
 PAGE = 0x1000
 LIMIT = 60000                   # instructions; a function that waits for an interrupt never ends
@@ -169,6 +176,7 @@ class Machine:
             uc.ctl_flush_tb()
             self.dirty = False
         uc.mem_write(STACK, b''.join(number(rnd, self.plain).to_bytes(4, 'little') for _ in range(64)) * (STACK_SIZE // 256))
+        uc.mem_write(SHARED_SP, SHARED.to_bytes(4, 'little'))
         uc.reg_write(A.UC_ARM_REG_CPSR, 0x01000000)
         uc.reg_write(A.UC_ARM_REG_PRIMASK, 0)
         # (the C starts a variable that is read before it is set at 0)
@@ -261,6 +269,7 @@ def compiled(a, v, d):
     names = set(re.findall(r'\b(?:sub|g|rom)_[0-9a-f]+\b', text)) - {f'sub_{v:x}'}
     defs = [f'-Wl,--defsym,{n}=0x{int(n.split("_")[1], 16) | n.startswith("sub_"):x}' for n in names]
     p = subprocess.run([*CC, f'-I{a.dec}', '-nostdlib', f'-Wl,-Ttext={NEW:#x}', f'-Wl,-e,sub_{v:x}', '-Wl,--defsym,abort=0x1c000001',
+                        f'-Wl,--defsym,stack_={STACK:#x}', f'-Wl,--defsym,stack_sp={SHARED_SP:#x}',
                         *defs, c, '-lgcc', '-o', exe], capture_output=True, text=True)
     if p.returncode:
         return None, 0, 'does not compile: ' + next((l for l in p.stderr.splitlines() if 'error' in l or 'undefined' in l), p.stderr)[:150], set()

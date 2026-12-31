@@ -132,6 +132,12 @@ The three of TI's compiler were `test` lines of `anamorph.md` before
 
 From the same history; none has a folder:
 
+- unicorn 2.1.4 (Cortex-M3) ran astray in `roundtrip/functions.py`, once in
+  595 functions (plan 0.16, 2026-12-31): in an IT block, after a load from
+  memory that a hook maps when it is touched. The same machine code gives
+  the right result when a hook watches the reads, or without IT blocks,
+  which is how the check now compiles. Three small programs of that shape
+  do not show it, so there is no reproduction yet.
 - llvm-objdump decodes A32 words that are UNPREDICTABLE, and prints some of
   them oddly (RFE with a number for its base, BFI with a field past the
   register). UNPREDICTABLE may be decoded either way, so this is not

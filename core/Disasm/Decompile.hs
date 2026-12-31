@@ -515,7 +515,15 @@ decompileWith isa sem img valid prog entry =
         , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = map (stkPrinted . spPrinted tells rm) (closed (oneWidth bsW))
+      bs3      = map (stkPrinted . declaredArgs . spPrinted tells rm) (closed (oneWidth bsW))
+      -- (a call through a register that turned out to hold a function's
+      -- address: it was given the stack arguments of every function of the
+      -- program, and is printed as a call of that one, with its own)
+      declaredArgs b = b { bStmts = map ofCallee (bStmts b) }
+      ofCallee s = case s of
+        T.Call t@(T.Const g) c as rs | Just sg <- sigAt (fromInteger g) ->
+          T.Call t c [ a | a@(T.Arg r _) <- as, not (isStackArg (T.regName r)) || T.regName r `elem` [ stackArg (slotName rm k) | (k, _) <- sigStack sg ] ] rs
+        _ -> s
       -- (a function on the shared stack that tells its callees their stack
       -- pointer: its frame escapes, or it calls with `@sp`)
       tells    = pShared prog && (frEscaped frame || or [ True | b <- frBlocks frame, T.Call _ _ args _ <- bStmts b, T.Arg r _ <- args, T.regName r == "@sp" ])
