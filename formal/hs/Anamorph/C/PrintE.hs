@@ -1164,13 +1164,17 @@ ixAt c w k aw t (MkIx nm o s)
   = do i <- ixSub c t
        Just (ixP c w k aw (ixSc t) nm (exactP (pib c) aw i) o s)
 
+mulIx :: Integer -> Integer -> W -> Integer -> P -> P
+mulIx ib aw v m (MkP e t ng w)
+  = mulP aw (MkP e t ng w) (constP ib v m)
+
 ixAtM ::
       PCfg -> W -> Integer -> Integer -> Expr -> Integer -> Ix -> Maybe P
 ixAtM c w k aw t m (MkIx nm o s)
   = do i <- ixSub c t
        Just
          (ixP c w k aw (divI (ixSc t) m) nm
-            (exactP (pib c) aw (mulP aw i (constP (pib c) (widthOf t) m)))
+            (exactP (pib c) aw (mulIx (pib c) aw (widthOf t) m i))
             o
             s)
 

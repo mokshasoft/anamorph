@@ -1128,9 +1128,15 @@ ixWhole c w k aw t (MkIx nm o s) = prE c t >>= λ i → Just (ixP c w k aw 1 nm 
 -- Where the scale is m times the size of the elements of an object the
 -- configuration names: the index times m (only its low aw bits matter to
 -- the address, which wraps around there).
+-- (the index times m, of the index term's width v: by the index's
+-- fields, as offI)
+mulIx : Integer → Integer → W → Integer → P → P
+mulIx ib aw v m (MkP e t ng w) = mulP aw (MkP e t ng w) (constP ib v m)
+{-# COMPILE AGDA2HS mulIx #-}
+
 ixAtM : PCfg → W → Integer → Integer → Expr → Integer → Ix → Maybe P
 ixAtM c w k aw t m (MkIx nm o s) =
-  ixSub c t >>= λ i → Just (ixP c w k aw (divI (ixSc t) m) nm (exactP (pib c) aw (mulP aw i (constP (pib c) (widthOf t) m))) o s)
+  ixSub c t >>= λ i → Just (ixP c w k aw (divI (ixSc t) m) nm (exactP (pib c) aw (mulIx (pib c) aw (widthOf t) m i)) o s)
 {-# COMPILE AGDA2HS ixAtM #-}
 
 ixMul : PCfg → W → Integer → Integer → Expr → Integer → Maybe P
