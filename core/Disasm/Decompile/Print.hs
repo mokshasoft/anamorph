@@ -890,7 +890,7 @@ setCS ctx s ma fe = case s of
   Set r e | Just ctl <- rmControl (cxRm ctx) r, declaredIn ctx e fe, known e, plain (kindOfVar ctx r) (cxBits ctx r) e
           , Just t <- value (toInteger (cWidth (cxBits ctx r))) -> case ctl of
       Declared _ -> [SSet r t]
-      Accessors _ set -> [SSetter set t]
+      Accessors _ set -> [SSetter r set t]
   Store a n e | declaredIn ctx e fe, plain (kindAt ctx a n) n e, Just t <- value (toInteger (cWidth n)) -> [store a n t]
   Store a n e | Just fa <- ma, Just pl <- place a n fa -> [SStoreT pl (kindlyT ctx (kindAt ctx a n) n e (Just fe))]
   _ -> map SText (emitStmt ctx s)

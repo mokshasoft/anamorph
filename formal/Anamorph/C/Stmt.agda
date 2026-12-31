@@ -23,8 +23,9 @@ data CS : Set where
   -- place = e; (the place an lvalue PrintE prints: a load's, a global, an
   -- element, a field)
   SStore  : CE → CE → CS
-  -- set(e); (a control register's setter, as the CPU's model names it)
-  SSetter : String → CE → CS
+  -- set(e); (a control register, by its setter as the CPU's model names
+  -- it: the register, the setter)
+  SSetter : String → String → CE → CS
   -- v = t; and place = t; of a value's trusted text
   SSetT   : String → String → CS
   SStoreT : CE → String → CS

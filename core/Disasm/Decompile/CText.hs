@@ -41,7 +41,7 @@ csText ce pe s = case s of
   SSet v e     -> v ++ " = " ++ ce e ++ ";"
   SSetP v p    -> v ++ " = " ++ pe p ++ ";"
   SStore pl e  -> ce pl ++ " = " ++ ce e ++ ";"
-  SSetter f e  -> f ++ "(" ++ ce e ++ ");"
+  SSetter _ f e -> f ++ "(" ++ ce e ++ ");"
   SSetT v t    -> v ++ " = " ++ t ++ ";"
   SStoreT pl t -> ce pl ++ " = " ++ t ++ ";"
   SText t      -> t
