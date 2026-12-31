@@ -110,6 +110,7 @@ import           Anamorph.C.Syntax (AtS(ADeref, AFld, AIdx), CE(EGlob, EIx, ELoa
 import qualified Anamorph.IR.Expr as FE
 import           Disasm.Decompile.CText (ceText, csText, peText, renameVars)
 import           Anamorph.C.Stmt (CS(SSet, SSetP, SSetT, SSetter, SStore, SStoreT, SText))
+import           Anamorph.C.PrintS (setVal)
 import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(fdName, fdOffset, fdType)
@@ -922,11 +923,9 @@ setCS ctx s ma fe = case s of
         Unsigned -> isNothing (codeConst ctx n e)
         _ -> True
     -- (into c bits: of that width, its low bits are all it keeps; narrower,
-    -- the value exactly, as a variable or a place holds it; wider, refused)
-    value c
-      | wB fe == c = prE (cfgOf ctx) fe >>= typed . pe
-      | wB fe < c  = prE (cfgOf ctx) fe >>= typed . pe . exactP ib (wB fe)
-      | otherwise  = Nothing
+    -- the value exactly, as a variable or a place holds it; wider, refused:
+    -- the formal statement printer's setVal, proved)
+    value c = prE (cfgOf ctx) fe >>= setVal ib c (wB fe) >>= typed
     text r
       | M.member r (cxPointers ctx) = prP (cfgOf ctx) r fe >>= \p -> SSetP r p <$ units ctx (peText ib p)
       | otherwise = SSet r <$> value (toInteger (cWidth (cxBits ctx r)))

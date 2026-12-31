@@ -179,6 +179,7 @@ import Anamorph.C.Run.Sound
 import Anamorph.C.Syntax
 import Anamorph.C.Stmt
 import Anamorph.C.Exec
+import Anamorph.C.PrintS
 import Anamorph.C.Int
 import Anamorph.C.IntAgrees
 import Anamorph.C.IntLaws
@@ -199,6 +200,7 @@ import Anamorph.C.PrintE.Sound.Static
 import Anamorph.C.PrintE.Sound.Helpers
 import Anamorph.C.PrintE.Sound.TopBase
 import Anamorph.C.PrintE.Sound.Top
+import Anamorph.C.PrintS.Sound
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP
