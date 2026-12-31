@@ -284,4 +284,5 @@ def main():
     print("runs %d, undefined %d" % (n, nub[0]) + (", Cerberus undefined %d" % nub[1] if cerb else ""))
 
 
-main()
+if __name__ == "__main__":
+    main()

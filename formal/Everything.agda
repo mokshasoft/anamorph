@@ -191,6 +191,13 @@ import Anamorph.C.StmtAgrees.P2
 import Anamorph.C.StmtAgrees.P3
 import Anamorph.C.StmtAgrees.P4
 import Anamorph.C.StmtAgrees.P5
+import Anamorph.C.CtlAgrees
+import Anamorph.C.CtlAgrees.P0
+import Anamorph.C.CtlAgrees.P1
+import Anamorph.C.CtlAgrees.P2
+import Anamorph.C.CtlAgrees.P3
+import Anamorph.C.CtlAgrees.P4
+import Anamorph.C.CtlAgrees.P5
 import Anamorph.C.IntLaws
 import Anamorph.C.PrintE
 import Anamorph.C.PrintE.Sound.Base
