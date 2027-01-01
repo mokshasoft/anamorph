@@ -12,6 +12,9 @@ One entry for each plan merged into `main`, newest first. Each plan's file in
   printer; the C subset's semantics is checked against clang and Cerberus.
 - A frame whose address escapes is on one shared stack in the C;
   `--no-object-bounds` drops the premise that a pointer stays in its object.
+  Put back into an image (`replace`), a function has a frame of its own.
+- Decompiling takes two to four and a half times the CPU time it did (plan
+  0.14).
 - What the proofs trust is `formal/TRUSTED.md`. Not proved: the
   lifters, the printed calls, runs that reach an unspecified value (plan
   0.18), some frame-pointer frames (0.19).

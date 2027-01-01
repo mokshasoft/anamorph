@@ -101,6 +101,24 @@ The tool rewrites the file after a change, and TOML comments in it are
 lost: use `comment`. A key it does not know is an error, and so is a struct
 or a type C cannot have, however it got into the file.
 
+## Where a function's stack is
+
+A stack slot is a C variable where the code only reads and writes it. Where
+the frame's address is used, the frame is memory: an array of the function's
+own (`frame[]`, with `sp0` the stack pointer on entry), or, where a function
+may reach its caller's frame (one that walks over its stack arguments, as
+`va_arg` does), a part of one stack that the program's functions share:
+
+```c
+extern uint8_t stack_[];
+extern volatile uint32_t stack_sp;
+uint32_t sp0 = stack_sp;  /* ... and why it is on the shared stack */
+stack_sp = sp0 - 0x10;
+```
+
+Its callers are on it too, and every function of the program with a frame in
+memory. `decompile` writes `stack.c`, which defines the two.
+
 ## One function replaced
 
 A function's C can be changed and put back into the image; the rest of the
@@ -122,7 +140,10 @@ changed. Nothing is written when anything is not certain: when C cannot say
 how the function is called or how it calls (arguments where no C compiler
 puts them, a caller that keeps a caller-save register across the call, a
 call through a pointer with arguments on the stack), or when the new code
-has variables of its own. The C must be correct where `int` has 16 bits, as
+has variables of its own. An image has no shared stack: there the two
+`extern` lines of a function on it (above; leave them as they are) become an
+array of its own, and a function that walks over its stack arguments, or
+calls one that does, is refused. The C must be correct where `int` has 16 bits, as
 the printed C is.
 
 Checksums that the image keeps of itself are in the notes (`sum16`, `sum32`

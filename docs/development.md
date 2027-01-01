@@ -290,7 +290,7 @@ unknown values stay visible, shapes not proven stay `goto`.
 - Replacing (`roundtrip/replace.py`): in every program of the round trips
   each function is replaced in turn (`anamorph replace`) and the program
   runs (natively, under qemu, or on the host for the C28x) and must do what
-  it did.
+  it did. A refusal passes; C that does not build fails.
 - Time (`roundtrip/time.py --arch x86|arm DIR/*`, on what `run.py --out DIR`
   left): both programs run again under qemu with a plugin that counts the
   instructions each address runs (`roundtrip/count.c`); each function's
