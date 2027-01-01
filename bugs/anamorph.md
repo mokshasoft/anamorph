@@ -10,30 +10,30 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-258 root causes. A row with two finders counts for the first, which found
+259 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 61, lift 55, pass 51, print 38, test 34, simp 6, build 9,
+By place: conv 61, lift 56, pass 51, print 38, test 34, simp 6, build 9,
 struct 4.
 
-By what found them: trip 67, random 37, cpu 22, prop 27, replace 26, read
+By what found them: trip 67, random 38, cpu 22, prop 27, replace 26, read
 18, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
 
-By kind: assume 73, missing 50, width 43, extent 26, name 18, order 13,
+By kind: assume 73, missing 50, width 43, extent 27, name 18, order 13,
 unknown 10, twice 7, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 54; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 55; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 82, all 90, Thumb-2 37, x86 36, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 82, all 90, Thumb-2 37, x86 36, Hexagon 24, ARMv7-A 6.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| lift | 19 | 8 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 55 |
+| lift | 19 | 9 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 56 |
 | conv | 17 | 11 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 61 |
 | pass | 16 | 8 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 51 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
@@ -41,7 +41,7 @@ Place and what found them:
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 9 | 6 | 3 | 2 | 10 | 3 |  |  | 1 |  |  |  | 34 |
-| all | 67 | 37 | 22 | 27 | 26 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 258 |
+| all | 67 | 38 | 22 | 27 | 26 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 259 |
 
 Kind and what found them:
 
@@ -50,23 +50,23 @@ Kind and what found them:
 | missing | 18 | 12 | 1 | 4 | 4 | 4 | 1 | 3 | 2 |  |  | 1 | 50 |
 | assume | 14 | 8 | 9 | 4 | 10 | 7 | 2 | 2 | 3 |  |  | 14 | 73 |
 | width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 2 | 43 |
-| extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 26 |
+| extent | 10 | 5 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 27 |
 | name | 4 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 18 |
 | order | 4 | 1 | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 13 |
 | unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  |  | 10 |
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 67 | 37 | 22 | 27 | 26 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 258 |
+| all | 67 | 38 | 22 | 27 | 26 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 259 |
 
 What they say:
 
-- The lifters have 55, just behind what crosses a call (61):
+- The lifters have 56, just behind what crosses a call (61):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 169 of the 258 are in the generic part (all but `lift` and
+  rest, 169 of the 259 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 130. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 131. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
@@ -358,3 +358,4 @@ What they say:
 | pass | all | random | name | 0.16 | a function that calls two others which take one stack slot at different widths crashed the decompiler ("a name at two widths"): the arguments shown at its calls, where its frame is on the shared stack, named the slot without its width. Named with it in the passes now, and plainly again for printing (`slotArg`, `slotPlain`); the error says the name and its widths (`widthsTwo`). 8 of 80 builds of random programs on ARM, 12 of 48 on the C28x; the corpus had no such function: `62_stack_widths.c` |
 | pass | all | random | undefined | 0.16 | after a call through a pointer, what any function of the program leaves in its caller's slots was stored in the frame from variables never set (`got_m8`): C's call gives back one value. It wrote over locals, a wrong result. What such a call leaves stays in memory now, where the callee puts it (`leftBy`). 7 of 48 builds of random programs on the C28x |
 | build | x86 | replace | assume | 0.16 | a function that takes a square root did not link: gcc keeps a call of `sqrt` for `errno`, and with `-ffreestanding` knows no `sqrt` at all. Compiled with `-fbuiltin -fno-math-errno` |
+| lift | ARMv7-A | random | extent | 0.16 | a jump table of addresses was read up to its first case before the jump (clang's `continue` out of a switch in a loop): the cases after it were missing with nothing said, or with the first case one, the switch was a call through a pointer. Only a case after the table bounds it now (`switchTable`). 4 of 96 builds of random programs in A32, which the gate had none of; it has now |

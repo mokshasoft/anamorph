@@ -131,9 +131,11 @@ literal img a d = case (dMn d, dOps d) of
 --   clang's @add rb, pc, #k; ...; ldr pc, [rb, ri, lsl #2]@ and, at -O0,
 --   @ldr rx, [rb, ri, lsl #2]; mov pc, rx@ (where the index is a field,
 --   @Field "index" ri@, as the jump does not name it). The table has no
---   length: it ends where the earliest target begins (the code a compiler
---   places right after it), at a word that is no A32 address in the
---   image, or at 1024 cases.
+--   length: it ends where the earliest target after it begins (the code a
+--   compiler places right after it), at a word that is no A32 address in
+--   the image, or at 1024 cases. A case before the jump, as a switch in a
+--   loop has for its @continue@, is one like the others: a table cut short
+--   there would be a switch that silently lacks the cases after it.
 -- * by a table of byte offsets (GCC): @cmp ri, #n; ...; ldr rb, =table;
 --   ldrb rx, [rb, ri]; add pc, pc, rx, lsl #2@. The add jumps to the pc +
 --   4 times the byte; its cases are by that byte: for each value from 0
@@ -158,8 +160,8 @@ switchTable img a d = case (dMn d, dOps d) of
     cases t = go (fromInteger t) maxBound (1024 :: Int)
     go p end n
       | p >= end || n == 0 = []
-      | Just v <- fetch img p, let t = fromIntegral v, v .&. 3 == 0, inImage img t, t > a =
-          Field "case" (toInteger t) : go (p + 4) (min end t) (n - 1)
+      | Just v <- fetch img p, let t = fromIntegral v, v .&. 3 == 0, inImage img t =
+          Field "case" (toInteger t) : go (p + 4) (if t > a then min end t else end) (n - 1)
       | otherwise = []
     -- the table's address in register b, at the instruction at p
     base p b = if b == 15 then Just (toInteger p + 8) else valueOf b (before p)

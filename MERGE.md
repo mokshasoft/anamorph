@@ -52,7 +52,7 @@ gate finds before `main` sees it.
 | Round trips in full | `./build.sh roundtrip --jobs 4`, the same with `--arch arm`, `--arch a32` and `--arch hexagon`, and `./build.sh roundtrip-c28x --jobs 4`; and printed as assembly (`--assembly`, not A32 or Hexagon) |
 | The functions of an image in modules: the same machine code | `roundtrip/modules.py` |
 | Every function of the two images against its original | `roundtrip/functions.py`, `roundtrip/functions_c28x.py` |
-| Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left. No `DIFFERS`, no `TIMEOUT`, no `NOT BUILT`; and the same, with the C28x round trip, on the random programs of `roundtrip/random_c.py --seed 918 --count 12` |
+| Every function of every round-trip program replaced in turn | `roundtrip/replace.py --arch x86`, the same with `--arch arm`, and `--arch c28x` on what `roundtrip-c28x --out DIR` left. No `DIFFERS`, no `TIMEOUT`, no `NOT BUILT`; and the same, with the round trips on the C28x and, by clang, in A32, on the random programs of `roundtrip/random_c.py --seed 918 --count 12` |
 | The proofs | `formal/check.sh`: every proof checked, the extracted Haskell compiled with `-Wall -Werror` |
 | The A32 decoder against llvm-objdump | `isa/armv7a/tools/a32_check.py --lib --random 200000`: no text differs, nothing only one side decodes |
 | The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus` (the corpus at four levels) and `random --seed 2 --count 25000`: no text differs, nothing only this decoder refuses |
