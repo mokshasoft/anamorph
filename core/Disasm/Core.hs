@@ -176,6 +176,7 @@ data Builder = Builder
   , bdHint  :: String -> Maybe String   -- ^ what a tool's error means, where it does
                                         --   not say it
   , bdByLink :: !Bool                   -- ^ it heeds 'blByLink'
+  , bdKeeps :: [String] -> Bool         -- ^ it heeds 'blKeeps', for these registers
   }
 
 data Build = Build
@@ -189,6 +190,10 @@ data Build = Build
                                         --   the name is to be a function called as C does
                                         --   that calls it. With each, the units of its
                                         --   arguments on the stack
+  , blKeeps   :: ![String]              -- ^ caller-save registers a caller knows to be left
+                                        --   alone, which a compiler does not: what comes
+                                        --   first saves them, calls the function and puts
+                                        --   them back (it has no arguments on the stack)
   , blSymbols :: ![(String, Word64, Bool)]
                                         -- ^ what is in the image; with each, whether it is
                                         --   a function

@@ -22,7 +22,7 @@ import           Disasm.Decompile
   , decompileFunc
   , functionsOf
   )
-import           Disasm.Decompile.Place (replaceable)
+import           Disasm.Decompile.Place (Fit(ftKeeps), replaceable)
 import           Disasm.ISA.C28x (isa)
 import           Disasm.Image (Copy(Copy), withCopies)
 import           Disasm.Notes (noNotes)
@@ -43,7 +43,7 @@ image ws = Image { imgSpans = [(flash, 0x100)], imgRead = word }
 c28xFunctionTests :: TestTree
 c28xFunctionTests = testGroup "whole C28x functions"
     -- mov ph,@al; lcr 0x3d8020; xor al,@ph. There: movb al,#5
-  [ replacing "a function whose caller keeps a register across the call is not replaced by C"
+  [ replacing "a function whose caller keeps a register across the call is replaced with what saves it"
       [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0x20 (Just "keeps PH")
     -- (the caller itself, compiled, keeps its own)
   , replacing "the function that keeps one across its call is" [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0 Nothing
@@ -341,7 +341,8 @@ c28xFunctionTests = testGroup "whole C28x functions"
             (_, ps) <- decompileFrom prog AsC isa img noNotes (functionsOf prog)
             replaceable isa (fromJust (isaSem isa)) prog (declaredPointers ps) [] img (flash + at)
       in counterexample (show got) $ case (refused, got) of
-           (Nothing, Right _)  -> True
+           (Nothing, Right f)  -> null (ftKeeps f)
+           (Just why, Right f) -> not (null (ftKeeps f)) && why `isInfixOf` ("keeps " ++ unwords (ftKeeps f))
            (Just why, Left e)  -> why `isInfixOf` e
            _                   -> False
     textOf parts = either id id (decompileFunc isa (image (laid parts)) flash)

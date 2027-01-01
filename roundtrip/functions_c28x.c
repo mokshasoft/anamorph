@@ -306,6 +306,9 @@ static void go(u64 at)
     static const char *keeps[] = { "SP", "XAR1", "XAR2", "XAR3", "R4H", "R5H", "R6H", "R7H" };
     static u64 was_in[8];
     if (depth) { go_in(at); return; }
+    /* (a part of the function under test, not a callee: what it calls is
+     * compared, and it may run as long) */
+    if (added(at) && !costs) { function(at)->run(); return; }
     for (int k = 0; k < 8; k++)
         for (int i = 0; lifted_registers[i].name; i++)
             if (!strcmp(lifted_registers[i].name, keeps[k])) was_in[k] = *lifted_registers[i].value;

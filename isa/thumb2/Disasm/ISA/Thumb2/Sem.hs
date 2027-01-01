@@ -42,13 +42,15 @@ module Disasm.ISA.Thumb2.Sem
   , ccCS
   , shiftByImm
   , passed
+  , keeping
+  , keepable
   , shiftByReg
   , rrx
   ) where
 
 import           Data.Bits ((.&.), xor)
 import           Data.Char (toUpper)
-import           Data.List (isPrefixOf, nub, stripPrefix)
+import           Data.List (intercalate, isPrefixOf, nub, stripPrefix)
 import           Data.Maybe (isNothing)
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -842,3 +844,24 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
           acc = if isLoad then loads b at' else [ Store a (val (C.Reg x)) | (x, a) <- at' ]
       in if isLoad && "pc" `elem` rs then todo ++ [Ret]
          else acc ++ [Set (r32 b) (if after < 0 then Bin Sub (rE b) (k32 (negate after)) else Bin Add (rE b) (k32 after)) | wb]
+
+-- | The start of a replacement whose callers keep caller-save registers
+-- across the call: it saves them, calls the function and puts them back. And
+-- its name. (r12 holds the flags; lr comes back as it was in any case.)
+keeping :: [String] -> String -> ([String], String)
+keeping [] f = ([], f)
+keeping rs f = (ls, k)
+  where
+    k = "kept_" ++ f
+    flags = any ("cc." `isPrefixOf`) rs
+    saved = [ r | r <- ["r0", "r1", "r2", "r3", "r12"], r `elem` rs || (flags && r == "r12") ] ++ ["lr"]
+    list = "{" ++ intercalate ", " saved ++ "}"
+    pad = odd (length saved)
+    ls = [".section .text." ++ k ++ ",\"ax\",%progbits", ".globl " ++ k, ".type " ++ k ++ ",%function", k ++ ":"]
+         ++ [ "mrs r12, apsr" | flags ] ++ ["push " ++ list] ++ [ "sub sp, sp, #4" | pad ]
+         ++ ["bl " ++ f] ++ [ "add sp, sp, #4" | pad ] ++ ["pop " ++ list] ++ [ "msr apsr_nzcvq, r12" | flags ] ++ ["bx lr"]
+
+-- | Can 'keeping' keep them?
+keepable :: [String] -> Bool
+keepable rs = all (\r -> r `elem` ["r0", "r1", "r2", "r3", "r12", "lr"] || "cc." `isPrefixOf` r) rs
+              && not ("r12" `elem` rs && any ("cc." `isPrefixOf`) rs)

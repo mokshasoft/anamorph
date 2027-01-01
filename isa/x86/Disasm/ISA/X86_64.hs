@@ -22,7 +22,7 @@ import           Disasm.Core
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
   , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdKeeps, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead)
@@ -81,6 +81,7 @@ builder = Builder
       in if abs d >= 2 ^ (31 :: Int) then Nothing else Just (0xE9 : [ fromInteger (d `div` 256 ^ k `mod` 256) | k <- [0 .. 3 :: Int] ])
   , bdHint = const Nothing
   , bdByLink = False
+  , bdKeeps = null
   }
   where hex n = "0x" ++ showHex n ""
 

@@ -139,7 +139,7 @@ after i = insnAddr i + fromIntegral (max 1 (insnUnits i))
 -- two functions in C that is settled by what is printed for both; but if one
 -- is assembly, the other must be too. With each, why.
 joined :: Isa -> Semantics -> Assembler -> Program -> (Word64 -> String -> Bool) -> Image -> Word64 -> M.Map Word64 Joined
-joined isa sem asm prog isPointer img entry = M.fromListWith (\new old -> case (old, new) of { (Kept _, Both _) -> new; _ -> old })
+joined isa sem asm prog isPointer img entry = M.fromListWith (\new old -> case (old, new) of { (Kept a, Kept c) -> Kept (nub (a ++ c)); (Kept _, _) -> new; _ -> old })
   [ (fromInteger g, why) | (T.Call (T.Const g) conv _ res, live) <- liveAfterCalls cfg code
                          , Just why <- [(Both <$> own (fromInteger g) conv [ n | T.Res r _ <- res, let n = T.regName r, M.member n (rmRegs rm) ]) `orElse` (Kept <$> kept g live)] ]
   where
@@ -158,8 +158,8 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\new old -> case (
     -- knew it is left alone)
     -- (as it was: the callee may not write it, or write only a part of it)
     kept g live = case sigAt (fromInteger g) of
-      Just s | n : _ <- [ n | n <- S.toList live, n `elem` rmCallerSave rm, n `notElem` modes, all (`notElem` concatMap (rmOverlaps rm) (sigRets s)) (rmOverlaps rm n) ] ->
-        Just ("the caller keeps " ++ n ++ " across the call")
+      Just s | ns@(_ : _) <- [ n | n <- S.toList live, n `elem` rmCallerSave rm, n `notElem` modes, all (`notElem` concatMap (rmOverlaps rm) (sigRets s)) (rmOverlaps rm n) ] ->
+        Just ns
       _ -> Nothing
     modes = rmModes rm ++ map fst (rmModesAtCalls rm)
     -- what is read after the call comes from it, or from before it
@@ -207,8 +207,8 @@ annotated isa sem prog img entry =
 -- | Why two functions are printed in one form.
 data Joined
   = Both String   -- ^ either way: what one does, the other's C cannot say
-  | Kept String   -- ^ the caller keeps a register across the call: if it is
-                  --   assembly, so is the callee (a caller in C keeps its
+  | Kept [String] -- ^ the caller keeps these registers across the call: if it
+                  --   is assembly, so is the callee (a caller in C keeps its
                   --   own variables, whatever the callee does)
   deriving (Eq, Show)
 

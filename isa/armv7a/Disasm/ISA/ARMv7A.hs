@@ -26,8 +26,8 @@ import           Disasm.Core
   , Assembler
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
-  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
+  , Build(blAt, blEntry, blFlags, blKeeps, blSource, blSymbols)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdKeeps, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead, imgSpans)
@@ -57,7 +57,7 @@ import           Disasm.ISA.ARMv7A.Decode
   )
 import qualified Disasm.ISA.ARMv7A.Mn as Mn
 import qualified Disasm.ISA.ARMv7A.Sem as Sem
-import           Disasm.ISA.Thumb2.Sem (passed)
+import           Disasm.ISA.Thumb2.Sem (keepable, keeping, passed)
 import           Numeric (showHex)
 
 isa :: Isa
@@ -129,13 +129,13 @@ builder :: Builder
 builder = Builder
   { bdSteps = \b ->
       ( [ ("there.s", unlines (".syntax unified" : ".arm" : concat [ [".weak " ++ n] ++ [ ".type " ++ n ++ ",%function" | function ] ++ [n ++ " = 0x" ++ showHex a ""]
-                                                                  | (n, a, function) <- blSymbols b ]))
-        , ("at.ld", "SECTIONS { .text 0x" ++ showHex (blAt b) "" ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
+                                                                  | (n, a, function) <- blSymbols b ] ++ fst (kept b)))
+        , ("at.ld", "SECTIONS { .text 0x" ++ showHex (blAt b) "" ++ " : { *(.text." ++ snd (kept b) ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
                     ++ "/DISCARD/ : { *(.ARM*) *(.comment) *(.note*) } }\n") ]
       , [ cc ++ ["-Os", "-std=gnu11", "-ffreestanding", "-ffunction-sections", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"]
              ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
         , cc ++ ["-c", "there.s", "-o", "there.o"]
-        , ["arm-none-eabi-gcc", "-marm", "-nostdlib", "-Wl,-n", "-Wl,-T,at.ld", "-Wl,-e," ++ blEntry b, "new.o", "there.o", "-lgcc", "-o", "out"] ] )
+        , ["arm-none-eabi-gcc", "-marm", "-nostdlib", "-Wl,-n", "-Wl,-T,at.ld", "-Wl,-e," ++ snd (kept b), "new.o", "there.o", "-lgcc", "-o", "out"] ] )
     -- b
   , bdJump = \from to ->
       let d = toInteger to - toInteger from - 8
@@ -144,8 +144,11 @@ builder = Builder
          else Just [ fromInteger (w `div` 256 ^ k `mod` 256) | k <- [0 .. 3 :: Int] ]
   , bdHint = const Nothing
   , bdByLink = False
+  , bdKeeps = keepable
   }
-  where cc = ["arm-none-eabi-gcc", "-march=armv7-a", "-marm", "-mfloat-abi=soft"]
+  where
+    cc = ["arm-none-eabi-gcc", "-march=armv7-a", "-marm", "-mfloat-abi=soft"]
+    kept b = keeping (blKeeps b) (blEntry b)
 
 -- | The little-endian word at a byte address.
 fetch :: Image -> Word64 -> Maybe Word32

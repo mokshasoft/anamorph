@@ -138,9 +138,11 @@ the first instruction that other code runs too), else to the free space
 given, with a jump where the original starts. It says which addresses
 changed. Nothing is written when anything is not certain: when C cannot say
 how the function is called or how it calls (arguments where no C compiler
-puts them, a caller that keeps a caller-save register across the call, a
-call through a pointer with arguments on the stack), or when the new code
-has variables of its own. An image has no shared stack: there the two
+puts them, a call through a pointer with arguments on the stack), or when
+the new code has variables of its own. Where a caller keeps a caller-save
+register across the call, a few instructions before the new code save it and
+put it back (ARM and C28x; refused on the others, and where the function has
+arguments on the stack). An image has no shared stack: there the two
 `extern` lines of a function on it (above; leave them as they are) become an
 array of its own, and a function that walks over its stack arguments, or
 calls one that does, is refused. The C must be correct where `int` has 16 bits, as

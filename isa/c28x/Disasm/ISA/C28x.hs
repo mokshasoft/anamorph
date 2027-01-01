@@ -28,8 +28,8 @@ import           Disasm.Core
   , Assembler
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
-  , Build(blAt, blByLink, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
+  , Build(blAt, blByLink, blEntry, blFlags, blKeeps, blSource, blSymbols)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdKeeps, bdSteps)
   , DecodeError
   , Endian(BigEndian)
   , Image(imgSpans)
@@ -82,11 +82,11 @@ builder = Builder
   { bdSteps = \b ->
       ( [ ("at.cmd", concat [ n ++ " = " ++ hex a ++ ";\n" | (n, a, _) <- blSymbols b ]
                      ++ "MEMORY { PAGE 0: ALL : origin = " ++ hex (blAt b) ++ ", length = " ++ hex (min 0x10000 (0x3fffff - blAt b)) ++ " }\n"
-                     ++ "SECTIONS { GROUP : { .text:" ++ blEntry b ++ " {} .text {} .const {} .switch {} .data {} .bss {} } > ALL PAGE 0 }\n") ]
-        ++ [ ("bylink.asm", unlines ("\t.sect \".text\"" : concatMap byLink (blByLink b))) | linkers b ]
+                     ++ "SECTIONS { GROUP : { .text:" ++ first b ++ " {} .text {} .const {} .switch {} .data {} .bss {} } > ALL PAGE 0 }\n") ]
+        ++ [ ("bylink.asm", unlines (concatMap byLink (blByLink b) ++ keeping b)) | beside b ]
       , [ ["cl2000", "-v28", "-ml", "-mt", "--abi=eabi", "-O2", "--opt_for_space=3", "--c11", "--gen_func_subsections=on"] ++ blFlags b ++ ["-c", blSource b, "--output_file=new.obj"] ]
-        ++ [ ["cl2000", "-v28", "-ml", "-mt", "--abi=eabi", "-c", "bylink.asm", "--output_file=bylink.obj"] | linkers b ]
-        ++ [ ["lnk2000", "--abi=eabi", "--entry_point=" ++ blEntry b, "new.obj"] ++ [ "bylink.obj" | linkers b ] ++ ["at.cmd", "-l", "libc.a", "-o", "out"] ] )
+        ++ [ ["cl2000", "-v28", "-ml", "-mt", "--abi=eabi", "-c", "bylink.asm", "--output_file=bylink.obj"] | beside b ]
+        ++ [ ["lnk2000", "--abi=eabi", "--entry_point=" ++ first b, "new.obj"] ++ [ "bylink.obj" | beside b ] ++ ["at.cmd", "-l", "libc.a", "-o", "out"] ] )
     -- LB
   , bdJump = \_ to -> if to > 0x3fffff then Nothing else Just [fromIntegral (0x0040 + to `div` 0x10000), fromIntegral (to `mod` 0x10000)]
     -- (a function that only calls another with what it was given: cl2000
@@ -95,19 +95,42 @@ builder = Builder
       then Just "the compiler made it another name of the function it calls, without code of its own: -- --opt_level=off keeps it"
       else Nothing
   , bdByLink = True
+  , bdKeeps = all (`elem` map fst saves)
   }
   where
     hex n = "0x" ++ showHex n ""
-    linkers = not . null . blByLink
+    beside b = not (null (blByLink b) && null (blKeeps b))
+    first b = (if null (blKeeps b) then "" else "kept_") ++ blEntry b
     -- Called by LCR, calls by FFC, which pushes no return address: what it
     -- reads on the stack is copied to where it looks for it (XAR6 passes
     -- nothing where C puts arguments). The registers stay as they are, but
     -- XAR7, which C takes to be lost at a call.
     byLink (n, a, units) =
       let k = (units + 1) `div` 2 * 2
-      in ["\t.global " ++ n, n ++ ":\t.asmfunc"]
+      in ["\t.sect \".text\"", "\t.global " ++ n, n ++ ":\t.asmfunc"]
          ++ concat (replicate (k `div` 2) ["\tMOVL\tXAR6,*-SP[" ++ show (k + 2) ++ "]", "\tMOVL\t*SP++,XAR6"])
          ++ ["\tFFC\tXAR7,#" ++ hex a] ++ [ "\tSUBB\tSP,#" ++ show k | k > 0 ] ++ ["\tLRETR", "\t.endasmfunc"]
+    -- What comes first if callers keep registers that a call may change: two
+    -- words on the stack for each. ST0 (the overflow counter) comes back
+    -- last, as the others' loads set flags.
+    keeping b
+      | null (blKeeps b) = []
+      | otherwise =
+          let f = blEntry b
+              k = first b
+              rs = [ s | (r, s) <- saves, r `elem` blKeeps b ]
+              n = 2 * length rs
+          in ["\t.sect \".text:" ++ k ++ "\"", "\t.global " ++ k ++ ", " ++ f, k ++ ":\t.asmfunc"]
+             ++ concatMap fst rs ++ ["\tLCR\t#" ++ f]
+             ++ concat [ snd s (n - 2 * i) | (i, s) <- zip [0 ..] rs ]
+             ++ ["\tSUBB\tSP,#" ++ show n, "\tLRETR", "\t.endasmfunc"]
+    saves = [ half "AL" "ACC" 0, half "AH" "ACC" 1, half "PL" "P" 0, half "PH" "P" 1 ]
+            ++ [ (r, (["\tMOVL\t*SP++," ++ x], \at -> ["\tMOVL\t" ++ x ++ ",*-SP[" ++ show at ++ "]"]))
+               | (r, x) <- [("ACC", "ACC"), ("P", "P"), ("XT", "XT")]
+                           ++ concat [ [("XAR" ++ show i, "XAR" ++ show i), ("AR" ++ show i, "XAR" ++ show i)] | i <- [0, 4, 5, 6, 7 :: Int] ] ]
+            -- (the last one pushed, so that it is on top)
+            ++ [ ("cmp.ovc", (["\tPUSH\tST0", "\tADDB\tSP,#1"], const ["\tSUBB\tSP,#1", "\tPOP\tST0", "\tADDB\tSP,#2"])) ]
+    half r x i = (r, (["\tMOVL\t*SP++," ++ x], \at -> ["\tMOV\t" ++ r ++ ",*-SP[" ++ show (at - i :: Int) ++ "]"]))
 
 -- | An image starts with a jump (LB) to its first function: the boot ROM
 -- does not know where that is.

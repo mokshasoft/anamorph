@@ -50,7 +50,7 @@ import           Disasm.Core
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
   , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdKeeps, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead)
@@ -160,6 +160,7 @@ builder = Builder
          else Just [ fromInteger (w `div` 256 ^ n `mod` 256) | n <- [0 .. 3 :: Int] ]
   , bdHint = const Nothing
   , bdByLink = False
+  , bdKeeps = null
   }
 
 -- | The little-endian word at an address.

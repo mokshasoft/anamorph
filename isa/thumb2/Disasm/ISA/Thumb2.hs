@@ -32,8 +32,8 @@ import           Disasm.Core
   , Assembler
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
-  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
+  , Build(blAt, blEntry, blFlags, blKeeps, blSource, blSymbols)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdKeeps, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead, imgSpans)
@@ -80,15 +80,15 @@ isa = Isa
 builder :: Builder
 builder = Builder
   { bdSteps = \b ->
-      ( [ ("there.s", unlines ([".syntax unified", ".thumb"] ++ concat [ known s | s <- blSymbols b ]))
+      ( [ ("there.s", unlines ([".syntax unified", ".thumb"] ++ concat [ known s | s <- blSymbols b ] ++ fst (kept b)))
         -- (.text at its address, not after it: placed by the location counter
         -- it would start where its constants' alignment allows, after the entry)
-        , ("at.ld", "SECTIONS { .text " ++ hex (blAt b) ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
+        , ("at.ld", "SECTIONS { .text " ++ hex (blAt b) ++ " : { *(.text." ++ snd (kept b) ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
                     ++ "/DISCARD/ : { *(.ARM*) *(.comment) *(.note*) } }\n") ]
       , [ gcc ++ ["-Os", "-std=gnu11", "-ffreestanding", "-ffunction-sections", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"]
               ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
         , gcc ++ ["-c", "there.s", "-o", "there.o"]
-        , gcc ++ ["-nostdlib", "-Wl,-n", "-Wl,-T,at.ld", "-Wl,-e," ++ blEntry b, "new.o", "there.o", "-lgcc", "-o", "out"] ] )
+        , gcc ++ ["-nostdlib", "-Wl,-n", "-Wl,-T,at.ld", "-Wl,-e," ++ snd (kept b), "new.o", "there.o", "-lgcc", "-o", "out"] ] )
     -- b.w
   , bdJump = \from to ->
       let d = toInteger to - toInteger from - 4
@@ -100,9 +100,11 @@ builder = Builder
                 [ 0xF000 + s * 0x400 + d `div` 0x1000 `mod` 0x400, 0x9000 + j 23 * 0x2000 + j 22 * 0x800 + d `div` 2 `mod` 0x800 ])
   , bdHint = const Nothing
   , bdByLink = False
+  , bdKeeps = Sem.keepable
   }
   where
     gcc = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb"]
+    kept b = Sem.keeping (blKeeps b) (blEntry b)
     hex n = "0x" ++ showHex n ""
     known (n, a, function) = [".weak " ++ n] ++ (if function then [".type " ++ n ++ ",%function", ".thumb_set " ++ n ++ ", " ++ hex (a + 1)] else [n ++ " = " ++ hex a])
 
