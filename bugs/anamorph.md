@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-260 root causes. A row with two finders counts for the first, which found
+261 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 61, lift 56, pass 51, print 38, test 35, simp 6, build 9,
+By place: conv 61, lift 56, pass 51, print 39, test 35, simp 6, build 9,
 struct 4.
 
 By what found them: trip 67, random 38, cpu 22, prop 27, replace 27, read
-18, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
+18, proof 24, survey 11, use 13, image 10, type 3, objdump 1.
 
 By kind: assume 73, missing 51, width 43, extent 27, name 18, order 13,
-unknown 10, twice 7, cost 8, undefined 10.
+unknown 10, twice 8, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 56, 0.22 1; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 83, all 90, Thumb-2 37, x86 36, Hexagon 24, ARMv7-A 6.
+By architecture: C28x 83, all 91, Thumb-2 37, x86 36, Hexagon 24, ARMv7-A 6.
 
 Place and what found them:
 
@@ -37,11 +37,11 @@ Place and what found them:
 | conv | 17 | 11 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 61 |
 | pass | 16 | 8 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 51 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
-| print | 6 | 3 |  | 12 | 3 | 6 |  | 3 | 2 |  |  | 3 | 38 |
+| print | 6 | 3 |  | 12 | 3 | 6 |  | 3 | 3 |  |  | 3 | 39 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 9 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 35 |
-| all | 67 | 38 | 22 | 27 | 27 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 260 |
+| all | 67 | 38 | 22 | 27 | 27 | 18 | 11 | 13 | 10 | 3 | 1 | 24 | 261 |
 
 Kind and what found them:
 
@@ -55,15 +55,15 @@ Kind and what found them:
 | order | 4 | 1 | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 13 |
 | unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  |  | 10 |
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
-| twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
+| twice | 2 | 1 |  |  | 2 |  |  |  | 1 |  |  | 2 | 8 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 67 | 38 | 22 | 27 | 27 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 260 |
+| all | 67 | 38 | 22 | 27 | 27 | 18 | 11 | 13 | 10 | 3 | 1 | 24 | 261 |
 
 What they say:
 
 - The lifters have 56, just behind what crosses a call (61):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 169 of the 260 are in the generic part (all but `lift` and
+  rest, 170 of the 261 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
   replace) found 132. Each new one found many at once: x86-64 in 0.1, ARM
@@ -79,7 +79,7 @@ What they say:
   (6), found by the round trips, the surveys and the images: never by a
   property or the CPU, whose programs have no code that is not lifted and
   no callers that are not known.
-- One thing decided in two places (`twice`, 7): three of them came with
+- One thing decided in two places (`twice`, 8): three of them came with
   `replace`, the C printed with one analysis and the image checked with
   another.
 - The structurer had 4, three found by the property of random trees and
@@ -355,6 +355,7 @@ What they say:
 | build | C28x | replace | assume | 0.16 | a function that only calls another with what it was given did not link: cl2000 also marks it as that one's other name (`.symalias`), and lnk2000 drops its code. Counted as a refusal since plan 0.9. `replace` says what it is now, and that `--opt_level=off` keeps the code (`bdHint`); `replace.py` does so |
 | build | all | use | assume | 0.16 | `formal/check.sh` needs a UTF-8 locale to write Haskell with names outside ASCII, which a shell has and the flake's sandbox not: the flake's check failed. It sets one now |
 | print | all | random | assume | 0.16 | a value was refused by the printer (`FW_REFUSED`, C that does not compile) where its typed form reads a variable its lowered one does not: `c ? sext(r) : r` stored at 16 bits is `r` lowered. The check was that every variable is declared, made of one expression and not of the function. The declarations count the typed values' variables now (`usedRegs`), and the check is gone. One of 96 builds of random programs on ARM; none of the corpus or the two images. Test: "a value reads what only its typed form does" |
+| print | all | image | twice | 0.22 | a global that has a name and is a field of another one's struct too: a function that reads a part of it has it as a variable, and another one that writes the field then said that name without declaring it, so its C did not compile (`roundtrip/modules.py` on an image with notes). What a function may say by name was taken from all the functions, what it declares from itself. Now one map is both |
 | pass | all | random | name | 0.16 | a function that calls two others which take one stack slot at different widths crashed the decompiler ("a name at two widths"): the arguments shown at its calls, where its frame is on the shared stack, named the slot without its width. Named with it in the passes now, and plainly again for printing (`slotArg`, `slotPlain`); the error says the name and its widths (`widthsTwo`). 8 of 80 builds of random programs on ARM, 12 of 48 on the C28x; the corpus had no such function: `62_stack_widths.c` |
 | pass | all | random | undefined | 0.16 | after a call through a pointer, what any function of the program leaves in its caller's slots was stored in the frame from variables never set (`got_m8`): C's call gives back one value. It wrote over locals, a wrong result. What such a call leaves stays in memory now, where the callee puts it (`leftBy`). 7 of 48 builds of random programs on the C28x |
 | build | x86 | replace | assume | 0.16 | a function that takes a square root did not link: gcc keeps a call of `sqrt` for `errno`, and with `-ffreestanding` knows no `sqrt` at all. Compiled with `-fbuiltin -fno-math-errno` |

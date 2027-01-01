@@ -415,6 +415,14 @@ functionTests = testGroup "whole functions"
         , names n0 Unclear Nothing === [], names (marked n0) Unclear Nothing === ["samples", "step"]
         , names (marked n0) Unclear (Just "pid") === ["step"], names (marked n0) Name Nothing === names n0 Name Nothing
         , foldr (\s n -> n >>= setUnclear False s) (Right (marked n0)) ["step", "samples"] === Right n0 ]
+  , testProperty "a global inside another one's struct: its name only where it is declared" $ once $
+      -- ldr r3,[pc,#4]; ldrb r0,[r3,#4]; bx lr; nop; .word 0x20000100: half of it
+      -- ldr r3,[pc,#4]; strh r0,[r3,#4]; bx lr; nop; .word 0x20000100: the field
+      let half = image [[0x4B01, 0x7918, 0x4770, 0xBF00, 0x0100, 0x2000], [0x4B01, 0x8098, 0x4770, 0xBF00, 0x0100, 0x2000]]
+          n = notesOf ram (Structs "channel" 1) 8 [Field 0 U32 "sum", Field 4 I16 "gain"]
+      in case decompileNoted isa half n { nGlobals = M.insert (ram + 4) noGlobal { gnName = Just "level", gnType = Just (Scalar U16) } (nGlobals n) } (map at3 [0, 1]) of
+        Right [a, b] -> says (prText a) ["extern volatile uint16_t level;"] [] .&&. says (prText b) [".gain = "] ["level"]
+        _            -> property False
   , testProperty "any struct is refused or printed" $ forAll struct $ \(size, fields) ->
       either (\e -> property (not (null e))) (\ps -> property (sum (map (length . prText) ps) > 0)) (printed ram (Structs "channel" 2) size fields) ]
   where
