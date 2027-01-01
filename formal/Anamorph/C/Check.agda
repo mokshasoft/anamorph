@@ -3,8 +3,8 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- The structurer checked (plan 0.16, section 4, C4): the structured C of
--- a function against its blocks, directly on C2's meaning. Structure.hs
+-- The structurer checked: the structured C of
+-- a function against its blocks, directly on C.Sem's meaning. Structure.hs
 -- gives, with the tree, a table of each block's address and the position
 -- in the tree where its code begins (data, not trusted: the label's, or
 -- inside a condition for a block it merged). From each position the
@@ -87,7 +87,7 @@ negT (Unk w x)        = Not (Unk w x)
 -- A test of a junction is its parts' tests, as C decides `&&` and `||`
 -- (the second only if the first does not decide); a test of a negation
 -- is its operand's, the outcomes swapped. (A step of the check, not of
--- C2: Anamorph.C.Check.Sound proves each keeps the runs.)
+-- C.Sem: Anamorph.C.Check.Sound proves each keeps the runs.)
 condNext : Pos → Maybe Pos
 condNext (Cnd (Test (Logic LAnd a b)) t f) = Just (Cnd (Test a) (Cnd (Test b) t f) f)
 condNext (Cnd (Test (Logic LOr a b)) t f)  = Just (Cnd (Test a) t (Cnd (Test b) t f))
@@ -95,7 +95,7 @@ condNext (Cnd (Test (Not a)) t f)          = Just (Cnd (Test a) f t)
 condNext _                                 = Nothing
 {-# COMPILE AGDA2HS condNext #-}
 
--- The check's steps that read nothing: C2's, else a condition's parts.
+-- The check's steps that read nothing: C.Sem's, else a condition's parts.
 nextC : List CTree → Pos → Maybe Pos
 nextC body p = maybe (condNext p) Just (next body p)
 {-# COMPILE AGDA2HS nextC #-}
@@ -356,7 +356,7 @@ mutual
 {-# COMPILE AGDA2HS collectB #-}
 {-# COMPILE AGDA2HS collectAt #-}
 
--- Where a block's code handed over at p begins: as far as C2's steps that
+-- Where a block's code handed over at p begins: as far as C.Sem's steps that
 -- read nothing go from p (to a step that reads the state, or one that
 -- goes nowhere else), where each path to it goes too.
 settle : Fuel → List CTree → Pos → Pos

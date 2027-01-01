@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3a, what the check gives (plan 0.16): each region of
+-- framePass's step 3a, what the check gives: each region of
 -- a width of bytes, none named sp0, their names one each, those of two
 -- apart, apart in memory too (at s0 plus their offsets).
 -- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)

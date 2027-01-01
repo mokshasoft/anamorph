@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Cases, which agda2hs compiles.)
 --
--- The region's tree against the cases (plan 0.16, section 3;
--- Anamorph.Flow.Cases): a comparison of a value in x with a constant, a
+-- The region's tree against the cases (Anamorph.Flow.Cases): a comparison of
+-- a value in x with a constant, a
 -- switch on one, and the cases themselves change their answer only at
 -- their points; so where the tree and the cases agree at every point (and
 -- at 0), they agree at every value of x.

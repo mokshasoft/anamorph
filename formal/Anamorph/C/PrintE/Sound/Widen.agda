@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- Widening (plan 0.16, section 4, C6b, Print.hs's choices in PrintE): a
+-- Widening (Print.hs's choices in PrintE): a
 -- printed value converted to an unsigned type of the wanted bits or more
 -- keeps those bits; where its number is not negative and fits, the
 -- number itself; a tighter bound where the number has one.

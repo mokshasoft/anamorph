@@ -4,7 +4,7 @@
 -- (Not --safe: it imports Anamorph.IR.Simplify; formal/check.sh refuses
 -- what --safe would.)
 --
--- What the value proofs of the simplifier stand on (plan 0.16, section 2):
+-- What the value proofs of the simplifier stand on:
 -- e ⊑ e', e' has every value e has; putting an evaluation together from
 -- its operands'; the guards of the rules (isK, eqE) said as values.
 open import Anamorph.IR.Eval using (Machine)

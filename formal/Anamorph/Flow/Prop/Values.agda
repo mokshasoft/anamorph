@@ -5,7 +5,7 @@
 --
 -- An expression substituted from the bindings and simplified (Prop.agda's
 -- subst) has in the hybrid the value it had in the first state, and its
--- type (plan 0.16, section 3).
+-- type.
 module Anamorph.Flow.Prop.Values where
 
 open import Data.Nat.Base using (ℕ)

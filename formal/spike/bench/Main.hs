@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 {-# LANGUAGE DataKinds, GADTs, RankNTypes, ScopedTypeVariables, BangPatterns #-}
--- | Plan 0.16, section 0: the time of the extracted, value-width Expr
+-- | The time of the extracted, value-width Expr
 -- beside today's GADT. The same random trees in both shapes, the same
 -- bottom-up walk applying the rule "zero-extending twice is once"
 -- (extracted: Spike.Expr.zextTwice; GADT: Gadt.zextTwice), then a sum over

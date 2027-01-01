@@ -1,8 +1,8 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- A register put together from its parts and taken apart (plan 0.16,
--- section 3; Prop's withSplits): on natural numbers, a part's bits are a
+-- A register put together from its parts and taken apart (Prop's withSplits):
+-- on natural numbers, a part's bits are a
 -- slice of the whole, the lowest part the low bits, the rest above them.
 module Anamorph.Word.Halves where
 

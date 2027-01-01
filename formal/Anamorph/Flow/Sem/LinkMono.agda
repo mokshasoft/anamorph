@@ -6,7 +6,7 @@
 -- LinkP's premise of a run (BodyP), from another's: where each function's
 -- run premise gives the other's, given that what it asks of each call's
 -- result does (by the depth of the calls, then the body). The composition
--- of framePass's step 3 (plan 0.16 §3) states the run's premise left (the
+-- of framePass's step 3 states the run's premise left (the
 -- stack discipline) and gets the link's from it and the program's check.
 module Anamorph.Flow.Sem.LinkMono where
 

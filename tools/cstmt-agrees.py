@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Jonas Claeson
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Anamorph.C.Exec against C (plan 0.16, section 4, C7): statements and memory.
+"""Anamorph.C.Exec against C: statements and memory.
 
 Random runs of the printed statements Anamorph.C.Exec gives a meaning (an
 assignment to a variable, converting to its type; a store to an element of

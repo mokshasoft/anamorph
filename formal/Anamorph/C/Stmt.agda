@@ -3,8 +3,8 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- The C statements of a printed function (plan 0.16, section 4, C6c, step
--- 1): what Print.hs prints for an IR statement, its values the formal
+-- The C statements of a printed function:
+-- what Print.hs prints for an IR statement, its values the formal
 -- printer's (Anamorph.C.PrintE). Disasm.Decompile.CText gives the text. A
 -- value's text is trusted where TRUSTED.md names it (a float's, the float
 -- printer's; a symbol's address), as are the statements not yet here

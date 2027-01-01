@@ -3,10 +3,10 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The structurer's check is sound (plan 0.16, section 4, C4): where
+-- The structurer's check is sound: where
 -- Anamorph.C.Check's checkStruct holds of the structured C of a function
 -- and its blocks, each run of the blocks from the entry (Graph.agda's) is
--- one of the C (C2's, Anamorph.C.Sem), with the same calls in the same
+-- one of the C (Anamorph.C.Sem), with the same calls in the same
 -- order and the same end. By induction on the run of the blocks: a
 -- block's code is made by the C's steps from the position the table
 -- gives it, or from where a jump to it hands over (its code made in

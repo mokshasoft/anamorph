@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The pipeline's foldTemps step, of one function (plan 0.16, section 3,
--- item 4): foldTemps by the function's own configuration, where the
+-- The pipeline's foldTemps step, of one function:
+-- foldTemps by the function's own configuration, where the
 -- guard lets it run, else the blocks as they are. Its configuration names
 -- the registers as the program's (Sem.CfgTr): a run of the program's is
 -- one of it, the theorem is of that run (Fold.Graph's, of the world's

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- Every block propagated (plan 0.16, section 3): where propagateChecked's
+-- Every block propagated: where propagateChecked's
 -- checks hold, a run of the function from its entry and a run of what
 -- propagation gives make the same calls and end alike. Each block starts
 -- from what its seed says, which holds: the modes' part by the modes'

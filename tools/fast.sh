@@ -19,7 +19,7 @@ for p in 'functions 20' 'signatures 20' 'device 20' 'notes 20' 'passes 2000' 'He
 done
 say "build, scope, properties"
 
-# The proofs (formal/, plan 0.16): seconds, Agda keeps what it checked.
+# The proofs (formal/): seconds, Agda keeps what it checked.
 if command -v agda2hs > /dev/null && [ -n "${ANAMORPH_AGDA_LIBS:-}" ]; then
   if formal/check.sh > "$out/log" 2>&1; then say "$(tail -1 "$out/log")"
   else fail 'formal/check.sh' "$out/log"; fi

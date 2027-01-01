@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Cases, which agda2hs compiles.)
 --
--- The switch's value is of its width (plan 0.16, section 3): where
+-- The switch's value is of its width: where
 -- Anamorph.Flow.Cases's typedE says so, the Typing relation holds.
 module Anamorph.Flow.Cases.Typed where
 

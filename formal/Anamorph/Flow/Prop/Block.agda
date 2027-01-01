@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- A block, propagated (plan 0.16, section 3): its statements in order,
+-- A block, propagated: its statements in order,
 -- the flags copied at its end, the bindings it ends with (endOut) and its
 -- branch. Run in the second state from what is given on entry, it makes
 -- the same calls, ends where the first ends, and what it ends with holds.

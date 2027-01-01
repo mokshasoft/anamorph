@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a function means (plan 0.16, section 3): from a block, its
+-- What a function means: from a block, its
 -- statements run and its end picks where to go on; a run ends at a return,
 -- at an end, in a jump out of the function, or (cut) at the start of any
 -- block or after its statements, so a run that does not end is seen by

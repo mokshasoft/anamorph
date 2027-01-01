@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3's composition (plan 0.16 §3): the program's choice of
+-- framePass step 3's composition: the program's choice of
 -- the functions of (1), checked by the Agda (Slots.progSlotsOk). Program.hs
 -- gives each function's frame (Frame.hs's, Nothing for those it puts on the
 -- shared stack); the step takes a function into (1) where its frame passes
@@ -230,7 +230,7 @@ module SlotsComp (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     c2At : ∀ a g → lookupM a byE ≡ Just g → isC2Of fsP a ≡ True → rwFr g ≡ Nothing
     c2At a g h c = nJ (rwFr g) (subst (λ m → maybe False (λ (p : List Block × Maybe (List Region × FrameIO)) → not (isJust (snd p))) m ≡ True) (fnAt a g h) c)
 
-    -- every function keeps to outOk (D8): it jumps out only if of (2),
+    -- every function keeps to outOk: it jumps out only if of (2),
     -- only to the entry of one of (2)
     closedC : ∀ tv f → lookupM (+ tv) byE ≡ Just f → ClosedOut (rwFrOf sc frC fBlocks) byE fEntry fBlocks f
     closedC tv f h =

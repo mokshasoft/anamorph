@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- The simplifier keeps every value (plan 0.16, section 2): if e ∶ w,
+-- The simplifier keeps every value: if e ∶ w,
 -- then simplifyT e has every value e has. It may have one where e had
 -- none. The rules are proved in Value/; here are fold (through the
 -- compiled evaluator, which agrees with the model), Trunc of a choice,

@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- boundSwitches's step, for one function of the program (plan 0.16,
--- section 3, the whole program, item 3): its theorem as linking asks it
+-- boundSwitches's step, for one function of the program:
+-- its theorem as linking asks it
 -- (`FunSim`, Sem.SameLink's relations). A run of the function in the
 -- input program, its calls those of the input, crosses to the output's
 -- calls (Sem.Same, from calls that keep the relations), where the step's

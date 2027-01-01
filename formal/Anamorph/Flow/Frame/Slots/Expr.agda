@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3a, an expression (plan 0.16, "How step 3 is built"):
+-- framePass's step 3a, an expression:
 -- from states related (each region's variable holds the input's bytes
 -- there, all else agrees but the regions' bytes), an expression the check
 -- passes, its loads inside a region read from the variable, has the
@@ -309,7 +309,7 @@ module AccDef (cfg : LiveCfg) (F : Floats cp) (RF : RegFile cfg) (sc : SpCfg) (g
 
   -- What the run gives of an access: through sp0 + c, its address
   -- s0 + c in the address space, and where in no region (a frame whose
-  -- address escapes keeps its objects in memory: plan 0.16, G3) none of
+  -- address escapes keeps its objects in memory) none of
   -- the stale set (the frame below its callers'); through another
   -- address, a region's bytes not reached.
   AccAt : St → W → Expr → HM.Maybe ℤ → Set

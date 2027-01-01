@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- Reading under the holders (plan 0.16, section 3): where the machine and
+-- Reading under the holders: where the machine and
 -- the variables agree as the holders say, an expression separating
 -- rewrites (a part held by the whole read as the whole's bits) has the
 -- value the machine gives the original, provided every register a view

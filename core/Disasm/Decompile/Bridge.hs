@@ -1,8 +1,8 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 {-# LANGUAGE GADTs #-}
--- | The boundary of the passes compiled from Agda (formal/Anamorph/Flow,
--- plan 0.16, section 3): the typed IR's statements and blocks, whose width
+-- | The boundary of the passes compiled from Agda (formal/Anamorph/Flow): the
+-- typed IR's statements and blocks, whose width
 -- is a type, to those of "Anamorph.IR.Stmt", whose width is a value, and
 -- back, where GHC's types check the widths again. Nothing is decided here:
 -- each constructor goes to the one of the same meaning.

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.MemDse, which agda2hs compiles.)
 --
--- memDse, sound (plan 0.16, G3): a run of a function's blocks, from a
+-- memDse, sound: a run of a function's blocks, from a
 -- state, is one of what memDse makes of them, from a state the same, to
 -- an end the same (Sem.Same's Sm: every register, all of memory).
 --

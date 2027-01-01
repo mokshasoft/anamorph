@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The pipeline theorem over the model's files (plan 0.16, section 3, item
--- 6): each function's register file the one the rows give
+-- The pipeline theorem over the model's files:
+-- each function's register file the one the rows give
 -- (Model.RegFile's `Proved.regFile`, its widths the function's table), in
 -- the machine's model and in the flat one (separation's output), so the
 -- theorem's laws of the files are theorems: that a state of the machine's

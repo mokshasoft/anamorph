@@ -45,8 +45,8 @@ files isa notes ps =
   ++ [ (alone p ++ ".c", concatMap (include (alone p)) (common : needs (alone p) (prText p)) ++ prText p) | p <- unplaced ]
   ++ [ ("stack.c", stackC (semRegs sem)) | any (("stack_sp" `isInfixOf`) . prText) ps, Just sem <- [isaSem isa] ]
   where
-    -- The program's stack, where a function's frame address escapes (plan
-    -- 0.16, item 5): one C array, laid out as the machine's stack, that
+    -- The program's stack, where a function's frame address escapes:
+    -- one C array, laid out as the machine's stack, that
     -- each function's frame is a part of from its entry stack pointer.
     stackC rm = unlines $
       [ "#include <stdint.h>"

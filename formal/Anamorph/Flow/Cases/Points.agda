@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Cases, which agda2hs compiles.)
 --
--- The values in x (plan 0.16, section 3; Anamorph.Flow.Cases): x plus
+-- The values in x (Anamorph.Flow.Cases): x plus
 -- constants, extended, goes up by one with x except where it reaches one
 -- of the values it is pulled back from, or 0 (where it wraps): those are
 -- its points (pullX). So between two points it is x plus a constant.

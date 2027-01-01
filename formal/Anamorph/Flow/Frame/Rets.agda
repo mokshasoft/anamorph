@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's first step (plan 0.16, section 3, "framePass into the
--- chain"): each return given the function's results, each its own
+-- framePass's first step:
+-- each return given the function's results, each its own
 -- register (`ret [r0=r0]`), before what it gives already (the results it
 -- leaves in stack slots). The passes after it read a return's arguments
 -- (dse keeps what a return gives: Pipeline's `kept`). Written with its

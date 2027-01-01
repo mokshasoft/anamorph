@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's step 3a (plan 0.16, "How step 3 is built"; core/Disasm/
+-- framePass's step 3a (core/Disasm/
 -- Decompile/Frame.hs): a frame whose address never escapes has its slots
 -- as variables. Frame.hs chooses the regions, each a variable (its offset
 -- from sp0, its width, its name); this checks them, so they are not
@@ -254,7 +254,7 @@ ownSide : Integer → Integer → Bool
 ownSide c n = if down then leI (addI c n) 0 else leI 0 c
 {-# COMPILE AGDA2HS ownSide #-}
 
--- An access at sp0 + c: inside one region, or (plan 0.16, G3) apart from
+-- An access at sp0 + c: inside one region, or apart from
 -- all on the frame's own side, kept as memory (a frame whose address
 -- escapes: its objects stay in the stack).
 -- (the side an access apart from the regions may be on: its own frame;
@@ -378,7 +378,7 @@ regionsOk bs gs =
 {-# COMPILE AGDA2HS regionsOk #-}
 
 -- ---------------------------------------------------------------------------
--- Dead regions (plan 0.16, step 3's link, 3): after a call, the regions its
+-- Dead regions: after a call, the regions its
 -- slots overlap hold what the callee left there, which the caller's
 -- variables do not; nothing reads one till a store of the whole region.
 
@@ -488,7 +488,7 @@ blockLive sc gs so b = liveRun sc gs so (deadAt so (bStart b)) (bStmts b) (bTerm
 {-# COMPILE AGDA2HS blockLive #-}
 
 -- ---------------------------------------------------------------------------
--- Its callers' frames (plan 0.16, step 3's link, 1): the function touches
+-- Its callers' frames: the function touches
 -- them only in its own slots, as its callers write and read them. Every
 -- access through sp0 + c not wholly in its own frame (localAt) is inside a region that is
 -- one of them (the return address's slot is none).
@@ -576,7 +576,7 @@ slotsRewrite sc gs so bs = if slotsOk sc gs so bs then Just (map (slotBlock sc g
 {-# COMPILE AGDA2HS slotsRewrite #-}
 
 -- ---------------------------------------------------------------------------
--- The program's (plan 0.16, step 3's link, 4): the functions whose frames
+-- The program's: the functions whose frames
 -- are on the shared stack (reached) are closed under their callers: no
 -- function outside calls one inside, by its address or through a pointer
 -- (which may reach any function whose address the program takes).
@@ -587,7 +587,7 @@ reachedOk calls indirect pointed reached =
 {-# COMPILE AGDA2HS reachedOk #-}
 
 -- ---------------------------------------------------------------------------
--- The program's (plan 0.16, step 3's link): a callee writes its own slots,
+-- The program's: a callee writes its own slots,
 -- its caller counts dead after the call those it passes and takes back.
 -- At each call of a function of (1): (a) each such slot's name gives its
 -- offset from the callee's entry stack pointer (the caller's offset less
@@ -695,7 +695,7 @@ linkOk push pointed own isC2 gs so bs = callerSlotsOk push pointed own isC2 so b
 {-# COMPILE AGDA2HS linkOk #-}
 
 -- ---------------------------------------------------------------------------
--- The program's (plan 0.16, step 3's link): no run jumps out of its
+-- The program's: no run jumps out of its
 -- function. CFG.hs makes every terminator's target a block of its
 -- function (`checkFunction`: a jump to another function is a call and a
 -- return); checked here, the entry a block too.
@@ -718,7 +718,7 @@ closedOk entry bs = blockAt bs entry && all (λ b → termIn bs (bTerm b)) bs
 {-# COMPILE AGDA2HS closedOk #-}
 
 -- every target of a terminator a block or one `ok` lets a run jump out to
--- (plan 0.16 §3, D8: a function of (2) may jump to the entry of one of
+-- (a function of (2) may jump to the entry of one of
 -- (2), a tail call; one of (1) to none)
 termTo : (Integer → Bool) → List Block → Term → Bool
 termTo ok bs (TFall n)                  = blockAt bs n || ok n
@@ -750,8 +750,8 @@ outTargets entry bs = filter (λ a → not (blockAt bs a)) (entry ∷ concatMap 
 {-# COMPILE AGDA2HS outTargets #-}
 
 -- ---------------------------------------------------------------------------
--- The program's check of step 3's choice (plan 0.16 §3, the link's
--- composition). Of each function: its entry, its blocks, and its regions
+-- The program's check of step 3's choice.
+-- Of each function: its entry, its blocks, and its regions
 -- and lists if it is of (1) (checked and rewritten), none if of (2). A
 -- function's own slots: its lists', of (1); none, of (2) or outside the
 -- program. A call through a pointer may reach any function of the program
@@ -832,7 +832,7 @@ distinctI []       = True
 distinctI (x ∷ xs) = not (elem x xs) && distinctI xs
 {-# COMPILE AGDA2HS distinctI #-}
 
--- The names (plan 0.16 §3, the link's names): ns the register model's
+-- The names: ns the register model's
 -- (Model.Cfg's modelNames: the rows', the caller-save and machine
 -- registers) and the convention's registers; none a slot's name, and none
 -- a region's of a function of (1).
@@ -853,7 +853,7 @@ progSlotsOk push ns fs = distinctI (progKeys fs) && (all (fnSlotsOk push fs) fs 
 {-# COMPILE AGDA2HS progSlotsOk #-}
 
 -- ---------------------------------------------------------------------------
--- A frame whose address escapes (plan 0.16, G3). Of such a frame the stack
+-- A frame whose address escapes. Of such a frame the stack
 -- discipline says "a pointer stays in its object" only if no region is
 -- part of a C object: `escOk`, the guard Frame.hs puts before step 3 (not
 -- read by the proof: the premise's meaning). Each address that escapes is

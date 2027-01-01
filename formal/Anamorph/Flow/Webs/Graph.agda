@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Flow.Webs's renaming refines what a function means (plan 0.16, section
--- 3): where webs gives blocks (its check passed), a run of the input from
+-- Flow.Webs's renaming refines what a function means:
+-- where webs gives blocks (its check passed), a run of the input from
 -- the entry, and the run of the output from the same state, make the same
 -- calls in the same order and end alike (WMatch: at a return the same
 -- values returned and memory alike; at an end, and past the function, the

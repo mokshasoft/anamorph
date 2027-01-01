@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- What propagation has given only grows at its front (plan 0.16, section
--- 3): every step of a block puts its statements before those given (they
+-- What propagation has given only grows at its front:
+-- every step of a block puts its statements before those given (they
 -- are reversed at the end). So what is asked of all that a block gives
 -- (Prop.agda's cleanOut) holds of what each step gave.
 module Anamorph.Flow.Prop.Emit where

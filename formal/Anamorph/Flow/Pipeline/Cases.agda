@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- casesFromTests's driver, of one function and of the whole program
--- (plan 0.16, section 3, item 4): each step it takes (casesStep, then the
+-- casesFromTests's driver, of one function and of the whole program:
+-- each step it takes (casesStep, then the
 -- blocks no longer reached dropped) keeps what a run from the entry does,
 -- seen alike (Cases.Sound, Control.Sim), in one world; the steps in
 -- sequence do, and so the driver, whatever the analysis picks. The first

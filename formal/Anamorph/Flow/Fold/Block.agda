@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Fold, which agda2hs compiles.)
 --
--- A block folded (plan 0.16, section 3): what a block's statements do from
+-- A block folded: what a block's statements do from
 -- a state, goF's statements do from a state that agrees with it on
 -- everything: the same calls, in the same order, to a state that agrees on
 -- what is needed after the block, where the end goes alike (TermRel).

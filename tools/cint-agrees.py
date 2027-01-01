@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Jonas Claeson
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Anamorph.C.Int against a C compiler (plan 0.16, section 4, C6a).
+"""Anamorph.C.Int against a C compiler.
 
 Random integer expressions of the model's syntax are compiled with clang
 and UBSan (int of 32 bits), each on its own line, and run: what each gives
@@ -11,7 +11,7 @@ Agda checks against the model's `eval`. A case Agda refuses is a place
 where the model is not C.
 
 With --cerberus PATH, Cerberus (the Cambridge C semantics, executable) is
-the second judge (plan 0.16, C7): each case runs alone in it, and what it
+the second judge: each case runs alone in it, and what it
 gives (a value, or undefined behaviour) is checked against the model's
 C11 reading too (`obs`, no sanitizer's rule), one more `refl` a case.
 

@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Linking with a ghost index and a premise of the run (plan 0.16, step 3's
--- link): Sem.Link's theorem where each relation carries an index the pass
+-- Linking with a ghost index and a premise of the run:
+-- Sem.Link's theorem where each relation carries an index the pass
 -- chooses (framePass's step 3: the stale set, its callers' frames held in
 -- variables up the call stack), a callee's index made from its caller's
 -- at the call (`enterG`) or a tail call (`tailG`), and where the input's

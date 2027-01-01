@@ -86,7 +86,7 @@ splitPointers rm unitBits may callee callRd entry kept bs = (bs', ps')
 -- | 'splitPointers', with the names given in place of others and theirs:
 -- a definition gets one only where they list it (Anamorph.Flow.Model's
 -- guardDef), and the width check sees each at its own's width
--- (formal/Anamorph/Flow/Model/Widths.agda, plan 0.16, item 6).
+-- (formal/Anamorph/Flow/Model/Widths.agda).
 splitPointersB :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64
                -> [(Integer, [UE.Reg])] -> (W.WebCfg -> [U.Block] -> Maybe [U.Block]) -> [TBlock] -> ([TBlock], S.Set String, [(String, String)])
 splitPointersB rm unitBits may callee callRd entry sigs try bs = case m of
@@ -106,7 +106,7 @@ splitPointersB rm unitBits may callee callRd entry sigs try bs = case m of
       , W.wcEntry  = toInteger entry
       , W.wcSigs   = sigs
       }
-    -- and sp0, which a function jumped to is given too (plan 0.16: what
+    -- and sp0, which a function jumped to is given too (what
     -- leaves the function is seen at every name it is given)
     sp0Of = [ SomeReg (Reg "sp0" (regW r)) | Just n <- [rmSP rm], Just (SomeReg r) <- [M.lookup n (rmRegs rm)] ]
 

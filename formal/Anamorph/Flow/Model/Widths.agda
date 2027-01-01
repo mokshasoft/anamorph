@@ -1,5 +1,5 @@
 ------------------------------------------------------------------------
--- What the width check gives (plan 0.16, item 6, step 4): where the
+-- What the width check gives: where the
 -- registers of a function's code have one width per name
 -- (Flow.Model.widthTable), the table gives each its width; with the
 -- machine's registers at the model's (machAt), every register of the

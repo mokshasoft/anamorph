@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The printer's modular operators (plan 0.16, section 4, C6b): +, -, *,
+-- The printer's modular operators: +, -, *,
 -- &, |, ^ at a demand of n bits, each of Print.hs's forms (the numbers
 -- themselves where they fit, the operands in an unsigned type of 32 or 64
 -- bits, x - k for x + a large k, ~x for x ^ ones, x for x & ones), the

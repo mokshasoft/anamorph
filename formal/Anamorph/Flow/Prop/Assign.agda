@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- An assignment, propagated (plan 0.16, section 3): the flags it would
+-- An assignment, propagated: the flags it would
 -- lose copied first, then the value bound or written; run in the second
 -- state, what is given holds of the first state after the assignment.
 module Anamorph.Flow.Prop.Assign where

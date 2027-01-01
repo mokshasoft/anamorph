@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- Propagation, the theorem as it is used (plan 0.16, section 3): the
+-- Propagation, the theorem as it is used: the
 -- graph's simulation (GraphSim) with what withSplits adds proved to hold
 -- (Splits), so that only the premises about the machine, the configuration
 -- and the calls are left. Fn.propagate-checked-sim is the statement.

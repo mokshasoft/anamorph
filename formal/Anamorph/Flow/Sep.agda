@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- From overlapping registers to variables (plan 0.16, section 3):
+-- From overlapping registers to variables:
 -- Storage.hs's separate, ported close to it and compiled. On the machine a
 -- register and its named parts (the C28x's ACC is AH:AL) are one piece of
 -- storage; in C each name is a variable of its own. For every part, at

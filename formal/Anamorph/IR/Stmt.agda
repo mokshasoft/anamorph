@@ -5,7 +5,7 @@
 --
 -- Statements and blocks of the typed IR (core/Disasm/IR/Typed.hs's Stmt,
 -- core/Disasm/Decompile/CFG.hs's TTerm and BlockOf), on the expressions of
--- Anamorph.IR.Expr, whose width is a value (plan 0.16, section 3). The
+-- Anamorph.IR.Expr, whose width is a value. The
 -- passes proved on them are compiled by agda2hs; the GADT's statements are
 -- converted at the boundary (core/Disasm/Decompile/Bridge.hs).
 --

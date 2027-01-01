@@ -1,4 +1,4 @@
--- framePass step 3 linked whole (plan 0.16 §3): Link.agda's Linked, its
+-- framePass step 3 linked whole: Link.agda's Linked, its
 -- four steps given. The entry (Entry.Ent1: es1, em1 of Ent1.agda, rg1 of
 -- Rg1.agda, ai11 of Ai11.agda), the return to a caller (Link.LeaveAll), an
 -- external call (Ext.ExtR) and a return (Ret.RetP). Its premises: those of
@@ -78,7 +78,7 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     -- a slot's name overlaps no other name
     (slotSelf : ∀ s n → isSlot s ≡ True → (n ≡ s → ⊥) → n ∉N lcOverlaps cfg s)
     -- no slot a machine register (pVirtual); a tail call returns at
-    -- least what its caller returns (D8)
+    -- least what its caller returns
     (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
     (tails : TailsOf.Of.TailsOK cfg F RFof P E progP) where
 

@@ -4,8 +4,8 @@
 -- (Not --safe: it imports Anamorph.IR.Simplify; formal/check.sh refuses
 -- what --safe would.)
 --
--- The simplifier keeps the width: if e ∶ w, then simplifyT m e ∶ w (plan
--- 0.16, section 2). The boundary in Disasm.IR.Typed.Simplify rebuilds the
+-- The simplifier keeps the width: if e ∶ w, then simplifyT m e ∶ w.
+-- The boundary in Disasm.IR.Typed.Simplify rebuilds the
 -- GADT from the result; by this, it always can.
 --
 -- A lemma a function of Anamorph.IR.Simplify, by its view (Views.agda): a

@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3a, a statement's effect on the relation (plan 0.16,
--- "How step 3 is built"): a store outside every region, the same on both
+-- framePass's step 3a, a statement's effect on the relation:
+-- a store outside every region, the same on both
 -- sides; a store inside a region, on the input's bytes and as the
 -- region's variable set to `merged` in the output; a register the code
 -- names, set alike. What the register file must give of the regions'

@@ -187,7 +187,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   ]
 
 -- | Memory of 16-bit cells (the word-addressed C28x): a 16-bit store at a
--- is read back whole at a, and leaves the cell at a + 1 (plan 0.16: the
+-- is read back whole at a, and leaves the cell at a + 1 (the
 -- semantics read a w-bit access as w/8 bytes at a, a + 1, ..., so the
 -- store's high byte showed at a + 1).
 propCells :: Property
@@ -589,7 +589,7 @@ propCallFlag = counterexample (intercalate "\n" (map show out)) (any readsRet af
 -- | A frame slot written before an indirect call, which may read any slot
 -- of the frame (Decompile.hs's lcCallRd), and passed to it: the write is
 -- not folded into the argument. foldTemps did fold it, though dse kept the
--- write for that call (found by its proof, plan 0.16).
+-- write for that call (found by its proof).
 propFoldSlot :: Property
 propFoldSlot = counterexample (intercalate "\n" (map show out)) (any writesSlot out)
   where
@@ -607,7 +607,7 @@ propFoldSlot = counterexample (intercalate "\n" (map show out)) (any writesSlot 
 -- after reads (the stack pointer set again from another register, as x86's
 -- `leave` does) is not dead. dse took it as dead, the configuration's call
 -- reads (Decompile.hs's callReadsOf) not naming the stack pointer; found
--- proving the call premises from the program's semantics (plan 0.16).
+-- proving the call premises from the program's semantics.
 -- The stack pointer is a register of the address's width, which Decompile
 -- lets splitPointers split; a call by the convention reads it (where its
 -- callee's frame starts) though it is not among the call's arguments.
@@ -650,7 +650,7 @@ propDseSpCall = counterexample (intercalate "\n" (map show out)) (any setsSp (ta
 -- another variable, live after the call, was dropped, and the variable read
 -- as it was before the call. No call dse sees in Decompile has one (they
 -- come with splitPointers, after the last dse); found when the proofs'
--- semantics was made to set a call's results (plan 0.16).
+-- semantics was made to set a call's results.
 propDseOwnResult :: Property
 propDseOwnResult = counterexample (intercalate "\n" (map show out)) (any givesR1 out)
   where
@@ -665,7 +665,7 @@ propDseOwnResult = counterexample (intercalate "\n" (map show out)) (any givesR1
 -- other bits as they were: a read of the whole after it merges the part's
 -- new bits in. 'separate' held such a part as both variables' (the rule for
 -- a part clobbered with its whole), so the whole's variable was read, its
--- low bits from before the call. Found proving 'separate' (plan 0.16).
+-- low bits from before the call. Found proving 'separate'.
 propSepClobberPart :: Property
 propSepClobberPart = counterexample (intercalate "\n" (map show out)) (any setsR0 (dropWhile (not . isCall) out))
   where
@@ -678,7 +678,7 @@ propSepClobberPart = counterexample (intercalate "\n" (map show out)) (any setsR
 -- call, each whole holds its parts' newest bits and each part its own.
 -- 'separate' merged only what the call's target and arguments read, so the
 -- helper saw r0 without the r0l written just before. Found proving
--- 'separate' (plan 0.16).
+-- 'separate'.
 propSepOwnCall :: Property
 propSepOwnCall = counterexample (intercalate "\n" (map show out)) (any setsR0 (takeWhile (not . isCall) out))
   where
@@ -692,8 +692,7 @@ propSepOwnCall = counterexample (intercalate "\n" (map show out)) (any setsR0 (t
 -- whole's newest bits. 'separate' synced only what the annotation read, so
 -- the callee was given r0l as it was before r0 was written (C28x, a call
 -- through a table annotated XAR4 to a function taking AR4). Found by the
--- counterexample tests of the call semantics with a pointer to a function
--- (plan 0.16, the audit, 51_fnptr_chain).
+-- counterexample tests of the call semantics with a pointer to a function.
 propSepMissingParam :: Property
 propSepMissingParam = counterexample (intercalate "\n" (map show out)) (any setsR0l (takeWhile (not . isCall) out))
   where
@@ -879,7 +878,7 @@ changeOne (c : cs) = maybe ((c :) <$> changeOne cs) (\c' -> Just (c' : cs)) (inC
     inArms ((ls, b) : arms) = maybe (((ls, b) :) <$> inArms arms) (\b' -> Just ((ls, b') : arms)) (changeOne b)
 
 -- ---------------------------------------------------------------------------
--- framePass (plan 0.16, item 5, before its step 3 is proved): random code
+-- framePass (before its step 3 is proved): random code
 -- with a frame whose address never escapes, its slots read and written at
 -- widths that overlap, run before and after; the frame's memory is not
 -- seen (the slots become variables), all else is

@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The call rule's parameters and what liveness reads for them (plan 0.16,
--- item 4, decided 2026-12-24): a parameter a call gives that its
+-- The call rule's parameters and what liveness reads for them:
+-- a parameter a call gives that its
 -- annotation does not is read from its register at the call, and it is
 -- among the parameters liveness takes a call to read (Flow.FixCall's
 -- paramRegsRd): of a constant target, its signature's the annotation

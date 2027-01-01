@@ -4,7 +4,7 @@
 -- (Not --safe: it imports Anamorph.IR.Simplify; formal/check.sh refuses
 -- what --safe would.)
 --
--- The rules of bin and sel keep every value (plan 0.16, section 2):
+-- The rules of bin and sel keep every value:
 -- Bin o a b ⊑ bin f o a b, of operands of one width, and
 -- Sel c a b ⊑ sel f c a b. Each rule's rewrite is a lemma of
 -- Value.BinSem; here each stands behind its guard. As in Typing: a lemma a

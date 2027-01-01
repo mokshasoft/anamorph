@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a printed C statement does (plan 0.16, section 4, C6c, step 2): a
+-- What a printed C statement does: a
 -- statement of Anamorph.C.Stmt run in a C state, its expressions valued as
 -- Anamorph.C.Int says. A state is each variable's pattern, of its declared
 -- type, and the memory as Flow.Sem's (cells of cp + 1 bits): C's load is

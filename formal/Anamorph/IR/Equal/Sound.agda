@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.IR.Equal, which agda2hs compiles.)
 --
--- eqE and the operators' equalities say equal only of equal (plan 0.16,
--- section 4, C3: the structured C's check compares statements). Each
+-- eqE and the operators' equalities say equal only of equal (the structured
+-- C's check compares statements). Each
 -- proof matches on the function's view (Anamorph.IR.Equal.Views).
 module Anamorph.IR.Equal.Sound where
 

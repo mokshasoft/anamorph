@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3's link, the jumps out (plan 0.16 §3, D8): a run that
+-- framePass step 3's link, the jumps out: a run that
 -- leaves its function jumps to a target its terminators name (or to its
 -- entry, where that is no block). Where each such target passes ok
 -- (Slots.closedTo), so does the one a run jumps to.

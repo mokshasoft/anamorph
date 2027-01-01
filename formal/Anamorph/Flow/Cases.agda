@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The check of a switch made from tests (plan 0.16, section 3;
--- core/Disasm/Decompile/Cases.hs finds it). Cases.hs gives, for a block
+-- The check of a switch made from tests (core/Disasm/Decompile/Cases.hs finds
+-- it). Cases.hs gives, for a block
 -- (the root) whose end tests a value x, the switch on x its region of
 -- tests is; this checks it, and gives the blocks with the root ending in
 -- the switch (and dse's of them), or nothing.

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep's lemmas, which agda2hs compiles.)
 --
--- A store into a slot's variable (plan 0.16, framePass's step 3a): the
+-- A store into a slot's variable: the
 -- variable's bits but k from sh (Sep's mask), or'ed with the value moved
 -- to sh, is the variable with those bits replaced (`insert`).
 -- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)

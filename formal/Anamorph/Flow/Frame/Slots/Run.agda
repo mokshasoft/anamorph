@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3a, a function's run (plan 0.16, "How step 3 is
--- built"): from related states, a run of the checked blocks has a run of
+-- framePass's step 3a, a function's run:
+-- from related states, a run of the checked blocks has a run of
 -- their rewrites, the same events, ending alike (a return's values the
 -- same). What the run must give is said of the run itself: each access,
 -- at the state it is made in, as Acc says (the stack discipline).

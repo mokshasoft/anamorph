@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- Syncing every view (plan 0.16, section 3): before a call to the
+-- Syncing every view: before a call to the
 -- function's own convention, which may read any register, Sep.syncAll
 -- merges the newer parts into their wholes and copies the parts the wholes
 -- hold back out; after it both worlds agree on every register.

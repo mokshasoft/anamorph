@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3's composition (plan 0.16 §3): what a run gives of each
+-- framePass step 3's composition: what a run gives of each
 -- call (RunAcc's AccR of a function of (1), Stale's AvR of one of (2)),
 -- from what it gives of a smaller predicate and what the program's check
 -- gives of each call statement of the function's blocks. A call a run

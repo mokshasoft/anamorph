@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's premises of the model (plan 0.16, section 3): what
+-- framePass's premises of the model: what
 -- Pipeline/FrameWhole.agda asks of the register files, from what they
 -- are (Pipeline/Model.agda's Files: each function's file the model's
 -- rows with the widths of its table, the table its versions', checked

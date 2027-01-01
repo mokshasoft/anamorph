@@ -4,7 +4,7 @@
 -- (Not --safe: it imports Anamorph.IR.Simplify; formal/check.sh refuses
 -- what --safe would.)
 --
--- The rules of conditions keep every value (plan 0.16, section 2):
+-- The rules of conditions keep every value:
 -- Not a ⊑ notE f a and Logic o a b ⊑ logicE f o a b, of one-bit operands.
 -- && and || read their second operand only where the first does not
 -- decide, so a rule may not read what the original did not: where it

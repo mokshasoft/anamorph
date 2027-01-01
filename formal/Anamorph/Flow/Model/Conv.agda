@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a call may change, of the model (plan 0.16, item 6): where the
+-- What a call may change, of the model: where the
 -- configuration's clobbers are Model's clobbersOf and the model's
 -- caller-save registers meet neither the stack pointer nor sp0 (keptOk,
 -- asked of every model in test/Regs.hs), no call's writes reach them:

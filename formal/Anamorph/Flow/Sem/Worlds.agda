@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The passes' premises of the world, proved of the program's calls (plan
--- 0.16, section 3, the whole program, item 2): foldTemps's (`FoldWorld`,
+-- The passes' premises of the world, proved of the program's calls:
+-- foldTemps's (`FoldWorld`,
 -- `OwnWorld`), from what a call depends on (Sem.CallDep). What is left is
 -- of the configuration: a call reads the stack pointer and sp0
 -- (`callReadsOf`), and they are among the machine's registers (`lcAll`).

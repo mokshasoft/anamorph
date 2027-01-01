@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3's link, its premises of names (plan 0.16 §3): of a
+-- framePass step 3's link, its premises of names: of a
 -- configuration the register model's (cfg ≡ liveCfgOf md p, as
 -- Pipeline/Model's OfModel), where the extracted check passes
 -- (progSlotsOk: no name of ns a slot's, no region of (1) named as one of

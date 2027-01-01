@@ -4,7 +4,7 @@
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
 -- An expression that reads no memory has its value from the registers
--- alone (plan 0.16, section 3): a store keeps the bindings of such.
+-- alone: a store keeps the bindings of such.
 module Anamorph.Flow.Prop.Mem where
 
 open import Data.Nat.Base using (ℕ)

@@ -157,6 +157,11 @@ class Hexagon:
     # high byte (bugs/llvm/hexagon-loop-idiom-crc16), and no option turns
     # that off alone: C that got one is compiled without LLVM's passes.
     cc_bug = ('pmpyw', ['-Xclang', '-disable-llvm-passes'])
+    # And it puts two loads whose values nobody reads in one packet though
+    # their registers overlap (r0 and r1:0), which the CPU refuses
+    # (bugs/llvm/hexagon-packet-same-register): C that got a packet LLVM's
+    # own disassembler does not know is compiled without packets.
+    cc_bad_packet = (['llvm-objdump', '-d'], '<unknown>', ['-mno-packets'])
 
 
 ARCHS = {'x86': X86, 'arm': Arm, 'a32': A32, 'hexagon': Hexagon}
@@ -348,7 +353,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         sigs += [l.rstrip(';') + ';' for l in t.splitlines() if re.match(r'^(void|uint\d+_t|float|double|fw_ret) sub_[0-9a-f]+\(.*\);?$', l)]
     structs = struct_defs(bodies)
     dec_c = '#include "dec/image.h"\n\n' + '\n'.join(bodies)
-    # the program's stack, where a frame's address escapes (plan 0.16, item 5)
+    # the program's stack, where a frame's address escapes
     if os.path.exists(os.path.join(d, 'dec', 'stack.c')):
         dec_c += '\n' + open(os.path.join(d, 'dec', 'stack.c')).read()
     open(os.path.join(d, 'dec.c'), 'w').write(dec_c)
@@ -376,6 +381,16 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
+    if hasattr(arch, 'cc_bad_packet'):
+        objdump, unknown, around = arch.cc_bad_packet
+        rc, code, e = sh([*objdump, 'dec.o'], cwd=d)
+        if rc:
+            return fail('dec-compile', f'{objdump[0]}: {e}')
+        if unknown in code:
+            rc, _o, e = sh([*cc_dec, *around, '-fstack-usage', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+            if rc:
+                return fail('dec-compile', e)
+            res['msg'] = ' '.join([res.get('msg', ''), '(compiled around a bug of the compiler: a packet the CPU refuses)']).strip()
     rc, _o, e = sh([*arch.cc, '-O1', '-w', '-DDEC', *arch.link_dec, 'dec.o', 'harness.c',
                     '-o', 'dec.exe', *defs, '-lm'], cwd=d)
     if rc:
@@ -475,7 +490,7 @@ def stack_usage(path):
 
 
 def stack_growth(d, funcs, red_zone=0):
-    """The stack metric (plan 0.16, section 4, stack space): each function
+    """The stack metric: each function
     whose recompiled frame is larger than the original's by more than a
     tolerance (16 bytes, or a quarter), as (name, original, recompiled);
     the original's counted with the ABI's red zone, which a leaf uses

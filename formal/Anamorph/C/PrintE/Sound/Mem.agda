@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The expression printer's loads (plan 0.16, section 4, C6b and C6c):
+-- The expression printer's loads:
 -- Anamorph.C.PrintE.Sound.Top's cases of a load, each from the induction
 -- hypotheses of the address's parts (TopBase's IHF, SubIH, IxIH), so out
 -- of Top's induction.

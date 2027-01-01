@@ -1,6 +1,6 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- | The trusted list, at its edges (plan 0.16, section 2): GHC computes each
+-- | The trusted list, at its edges: GHC computes each
 -- primitive of formal/agda2hs.yaml on a few edge cases (both signs, by 0,
 -- around 2^32, 2^63 and 2^64) and writes an Agda module that says, for each,
 -- that the Agda definition gives the same (by refl). formal/check.sh writes

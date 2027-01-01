@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Live, which agda2hs compiles.)
 --
--- dse, sound (plan 0.16, section 3): what a function's blocks do, run from
+-- dse, sound: what a function's blocks do, run from
 -- a state, what dse makes of them does from the same state: the same calls
 -- in the same order, and it ends the same way, in a state that agrees on
 -- what is seen there (at a return lcAtRet, else lcAll; all of memory).

@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Control, which agda2hs compiles.)
 --
--- The passes on the control flow refine what a function means (plan 0.16,
--- section 3): every run of the input from an address is a run of the
+-- The passes on the control flow refine what a function means:
+-- every run of the input from an address is a run of the
 -- output from there, with the same calls and the same end. Two bodies are
 -- alike (Like) where block by block they have the same start and
 -- statements and the second's end goes wherever the first's does; then

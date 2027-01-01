@@ -1,8 +1,8 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- The rules of the comparisons and the widths keep every value (plan
--- 0.16, section 2): a comparison of a value with itself or with 0,
+-- The rules of the comparisons and the widths keep every value:
+-- a comparison of a value with itself or with 0,
 -- ZExt, SExt and Trunc of one another, a narrowed value widened back as
 -- masks, Inv of a choice of two constants, and resize at every pair of
 -- widths.

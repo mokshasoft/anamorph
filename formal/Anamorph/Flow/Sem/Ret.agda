@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- A return, in the program's semantics (plan 0.16, section 3, the whole
--- program): what it gives the caller at a name it wholly covers depends on
+-- A return, in the program's semantics:
+-- what it gives the caller at a name it wholly covers depends on
 -- the values it returns alone; and a run that returns ends at one of the
 -- blocks' returns.
 module Anamorph.Flow.Sem.Ret where

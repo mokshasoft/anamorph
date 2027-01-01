@@ -4,8 +4,8 @@
 -- (Not --safe: it imports Anamorph.IR.EvalI; formal/check.sh refuses what
 -- --safe would.)
 --
--- The evaluator that runs gives what the model gives (plan 0.16, section
--- 2): on every typed expression, Anamorph.IR.EvalI's evalI, on a machine
+-- The evaluator that runs gives what the model gives:
+-- on every typed expression, Anamorph.IR.EvalI's evalI, on a machine
 -- that answers as the model's machine does, is Anamorph.IR.Eval's eval, the
 -- natural numbers read as integers. So what is proved about the model holds
 -- of the compiled code, the primitives of Anamorph.Prim being GHC's

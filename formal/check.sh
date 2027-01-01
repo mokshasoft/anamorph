@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Jonas Claeson
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# formal/check.sh: the proofs (plan 0.16). Each root module below is checked
+# formal/check.sh: the proofs. Each root module below is checked
 # by agda2hs, which type-checks it (the proofs) and writes what is marked
 # COMPILE as Haskell into hs/ beside its library, the primitives of
 # Anamorph.Prim rewritten to GHC's by agda2hs.yaml; GHC then checks that

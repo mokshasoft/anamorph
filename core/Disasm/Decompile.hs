@@ -269,7 +269,7 @@ decompileAs form isa img notes entries = snd <$> decompileInSteps form isa img n
 decompileInSteps :: Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
 decompileInSteps = decompileInStepsB False
 
--- | 'decompileInSteps', with @--no-object-bounds@ or not (plan 0.16, G3):
+-- | 'decompileInSteps', with @--no-object-bounds@ or not:
 -- without, a pointer into a frame is taken to stay in its object, except
 -- in the callers of a stack walker named in the notes.
 decompileInStepsB :: Bool -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -370,7 +370,7 @@ decompileFrom prog0 form isa img notes entries = case isaSem isa of
 -- indirect call any slot of the frame (a direct call's stack arguments are
 -- explicit). Without the stack pointer, dse took a write of it before a
 -- call, read by no statement after, as dead (found proving the call
--- premises from the program's semantics, plan 0.16).
+-- premises from the program's semantics).
 -- | What a call reads besides its arguments, for splitPointers (as
 -- 'callReadsOf'): the stack pointer and sp0, where its callee's frame
 -- starts (sp0 at the stack pointer's width); an indirect one, any slot of
@@ -481,7 +481,7 @@ decompileWith isa sem img valid prog entry =
       -- longer reached: proved (formal/Anamorph/Flow/Pipeline.agda's
       -- preVersion); the analysis gives what each switch keeps
       bs2r     = map blockB (FX.fixBlocks sigsU (map blockU bs2p))
-      -- each target's parameters, as the semantics gives a call them (plan 0.16, item 4)
+      -- each target's parameters, as the semantics gives a call them
       sigsU    = progSigsU rm prog
       bs2      = map blockB (PL.preVersion (AC.liveCfgOf (modelCfgA rm unitBits) (AC.progFn progBase sigsU (fnCfgA (liveCfg rm bs2r))))
                                (toInteger entry) (boundKept rm entry bs2r) (map blockU bs2r))
@@ -498,7 +498,7 @@ decompileWith isa sem img valid prog entry =
              , not (M.member r locals), r `notElem` frSaved frame ]
          ++ (if callersKnown then drop 1 rets else [ r | r <- take 1 (rmRetRegs rm), not (any (rmFloatReg rm) rets) ]))
       -- what code the function cannot see may read: the machine's
-      -- registers, every one (the program's, plan 0.16: each function's
+      -- registers, every one (the program's: each function's
       -- analysis names at least them, Sem.CfgTr's allA), and the frame,
       -- never the core's own variables (a repeated load's register, a
       -- flag's copy); always the stack pointer and sp0, which a callee or
@@ -542,7 +542,7 @@ decompileWith isa sem img valid prog entry =
       localsP  = M.mapKeys printedName locals
       -- every version of the function at one width per name, the machine's
       -- registers at the model's: the register file the passes are proved
-      -- over gives each name one (plan 0.16, item 6)
+      -- over gives each name one
       versions = regionsV : frRewritten frame : map (map blockU) [ann, frAtEntry frame, frBlocks frame, bs1, bs2p, bs2, bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5, bsD6, bsD, bsW]
       -- (and step 3's regions, each its variable at its width, used or not:
       -- the file gives every one of them a width, step 3's link's fitsV)
@@ -687,8 +687,8 @@ decompileWith isa sem img valid prog entry =
             [array, sp0] -> Right (array, addrT ++ " stack_sp" ++ drop (length (addrT ++ " sp0")) sp0)
             _            -> Left "its frame is not known"
         where addrT = ctype (rmAddrBits rm)
-      -- The program's stack is the shared stack, laid out as the machine's
-      -- (plan 0.16, item 5): the stack pointer on entry is what the caller
+      -- The program's stack is the shared stack, laid out as the machine's:
+      -- the stack pointer on entry is what the caller
       -- set (each call is told its callee's), a frame whose address escapes
       -- is there, and every other frame's slots are C variables.
       sharedDecl

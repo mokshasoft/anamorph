@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The same blocks in two worlds (plan 0.16, section 3, the whole program):
+-- The same blocks in two worlds:
 -- where a pass's check fails it keeps its input, and the input runs in the
 -- input's world, what is kept in the output's. From states the same, a run
 -- in the one is a run in the other, seen alike, ending in states the same,

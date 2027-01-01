@@ -3,7 +3,7 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- The evaluator that runs (plan 0.16, section 2, "fold evaluates"):
+-- The evaluator that runs:
 -- core/Disasm/IR/Typed/Eval.hs case by case, on Integer, over the
 -- primitives of Anamorph.Prim, compiled by agda2hs. The simplifier's `fold`
 -- runs it on closed expressions. Anamorph.IR.EvalI.Model proves it gives

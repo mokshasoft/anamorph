@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What the structured C of a function means (plan 0.16, section 4, C2),
+-- What the structured C of a function means,
 -- CompCert's Clight's way: a state is a position (Anamorph.C.Cont's Pos:
 -- the statements left and a continuation, what follows them: the rest of
 -- a list, a loop to go round again, a switch to leave; or a condition

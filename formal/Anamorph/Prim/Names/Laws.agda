@@ -4,7 +4,7 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- What is a member of a set of names made by each operation of
--- Anamorph.Prim.Names (plan 0.16, section 3): the only facts about them the
+-- Anamorph.Prim.Names: the only facts about them the
 -- proofs use, so that they hold of Data.Set's as well.
 module Anamorph.Prim.Names.Laws where
 

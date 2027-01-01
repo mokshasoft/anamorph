@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The printer's other forms of plan 0.16's port (section 4, C6b): x >> k
+-- The printer's other forms: x >> k
 -- of an exact operand in its own type (shrK), x >> k of a signed operand
 -- kept where it already is one (asSigned), division in the operands'
 -- common type, signed comparisons of operands kept where both fit.

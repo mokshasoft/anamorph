@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- A register model's views (plan 0.16, item 6): its registers with named
+-- A register model's views: its registers with named
 -- parts, each row a whole and its parts from the low bits up. What
 -- overlaps what, what a write wholly overwrites and what parts exactly
 -- make a register up are computed from the rows here, extracted, so
@@ -111,7 +111,7 @@ rowsOk regAt rs = distinct (namesOf rs) && all (rowOk regAt) rs
 {-# COMPILE AGDA2HS rowsOk #-}
 
 -- ---------------------------------------------------------------------------
--- One width per name (plan 0.16, item 6, step 4). A function's register
+-- One width per name. A function's register
 -- file gives each of its names one width: the machine's for a machine
 -- register, else the one its code uses it at, in every version of the
 -- function the passes make. Checked as the passes run: every register the

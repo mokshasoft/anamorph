@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a tail call returns, in every version of the pipeline (plan 0.16,
--- section 3, item 4): each pass's link takes that a function's tail call
+-- What a tail call returns, in every version of the pipeline:
+-- each pass's link takes that a function's tail call
 -- returns at least what the function returns (SameLink's TailSub), of the
 -- pass's input. No step names a target its input did not
 -- (Pipeline.Targets, Control.Targets), so every version's targets are the

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a program means (plan 0.16, section 3, the whole program, item 1):
+-- What a program means:
 -- its functions, a call to one of them running its blocks, a call outside
 -- it an event whose effect is the environment's within the ABI.
 --
@@ -115,7 +115,7 @@ record Env (cp : ℕ) : Set where
     ext-cong : ∀ tv avs s μ μ′ → (∀ a → μ a ≡ μ′ a)
              → (HT.fst (ext tv avs s μ) ≡ HT.fst (ext tv avs s μ′)) × (∀ a → HT.snd (ext tv avs s μ) a ≡ HT.snd (ext tv avs s μ′) a)
     -- memory of cells it leaves of cells (the machine's memory holds
-    -- cells: plan 0.16, framePass step 3's link, an external call)
+    -- cells)
     ext-bytes : ∀ tv avs s μ → (∀ a → μ a ≡ + mod2 (suc cp) (μ a)) → ∀ a → HT.snd (ext tv avs s μ) a ≡ + mod2 (suc cp) (HT.snd (ext tv avs s μ) a)
 open Env public
 
@@ -130,8 +130,7 @@ slotOffOf : Name → Maybe ℤ
 slotOffOf n = HM.maybe nothing just (nameOff n)
 
 -- A call's slot arguments, each in its slot from the callee's entry stack
--- pointer (of w bits), as the machine's caller leaves them (plan 0.16, step
--- 3's link, 2).
+-- pointer (of w bits), as the machine's caller leaves them.
 putSlotsW : ℕ → ℕ → ℕ → List Reg → List ℕ → (ℕ → ℤ) → (ℕ → ℤ)
 putSlotsW cp w s (g ∷ gs) (v ∷ vs) μ = maybeD (λ o → storeAt cp (bits (regW g)) (mod2 w (+ s ℤ.+ o)) v (putSlotsW cp w s gs vs μ)) (putSlotsW cp w s gs vs μ) (slotOffOf (regName g))
 putSlotsW cp w s (g ∷ gs) []       μ = μ

@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The passes on the control flow, for one function of the program (plan
--- 0.16, section 3, the whole program, item 3): their theorems as linking
+-- The passes on the control flow, for one function of the program:
+-- their theorems as linking
 -- asks them (`FunSim`, Sem.SameLink's relations), each from its theorem in
 -- one world (Control.Sim) by `one-world`.
 module Anamorph.Flow.Control.Link where

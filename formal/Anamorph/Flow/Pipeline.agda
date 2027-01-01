@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The passes of one function in the order Decompile.hs runs them (plan
--- 0.16, section 3, item 4: the pipeline theorem is of the code that runs).
+-- The passes of one function in the order Decompile.hs runs them (the
+-- pipeline theorem is of the code that runs).
 -- The analyses' choices are inputs (each configuration, separation's):
 -- untrusted, as each pass is proved for any. A pass that reads a return
 -- through what is live runs where its input passes check (1) and the
@@ -102,7 +102,7 @@ midVersions = midVersionsWith realPasses
 {-# COMPILE AGDA2HS midVersions #-}
 
 -- ---------------------------------------------------------------------------
--- casesFromTests's driver (Cases.hs's loop, plan 0.16 item 4): at each
+-- casesFromTests's driver (Cases.hs's loop): at each
 -- block, in order, where the analysis finds a switch to look for (`pick`,
 -- of what it knows of the blocks, `look`: an input, untrusted), the
 -- step, where its input passes the guard (the rows well formed and check

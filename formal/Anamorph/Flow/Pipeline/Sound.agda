@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The pipeline theorem, of its steps from propagation to splitPointers
--- (plan 0.16, section 3, item 4): of the code that runs
+-- The pipeline theorem, of its steps from propagation to splitPointers:
+-- of the code that runs
 -- (Prop.propagateModes, Flow.FixCall's fixBlocks, Pipeline.preVersion, midVersions, tailVersions, websTry,
 -- which Decompile.hs calls), each function with the configurations of its
 -- entry. Each version is a program, each a map

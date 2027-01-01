@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- separate, for the whole program (plan 0.16, section 3, the whole program,
--- item 3): its input runs on the machine's register file, whose views
+-- separate, for the whole program:
+-- its input runs on the machine's register file, whose views
 -- overlap, its output on the variables', each name its own (Sem.Link's
 -- Link2). Separation's world premise (SepWorld) is proved of the
 -- program's calls at each depth from linking's: a call is given its

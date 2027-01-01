@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- A call's arguments, by its target's signature (plan 0.16, section 3,
--- item 4, decided 2026-12-24). A target that has a signature is given
+-- A call's arguments, by its target's signature.
+-- A target that has a signature is given
 -- each parameter, in the signature's order: the annotated argument's
 -- value where the call has one of that register, else the register's at
 -- the call; and the stack arguments (`stk.`, `@sp`) as annotated

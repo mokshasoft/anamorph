@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it is compiled by agda2hs.)
 --
--- The passes on the control flow (plan 0.16, section 3), ported from
+-- The passes on the control flow, ported from
 -- core/Disasm/Decompile/Flow.hs as they were: a condition that is constant
 -- is no branch (constBranches), a jump to a block that only jumps goes on
 -- (threadJumps), a branch to a block that only branches is one condition

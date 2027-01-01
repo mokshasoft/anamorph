@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- dse, for one function of the program (plan 0.16, section 3, the whole
--- program, item 3): its theorem as linking asks it (`FunSim`), from
+-- dse, for one function of the program:
+-- its theorem as linking asks it (`FunSim`), from
 -- Live.Dse's, which holds up to what is live (`match-world`); given check
 -- (1), what a return's values read kept, and that the function's calls
 -- meet liveness's premise in the output program (Sem.CallSpecs).

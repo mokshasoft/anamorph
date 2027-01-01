@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's first step keeps the meaning of the whole program (plan
--- 0.16, section 3, "framePass into the chain"): Rets.agda's `retsAnn`
+-- framePass's first step keeps the meaning of the whole program:
+-- Rets.agda's `retsAnn`
 -- gives each return the function's results, each its own register. A run
 -- of the blocks is a run of the blocks it makes, a return of `xs` one of
 -- the results and `xs` (`ann-runs`); and what the caller is given is the

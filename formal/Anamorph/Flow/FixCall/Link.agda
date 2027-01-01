@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- fixCall of the whole program (plan 0.16, section 3, item 4): each
+-- fixCall of the whole program: each
 -- function's runs are the fixed blocks' runs in the same world
 -- (FixCall.Sound's `runs-fix`), so every function keeps its meaning and,
 -- by Sem.SameLink, the program does.

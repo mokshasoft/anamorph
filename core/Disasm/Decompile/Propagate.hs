@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | Copy and constant propagation, on the typed IR: compiled from Agda
--- (formal/Anamorph/Flow/Prop.agda, plan 0.16, section 3), where what it
+-- (formal/Anamorph/Flow/Prop.agda), where what it
 -- does is written and proved. This gives it the register model and turns
 -- the blocks over.
 module Disasm.Decompile.Propagate

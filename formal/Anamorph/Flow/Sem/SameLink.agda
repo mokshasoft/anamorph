@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Linking for the passes that keep a call as it is (plan 0.16, section 3,
--- the whole program): at a call the two states are the same and so are the
+-- Linking for the passes that keep a call as it is:
+-- at a call the two states are the same and so are the
 -- arguments; at an entry and after a call, the same; at a return, the same
 -- on what the function returns and on memory. The call rule's half of the
 -- linking theorem is proved here, once (`enterR`, `leaveR`, `extR`,

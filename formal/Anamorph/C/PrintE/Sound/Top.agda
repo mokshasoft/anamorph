@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The expression printer is right, assembled (plan 0.16, section 4, C6b):
+-- The expression printer is right, assembled:
 -- where the C variables hold the registers' values and int has 2 to 32
 -- bits, what prD prints of a typed expression the IR evaluates to x, where
 -- its low n bits are wanted, means x modulo 2^n (Anamorph.C.PrintE.Sound's

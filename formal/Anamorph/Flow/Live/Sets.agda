@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Live, which agda2hs compiles.)
 --
--- What is a member of the sets liveness makes (plan 0.16, section 3):
+-- What is a member of the sets liveness makes:
 -- killAll, readsE, anyLive, the halves of expandLive.
 module Anamorph.Flow.Live.Sets where
 

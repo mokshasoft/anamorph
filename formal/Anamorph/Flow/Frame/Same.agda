@@ -4,7 +4,7 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- framePass's code reads its configuration through three of its fields
--- alone (plan 0.16, section 3): the returns' check, a name's register
+-- alone: the returns' check, a name's register
 -- and overlaps (Frame/Rets.agda); step 1, the overlaps and what a call
 -- clobbers (Frame/Sp.agda). So two configurations alike there give the
 -- same output (`framePassA-same`): Frame.hs's (the model's, no

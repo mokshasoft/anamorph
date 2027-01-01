@@ -3,7 +3,7 @@
 {-# OPTIONS --safe #-}
 -- Laws of andN, orN and xorN, each a law of Bool at every bit
 -- (Anamorph.Word.Bits), and of them with masks: what the simplifier's
--- bitwise rules need (plan 0.16, section 2).
+-- bitwise rules need.
 module Anamorph.Word.BitLaws where
 
 open import Data.Bool.Base using (Bool; true; false; _∧_; _∨_; _xor_; not; if_then_else_)

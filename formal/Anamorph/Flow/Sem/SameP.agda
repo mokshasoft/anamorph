@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The same blocks in two worlds from states the same where P holds (plan
--- 0.16, section 3, the whole program): Sem.Same with "every name" made
+-- The same blocks in two worlds from states the same where P holds:
+-- Sem.Same with "every name" made
 -- "every name P holds of". A write keeps it (a register file's write
 -- changes each name from that name alone), an expression that reads only
 -- such names has the same value, and each call does that (from states

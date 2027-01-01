@@ -4,7 +4,7 @@
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
 -- A variable written (Prop.agda's writeVar: a flag's copy, or its value
--- saved) keeps what is given (plan 0.16, section 3): run in the second
+-- saved) keeps what is given: run in the second
 -- state, x := e, with e what the flag's register holds in the first, leaves
 -- the bindings that do not read x as they were and binds the flag to x.
 module Anamorph.Flow.Prop.Copy where

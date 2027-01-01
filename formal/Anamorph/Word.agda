@@ -2,7 +2,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- Words of w bits: the values of the IR (plan 0.16, section 1).
+-- Words of w bits: the values of the IR.
 --
 -- A value of width w is a natural number in [0, 2^w), as in
 -- core/Disasm/IR/Typed/Eval.hs, and every operation here is written the way

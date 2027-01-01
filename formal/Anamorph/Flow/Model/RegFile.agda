@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- A register file built from a model's rows (plan 0.16, item 6), its
+-- A register file built from a model's rows, its
 -- laws proved: the semantics' `RegFile` is then a theorem of each model,
 -- not a premise. A name has a width: a machine register's is the model's,
 -- another name's the function's (`W`). A state that can be holds each

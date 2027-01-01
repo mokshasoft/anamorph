@@ -3,8 +3,8 @@
 --
 -- (Not --safe: Anamorph.C.Syntax is compiled by agda2hs.)
 --
--- Laws of C's integers (Anamorph.C.Int), for the printer's proof (plan
--- 0.16, section 4, C6b): a number a type holds is kept by its conversion
+-- Laws of C's integers (Anamorph.C.Int), for the printer's proof:
+-- a number a type holds is kept by its conversion
 -- there (so by a cast), and an operation whose result the type holds is
 -- defined. (Of types of one bit or more: every C type.)
 module Anamorph.C.IntLaws where

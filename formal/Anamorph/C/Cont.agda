@@ -3,8 +3,8 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- The continuations of the structured C's meaning (plan 0.16, section 4,
--- C2: Anamorph.C.Sem), and what a step computes of them: where a label
+-- The continuations of the structured C's meaning (Anamorph.C.Sem), and what
+-- a step computes of them: where a label
 -- is (Clight's find_label), where a break and a continue go, the arm a
 -- switch picks, the steps that read nothing of the machine's state
 -- (next). Compiled, for the structurer's check (C4) and the tree's
@@ -114,7 +114,7 @@ retArgs rs = map (λ r → MkArg (resReg r) (RegE (resVar r))) rs
 {-# COMPILE AGDA2HS retArgs #-}
 
 
--- A position in the function's run (C2's states but the machine's): the
+-- A position in the function's run (C.Sem's states but the machine's): the
 -- statements left and their continuation, or a condition being decided
 -- with where each outcome goes (CompCert's Clight decides a condition in
 -- one step; here part by part, so a block of the IR that begins inside a

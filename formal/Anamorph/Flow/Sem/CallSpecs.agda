@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Liveness's premise on a call (`CallSpec`), proved of the program's calls
--- (plan 0.16, section 3, the whole program, item 2): from states that agree
+-- Liveness's premise on a call (`CallSpec`), proved of the program's calls:
+-- from states that agree
 -- on what the call reads and on memory, a call gives states that agree
 -- where it was so before, and on what it changes all of and its results.
 -- What is left of the premise is of the configuration, for each call: the

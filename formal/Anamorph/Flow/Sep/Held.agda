@@ -3,8 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- The holders after each change separating makes to them (plan 0.16,
--- section 3).
+-- The holders after each change separating makes to them.
 module Anamorph.Flow.Sep.Held where
 
 open import Haskell.Prelude hiding (Eq)

@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- Writing a part of a register (plan 0.16, item 6): the bits [o, o + w)
+-- Writing a part of a register: the bits [o, o + w)
 -- of x replaced by v's low w bits, the rest x's. Its laws, from the bits.
 module Anamorph.Word.Insert where
 

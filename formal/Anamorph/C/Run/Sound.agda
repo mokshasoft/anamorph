@@ -4,10 +4,10 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- The interpreter of the structured C (Anamorph.C.Run, RunC.hs's) takes
--- C2's steps (plan 0.16, section 4, C5): where the caller's statements and
+-- C.Sem's steps: where the caller's statements and
 -- values are Flow.Sem's (each statement it makes, Exec1's; each value,
 -- evalS's), each step it takes is a Step of Anamorph.C.Sem and each end a
--- Stop, so a run it finishes, its events and end, is a run of C2's.
+-- Stop, so a run it finishes, its events and end, is a run of C.Sem's.
 module Anamorph.C.Run.Sound where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing; ⊤; tt)
@@ -45,7 +45,7 @@ module RunSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
   open Run cfg F RF Wd
   module C = CSemCore cfg F RF Wd body
 
-  -- What an outcome of a step must be: a step of C2's, or an end of it
+  -- What an outcome of a step must be: a step of C.Sem's, or an end of it
   -- (a step with no meaning claims nothing).
   OutOk : CState → Out St Event → Set
   OutOk s (OGo p σ es)   = C.Step s es ⟪ p , σ ⟫
@@ -163,11 +163,11 @@ module RunSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
   step-or p σ (HP.Just p2) e = C.sNext e
   step-or p σ HP.Nothing   _ = step-at p σ
 
-  -- Each step the interpreter takes is C2's.
+  -- Each step the interpreter takes is C.Sem's.
   step-ok : ∀ p σ → OutOk ⟪ p , σ ⟫ (stepK body exe val p σ)
   step-ok p σ = step-or p σ (next body p) refl
 
-  -- What a run's end must be: a run of C2's (out of fuel, or no meaning,
+  -- What a run's end must be: a run of C.Sem's (out of fuel, or no meaning,
   -- claims nothing).
   EndsOk : CState → Ends St Event → Set
   EndsOk s (ERet xs σ evs) = C.Runs s evs (fRet xs σ)
@@ -187,7 +187,7 @@ module RunSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
   before-ok sp (EBad _)        _ = tt
   before-ok sp EFuel           _ = tt
 
-  -- Each run the interpreter finishes is C2's.
+  -- Each run the interpreter finishes is C.Sem's.
   mutual
     run-ok : ∀ n p σ → EndsOk ⟪ p , σ ⟫ (runK n body exe val p σ)
     run-ok Done     p σ = tt

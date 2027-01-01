@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass in the pipeline's chain (plan 0.16, section 3, "framePass
--- into the chain"): of the code that runs (Frame/Pass.agda's framePre,
+-- framePass in the pipeline's chain:
+-- of the code that runs (Frame/Pass.agda's framePre,
 -- which Frame.hs calls), the returns given the results (Rets/Link), the
 -- stack pointer's rewrite (Sp/Link) and dse by its guard (Pipeline/Dse),
 -- each a program map of the lifted functions and each a pass of

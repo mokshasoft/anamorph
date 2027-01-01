@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a tail call returns (plan 0.16, section 3, item 4): every pass's
+-- What a tail call returns: every pass's
 -- link takes that a function's tail call returns at least what the
 -- function returns (SameLink's TailSub), of the program before it. A run
 -- leaves its function only for its entry or a target a block's end names

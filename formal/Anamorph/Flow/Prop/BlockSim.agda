@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- A block propagated (plan 0.16, section 3): from where the relation
+-- A block propagated: from where the relation
 -- holds on entry, its statements give the same calls, its end goes to the
 -- same place, and the relation holds at the end, every flag in its
 -- variable, for the blocks after.

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Live, which agda2hs compiles.)
 --
--- Two states that agree on what is live (plan 0.16, section 3), and what
+-- Two states that agree on what is live, and what
 -- agreeing on the sets liveness makes gives: expandLive's halves give the
 -- register they make; readsE gives an expression's value.
 module Anamorph.Flow.Live.Agree where

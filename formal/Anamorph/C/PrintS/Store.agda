@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- A store, printed, run (plan 0.16, section 4, C6c, step 4): the IR's
+-- A store, printed, run: the IR's
 -- `*a = e` of w bits (Flow.Sem's xStore) and the C statement the statement
 -- printer gives for it (PrintS.prStore: to the place PrintE prints for a
 -- load from a), run in C states that hold what the IR states hold

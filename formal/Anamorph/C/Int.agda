@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.Syntax is compiled by agda2hs.)
 --
--- C's integers (plan 0.16, section 4, C6a): the expressions the printer
+-- C's integers: the expressions the printer
 -- writes, with C11's meaning (6.3.1, 6.5) where int has `ib` bits (16 or
 -- 32: the machine's). A value is its type and its bit pattern (a natural
 -- number below 2^bits, as Anamorph.Word's), its number the pattern read

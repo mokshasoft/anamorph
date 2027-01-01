@@ -3,7 +3,7 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- Equality of the structured C's parts (plan 0.16, section 4, C3): the
+-- Equality of the structured C's parts: the
 -- same tree, over Anamorph.IR.Equal's eqE. Written out per type, so that
 -- Anamorph.C.Equal.Sound proves each equal only when equal (its proofs
 -- match on the views scripts/views.py writes, Anamorph.C.Equal.Views).

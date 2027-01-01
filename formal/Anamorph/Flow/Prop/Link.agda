@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- Propagation, linked (plan 0.16, section 3, the whole program, item 4):
+-- Propagation, linked:
 -- its relations at the call rule's ends, and that the rule keeps them.
 --
 -- The output reads a kept flag's copy where the input reads the flag, and

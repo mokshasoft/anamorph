@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The C expressions the printer writes (plan 0.16, section 4, C6): their
+-- The C expressions the printer writes: their
 -- syntax, compiled, so that the printer (Agda) builds them and the
 -- Haskell prints their text. Their meaning is Anamorph.C.Int's.
 module Anamorph.C.Syntax where

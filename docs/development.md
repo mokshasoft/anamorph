@@ -308,15 +308,16 @@ unknown values stay visible, shapes not proven stay `goto`.
 
 Round trips at the last count:
 
-- **x86-64**: 60 programs × gcc/clang × -O0/-O1/-O2/-Os (488/488), three of
+- **x86-64**: 63 programs × gcc/clang × -O0/-O1/-O2/-Os (504/504), three of
   them with floats and doubles (SSE).
-- **ARM Thumb-2**: the same on an emulated Cortex-M3, which has no floats
-  (464/464); also used on real firmware.
-- **Hexagon**: the 60 programs by clang at four levels under qemu-hexagon
-  (240/240), with floats and doubles.
-- **TI C28x**: the same programs compiled by TI's compiler at four levels,
-  and two more with floats for its FPU, checked against the source
-  (244/244); also used on real firmware.
+- **ARM Thumb-2**: the same but the three with floats, on an emulated
+  Cortex-M3, which has none (480/480); also used on real firmware.
+- **ARMv7-A** (A32): the same but one in assembly (472/472).
+- **Hexagon**: 62 programs by clang at four levels under qemu-hexagon
+  (248/248), with floats and doubles.
+- **TI C28x**: 62 programs compiled by TI's compiler at four levels, two of
+  them with floats for its FPU, checked against the source (248/248); also
+  used on real firmware.
 
 The C28x round trip needs TI's C2000 compiler. It is unfree (TI's licence)
 and not part of this repository: the flake fetches it from TI, for this test
@@ -384,9 +385,11 @@ Haskell; run it after a change there and commit `formal/hs` with it.
   (`Anamorph.C.PrintE`, `Anamorph.C.PrintS`), against a semantics of the C
   subset that clang and Cerberus were run against
   (`tools/cint-agrees.py`, `cstmt-agrees.py`, `cctl-agrees.py`).
-- **Not proved:** the lifters and decoders, calls as printed, and any run
+- **Not proved:** that these three join into one theorem, from the lifted
+  program to the printed C; the lifters and decoders, calls as printed, and any run
   that reaches a value the manual leaves unspecified (plan 0.18); the frames plan 0.19 names; notes and `replace` (plan 0.17).
-- **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate
+- **`formal/README.md`** says where the meaning, the code and the proofs
+  are. **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate
   or a pragma that turns a check off fails `check.sh`.
 - **Checking cost.** Agda runs under a memory cap, and no module may take
   more than 60 s of its own. What makes one slow is mostly the application

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- The other statements, propagated (plan 0.16, section 3): a store keeps
+-- The other statements, propagated: a store keeps
 -- the bindings that read no memory, a call those of nothing it may
 -- change; run in the second state, what is given holds of the first state
 -- after the statement, and the calls seen are the same.

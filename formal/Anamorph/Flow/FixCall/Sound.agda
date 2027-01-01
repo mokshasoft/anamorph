@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- fixCall keeps each call's meaning (plan 0.16, section 3, item 4): a
+-- fixCall keeps each call's meaning: a
 -- call to a constant target with a signature, its annotation written by
 -- the signature (`fixArgs`), gives the callee the same registers and the
 -- same values (`callRegs`, `callVals`), so each run of a statement, and

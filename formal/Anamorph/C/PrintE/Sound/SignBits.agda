@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Word, compiled by agda2hs.)
 --
--- Two's complement bits of numbers in a half range (plan 0.16, section 4,
--- C6b): a number from -2^k to 2^k, as a pattern of V > k bits, is its low
+-- Two's complement bits of numbers in a half range:
+-- a number from -2^k to 2^k, as a pattern of V > k bits, is its low
 -- k bits and above them its sign, the same in every bit. &, | and ^ keep
 -- that shape, so their result read as a signed number is in the same half
 -- range, and its pattern at any width V > k is the operator's of theirs.

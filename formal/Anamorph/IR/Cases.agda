@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- A switch's cases (plan 0.16, section 3): where they send a value is one
+-- A switch's cases: where they send a value is one
 -- of their targets, and with the targets mapped, they send it to its image.
 module Anamorph.IR.Cases where
 

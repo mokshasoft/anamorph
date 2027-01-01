@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Live, which agda2hs compiles.)
 --
--- partOf (plan 0.16, section 3): of an expression made bit by bit (a
+-- partOf: of an expression made bit by bit (a
 -- register, a constant, and, or, xor, complement), the part at offset o
 -- and width w is an expression of width w whose value is those bits of the
 -- expression's value, where the part lies within it.

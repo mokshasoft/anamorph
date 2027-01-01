@@ -3,8 +3,8 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- An operator in its operands' own common type (plan 0.16, section 4,
--- C6b, Print.hs's choices in PrintE): where the conversions keep both
+-- An operator in its operands' own common type (Print.hs's choices in
+-- PrintE): where the conversions keep both
 -- numbers and the result fits, C computes the numbers' result exactly,
 -- with no undefined behaviour; its low bits are then the IR's.
 module Anamorph.C.PrintE.Sound.Nat where

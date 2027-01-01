@@ -1,4 +1,4 @@
--- framePass step 3's link (plan 0.16 §3): the callee's registers at a call
+-- framePass step 3's link: the callee's registers at a call
 -- of a function of (1), rg1 of Link/Entry.agda's Ent1. The output's
 -- callee is given the input's registers with each slot argument written:
 -- a slot argument reads as passed (room in its name in the callee's file),

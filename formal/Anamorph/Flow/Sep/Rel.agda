@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- What separating keeps (plan 0.16, section 3): a state of the machine,
+-- What separating keeps: a state of the machine,
 -- whose views overlap, and a state of the variables, where each name is its
 -- own, agree as the holders say. A part held by itself is its own
 -- variable's bits; held by the whole, the whole's bits at its place; held by

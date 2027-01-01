@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- Propagation's start (plan 0.16, section 3, the whole program): its
+-- Propagation's start: its
 -- output reads a kept flag's copy (flagVar) where the input reads the
 -- flag, so a run of the output starts from a state whose copies hold the
 -- flags (Theorem's InvF). A callee's entry leaves every name but its

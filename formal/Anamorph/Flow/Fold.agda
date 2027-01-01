@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- Folding a temporary into its only use (plan 0.16, section 3): Flow.hs's
+-- Folding a temporary into its only use: Flow.hs's
 -- foldTemps, ported close to it and compiled. @r = e; ...; x = f(r)@ becomes
 -- @x = f(e)@ where r is read there once and is dead after. What the proof
 -- (Fold/Sim) needs and the Haskell did not check is checked here too:

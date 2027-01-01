@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- What the copies before a statement leave bound (plan 0.16, section 3):
+-- What the copies before a statement leave bound:
 -- keepBut copies each flag whose binding the statement would drop, so a
 -- flag bound after them is bound to a name propagation makes, or to what
 -- the statement keeps. (So a flag the statement unbinds was copied, and is

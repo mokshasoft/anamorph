@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's step 3c (plan 0.16, G3): a store to memory that a later
+-- framePass's step 3c: a store to memory that a later
 -- store of the same bytes overwrites (the same address, read from no
 -- memory, the same width), with nothing between that reads memory, calls,
 -- runs an intrinsic, or writes a register the address reads, is dropped. A frame whose address escapes keeps its objects in memory

@@ -281,12 +281,12 @@ data LiveCfg = LiveCfg
                                              --   (stack slots holding its stack arguments)
   , lcResults :: SomeExpr -> S.Set String -> [SomeReg]  -- ^ results of a call used afterwards
   , lcUnit    :: Int                         -- ^ bits per address unit
-  , lcSigs    :: [(Integer, [UE.Reg])]       -- ^ each target's parameters (plan 0.16, item 4)
+  , lcSigs    :: [(Integer, [UE.Reg])]       -- ^ each target's parameters
   }
 
 -- | The register model and the 'LiveCfg', as the liveness compiled from
--- Agda takes them (formal/Anamorph/Flow/Live.agda, where it is proved; plan
--- 0.16, section 3). Each field is the function of the same name here.
+-- Agda takes them (formal/Anamorph/Flow/Live.agda, where it is proved). Each
+-- field is the function of the same name here.
 liveCfgA :: LiveCfg -> A.LiveCfg
 liveCfgA cfg = AC.liveCfgOf (modelCfgA (lcRm cfg) (lcUnit cfg)) (fnCfgA cfg)
 

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- An assignment, printed, run (plan 0.16, section 4, C6c, step 4): the
+-- An assignment, printed, run: the
 -- IR's `r := e` (Flow.Sem's xAssign) and the C statement the statement
 -- printer gives for it (PrintS.prSet), run in a C state (C.Exec's ExecS)
 -- that holds what the IR state holds, end in states that hold it again.

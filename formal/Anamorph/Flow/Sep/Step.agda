@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- Merging (plan 0.16, section 3): the statements separating puts before a
+-- Merging: the statements separating puts before a
 -- read of a whole keep the relation, and leave no part of a whole read
 -- newer than it.
 module Anamorph.Flow.Sep.Step where

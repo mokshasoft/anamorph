@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- A region of the frame as one number (plan 0.16, framePass's step 3a):
+-- A region of the frame as one number:
 -- its n bytes from A, little-endian (`regionV`). A load of k bytes from
 -- A + d inside it is its bits from 8d, 8k of them (`slice`); a store of k
 -- bytes there makes it the number with those bits replaced (`insert`); a

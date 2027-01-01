@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a key finds in the maps by address of Anamorph.Prim.Names (plan
--- 0.16, section 3), built from a list of values each with its key: the
+-- What a key finds in the maps by address of Anamorph.Prim.Names,
+-- built from a list of values each with its key: the
 -- facts the proofs use, which hold of Data.Map's fromList as well (the last
 -- value of a key is the one found).
 module Anamorph.Prim.Names.Maps where

@@ -65,7 +65,7 @@
         anamorph = hlib.dontCheck base;
 
         # The property tests, run in the build sandbox with the pinned tools.
-        # The proofs (formal/, plan 0.16): Agda's standard library and
+        # The proofs (formal/): Agda's standard library and
         # agda2hs's base, read by agda2hs from the store; formal/check.sh.
         agda2hs = pkgs.haskellPackages.agda2hs;
         agdaLibs = pkgs.writeText "anamorph-agda-libraries" ''

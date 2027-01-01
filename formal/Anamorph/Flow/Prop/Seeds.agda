@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- Every block propagated (plan 0.16, section 3): the seed propGo gives each
+-- Every block propagated: the seed propGo gives each
 -- block, and the end environments it has when it does; the blocks found by
 -- address; what the seeds agree on.
 module Anamorph.Flow.Prop.Seeds where

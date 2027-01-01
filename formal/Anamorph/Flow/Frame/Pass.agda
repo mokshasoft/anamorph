@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass as one function (plan 0.16, section 3, "framePass into the
--- chain"), of the steps proved each: every return given the function's
+-- framePass as one function,
+-- of the steps proved each: every return given the function's
 -- results (Rets.agda's `retsAnn`, checked: the semantics reads a
 -- return's arguments), the stack pointer's rewrite (step 1, Sp), dse
 -- (step 2) by the guard the pipeline's dse has (`kept`: every return gives the results, so dse's

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Jonas Claeson
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Anamorph.C.Run against C (plan 0.16, section 4, C7): the control.
+"""Anamorph.C.Run against C: the control.
 
 Random structured bodies of Anamorph.C.Tree (ifs; while, do-while, for(;;)
 and for loops; break, continue and their conditional forms; gotos to labels
@@ -10,7 +10,7 @@ further on; returns; switches whose arms fall through; conditions with &&,
 tools/cstmt-agrees.py makes, printed as C. Each body is the function f of a
 C program that prints the variables and arrays after f; it runs under
 clang with UBSan and, with --cerberus PATH, in Cerberus. Agda checks each
-answer against C5's run (`runK`) of the tree, a statement run as
+answer against Anamorph.C.Run's (`runK`) of the tree, a statement run as
 Anamorph.C.Exec's `execC` and a test valued as Anamorph.C.Int's `eval`
 (each statement and test is the tree's by a key: a comment, a constant).
 Each loop has a counter of its own that ends it (a test first, a decrement

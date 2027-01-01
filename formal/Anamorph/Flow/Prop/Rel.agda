@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- What propagation keeps (plan 0.16, section 3): the state the code runs
+-- What propagation keeps: the state the code runs
 -- in (the first) and the state what propagation gives runs in (the second).
 --
 -- What propagation gives writes no virtual register (a flag, a mode): it

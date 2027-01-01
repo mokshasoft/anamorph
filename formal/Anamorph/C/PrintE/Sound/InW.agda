@@ -3,8 +3,8 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- An operator computed in an unsigned type of 32 or 64 bits (plan 0.16,
--- section 4, C6b): PrintE's inW, the operands as they are where their
+-- An operator computed in an unsigned type of 32 or 64 bits:
+-- PrintE's inW, the operands as they are where their
 -- common type is such, else widened; its low n bits right.
 module Anamorph.C.PrintE.Sound.InW where
 

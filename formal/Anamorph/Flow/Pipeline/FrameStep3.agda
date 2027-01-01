@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's step 3 at a call from outside the program (plan 0.16,
--- section 3), of any program that passes step 3's check: `Step3At`, what
+-- framePass's step 3 at a call from outside the program,
+-- of any program that passes step 3's check: `Step3At`, what
 -- it gives the chains (Pipeline/FrameWhole.agda), and `step3At`, that it
 -- holds of Final's premises (Slots/Link/Final.agda), whose types are
 -- inferred from where they are used.

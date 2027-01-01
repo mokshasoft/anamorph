@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's step 3a's types (plan 0.16; core/Disasm/Decompile/Frame.hs):
+-- framePass's step 3a's types (core/Disasm/Decompile/Frame.hs):
 -- a region of the frame, and Frame.hs's lists, of no memory cell. Apart
 -- from Anamorph.Flow.Frame.Slots, which is of the cell (its module
 -- parameter), as agda2hs compiles a type of no module's parameters only.

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- A block's end separated (plan 0.16, section 3): Sep.endSync merges the
+-- A block's end separated: Sep.endSync merges the
 -- views a successor expects whole and copies the parts a successor expects
 -- in their own variable. After it the relation holds with what the end
 -- reads by (the holders after the body) and with what each successor

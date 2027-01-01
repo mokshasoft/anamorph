@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The pipeline's dse steps, of one function (plan 0.16, section 3, item
--- 4): dse by the function's own configuration, where the guard lets it
+-- The pipeline's dse steps, of one function:
+-- dse by the function's own configuration, where the guard lets it
 -- run (Pipeline.kept: the rows well formed and check (1)), else the
 -- blocks as they are. The configuration names the registers as the
 -- program's (Sem.CfgTr's Names); what is asked of it is asked only where

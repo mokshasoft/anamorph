@@ -6,7 +6,7 @@
 -- and two numbers with the same bits are equal. So a law of the bitwise
 -- operations is a law of Bool, at each bit. Also the bits of x mod 2^w,
 -- x / 2^k and x * 2^k, and x < 2^w as its bits from w up being clear: what
--- the simplifier's mask and shift rules need (plan 0.16, section 2).
+-- the simplifier's mask and shift rules need.
 module Anamorph.Word.Bits where
 
 open import Data.Bool.Base using (Bool; true; false; _∧_; _∨_; _xor_; not; if_then_else_; T)

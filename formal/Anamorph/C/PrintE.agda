@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The printer of the IR's expressions as C (plan 0.16, section 4, C6b),
+-- The printer of the IR's expressions as C,
 -- from the typed IR: each expression of width n to a C expression (and
 -- its type, and a bound on its number: not negative and below 2^w, or
 -- negative allowed within w bits as a signed number) whose number, modulo

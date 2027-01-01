@@ -1,5 +1,5 @@
--- Room in a target's file for each slot a call passes (plan 0.16, step
--- 3's link: Link/Top.agda's roomS), of the checks of
+-- Room in a target's file for each slot a call passes (Link/Top.agda's
+-- roomS), of the checks of
 -- Frame/Slots/Room.agda: each function's file is the one its versions
 -- give (Model's widthsOf), each slot its table names at the table's width
 -- (slotsAt), no machine register a slot (machsNS).

@@ -3,7 +3,7 @@
 Written 2026-12-15. This is the mathematical picture behind the design: what
 "correct" means for a decompiler, why the tests look the way they do, and
 where the annotation layer fits in. The squares from the IR to the C are
-proved in Agda since plan 0.16 (`formal/`; what the proofs trust, and what
+proved in Agda, each on its own (`formal/README.md`; what the proofs trust, and what
 they leave out, is `formal/TRUSTED.md`); the others, and the lifters', are
 checked by property tests and round trips, not proved.
 
@@ -69,7 +69,7 @@ compile (decompile b)  ≈  b          (same behaviour, not the same bytes)
 decompile (compile s)  ≠  s          (in general: names, shapes are lost)
 ```
 
-The round trip (`roundtrip/`, 472/472 on x86-64, 448/448 on ARM Cortex-M3, 232/232 on the C28x) tests exactly the first
+The round trip (`roundtrip/`, 504/504 on x86-64, 480/480 on ARM Cortex-M3, 248/248 on the C28x) tests exactly the first
 line.
 
 Sections are not unique: many C programs compile to something that behaves

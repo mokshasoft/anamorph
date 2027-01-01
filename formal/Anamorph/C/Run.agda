@@ -3,11 +3,11 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The structured C run, step by step on C2's positions (plan 0.16,
--- section 4, C5): RunC.hs's interpreter. A statement runs as the caller
+-- The structured C run, step by step on C.Sem's positions:
+-- RunC.hs's interpreter. A statement runs as the caller
 -- says (`exe`), an expression is valued as it says (`val`); the rest, the
 -- control (gotos to labels in nested statements, loops, switches, breaks),
--- is C2's, proved so in Anamorph.C.Run.Sound: each step this takes is a
+-- is C.Sem's, proved so in Anamorph.C.Run.Sound: each step this takes is a
 -- step of Anamorph.C.Sem where the statements and values are Flow.Sem's.
 -- (Every constructor named: a proof reduces each case.)
 module Anamorph.C.Run where

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- The structured C of a function (plan 0.16, section 4, C1): Structure.hs's
+-- The structured C of a function: Structure.hs's
 -- C, over the statements and expressions of the Agda IR (Anamorph.IR.Stmt,
 -- Anamorph.IR.Expr). Bridge.hs converts the typed tree to it. A label is a
 -- block's address (Structure.hs's relabel gives them back); a condition is

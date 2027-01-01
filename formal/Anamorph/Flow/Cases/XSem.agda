@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Cases, which agda2hs compiles.)
 --
--- What a value or a test in x says (plan 0.16, section 3): where
+-- What a value or a test in x says: where
 -- Anamorph.Flow.Cases's toXE and toXC give an XE or an XC of an
 -- expression, the XE at x's value is the expression's value, and the XC
 -- at it is the test's.

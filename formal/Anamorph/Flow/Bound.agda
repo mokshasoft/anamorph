@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The check of the cases boundSwitches drops (plan 0.16, section 3;
--- core/Disasm/Decompile/Tables.hs finds them). Of a jump table with no
+-- The check of the cases boundSwitches drops (core/Disasm/Decompile/Tables.hs
+-- finds them). Of a jump table with no
 -- default, Tables.hs gives the keys it keeps; this drops a key it does not
 -- keep only where the index can never have it there:
 --

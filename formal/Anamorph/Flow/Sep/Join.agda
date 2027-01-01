@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- The whole merged from its parts (plan 0.16, section 3): the expression
+-- The whole merged from its parts: the expression
 -- separating writes to a whole before it is read, each part from a
 -- variable that holds it, has the machine's value of the whole.
 module Anamorph.Flow.Sep.Join where

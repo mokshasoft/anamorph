@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Live, which agda2hs compiles.)
 --
--- PartsEquiv (plan 0.16, section 3): where backBlock writes only the live
+-- PartsEquiv: where backBlock writes only the live
 -- parts of a register written whole, the parts, written one after another,
 -- give each live name what the whole write gives it. Each part's value is
 -- those bits of the whole's (Anamorph.Flow.Live.PartOf, and the simplifier

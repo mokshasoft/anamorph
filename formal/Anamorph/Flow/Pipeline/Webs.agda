@@ -4,7 +4,7 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- The pipeline's splitPointers step, of one function and of the whole
--- program (plan 0.16, section 3, item 4): its webs, by the analysis's
+-- program: its webs, by the analysis's
 -- configuration, where the guard lets it run and it finds them, else the
 -- blocks as they are (Pipeline.websTry, orKeep). Its theorem is
 -- Webs.Link's; the guard gives check (1).

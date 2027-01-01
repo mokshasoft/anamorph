@@ -4,8 +4,8 @@
 -- (Not --safe: it imports Anamorph.IR.Expr, whose COMPILE pragmas --safe
 -- refuses.)
 --
--- How a test of `&&`, `||` and `!` comes out, by its parts' (plan 0.16,
--- section 4, C4's proof): the IR evaluates `&&` and `||` as C does, the
+-- How a test of `&&`, `||` and `!` comes out, by its parts':
+-- the IR evaluates `&&` and `||` as C does, the
 -- second part only when the first does not decide, and `!` is 1 of 0
 -- and 0 of all else. The check takes such a test part by part.
 module Anamorph.C.Check.EvalLogic where

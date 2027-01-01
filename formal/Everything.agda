@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- Every module of the proofs (plan 0.16), so that formal/check.sh checks
+-- Every module of the proofs, so that formal/check.sh checks
 -- them all from one root. A new module is added here.
 module Everything where
 

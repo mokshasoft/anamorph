@@ -4,7 +4,7 @@
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
 -- Two expressions eqE says are one read the same registers, by name, and
--- memory alike (plan 0.16, section 3): what a filter of bindings looks at
+-- memory alike: what a filter of bindings looks at
 -- (invalidate, noMem, survive) is the same for both. (Reg has no eta, so
 -- not the same expression.)
 module Anamorph.Flow.Prop.EqE where

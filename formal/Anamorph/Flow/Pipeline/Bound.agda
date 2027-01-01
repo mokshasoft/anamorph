@@ -4,7 +4,7 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- The pipeline's step before dse, of one function and of the whole
--- program (plan 0.16, section 3, item 4): the cases of a jump table no
+-- program: the cases of a jump table no
 -- path takes dropped (Bound.Sound), then the blocks no longer reached
 -- (Control.Sim), by a configuration of the function's own (Sem.CfgTr), in
 -- one world: what a run from the entry does, the output does, to the same

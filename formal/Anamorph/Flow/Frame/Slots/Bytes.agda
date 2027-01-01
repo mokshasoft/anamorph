@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- A load as cells (plan 0.16, framePass's step 3a): where the memory holds
+-- A load as cells: where the memory holds
 -- cells of c bits (each below 2^c: `MemOk`, what a machine's memory is; c
 -- is 8, but 16 on the word-addressed C28x), a load of k cells is their
 -- little-endian sum, and its bit cj + t is bit t of its cell j. The slots'

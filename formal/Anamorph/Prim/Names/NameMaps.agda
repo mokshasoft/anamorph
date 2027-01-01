@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The maps by name of Anamorph.Prim.Names (plan 0.16, section 3), by what a
+-- The maps by name of Anamorph.Prim.Names, by what a
 -- lookup finds: insert, delete, filter and union find what they say. None
 -- needs the list sorted: compare gives EQ only for the same name.
 module Anamorph.Prim.Names.NameMaps where

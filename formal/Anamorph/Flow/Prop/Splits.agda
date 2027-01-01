@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- What withSplits adds holds (plan 0.16, section 3): from constant halves
+-- What withSplits adds holds: from constant halves
 -- a constant whole, from a constant whole its halves, and a part that is
 -- not of a split its low bits. By the register file's laws: a part reads as
 -- its bits of the whole, a whole is what its halves are, and a register

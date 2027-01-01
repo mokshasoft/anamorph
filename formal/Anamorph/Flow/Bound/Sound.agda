@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Bound, which agda2hs compiles.)
 --
--- boundSwitches, sound (plan 0.16, section 3): run from the function's
+-- boundSwitches, sound: run from the function's
 -- entry, the blocks Anamorph.Flow.Bound's boundStep gives do what the
 -- input does, the same run: the same calls in the same order, ending the
 -- same way in the same state.

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The pipeline's head (plan 0.16, section 3, item 4): propagation
+-- The pipeline's head: propagation
 -- (Prop.propagateModes, Decompile.hs's bs2p, from framePass's blocks)
 -- as a step of the pipeline theorem. Its premises of the configuration
 -- are one record (`PropPrem`, PropLink's), and it adds no target to a

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The floats defined once (plan 0.16, section 3, item 6): the semantics'
+-- The floats defined once: the semantics'
 -- float operations are the simplifier's (`floatsOf`), each result at its
 -- width (`guardI`: the machine the code folds constants with is the
 -- guarded one), so that they agree is a theorem (`floats-agree`), and so

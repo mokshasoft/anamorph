@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The printed C runs as the IR does (plan 0.16, section 4, C6c, step 4):
--- the printed C's run is C5's run (Anamorph.C.Run) of the same tree, each
+-- The printed C runs as the IR does:
+-- the printed C's run is Anamorph.C.Run's of the same tree, each
 -- statement the printed one (`pr`) run in a C state (C.Exec's execC), each
 -- test the printed one (PrintE's, exactly) valued in it. Where every
 -- statement the IR runs is printed by a proved printer (`Printed`) and

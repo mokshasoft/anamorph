@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Linking (plan 0.16, section 3, the whole program, item 4): a pass proved
+-- Linking: a pass proved
 -- for each function, given callees that keep their meaning, keeps the
 -- meaning of the whole program.
 --

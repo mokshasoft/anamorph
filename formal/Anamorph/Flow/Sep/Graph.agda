@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- Separation, the graph (plan 0.16, section 3): a run of the blocks on the
+-- Separation, the graph: a run of the blocks on the
 -- machine, whose views overlap, from any block whose holders hold, is a
 -- run of the separated blocks on the variables, each name its own: the
 -- same calls in the same order, and the same end (the same values

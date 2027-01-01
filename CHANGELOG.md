@@ -15,7 +15,8 @@ One entry for each plan merged into `main`, newest first. Each plan's file in
   Put back into an image (`replace`), a function has a frame of its own.
 - Decompiling takes two to four and a half times the CPU time it did (plan
   0.14).
-- What the proofs trust is `formal/TRUSTED.md`. Not proved: the
+- What the proofs trust is `formal/TRUSTED.md`. Not proved: one theorem
+  from the lifted program to the printed C (each part has its own), the
   lifters, the printed calls, runs that reach an unspecified value (plan
   0.18), some frame-pointer frames (0.19).
 

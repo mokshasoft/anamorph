@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Flow.Webs's renaming refines what a function means (plan 0.16, section
--- 3), with its calls' results (Flow.Sem): a statement, a block, and the
+-- Flow.Webs's renaming refines what a function means,
+-- with its calls' results (Flow.Sem): a statement, a block, and the
 -- runs of the blocks. The output's state is related to the input's by what
 -- is known of each name (WR): the name of the output that holds its value,
 -- or its low bits.

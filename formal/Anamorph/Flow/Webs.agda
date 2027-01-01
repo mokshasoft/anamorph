@@ -3,7 +3,7 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- One variable per pointer (plan 0.16, section 3): the renaming of
+-- One variable per pointer: the renaming of
 -- core/Disasm/Decompile/Webs.hs's splitPointers, compiled, and checked as
 -- it is made. Which definitions are one web, and which webs are pointers
 -- and get a name of their own, the Haskell works out (nothing here depends

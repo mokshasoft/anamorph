@@ -64,7 +64,7 @@ functionCode isa sem funcs img entry =
 
 -- | Drop the cases of a jump table that the index can never have, as
 -- 'proposed' finds them, where Anamorph.Flow.Bound, extracted from the Agda
--- where it is proved (formal/Anamorph/Flow/Bound.agda, plan 0.16), checks
+-- where it is proved (formal/Anamorph/Flow/Bound.agda), checks
 -- that the index cannot have them there: too wide for its bits, or every
 -- way in tests it, with what the blocks set substituted, to go elsewhere.
 -- A key the check does not see so is kept.

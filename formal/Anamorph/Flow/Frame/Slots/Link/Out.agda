@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3's link, where a function's run may jump out to (plan
--- 0.16 §3, D8): the link's premise `closed` of each function, of the
+-- framePass step 3's link, where a function's run may jump out to:
+-- the link's premise `closed` of each function, of the
 -- program's check (closedTo of outOk, Slots.agda). A function's frame is
 -- taken where Frame.hs gives one and step 3's rewrite of it succeeds
 -- (rwFrOf, Program.hs's and Link.Comp's rwFr).

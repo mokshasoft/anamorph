@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Fold, which agda2hs compiles.)
 --
--- A fold, statement by statement (plan 0.16, section 3). From the write
+-- A fold, statement by statement. From the write
 -- r = e on, the run without it is in a state that agrees with the run with
 -- it but on the registers overlapping r (Off); until the use, e has in it
 -- what r holds in the other (Mid). The use folded does what the use did;

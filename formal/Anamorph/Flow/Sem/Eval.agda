@@ -4,7 +4,7 @@
 -- (Not --safe: it reads Anamorph.IR.Stmt, which agda2hs compiles.)
 --
 -- An expression's value depends on the registers it names and on memory,
--- and on nothing else of the state (plan 0.16, section 3).
+-- and on nothing else of the state.
 module Anamorph.Flow.Sem.Eval where
 
 open import Data.Bool.Base using (Bool; true; false; if_then_else_)

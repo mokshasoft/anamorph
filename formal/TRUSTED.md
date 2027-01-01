@@ -1,4 +1,6 @@
-# What the proofs trust (plan 0.16, section 6)
+# What the proofs trust
+
+(Where things are, and the words used here: `README.md`.)
 
 The proofs in `formal/` hold if what is listed here holds. Nothing else is
 assumed: `check.sh` refuses any postulate, any pragma that turns a check off
@@ -39,16 +41,18 @@ the library; there is none. Each entry says how it is tested.
 ## The Haskell that is modelled, not extracted
 
 - **The rest of the decompiler.** Only what `formal/hs` holds is proved: the
-  liveness and dead code (`Flow.Live`), propagation and the modes' pass
-  (`Flow.Prop`), the passes on the control flow (`Flow.Control`), the
-  folding of temporaries (`Flow.Fold`), the separation of overlapping
-  registers (`Flow.Sep`), the renaming of the pointers' webs
-  (`Flow.Webs`), the check of the switches made from tests
-  (`Flow.Cases`), of the cases dropped from jump tables
-  (`Flow.Bound`), and framePass's first step, the stack pointer as sp0 plus
-  an offset (`Flow.Frame.Sp`). The
-  other passes, the lifters, and the C printer are tested by the round
-  trips and the property tests, not proved (plan 0.16, sections 3 and 4; the lifters, plan 0.18).
+  simplifier, the passes of `Flow.Pipeline` and of `Flow.Frame.Pass`
+  (framePass, all its steps), the check of the structured C (`C.Check`), and
+  the printer of expressions, assignments, stores and tests (`C.PrintE`,
+  `C.PrintS`). The lifters, the analyses, the structurer itself, and the
+  rest of the printing (calls, returns, floats, declarations) are tested by
+  the round trips and the property tests, not proved.
+- **No theorem from the lifted program to the printed C.** The passes'
+  (`Flow.Pipeline.FrameWhole`) is of a program, the check's
+  (`C.Check.Sound`) and the printer's (`C.PrintS.Run`) of a function, and
+  they are not joined: that the one's conclusion is the next one's premise
+  is read, not proved. Nor are the premises shown to hold together of a
+  given program: each is met as its section here says.
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
   `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate`, `Webs.hs`'s
   `splitPointers`, `Cases.hs`'s `casesFromTests`, `Tables.hs`'s
@@ -58,8 +62,8 @@ the library; there is none. Each entry says how it is tested.
   made one, as `byTarget` does, which keeps where each value goes as no
   value is listed twice: the jump tables and `casesFromTests` list each
   once), and
-  call the extracted functions. Tested by the round trips (x86 244, ARM 232, A32 114,
-  Hexagon 60) and the property tests.
+  call the extracted functions. Tested by the round trips and the property
+  tests.
 
 - **The frames of (2) as they are printed.** framePass (all three
   steps, `framePassA`) is proved; a frame of (2) (on the shared stack: one
@@ -89,8 +93,8 @@ parameter of the module whose theorem needs it.
   it reads is unchanged (`write-self`). A part of a register no parts exactly
   make up is its low bits (`low-read`: the C28x's ARn of XARn). The register
   file is a parameter of `Flow.Sem` because `core/Disasm/IR/Eval.hs` leaves
-  overlapping names out. The laws are no longer premises of the machine
-  (plan 0.16, item 6, in progress): `Flow.Model.RegFile` builds a register
+  overlapping names out. The laws are no longer premises of the machine:
+  `Flow.Model.RegFile` builds a register
   file from the model's rows and each name's width and proves every law of
   it (`write-self` and the part laws for a register that fits its name's
   width; `Proved`). Its premises are two. The rows pass `Flow.Model.rowsOk`,
@@ -116,7 +120,7 @@ parameter of the module whose theorem needs it.
   each function's (the caller's at a call and after it, the function's at
   its entry, return and tail call), and so are the laws the passes take of
   the file (`okMixF`, `wFrame`, `spCanon`, `flagFit`, ...: for every
-  function's file). The width check (item 6, step 4) gives them:
+  function's file). The width check gives them:
   `Flow.Model.widthsOne`, extracted, run on every version of a function
   (`Decompile.hs`'s `oneWidth`: where it fails the run stops, no unproved
   C), asks one width per name over the versions' registers and the names
@@ -174,7 +178,7 @@ parameter of the module whose theorem needs it.
   keep it); for propagation (`ResAfter`, Link's `ResAW` in `FnTy`), a
   result is read from a register the call changes and set in a variable
   over no mode the convention fixes at calls. Of the models' conventions,
-  not checked as the code runs (the convention checker, plan 0.16).
+  not checked as the code runs (a convention checker would).
 - **The configurations agree** (`Links`, `pcMachine pc ≡ lcMachine cfg`): the
   register model's overlaps, parts, splits and registers are the same in the
   propagation's configuration and the liveness's. A virtual register's write
@@ -339,7 +343,7 @@ function's above (`SepFn`: its model, entry, blocks, `RetsIn`):
   variables' (`okOF`); the variables' file takes any names from one state
   and the rest from another (`okMixF`); a state holds a view's registers'
   bits and no more, in both (`rangeOp`, `rangeOw`, `rangeFp`, `rangeFw`,
-  item 6's `inRangeW`); the registers a jump hands on in the variables'
+  the width check's `inRangeW`); the registers a jump hands on in the variables'
   are among the machine's (`allSub`).
 - **What a call clobbers**: the convention lists the same names in both
   (`clobOF`, `clob`). In the variables' file a call's writes reach only
@@ -482,7 +486,7 @@ clobbers and returns the input's, the rest each caller's own. `Told`,
 each depth, so they are no longer premises. Premises:
 
 - **The register file**: a state is its registers' bits, so what overlaps the stack pointer is fixed by its
-  bits and the other registers (`spCanon`, item 6).
+  bits and the other registers (`spCanon`).
 - **What a call clobbers**, as for the other passes' links (`selfPart`),
   and the liveness's overlaps: a name overlaps
   itself (`ovSelf`). No call's writes reach the stack pointer or sp0
@@ -621,9 +625,8 @@ Webs.Link's (`Pipeline.Webs`), the last step of the chain.
 Before dse, bound and prune are extracted (`preVersion`, `pre-real`):
 what each switch keeps is the analysis's (Tables.boundKept, an input),
 and the step runs by a configuration of the function's own
-(`Pipeline.Bound`), the first step of the chain. Before it, propagation
-is proved on its own (Prop.Link's asPass); fixCall, between the two, is
-not yet (item 5), so the chain starts after it.
+(`Pipeline.Bound`), the step after those two: propagation
+(Prop.Link's asPass) and fixCall (FixCall.Link's) come first in the chain.
 
 Its premises, besides the program's files' laws: each pass's premises of
 each function, asked only where the guard lets the pass run (`DsePrem`,
@@ -675,7 +678,7 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   then never reaches its callers' saves (the ABI's: a callee neither reads
   nor writes what its caller saved; broken by stack walkers, whose callers
   get the strict printing, and by `--no-object-bounds`'s choice). This
-  is the correction of item 5's discipline for frames that never escape;
+  corrects the shared stack's discipline for frames that never escape;
   tested by `propFrame` and the corpus round trip.
   A frame on the shared stack (in the closure, pReached) is checked with
   `scShared` (Sp.agda's SpCfg): an access in none of its regions may be
@@ -750,21 +753,21 @@ link would otherwise ask of each call (`StatC`, `SlotsIn`, `TgtIn`,
   input program): as every pass's link takes it (the pipeline's one
   property of its first version's targets, above). A function of (2) may
   jump out to the entry of another of (2) (Program.hs: such functions and
-  their targets are of (2), D8); a run of the target then returns for
+  their targets are of (2)); a run of the target then returns for
   both (`Link.Jumps`, `tailE`, `tailR`). A body outside the program is
   reached only by a jump out to a target no function's entry, which the
   check refuses (`ExtTailP` empty).
 - Where `progSlotsOk` fails, no function is of (1): the program is as it
   was (the identity).
 
-## The structured C: its check and its interpreter (section 4, C4, C5)
+## The structured C: its check and its interpreter
 
-The C's meaning is `Anamorph.C.Sem` (C2, Clight's way: positions in the
+The C's meaning is `Anamorph.C.Sem` (Clight's way: positions in the
 tree with continuations, a goto finding its label in the body). Proved
 (`C.Check.Sound`, `Top.struct-sound`): where `checkStruct` passes, each run
 of the blocks from the entry is a run of the tree, with no premise on
 callees, the register file or floats; and (`C.Run.Sound`) each step and
-end of the interpreter `runK` is C2's where the statements it is given
+end of the interpreter `runK` is `C.Sem`'s where the statements it is given
 run as Flow.Sem's and its values are `evalS`'s.
 - **Checked as it runs, not trusted:** the table of positions
   (`Checked.hs`'s `tableOf`, found with the check's own steps). Where the
@@ -773,9 +776,9 @@ run as Flow.Sem's and its values are `evalS`'s.
   that form is tested (`propChecked`), not checked as it runs.
 - **Trusted:** the conversion of the structurer's typed tree to the
   model's (`Checked.hs`'s `treeU`, `Bridge.hs`'s `stmtU`, `toU`), that the
-  check reads; the printer, which prints from the typed tree (C6, not
-  proved yet). In `RunC.hs` (the tests' meaning of the tree): each
-  statement and value is `Eval.hs`'s, of the model's statement converted
+  check reads; what the printer prints from the typed tree without a
+  proved printer (the next section). In `RunC.hs` (the tests' meaning of
+  the tree): each statement and value is `Eval.hs`'s, of the model's statement converted
   back (`stmtB`, `exprB`) and lowered as the printer lowers it; tested by
   the property tests against the blocks' run.
 
@@ -787,7 +790,7 @@ run as Flow.Sem's and its values are `evalS`'s.
   define). Tested against clang's UBSan and against Cerberus, the Cambridge C
   semantics (`tools/cint-agrees.py --cerberus`).
 
-## The expression printer (`Anamorph.C.PrintE`, section 4, C6)
+## The expression printer (`Anamorph.C.PrintE`)
 
 Proved (`PrintE.Sound.Top`: `prE-ok`, `prP-ok`): a value the IR evaluates
 (`IR.Eval`) prints, where `prE` gives a text, as a C expression whose value
@@ -852,7 +855,7 @@ supply:
   in the low half of 64 as `Disasm.IR.Float` holds it. Its integer parts
   (an index, an integer converted, bits read as a float) it prints by the
   formal printer.
-- **Statements (plan 0.16, C6c):** Print.hs prints an assignment
+- **Statements:** Print.hs prints an assignment
   or a store as a statement of `Anamorph.C.Stmt` (CText's `csText`). An
   assignment to a variable, to a pointer variable, by a setter, and a store
   to a place PrintE prints are the compiled statement printer's
@@ -917,9 +920,8 @@ above relate them (what one gives, the other can give). A pass that
 iterates (foldTemps) or only restructures (cases, control, bounds, webs)
 is proved in the output's world, plus one crossing from the input's
 (`SameWorld`: from states alike, what the input's world gives, the output's
-can give alike). These premises are to become theorems
-in the program's semantics (`Flow.Sem.Prog`), once its return is a
-relation (plan 0.16, section 3, item 2).
+can give alike). Of the program's own calls these are theorems
+(`Flow.Sem.Worlds`, `Flow.Sem.CallSpecs`), from what each section says.
 
 The program's semantics (`Flow.Sem.Prog`) trusts its environment (`Env`):
 the return addresses the IR's calls do not carry yet (`raOf`), and what an
@@ -951,13 +953,12 @@ machine's registers (`lcAll`) that some interface has (not `pVirtual`:
 the flags, which no convention passes) and memory as they are, sp0 at the
 stack pointer, and any value for every other name: the code's own
 variables are not the machine's (`TailEnter`). That this is the machine's meaning for the code
-anamorph lifts is to be checked (plan 0.16, section 3, the checks (1) to
-(3)).
+anamorph lifts is trusted, but for check (1).
 
 Of the program's calls, liveness's premise (`CallSpec`) is proved
 (`Sem.CallSpecs`, from `Sem.CallDep`). What it still needs is the
-register model's and the convention's laws, for plan 0.16, section 3,
-item 6 and check (1): each name is among its own parts (`selfPart`); the
+register model's and the convention's laws (`Flow.Model`) and check (1):
+each name is among its own parts (`selfPart`); the
 rest follows from the register file's laws of a write. For each call it also
 needs: it reads the stack pointer and sp0 (`callReadsOf`), it sees what it
 reads, and its results are registers it clobbers.
@@ -977,7 +978,7 @@ listed; and a function's results are among what a call to it clobbers.
   Haskell that is modelled"), and the pointers (`Pointers.hs`, typing for
   the printer). Where a
   function's code ends (`functionCode`, with its table bounds).
-- The rest of the printer (section 4, C6): statements' layout, the
+- The rest of the printer: statements' layout, the
   declarations themselves, and what the expression printer does not print
   (listed above); calls and returns in the printed C, and the
   bytes to the IR (plan 0.18).

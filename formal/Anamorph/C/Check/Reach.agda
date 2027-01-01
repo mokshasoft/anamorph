@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The check's searches, as relations (plan 0.16, section 4, C4's proof):
+-- The check's searches, as relations:
 -- what reachP finds is reached by the check's steps that read nothing
 -- (Sil), and the Bool tests the check is made of, taken apart.
 module Anamorph.C.Check.Reach where

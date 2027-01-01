@@ -1,11 +1,11 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- Plan 0.16, section 0: the typed IR through agda2hs.
+-- A measurement: the typed IR through agda2hs.
 --
 -- agda2hs 1.4 refuses indexed datatypes ("Not supported: indexed
 -- datatypes"), so `Expr w` cannot come out as a GADT. This is the second
--- shape the plan names: the width is a value in the nodes that fix it, and
+-- shape for it: the width is a value in the nodes that fix it, and
 -- "e has width w" is a relation beside the type (_∶_), erased, which the
 -- proofs carry and the compiled code never sees.
 --

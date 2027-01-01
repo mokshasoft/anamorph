@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The places of C (plan 0.16, section 4, C6c): the address and type of an
+-- The places of C: the address and type of an
 -- lvalue the expression printer prints (a load, an object by its name, what
 -- a pointer variable points at, an element of an array or through a
 -- pointer), as a load from it reads them (Anamorph.C.Int's eval of the

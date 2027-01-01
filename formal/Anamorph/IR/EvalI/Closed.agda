@@ -10,7 +10,7 @@
 -- alone, whatever the registers and memory: a machine with the model's
 -- floats and the evaluator's registers and memory corresponds to it, and a
 -- closed expression has the same value on both. So the simplifier keeps
--- every value on every state (plan 0.16, section 3), with the evaluator the
+-- every value on every state, with the evaluator the
 -- liveness is given.
 module Anamorph.IR.EvalI.Closed where
 

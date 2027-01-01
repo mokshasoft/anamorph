@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 {-# OPTIONS --safe #-}
 --
--- Word arithmetic as the simplifier's rules use it (plan 0.16, section 2):
+-- Word arithmetic as the simplifier's rules use it:
 -- +, - and * at w bits re-associated, constants merged, a shift a
 -- product, and the compilers' remainder x - (x / k) * k.
 module Anamorph.Word.Ring where

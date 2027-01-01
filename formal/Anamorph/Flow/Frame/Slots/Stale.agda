@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3's link, a function left as it is (plan 0.16, "The
--- instance"): the same code, run from states alike but on a set of stale
+-- framePass's step 3's link, a function left as it is:
+-- the same code, run from states alike but on a set of stale
 -- addresses (its callers' frames rewritten into variables up the call
 -- stack), where no access of its run reaches the set, runs alike: the same
 -- values, the same calls and the same end, the states alike after.

@@ -4,7 +4,7 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- The pipeline's steps on the control flow (constBranches, threadJumps,
--- foldConds), of the whole program (plan 0.16, section 3, item 4): each
+-- foldConds), of the whole program: each
 -- function's theorem (Control.Link) at the entry the pipeline is given,
 -- its own.
 module Anamorph.Flow.Pipeline.Control where

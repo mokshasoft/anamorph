@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- - and ~ (plan 0.16, section 4, C6b): of a signed operand whose result
+-- - and ~: of a signed operand whose result
 -- fits its type, the numbers' result; else of the operand widened to an
 -- unsigned type of the demand's bits or more, its low bits.
 module Anamorph.C.PrintE.Sound.Unary where

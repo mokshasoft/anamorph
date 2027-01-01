@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Live, which agda2hs compiles.)
 --
--- One statement of backBlock, sound (plan 0.16, section 3): from two
+-- One statement of backBlock, sound: from two
 -- states that agree on what backBlock says is live before it, the
 -- statement run in the first and what backBlock keeps of it run in the
 -- second are seen the same, and end in states that agree on what was live

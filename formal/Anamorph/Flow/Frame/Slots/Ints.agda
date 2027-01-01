@@ -3,8 +3,8 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3a's check, as facts (plan 0.16, "How step 3 is
--- built"): an access inside a region is at a byte offset d of it, its
+-- framePass's step 3a's check, as facts:
+-- an access inside a region is at a byte offset d of it, its
 -- bytes within the region's; apart, its bytes and the region's share none;
 -- a width's cells (bytes, but 16-bit words on the C28x) as a natural.
 -- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)

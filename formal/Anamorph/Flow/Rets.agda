@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Check (1) of plan 0.16 (the calling convention's, of each function):
+-- Check (1), the calling convention's, of each function (formal/README.md):
 -- every return of a function writes each of its results. The passes that
 -- read a return through what is live (dse, foldTemps, casesFromTests,
 -- splitPointers) take it (`SameLink.RetsKept`); anamorph runs this check

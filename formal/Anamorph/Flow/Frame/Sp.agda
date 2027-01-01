@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's first step (plan 0.16, section 3; core/Disasm/Decompile/
+-- framePass's first step (core/Disasm/Decompile/
 -- Frame.hs): the stack pointer as its value on entry (sp0) plus a constant
 -- at every point. Its updates go (they only allocate the frame), each read
 -- of it, and of a register that holds a frame address (a frame pointer),
@@ -49,7 +49,7 @@ record SpCfg : Set where
     scMachine : MachineI
     scSp      : Reg
     scOver    : List String      -- ^ the names that overlap the stack pointer
-    scShared  : Bool             -- ^ the frame is on the shared stack (plan 0.16, item 5)
+    scShared  : Bool             -- ^ the frame is on the shared stack
 open SpCfg public
 {-# COMPILE AGDA2HS SpCfg #-}
 

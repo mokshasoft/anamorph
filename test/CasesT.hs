@@ -22,7 +22,7 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Cases (casesFromTests)
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   )
 import           Disasm.IR
   ( RegModel
@@ -210,7 +210,7 @@ propCases = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Se
 lcfg :: LiveCfg
 lcfg = LiveCfg
   { lcRm = rmPlain, lcAll = S.empty, lcAtRet = \as -> S.fromList [ someName r | Arg _ e <- as, r <- regsOf e ], lcCallRd = const S.empty
-  , lcResults = \_ _ -> [], lcUnit = 8 }
+  , lcResults = \_ _ -> [], lcUnit = 8, lcSigs = [] }
 
 rmPlain :: RegModel
 rmPlain = RegModel

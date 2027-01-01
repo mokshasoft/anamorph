@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Step 3's regions in the function's file (plan 0.16, section 3): the
+-- Step 3's regions in the function's file: the
 -- file's widths are the table of the function's versions (Model/Widths:
 -- CodeFits), so each region's variable, used or not, is given one by a
 -- version of its own that names it (`regionsVersion`, among the versions

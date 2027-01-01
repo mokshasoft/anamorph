@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3a, statements (plan 0.16, "How step 3 is built"):
+-- framePass's step 3a, statements:
 -- from related states, a statement the check passes, run in the input,
 -- has its rewrite run in the output to related states, the same events.
 -- What a call must do: done in the input's world from related states, it

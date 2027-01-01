@@ -1,4 +1,4 @@
--- framePass step 3's link (plan 0.16 §3): a callee of (1) called from (1),
+-- framePass step 3's link: a callee of (1) called from (1),
 -- ai11 of Link/Entry.agda's Ent1. Its regions' variables written from its
 -- entry memory, the call's arguments still read as passed: a slot argument
 -- of a region's name is that region's bytes (regionsLinked: at its offset;

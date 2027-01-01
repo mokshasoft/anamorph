@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Fold, which agda2hs compiles.)
 --
--- Folding keeps values (plan 0.16, section 3): the reads of e put first
+-- Folding keeps values: the reads of e put first
 -- (firstRead) keep an expression's value and width, the operands of what
 -- it swaps commuting.
 module Anamorph.Flow.Fold.Value where

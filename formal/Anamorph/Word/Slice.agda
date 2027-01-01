@@ -2,7 +2,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- The bits of a word from o, w of them (plan 0.16, section 3: the parts of
+-- The bits of a word from o, w of them (the parts of
 -- a register written in place of the whole): a slice of and, or, xor and
 -- complement is the operation on the slices, where the slice lies within
 -- the word (o + w ≤ W). By bits, as Anamorph.Word.BitLaws.

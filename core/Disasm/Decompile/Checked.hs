@@ -1,5 +1,5 @@
--- | The structurer's tree checked against the blocks it was made of (plan
--- 0.16, section 4, C4): formal/Anamorph/C/Check.agda's checkStruct,
+-- | The structurer's tree checked against the blocks it was made of:
+-- formal/Anamorph/C/Check.agda's checkStruct,
 -- extracted, judges the tree with a table of where each block's code
 -- begins in it, which its collectB finds here. Where the check holds,
 -- each run of the blocks is one of the tree (Anamorph.C.Check.Sound);

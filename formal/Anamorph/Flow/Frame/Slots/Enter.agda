@@ -4,8 +4,7 @@
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
 -- A callee's entry memory (Sem.Prog's putSlotsW over the pushed return
--- address), pointwise: the facts step 3's link reads at a call (plan 0.16,
--- framePass step 3, enterR).
+-- address), pointwise: the facts step 3's link reads at a call.
 -- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC

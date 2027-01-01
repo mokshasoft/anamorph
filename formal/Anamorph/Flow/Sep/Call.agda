@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- A call (plan 0.16, section 3): the holders Sep.clobbered gives, from
+-- A call: the holders Sep.clobbered gives, from
 -- what the call clobbers of each whole and each part, keep the relation.
 module Anamorph.Flow.Sep.Call where
 

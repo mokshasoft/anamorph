@@ -4,7 +4,7 @@
 -- (Not --safe: it imports Anamorph.IR.Simplify; formal/check.sh refuses
 -- what --safe would.)
 --
--- What the rules of bin and sel do, as values (plan 0.16, section 2): a
+-- What the rules of bin and sel do, as values: a
 -- rewrite of a node whose operands have the shape the rule asks for keeps
 -- every value. Value.Bin puts each behind its rule's guard.
 open import Anamorph.IR.Eval using (Machine)

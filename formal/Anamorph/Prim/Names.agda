@@ -3,8 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Sets of register names and maps by block address, as the passes use them
--- (plan 0.16, section 3).
+-- Sets of register names and maps by block address, as the passes use them.
 --
 -- Each is a list here, and that list is what the proofs compute with. In
 -- the Haskell, formal/agda2hs.yaml puts Data.Set and Data.Map in their

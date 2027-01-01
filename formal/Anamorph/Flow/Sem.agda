@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.IR.Stmt, which agda2hs compiles.)
 --
--- The meaning of statements (plan 0.16, section 3): a state is the
+-- The meaning of statements: a state is the
 -- registers by name and the bytes by address; a statement takes a state to
 -- a state, and a call is seen (its target and the values of its
 -- arguments). It is core/Disasm/IR/Eval.hs's execStmt on the typed IR, with
@@ -145,8 +145,8 @@ record RegFile (cfg : LiveCfg) : Set₁ where
 data Event : Set where
   ECall : ℕ → List ℕ → Event
 
--- What a call gives its callee (plan 0.16, item 4, decided 2026-12-24;
--- Flow.FixCall): a target with a signature, each parameter in its order,
+-- What a call gives its callee (Flow.FixCall): a target with a signature,
+-- each parameter in its order,
 -- the annotated argument's value where the call has one of that register,
 -- else the register's at the call (what the machine passes), then the
 -- stack arguments as annotated; a target without, the annotation.

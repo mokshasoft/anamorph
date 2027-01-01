@@ -3,8 +3,8 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The operators the C prints by a helper of fwdec.h (plan 0.16, section 4,
--- C6b): Sat32 (fw_sat32) and the high halves of products (fw_umulhi,
+-- The operators the C prints by a helper of fwdec.h:
+-- Sat32 (fw_sat32) and the high halves of products (fw_umulhi,
 -- fw_smulhi) and the shifts by a count not known below the width (fw_shl,
 -- fw_shr, fw_sar), at each width, of the operands' exact values.
 module Anamorph.C.PrintE.Sound.Helpers where

@@ -5,8 +5,8 @@
 -- compiler idioms that read better as C.
 --
 -- The simplifier is formal/Anamorph/IR/Simplify.agda, compiled by agda2hs
--- ("Anamorph.IR.Simplify"), where its rules are proved (plan 0.16, section
--- 2). It works on expressions whose width is a value; this module is the
+-- ("Anamorph.IR.Simplify"), where its rules are proved.
+-- It works on expressions whose width is a value; this module is the
 -- boundary: the GADT out ('toU'), simplified, and back ('at'), where the
 -- widths are checked again by GHC's types.
 --

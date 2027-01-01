@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The statement printer's soundness (plan 0.16, section 4, C6c, step 4),
+-- The statement printer's soundness,
 -- under PrintE's premises (Anamorph.C.PrintE.Sound.Top's: the C variables
 -- hold the registers' values, C's load is the machine's, the names'
 -- addresses): an assignment's printed value, converted to the variable's

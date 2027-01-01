@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Copy and constant propagation (plan 0.16, section 3): Propagate.hs, ported
+-- Copy and constant propagation: Propagate.hs, ported
 -- close to the Haskell and compiled by agda2hs in its place, on expressions
 -- whose width is a value. A binding (a register and the value it holds) is
 -- kept while every register it reads is unchanged; memory reads are never
@@ -928,7 +928,7 @@ selectRegisters cfg entry bs =
 {-# COMPILE AGDA2HS selectRegisters #-}
 
 -- ---------------------------------------------------------------------------
--- What is checked as it runs (plan 0.16, section 3): propagation is proved
+-- What is checked as it runs: propagation is proved
 -- where these hold, and a function where they do not is left as it was.
 --
 --  * A flag has one width: the register file's.

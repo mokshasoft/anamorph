@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
 -- The typed IR's expressions (core/Disasm/IR/Typed.hs), in the shape the
--- spike chose (plan 0.16, section 0): the width is a value in the nodes
+-- spike chose: the width is a value in the nodes
 -- that fix it, and "e has width w" is the relation _∶_
 -- (Anamorph.IR.Typing), which the proofs carry and the compiled code never
 -- sees. Every constructor of the GADT is here, with its index constraints

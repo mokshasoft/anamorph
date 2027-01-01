@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3a, the theorem (plan 0.16): where slotsRewrite gives
+-- framePass's step 3a, the theorem: where slotsRewrite gives
 -- blocks, a run of the input's from related states has a run of the
 -- output's, the same events, ending related. The regions' facts come from
 -- the check; what is left: the frame in the address space (s0 plus each

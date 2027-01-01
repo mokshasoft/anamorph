@@ -150,8 +150,7 @@ data Program = Program
                                       --   outside it: its address escapes, or a
                                       --   callee's does (whose stack pointer is made
                                       --   of its own). Their frames are on the shared
-                                      --   stack, laid out as the machine's (plan 0.16,
-                                      --   item 5)
+                                      --   stack, laid out as the machine's
   , pWhy :: M.Map Word64 String       -- ^ for each of pReached, why (its comment)
   , pRaw :: S.Set Word64              -- ^ those of pReached printed as the theorem
                                       --   keeps them: no premise that a pointer
@@ -163,8 +162,8 @@ data Program = Program
                                       --   not among the call's C arguments
   } deriving (Eq, Read, Show)
 
--- | Whether a pointer into a frame is taken to stay in its object (plan
--- 0.16, G3: the default, an ABI premise in formal/TRUSTED.md), and the
+-- | Whether a pointer into a frame is taken to stay in its object (the
+-- default, an ABI premise in formal/TRUSTED.md), and the
 -- stack walkers (functions that read frames not their own: unwinders,
 -- @backtrace@, context switches), whose callers break it.
 data Bounds = Bounds
@@ -215,7 +214,7 @@ progSigsU rm prog = [ (toInteger g, [ regU r | n <- sigParams sg, SomeReg r <- [
 slotTables :: RegModel -> Program -> (Word64 -> Frame) -> [(Integer, [(String, Integer)])]
 slotTables rm prog frameOf = [ (toInteger g, slotTableOf rm prog g (frameOf g)) | g <- S.toList (pFuncs prog) ]
 
--- | A function's table of its slots' widths (untrusted data, plan 0.16:
+-- | A function's table of its slots' widths (untrusted data:
 -- Frame/Slots/Room.agda checks the function's versions against it, and
 -- the program's calls): the stack pointer's, each slot the frame's
 -- versions name at its width ('AR.frameTab', a call through a pointer's
@@ -230,7 +229,7 @@ slotTableOf rm prog g fr = ("@sp", 64) : nub (AR.frameTab machs vs ++ concatMap 
 sigOf :: Program -> Word64 -> Maybe Sig
 sigOf p f = M.lookup f (pSigs p)
 
--- | The program's stack is the shared stack (plan 0.16, item 5).
+-- | The program's stack is the shared stack.
 pShared :: Program -> Bool
 pShared = not . S.null . pReached
 
@@ -298,10 +297,10 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- step 3's link; checked again of the functions left, every frame the
     -- shared stack's if not)
     -- (and by a function that jumps out, a tail call, and its targets:
-    -- step 3's link, D8, only of (2) to (2); outOk in the check)
+    -- step 3's link, only of (2) to (2); outOk in the check)
     -- (a frame whose address escapes is a seed only where an address of
     -- its incoming arguments does, `va_start` or `&param`: under the
-    -- premise that a pointer stays in its object (plan 0.16, G3) no other
+    -- premise that a pointer stays in its object no other
     -- reaches its callers' frames, and step 3 takes such a frame, its
     -- saves and incoming slots its only regions)
     closure = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra

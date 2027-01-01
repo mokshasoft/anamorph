@@ -110,7 +110,7 @@ data Frame = Frame
   , frRewritten :: [US.Block]         -- ^ the stack pointer's rewrite (its first
                                       --   step), as the Agda gives it
   , frEscaped :: Bool                 -- ^ the frame's address escapes: the frame is
-                                      --   kept as memory (plan 0.16, item 5: then on
+                                      --   kept as memory (then on
                                       --   the shared stack)
   , frSlotCheck :: Maybe ([Integer] -> (Integer -> [(Integer, AE.W)]) -> (Integer -> Bool) -> Bool, [(Integer, AE.W)], ([AT.Region], AT.FrameIO, [US.Block]))
                                       -- ^ where its slots are variables (the Agda's
@@ -202,8 +202,8 @@ data OnStack = OnStack
 framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
 framePass = framePassS False False False []
 
--- | 'framePass', in a program whose stack is the shared stack (plan 0.16,
--- item 5) or not: in one, each call is told its callee's entry stack
+-- | 'framePass', in a program whose stack is the shared stack
+-- or not: in one, each call is told its callee's entry stack
 -- pointer (@stack_sp = sp0 + k@, the stack laid out as the machine's).
 -- And with the frame reached from outside it or not: the frame of a
 -- function whose callee's frame address escapes is, the callee's stack
@@ -275,7 +275,7 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
       Nothing | bitsW v > bitsW (regW sp) -> Just (simplifyT (Bin Add (resize v (RegE sp0)) (withKnown v (cnst k))))
               | otherwise -> Nothing
     -- sp0 + k as a 64-bit address, sp0 read at its own width (one width
-    -- per name in a function: plan 0.16, item 6); no machine's stack
+    -- per name in a function); no machine's stack
     -- pointer is wider, so atW gives it
     addr0 :: Integer -> Expr 'W64
     addr0 k = fromMaybe (atSp0 k) (atW SW64 k)
@@ -434,7 +434,7 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
             | Just s <- writePart e c = Just [s]
             | inside@(_ : _) <- [ (nm, x) | (x, nm) <- M.toList locals, holds slot x ], sets variables slot =
                 -- (the value once: it may read memory, or the variables)
-                -- (named by its width too: one width per name, plan 0.16 item 6)
+                -- (named by its width too: one width per name)
                 let v       = Reg (slotName rm c ++ "_w" ++ show (bitsW (widthOf e))) (widthOf e)
                     (s0, u) = case e of { Const _ -> ([], e); _ -> ([Set v e], RegE v) }
                 in Just (s0 ++ [ Set (Reg nm w) (resize w (Shift Shr u (bitNo (fromInteger (c' - c) * unitBits))))
@@ -498,8 +498,8 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
           given [] = []
           bs2 = [ b { bStmts = given (concatMap rewrite (bStmts b))
                     , bTerm  = mapTTerm toLocal (bTerm b) } | b <- bs1 ]
-          -- Step 3a, the Agda's (formal/Anamorph/Flow/Frame/Slots.agda,
-          -- plan 0.16): where the frame is plain (no save hidden, no stack
+          -- Step 3a, the Agda's (formal/Anamorph/Flow/Frame/Slots.agda):
+          -- where the frame is plain (no save hidden, no stack
           -- argument or result), its regions are the slots
           -- that overlap one another, each a variable where its cells (the
           -- ISA's address units, of unitBits) make a width; the Agda checks
@@ -511,7 +511,7 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
           -- (an incoming slot's variable named as a call names the slot,
           -- `stk.c`, so a call's argument is its value at the entry, Enter's
           -- ArgsIn; the printer writes it `stk_c`)
-          -- (a frame whose address escapes, plan 0.16 G3: only what no C
+          -- (a frame whose address escapes: only what no C
           -- object holds, its saves and, where no address above sp0
           -- escapes, its incoming slots; the rest stays memory)
           -- (a frame of (2), on the shared stack: its saves only, which
@@ -581,7 +581,7 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
           usedRegions us = [ g | g <- regionsA, AT.rgName g `S.notMember` saveVars
                                                || AT.rgName g `elem` map AE.regName (concatMap A.regsIn us) ]
           -- (a frame of (2) printed as the theorem keeps it, `--no-object-bounds`
-          -- or a stack walker's caller (plan 0.16, G3): framePassA with no
+          -- or a stack walker's caller: framePassA with no
           -- regions, its steps 1 and 2; no save hidden, no stack argument
           -- given, no premise that a pointer stays in its object)
           rawUs = AF.framePassA uA dA cfgA cfgD cfgS scA (toInteger entry) (offsetsA offs) rsU Nothing (map blockU bs0)
@@ -709,7 +709,7 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
 -- area): a pointer that may reach its incoming arguments or return
 -- address (`va_start`, the address of a stack parameter, sp0 itself
 -- growing down, or arithmetic not known). Under the premise "a pointer
--- stays in its object" (plan 0.16, G3), only such a frame needs its
+-- stays in its object", only such a frame needs its
 -- callers' slots in the shared stack. The home area: the argument
 -- registers the entry block stores next to sp0, the varargs layout
 -- (AAPCS), one object with the incoming slots (`va_arg` walks from one
@@ -767,13 +767,13 @@ coerceW v e = case testEquality v (widthOf e) of
 -- | The callee's entry stack pointer, for a call made at @sp0 + o@: the call
 -- pushed its return address.
 -- | The shared stack's pointer set to a callee's entry stack pointer, an
--- offset from the caller's (plan 0.16, item 5).
+-- offset from the caller's.
 stackSpAt :: Integer -> String
 stackSpAt k = "stack_sp = sp0 " ++ (if k < 0 then "- 0x" else "+ 0x") ++ showHex (abs k) ""
 
 -- | A call's `@sp` argument (step 1's: the callee's entry stack pointer is
 -- sp0 plus it) as printed: dropped, and where the function tells its
--- callees their stack pointer (on the shared stack, plan 0.16 item 5) a
+-- callees their stack pointer (on the shared stack) a
 -- `stack_sp` line before the call, and one putting it back as found before
 -- a return (for a caller that does not tell, one not decompiled). Flow
 -- keeps `@sp`: the semantics reads it (`depthOf`), so this is the

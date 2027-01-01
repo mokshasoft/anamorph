@@ -4,7 +4,7 @@
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
 -- The simplifier of typed expressions (core/Disasm/IR/Typed/Simplify.hs),
--- rule for rule, compiled by agda2hs (plan 0.16, section 2).
+-- rule for rule, compiled by agda2hs.
 --
 -- Each rule of Simplify.hs is a function here that either rewrites or
 -- gives `next`, the result of the rules after it: a Haskell case with
@@ -562,7 +562,7 @@ mutual
   -- original reads only when another condition holds stays behind it:
   -- (!p || r) && p is p && r, not r && p, whose r may be a load that p
   -- guards; and p, which the original need not read (!p and r false),
-  -- must have a value (a bug, found proving the rules: plan 0.16).
+  -- must have a value (a bug, found proving the rules).
   lOrAbsR lOrAbsL lAndAbsR lAndAbsL : Fuel → Expr → Expr → Expr → Expr
   lOrAbsR f p (Logic LAnd q r) next =
     if stable p && eqE r (notE f p) then logicE f LOr p q

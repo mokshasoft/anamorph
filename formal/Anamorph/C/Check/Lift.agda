@@ -4,8 +4,8 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- A run of the structured C from where the check's steps that read
--- nothing lead is one from where they start (plan 0.16, section 4, C4's
--- proof): C2's own such steps (next) are its silent steps, and a test of
+-- nothing lead is one from where they start (for
+-- C.Check.Sound): C.Sem's own such steps (next) are its silent steps, and a test of
 -- `&&`, `||` or `!` taken part by part comes out as the whole test does
 -- (Anamorph.C.Check.EvalLogic).
 module Anamorph.C.Check.Lift where

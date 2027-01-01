@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Fold, which agda2hs compiles.)
 --
--- The use, folded (plan 0.16, section 3): where r holds in the first state
+-- The use, folded: where r holds in the first state
 -- what e has in the second, and every other register the use reads is the
 -- same in both, the expression with e for r, simplified and the reads of e
 -- first, has in the second state the value it had in the first.

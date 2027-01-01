@@ -5,7 +5,7 @@
 -- refuses.)
 --
 -- The check's negation of a test (Anamorph.C.Check's negT) comes out the
--- other way (plan 0.16, section 4, C4's proof): where the test is not 0
+-- other way: where the test is not 0
 -- its negation is 0, and where it is 0 its negation is not.
 module Anamorph.C.Check.Neg where
 

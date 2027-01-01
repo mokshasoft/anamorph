@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
 -- The low bits of a value as an expression of their width keep every
--- value (plan 0.16, section 2): `truncLow` (an extension of a value of
+-- value: `truncLow` (an extension of a value of
 -- that width; a choice of two whose low bits are the same expression) and
 -- `shlLow` (a left shift of such a value, at the narrower width).
 

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3 composed (plan 0.16 §3), of the program the extracted
+-- framePass step 3 composed, of the program the extracted
 -- check passes: Top.agda's hypotheses (each call statement's facts) from
 -- Comp.agda's progSlotsOk, and Top's theorem applied to them (as a
 -- function: Agda's cost of a module applied to derived terms).

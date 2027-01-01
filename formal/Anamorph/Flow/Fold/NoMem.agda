@@ -4,7 +4,7 @@
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
 -- An expression that reads no memory has the same value whatever memory
--- holds (plan 0.16, section 3: a store may come between a fold's write and
+-- holds (a store may come between a fold's write and
 -- its use when what is folded reads no memory).
 module Anamorph.Flow.Fold.NoMem where
 

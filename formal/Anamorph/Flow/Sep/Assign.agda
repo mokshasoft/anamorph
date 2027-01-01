@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- A write (plan 0.16, section 3): the machine writes a register, the
+-- A write: the machine writes a register, the
 -- variables the one of its name, and the holders say which variable has
 -- the bits after (Sep.wrote).
 module Anamorph.Flow.Sep.Assign where

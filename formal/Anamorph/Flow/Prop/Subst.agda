@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- Substitution keeps values (plan 0.16, section 3): where each register an
+-- Substitution keeps values: where each register an
 -- expression reads is given something that has, in the second state, the
 -- value the register has in the first, and its width, the expression
 -- substituted has in the second state the value it had in the first; and

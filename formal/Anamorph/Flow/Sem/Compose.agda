@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The passes in sequence (plan 0.16, section 3, the whole program, item
--- 4): each pass's theorem (linking's `prog-sim`) says that a run of the
+-- The passes in sequence:
+-- each pass's theorem (linking's `prog-sim`) says that a run of the
 -- input program from a state is matched by a run of the output program
 -- from any state related to it at the entry, with the same events, the
 -- results related. Two such in sequence are one, its relations composed:

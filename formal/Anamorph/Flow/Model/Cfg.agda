@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- A liveness configuration made from the register model (plan 0.16,
--- section 3, item 6): what is of the model (its rows, machine registers,
+-- A liveness configuration made from the register model:
+-- what is of the model (its rows, machine registers,
 -- clobbers, the simplifier's machine) and what is of one function (what
 -- unknown code reads, what a return and a call read, the signatures, a
 -- call's results), put together by `liveCfgOf`, which is the code's

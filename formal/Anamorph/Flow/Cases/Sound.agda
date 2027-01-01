@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Cases, which agda2hs compiles.)
 --
--- casesFromTests, sound (plan 0.16, section 3): where Anamorph.Flow.Cases's
+-- casesFromTests, sound: where Anamorph.Flow.Cases's
 -- casesStep gives blocks, what a function's blocks do, run from a state,
 -- those blocks do from the same state: the same calls in the same order,
 -- and it ends the same way, in a state that agrees on what is seen there

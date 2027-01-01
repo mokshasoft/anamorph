@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- The passes after framePass as one chain, of any program given them
--- (plan 0.16, section 3): Pipeline/Sound.agda's MidSound, what it asks
+-- The passes after framePass as one chain, of any program given them:
+-- Pipeline/Sound.agda's MidSound, what it asks
 -- bundled: the passes, their configuration and files (`MidIn`), and the
 -- files' laws and the passes' premises of the program (`MidPrem`).
 -- Pipeline/FrameWhole.agda appends it to framePass's (`whole-mid`).

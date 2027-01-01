@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Cases, which agda2hs compiles.)
 --
--- What the region's bindings say (plan 0.16, section 3). At the root's
+-- What the region's bindings say. At the root's
 -- end, each binding Anamorph.Flow.Cases's knownAll keeps is the register's
 -- value there. In the region, each binding setsR keeps is the register's
 -- value now, as a value at the root's end; and a register not dirty holds

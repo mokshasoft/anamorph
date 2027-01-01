@@ -381,8 +381,8 @@ def one(src, opt, out, decompiler, cgt, nvec):
     structs = common.struct_defs(dec.values())
     body, names = through_pointers('\n'.join(on_host(dec[v]) for v in sorted(dec)))
     rt_args, rt_call = dispatch(sigs, names)
-    # the program's stack, where a frame's address escapes (plan 0.16, item
-    # 5): in MEM, where the frames kept in memory are (c28x_mem.h), growing up
+    # the program's stack, where a frame's address escapes:
+    # in MEM, where the frames kept in memory are (c28x_mem.h), growing up
     # (and the globals mirroring callee-saved registers, --no-object-bounds)
     stack_c = os.path.join(d, 'dec', 'stack.c')
     shared = ('\nvolatile uint32_t stack_sp = 0x400;\n'

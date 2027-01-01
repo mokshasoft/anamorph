@@ -4,7 +4,7 @@
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
 -- What the port's printer prints has its type, shape and width without
--- running it (plan 0.16, section 4, C6b): Static (Anamorph.C.PrintE.Sound)
+-- running it: Static (Anamorph.C.PrintE.Sound)
 -- of +, -, *, &, |, ^ at a demand, of widened operands, and of x >> k.
 -- C does not evaluate the branch ?: does not take, so its typing comes
 -- from here.

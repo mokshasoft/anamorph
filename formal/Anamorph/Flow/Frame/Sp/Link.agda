@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's first step, for the whole program (plan 0.16, section 3, the
--- whole program, item 3): each function's stack pointer updates dropped and
+-- framePass's first step, for the whole program:
+-- each function's stack pointer updates dropped and
 -- its frame addresses written sp0 + k where the check passes, else the
 -- function as it was. A call from a rewritten function says its depth
 -- (`@sp`), so the callee in the output starts from the input callee's very
@@ -224,7 +224,7 @@ module SpLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile
     (sp0Virt : pVirtual P sp0Name ≡ True)
     -- a state is its registers' bits: what overlaps the stack pointer is
     -- fixed by its bits and the other registers (a law of the register
-    -- file, item 6)
+    -- file)
     (spCanon : ∀ k ρ ρ′ → OkAt k ρ → OkAt k ρ′ → mod2 B (ρ spN) ≡ mod2 B (ρ′ spN) → (∀ n → plainN n ≡ True → ρ n ≡ ρ′ n)
              → ∀ n → elem n (scOver sc) ≡ True → ρ n ≡ ρ′ n)
     -- the depth's argument holds the stack pointer

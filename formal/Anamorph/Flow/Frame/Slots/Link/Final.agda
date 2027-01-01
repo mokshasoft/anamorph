@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3, the whole program (plan 0.16 §3): TopComp's theorem
+-- framePass step 3, the whole program: TopComp's theorem
 -- of the program progSlotsOk passes, its premises of names Names.agda's
 -- theorems for the register model's configuration. What is left: the
 -- trusted run premise (Top.RunC), the register file's widths and room for

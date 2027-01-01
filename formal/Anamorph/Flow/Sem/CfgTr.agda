@@ -5,8 +5,8 @@
 --
 -- A pass whose analysis has a configuration of its own (framePass's
 -- second step: dse with only frame addresses to drop, and its own reads at
--- a return): the runs are the program's (plan 0.16, section 3, the whole
--- program). Where the analysis's configuration names the registers as the
+-- a return): the runs are the program's.
+-- Where the analysis's configuration names the registers as the
 -- program's does (the same overlaps, parts, splits and registers, and the
 -- simplifier's machine), the program's register file is one of it too
 -- (`rfA`, the same writes), and a function's runs in one are its runs in

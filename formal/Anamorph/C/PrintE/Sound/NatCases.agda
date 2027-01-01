@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- +, - and * of the numbers themselves (plan 0.16, section 4, C6b): where
+-- +, - and * of the numbers themselves: where
 -- the printer's bounds say the result fits the operands' common type, the
 -- operator in that type is the numbers' result (never undefined), its
 -- low n bits the IR's, within the printed bound.

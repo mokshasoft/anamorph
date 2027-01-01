@@ -213,7 +213,7 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
 
   -- what every state of the function at tv has, in both runs: memory
   -- holds bytes (not its register file's laws: a tail call's callee
-  -- returns with its own, D8)
+  -- returns with its own)
   Both : ℕ → St → St → Set
   Both tv σ τ = PP.HoldsBytes σ × PP.HoldsBytes τ
 
@@ -355,7 +355,7 @@ module SlotsDefs (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
   RetFR : ℕ → G → List Name → List Arg → St → List Arg → St → Set
   RetFR tv g rs xs σ xs′ τ = RetFAt (case1 tv) tv g rs xs σ xs′ τ
 
-  -- an external call (plan 0.16, decision A): K at or above its base, kept
+  -- an external call: K at or above its base, kept
   -- by it; and what it gives, the same from memories alike but on its
   -- callee's stale set (the caller's frame, in variables in the output)
   extOf : ℕ → St → List Reg → List ℕ → Conv → (ℕ → ℤ) → List (Reg HT.× ℕ) HT.× (ℕ → ℤ)

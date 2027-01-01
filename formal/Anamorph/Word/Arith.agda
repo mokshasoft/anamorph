@@ -3,7 +3,7 @@
 {-# OPTIONS --safe #-}
 -- Arithmetic modulo 2^w: a reduction inside a sum, difference or product
 -- can be left out (the simplifier's constant chains: (x + p) + q is
--- x + (p + q) at w bits). Plan 0.16, section 2.
+-- x + (p + q) at w bits).
 module Anamorph.Word.Arith where
 
 open import Data.Integer.Base as ℤ using (ℤ; +_)

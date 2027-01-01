@@ -2,7 +2,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- The integer operations the extracted code uses (plan 0.16, section 2).
+-- The integer operations the extracted code uses.
 --
 -- Each is defined here on the standard library's ℤ (which is agda2hs's
 -- Integer: both are Agda's builtin Int), and that definition is what the

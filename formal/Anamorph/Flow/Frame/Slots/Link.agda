@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
--- framePass's step 3, for the whole program (plan 0.16, "The instance"):
+-- framePass's step 3, for the whole program:
 -- each function whose check passes has its frame's regions in variables
 -- (case 1), every other is left as it is (case 2). Linked on Sem.LinkP,
 -- its index the stale set: the bytes of the callers' frames, up the call
@@ -155,7 +155,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
   open SlotsDefs cfg F RFof P pd E progP sc frOf closed push pointed own isC2 public
 
   module Premised
-    -- the register file's, of the regions' names (plan 0.16: the regions'
+    -- the register file's, of the regions' names (the regions'
     -- variables none of its registers, its overlaps or a signature's)
     (ovR   : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g x → In g (HT.fst r) → (regName x ≡ rgName g → ⊥) → rgName g ∉N lcOverlaps cfg (regName x))
     (ovV   : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g m → In g (HT.fst r) → (m ≡ rgName g → ⊥) → m ∉N lcOverlaps cfg (rgName g))
@@ -174,7 +174,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     (retNV : ∀ tv r → case1 tv ≡ HM.Just r → ∀ f → lookupM (+ tv) PP.byEntry ≡ HM.Just f
            → ∀ n → HP.elem n (fRets f) ≡ True → isSlot n ≡ False → ∀ gr → In gr (HT.fst r) → n ≡ rgName gr → ⊥)
     -- no slot a machine register: a jump gives its target none (pVirtual, as
-    -- flags; the slots are the C code's, D8)
+    -- flags; the slots are the C code's)
     (virtNS : ∀ n → pVirtual P n ≡ False → isSlot n ≡ False)
     -- a tail call returns at least what its caller returns (Sem.Tails,
     -- of the input program: every pass's link takes it)
@@ -205,7 +205,7 @@ module SlotsLink (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     -- ---------------------------------------------------------------------------
     -- The ends, and the external calls
 
-    -- the jumps out (D8, the premise closed): of a function of (2)
+    -- the jumps out (the premise closed): of a function of (2)
     -- only, to the entry of none of (1), a tail call; the states alike
     rwF : Func → HM.Maybe (List Region HT.× FrameIO)
     rwF = rwFrOf sc frOf fBlocks

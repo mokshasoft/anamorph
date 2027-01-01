@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Fold, which agda2hs compiles.)
 --
--- foldTemps, sound (plan 0.16, section 3): what a function's blocks do,
+-- foldTemps, sound: what a function's blocks do,
 -- run from a state, what foldTemps makes of them does from the same state:
 -- the same calls in the same order, and it ends the same way (FMatch: at a
 -- return, the same registers with the same values, agreeing on what is kept

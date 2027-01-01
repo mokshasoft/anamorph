@@ -2,8 +2,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 {-# OPTIONS --safe #-}
 --
--- Shifts at w bits as the simplifier's rules use them (plan 0.16, section
--- 2): a count of 0, two shifts one way, a shift and a product, a shift
+-- Shifts at w bits as the simplifier's rules use them:
+-- a count of 0, two shifts one way, a shift and a product, a shift
 -- through & and |, and a value shifted up and down again where no bit is
 -- lost at the top.
 module Anamorph.Word.Shift where

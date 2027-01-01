@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3 composed (plan 0.16 §3): the link (Whole.agda) of the
+-- framePass step 3 composed: the link (Whole.agda) of the
 -- program the extracted check passes (Comp.agda: progSlotsOk, Program.hs's
 -- final gate), its run premise only the trusted one. Of each function's
 -- run: the stack discipline (Defs.Disc) and, of one of (1), the frame in

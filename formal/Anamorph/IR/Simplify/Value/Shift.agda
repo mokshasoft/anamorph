@@ -1,7 +1,7 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --
--- The rules of shift keep every value (plan 0.16, section 2): a count of
+-- The rules of shift keep every value: a count of
 -- 0, two shifts one way, a shift and a product, a shift through & and |,
 -- the high half put back, and a value shifted up and down again. The
 -- proofs follow shift-t's mutual structure; a recursive call is on the

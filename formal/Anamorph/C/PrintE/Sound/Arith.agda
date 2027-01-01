@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The bounds of exact results (plan 0.16, section 4, C6b): a sum of
+-- The bounds of exact results: a sum of
 -- numbers of a and b bits has one bit more than the wider, a product
 -- their sum; signed numbers by the half range of k bits, -2^k to 2^k.
 module Anamorph.C.PrintE.Sound.Arith where

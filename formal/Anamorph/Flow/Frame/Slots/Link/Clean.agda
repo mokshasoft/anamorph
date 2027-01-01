@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass step 3's composition (plan 0.16 §3): the run's premise left
+-- framePass step 3's composition: the run's premise left
 -- (the stack discipline and the frame in the address space), and the
 -- link's (Link.agda's RunP) from it and the program's check
 -- (Comp.agda). This file: the discipline (Defs.Disc) of a run with a

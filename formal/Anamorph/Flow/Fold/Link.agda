@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- foldTemps, for one function of the program (plan 0.16, section 3, the
--- whole program, item 3): its theorem as linking asks it (`FunSim`). The
+-- foldTemps, for one function of the program:
+-- its theorem as linking asks it (`FunSim`). The
 -- input's run crosses to the output's calls (SameLink.Crossing), where
 -- foldTemps's theorem holds with the world's premises proved of the
 -- program's calls (Sem.Worlds); how it ends (`FMatch`) gives linking's

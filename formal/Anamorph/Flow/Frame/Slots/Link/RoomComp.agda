@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Room for each slot a call passes, in its target's file (plan 0.16, step
--- 3's link: Top.agda's roomS, of each call statement of a function of
+-- Room for each slot a call passes, in its target's file (Top.agda's roomS,
+-- of each call statement of a function of
 -- (1)), of the program check's progRoomOk (Frame/Slots/Room.agda) and a
 -- table's room in the files (Pipeline/FrameRoom.agda's room-tab, given
 -- here as roomTab). A call's target the link may meet is a function of

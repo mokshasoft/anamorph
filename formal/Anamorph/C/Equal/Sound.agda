@@ -5,7 +5,7 @@
 --
 -- Written by a one-off generator (the cases of two constructors not alike
 -- as absurd clauses): each equality of Anamorph.C.Equal says equal only of
--- equal (plan 0.16, section 4, C3).
+-- equal.
 module Anamorph.C.Equal.Sound where
 
 open import Haskell.Prelude hiding (Eq)

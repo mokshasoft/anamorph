@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The expression printer is right (plan 0.16, section 4, C6b): the lemmas
+-- The expression printer is right: the lemmas
 -- of the forms that Anamorph.C.PrintE.Sound.Top assembles, under the same
 -- parameters (constants and registers, operators, comparisons, truths and
 -- widths, shifts by a constant count). Its own module, so that Top is

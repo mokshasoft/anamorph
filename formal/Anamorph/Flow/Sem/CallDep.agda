@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- What a call of the program depends on (plan 0.16, section 3, the whole
--- program, item 2): its arguments' values, the stack pointer and sp0 where
+-- What a call of the program depends on:
+-- its arguments' values, the stack pointer and sp0 where
 -- the callee's frame starts, and memory. From two callers that agree on
 -- the stack pointer, sp0 and memory, what a call gives the one it gives
 -- the other: the same memory, and every register the same where the
@@ -15,7 +15,7 @@
 -- The second caller's state after the call is the same clobbered
 -- registers' writes from its own (`ProgWrites.after`), so the file's own
 -- laws give what is alike. The premises are laws of the configuration and
--- the convention, for section 3's item 6: each name among its parts
+-- the convention, for the files of the register model (Flow.Model): each name among its parts
 -- (`selfPart`), what a function returns and the modes wholly clobbered.
 module Anamorph.Flow.Sem.CallDep where
 

@@ -70,7 +70,7 @@ import           Disasm.IR.Typed.Simplify (simplifyT, toU)
 -- blocks.
 --
 -- What is found here is checked by Anamorph.Flow.Cases, extracted from the
--- Agda where it is proved (formal/Anamorph/Flow/Cases.agda, plan 0.16): it
+-- Agda where it is proved (formal/Anamorph/Flow/Cases.agda): it
 -- works out the region's tests again, runs them at every value of x where
 -- one may change its answer, and gives the blocks with the root's end the
 -- switch, without what the region set (dse), where they agree and what the

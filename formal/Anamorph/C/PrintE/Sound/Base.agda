@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The expression printer is right (plan 0.16, section 4, C6b): what
+-- The expression printer is right: what
 -- Anamorph.C.PrintE prints of a typed expression of width n is, where the
 -- C variables hold the registers' values, a C expression with no undefined
 -- behaviour whose number modulo 2^n is the IR's value, within the bound

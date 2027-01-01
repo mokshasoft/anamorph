@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- &, | and ^ of numbers not negative (plan 0.16, section 4, C6b): the
+-- &, | and ^ of numbers not negative: the
 -- operator in the operands' common type, its result a number below the
 -- printed bound, its low n bits the IR's; & where only one operand is not
 -- negative, too (the other's pattern then only masked).

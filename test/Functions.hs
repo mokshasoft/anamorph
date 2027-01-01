@@ -110,12 +110,12 @@ functionTests = testGroup "whole functions"
       in counterexample (show (frBlocks fr)) (not ("sp0" `isInfixOf` show (frBlocks fr)))
   , -- A result left on the stack is read at sp0 + its offset: sp0 at the
     -- stack pointer's width, as everywhere else in the function (it was read
-    -- at 64 bits on a 32-bit machine: plan 0.16, item 6's width check)
+    -- at 64 bits on a 32-bit machine, found by the width check)
     testProperty "a result on the stack reads sp0 at the width the function has it" $ once $
       let fr = framePass regs 8 (const (OnStack [] [])) [(0, 32)] 0
                  [ Block 0 [Set (r32 "r0") (RegE sp)] (TTRet []) ]
       in counterexample (show (frBlocks fr)) (widthsOneOf regs [map blockU (frBlocks fr)] [])
-  , -- Plan 0.16, item 5: a frame read through a pointer made of the stack
+  , -- A frame read through a pointer made of the stack
     -- pointer (here [sp & ~15], which may be the caller's stack arguments)
     -- is no read at a known sp0 + c: the function's frame is on the shared
     -- stack (its stack laid out as the machine's), not C variables with no
@@ -141,7 +141,7 @@ functionTests = testGroup "whole functions"
       ["return r0"] ["frame["]
   , -- sub sp,#16; mov r1,sp; str r1,[r0]; ldrh.w r0,[sp,#16]; add sp,#16; bx lr
     -- The frame's address escapes, but only as one of its locals' (sp0 - 16):
-    -- under the premise that a pointer stays in its object (plan 0.16, G3)
+    -- under the premise that a pointer stays in its object
     -- it reaches no stack argument, so the program needs no shared stack
     -- (alone, its result unknown, the argument it returns is read by none).
     check "a frame in memory starts with the stack argument in it" 1 stackArg
@@ -165,7 +165,7 @@ functionTests = testGroup "whole functions"
     -- add sp,#8; add sp,#12; bx lr
     -- `va_start` on ARM: the argument registers stored next to sp0 (the
     -- home area) are one object with the stack arguments, and the pointer
-    -- made below sp0 reads past it (plan 0.16, G3): its callers' slots
+    -- made below sp0 reads past it: its callers' slots
     -- are on the shared stack.
     check "a pointer into the argument registers stored at the entry reaches the stack arguments" 0
       [vaStart]
@@ -191,8 +191,8 @@ functionTests = testGroup "whole functions"
       in conjoin [ counterexample "named" (length (recordsIn regs 8 [r] [] ["x = rec_20000100[*(uint32_t *)(sp0 - 8) & 1].f0;"]) == 1)
                  , counterexample "not named" (null (recordsIn regs 8 [r] [] ["x = rec_20000100_8[0].f0;"])) ]
   , -- push {lr}; sub sp,#12; strh.w r1,[sp]; bl (the function above); add sp,#12; pop {pc}
-    -- The callee's frame address escapes only as a local's (plan 0.16, G3:
-    -- a pointer stays in its object), so its stack argument is a parameter
+    -- The callee's frame address escapes only as a local's (a pointer stays
+    -- in its object), so its stack argument is a parameter
     -- like any, passed as one, and no frame is on a shared stack.
     together "a parameter only passed on, on the stack" stackArg
       ["sub_8000000(volatile uint32_t *r0, uint32_t r1)", "sub_8000040(r0, (uint16_t)r1)", "uint16_t stk_0)", "return stk_0;"] ["r1 = 0", "stack_sp"]

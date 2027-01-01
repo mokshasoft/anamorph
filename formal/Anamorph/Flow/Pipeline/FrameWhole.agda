@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass, the whole of it, of the whole program (plan 0.16, section 3,
--- "framePass into the chain"): the returns given the results, step 1 and
+-- framePass, the whole of it, of the whole program:
+-- the returns given the results, step 1 and
 -- step 2 (Pipeline/Frame.agda's Chain1), step 3 from outside, at a call
 -- into the program by a caller of (2) such as the system's call of its
 -- entry (Pipeline/FrameStep3.agda), and dse twice after it (Pipeline/

@@ -1,5 +1,5 @@
--- Room for the slots a call passes, in its targets' files (plan 0.16,
--- step 3's link: roomS, of each call statement of a function of (1)).
+-- Room for the slots a call passes, in its targets' files (roomS, of each
+-- call statement of a function of (1)).
 --
 -- A function's file gives a name the width its versions give it (Model's
 -- widthsOf). Program.hs gives each function a table of the slots it may

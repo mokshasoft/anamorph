@@ -3,7 +3,7 @@
 --
 -- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
 --
--- The statement printer (plan 0.16, section 4, C6c, step 3): an IR
+-- The statement printer: an IR
 -- statement as a C statement (Anamorph.C.Stmt), its values by the formal
 -- printer (Anamorph.C.PrintE). Print.hs's choices that only refuse (the
 -- target's types, the variables a value reads) stay there; what this

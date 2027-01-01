@@ -4,8 +4,8 @@
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
 -- Link/Top.agda's roomS (room in a target's file for each slot a call of
--- a function of (1) passes), of the code's checks (plan 0.16, step 3's
--- link): the program's progRoomOk (Program.hs's progCheck) and each
+-- a function of (1) passes), of the code's checks:
+-- the program's progRoomOk (Program.hs's progCheck) and each
 -- function's slotsAt and machsNS (Decompile.hs), at the register files
 -- of the model (Model/RegFile.agda, each function's of its versions).
 -- RoomComp at the files of FrameRoom's RoomFits, its room-tab their room.

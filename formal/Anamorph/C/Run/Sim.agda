@@ -3,7 +3,7 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- Two runs of one tree (plan 0.16, section 4, C6c, step 4: "C5's run with
+-- Two runs of one tree ("a run with
 -- related statements and values ends as the IR run does"): Anamorph.C.Run
 -- is generic in how a statement runs (exe) and a test or a switch is
 -- valued (val), its control the same for both. Where the two exe agree up

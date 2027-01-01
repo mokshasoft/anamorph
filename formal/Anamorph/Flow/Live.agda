@@ -5,8 +5,8 @@
 --
 -- Liveness and dead-store elimination (core/Disasm/Decompile/Flow.hs's
 -- LiveCfg, liveness, backBlock, expandLive, dse, liveIn, liveIns,
--- liveAfterCalls), clause for clause, compiled by agda2hs (plan 0.16,
--- section 3). What a function's parameters are, and which registers a call
+-- liveAfterCalls), clause for clause, compiled by agda2hs.
+-- What a function's parameters are, and which registers a call
 -- returns, is decided here: the place with most bugs (`conv`).
 --
 -- Backward, over register names: reading r makes r live; writing r kills

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: Anamorph.C.PrintE is compiled by agda2hs.)
 --
--- The places the expression printer prints (plan 0.16, section 4, C6c): a
+-- The places the expression printer prints: a
 -- load PrintE prints (prMem) of an address the IR evaluates to y is, as a
 -- place (Anamorph.C.Place), at y, of a type of the load's bits. Mem's
 -- generic loads, at this conclusion: a store to the place stores where

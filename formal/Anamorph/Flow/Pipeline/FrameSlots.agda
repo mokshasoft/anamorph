@@ -3,8 +3,8 @@
 --
 -- (Not --safe: agda2hs's Prelude is not; formal/check.sh refuses what --safe would.)
 --
--- framePass's step 3b in the chain (plan 0.16, section 3, "framePass into
--- the chain"): after step 3 (the slots to variables, Slots/Link), dse
+-- framePass's step 3b in the chain:
+-- after step 3 (the slots to variables, Slots/Link), dse
 -- twice by its guard, where step 3 rewrote the function (the saves and the
 -- dead writes of the regions' variables), each a pass of Sem.Compose over
 -- step 3's output (`chain3b`). The version they give is the extracted

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- The modes' pass (Prop.agda's selectChecked, plan 0.16 section 3): where a
+-- The modes' pass (Prop.agda's selectChecked): where a
 -- mode register says which register is meant (the C28x's ARP), the value
 -- the modes' dataflow knows for it is put in. Every run of the function
 -- from its entry is a run of what the pass gives, with the same calls and

@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Prop, which agda2hs compiles.)
 --
--- What propagation gives, a step at a time (plan 0.16, section 3): each
+-- What propagation gives, a step at a time: each
 -- step puts statements before those given; run in order (reversed) in the
 -- second state they keep what is given. The output's check (Prop.agda's
 -- cleanOut) is a premise of every step: its statements read no virtual

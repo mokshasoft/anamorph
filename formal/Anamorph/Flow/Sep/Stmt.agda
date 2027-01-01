@@ -3,7 +3,7 @@
 --
 -- (Not --safe: it reads Anamorph.Flow.Sep, which agda2hs compiles.)
 --
--- One statement separated (plan 0.16, section 3): the syncs Sep.stmtS puts
+-- One statement separated: the syncs Sep.stmtS puts
 -- before it run, the statement read through the views runs as the machine's
 -- did, with the same events, and the relation holds after, with the holders
 -- Sep.afterStmt gives.

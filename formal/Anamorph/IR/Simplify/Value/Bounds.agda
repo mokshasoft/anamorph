@@ -4,7 +4,7 @@
 -- (Not --safe: it imports Anamorph.IR.Simplify; formal/check.sh refuses
 -- what --safe would.)
 --
--- The simplifier's bounds on a value hold (plan 0.16, section 2): the value
+-- The simplifier's bounds on a value hold: the value
 -- of e is below 2^(bitsBound e), and has no bit that mayBits e has not.
 open import Anamorph.IR.Eval using (Machine)
 
