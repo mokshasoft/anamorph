@@ -37,18 +37,18 @@ Place and what found them:
 | conv | 18 | 12 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 63 |
 | pass | 16 | 11 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 54 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
-| print | 7 | 3 |  | 12 | 3 | 7 |  | 3 | 2 |  |  | 3 | 40 |
+| print | 7 | 4 |  | 12 | 3 | 7 |  | 3 | 2 |  |  | 3 | 41 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 9 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 35 |
-| all | 69 | 47 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 273 |
+| all | 69 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 274 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 20 | 14 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 55 |
-| assume | 14 | 9 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 75 |
+| assume | 14 | 10 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 76 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
 | extent | 10 | 8 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 30 |
 | name | 4 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 18 |
@@ -57,16 +57,16 @@ Kind and what found them:
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 2 |  |  | 2 |  |  |  |  |  |  | 2 | 8 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 69 | 47 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 273 |
+| all | 69 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 274 |
 
 What they say:
 
 - The lifters have 62, just behind what crosses a call (63):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 176 of the 273 are in the generic part (all but `lift` and
+  rest, 177 of the 274 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 143. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 144. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths

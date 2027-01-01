@@ -651,12 +651,12 @@ sShlMul (Bin Mul x (Const _ k)) n next = if ltI n 16 then Bin Mul x (kOf x (mulI
 sShlMul _ _ next = next
 {-# COMPILE AGDA2HS sShlMul #-}
 
--- Two shifts the same way.
 -- The bits of x's width that are left n lower.
 lowBits : Expr → Integer → Expr
 lowBits x n = kOf x (subI (pow2 (subI (bitsI (widthOf x)) n)) 1)
 {-# COMPILE AGDA2HS lowBits #-}
 
+-- Two shifts the same way.
 sShlShl sShrShr : Expr → Integer → Expr → Expr
 sShlShl (Shift Shl x (Const _ k)) n next =
   if ltI (addI k n) (bitsI (widthOf x)) then Shift Shl x (count (addI k n)) else next
