@@ -90,6 +90,7 @@ import           Disasm.Decompile.Access
 import           Disasm.Decompile.CFG (Cases, Label(Default, Is), labelled)
 import           Disasm.Decompile.CText (ceText, csText, peText, renameVars)
 import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test), condParts, mapCond)
+import           Disasm.Decompile.Declared (Declared, declaredAs, noneDeclared)
 import           Disasm.Decompile.Expr (regsOf)
 import           Disasm.Decompile.Flow (lowerStmtS)
 import           Disasm.Decompile.Frame (isStackArg)
@@ -433,7 +434,7 @@ arrayName arrs k n = "arr_" ++ showHex k (case M.lookup k arrs of
 
 data Ctx = Ctx
   { cxRm      :: RegModel
-  , cxGlobals :: M.Map String Int      -- ^ global variables: declared size
+  , cxGlobals :: Declared              -- ^ the globals it may say by name: those it declares
   , cxUnit    :: Int                   -- ^ bits per address unit
   , cxArrays  :: M.Map Integer [Int]   -- ^ arrays at fixed addresses ('arraysOf')
   , cxRecords :: [Record]              -- ^ arrays of records ('recordsOf')
@@ -738,8 +739,8 @@ asPointerT ctx l e mfe = case e of
             | otherwise -> "(" ++ pointerType l ++ ")" ++ p
     MemVar _ | Just (t, a) <- knownElement ctx k ->
                  if loOnly l == Just (kaBits a, kaKind a) then t else "(" ++ pointerType l ++ ")" ++ t
-    MemVar v | Just (n, kd) <- loOnly l, M.lookup v (cxGlobals ctx) == Just n, kindOfVar ctx v == kd -> '&' : v
-             | otherwise -> "(" ++ pointerType l ++ ")&" ++ v
+    MemVar v | Just (n, kd) <- loOnly l, declaredAs (cxGlobals ctx) v == Just n, kindOfVar ctx v == kd -> '&' : v
+             | otherwise -> "(" ++ pointerType l ++ ")" ++ placeText ctx k (Just s)
   RegE r | Just l == M.lookup r (cxPointers ctx) -> r
   -- some elements on
   _ | Just (r, k) <- pointerBase e, Just l == M.lookup r (cxPointers ctx), Just size <- elementSize, (j, 0) <- k `divMod` size ->
@@ -1073,7 +1074,7 @@ cfgWith floats ctx = MkPCfg (toInteger (rmIntBits (cxRm ctx))) (\v -> kindOfVar 
     notFloat kd = floats || kd /= Floating
     -- (a global by its name only as it is declared: of this width, an integer)
     sym k n = case rmMemSym (cxRm ctx) k (fromInteger n) of
-      Just (MemVar v) | M.lookup v (cxGlobals ctx) == Just (fromInteger n), notFloat (kindOfVar ctx v) -> Just v
+      Just (MemVar v) | declaredAs (cxGlobals ctx) v == Just (fromInteger n), notFloat (kindOfVar ctx v) -> Just v
       Just (MemIO v)  -> Just v
       _               -> Nothing
     aw = rmAddrBits (cxRm ctx)
@@ -1361,7 +1362,13 @@ knownElement ctx k = case inKnown (cxUnit ctx) (cxKnown ctx) k of
 addressText :: Ctx -> Integer -> MemSym -> String
 addressText ctx k s = case s of
   MemIO p  -> p
-  MemVar v -> maybe ('&' : v) fst (knownElement ctx k)
+  MemVar _ -> maybe (placeText ctx k (Just s)) fst (knownElement ctx k)
+
+-- | The address of a global: by its name where the function declares it.
+placeText :: Ctx -> Integer -> Maybe MemSym -> String
+placeText ctx k s = case s of
+  Just (MemVar v) | Just _ <- declaredAs (cxGlobals ctx) v -> '&' : v
+  _ -> "0x" ++ showHex k ""
 
 -- | A value of which only the low nd bits are kept (an assignment to an
 -- nd-bit variable, an nd-bit store, an nd-bit argument).
@@ -1375,9 +1382,8 @@ cLval :: Ctx -> Expr -> Int -> String
 cLval ctx (Const a) n | a >= 0 = case rmMemSym (cxRm ctx) a n of
   Just (MemIO nm)  -> nm
   Just (MemVar nm)
-    | M.lookup nm (cxGlobals ctx) == Just n -> nm
-    | otherwise -> "*(volatile " ++ ctype n ++ " *)&" ++ nm
-  Nothing -> "*(volatile " ++ ctype n ++ " *)0x" ++ showHex a ""
+    | declaredAs (cxGlobals ctx) nm == Just n -> nm
+  s -> "*(volatile " ++ ctype n ++ " *)" ++ placeText ctx a s
 cLval _ _ _ = refused
 
 -- | What the formal printer refuses (its premises do not hold, or a form it
@@ -1389,7 +1395,7 @@ refused = "FW_REFUSED"
 -- | The kind that what 'cLval' prints has.
 kindAt :: Ctx -> Expr -> Int -> Kind
 kindAt ctx (Const a) n | a >= 0 = case rmMemSym (cxRm ctx) a n of
-  Just (MemVar nm) | M.lookup nm (cxGlobals ctx) == Just n -> kindOfVar ctx nm
+  Just (MemVar nm) | declaredAs (cxGlobals ctx) nm == Just n -> kindOfVar ctx nm
   _ -> Unsigned
 kindAt ctx e n
   | Just (r, _, o) <- fieldAccess (cxRm ctx) (cxUnit ctx) (cxRecords ctx) e n = fieldKind (cxFloatAt ctx) r o n
@@ -1695,7 +1701,7 @@ litVal t = case t of
 -- | The float printer for a context with these variables (for the test
 -- suite): what the formal printer's 'pFlt' is.
 fltFor :: RegModel -> (String -> Int) -> M.Map String Kind -> FE.Expr -> Maybe Flt
-fltFor rm bits kinds = fltOf (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []) [] Nothing)
+fltFor rm bits kinds = fltOf (Ctx rm noneDeclared 8 M.empty [] kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) (Known [] []) [] Nothing)
 
 -- | Memory accesses (address, width) as lvalues, with the declarations they
 -- need (for the test suite): the declarations from the lowered addresses,
@@ -1710,7 +1716,7 @@ printAccesses notes rm bits kinds unitBits typed as0 = (recordDecls unitBits S.e
     es   = [ MemE a n | (a, n) <- as ]
     recs = recordsOf unitBits (knRecords known) mempty { gStrided = stridedIn rm unitBits es }
     arrs = arraysOf rm unitBits known recs es
-    ctx  = Ctx rm M.empty unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) known [] Nothing
+    ctx  = Ctx rm noneDeclared unitBits arrs recs kinds S.empty M.empty bits (const []) M.empty (const Nothing) (\_ _ -> Nothing) (const False) known [] Nothing
 
 cCond :: Ctx -> Expr -> String
 cCond = cExpr

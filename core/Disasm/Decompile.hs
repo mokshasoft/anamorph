@@ -70,6 +70,7 @@ import           Disasm.Decompile.CFG
   )
 import           Disasm.Decompile.Cases (casesLook, casesPick)
 import           Disasm.Decompile.Checked (checked, plainC)
+import           Disasm.Decompile.Declared (declarations, declare)
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
@@ -776,11 +777,10 @@ withNotes isa sem valid prog =
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed
           pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits known (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
-          -- The globals it may say by their names are those it declares: where
-          -- another function uses one inside a struct's field as a variable of
-          -- its own, here it is that field.
-          nameable = M.restrictKeys sizes (S.union (M.keysSet (gSizes globals)) (M.keysSet pointed))
-          ctx   = Ctx rm nameable unitBits arrays recs kinds floatAt (ftGotos front) varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known [] Nothing
+          -- (where another function uses one inside a struct's field as a
+          -- variable of its own, here it is that field)
+          own   = declare (S.union (M.keysSet (gSizes globals)) (M.keysSet pointed)) sizes
+          ctx   = Ctx rm own unitBits arrays recs kinds floatAt (ftGotos front) varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known [] Nothing
           loaded e = placeOf rm entry (`M.member` pointers) e >>= (`M.lookup` solved)
           pointers = M.fromList [ (v, l) | (Var f v, l) <- M.toList solved, f == entry ]
           -- declared signed: the variables mostly read that way
@@ -812,7 +812,7 @@ withNotes isa sem valid prog =
           -- interrupt handler or another task changes)
           variables = S.toList (S.unions [ S.fromList (params ++ stkParams ++ map snd regVars)
                                          , S.intersection used' (S.union (M.keysSet localsP) (M.keysSet pointers)) ])
-          declared1 = [ Decl (ofGlobal g) g (unlines ["extern volatile " ++ typeOf g n ++ " " ++ g ++ ";" ++ maybe "" (' ' :) (M.lookup g aboutGlobal)]) | (g, n) <- M.toList nameable ]
+          declared1 = [ Decl (ofGlobal g) g (unlines ["extern volatile " ++ typeOf g n ++ " " ++ g ++ ";" ++ maybe "" (' ' :) (M.lookup g aboutGlobal)]) | (g, n) <- declarations own ]
                  -- a CPU control register is the machine's, not the function's
                  ++ [ Decl Nothing r (unlines [d]) | r <- S.toList used', Just (Declared d) <- [rmControl rm r] ]
                  ++ macros (recordDecls unitBits floatAt (recordsIn rm unitBits recs (concatMap cExprs cs) (concatMap (render ctx 0) cs)))

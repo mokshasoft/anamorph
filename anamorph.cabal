@@ -106,6 +106,7 @@ library core
       Disasm.Decompile.Cases
       Disasm.Decompile.Cond
       Disasm.Decompile.Covered
+      Disasm.Decompile.Declared
       Disasm.Decompile.Flow
       Disasm.Decompile.Frame
       Disasm.Decompile.Front
