@@ -33,6 +33,10 @@ Ask what allowed the bug to be written:
 Prefer them in that order: unexpressible, then caught at compile time,
 then caught by a property.
 
+So for every bug, ask: **which invariant would have caught it at type
+checking?** Write the answer in the bug's line: the invariant and the type
+that now holds it, or why it has none.
+
 ## 3. Change the structure
 
 If step 2 found such a change, make it before the fix, or as the fix.

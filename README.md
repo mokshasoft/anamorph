@@ -76,6 +76,8 @@ cabal run -v0 anamorph -- disasm C28x fw.bin --base 0x3d8000
 ## Documentation
 
 - `docs/usage.md`: every command, the notes file, replacing a function.
+- `docs/reversing.md`: from an unknown firmware to a new one that does the same:
+  reading it, a rig that runs it (also without an emulator), comparing the two.
 - `docs/development.md`: the source layout, the pipeline, the tests.
 - `docs/structure.md`: what "correct" means for each layer, and why.
 - `formal/TRUSTED.md`: what is proved in Agda, and what the proofs trust.

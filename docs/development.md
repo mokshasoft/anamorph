@@ -389,7 +389,7 @@ Haskell; run it after a change there and commit `formal/hs` with it.
   program to the printed C; calls as printed, any run that reaches a value
   the manual leaves unspecified, and some frames that use a frame pointer
   (plan 0.23); the lifters and decoders (plan 0.18); notes and `replace`
-  (plan 0.17).
+  (plan 0.22).
 - **`formal/README.md`** says where the meaning, the code and the proofs
   are. **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate
   or a pragma that turns a check off fails `check.sh`.

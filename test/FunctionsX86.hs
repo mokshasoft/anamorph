@@ -13,6 +13,8 @@ import           Data.Word (Word64, Word8)
 import           Disasm.Core (Image(Image, imgRead, imgSpans))
 import           Disasm.Decompile (decompileFunc)
 import           Disasm.ISA.X86_64 (isa)
+import           Disasm.Notes (noNotes)
+import           Kept (keptSame)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck ((.&&.), conjoin, counterexample, once, testProperty)
 
@@ -80,4 +82,5 @@ x86FunctionTests = testGroup "whole x86 functions"
       let text = either id id (decompileFunc isa (image bs) base)
           says s = s `isInfixOf` text
       in counterexample text (conjoin [ counterexample ("not there: " ++ s) (says s) | s <- has ]
-           .&&. conjoin [ counterexample ("there: " ++ s) (not (says s)) | s <- hasNot ])
+           .&&. conjoin [ counterexample ("there: " ++ s) (not (says s)) | s <- hasNot ]
+           .&&. keptSame isa (image bs) noNotes [base])

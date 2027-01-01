@@ -20,12 +20,15 @@ import           Disasm.Decompile
   , declaredPointers
   , decompileFrom
   , decompileFunc
+  , frontOfReady
   , functionsOf
+  , ready
   )
 import           Disasm.Decompile.Place (replaceable)
 import           Disasm.ISA.C28x (isa)
 import           Disasm.Image (Copy(Copy), withCopies)
 import           Disasm.Notes (noNotes)
+import           Kept (keptSame)
 import           Numeric (showHex)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck ((.&&.), (===), conjoin, counterexample, once, testProperty)
@@ -332,7 +335,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
       let img = image (laid parts)
           prog = analyse isa img [ flash + fromIntegral o | (o, _) <- parts ]
           got = do
-            (_, ps) <- decompileFrom prog AsC isa img noNotes (functionsOf prog)
+            (_, ps) <- decompileFrom (ready isa img prog) (frontOfReady isa img (ready isa img prog)) AsC isa img noNotes (functionsOf prog)
             replaceable isa (fromJust (isaSem isa)) prog (declaredPointers ps) [] img (flash + at)
       in counterexample (show got) $ case (refused, got) of
            (Nothing, Right ()) -> True
@@ -348,4 +351,5 @@ c28xFunctionTests = testGroup "whole C28x functions"
       let text = textOf parts
           says s = s `isInfixOf` text
       in counterexample text (conjoin [ counterexample ("not there: " ++ s) (says s) | s <- has ]
-           .&&. conjoin [ counterexample ("there: " ++ s) (not (says s)) | s <- hasNot ])
+           .&&. conjoin [ counterexample ("there: " ++ s) (not (says s)) | s <- hasNot ]
+           .&&. keptSame isa (image (laid parts)) noNotes [flash])

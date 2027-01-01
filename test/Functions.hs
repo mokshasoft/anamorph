@@ -37,7 +37,7 @@ import           Disasm.Decompile.Modules (files)
 import qualified Disasm.Decompile.Pointers as Ptr (Place(Field, Var), structName)
 import           Disasm.Decompile.Print (Record(Record), recordsIn)
 import           Disasm.Decompile.Rename (Refused(refOld))
-import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name), todo)
+import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name, Unclear), todo)
 import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR.Typed
   ( BinOp(Add, And, Sub)
@@ -67,7 +67,8 @@ import           Disasm.Notes
   , noGlobal
   , noNotes
   )
-import           Disasm.Notes.Edit (setSkip)
+import           Disasm.Notes.Edit (setSkip, setUnclear)
+import           Kept (keptSame)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
   ( (.&&.)
@@ -403,15 +404,30 @@ functionTests = testGroup "whole functions"
           n0 = moduleNotes [(0, "pid"), (1, "io/adc")]
           skipped s = either error id (setSkip True s n0)
       in conjoin
-        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "step:r0", "sub_8000080"]
+        -- (the variables of a function without a name last, and with a skipped one off the list)
+        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "step:r0", "sub_8000080", "sub_8000080:r0"]
+        , names (skipped "sub_8000080") Name Nothing === ["g_20000200", "sample:r0", "step:r0"]
         , names n0 File Nothing === ["samples", "sub_8000080"], names n0 File (Just "pid") === []
         , names (moduleNotes []) File Nothing === ["sample", "step", "sub_8000080"]
         , names (skipped "sub_8000080") Comment Nothing === names n0 Comment Nothing `without` "sub_8000080"
-        , names (either error id (setSkip False "sub_8000080" (skipped "sub_8000080"))) Comment Nothing === names n0 Comment Nothing ]
+        , names (either error id (setSkip False "sub_8000080" (skipped "sub_8000080"))) Comment Nothing === names n0 Comment Nothing
+        -- what is marked as not understood is listed as that, whatever else it has or lacks
+        , names n0 Unclear Nothing === [], names (marked n0) Unclear Nothing === ["samples", "step"]
+        , names (marked n0) Unclear (Just "pid") === ["step"], names (marked n0) Name Nothing === names n0 Name Nothing
+        , foldr (\s n -> n >>= setUnclear False s) (Right (marked n0)) ["step", "samples"] === Right n0 ]
+  , testProperty "a global inside another one's struct: its name only where it is declared" $ once $
+      -- ldr r3,[pc,#4]; ldrb r0,[r3,#4]; bx lr; nop; .word 0x20000100: half of it
+      -- ldr r3,[pc,#4]; strh r0,[r3,#4]; bx lr; nop; .word 0x20000100: the field
+      let half = image [[0x4B01, 0x7918, 0x4770, 0xBF00, 0x0100, 0x2000], [0x4B01, 0x8098, 0x4770, 0xBF00, 0x0100, 0x2000]]
+          n = notesOf ram (Structs "channel" 1) 8 [Field 0 U32 "sum", Field 4 I16 "gain"]
+      in case decompileNoted isa half n { nGlobals = M.insert (ram + 4) noGlobal { gnName = Just "level", gnType = Just (Scalar U16) } (nGlobals n) } (map at3 [0, 1]) of
+        Right [a, b] -> says (prText a) ["extern volatile uint16_t level;"] [] .&&. says (prText b) [".gain = "] ["level"]
+        _            -> property False
   , testProperty "any struct is refused or printed" $ forAll struct $ \(size, fields) ->
       either (\e -> property (not (null e))) (\ps -> property (sum (map (length . prText) ps) > 0)) (printed ram (Structs "channel" 2) size fields) ]
   where
     without xs x = filter (/= x) xs
+    marked n = either error id (setUnclear True "step" n >>= setUnclear True "samples")
     at3 i = flash + 0x40 * i
     -- push {r3,lr}; ldr r3,[pc,#8]; ldrb r0,[r3,r0]; bl 1; pop {r3,pc}; .word 0x20000100
     -- ldr r3,[pc,#8]; ldrb r0,[r3,r0]; ldr r3,[pc,#8]; str r0,[r3]; bx lr; nop; .word 0x20000100, 0x20000200
@@ -436,6 +452,7 @@ functionTests = testGroup "whole functions"
     noted name ty vars wants unwanted refused = testProperty name $ once $
       case decompileNoted isa theImage (notes ty vars) [flash] of
         Right [p] -> says (prText p) wants unwanted .&&. map refOld (prRefused p) === refused
+                     .&&. keptSame isa theImage (notes ty vars) [flash]
         _         -> property False
     notes ty vars = noNotes
       { nFuncs = M.singleton flash (FuncNote (Just "sum_up") (Just "adds */ up") (M.fromList vars) M.empty S.empty)
@@ -450,7 +467,7 @@ functionTests = testGroup "whole functions"
     check name i fs wants unwanted = testProperty name $ once $
       case decompileFunc isa (image fs) (flash + 0x40 * i) of
         Left err -> counterexample err (property False)
-        Right c  -> says c wants unwanted
+        Right c  -> says c wants unwanted .&&. keptSame isa (image fs) noNotes [flash + 0x40 * i]
     -- the same, of all the functions printed together, with the option
     -- --no-object-bounds or not, and notes
     strictly name strict ns fs wants unwanted = testProperty name $ once $
@@ -462,6 +479,7 @@ functionTests = testGroup "whole functions"
       case decompileNoted isa (image fs) noNotes [ flash + 0x40 * i | i <- [0 .. fromIntegral (length fs) - 1] ] of
         Left err -> counterexample err (property False)
         Right ps -> says (concatMap prText ps) wants unwanted
+                    .&&. keptSame isa (image fs) noNotes [ flash + 0x40 * i | i <- [0 .. fromIntegral (length fs) - 1] ]
     says c wants unwanted = counterexample c $ conjoin $
       [ counterexample ("missing: " ++ w) (w `isInfixOf` c) | w <- wants ] ++
       [ counterexample ("unwanted: " ++ w) (not (w `isInfixOf` c)) | w <- unwanted ]

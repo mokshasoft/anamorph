@@ -25,7 +25,13 @@ module Cli.Notes
   , writeOut
   ) where
 
-import           Cli.Analysis (Analysed(anImage, anIsa, anProgram), analysed)
+import           Cli.Analysis
+  ( Analysed(anImage, anIsa, anReady)
+  , accesses
+  , analysed
+  , anProgram
+  , fronts
+  )
 import           Cli.Replace (Order(Order, orFlags, orFree), replace)
 import           Control.Monad (foldM, forM_, unless, when)
 import qualified Data.ByteString as BS
@@ -48,19 +54,21 @@ import           Disasm.Decompile
   , functionsOf
   , prText
   )
+import           Disasm.Decompile.Covered (Covered(cvBy, cvMisfits, cvNoted), covered)
 import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refNew, refOld, refWhy))
 import           Disasm.Decompile.Todo
   ( Kind(Variable)
-  , Open(opAt, opKind, opLines, opName, opUses)
-  , Want
+  , Open(opAt, opKind, opLines, opName, opSays, opUnread, opUses)
+  , Want(Unclear)
   , todo
   )
-import           Disasm.IR (RegModel(rmRegs))
+import           Disasm.IR (RegModel(rmAddrBits, rmRegs))
 import           Disasm.Image (Copy(Copy), loadImage, withCopies)
 import           Disasm.Notes
   ( Field(Field)
   , FuncNote(fnTypes, fnVars)
+  , GlobalNote(gnName)
   , Item(OfFunc)
   , Notes(nFiles, nFuncs, nGlobals)
   , Struct(Struct)
@@ -71,7 +79,7 @@ import           Disasm.Notes
   , validNotes
   )
 import           Disasm.Notes.Edit
-  ( Thing(Func, Var)
+  ( Thing(Func, Global, Var)
   , items
   , resolve
   , setComment
@@ -80,6 +88,7 @@ import           Disasm.Notes.Edit
   , setSkip
   , setStruct
   , setType
+  , setUnclear
   )
 import           Disasm.Notes.File
   ( ImageRef(ImageRef, irBase, irChecksums, irCopies, irFile, irIsa)
@@ -109,7 +118,7 @@ import           System.IO
   )
 
 commands :: [String]
-commands = ["init", "copy", "checksum", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "orphans", "replace"]
+commands = ["init", "copy", "checksum", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "unclear", "orphans", "replace"]
 
 main :: String -> [String] -> IO ()
 main "init" [path, isa, image, "--base", b] = do
@@ -159,7 +168,14 @@ main cmd args0 = do
             thing <- resolve n what
             n' <- setType (unitOf isa) thing text n
             pure (n', (thing, text) : done)
-      orDie (foldM one (notes, []) pairs) >>= uncurry checked
+      (new, done) <- orDie (foldM one (notes, []) pairs)
+      checked new done
+      -- (what the code does there only if that is known already: it is asked
+      -- for after every type)
+      let typed = [ a | (Global a, _ : _) <- done ]
+      unless (null typed) $ do
+        seen <- analysedFor path f [] >>= accesses True
+        mapM_ (hPutStrLn stderr) [ l | c <- hidden isa new (maybe S.empty id seen), cvBy c `elem` typed, l <- hiding new c ]
     ("struct", name : size : fields) -> do
       isa <- isaOf
       orDie (Struct <$> number size <*> mapM field fields >>= \s -> setStruct (unitOf isa) name s notes) >>= keep
@@ -170,19 +186,23 @@ main cmd args0 = do
       orDie (setFile m is notes >>= checkNotes (unitOf isa)) >>= keep . validNotes
     ("skip", "--undo" : what@(_ : _)) -> orDie (foldM (flip (setSkip False)) notes what) >>= keep
     ("skip", what@(_ : _)) -> orDie (foldM (flip (setSkip True)) notes what) >>= keep
+    ("unclear", "--undo" : what@(_ : _)) -> orDie (foldM (flip (setUnclear False)) notes what) >>= keep
+    ("unclear", what@(_ : _)) -> orDie (foldM (flip (setUnclear True)) notes what) >>= keep
     ("todo", what) | Just (want, counted) <- asked what -> do
       ps <- snd <$> shown f path []
       case want of
         Nothing -> forM_ [minBound .. maxBound] $ \w -> case todo notes ps w Nothing of
           [] -> pure ()
-          os -> putStrLn ("without a " ++ word w ++ ": " ++ intercalate ", "
-                  [ show n ++ " " ++ word k ++ (if n == 1 then "" else "s") | k <- [minBound .. maxBound], let n = length (filter ((== k) . opKind) os), n > 0 ])
+          os -> putStrLn ((if w == Unclear then "not understood" else "without a " ++ word w) ++ ": " ++ intercalate ", "
+                  [ show n ++ " " ++ word k ++ (if n == 1 then "" else "s") ++ (if later > 0 then " (" ++ show later ++ " in functions without a name)" else "")
+                  | k <- [minBound .. maxBound], let { these = filter ((== k) . opKind) os; n = length these; later = length (filter opUnread these) }, n > 0 ])
         Just (w, kinds, m) -> do
           only <- orDie (traverse readModule m)
           let os = [ o | o <- todo notes ps w only, null kinds || opKind o `elem` kinds ]
           if counted then print (length os)
             else forM_ os $ \o -> putStrLn (unwords ([word (opKind o), opName o] ++ [ "0x" ++ showHex a "" | Just a <- [opAt o] ]
-                   ++ [ show n ++ " lines" | Just n <- [opLines o] ] ++ [ "used by " ++ show (opUses o) | opKind o /= Variable ]))
+                   ++ [ show n ++ " lines" | Just n <- [opLines o] ] ++ [ "used by " ++ show (opUses o) | opKind o /= Variable ]
+                   ++ [ "(its function has no name)" | opUnread o ] ++ [ "/* " ++ t ++ " */" | Just t <- [opSays o] ]))
     ("copy", [from, to, size]) -> do
       c <- orDie (Copy <$> (fromInteger <$> number from) <*> (fromInteger <$> number to) <*> (fromInteger <$> number size))
       let ref = nfImage f
@@ -256,7 +276,9 @@ printedOf :: FilePath -> NotesFile -> Notes -> [Word64] -> IO (Isa, [Printed])
 printedOf path f n fs = analysedFor path f fs >>= \an -> printedBy an n fs
 
 printedBy :: Analysed -> Notes -> [Word64] -> IO (Isa, [Printed])
-printedBy an n fs = (,) (anIsa an) . snd <$> orDie (decompileFrom (anProgram an) AsC (anIsa an) (anImage an) n fs)
+printedBy an n fs = do
+  front <- fronts an fs
+  (,) (anIsa an) . snd <$> orDie (decompileFrom (anReady an) front AsC (anIsa an) (anImage an) n fs)
 
 -- | The image, analysed with these functions and those that have notes.
 analysedFor :: FilePath -> NotesFile -> [Word64] -> IO Analysed
@@ -281,6 +303,17 @@ function notes s = orDie (resolve notes s) >>= \t -> case t of
   Func a -> pure a
   _      -> die (s ++ " is not a function")
 
+-- | The globals that another one's type covers ("Disasm.Decompile.Covered").
+hidden :: Isa -> Notes -> S.Set (Integer, Int) -> [Covered]
+hidden isa notes seen = maybe [] (\sem -> covered (unitOf isa) (rmAddrBits (semRegs sem)) notes seen) (isaSem isa)
+
+-- | That in words.
+hiding :: Notes -> Covered -> [String]
+hiding notes c =
+  [ called (cvBy c) ++ "'s type covers " ++ called a ++ ", which has notes of its own" | a <- cvNoted c ]
+  ++ [ called (cvBy c) ++ "'s type covers 0x" ++ showHex a "" ++ ", where code reads or writes " ++ show n ++ " bits that are no element or field of it" | (a, n) <- cvMisfits c ]
+  where called a = maybe ("the global at 0x" ++ showHex a "") id (gnName =<< M.lookup a (nGlobals notes))
+
 -- | Entries whose key is not there: a function the analysis does not find,
 -- a variable its function does not use, a global no function mentions.
 -- And the names that could not be given, with the reason.
@@ -302,6 +335,8 @@ orphans path f = do
       putStrLn ("no such variable: " ++ v ++ " in sub_" ++ showHex a "")
   forM_ [ a | a <- M.keys (nGlobals notes), a `S.notMember` usedAt ] $ \a ->
     putStrLn ("no function uses the global at 0x" ++ showHex a "")
+  seen <- accesses False an
+  mapM_ putStrLn (concatMap (hiding notes) (hidden isa notes (maybe S.empty id seen)))
   forM_ printed $ \p -> forM_ (prRefused p) $ \r ->
     putStrLn ("in sub_" ++ showHex (prEntry p) "" ++ ": " ++ refusal r)
 

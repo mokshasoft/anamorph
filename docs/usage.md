@@ -43,6 +43,20 @@ instruction that is not modelled, or that changes stacks, is printed as
 assembly in C (its C beside it, in `#if 0`); where that cannot be done it
 keeps a `/* TODO */`; shapes not proven stay `goto`.
 
+## Running the code: lifted
+
+```sh
+anamorph lifted C28x fw.bin --base 0x3d8000 --func 0x3e1234 --func ... --out lifted
+```
+
+prints the functions as C that does what the instructions do, one after
+another, to be run where the CPU has no emulator (`docs/reversing.md` says
+how). Without `--out` it is one file on stdout, which for a whole image takes
+gcc gigabytes. With it there are `functions.h`, `tables.c` and a file for each
+0x1000 addresses of code, `code_ADDR.c`; one that stays the same is not written
+again, so `make` compiles only what changed. Each defines `PART`, its address:
+with `__LINE__` it says which block runs (`BLOCK`, `roundtrip/lifted.h`).
+
 ## Notes: names, types, structs, comments
 
 What only a person knows is kept in a file next to the image, not in edited
@@ -65,6 +79,8 @@ anamorph show motor/pid                        # that module
 anamorph todo                                  # how much has no name, file, type or comment yet
 anamorph todo name function motor/pid          # which of it, the most used first
 anamorph skip sub_3e1300                       # ... but not this: it is to stay as it is
+anamorph unclear g_9100                        # looked at and not understood; --undo takes it back
+anamorph todo unclear                          # those, with their comments
 anamorph orphans                               # entries the image has nothing for
 ```
 
@@ -75,6 +91,16 @@ uint32_t read_channel(uint16_t index)
     return channels[index].gain;
 }
 ```
+
+`todo name` has the variables of functions without a name last, and says so:
+nobody has read those functions yet, but it is all that is left. An empty
+list says that everything has a name, not that it is understood; that is
+what `unclear` is for.
+
+A type that covers other globals hides them: an array given too many
+elements, for one. `type` says so at once, for globals with notes of their
+own and for accesses that are no element or field of the type, and `orphans`
+says it of all types.
 
 A pointer's type holds for everything the pointer is handed to and comes
 from: the parameter of one function gives its callers and callees, and the
@@ -93,9 +119,12 @@ C keyword or a register is refused; if a later version of the decompiler
 makes one clash, the old name is printed and the clash reported.
 `anamorph decompile ... --notes FILE` uses the notes too.
 
-These commands keep the analysis of the whole image, which takes some
-seconds, in the user's cache directory (`~/.cache/anamorph`), for this image
-and this build of the tool. It can be deleted at any time.
+The first command about an image analyses all of it, which takes up to a
+minute or two, and the first about all its functions decompiles them, on all
+the processor's cores. Both are kept in the user's cache directory
+(`~/.cache/anamorph`), for this image and this build of the tool, and after
+that a command takes seconds, whatever changed in the notes. The directory
+can be deleted at any time.
 
 The tool rewrites the file after a change, and TOML comments in it are
 lost: use `comment`. A key it does not know is an error, and so is a struct

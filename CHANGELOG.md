@@ -3,6 +3,21 @@
 One entry for each plan merged into `main`, newest first. Each plan's file in
 `plans/` says in full what it did and what it left.
 
+## Plan 0.17: what labelling a whole firmware showed
+
+- Commands about a whole image take seconds (`todo`: 50 s before, 3 s now):
+  each function is kept as decompiled up to where the notes come in. What is
+  decompiled is done on all cores.
+- `anamorph lifted --out DIR`: in several files, only those that change
+  written; the largest compile of a whole image takes 0.3 GB, not 2.5.
+- `todo` has the variables of functions without a name too, last.
+- `anamorph unclear`: what was looked at and not understood; `todo unclear`
+  lists it.
+- `type` and `orphans` say what a type covers: globals with notes of their
+  own, and accesses that are no element or field of it.
+- `docs/reversing.md`: from an unknown firmware to a new one that does the
+  same.
+
 ## Plan 0.16: the passes from the IR to the C, proved
 
 - The simplifier, every pass on the IR, the frame's rewrite and the check of

@@ -11,6 +11,7 @@ import           Data.Either (isLeft)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Disasm.Checksum (Checksum(Checksum))
+import           Disasm.Decompile.Covered (Covered(Covered), covered)
 import           Disasm.Decompile.Rename
   ( Refused(refOld)
   , Token(Ident, Other)
@@ -25,7 +26,7 @@ import           Disasm.Notes
   , GlobalNote(GlobalNote, gnName, gnType)
   , Item(OfFunc, OfGlobal, OfStruct)
   , Notes(Notes, nFiles, nGlobals, nStructs)
-  , Scalar(U8)
+  , Scalar(U16, U32, U8)
   , Struct(Struct)
   , Type(Array, Pointer, Scalar, Structs)
   , checkNotes
@@ -105,10 +106,22 @@ notesTests = testGroup "notes"
              , arrayAnd (Array U8 4) "speed", arrayAnd (Structs "s" 1) "speed", arrayAnd (Scalar U8) "speed_arr" ] ]
       .&&. conjoin [ counterexample (show n) (not (isLeft (() <$ checkNotes 8 n)))
                    | n <- [placed [(0x10, "pid"), (0x20, "pid")], arrayAnd (Scalar U8) "speed", arrayAnd (Array U8 4) "other"] ]
+  , testProperty "what a type hides: noted globals, and accesses that are no part of it" $ once $ conjoin
+      [ counterexample (show (t, seen)) (covered unit 32 (typed t) (S.fromList seen) === want)
+      | (unit, t, seen, want) <-
+          -- (the noted one is 8 units on)
+          [ (8, Array U8 8, [(0x21, 8)], []), (8, Array U8 9, [(0x21, 8), (0x28, 32)], [Covered 0x20 [0x28] []])
+          , (8, Array U8 8, [(0x22, 16), (0x28, 32)], [Covered 0x20 [] [(0x22, 16)]])
+          , (8, Array U32 2, [(0x24, 32), (0x25, 8)], []), (8, Array U32 2, [(0x26, 32)], [Covered 0x20 [] [(0x26, 32)]])
+          , (16, Array U16 8, [(0x21, 16)], []), (16, Array U16 9, [], [Covered 0x20 [0x28] []])
+          , (8, Structs "s" 2, [(0x24, 8)], []), (8, Structs "s" 2, [(0x25, 8)], [Covered 0x20 [] [(0x25, 8)]])
+          , (8, Structs "s" 3, [], [Covered 0x20 [0x28] []]), (8, Scalar U32, [(0x22, 16)], []), (8, Pointer "s", [], []) ] ]
   , testProperty "types read back" $ forAll type_ $ \t -> readType (showType t) === Right t
   , testProperty "a name is taken once in a scope" propScope ]
   where
     placed fs = noNotes { nFiles = M.fromList [ (OfFunc a, f) | (a, f) <- fs ] }
+    typed t = noNotes { nGlobals = M.fromList [(0x20, noGlobal { gnType = Just t }), (0x28, noGlobal { gnName = Just "next" })]
+                      , nStructs = M.singleton "s" (Struct 4 [Field 0 U8 "a"]) }
     arrayAnd t f = noNotes { nGlobals = M.singleton 0x20 noGlobal { gnName = Just "speed", gnType = Just t }, nStructs = M.singleton "s" (Struct 4 [Field 0 U8 f]) }
     image = "[image]\nfile = \"fw.bin\"\nisa = \"C28x\"\nbase = 0\n"
     field (o, t) = Field o (scalarOf t) ("f" ++ show o)
@@ -154,7 +167,7 @@ notesFile = do
   structs <- mapOf name struct
   let item = oneof ([OfFunc <$> word, OfGlobal <$> number] ++ [ elements (map OfStruct (M.keys structs)) | not (M.null structs) ])
   NotesFile image <$> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> pure structs
-                             <*> mapOf item text <*> (S.fromList <$> listOf item))
+                             <*> mapOf item text <*> (S.fromList <$> listOf item) <*> (S.fromList <$> listOf item))
   where
     func = FuncNote <$> opt text <*> opt text <*> mapOf text text <*> mapOf text name <*> (S.fromList <$> listOf text)
     name = listOf1 (elements "abc_1")

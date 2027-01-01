@@ -62,7 +62,8 @@ if command -v hexagon-clang qemu-hexagon > /dev/null; then
 else say "Hexagon: NOT RUN (no hexagon-clang or qemu-hexagon)"; fi
 trip 'x86' roundtrip --opt O1,Os "${sample[@]}" roundtrip/corpus/x86/*.c
 if [ -n "${C2000_CGT:-}" ]; then
-  trip 'C28x' roundtrip-c28x roundtrip/corpus/*fnptr*.c roundtrip/corpus/5[1-9]_*.c roundtrip/corpus/60_*.c roundtrip/corpus/c28x/*.c
+  # (clang for msp430 takes no hardening flags, as in gate.sh)
+  NIX_HARDENING_ENABLE='' trip 'C28x' roundtrip-c28x roundtrip/corpus/*fnptr*.c roundtrip/corpus/5[1-9]_*.c roundtrip/corpus/60_*.c roundtrip/corpus/c28x/*.c
 else say "C28x: NOT RUN (no \$C2000_CGT)"; fi
 
 [ $bad = 0 ] && say "fast check passed" || { say "fast check FAILED"; exit 1; }

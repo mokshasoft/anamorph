@@ -541,7 +541,8 @@ def main():
     ap.add_argument('--assembly', action='store_true', help='functions printed as assembly, not C')
     ap.add_argument('files', nargs='*')
     a = ap.parse_args()
-    files = a.files or corpus('') + corpus(a.arch)
+    # (each once: a program has one directory, run_c28x.py)
+    files = list(dict.fromkeys(a.files)) or corpus('') + corpus(a.arch)
     # (only clang has a Hexagon target)
     ccs = [c for c in a.cc.split(',') if c in ARCHS[a.arch].compilers]
     # (the Cortex-M3 has no FPU; A32's VFP is not lifted yet)
