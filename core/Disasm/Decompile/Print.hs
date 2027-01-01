@@ -7,7 +7,11 @@
 -- bits the context reads.
 module Disasm.Decompile.Print
   ( Ctx(..)
-  , PC
+  , PC(..)
+  , PLoopKind(..)
+  , TExpr(..)
+  , TStmt(..)
+  , Typed(..)
   , lowerC
   , render
   , Globals(gFloatAt, gFloats, gPointers, gSizes, gVotes)

@@ -68,6 +68,7 @@ import           Disasm.Notes
   , noNotes
   )
 import           Disasm.Notes.Edit (setSkip)
+import           Kept (keptSame)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
   ( (.&&.)
@@ -436,6 +437,7 @@ functionTests = testGroup "whole functions"
     noted name ty vars wants unwanted refused = testProperty name $ once $
       case decompileNoted isa theImage (notes ty vars) [flash] of
         Right [p] -> says (prText p) wants unwanted .&&. map refOld (prRefused p) === refused
+                     .&&. keptSame isa theImage (notes ty vars) [flash]
         _         -> property False
     notes ty vars = noNotes
       { nFuncs = M.singleton flash (FuncNote (Just "sum_up") (Just "adds */ up") (M.fromList vars) M.empty S.empty)
@@ -450,7 +452,7 @@ functionTests = testGroup "whole functions"
     check name i fs wants unwanted = testProperty name $ once $
       case decompileFunc isa (image fs) (flash + 0x40 * i) of
         Left err -> counterexample err (property False)
-        Right c  -> says c wants unwanted
+        Right c  -> says c wants unwanted .&&. keptSame isa (image fs) noNotes [flash + 0x40 * i]
     -- the same, of all the functions printed together, with the option
     -- --no-object-bounds or not, and notes
     strictly name strict ns fs wants unwanted = testProperty name $ once $
@@ -462,6 +464,7 @@ functionTests = testGroup "whole functions"
       case decompileNoted isa (image fs) noNotes [ flash + 0x40 * i | i <- [0 .. fromIntegral (length fs) - 1] ] of
         Left err -> counterexample err (property False)
         Right ps -> says (concatMap prText ps) wants unwanted
+                    .&&. keptSame isa (image fs) noNotes [ flash + 0x40 * i | i <- [0 .. fromIntegral (length fs) - 1] ]
     says c wants unwanted = counterexample c $ conjoin $
       [ counterexample ("missing: " ++ w) (w `isInfixOf` c) | w <- wants ] ++
       [ counterexample ("unwanted: " ++ w) (not (w `isInfixOf` c)) | w <- unwanted ]

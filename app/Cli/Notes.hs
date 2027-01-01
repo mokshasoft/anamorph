@@ -25,7 +25,7 @@ module Cli.Notes
   , writeOut
   ) where
 
-import           Cli.Analysis (Analysed(anImage, anIsa, anProgram), analysed)
+import           Cli.Analysis (Analysed(anImage, anIsa, anReady), analysed, anProgram, fronts)
 import           Cli.Replace (Order(Order, orFlags, orFree), replace)
 import           Control.Monad (foldM, forM_, unless, when)
 import qualified Data.ByteString as BS
@@ -256,7 +256,9 @@ printedOf :: FilePath -> NotesFile -> Notes -> [Word64] -> IO (Isa, [Printed])
 printedOf path f n fs = analysedFor path f fs >>= \an -> printedBy an n fs
 
 printedBy :: Analysed -> Notes -> [Word64] -> IO (Isa, [Printed])
-printedBy an n fs = (,) (anIsa an) . snd <$> orDie (decompileFrom (anProgram an) AsC (anIsa an) (anImage an) n fs)
+printedBy an n fs = do
+  front <- fronts an fs
+  (,) (anIsa an) . snd <$> orDie (decompileFrom (anReady an) front AsC (anIsa an) (anImage an) n fs)
 
 -- | The image, analysed with these functions and those that have notes.
 analysedFor :: FilePath -> NotesFile -> [Word64] -> IO Analysed

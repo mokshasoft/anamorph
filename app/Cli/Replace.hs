@@ -12,7 +12,7 @@ module Cli.Replace
   , replace
   ) where
 
-import           Cli.Analysis (Analysed(anImage, anIsa, anProgram))
+import           Cli.Analysis (Analysed(anImage, anIsa, anReady), anProgram)
 import           Control.Monad (filterM, forM_, when)
 import qualified Data.ByteString as BS
 import           Data.Char (isSpace)
@@ -42,6 +42,7 @@ import           Disasm.Decompile
   , Printed(prEntry, prInImage, prName, prProto, prVia)
   , declaredPointers
   , decompileFrom
+  , frontOfReady
   , functionsOf
   , plainProto
   )
@@ -115,7 +116,7 @@ replace an file base copies sums notes o = do
         sem <- maybe (Left "not for this CPU") Right (isaSem isa)
         -- (what it and its callers call is all that is asked about)
         let near = entry0 : callersOf prog entry0
-        (_, ps) <- decompileFrom prog AsC isa img notes (S.toList (S.fromList (near ++ concat [ M.findWithDefault [] f (pCalls prog) | f <- near ])))
+        (_, ps) <- decompileFrom (anReady an) (frontOfReady isa img (anReady an)) AsC isa img notes (S.toList (S.fromList (near ++ concat [ M.findWithDefault [] f (pCalls prog) | f <- near ])))
         replaceable isa sem prog (declaredPointers ps) (concat [ prVia p | p <- ps, prEntry p == orEntry o ]) img (orEntry o)
         entry <- case own of
           n : _ -> Right n

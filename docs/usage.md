@@ -93,9 +93,12 @@ C keyword or a register is refused; if a later version of the decompiler
 makes one clash, the old name is printed and the clash reported.
 `anamorph decompile ... --notes FILE` uses the notes too.
 
-These commands keep the analysis of the whole image, which takes some
-seconds, in the user's cache directory (`~/.cache/anamorph`), for this image
-and this build of the tool. It can be deleted at any time.
+The first command about an image analyses all of it, which takes up to a
+minute or two, and the first about all its functions decompiles them, on all
+the processor's cores. Both are kept in the user's cache directory
+(`~/.cache/anamorph`), for this image and this build of the tool, and after
+that a command takes seconds, whatever changed in the notes. The directory
+can be deleted at any time.
 
 The tool rewrites the file after a change, and TOML comments in it are
 lost: use `comment`. A key it does not know is an error, and so is a struct
