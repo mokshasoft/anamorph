@@ -54,6 +54,7 @@ import           Disasm.Core
   , semLift
   , semRegs
   )
+import           Disasm.Decompile.Addressed (addressed)
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
 import           Disasm.Decompile.Bridge (blockB, blockU, regU)
 import           Disasm.Decompile.CFG
@@ -327,7 +328,11 @@ decompileFrom prog0 form isa img notes entries = case isaSem isa of
           (Just (Left no), Just w)  -> whole $ "/* TODO: not all the machine code does: " ++ w ++ " (nor as assembly: " ++ no ++ ") */\n" ++ text
           (Just (Left no), Nothing) | form == AsAssembly -> whole $ "/* not as assembly: " ++ no ++ " */\n" ++ text
           _ -> (decls, body)
-        unsaid = M.fromList [ (e, w) | (e, (Just w, _, _)) <- fs ]
+        unsaid = M.union (M.fromList [ (e, w) | (e, (Just w, _, _)) <- fs ]) (M.fromSet (const severalWhy) twoWays)
+        -- a function with several results returns a struct in C, which is
+        -- called in another way than the one result of a pointer's type
+        twoWays = addressed isa sem (pFuncs prog) img (S.fromList [ e | e <- entries, Just s <- [sigOf prog e], "fw_ret " `isPrefixOf` plainProto (semRegs sem) "" s ])
+        severalWhy = "it has several results, and may be called through a pointer too, which takes one"
         declared = M.fromList [ (e, ps) | (e, (_, _, render')) <- fs, let ps = rdPointers (render' gl solved) ]
         -- functions that must be printed in one form go together
         asmOf = M.unions [ inOne group | group <- groups (S.fromList (if form == AsAssembly then entries else M.keys unsaid)) ]

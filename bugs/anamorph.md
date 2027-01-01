@@ -10,21 +10,21 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-273 root causes. A row with two finders counts for the first, which found
+274 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 63, lift 62, pass 54, print 40, test 35, simp 6, build 9,
+By place: conv 63, lift 62, pass 54, print 41, test 35, simp 6, build 9,
 struct 4.
 
-By what found them: trip 69, random 47, cpu 22, prop 27, replace 27, read
+By what found them: trip 69, random 48, cpu 22, prop 27, replace 27, read
 20, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
 
-By kind: assume 75, missing 55, width 44, extent 30, name 18, order 14,
+By kind: assume 76, missing 55, width 44, extent 30, name 18, order 14,
 unknown 11, twice 8, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 24, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
 none.
 
 By architecture: C28x 86, all 93, Thumb-2 40, x86 37, Hexagon 31, ARMv7-A 9.
@@ -374,3 +374,4 @@ What they say:
 | lift | ARMv7-A | random | extent | 0.16 | a jump table of addresses was read up to its first case before the jump (clang's `continue` out of a switch in a loop): the cases after it were missing with nothing said, or with the first case one, the switch was a call through a pointer. Only a case after the table bounds it now (`switchTable`). 4 of 96 builds of random programs in A32, which the gate had none of; it has now |
 | lift | Thumb-2, ARMv7-A | read | assume | 0.11 | `sdiv` and `udiv` were `a / b`, which C leaves undefined for a division by 0 (ARM gives 0) and for the least number by -1 (ARM gives it back): a compiler drops a later test for 0. The CPU properties skipped such a case as one the lifter leaves undefined. 27 divisions by a variable in one image; all 8 A32 builds of the program that has it now were wrong |
 | test | C28x | replace | missing | 0.16 | `functions_c28x.py` finds where a function's results are by how its callers take them, and did not know one taken as a pointer (`XAR4 = (volatile uint16_t *)(ret_.r[2])`): the callee it stands in for gave 0 there, and the C under test handed the 0 on. A difference that was none (random program r927 at -Ooff); hidden while another register was 0 too |
+| print | all | random | assume | 0.11 | a function with several results returns a struct, and a call of it through a pointer was printed with a type of one result: C passes the address of a large struct as an argument, so the callee stored its results through another argument. Nothing said so. Where its address is a value anywhere it is printed as assembly (`Addressed.hs`). 1 of 32 builds of random programs on x86-64, no function of the two images |

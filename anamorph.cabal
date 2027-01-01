@@ -96,6 +96,7 @@ library core
       Disasm.IR.Lower
       Disasm.Decompile
       Disasm.Decompile.Access
+      Disasm.Decompile.Addressed
       Disasm.Decompile.Assembly
       Disasm.Decompile.Place
       Disasm.Decompile.Bridge

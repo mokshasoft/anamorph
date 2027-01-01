@@ -12,6 +12,7 @@ module Functions
 import           Data.Either (isLeft)
 import           Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
@@ -25,6 +26,7 @@ import           Disasm.Decompile
   , functionsOf
   , prText
   )
+import           Disasm.Decompile.Addressed (addressed)
 import           Disasm.Decompile.Bridge (blockU)
 import           Disasm.Decompile.CFG (BlockOf(Block), TBlock, TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Flow (widthsOneOf)
@@ -224,6 +226,14 @@ functionTests = testGroup "whole functions"
     check "a call through a pointer passes the program's stack arguments" 0
       [[0xB500, 0xB083, 0x9300, 0x4798, 0xB003, 0xBD00]]
       ["))r3)(r0, r1, r2, r3);"] ["sp0"]
+  , -- the address of the second function: nowhere, in data, made by movw
+    -- and movt, in a call only
+    testProperty "a function whose address is a value may be called through a pointer" $ once $
+      let used fs = addressed isa (fromMaybe (error "no semantics") (isaSem isa)) (S.fromList [at3 0, at3 1]) (image fs) (S.fromList [at3 1])
+      in map (not . S.null . used)
+           [ [[0x4770], [0x4770]], [[0x4770], [0x4770], [0x0041, 0x0800]], [[0xF240, 0x0341, 0xF6C0, 0x0300, 0x4718], [0x4770]]
+           , [[0xB508, 0xF000, 0xF81D, 0xBD08], [0x4770]] ]
+         === [False, True, True, False]
   , -- push {r4,lr}; ldr r3,=f1|1; blx r3; pop {r4,pc} | movs r0,#1; bx lr | ldr r0,[sp]; bx lr
     check "a call through a register that holds a function has that one's arguments" 0
       [[0xB510, 0x4B01, 0x4798, 0xBD10, 0x0041, 0x0800], [0x2001, 0x4770], [0x9800, 0x4770]]
