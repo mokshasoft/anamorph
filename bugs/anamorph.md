@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-259 root causes. A row with two finders counts for the first, which found
+260 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 61, lift 56, pass 51, print 38, test 34, simp 6, build 9,
+By place: conv 61, lift 56, pass 51, print 38, test 35, simp 6, build 9,
 struct 4.
 
-By what found them: trip 67, random 38, cpu 22, prop 27, replace 26, read
+By what found them: trip 67, random 38, cpu 22, prop 27, replace 27, read
 18, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
 
-By kind: assume 73, missing 50, width 43, extent 27, name 18, order 13,
+By kind: assume 73, missing 51, width 43, extent 27, name 18, order 13,
 unknown 10, twice 7, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 55; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 82, all 90, Thumb-2 37, x86 36, Hexagon 24, ARMv7-A 6.
+By architecture: C28x 83, all 90, Thumb-2 37, x86 36, Hexagon 24, ARMv7-A 6.
 
 Place and what found them:
 
@@ -40,14 +40,14 @@ Place and what found them:
 | print | 6 | 3 |  | 12 | 3 | 6 |  | 3 | 2 |  |  | 3 | 38 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
-| test | 9 | 6 | 3 | 2 | 10 | 3 |  |  | 1 |  |  |  | 34 |
-| all | 67 | 38 | 22 | 27 | 26 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 259 |
+| test | 9 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 35 |
+| all | 67 | 38 | 22 | 27 | 27 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 260 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 18 | 12 | 1 | 4 | 4 | 4 | 1 | 3 | 2 |  |  | 1 | 50 |
+| missing | 18 | 12 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 51 |
 | assume | 14 | 8 | 9 | 4 | 10 | 7 | 2 | 2 | 3 |  |  | 14 | 73 |
 | width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 2 | 43 |
 | extent | 10 | 5 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 27 |
@@ -57,23 +57,23 @@ Kind and what found them:
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 67 | 38 | 22 | 27 | 26 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 259 |
+| all | 67 | 38 | 22 | 27 | 27 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 260 |
 
 What they say:
 
 - The lifters have 56, just behind what crosses a call (61):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 169 of the 259 are in the generic part (all but `lift` and
+  rest, 169 of the 260 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 131. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 132. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
   and signs (18 of 43), and those are 18 of the 49 they found. The CPU
   found lifter bugs (18 of 22; the others a rewrite loop and three in the
   tests' own random cases). The round trips found most cases not
-  handled (34 of 50). Real images (use, image) found where functions begin
+  handled (35 of 51). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
 - A guess taken as a fact (`unknown`, 10) is mostly in what crosses a call
   (6), found by the round trips, the surveys and the images: never by a
@@ -359,3 +359,4 @@ What they say:
 | pass | all | random | undefined | 0.16 | after a call through a pointer, what any function of the program leaves in its caller's slots was stored in the frame from variables never set (`got_m8`): C's call gives back one value. It wrote over locals, a wrong result. What such a call leaves stays in memory now, where the callee puts it (`leftBy`). 7 of 48 builds of random programs on the C28x |
 | build | x86 | replace | assume | 0.16 | a function that takes a square root did not link: gcc keeps a call of `sqrt` for `errno`, and with `-ffreestanding` knows no `sqrt` at all. Compiled with `-fbuiltin -fno-math-errno` |
 | lift | ARMv7-A | random | extent | 0.16 | a jump table of addresses was read up to its first case before the jump (clang's `continue` out of a switch in a loop): the cases after it were missing with nothing said, or with the first case one, the switch was a call through a pointer. Only a case after the table bounds it now (`switchTable`). 4 of 96 builds of random programs in A32, which the gate had none of; it has now |
+| test | C28x | replace | missing | 0.16 | `functions_c28x.py` finds where a function's results are by how its callers take them, and did not know one taken as a pointer (`XAR4 = (volatile uint16_t *)(ret_.r[2])`): the callee it stands in for gave 0 there, and the C under test handed the 0 on. A difference that was none (random program r927 at -Ooff); hidden while another register was 0 too |
