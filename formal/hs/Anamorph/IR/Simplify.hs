@@ -606,6 +606,9 @@ sShlMul (Bin Mul x (Const _ k)) n next
   = if (<) n 16 then Bin Mul x (kOf x ((*) k (pow2 n))) else next
 sShlMul _ _ next = next
 
+lowBits :: Expr -> Integer -> Expr
+lowBits x n = kOf x ((-) (pow2 ((-) (bitsI (widthOf x)) n)) 1)
+
 sShlShl :: Expr -> Integer -> Expr -> Expr
 sShlShl (Shift Shl x (Const _ k)) n next
   = if (<) ((+) k n) (bitsI (widthOf x)) then
@@ -673,8 +676,16 @@ sShrShl f (Shift Shl x (Const _ k)) n next
       then
       if (<=) n k then shift f Shl x (count ((-) k n)) else
         shift f Shr x (count ((-) n k))
-      else next
+      else sShrShlMask f x k n next
 sShrShl _ _ _ next = next
+
+sShrShlMask :: Fuel -> Expr -> Integer -> Integer -> Expr -> Expr
+sShrShlMask f x k n next
+  = if (<) k (bitsI (widthOf x)) && (<) n (bitsI (widthOf x)) then
+      if (<=) n k then
+        bin f And (shift f Shl x (count ((-) k n))) (lowBits x n) else
+        bin f And (shift f Shr x (count ((-) n k))) (lowBits x n)
+      else next
 
 rel :: RelOp -> Expr -> Expr -> Expr
 rel Eq a b = if eqE a b && stable a then cnst W1 1 else Rel Eq a b

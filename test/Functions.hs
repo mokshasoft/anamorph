@@ -234,7 +234,10 @@ functionTests = testGroup "whole functions"
       [[0x4A06, 0x0041, 0x1889, 0x780B, 0x7849, 0x185B, 0x4A04, 0x7811, 0x7111, 0x8811, 0x0A08, 0x18C0, 0x4770, 0xBF00, 0x0101, 0x2000, 0x0200, 0x2000]]
       ["#define rec_20000101 ", "].f1"] ["rec_20000101[0x"]
   , -- b T; B: adds r1,#1; T: cmp r1,r0; blt B; mov r0,r1; bx lr
-    check "a loop entered at its test is a while" 0 [[0xE000, 0x3101, 0x4281, 0xDBFC, 0x4608, 0x4770]]
+    -- lsls r0,#25; lsrs r0,#24; bx lr  and  lsls r0,#1; lsrs r0,#16; bx lr
+    check "two shifts that lose bits are one and a mask" 0 [[0x0640, 0x0E00, 0x4770]] ["(r0 << 1) & 0xff"] [">>"]
+  , check "and where the second is the longer" 0 [[0x0040, 0x0C00, 0x4770]] ["(r0 >> 0xf) & 0xffff"] ["<<"]
+  , check "a loop entered at its test is a while" 0 [[0xE000, 0x3101, 0x4281, 0xDBFC, 0x4608, 0x4770]]
       ["while ("] ["goto", "for (;;)"]
   , -- cmp r0,#2; bne E; L: cmp r1,#9; bge X; adds r1,#1; b L; E: adds r1,#5; X: mov r0,r1; bx lr
     check "an arm that ends in a loop keeps its else" 0

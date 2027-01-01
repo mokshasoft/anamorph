@@ -652,6 +652,11 @@ sShlMul _ _ next = next
 {-# COMPILE AGDA2HS sShlMul #-}
 
 -- Two shifts the same way.
+-- The bits of x's width that are left n lower.
+lowBits : Expr → Integer → Expr
+lowBits x n = kOf x (subI (pow2 (subI (bitsI (widthOf x)) n)) 1)
+{-# COMPILE AGDA2HS lowBits #-}
+
 sShlShl sShrShr : Expr → Integer → Expr → Expr
 sShlShl (Shift Shl x (Const _ k)) n next =
   if ltI (addI k n) (bitsI (widthOf x)) then Shift Shl x (count (addI k n)) else next
@@ -700,13 +705,21 @@ mutual
     if ltI n 64 then bin f Or (shift f Shl x c) (kOf x (andI (mulI p (pow2 n)) (ones x))) else next
   sShlOr _ _ _ _ next = next
 
-  -- Up and down again, where no bit of x is lost at the top.
+  -- Up and down again: where no bit of x is lost at the top one shift, and
+  -- where some are that shift and a mask.
   sShrShl : Fuel → Expr → Integer → Expr → Expr
   sShrShl f (Shift Shl x (Const _ k)) n next =
     if ltI k 64 && ltI n 64 && leI (addI (bitsBound x) k) (bitsI (widthOf x))
     then (if leI n k then shift f Shl x (count (subI k n)) else shift f Shr x (count (subI n k)))
-    else next
+    else sShrShlMask f x k n next
   sShrShl _ _ _ next = next
+
+  sShrShlMask : Fuel → Expr → Integer → Integer → Expr → Expr
+  sShrShlMask f x k n next =
+    if ltI k (bitsI (widthOf x)) && ltI n (bitsI (widthOf x))
+    then (if leI n k then bin f And (shift f Shl x (count (subI k n))) (lowBits x n)
+                     else bin f And (shift f Shr x (count (subI n k))) (lowBits x n))
+    else next
 
 {-# COMPILE AGDA2HS shift #-}
 {-# COMPILE AGDA2HS sShl #-}
@@ -717,6 +730,7 @@ mutual
 {-# COMPILE AGDA2HS sShlAndShrOf #-}
 {-# COMPILE AGDA2HS sShlOr #-}
 {-# COMPILE AGDA2HS sShrShl #-}
+{-# COMPILE AGDA2HS sShrShlMask #-}
 
 rel : RelOp → Expr → Expr → Expr
 rel Eq  a b = if eqE a b && stable a then cnst W1 1 else Rel Eq a b

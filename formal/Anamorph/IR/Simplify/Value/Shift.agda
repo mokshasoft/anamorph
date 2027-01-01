@@ -35,7 +35,7 @@ open import Anamorph.IR.EvalI.Model using (bitsI-ok)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
 open import Anamorph.IR.Simplify.Views
-open import Anamorph.IR.Simplify.Typing using (&&-l; kOf-t; count-t; shift-t)
+open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; kOf-t; count-t; shift-t)
 open import Anamorph.Prim using (eqI; andI; orI; ltI; leI; addI; subI; mulI; pow2)
 open import Anamorph.Word using (andN; orN; mod2; shl; shr; and; or; mul)
 open import Anamorph.Word.Laws using (mod2-id)
@@ -46,7 +46,7 @@ import Anamorph.Word.Shift as WS
 open Meaning M
 open import Anamorph.IR.Simplify.Value.Base M
 open import Anamorph.IR.Simplify.Value.BinSem M using (binV; cv; +inj)
-open import Anamorph.IR.Simplify.Value.Bounds M using (bitsBound-ok; BBz; bbz; bits≤64; onesE)
+open import Anamorph.IR.Simplify.Value.Bounds M using (bitsBound-ok; BBz; bbz; bits≤64; onesE; pow-1)
 open import Anamorph.IR.Simplify.Value.Bin M L using (bin-ok)
 
 -- ---------------------------------------------------------------------------
@@ -109,6 +109,22 @@ pmaskK {x} {w} pn nn tx =
   trans (cong (λ z → mod2 (bits w) (andI (mulI (+ pn) (+ (2 ^ nn))) z)) (onesE {x} {w} (widthOf-sound tx)))
     (trans (cong (λ z → mod2 (bits w) (andI z (+ (2 ^ bits w ∸ 1)))) (sym (ℤP.pos-* pn (2 ^ nn))))
       (mod2-id (bits w) (andN-<ʳ (bits w) (pn * 2 ^ nn) _ (ones< (bits w)))))
+
+lowK : ∀ {x w} nn → x ∶ w → nn < bits w →
+       mod2 (bits w) (subI (pow2 (subI (bitsI (widthOf x)) (+ nn))) (+ 1)) ≡ 2 ^ (bits w ∸ nn) ∸ 1
+lowK {x} {w} nn tx lt =
+  trans (cong (λ z → mod2 (bits w) (subI (pow2 (subI z (+ nn))) (+ 1))) (trans (cong bitsI (widthOf-sound tx)) (bitsI-ok w)))
+    (trans (cong (λ z → mod2 (bits w) (subI (pow2 z) (+ 1))) (trans (ℤP.m-n≡m⊖n (bits w) nn) (ℤP.⊖-≥ (NP.<⇒≤ lt))))
+      (trans (cong (mod2 (bits w)) (pow-1 (bits w ∸ nn)))
+        (mod2-id (bits w) (NP.<-≤-trans (ones< (bits w ∸ nn)) (NP.^-monoʳ-≤ 2 (NP.m∸n≤m (bits w) nn))))))
+
+-- a value and the low bits of x's width
+masked : ∀ {x w av} f a nn → x ∶ w → a ∶ w → nn < bits w → eval a ≡ just av →
+         eval (bin f And a (lowBits x (+ nn))) ≡ just (andN av (2 ^ (bits w ∸ nn) ∸ 1))
+masked {x} {w} {av} f a nn tx ta lt ea =
+  run (bin-ok f And a (lowBits x (+ nn)) ta (kOf-t (subI (pow2 (subI (bitsI (widthOf x)) (+ nn))) (+ 1)) tx))
+    (trans (binV And (lowBits x (+ nn)) ta ea (kOfE (subI (pow2 (subI (bitsI (widthOf x)) (+ nn))) (+ 1)) tx))
+      (cong just (trans (cong (λ z → mod2 (bits w) (+ andN av z)) (lowK nn tx lt)) (and-id (bits w) av _ (range M ta ea)))))
 
 -- | A shift by a constant: the operand's value, and the shift's.
 data ShK (o : ShOp) (w : W) (a : Expr) (n v : ℕ) : Set where
@@ -354,8 +370,44 @@ mutual
       (ltI (+ kn) (+ 64) && ltI (+ nn) (+ 64) && leI (addI (bitsBound x) (+ kn)) (bitsI (widthOf x)))
       (λ c → refines (λ p → shrShlK {w} {w1′} {x} {kn} {nn} f tx lk (&&-3 (ltI (+ kn) (+ 64)) (ltI (+ nn) (+ 64)) _ c)
                               (shK↓ {Shr} {w} {w1} {Shift Shl x (Const w1′ (+ kn))} {nn} (tShift tx (tConst lk)) ln p)))
-      (λ _ → hn)
+      (λ _ → sShrShlMask-ok {w} {w1} {w1′} f x kn nn tx lk ln hn)
   sShrShl-ok f (sShrShl-2 _ _ _ _ eq) _ _ hn = ⊑-≡ eq hn
+
+  sShrShlMask-ok : ∀ {w w1 w1′} f x kn nn {next} → x ∶ w → kn < 2 ^ bits w1′ → nn < 2 ^ bits w1 →
+                   Shift Shr (Shift Shl x (Const w1′ (+ kn))) (Const w1 (+ nn)) ⊑ next →
+                   Shift Shr (Shift Shl x (Const w1′ (+ kn))) (Const w1 (+ nn)) ⊑ sShrShlMask f x (+ kn) (+ nn) next
+  sShrShlMask-ok {w} {w1} {w1′} f x kn nn tx lk ln hn =
+    if-elim (λ z → Shift Shr (Shift Shl x (Const w1′ (+ kn))) (Const w1 (+ nn)) ⊑ z)
+      (ltI (+ kn) (bitsI (widthOf x)) && ltI (+ nn) (bitsI (widthOf x)))
+      (λ c → refines (λ p → maskShK {w} {w1′} {x} {kn} {nn} f tx lk
+                              (ltBits kn tx (&&-l (ltI (+ kn) (bitsI (widthOf x))) _ c))
+                              (ltBits nn tx (&&-r (ltI (+ kn) (bitsI (widthOf x))) _ c))
+                              (shK↓ {Shr} {w} {w1} {Shift Shl x (Const w1′ (+ kn))} {nn} (tShift tx (tConst lk)) ln p)))
+      (λ _ → hn)
+
+  maskShK : ∀ {w w1 x kn nn v} f → x ∶ w → kn < 2 ^ bits w1 → kn < bits w → nn < bits w →
+            ShK Shr w (Shift Shl x (Const w1 (+ kn))) nn v →
+            eval (if leI (+ nn) (+ kn) then bin f And (shift f Shl x (count (subI (+ kn) (+ nn)))) (lowBits x (+ nn))
+                                       else bin f And (shift f Shr x (count (subI (+ nn) (+ kn)))) (lowBits x (+ nn))) ≡ just v
+  maskShK {w} {w1} {x} {kn} f tx lk l1 l2 (shK y ea op) = maskShK′ f tx l1 l2 (shK↓ {Shl} {w} {w1} {x} {kn} tx lk ea) op
+
+  maskShK′ : ∀ {w x kn nn y v} f → x ∶ w → kn < bits w → nn < bits w → ShK Shl w x kn y → shr (bits w) y nn ≡ v →
+             eval (if leI (+ nn) (+ kn) then bin f And (shift f Shl x (count (subI (+ kn) (+ nn)))) (lowBits x (+ nn))
+                                        else bin f And (shift f Shr x (count (subI (+ nn) (+ kn)))) (lowBits x (+ nn))) ≡ just v
+  maskShK′ {w} {x} {kn} {nn} {y} {v} f tx l1 l2 (shK xv ex op1) op2 =
+    if-elim (λ z → eval z ≡ just v) (leI (+ nn) (+ kn))
+      (λ c → trans (masked f (shift f Shl x (count (subI (+ kn) (+ nn)))) nn tx (shift-t f Shl x (count (subI (+ kn) (+ nn))) tx (count-t (subI (+ kn) (+ nn)))) l2
+                     (run (shift-ok f Shl x (count (subI (+ kn) (+ nn))) tx (count-t (subI (+ kn) (+ nn))))
+                          (shE↑ {Shl} {w} {x} {count (subI (+ kn) (+ nn))} tx ex
+                            (cntSub kn nn (≤ᵇ-T nn kn c) (NP.<-≤-trans l1 (bits≤64 w))))))
+               (cong just (trans (sym (WS.shrShlM-le (bits w) xv kn nn l2 (≤ᵇ-T nn kn c)))
+                 (trans (cong (λ z → shr (bits w) z nn) op1) op2))))
+      (λ c → trans (masked f (shift f Shr x (count (subI (+ nn) (+ kn)))) nn tx (shift-t f Shr x (count (subI (+ nn) (+ kn))) tx (count-t (subI (+ nn) (+ kn)))) l2
+                     (run (shift-ok f Shr x (count (subI (+ nn) (+ kn))) tx (count-t (subI (+ nn) (+ kn))))
+                          (shE↑ {Shr} {w} {x} {count (subI (+ nn) (+ kn))} tx ex
+                            (cntSub nn kn (NP.<⇒≤ (≤ᵇ-F nn kn c)) (NP.<-≤-trans l2 (bits≤64 w))))))
+               (cong just (trans (sym (WS.shrShlM-gt (bits w) xv kn nn l2 (≤ᵇ-F nn kn c)))
+                 (trans (cong (λ z → shr (bits w) z nn) op1) op2))))
 
   shrShlK : ∀ {w w1 x kn nn v} f → x ∶ w → kn < 2 ^ bits w1 →
             ((kn <ᵇ 64) ≡ True × (nn <ᵇ 64) ≡ True) × leI (addI (bitsBound x) (+ kn)) (bitsI (widthOf x)) ≡ True →
