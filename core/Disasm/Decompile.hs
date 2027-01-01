@@ -82,13 +82,16 @@ import           Disasm.Decompile.Flow
   , widthsTwo
   )
 import           Disasm.Decompile.Frame
-  ( Frame
+  ( Cell(Cell)
+  , Frame
         ( frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frNote, frRewritten, frSaved,
           frSlotCheck, frSlots, frSpRange )
   , OnStack(OnStack)
   , argEscapes
+  , cellsOf
   , framePassS
   , isStackArg
+  , laidOut
   , mirrorRegs
   , slotName
   , slotPlain
@@ -391,7 +394,7 @@ callReadsOf m locals (T.SomeExpr t) = S.union (S.fromList ("sp0" : maybe [] pure
 plainProto :: RegModel -> String -> Sig -> String
 plainProto rm name s = (if sigHandler s then maybe "" ((++ " ") . hdKeyword) (rmHandler rm) else "") ++ ret ++ " " ++ name ++ "(" ++ (if null ps then "void" else intercalate ", " ps) ++ ");"
   where
-    ps = [ typed r ++ " " ++ r | r <- sigParams s ] ++ [ ctype n ++ " " ++ slotName rm c | (c, n) <- sigStack s ]
+    ps = [ typed r ++ " " ++ r | r <- sigParams s ] ++ [ ctype n ++ " " ++ slotName rm c | Cell c n _ <- cellsOf rm (sigStack s) ]
     typed r = stype (passedKind rm r) (maybe (rmAddrBits rm) T.someBits (M.lookup r (rmRegs rm)))
     ret = case sigRets s of
       _ | not (null (sigLeft s)) -> "fw_ret"
@@ -525,11 +528,13 @@ decompileWith isa sem img valid prog entry =
         , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = map (stkPrinted . declaredArgs . spPrinted tells rm . slotPlain) (closed (oneWidth bsW))
+      bs3      = map (stkPrinted . placed . declaredArgs . spPrinted tells rm . slotPlain) (closed (oneWidth bsW))
       -- (a call through a register that turned out to hold a function's
       -- address: it was given the stack arguments of every function of the
       -- program, and is printed as a call of that one, with its own)
       declaredArgs b = b { bStmts = map ofCallee (bStmts b) }
+      -- (each argument on the stack where C's order of them puts it)
+      placed b = b { bStmts = map (laidOut rm (fmap sigStack . sigAt . fromInteger)) (bStmts b) }
       ofCallee s = case s of
         T.Call t@(T.Const g) c as rs | Just sg <- sigAt (fromInteger g) ->
           T.Call t c [ a | a@(T.Arg r _) <- as, not (isStackArg (T.regName r)) || T.regName r `elem` [ stackArg (slotName rm k) | (k, _) <- sigStack sg ] ] rs
@@ -603,6 +608,10 @@ decompileWith isa sem img valid prog entry =
       stkSlots = [ (slotName rm c, s) | s@(c, _) <- maybe [] sigStack (sigAt entry)
                                       , s `elem` frIncoming frame || c `elem` M.elems (frSlots frame) ]
       stkParams = map fst stkSlots
+      -- the C's parameters on the stack, and the slot each is, if it is one
+      stkCells = cellsOf rm (maybe [] sigStack (sigAt entry))
+      ownSlot (Cell c _ slots) = listToMaybe [ nm | (nm, s) <- stkSlots, [s] == slots, fst s == c ]
+      cellName c = "args_" ++ showHex c ""
       -- slots kept as memory start with the stack arguments in them
       stkInMemory = [ (nm, c, n) | (nm, s@(c, n)) <- stkSlots, s `elem` frIncoming frame ]
       fillFrame = [ "*(" ++ ctypeHere n ++ " *)(sp0 " ++ (if c < 0 then "- 0x" else "+ 0x") ++ showHex (abs c) (") = " ++ nm ++ ";") | (nm, c, n) <- stkInMemory ]
@@ -731,8 +740,19 @@ decompileWith isa sem img valid prog entry =
           typeOf v = stypeHere (M.findWithDefault Unsigned v kinds) :: Int -> String
           arrays = arraysOf rm unitBits known (recs gl) (concatMap cExprs cs)
           sig   = maybe "" ((++ " ") . hdKeyword) handler ++ retType ++ " sub_" ++ hexA entry ++ "("
-                     ++ (if null params then "void" else intercalate ", " [ declared r | r <- params ])
+                     ++ (if null params && null stkCells then "void" else intercalate ", " ([ declared r | r <- params, r `notElem` stkParams ] ++ map cellParam stkCells))
                      ++ ")"
+          -- (a word of the stack that is no slot of its own: one that is
+          -- not read, or read in parts, each taken out of it)
+          cellParam cell@(Cell c n _)
+            | Just r <- ownSlot cell = declared r
+            | otherwise              = ctypeHere n ++ " " ++ cellName c
+          fromCells = [ declared r ++ " = " ++ castTo r ++ "(" ++ intercalate " | " parts ++ ");"
+                      | (r, (c, n)) <- stkSlots, r `notElem` mapMaybe ownSlot stkCells
+                      , let parts = [ if p <= c then "(" ++ cellName p ++ " >> " ++ show (8 * (c - p)) ++ ")"
+                                      else "((uint64_t)" ++ cellName p ++ " << " ++ show (8 * (p - c)) ++ ")"
+                                    | Cell p _ slots <- stkCells, (c, n) `elem` slots ] ]
+          castTo r = if M.member r pointers then "(void *)(uintptr_t)" else "(" ++ typeOf r (varBits r) ++ ")"
           declared r = maybe (typeOf r (varBits r) ++ " ") pointerType (M.lookup r pointers) ++ r
           decls = [ declared v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | v <- M.keys localsP, v `S.member` used'
                                                 , v `notElem` stkParams ]
@@ -757,7 +777,7 @@ decompileWith isa sem img valid prog entry =
           ofGlobal n = (\(_, a, _) -> OfGlobal a) <$> globalIn n
           macros ds = [ Decl (ofGlobal n) n (unlines [d]) | d <- ds, n <- take 1 (drop 1 (words d)) ]
           body  = unlines $ remarks ++ [sig, "{"]
-                 ++ map ("    " ++) (regDecls ++ decls ++ frameDecl ++ fillFrame
+                 ++ map ("    " ++) (regDecls ++ decls ++ fromCells ++ frameDecl ++ fillFrame
                                     ++ [ "" | not (null (regDecls ++ decls ++ frameDecl)) ]
                                     ++ concatMap (render ctx 0) cs)
                  ++ ["}"]

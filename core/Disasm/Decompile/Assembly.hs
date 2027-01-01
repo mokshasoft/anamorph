@@ -49,7 +49,7 @@ import           Disasm.Decompile.Flow
   , annotateCalls
   , liveAfterCalls
   )
-import           Disasm.Decompile.Frame (slotName)
+import           Disasm.Decompile.Frame (Cell(Cell), cellsOf, slotName)
 import           Disasm.Decompile.Program
   ( Program(pFuncs)
   , Sig(sigClobbers, sigLeaves, sigLeft, sigParams, sigRets, sigStack)
@@ -186,7 +186,7 @@ data Joined
 -- are declared pointers.
 conventional :: Assembler -> RegModel -> (String -> Bool) -> Sig -> Bool
 conventional asm rm isPointer s =
-  asPassed asm ([ Passed r (bits r) (isPointer r) (rmFloatReg rm r) Nothing | r <- sigParams s ] ++ [ Passed (slotName rm c) n False False (Just c) | (c, n) <- sigStack s ])
+  asPassed asm ([ Passed r (bits r) (isPointer r) (rmFloatReg rm r) Nothing | r <- sigParams s ] ++ [ Passed (slotName rm c) n False False (Just c) | Cell c n _ <- cellsOf rm (sigStack s) ])
   && null (sigLeft s) && returned rm (sigRets s)
   where bits r = maybe 0 someBits (M.lookup r (rmRegs rm))
 

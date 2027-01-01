@@ -1297,10 +1297,10 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
     -- a value by its own type, which says where it is passed (a pointer in
     -- a register for pointers only).
     argTs | null args = "void"
-          | otherwise = intercalate ", " [ argType r | (r, _) <- args ]
-    argType r
+          | otherwise = intercalate ", " (zipWith (\fe (r, _) -> argType fe r) typedArgs args)
+    argType fe r
       | inPointerReg r = "void *"
-      | otherwise      = stype (resultKind ctx r) (argBits r)
+      | otherwise      = stype (resultKind ctx r) (argBits fe r)
     inPointerReg r = r `elem` rmPointerArgs (cxRm ctx)
     -- the pointer that leads to this address
     pointer e = case (rmCodeBits (cxRm ctx), e) of
@@ -1318,12 +1318,12 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
       | all (`elem` concat (concat (rmArgOrder (cxRm ctx)))) (usualArgs (cxRm ctx)) = passing fe r e
       | otherwise                   = "/*" ++ paramName r ++ "*/ " ++ passing fe r e
     passing fe r e
-      | resultKind ctx r == Floating = kindlyT ctx Floating (argBits r) e fe
-      | Nothing <- typed r, Just f <- codeConst ctx (argBits r) e = codeAddress ctx f
+      | resultKind ctx r == Floating = kindlyT ctx Floating (argBits fe r) e fe
+      | Nothing <- typed r, Just f <- codeConst ctx (argBits fe r) e = codeAddress ctx f
       | indirect, inPointerReg r = case e of
           RegE v | M.member v (cxPointers ctx) -> "(void *)" ++ v
-          _ -> "(void *)(uintptr_t)(" ++ fromMaybe (cValN ctx (argBits r) e) (fe >>= exactText ctx) ++ ")"
-      | otherwise = maybe (value fe (argBits r) e) (\l -> asPointerT ctx l e fe) (typed r)
+          _ -> "(void *)(uintptr_t)(" ++ fromMaybe (cValN ctx (argBits fe r) e) (fe >>= exactText ctx) ++ ")"
+      | otherwise = maybe (value fe (argBits fe r) e) (\l -> asPointerT ctx l e fe) (typed r)
     -- A function pointer has no parameter types to convert to: a 64-bit
     -- expression for a 32-bit register would be passed as 64 bits, on a
     -- 32-bit machine in other registers. (And an int where it has 16 bits
@@ -1335,7 +1335,12 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
       -- (through the cast to the function's type: converted to the parameter's)
       _ | Just v <- fe >>= formal n e -> v
         | otherwise -> cValN ctx n e
-    argBits r = if isStackArg r then 64 else cxBits ctx r
+    -- (through a pointer a stack argument has its own width, which says
+    -- where the next one is; a callee known by name converts it)
+    argBits fe r
+      | not (isStackArg r) = cxBits ctx r
+      | indirect           = maybe 64 (fromInteger . wB) fe
+      | otherwise          = 64
     -- (converted to the parameter's type, as an assignment is: by the formal
     -- printer where it can)
     formal n e fe

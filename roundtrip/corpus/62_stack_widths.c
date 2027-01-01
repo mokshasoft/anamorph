@@ -83,3 +83,52 @@ uint32_t t_pointer(uint32_t a, uint32_t b)
     r += narrow[b & 1](b, a, 3, 4, (uint16_t)(a >> 3));
     return r + q[b & 3] + q[a & 3] * 3u;
 }
+
+/* (and with more: words, halves, a gap before 64 bits, and a slot that
+ * nobody reads) */
+NOINLINE uint32_t many(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h, uint32_t i)
+{
+    seen = c;
+    return a ^ (b + c) ^ (d + e * 3u) ^ (f * 5u) ^ (g * 7u) ^ (h * 11u) ^ (i * 13u);
+}
+
+NOINLINE uint32_t mixed(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint16_t g, uint64_t h, uint16_t i)
+{
+    seen = a;
+    return (a + b) ^ (c + d) ^ (e * 3u) ^ (f * 5u) ^ (g * 7u) ^ (uint32_t)(h >> 7) ^ (uint32_t)(h >> 40) ^ (i * 9u);
+}
+
+NOINLINE uint32_t unread(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h, uint32_t i)
+{
+    seen = d;
+    return (a - b) ^ (c - d) ^ (e * 3u) ^ (i * 5u);
+}
+
+/* (a slot of which only the upper half is read) */
+struct halfwords { uint16_t lo, hi; };
+
+NOINLINE uint32_t upper(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, struct halfwords g, uint32_t h)
+{
+    seen = b;
+    return (a ^ b) + (c ^ d) + (e ^ f) + g.hi * 3u + h * 5u;
+}
+
+uint32_t (*const halved[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, struct halfwords, uint32_t) = { upper, upper };
+uint32_t (*const more[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) = { many, unread };
+uint32_t (*const mix[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint16_t, uint64_t, uint16_t) = { mixed, mixed };
+
+uint32_t t_more(uint32_t a, uint32_t b)
+{
+    return more[a & 1](a, b, a + b, a ^ b, a * 3u, b * 5u, a - b, a * b, b + 9u);
+}
+
+uint32_t t_mixed(uint32_t a, uint32_t b)
+{
+    return mix[a & 1](a, b, a + b, a ^ b, a * 3u, b * 5u, (uint16_t)a, ((uint64_t)a << 32) | b, (uint16_t)b) + a;
+}
+
+uint32_t t_halved(uint32_t a, uint32_t b)
+{
+    struct halfwords g = { (uint16_t)a, (uint16_t)(b >> 3) };
+    return halved[b & 1](a, b, a + b, a ^ b, a * 3u, b * 5u, g, a - b) + upper(b, a, 1, 2, 3, 4, g, 5);
+}
