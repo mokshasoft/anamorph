@@ -566,7 +566,7 @@ decompileWith isa sem img valid prog entry =
       machsU = [ regU r | T.SomeReg r <- M.elems (rmRegs rm) ]
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry sigsU (PL.websTry (rowsOkA cfg) (liveCfgA cfg) rets) bsD
+      (bsW, ptrs, bases) = splitPointersB rm unitBits (maybe [] sigParams (sigAt entry)) ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry sigsU (PL.websTry (rowsOkA cfg) (liveCfgA cfg) rets) bsD
       -- The passes that read a return through what is live are proved given
       -- that every return gives the function's results (check (1),
       -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): the

@@ -10,45 +10,45 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-271 root causes. A row with two finders counts for the first, which found
+273 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 62, lift 62, pass 53, print 40, test 35, simp 6, build 9,
+By place: conv 63, lift 62, pass 54, print 40, test 35, simp 6, build 9,
 struct 4.
 
-By what found them: trip 69, random 45, cpu 22, prop 27, replace 27, read
+By what found them: trip 69, random 47, cpu 22, prop 27, replace 27, read
 20, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
 
-By kind: assume 74, missing 54, width 44, extent 30, name 18, order 14,
+By kind: assume 75, missing 55, width 44, extent 30, name 18, order 14,
 unknown 11, twice 8, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 22, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 24, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 85, all 92, Thumb-2 40, x86 37, Hexagon 31, ARMv7-A 9.
+By architecture: C28x 86, all 93, Thumb-2 40, x86 37, Hexagon 31, ARMv7-A 9.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 14 | 18 | 2 | 1 | 4 | 1 |  |  | 2 | 1 |  | 62 |
-| conv | 18 | 11 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 62 |
-| pass | 16 | 10 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 53 |
+| conv | 18 | 12 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 63 |
+| pass | 16 | 11 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 54 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
 | print | 7 | 3 |  | 12 | 3 | 7 |  | 3 | 2 |  |  | 3 | 40 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 9 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 35 |
-| all | 69 | 45 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 271 |
+| all | 69 | 47 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 273 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 20 | 13 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 54 |
-| assume | 14 | 8 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 74 |
+| missing | 20 | 14 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 55 |
+| assume | 14 | 9 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 75 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
 | extent | 10 | 8 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 30 |
 | name | 4 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 18 |
@@ -57,23 +57,23 @@ Kind and what found them:
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 2 |  |  | 2 |  |  |  |  |  |  | 2 | 8 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 69 | 45 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 271 |
+| all | 69 | 47 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 273 |
 
 What they say:
 
-- The lifters have 62, just behind what crosses a call (62):
+- The lifters have 62, just behind what crosses a call (63):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 174 of the 271 are in the generic part (all but `lift` and
+  rest, 176 of the 273 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 141. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 143. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
   and signs (18 of 44), and those are 18 of the 49 they found. The CPU
   found lifter bugs (18 of 22; the others a rewrite loop and three in the
   tests' own random cases). The round trips found most cases not
-  handled (38 of 54). Real images (use, image) found where functions begin
+  handled (39 of 55). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
 - A guess taken as a fact (`unknown`, 11) is mostly in what crosses a call
   (6), found by the round trips, the surveys and the images: never by a
@@ -362,12 +362,14 @@ What they say:
 | print | all | random | missing | 0.16 | a record array named in the text and not declared: the formal printer sees an index the scan for the declarations (`stridedAccess`) does not. What the text names is declared now (`recordsIn`). Test: "a record its text names is declared" |
 | conv | all | replace | assume | 0.16 | a function the notes name dropped out of the analysis: only those it does not find itself are given to the second analysis, and there another of them, which jumps into it, had it as a part of itself (`__aeabi_memset` and `memset`): "the analysis was not made for a function at". Now all are given if one is lost (`app/Cli/Analysis.hs`) |
 | conv | Thumb-2, ARMv7-A, Hexagon, C28x | trip | missing | 0.11 | a result that only a call through a pointer is given was no result: `(*p)(b, f(a))`, where the caller copies it into the argument's register, and `(*p)(f(a), b)`, where it is there already and no instruction reads it; then the argument of `f` that only the result needs was lost too. A copy in an argument register at such a call is passed (`putFor`), and so is what a function leaves that wrote it for somebody (`leavesIn`), on the C28x also P, the low half of 64 bits. None in the two images; `62_stack_widths.c` has them now |
+| conv | C28x | random | missing | 0.11 | a call through a pointer was not given the low half of a 64-bit argument (P) where the caller also kept it in its frame just before: a store of it counted as what it was computed for. At the stack pointer it is a copy for later now, as into a register |
 | test | all | read | assume | 0.16 | `replace.py` counted C that does not build as a refusal, and refusals pass: 813 of the 15965 replacements of the gate, many of them the missing `stack_sp` above; others call a function only known through a pointer, which the notes did not name on x86 and ARM. Build errors fail now, and the notes name every function |
 | build | C28x | replace | assume | 0.16 | a function that only calls another with what it was given did not link: cl2000 also marks it as that one's other name (`.symalias`), and lnk2000 drops its code. Counted as a refusal since plan 0.9. `replace` says what it is now, and that `--opt_level=off` keeps the code (`bdHint`); `replace.py` does so |
 | build | all | use | assume | 0.16 | `formal/check.sh` needs a UTF-8 locale to write Haskell with names outside ASCII, which a shell has and the flake's sandbox not: the flake's check failed. It sets one now |
 | print | all | random | assume | 0.16 | a value was refused by the printer (`FW_REFUSED`, C that does not compile) where its typed form reads a variable its lowered one does not: `c ? sext(r) : r` stored at 16 bits is `r` lowered. The check was that every variable is declared, made of one expression and not of the function. The declarations count the typed values' variables now (`usedRegs`), and the check is gone. One of 96 builds of random programs on ARM; none of the corpus or the two images. Test: "a value reads what only its typed form does" |
 | pass | all | random | name | 0.16 | a function that calls two others which take one stack slot at different widths crashed the decompiler ("a name at two widths"): the arguments shown at its calls, where its frame is on the shared stack, named the slot without its width. Named with it in the passes now, and plainly again for printing (`slotArg`, `slotPlain`); the error says the name and its widths (`widthsTwo`). 8 of 80 builds of random programs on ARM, 12 of 48 on the C28x; the corpus had no such function: `62_stack_widths.c` |
 | pass | all | random | undefined | 0.16 | after a call through a pointer, what any function of the program leaves in its caller's slots was stored in the frame from variables never set (`got_m8`): C's call gives back one value. It wrote over locals, a wrong result. What such a call leaves stays in memory now, where the callee puts it (`leftBy`). 7 of 48 builds of random programs on the C28x |
+| pass | all | random | assume | 0.11 | where the proved check refused a function its new variable names (`webs`), a variable with a pointer among its values was declared a pointer, whatever the others were: an integer kept in it went wrong |
 | build | x86 | replace | assume | 0.16 | a function that takes a square root did not link: gcc keeps a call of `sqrt` for `errno`, and with `-ffreestanding` knows no `sqrt` at all. Compiled with `-fbuiltin -fno-math-errno` |
 | lift | ARMv7-A | random | extent | 0.16 | a jump table of addresses was read up to its first case before the jump (clang's `continue` out of a switch in a loop): the cases after it were missing with nothing said, or with the first case one, the switch was a call through a pointer. Only a case after the table bounds it now (`switchTable`). 4 of 96 builds of random programs in A32, which the gate had none of; it has now |
 | lift | Thumb-2, ARMv7-A | read | assume | 0.11 | `sdiv` and `udiv` were `a / b`, which C leaves undefined for a division by 0 (ARM gives 0) and for the least number by -1 (ARM gives it back): a compiler drops a later test for 0. The CPU properties skipped such a case as one the lifter leaves undefined. 27 divisions by a variable in one image; all 8 A32 builds of the program that has it now were wrong |

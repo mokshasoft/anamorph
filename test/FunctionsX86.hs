@@ -31,7 +31,7 @@ x86FunctionTests = testGroup "whole x86 functions"
   [ -- movaps xmm2,xmm0; movaps xmm0,xmm1; comiss xmm1,xmm2; ja +4; mulss xmm0,xmm2
     check "a float in a register copied whole is a float"
       [0x0F, 0x28, 0xD0, 0x0F, 0x28, 0xC1, 0x0F, 0x2F, 0xCA, 0x77, 0x04, 0xF3, 0x0F, 0x59, 0xC2]
-      ["float sub_400000(float xmm0, float xmm1)", "xmm2 < xmm1", "xmm0 * xmm2"] ["TODO", "double", "as_"]
+      ["float sub_400000(float xmm0, float xmm1)", "xmm2 < xmm1", "xmm0_2 * xmm2"] ["TODO", "double", "as_"]
     -- movapd xmm1,xmm0; pxor xmm0,xmm0; cvtsi2sd xmm0,edi; mulsd xmm0,xmm1
   , check "a double is one"
       [0x66, 0x0F, 0x28, 0xC8, 0x66, 0x0F, 0xEF, 0xC0, 0xF2, 0x0F, 0x2A, 0xC7, 0xF2, 0x0F, 0x59, 0xC1]

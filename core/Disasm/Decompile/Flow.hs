@@ -84,7 +84,7 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.IR
-  ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmViews, rmVirtual)
+  ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmSP, rmViews, rmVirtual)
   , atDevice
   , byLink
   , callClobbers
@@ -109,7 +109,7 @@ import           Disasm.IR.Typed
   , Reg(regName, regW)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
-  , Stmt(Call, Set)
+  , Stmt(Call, Set, Store)
   , children
   , cnst
   , eqE
@@ -211,6 +211,8 @@ leftForCall rm rets bs
       -- (a copy of all of it keeps it for later: it is still what was set
       -- for the call, as a 64-bit argument's low half in P)
       Set _ (RegE r) | regName r `elem` rare -> id
+      -- (nor is keeping it in the frame)
+      Store a (RegE r) | regName r `elem` rare, or [ Just (regName x) == rmSP rm | SomeReg x <- regsOf a ] -> id
       _ -> S.filter (\x -> not (any ((`elem` rmOverlaps rm x) . someName) (stmtReads s)))
 
 -- | The block's statements, each with the float argument registers set when

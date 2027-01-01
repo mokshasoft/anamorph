@@ -222,6 +222,8 @@ c28xFunctionTests = testGroup "whole C28x functions"
   , check "and back to its start at the end" [0xD107, 0xBE07, 0x77BF, 0x06A6] ["XAR6 = 0;"] ["TODO"]
   , check "NORM ACC,*++ counts in the current register" [0x0205, 0xD400, 0x77B4, 0xF61F, 0x565A, 0x92A4] ["ACC = 0x5000001c;"] ["TODO"]
     -- to the top 64K
+    -- addb sp,#18; movl p,xar4; movl *-sp[16],p; lcr *xar7; subb sp,#18
+  , check "P set and kept in the frame before a call through a pointer is its argument" [0xFE12, 0xA3A4, 0xA950, 0x3E67, 0xFE92] ["/*P*/"] ["TODO"]
   , check "XCALL" [0x56EF, 0x1234] ["sub_3f1234("] ["TODO"]
   , check "XB *AL" [0x5614] ["0x3f0000"] ["TODO"]
   , check "XRETC returns if the condition holds" [0x0200, 0x5200, 0x56F1, 0x0201] ["ACC = 0;"] ["TODO", "= 1"]
