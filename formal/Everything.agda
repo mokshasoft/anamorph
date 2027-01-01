@@ -176,6 +176,8 @@ import Anamorph.C.Check.EvalLogic
 import Anamorph.C.Check.Lift
 import Anamorph.C.Check.Neg
 import Anamorph.C.Check.Sound
+import Anamorph.C.Link
+import Anamorph.C.Steps
 import Anamorph.C.Run
 import Anamorph.C.Run.Sound
 import Anamorph.C.Run.Sim

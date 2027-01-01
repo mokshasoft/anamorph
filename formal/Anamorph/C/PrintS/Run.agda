@@ -103,44 +103,24 @@ module RunOk (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
   valC : Expr → CSt → HM.Maybe Integer
   valC x σc = prE c x HP.>>= λ p → numJ (tyC σc (pe (exactP (+ suc j) (wB x) p))) (evalC σc (pe (exactP (+ suc j) (wB x) p)))
 
-  module Runs (exe : Stmt → St → Either String (St HP.× List Event)) (val : Expr → St → HM.Maybe Integer)
-              (exe-ok : ∀ x σ σ2 es → exe x σ ≡ Right (σ2 HP., es) → Exec1 σ x σ2 es)
-              (val-ok : ∀ x σ i → val x σ ≡ HM.Just i → Σ ℕ (λ v → i ≡ + v ⊗ evalS σ x ≡ just v))
-              (pr : Stmt → HM.Maybe CS)
-              -- every statement the IR runs is printed by a proved printer
-              (prAll : ∀ x σ σ2 es → exe x σ ≡ Right (σ2 HP., es) → Σ CS (λ cs → pr x ≡ HM.Just cs ⊗ Printed x cs))
-              -- every test the IR values is typed and printed
-              (prTest : ∀ x σ i → val x σ ≡ HM.Just i → Σ W (λ w → x ∶ w ⊗ Σ P (λ p → prE c x ≡ HM.Just p)))
-              -- the float printer's premise, at every state (trusted)
-              (fltsAll : ∀ σ σc → Holds σ σc → Flts σ σc) where
-    open Sim {v = Event} R
-
-    -- (the printed statement run: the C state after it)
-    ranC : ∀ x σc cs σc′ → pr x ≡ HM.Just cs → ExecS σc cs σc′ → exeC pr x σc ≡ Right (σc′ HP., [])
-    ranC x σc cs σc′ ep ex = trans (cong (HP.maybe (Left "not printed") (λ cs → runCS (execC σc cs))) ep) (cong runCS (execC-of ex))
-
-    -- (a statement, by how it is printed and how the IR runs it)
-    stmtB : ∀ x σ σc σ′ es cs → R σ σc → Exec1 σ x σ′ es → pr x ≡ HM.Just cs → Printed x cs
-          → Σ CSt (λ σc′ → exeC pr x σc ≡ Right (σc′ HP., es) ⊗ R σ′ σc′)
-    stmtB (Assign r e) σ σc _ _ cs (H , ok) (xAssign {v = v} ev fr) ep (pSet h okr tv hp) =
+  -- A printed statement and a printed value, of states related: as the
+  -- relations say it (C.PrintLink's), and as the functions do (Runs).
+  module Facts (fltsAll : ∀ σ σc → Holds σ σc → Flts σ σc) where
+    stmtR : ∀ {x σ σc σ′ es cs} → R σ σc → Exec1 σ x σ′ es → Printed x cs
+          → Σ CSt (λ σc′ → es ≡ [] ⊗ ExecS σc cs σc′ ⊗ R σ′ σc′)
+    stmtR {Assign r e} {σ} {σc} {cs = cs} (H , ok) (xAssign {v = v} ev fr) (pSet h okr tv hp) =
       let (σc′ , ex , H′) = assign-flat flat σ σc r e v cs h H (fltsAll σ σc H) ok fr okr _ tv ev hp
-      in σc′ , ranC _ σc cs σc′ ep ex , (H′ , write-ok r v (regs σ) ok)
-    stmtB (Assign r e) σ σc _ _ cs (H , ok) (xAssign {v = v} ev fr) ep (pSetP h okr hp) =
+      in σc′ , refl , ex , (H′ , write-ok r v (regs σ) ok)
+    stmtR {Assign r e} {σ} {σc} {cs = cs} (H , ok) (xAssign {v = v} ev fr) (pSetP h okr hp) =
       let (σc′ , ex , H′) = setP-flat flat σ σc r e v cs h H (fltsAll σ σc H) ok fr okr ev hp
-      in σc′ , ranC _ σc cs σc′ ep ex , (H′ , write-ok r v (regs σ) ok)
-    stmtB (Assign r e) σ σc _ _ cs (H , ok) (xAssign {v = v} ev fr) ep (pSetter {f = f} h okr tv hp) =
+      in σc′ , refl , ex , (H′ , write-ok r v (regs σ) ok)
+    stmtR {Assign r e} {σ} {σc} {cs = cs} (H , ok) (xAssign {v = v} ev fr) (pSetter {f = f} h okr tv hp) =
       let (σc′ , ex , H′) = setter-flat flat σ σc r f e v cs h H (fltsAll σ σc H) ok fr okr _ tv ev hp
-      in σc′ , ranC _ σc cs σc′ ep ex , (H′ , write-ok r v (regs σ) ok)
-    stmtB (Store a e) σ σc _ _ cs (H , ok) (xStore {x = x} {v = v} ea ev) ep (pStore {u = u} ha he hp) =
+      in σc′ , refl , ex , (H′ , write-ok r v (regs σ) ok)
+    stmtR {Store a e} {σ} {σc} {cs = cs} (H , ok) (xStore {x = x} {v = v} ea ev) (pStore {u = u} ha he hp) =
       let (σc′ , ex , H′) = store-ok σ σc (widthOf e) a e u x v cs ha he H (fltsAll σ σc H) ea ev hp
-      in σc′ , ranC _ σc cs σc′ ep ex , (H′ , ok)
+      in σc′ , refl , ex , (H′ , ok)
 
-    exeSim : ExeSim exe (exeC pr)
-    exeSim x σ σc σ′ es r e =
-      let (cs , ep , pd) = prAll x σ σ′ es e
-      in stmtB x σ σc σ′ es cs r (exe-ok x σ σ′ es e) ep pd
-
-    -- (a test: the printed one's number is the IR's)
     valB : ∀ x σ σc i v w p → R σ σc → x ∶ w → i ≡ + v → evalS σ x ≡ just v → prE c x ≡ HM.Just p → valC x σc ≡ HM.Just i
     valB x σ σc i v w p (H , ok) h iv ev ep =
       let o = Top.prE-ok (mach F σ) j (envOf σc) sg sy isPtr sa sas si sis same elm pty vw j6 j31 (hvar H)
@@ -155,6 +135,37 @@ module RunOk (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
              (trans (cong (numJ (tyC σc (pe q))) (Meaning.Ok.okEv oq))
                (cong HM.Just (trans (cong (λ t → num t (Meaning.Ok.okX oq)) (Meaning.Ok.okTy oq)) (trans (proj₂ xa) (sym iv))))))
 
+  module Runs (exe : Stmt → St → Either String (St HP.× List Event)) (val : Expr → St → HM.Maybe Integer)
+              (exe-ok : ∀ x σ σ2 es → exe x σ ≡ Right (σ2 HP., es) → Exec1 σ x σ2 es)
+              (val-ok : ∀ x σ i → val x σ ≡ HM.Just i → Σ ℕ (λ v → i ≡ + v ⊗ evalS σ x ≡ just v))
+              (pr : Stmt → HM.Maybe CS)
+              -- every statement the IR runs is printed by a proved printer
+              (prAll : ∀ x σ σ2 es → exe x σ ≡ Right (σ2 HP., es) → Σ CS (λ cs → pr x ≡ HM.Just cs ⊗ Printed x cs))
+              -- every test the IR values is typed and printed
+              (prTest : ∀ x σ i → val x σ ≡ HM.Just i → Σ W (λ w → x ∶ w ⊗ Σ P (λ p → prE c x ≡ HM.Just p)))
+              -- the float printer's premise, at every state (trusted)
+              (fltsAll : ∀ σ σc → Holds σ σc → Flts σ σc) where
+    open Sim {v = Event} R
+    open Facts fltsAll
+
+    -- (the printed statement run: the C state after it)
+    ranC : ∀ x σc cs σc′ → pr x ≡ HM.Just cs → ExecS σc cs σc′ → exeC pr x σc ≡ Right (σc′ HP., [])
+    ranC x σc cs σc′ ep ex = trans (cong (HP.maybe (Left "not printed") (λ cs → runCS (execC σc cs))) ep) (cong runCS (execC-of ex))
+
+    -- (a statement, by how it is printed and how the IR runs it)
+    stmtB : ∀ x σ σc σ′ es cs → R σ σc → Exec1 σ x σ′ es → pr x ≡ HM.Just cs → Printed x cs
+          → Σ CSt (λ σc′ → exeC pr x σc ≡ Right (σc′ HP., es) ⊗ R σ′ σc′)
+    stmtB x σ σc σ′ es cs r h ep pd = stmtC (stmtR r h pd)
+      where
+        stmtC : Σ CSt (λ σc′ → es ≡ [] ⊗ ExecS σc cs σc′ ⊗ R σ′ σc′) → Σ CSt (λ σc′ → exeC pr x σc ≡ Right (σc′ HP., es) ⊗ R σ′ σc′)
+        stmtC (σc′ , refl , ex , r′) = σc′ , ranC x σc cs σc′ ep ex , r′
+
+    exeSim : ExeSim exe (exeC pr)
+    exeSim x σ σc σ′ es r e =
+      let (cs , ep , pd) = prAll x σ σ′ es e
+      in stmtB x σ σc σ′ es cs r (exe-ok x σ σ′ es e) ep pd
+
+    -- (a test: the printed one's number is the IR's)
     valSim : ValSim val valC
     valSim x σ σc i r e =
       let (v , iv , ev) = val-ok x σ i e
