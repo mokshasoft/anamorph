@@ -278,5 +278,9 @@ import Anamorph.Flow.Live.PartOf
 import Anamorph.Flow.Live.Parts
 import Anamorph.Whole
 import Anamorph.Example
+import Anamorph.Example.Mid
 import Anamorph.Example.Prem1
 import Anamorph.Example.Prem3b
+import Anamorph.Example.Prop
+import Anamorph.Flow.Prop.FnB
+import Anamorph.Flow.Prop.FnOk

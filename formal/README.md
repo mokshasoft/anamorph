@@ -56,7 +56,7 @@ calls, returns and the other trusted texts are printed. `Example` applies
 `C.Whole`'s part to a small program, every premise met. Of the same program
 as it is lifted, with its frames (`Example.Lifted`), framePass's premises
 are met (`Example.Prem1`, `Example.Prem3b`); those of the passes after it
-are not shown of a program yet: they are met by checks as the code runs, by
+are not all shown of a program yet (`Example.Prop` has propagation's): they are met by checks as the code runs, by
 the register model, or are assumed, and `TRUSTED.md` says which.
 
 ## Words the comments use
