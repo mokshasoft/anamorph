@@ -867,7 +867,7 @@ supply:
   address) and `SText`, every statement not yet in the syntax (calls and
   their results, intrinsics, comments, TODOs, a store to a place PrintE
   does not print).
-- **Calls and returns in the printed C (plan 0.18):** `printed-runs`
+- **Calls and returns in the printed C (plan 0.23):** `printed-runs`
   (`Anamorph.C.PrintS.Run`) is of statements with a proved printer; a
   call's text (its target, its arguments' order and types, the variables
   its results go to) and a return's are Print.hs's. After a call the IR's
@@ -904,7 +904,7 @@ has no step, and a run that reaches it does not exist for the theorems. Of
 the first 405 x86 functions of the corpus, 50 (12%) had no run at all
 (2026-12-24): of those the theorems hold, and say nothing. The machine does
 go on there, with some value. Tested only, by the round trips; giving `Unk`
-a meaning is plan 0.18's.
+a meaning is plan 0.23's.
 
 What a call does is a relation, the `World`: which end states and events a
 call may give (`done`), and which events it may give before it is cut
@@ -980,5 +980,5 @@ listed; and a function's results are among what a call to it clobbers.
   function's code ends (`functionCode`, with its table bounds).
 - The rest of the printer: statements' layout, the
   declarations themselves, and what the expression printer does not print
-  (listed above); calls and returns in the printed C, and the
+  (listed above), and calls and returns in the printed C (plan 0.23); the
   bytes to the IR (plan 0.18).

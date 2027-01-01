@@ -386,8 +386,10 @@ Haskell; run it after a change there and commit `formal/hs` with it.
   subset that clang and Cerberus were run against
   (`tools/cint-agrees.py`, `cstmt-agrees.py`, `cctl-agrees.py`).
 - **Not proved:** that these three join into one theorem, from the lifted
-  program to the printed C; the lifters and decoders, calls as printed, and any run
-  that reaches a value the manual leaves unspecified (plan 0.18); the frames plan 0.19 names; notes and `replace` (plan 0.17).
+  program to the printed C; calls as printed, any run that reaches a value
+  the manual leaves unspecified, and some frames that use a frame pointer
+  (plan 0.23); the lifters and decoders (plan 0.18); notes and `replace`
+  (plan 0.17).
 - **`formal/README.md`** says where the meaning, the code and the proofs
   are. **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate
   or a pragma that turns a check off fails `check.sh`.
@@ -402,7 +404,7 @@ Haskell; run it after a change there and commit `formal/hs` with it.
 
 - On a 32-bit target, a call through a pointer with more than one argument
   on the stack prints C that passes the second and later ones wrong (each
-  typed as 64 bits; plan 0.18, "Calls in the printed C").
+  typed as 64 bits; plan 0.23, part 1).
 - Operand pretty-printing on the C28x: `loc16`/addressing modes and the full
   22-bit `MOVL` immediate print as raw `name=0xHEX` fields.
 - Names for the remaining ARM flags at loop heads, call results folded into
