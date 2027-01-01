@@ -81,12 +81,21 @@ done
 
 step replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rep-x86"
 step replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rep-arm"
+step replace-a32 python3 -I roundtrip/replace.py --arch a32 --jobs 4 --out "$OUT/rep-a32"
+# (Hexagon at one level: each replacement reads the whole image again)
+step replace-hexagon python3 -I roundtrip/replace.py --arch hexagon --opt O1 --jobs 4 --out "$OUT/rep-hexagon"
 step replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rep-c28x" "$OUT"/rt-c28x/*
+# the division helpers called by FFC, as TI's older ABI does
+step roundtrip-c28x-ffc c28x python3 -I roundtrip/run_c28x.py --ffc --jobs 4 --out "$OUT/rt-c28x-ffc"
+step replace-c28x-ffc c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rep-c28x-ffc" "$OUT"/rt-c28x-ffc/*
+step functions-x86 python3 -I roundtrip/functions.py --arch x86 --jobs 4 --programs "$OUT"/rt-x86/*.O2
 # random programs (GATE_SEED picks others)
 python3 -I roundtrip/random_c.py --out "$OUT/random" --seed "${GATE_SEED:-918}" --count 12 > /dev/null 2>&1
 step random-rt-a32 python3 -I roundtrip/run.py --arch a32 --cc clang --jobs 4 --out "$OUT/rnd-rt-a32" "$OUT"/random/*.c
+step random-rt-hexagon python3 -I roundtrip/run.py --arch hexagon --opt O1,O2 --jobs 4 --out "$OUT/rnd-rt-hexagon" "$OUT"/random/*.c
 step random-replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rnd-x86" "$OUT"/random/*.c
 step random-replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rnd-arm" "$OUT"/random/*.c
+step random-replace-a32 python3 -I roundtrip/replace.py --arch a32 --jobs 4 --out "$OUT/rnd-a32" "$OUT"/random/*.c
 step random-rt-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/rnd-rt-c28x" "$OUT"/random/*.c
 step random-replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rnd-c28x" "$OUT"/rnd-rt-c28x/*
 # random programs that call through pointers, and divide by what may be 0

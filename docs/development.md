@@ -281,8 +281,12 @@ unknown values stay visible, shapes not proven stay `goto`.
   --dec DIR`): each one runs in an emulator beside its C compiled again, from
   the same random registers and memory; results, memory and the accesses to
   devices are compared. Needs Python's `unicorn` (`nix develop` has it).
+  For x86-64, `--arch x86 --programs DIR2/*.O2` does it with what the round
+  trip left.
   For the C28x, which no emulator runs, `roundtrip/functions_c28x.py` does it
   with the lifted instructions (`anamorph lifted` prints them as C to run).
+  There a callee that runs on (it waits for memory nobody here changes)
+  counts as having returned, in both alike.
 - C28x round trip (`roundtrip/run_c28x.py`): the same programs compiled by
   TI's `cl2000` at its four lowest levels. There is no C28x to run them on,
   so the decompiled C runs on the host, on an array that is the C28x's

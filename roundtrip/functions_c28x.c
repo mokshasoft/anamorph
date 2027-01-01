@@ -22,7 +22,7 @@ enum { PAGE = 256, WORDS = 0x400000, PAGES = WORDS / PAGE, EVENTS = 20000, REGS 
 /* Reserved addresses of these chips: the stack of the lifted code (and of
  * every callee), and the frames of the C. */
 enum { STACK = 0x2100, STACKS = 0x2000, FRAMES = 0x3000, STACKS_END = 0x4000 };
-enum { BLOCKS = 20000 };
+enum { BLOCKS = 20000, INSIDE = 2000 };
 
 extern u64 R_SP, R_ACC, R_P, R_XAR4, R_R0H;
 uint16_t *rt_frames;
@@ -47,7 +47,8 @@ struct side { struct event log[EVENTS]; int events; const char *end; u64 acc, p,
 static struct side sides[2], *now;
 static struct event store;                      /* a write to a device, its value not yet there */
 static int depth, fuel, unknowns, outs;
-static sigjmp_buf out_of_it;
+static sigjmp_buf out_of_it, out_of_callee;
+static int inside;                              /* blocks the callee ran */
 
 static u64 registers[CALLS][REGS];              /* as the lifted code had them at its calls */
 static int calls, called;
@@ -230,6 +231,7 @@ void rt_block(int line)
 {
     timed_block(line);
     if (!depth) seen[line & 0xfffff] = 1;
+    if (depth && !costs && ++inside > INSIDE) siglongjmp(out_of_callee, 1);
     if (--fuel < 0) stop("goes on");
 }
 u64 rt_load(int bits, u64 at)
@@ -293,7 +295,31 @@ static int added(u64 at)
     return 0;
 }
 
+/* What the function under test calls may wait for memory that nobody here
+ * changes: after INSIDE blocks it counts as having returned, with what it
+ * has in the registers then, and those a callee keeps as they were. Both
+ * ran it as the same lifted code from the same state, so this is the same
+ * for both. (Not where time is counted.) */
+static void go_in(u64 at);
 static void go(u64 at)
+{
+    static const char *keeps[] = { "SP", "XAR1", "XAR2", "XAR3", "R4H", "R5H", "R6H", "R7H" };
+    static u64 was_in[8];
+    if (depth) { go_in(at); return; }
+    for (int k = 0; k < 8; k++)
+        for (int i = 0; lifted_registers[i].name; i++)
+            if (!strcmp(lifted_registers[i].name, keeps[k])) was_in[k] = *lifted_registers[i].value;
+    inside = 0;
+    if (!sigsetjmp(out_of_callee, 0)) { go_in(at); return; }
+    depth = 0;
+    stored();
+    note((struct event){ GOES, 0, at & 0x3fffff, 2, 0 });
+    for (int k = 0; k < 8; k++)
+        for (int i = 0; lifted_registers[i].name; i++)
+            if (!strcmp(lifted_registers[i].name, keeps[k])) *lifted_registers[i].value = was_in[k];
+}
+
+static void go_in(u64 at)
 {
     const struct lifted_function *f = function(at);
     if (f) {
@@ -469,7 +495,7 @@ static int same_event(const struct event *a, const struct event *b)
 static void tell(char *o, const struct event *e)
 {
     if (e->kind == READ || e->kind == WRITE) sprintf(o, "%s %#x (%d bits) %#llx", kinds[e->kind], e->at, e->bits, (unsigned long long)e->value);
-    else if (e->kind == GOES) sprintf(o, "call %#x%s", e->at, e->value ? " (out of the image)" : "");
+    else if (e->kind == GOES) sprintf(o, "call %#x%s", e->at, e->value == 2 ? " (goes on: counts as returned)" : e->value ? " (out of the image)" : "");
     else sprintf(o, "%s %s", kinds[e->kind], e->what ? e->what : "");
 }
 
