@@ -52,7 +52,7 @@ module PrintLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (
            (ixb : ℤ → ℤ → HM.Maybe IxB)
            (flat : ∀ n → lcOverlaps cfg n ≡ n HP.∷ []) where
   module RO = RunOk cfg F RF Wd j vty adr sg sy isPtr sa sas si sis same elm pty vw j6 j31 syms ixs fl ixb flat
-  open AssignOk cfg F RF j vty adr sg sy isPtr sa sas si sis same elm pty vw j6 j31 syms ixs fl ixb using (c; Holds; Flts)
+  open AssignOk cfg F RF j vty adr sg sy isPtr sa sas si sis same elm pty vw j6 j31 syms ixs fl ixb public using (c; Holds; Flts)
   open RunCore cfg F RF Wd using (Exec1; Cut1; evalS)
   open ExecC (suc j) F vty adr using (ExecS)
 

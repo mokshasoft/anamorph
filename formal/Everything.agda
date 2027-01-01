@@ -276,3 +276,4 @@ import Anamorph.IR.EvalI.Closed
 import Anamorph.Flow.Live.PartOf
 import Anamorph.Flow.Live.Parts
 import Anamorph.Whole
+import Anamorph.Example

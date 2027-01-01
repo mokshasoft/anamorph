@@ -52,8 +52,9 @@ input's undefined behaviour may become anything.
   (the printed C of a whole program) and `C.PrintLink` (the proved printer).
 
 What `Whole` asks that no proof gives is named in `C.Whole`'s header: how
-calls, returns and the other trusted texts are printed. It is not applied
-to a given program yet: its premises are met by checks as the code runs, by
+calls, returns and the other trusted texts are printed. `Example` applies
+`C.Whole`'s part to a small program, every premise met; the passes' part is
+not applied to one yet: its premises are met by checks as the code runs, by
 the register model, or are assumed, and `TRUSTED.md` says which.
 
 ## Words the comments use
