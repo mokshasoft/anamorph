@@ -637,25 +637,9 @@ regInit c r = M.findWithDefault 0 r m
 propCpu :: IO FilePath -> Property
 propCpu getExe = forAllShow (vectorOf 300 genCase) (const "a batch of 300") $ \cs -> ioProperty $ do
   exe <- getExe
-  -- One packet from a given state has one outcome. So what differs must
-  -- differ again in a new machine, run alone.
-  let attempt = do
-        outs <- runOracle exe cs
-        let verdicts = zip cs (zipWith judge cs outs)
-        pure (verdicts, [ (c, why) | (c, Differ why) <- verdicts ])
-  (verdicts, bad) <- attempt
-  -- (alone: qemu keeps some state of a packet that faulted into the next)
-  again <- fmap concat $ mapM (\(c, _) -> do
-             outs <- runOracle exe [c]
-             pure [ (c, why) | Differ why <- [judge c (head outs)] ]) bad
-  let tags = [ tag v | (_, v) <- verdicts ]
-  -- what differed once: whether the packet before it, run with it, makes
-  -- it differ again (some state the machine kept between them)
-  after <- mapM (\(c, why) -> do
-             let prev = [ p | (p, q) <- zip cs (drop 1 cs), cName q == cName c, cWords q == cWords c, cSeed q == cSeed c ]
-             outs <- mapM (\p -> (,) p . last <$> (take 2 <$> runOracle exe [p, c])) (take 1 prev)
-             pure (take 100 why ++ concat [ "\n  after " ++ show p | (p, o) <- outs, Differ _ <- [judge c o] ])) (take 3 bad)
-  pure $ tabulate "outcome" tags $ case again of
-    [] -> tabulate "differed once, not again" after (property True)
-    _ -> counterexample (show (length again) ++ " of " ++ show (length cs) ++ " differ:\n"
-                         ++ unlines [ show c ++ "\n  " ++ why | (c, why) <- take 6 again ]) False
+  outs <- runOracle exe cs
+  let verdicts = zip cs (zipWith judge cs outs)
+      bad = [ (c, why) | (c, Differ why) <- verdicts ]
+  pure $ tabulate "outcome" [ tag v | (_, v) <- verdicts ]
+       $ counterexample (show (length bad) ++ " of " ++ show (length cs) ++ " differ:\n"
+                         ++ unlines [ show c ++ "\n  " ++ why | (c, why) <- take 6 bad ]) (null bad)

@@ -122,6 +122,7 @@ Those are said as such in anamorph's comments, where it meets them.
 | `llvm/hexagon-hwloops-several-exits` | 0.10 | not filed | `repro.c` under qemu-hexagon: `BUG` at -O1 and -Os |
 | `llvm/hexagon-loop-idiom-crc16` | 0.16 | not filed | `repro.c` under qemu-hexagon (2026-12-31): `BUG` at -O1, -O2 and -Os |
 | `llvm/hexagon-packet-same-register` | 0.16 | not filed | `repro.c` under qemu-hexagon (2027-01-01): `BUG` at -Og, -O1, -O2 and -Os |
+| `qemu/hexagon-cancelled-store` | 0.11 | not filed | `repro.c` under qemu-hexagon (2027-01-01): `BUG` |
 | `ti-cl2000/cut-sum-added-uncut` | 0.13 | not filed | `repro.c`: the listing at -O0 to -O2 |
 | `ti-cl2000/signed-product-narrowed` | 0.13 | not filed | `repro.c`: the listing at -O0 to -O2 |
 | `ti-cl2000/widened-unsigned-compared-signed` | 0.8 | not filed | `repro.c`: the listing at -Ooff |
