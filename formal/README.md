@@ -46,11 +46,15 @@ input's undefined behaviour may become anything.
 - `C.PrintE.Sound.Top`, `C.PrintS.Run`: the printed C does what the
   structured C does, where a proved printer printed it.
 
-**No theorem joins the last three.** Each is of its own statement: the
-passes' of a program, the check's and the printer's of a function; calls in
-the printed C are not proved. Nor is a theorem applied to a given program:
-its premises are met by checks as the code runs, by the register model, or
-are assumed, and `TRUSTED.md` says which.
+- `Whole`: these joined, from a call into the lifted program to the printed
+  C of its last version, returned (`printed-done`) or cut (`printed-cut`).
+  By `C.Link` (the check, of a whole program), `C.Steps` and `C.Printed`
+  (the printed C of a whole program) and `C.PrintLink` (the proved printer).
+
+What `Whole` asks that no proof gives is named in `C.Whole`'s header: how
+calls, returns and the other trusted texts are printed. It is not applied
+to a given program yet: its premises are met by checks as the code runs, by
+the register model, or are assumed, and `TRUSTED.md` says which.
 
 ## Words the comments use
 

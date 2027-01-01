@@ -51,12 +51,14 @@ the library; there is none. Each entry says how it is tested.
   `cellsOf`, `laidOut`), and which functions may be called through a
   pointer (`Addressed.hs`): one with several results that is, and is not
   seen to be, is called wrong with nothing said.
-- **No theorem from the lifted program to the printed C.** The passes'
-  (`Flow.Pipeline.FrameWhole`) is of a program, the check's
-  (`C.Check.Sound`) and the printer's (`C.PrintS.Run`) of a function, and
-  they are not joined: that the one's conclusion is the next one's premise
-  is read, not proved. Nor are the premises shown to hold together of a
-  given program: each is met as its section here says.
+- **What the theorem from the lifted program to the printed C asks**
+  (`Anamorph.Whole`, which joins the passes', the check's and the
+  printer's). That a trusted text does what its statement does (`txs`,
+  `tks`, `tvs` of `C.PrintLink`: calls, comments, intrinsics, operations
+  no printer is proved of), that a function's C starts where the call
+  enters it (`enters`), and in another function after a tail call
+  (`tails`). Its premises are not yet shown to hold together of a given
+  program: each is met as its section here says.
 - **The glue** `core/Disasm/Decompile/Propagate.hs`, the liveness's wrapper,
   `Flow.hs`'s `controlPass`, `Storage.hs`'s `separate`, `Webs.hs`'s
   `splitPointers`, `Cases.hs`'s `casesFromTests`, `Tables.hs`'s
