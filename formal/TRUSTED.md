@@ -808,9 +808,10 @@ supply:
   starts (`pIxB`, from noted and inferred ones) needs no premise: the
   printer checks that the address is the base plus a whole number of
   elements (`jOk`, `mOk`) and names it only through `pIx`'s premise. A variable holds exactly its register's
-  value: an assignment of a narrower value prints it exact (`exactP`), and
-  a guard (`declaredIn`) refuses a value reading a variable the lowered
-  statement does not (one the declarations may not have).
+  value: an assignment of a narrower value prints it exact (`exactP`). Every
+  variable a printed value reads is declared: the declarations are made of
+  the typed values too (`usedRegs`, `typedIn`), which can read one the
+  lowered statement does not.
 - **Whole values where C reads them whole:** a test, a switch and a field
   of `fw_ret` print `exactP` of the value (the low bits are not enough
   there); an assignment, a store, a return and an argument rely on C's

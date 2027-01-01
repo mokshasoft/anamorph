@@ -397,6 +397,9 @@ Haskell; run it after a change there and commit `formal/hs` with it.
 
 ## Known gaps
 
+- On a 32-bit target, a call through a pointer with more than one argument
+  on the stack prints C that passes the second and later ones wrong (each
+  typed as 64 bits; plan 0.18, "Calls in the printed C").
 - Operand pretty-printing on the C28x: `loc16`/addressing modes and the full
   22-bit `MOVL` immediate print as raw `name=0xHEX` fields.
 - Names for the remaining ARM flags at loop heads, call results folded into

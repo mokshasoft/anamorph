@@ -30,6 +30,7 @@ module Disasm.Decompile.Flow
   , clobFlatDiff
   , foldCfgA
   , widthsOneOf
+  , widthsTwo
   , liveness
   , liveIn
   , liveIns
@@ -53,6 +54,7 @@ import qualified Anamorph.Flow.Fold as FT
 import qualified Anamorph.Flow.Live as A
 import qualified Anamorph.Flow.Model as AM
 import qualified Anamorph.Flow.Model.Cfg as AC
+import qualified Anamorph.IR.EvalI as EI (bitsI)
 import qualified Anamorph.IR.Expr as UE
 import qualified Anamorph.IR.Stmt as U
 import           Data.List (nub)
@@ -364,6 +366,15 @@ clobFlatDiff rm = filter (\n -> (n `elem` own rm) /= (n `elem` own (L.flatModel 
 widthsOneOf :: RegModel -> [[U.Block]] -> [(String, String)] -> Bool
 widthsOneOf rm vs bases = AM.widthsOne (regAtA rm) machs vs && AM.basesOk (regAtA rm) machs vs bases
   where machs = [ regU r | SomeReg r <- M.elems (rmRegs rm) ]
+
+-- | The names that fail 'widthsOneOf', each with its widths and the
+-- versions that have them (the machine's are in each), for the error.
+widthsTwo :: RegModel -> [[U.Block]] -> [(String, String)] -> [String]
+widthsTwo rm vs bases = [ n ++ " " ++ show (M.toList (M.map S.toList ws)) | (n, ws) <- M.toList table, M.size ws > 1 ]
+                        ++ [ n ++ " not as " ++ b | (n, b) <- bases, fmap M.keys (M.lookup n table) /= fmap M.keys (M.lookup b table) ]
+  where
+    table = M.fromListWith (M.unionWith S.union) [ (UE.regName r, M.singleton (EI.bitsI (UE.regW r)) (S.singleton i)) | (i, v) <- zip [0 :: Int ..] vs, r <- AM.entriesOf machs [v] ]
+    machs = [ regU r | SomeReg r <- M.elems (rmRegs rm) ]
 
 -- | Live registers at the end of each block's statements.
 liveness :: LiveCfg -> [TBlock] -> M.Map Word64 (S.Set String)

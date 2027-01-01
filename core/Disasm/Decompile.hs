@@ -79,6 +79,7 @@ import           Disasm.Decompile.Flow
   , someRegOf
   , stmtNames
   , widthsOneOf
+  , widthsTwo
   )
 import           Disasm.Decompile.Frame
   ( Frame
@@ -90,6 +91,7 @@ import           Disasm.Decompile.Frame
   , isStackArg
   , mirrorRegs
   , slotName
+  , slotPlain
   , spPrinted
   , stackArg
   , stackSpAt
@@ -523,7 +525,7 @@ decompileWith isa sem img valid prog entry =
         , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = map (stkPrinted . declaredArgs . spPrinted tells rm) (closed (oneWidth bsW))
+      bs3      = map (stkPrinted . declaredArgs . spPrinted tells rm . slotPlain) (closed (oneWidth bsW))
       -- (a call through a register that turned out to hold a function's
       -- address: it was given the stack arguments of every function of the
       -- program, and is printed as a call of that one, with its own)
@@ -546,7 +548,7 @@ decompileWith isa sem img valid prog entry =
       -- the file gives every one of them a width, step 3's link's fitsV)
       regionsV = AW.regionsVersion (maybe [] (\(_, _, (gs, _, _)) -> gs) (frSlotCheck frame))
       oneWidth bs | widthsOneOf rm versions bases && slotsAtTable = bs
-                  | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own, or a slot not at its table's")
+                  | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own, or a slot not at its table's: " ++ intercalate "; " (take 5 (widthsTwo rm versions bases)))
       -- each slot the versions name at the width its table gives it
       -- (Frame/Slots/Room.agda: with the program check's progRoomOk, room
       -- in the target's file for each slot a call passes)

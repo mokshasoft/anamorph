@@ -15,6 +15,7 @@ module Disasm.Decompile.Frame
   , spPrinted
   , isStackArg
   , slotName
+  , slotPlain
   , stackArg
   , stackResults
   ) where
@@ -145,6 +146,24 @@ slotName rm c
 -- caller may have a stk_m4 of its own).
 stackArg :: String -> String
 stackArg = map (\ch -> if ch == '_' then '.' else ch)
+
+-- | A call's argument or result on the stack named by its width too, where
+-- the function has the slot at two widths (two callees, one taking 16 bits
+-- there and one 32): one width per name, as the passes are proved over.
+-- 'slotPlain' gives the slot's own name back, for printing.
+slotAtWidth :: String -> Int -> String
+slotAtWidth n w = n ++ ".w" ++ show w
+
+slotPlain :: TBlock -> TBlock
+slotPlain b = b { bStmts = map st (bStmts b), bTerm = case bTerm b of { TTRet as -> TTRet (map arg as); t -> t } }
+  where
+    st s = case s of
+      Call t c as rs -> Call t c (map arg as) [ Res (reg m) v | Res m v <- rs ]
+      _ -> s
+    arg (Arg r e) = Arg (reg r) e
+    reg :: Reg w -> Reg w
+    reg r | isStackArg (regName r) = r { regName = "stk." ++ takeWhile (/= '.') (drop 4 (regName r)) }
+          | otherwise = r
 
 isStackArg :: String -> Bool
 isStackArg = (== "stk.") . take 4
@@ -319,6 +338,23 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
 
     calleeSlots = osTakes . onStack
 
+    -- what a call leaves in its caller's slots, as C gives it back: a
+    -- callee known by name returns it with its result. Through a pointer
+    -- no C type says which function it is, and the call returns one value:
+    -- what it leaves stays in memory, where a callee on the shared stack
+    -- puts it.
+    leftBy t = case t of { SomeExpr (Const _) -> osLeaves (onStack t); _ -> [] }
+
+    -- a stack argument's or result's name in this function: its slot's,
+    -- with its width where the function has the slot at two
+    slotArg c n
+      | maybe False ((> 1) . S.size) (M.lookup c slotWidths) = slotAtWidth nm n
+      | otherwise = nm
+      where nm = stackArg (slotName rm c)
+    slotWidths = M.fromListWith S.union
+      [ (c, S.singleton n) | (c, n) <- leaves ++ calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64))
+                                       ++ concat [ calleeSlots (SomeExpr t) ++ leftBy (SomeExpr t) | b <- bs0, Call t _ _ _ <- bStmts b ] ]
+
     finish offs range atEntry =
       let -- (a frame that never escapes keeps every store: a store that only
           -- makes room is a dead write of a region's variable, which the
@@ -424,7 +460,7 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
                                                            , isNothing (inLocal (c, n)) ])
           localBits = M.fromList [ (nm, n) | ((_, n), nm) <- M.toList locals ]
           stackArgs conv t o =
-            [ Arg (Reg (stackArg (slotName rm c)) ww) (fromMaybe (withKnown ww (MemE (addr0 k))) (readLocal ww k))
+            [ Arg (Reg (slotArg c w) ww) (fromMaybe (withKnown ww (MemE (addr0 k))) (readLocal ww k))
             | (c, w) <- slotsOf t
             , Just (SomeW ww) <- [someW w], let k = stackBase rm conv o + c ]
           -- The stack arguments of a call: its callee's (for a call through
@@ -625,15 +661,15 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
     -- variables that are stored there, and a return loads them.
     withResults b = b { bStmts = concatMap results (bStmts b), bTerm = returning (bTerm b) }
       where
-        gotName a = "got" ++ drop 3 (slotName rm a)
+        gotName a n = "got" ++ map (\ch -> if ch == '.' then '_' else ch) (drop 3 (slotArg a n))
         results s = case s of
           Call t c args res | o : _ <- [ signedAt k k' | Arg r k@(Const k') <- args, regName r == "@sp" ] ->
-            let got = osLeaves (onStack (SomeExpr t))
-            in Call t c args (res ++ [ Res (Reg (stackArg (slotName rm a)) w) (Reg (gotName a) w) | (a, n) <- got, Just (SomeW w) <- [someW n] ])
-               : [ withKnown w (Store (addr0 (stackBase rm c o + a)) (RegE (Reg (gotName a) w))) | (a, n) <- got, Just (SomeW w) <- [someW n] ]
+            let got = leftBy (SomeExpr t)
+            in Call t c args (res ++ [ Res (Reg (slotArg a n) w) (Reg (gotName a n) w) | (a, n) <- got, Just (SomeW w) <- [someW n] ])
+               : [ withKnown w (Store (addr0 (stackBase rm c o + a)) (RegE (Reg (gotName a n) w))) | (a, n) <- got, Just (SomeW w) <- [someW n] ]
           _ -> [s]
         returning t = case t of
-          TTRet as -> TTRet (as ++ [ Arg (Reg (stackArg (slotName rm c)) w) (withKnown w (MemE (addr0 c))) | (c, n) <- leaves, Just (SomeW w) <- [someW n] ])
+          TTRet as -> TTRet (as ++ [ Arg (Reg (slotArg c n) w) (withKnown w (MemE (addr0 c))) | (c, n) <- leaves, Just (SomeW w) <- [someW n] ])
           _ -> t
 
     -- a result's temporary replaced by the variable it is copied to

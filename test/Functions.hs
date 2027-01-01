@@ -155,6 +155,12 @@ functionTests = testGroup "whole functions"
     strictly "a stack walker's caller is on the shared stack" False
       (noNotes { nFuncs = M.singleton (flash + 0x40) (noFunc { fnName = Just "backtrace" }) }) stackArg
       ["it calls a stack walker", "no object bounds assumed"] []
+  , -- cmp r0,r1; it eq; sxtheq r2,r2; ldrh.w ip,[r3]; add r2,ip; strh r2,[r3]; bx lr
+    -- The low 16 bits are the same either way, so the lowered value reads
+    -- no r0 and r1, and the typed one does: it is printed all the same.
+    check "a value reads what only its typed form does" 0
+      [[0x4288, 0xBF08, 0xB212, 0xF8B3, 0xC000, 0x4462, 0x801A, 0x4770]]
+      ["r0 == r1", "*r3 = "] ["FW_REFUSED"]
   , -- push {r1,r2,r3}; sub sp,#8; add r3,sp,#8; str r3,[sp,#4]; ldr r0,[r3,#12];
     -- add sp,#8; add sp,#12; bx lr
     -- `va_start` on ARM: the argument registers stored next to sp0 (the
