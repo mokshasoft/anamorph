@@ -73,6 +73,7 @@ import Anamorph.Flow.Sep.Sync
 import Anamorph.Flow.Sep.Stmt
 import Anamorph.Flow.Sep.End
 import Anamorph.Flow.Sep.Graph
+import Anamorph.Flow.Sep.None
 import Anamorph.Flow.Sep.Link
 import Anamorph.Flow.Webs
 import Anamorph.Flow.Cases
@@ -246,6 +247,7 @@ import Anamorph.Flow.Webs.Sim
 import Anamorph.Flow.Webs.Graph
 import Anamorph.Flow.Webs.Link
 import Anamorph.Flow.Control.Sim
+import Anamorph.Flow.Control.FnOk
 import Anamorph.Flow.Control.Link
 import Anamorph.Flow.Control.Targets
 import Anamorph.Flow.Prop.GraphSim
@@ -270,6 +272,7 @@ import Anamorph.Prim.Names.Maps
 import Anamorph.Flow.Sem.Graph
 import Anamorph.Flow.Sem.Same
 import Anamorph.Flow.Sem.Tails
+import Anamorph.Flow.Sem.TailsB
 import Anamorph.Flow.Live.Dse
 import Anamorph.Flow.Live.Link
 import Anamorph.Word.Slice
