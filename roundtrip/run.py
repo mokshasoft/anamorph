@@ -68,10 +68,16 @@ class X86:
     cc = ['gcc']                   # builds the decompiled C
     link_ref = ['-no-pie']
     helpers = []
+    # (the SysV ABI's: a leaf's frame may lie below the stack pointer, which
+    # -fstack-usage does not count; the stack metric allows it)
+    red_zone = 128
     link_dec = ['-no-pie', '-Wl,-Ttext-segment=0x20000000']
     run = run_irq = []
     code = staticmethod(lambda v: v)
     thumb = False
+    # (what blanked code is in the image: no instruction, on any target; a
+    # return would say that the libraries' functions do nothing)
+    blank = 'ff'
 
 
 class Arm:
@@ -94,6 +100,7 @@ class Arm:
     run_irq = [*run, '-one-insn-per-tb']
     code = staticmethod(lambda v: v & ~1)      # (a function symbol has the Thumb bit)
     thumb = True
+    blank = '00b6'                 # (0xffffffff is mrc2)
 
 
 A32_GCC = ['arm-none-eabi-gcc', '-mcpu=cortex-a15', '-marm', '-mfloat-abi=soft']
@@ -112,6 +119,7 @@ class A32(Arm):
     run_irq = [*run, '-one-insn-per-tb']
     code = staticmethod(lambda v: v)
     thumb = False
+    blank = 'ff'
 
 
 class Hexagon:
@@ -139,11 +147,21 @@ class Hexagon:
     # the constants (jump tables) are linked before the code: the image
     # starts at them
     image_from_data = True
+    blank = 'ff'
     # The decompiled C without hardware loops: clang 21 makes a loop with
     # several exits (a counter, a compare, a goto out) a hardware loop of
     # the wrong count (15_mutual_recursion -Os, t_parity: right at -O0 and
     # at -O1 without them, so the C is not what is wrong).
     cflags_dec = ['-mllvm', '-disable-hexagon-hwloops']
+    # Clang 21 makes a 16-bit CRC's loop carry-less multiplies that lose its
+    # high byte (bugs/llvm/hexagon-loop-idiom-crc16), and no option turns
+    # that off alone: C that got one is compiled without LLVM's passes.
+    cc_bug = ('pmpyw', ['-Xclang', '-disable-llvm-passes'])
+    # And it puts two loads whose values nobody reads in one packet though
+    # their registers overlap (r0 and r1:0), which the CPU refuses
+    # (bugs/llvm/hexagon-packet-same-register): C that got a packet LLVM's
+    # own disassembler does not know is compiled without packets.
+    cc_bad_packet = (['llvm-objdump', '-d'], '<unknown>', ['-mno-packets'])
 
 
 ARCHS = {'x86': X86, 'arm': Arm, 'a32': A32, 'hexagon': Hexagon}
@@ -240,7 +258,8 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     cflags = [f for f in arch.cflags if f != '-mgeneral-regs-only'] + ['-fno-math-errno'] if needs_floats(text) else arch.cflags
     # rt.c must not have its loops turned back into calls to itself
     rt_extra = ['-fno-builtin'] + (['-fno-tree-loop-distribute-patterns'] if cc == 'gcc' else [])
-    for f, extra in (('prog', cflags), ('driver', cflags), ('rt', [*arch.cflags, *rt_extra])):
+    # (prog's frame sizes, -fstack-usage: the stack metric's, 'stack_growth')
+    for f, extra in (('prog', [*cflags, '-fstack-usage']), ('driver', cflags), ('rt', [*arch.cflags, *rt_extra])):
         rc, _o, e = sh([*arch.compilers[cc], f'-{opt}', *extra, '-c', f'{f}.c', '-o', f'{f}.o'], cwd=d)
         if rc:
             return fail('ref-compile', e)
@@ -308,7 +327,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # before. (-fno-reorder-functions: else gcc puts main first.)
     code_end = [hex(arch.code(min(v for v, _s, typ, _b, f, _n in syms(os.path.join(d, 'ref')) if f == 'harness.c' and typ == 2)))]
     rc, base, e = sh([sys.executable, '-I', ELFIMG, 'image', os.path.join(d, 'ref'), os.path.join(d, 'ref.bin'),
-                       *code_end, *(['--from-data'] if getattr(arch, 'image_from_data', False) else [])])
+                       *code_end, '--fill', arch.blank, *(['--from-data'] if getattr(arch, 'image_from_data', False) else [])])
     base = res['base'] = base.strip()
     os.makedirs(os.path.join(d, 'dec'))
     # the compiler's own helpers (64-bit division on ARM) are called by
@@ -334,6 +353,9 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         sigs += [l.rstrip(';') + ';' for l in t.splitlines() if re.match(r'^(void|uint\d+_t|float|double|fw_ret) sub_[0-9a-f]+\(.*\);?$', l)]
     structs = struct_defs(bodies)
     dec_c = '#include "dec/image.h"\n\n' + '\n'.join(bodies)
+    # the program's stack, where a frame's address escapes
+    if os.path.exists(os.path.join(d, 'dec', 'stack.c')):
+        dec_c += '\n' + open(os.path.join(d, 'dec', 'stack.c')).read()
     open(os.path.join(d, 'dec.c'), 'w').write(dec_c)
     res['gotos'] = len(re.findall(r'\bgoto\b', dec_c))
     res['todo'] = dec_c.count('TODO')
@@ -348,10 +370,27 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     # 3. compile the decompiled program
     gl = sorted(set(re.findall(r'\b((?:g|rom)_([0-9a-f]+))\b', dec_c)))
     defs = [f'-Wl,--defsym,{nm}=0x{g}' for nm, g in gl]
-    rc, _o, e = sh([*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), f'-I{os.path.dirname(FWDEC)}', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+    cc_dec = [*arch.cc, '-O1', '-std=gnu11', '-w', '-fwrapv', '-fno-strict-aliasing', '-fno-delete-null-pointer-checks', '-ffp-contract=off', *getattr(arch, 'cflags_dec', []), f'-I{os.path.dirname(FWDEC)}']
+    if hasattr(arch, 'cc_bug'):
+        insn, around = arch.cc_bug
+        rc, asm, _e = sh([*cc_dec, '-S', 'dec.c', '-o', '-'], cwd=d)
+        if rc == 0 and insn in asm:
+            cc_dec += around
+            res['msg'] = f'(compiled around a bug of the compiler: {insn})'
+    rc, _o, e = sh([*cc_dec, '-fstack-usage', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
     if rc:
         err = [l for l in e.splitlines() if 'error' in l]
         return fail('dec-compile', err[0] if err else e)
+    if hasattr(arch, 'cc_bad_packet'):
+        objdump, unknown, around = arch.cc_bad_packet
+        rc, code, e = sh([*objdump, 'dec.o'], cwd=d)
+        if rc:
+            return fail('dec-compile', f'{objdump[0]}: {e}')
+        if unknown in code:
+            rc, _o, e = sh([*cc_dec, *around, '-fstack-usage', '-c', 'dec.c', '-o', 'dec.o'], cwd=d)
+            if rc:
+                return fail('dec-compile', e)
+            res['msg'] = ' '.join([res.get('msg', ''), '(compiled around a bug of the compiler: a packet the CPU refuses)']).strip()
     rc, _o, e = sh([*arch.cc, '-O1', '-w', '-DDEC', *arch.link_dec, 'dec.o', 'harness.c',
                     '-o', 'dec.exe', *defs, '-lm'], cwd=d)
     if rc:
@@ -365,9 +404,10 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         return fail('dec-timeout')
     open(os.path.join(d, 'ref.out'), 'w').write(ref_out)
     open(os.path.join(d, 'dec.out'), 'w').write(dec_out)
+    res['stack'] = stack_growth(d, funcs, getattr(arch, 'red_zone', 0))
     if dec_out == ref_out:
         res['status'] = 'ok'
-        res['msg'] = ''
+        res.setdefault('msg', '')
         return res
     res['culprits'] = localise(arch, run, d, funcs, structs, sigs, defs, ref_out)
     rl, dl = ref_out.splitlines(), dec_out.splitlines()
@@ -437,6 +477,35 @@ def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
     return bad
 
 
+def stack_usage(path):
+    """A compiler's -fstack-usage file: each function's frame in bytes."""
+    if not os.path.exists(path):
+        return {}
+    out = {}
+    for line in open(path):
+        parts = line.rstrip('\n').split('\t')
+        if len(parts) >= 2 and parts[1].isdigit():
+            out[parts[0].rsplit(':', 1)[-1]] = int(parts[1])
+    return out
+
+
+def stack_growth(d, funcs, red_zone=0):
+    """The stack metric: each function
+    whose recompiled frame is larger than the original's by more than a
+    tolerance (16 bytes, or a quarter), as (name, original, recompiled);
+    the original's counted with the ABI's red zone, which a leaf uses
+    below the stack pointer without -fstack-usage seeing it.
+    A test of the output, not a proof: a run that overflows the stack is
+    no run on either side of the theorem."""
+    ref, dec = stack_usage(os.path.join(d, 'prog.su')), stack_usage(os.path.join(d, 'dec.su'))
+    grown = []
+    for v, nm in funcs:
+        r, n = ref.get(nm), dec.get(f'sub_{v:x}')
+        if r is not None and n is not None and n > r + red_zone + max(16, r // 4):
+            grown.append((nm, r, n))
+    return grown
+
+
 def must_be_assembly(text):
     """The functions a program says C has no words for."""
     return set(re.findall(r'\w+', ''.join(re.findall(r'^ \* Assembly: (.*?) \*/', text, re.M))))
@@ -501,6 +570,9 @@ def main():
     print()
     print('summary: ' + ', '.join(f'{k} {v}' for k, v in c.most_common()) + f'  (of {len(results)})')
     print(f"gotos total: {sum(r['gotos'] for r in results)}, TODO total: {sum(r['todo'] for r in results)}")
+    grown = [(r['name'], r['cc'], r['opt'], g) for r in results for g in r.get('stack', [])]
+    print(f"stack: {len(grown)} functions' frames grew past the tolerance"
+          + ''.join(f"\n  {n} {cc} {o}: {f} {a} -> {b} bytes" for n, cc, o, (f, a, b) in sorted(grown, key=lambda x: x[3][1] - x[3][2])[:10]))
     by = {}
     for r in results:
         k = (r['cc'], r['opt'])

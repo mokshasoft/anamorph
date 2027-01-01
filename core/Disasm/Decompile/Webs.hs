@@ -15,17 +15,30 @@
 --
 -- It runs last, on the finished graph: from here on a name is only what
 -- the C reads and writes, and no pass asks the register model about it.
+--
+-- Which definitions are one web, and the names, are worked out here; the
+-- renaming is Anamorph.Flow.Webs, extracted from the Agda where it is
+-- proved (formal/Anamorph/Flow/Webs/): given the name of each definition,
+-- it renames each read by what holds it there, and checks that every read
+-- finds one name. Where that fails the function keeps its names.
 module Disasm.Decompile.Webs
   ( splitPointers
+  , splitPointersB
   , pointerParams
   ) where
 
+import qualified Anamorph.Flow.Model as AM
+import qualified Anamorph.Flow.Pipeline as PL
+import qualified Anamorph.Flow.Webs as W
+import qualified Anamorph.IR.Expr as UE
+import qualified Anamorph.IR.Stmt as U
 import           Data.List (sortOn)
 import qualified Data.List as List
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.Access (pointerOf, universeE)
+import           Disasm.Decompile.Bridge (blockB, blockU, convB, exprB, someRegU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -33,7 +46,7 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.IR (RegModel)
+import           Disasm.IR (RegModel(rmRegs, rmSP), callClobbers)
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
 import           Disasm.IR.Typed
@@ -43,6 +56,7 @@ import           Disasm.IR.Typed
   , Reg(Reg, regName, regW)
   , Res(Res)
   , SomeExpr(SomeExpr)
+  , SomeReg(SomeReg)
   , Stmt(Call, Set, Store)
   , mapExpr
   , mapStmtExprs
@@ -59,19 +73,56 @@ data Def = Entry | At !Word64 !Int
 type Reach = M.Map String (S.Set Def)
 
 -- | Split the variables that the predicate allows (of an address's width).
--- The next argument says which parameters of a function are pointers. With
--- the blocks come the names that are pointers, in all of their uses: only
--- those can have a pointer's type.
-splitPointers :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> Word64 -> [TBlock] -> ([TBlock], S.Set String)
-splitPointers rm unitBits may callee entry bs = let (bs', ps, _) = webs rm unitBits may callee entry bs in (bs', ps)
+-- The next argument says which parameters of a function are pointers, the
+-- one after what a call reads besides its arguments, by its target (the
+-- frame's slots, for an indirect call). With the blocks come the names
+-- that are pointers, in all of their uses: only those can have a pointer's
+-- type. Split only where the function's returns give its results (check
+-- (1), 'Anamorph.Flow.Rets', the theorem's premise): else as it was.
+splitPointers :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64 -> Bool -> [TBlock] -> ([TBlock], S.Set String)
+splitPointers rm unitBits may callee callRd entry kept bs = (bs', ps')
+  where (bs', ps', _) = splitPointersB rm unitBits may callee callRd entry [] (\wc us -> if kept then W.webs wc us else Nothing) bs
+
+-- | 'splitPointers', with the names given in place of others and theirs:
+-- a definition gets one only where they list it (Anamorph.Flow.Model's
+-- guardDef), and the width check sees each at its own's width
+-- (formal/Anamorph/Flow/Model/Widths.agda).
+splitPointersB :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64
+               -> [(Integer, [UE.Reg])] -> (W.WebCfg -> [U.Block] -> Maybe [U.Block]) -> [TBlock] -> ([TBlock], S.Set String, [(String, String)])
+splitPointersB rm unitBits may callee callRd entry sigs try bs = case m of
+  Just _  -> (bs', ps, bases)
+  Nothing -> (bs', S.map fst ptrs, [])
+  where
+    -- the step, guarded (formal/Anamorph/Flow/Pipeline.agda's websTry);
+    -- its blocks, or the blocks as they were (orKeep)
+    m   = try cfg (map blockU bs)
+    bs' = map blockB (PL.orKeep (map blockU bs) m)
+    (_, ps, _, defName, ptrs, bases) = webs rm unitBits may callee entry bs
+    cfg = W.MkWebCfg
+      { W.wcDef    = AM.guardDef bases (\a i v -> defName (fromInteger a) (fromInteger i) v)
+      , W.wcClob   = callClobbers rm . convB
+      , W.wcRegs   = map someRegU (M.elems (rmRegs rm) ++ sp0Of)
+      , W.wcCallRd = map someRegU . callRd . exprB
+      , W.wcEntry  = toInteger entry
+      , W.wcSigs   = sigs
+      }
+    -- and sp0, which a function jumped to is given too (what
+    -- leaves the function is seen at every name it is given)
+    sp0Of = [ SomeReg (Reg "sp0" (regW r)) | Just n <- [rmSP rm], Just (SomeReg r) <- [M.lookup n (rmRegs rm)] ]
 
 -- | The registers a function takes pointers in, as far as it shows itself;
 -- and those it hands on, each with the function and register it goes to.
 pointerParams :: RegModel -> Int -> (String -> Bool) -> Word64 -> [TBlock] -> (S.Set String, [(String, (Word64, String))])
-pointerParams rm unitBits may entry bs = let (_, _, ps) = webs rm unitBits may (\_ _ -> False) entry bs in ps
+pointerParams rm unitBits may entry bs = let (_, _, ps, _, _, _) = webs rm unitBits may (\_ _ -> False) entry bs in ps
 
-webs :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> Word64 -> [TBlock] -> ([TBlock], S.Set String, (S.Set String, [(String, (Word64, String))]))
-webs rm unitBits may callee entry bs0 = (map renamed bs, S.map (\w@(v, _) -> M.findWithDefault v w nameOf) pointers, (atEntry pointers, handedOn))
+-- (With the name each definition gets, by its block and statement, and the
+-- pointers' webs.)
+webs :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> Word64 -> [TBlock]
+     -> ([TBlock], S.Set String, (S.Set String, [(String, (Word64, String))]), Word64 -> Int -> String -> String, S.Set (String, Def), [(String, String)])
+webs rm unitBits may callee entry bs0 =
+  ( map renamed bs, S.map (\w@(v, _) -> M.findWithDefault v w nameOf) pointers, (atEntry pointers, handedOn)
+  , \a i v -> if v `S.member` vars then name v (At a i) else v, pointers
+  , [ (n, v) | ((v, _), n) <- M.toList nameOf, n /= v ] )
   where
     accessed e = [ r | L.MemE a n <- universeE (L.simplifyE e), Just r <- [pointerOf rm unitBits a n] ]
     -- (a saved register restored unchanged is no statement)

@@ -10,11 +10,15 @@
 -- where the IR has no value (division by zero, Unk), the C is not run.
 module PrintC (printTests) where
 
+import           Anamorph.C.PrintE (PCfg(MkPCfg), pe, prD)
+import qualified Anamorph.IR.Expr as FE
 import           Data.Char (isDigit)
 import           Data.List (intercalate, isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (isJust)
+import           Disasm.Decompile.CText (ceText)
 import           Disasm.Decompile.Pointers (Kind(Floating, Signed, Unsigned))
-import           Disasm.Decompile.Print (printAccesses, printExpr, printExprN, stype)
+import           Disasm.Decompile.Print (fltFor, printAccesses, stype)
 import           Disasm.IR
   ( BinOp
         ( Add, And, Eq, Fp, FpIs, Ge, Gt, LAnd, Le, LOr, Lt, Mul, Ne, Or, Sar16, Sar32, Sar64,
@@ -31,9 +35,11 @@ import           Disasm.IR
   , simplifyE
   , views
   )
-import           Disasm.IR.Eval (evalE, initSt)
+import           Disasm.IR.Eval (St, evalE, initSt)
 import qualified Disasm.IR.Lower as Lo
 import qualified Disasm.IR.Typed as T
+import           Disasm.IR.Typed.Eval (evalT)
+import           Disasm.IR.Typed.Simplify (toU)
 import           Disasm.Notes
   ( Field(Field)
   , GlobalNote(gnType)
@@ -46,7 +52,7 @@ import           Disasm.Notes
   , noNotes
   )
 import           Numeric (readHex, showHex)
-import           System.Directory (getTemporaryDirectory, makeAbsolute, removeFile)
+import           System.Directory (doesFileExist, getTemporaryDirectory, makeAbsolute, removeFile)
 import           System.Environment (getEnvironment)
 import           System.Exit (ExitCode(ExitFailure, ExitSuccess))
 import           System.IO (hClose, openTempFile)
@@ -70,6 +76,7 @@ import           Test.Tasty.QuickCheck
   , forAll
   , frequency
   , ioProperty
+  , sublistOf
   , testProperty
   , vectorOf
   )
@@ -77,11 +84,10 @@ import           Typed (genTWith)
 
 printTests :: TestTree
 printTests = adjustOption (max (QuickCheckTests 30)) $ testGroup "C printer"
-  [ testProperty "C printer matches the IR (UBSan)" propPrint
-  , testProperty "C printer matches the IR (UBSan, typed expressions lowered)" propPrintT
-  , testProperty "C printer for an int of 16 bits matches the IR there (UBSan)" (propInt16 True)
-  , testProperty "C printer for an int of 16 bits matches the IR where it has 32 (UBSan)" (propInt16 False)
-  , testProperty "C printer: arrays and records are at the address the IR computes" propAccess ]
+  [ testProperty "C printer: arrays and records are at the address the IR computes" propAccess
+  , testProperty "formal printer (Anamorph.C.PrintE) matches the IR (UBSan)" propPrintE
+  , testProperty "formal printer with the float printer matches the IR (UBSan)" (propPrintEF 32 False)
+  , testProperty "formal printer with the float printer, int of 16 bits, matches the IR there (UBSan)" (propPrintEF 16 True) ]
 
 vars :: [(String, Int)]
 vars = [("v8", 8), ("v16", 16), ("v32", 32), ("v64", 64)]
@@ -158,26 +164,6 @@ instance Arbitrary Batch where
 fwdecH :: IO FilePath
 fwdecH = makeAbsolute "include/fwdec.h"
 
-propPrint :: Batch -> Property
-propPrint (Batch ens vss) = forAll kindsOf $ \sg -> runTexts False sg [] ens (textsOf rm sg ens) vss
-
-textsOf :: RegModel -> M.Map String Kind -> [(Expr, Int)] -> [String]
-textsOf m sg ens =
-  [ if n == 64 then printExpr m bitsOf sg e
-      else "(uint" ++ show n ++ "_t)(" ++ printExprN m bitsOf sg n e ++ ")" | (e, n) <- ens ]
-
--- | What is printed for a machine whose int has 16 bits, compiled for one and
--- for the host. (There is no 128-bit integer on the former.)
-propInt16 :: Bool -> Batch -> Property
-propInt16 there (Batch ens vss) = forAll kindsOf $ \sg -> runTexts there sg [] small (textsOf rm { rmIntBits = 16 } sg small) vss
-  where
-    small = [ x | x@(e, _) <- ens, not (wide e) ]
-    wide e = case e of
-      Bin op a b -> op `elem` [UMulHi64, SMulHi64] || wide a || wide b
-      Un _ a -> wide a
-      Sel c a b -> any wide [c, a, b]
-      _ -> False
-
 -- | How the variables are declared: in any way, the meaning is the same.
 kindsOf :: Gen (M.Map String Kind)
 kindsOf = M.fromList <$> mapM (\(v, n) -> (,) v <$> elements ([Unsigned, Signed] ++ [ Floating | n >= 32 ])) vars
@@ -187,18 +173,29 @@ kindsOf = M.fromList <$> mapM (\(v, n) -> (,) v <$> elements ([Unsigned, Signed]
 -- the functions are compiled to LLVM's language for such a machine (MSP430),
 -- in which the width of every operation is written out, and that for the host.
 runTexts :: Bool -> M.Map String Kind -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
-runTexts int16 sg decls ens texts vss = ioProperty $ do
+runTexts int16 = runTextsP int16 [] (\_ _ -> True)
+
+-- (the variables of ptrs declared pointers, holding the arguments as
+-- addresses)
+-- (@has i vs@: the values vs are of those expression i has a value for;
+-- the typed IR has none for some the lowered one computes, e.g. the most
+-- negative value % -1, where C's is undefined)
+runTextsP :: Bool -> [String] -> (Int -> [Integer] -> Bool) -> M.Map String Kind -> [String] -> [(Expr, Int)] -> [String] -> [[Integer]] -> Property
+runTextsP int16 ptrs has sg decls ens texts vss = ioProperty $ do
   tmp <- getTemporaryDirectory
   hdr <- fwdecH
   (src, h) <- openTempFile tmp "p3.c"
   hClose h
-  (exe, h2) <- openTempFile tmp "p3"
-  hClose h2
+  -- (the program's path is never opened here: a descriptor of ours open on
+  -- it, inherited by a process another test spawns meanwhile, made running
+  -- it fail with "text file busy")
+  let exe = src ++ ".bin"
   let es = map fst ens
       fn i t = (if int16 then "" else "static ") ++ "uint64_t f" ++ show (i :: Int)
                ++ "(uint8_t a8, uint16_t a16, uint32_t a32, uint64_t a64) { " ++ params ++ "return "
                ++ t ++ "; }"
-      params = concat [ stype k n ++ " " ++ v ++ " = " ++ (if k == Floating then "as_f" ++ show n ++ "(a" ++ show n ++ ")" else 'a' : show n) ++ "; (void)" ++ v ++ "; "
+      params = concat [ (if v `elem` ptrs then "uint8_t *" ++ v ++ " = (uint8_t *)(uintptr_t)a" ++ show n
+                         else stype k n ++ " " ++ v ++ " = " ++ (if k == Floating then "as_f" ++ show n ++ "(a" ++ show n ++ ")" else 'a' : show n)) ++ "; (void)" ++ v ++ "; "
                       | (v, n) <- vars, let k = M.findWithDefault Unsigned v sg ]
       header = [ "#include <stdint.h>", if int16 then "" else "#include <stdio.h>", "#include \"" ++ hdr ++ "\"" ]
       functions = header ++ decls ++ zipWith fn [0 ..] texts
@@ -207,7 +204,9 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
            , "static F fs[] = {" ++ intercalate ", " [ "f" ++ show i | i <- [0 .. length es - 1] ] ++ "};"
            , "int main(void) { int i; unsigned long long a, b, c, d;"
            , "  while (scanf(\"%d %llx %llx %llx %llx\", &i, &a, &b, &c, &d) == 5)"
-           , "    printf(\"%llx\\n\", (unsigned long long)fs[i](a, b, c, d));"
+           -- (each result out at once: a trap ends the program, and what it
+           -- has buffered with it)
+           , "    { printf(\"%llx\\n\", (unsigned long long)fs[i](a, b, c, d)); fflush(stdout); }"
            , "  return 0; }" ]
   (cc, _, cerr) <- if not int16
     then do
@@ -231,7 +230,7 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
     ExitFailure _ -> pure (counterexample ("C does not compile:\n" ++ take 1500 cerr) False)
     ExitSuccess -> do
       let cases = [ (i, vs, v `mod` 2 ^ n) | (i, (e, n)) <- zip [0 :: Int ..] ens, vs <- vss
-                                           , Just v <- [evalE (st vs) e] ]
+                                           , has i vs, Just v <- [evalE (st vs) e] ]
           input = unlines [ unwords (show i : map (`showHex` "") vs) | (i, vs, _) <- cases ]
       (_, out, err) <- readProcessWithExitCode exe [] input
       let got = map (\l -> case readHex l of { [(v, "")] -> Just v; _ -> Nothing }) (lines out)
@@ -245,16 +244,22 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
           let i = case lineOf of { [(l, "")] -> l - 4 - length decls; _ -> -1 } :: Int
           in counterexample (e1 ++ "\n  expr: " ++ (if i >= 0 && i < length es then show (ens !! i) ++ "\n  C:    " ++ texts !! i else "?")) False
         ([], (i, vs, v, g) : _) ->
-          counterexample ("IR " ++ showHex v "" ++ ", C " ++ maybe (if int16 then "nothing (stopped: undefined behaviour where int has 16 bits, here or in an expression after)" else "nothing") (`showHex` "") g
+          counterexample ("IR " ++ showHex v "" ++ ", C " ++ maybe (if int16 then "nothing (stopped: undefined behaviour where int has 16 bits)" else "nothing") (`showHex` "") g
                           ++ "\n  values " ++ show (zip (map fst vars) vs)
                           ++ "\n  expr: " ++ show (ens !! i) ++ "\n  C:    " ++ texts !! i) False
         _ -> property True
   removeFile src
-  removeFile exe
+  built <- doesFileExist exe
+  if built then removeFile exe else pure ()
   pure r
   where
-    clang as = readProcessWithExitCode "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as) ""
-    -- nix's cc-wrapper adds hardening flags that clang refuses for msp430: none here
+    -- nix's cc-wrapper adds hardening flags: -fwrapv among them, which turns
+    -- UBSan's checks of signed overflow off, and some clang refuses for
+    -- msp430: none here
+    clang as = do
+      e <- getEnvironment
+      readCreateProcessWithExitCode (proc "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as))
+        { env = Just (("NIX_HARDENING_ENABLE", "") : filter ((/= "NIX_HARDENING_ENABLE") . fst) e) } ""
     clang16 as = do
       e <- getEnvironment
       readCreateProcessWithExitCode (proc "clang" (["-std=gnu11", "-w", "-ffp-contract=off"] ++ as))
@@ -266,7 +271,10 @@ runTexts int16 sg decls ens texts vss = ioProperty $ do
       ' ' : '#' : c : cs | isDigit c -> plainLine (dropWhile isDigit cs)
       c : cs -> c : plainLine cs
       [] -> []
-    st vs = initSt (\r -> M.findWithDefault 0 r (M.fromList (zip (map fst vars) vs))) (const 0)
+
+-- | The machine state of the variables' values.
+st :: [Integer] -> St
+st vs = initSt (\r -> M.findWithDefault 0 r (M.fromList (zip (map fst vars) vs))) (const 0)
 
 -- ---------------------------------------------------------------------------
 -- The printer's real input: typed expressions, lowered
@@ -290,8 +298,69 @@ instance Arbitrary TBatch where
       pure (Lo.exact e, n)
     TBatch . Batch es <$> vectorOf 6 genVals
 
-propPrintT :: TBatch -> Property
-propPrintT (TBatch b) = propPrint b
+-- | The formal printer (formal/Anamorph/C/PrintE.agda, extracted), on
+-- typed expressions, its C text compiled and run: what it prints is the
+-- value modulo 2^width, with no undefined behaviour. (What it does not
+-- print yet is left out.)
+newtype EBatch = EBatch ([(T.SomeExpr, Int)], [[Integer]])
+
+instance Show EBatch where
+  show (EBatch (es, _)) = show (length es) ++ " expressions"
+
+instance Arbitrary EBatch where
+  arbitrary = do
+    es <- vectorOf 150 $ do
+      T.SomeW w <- elements [T.SomeW T.SW8, T.SomeW T.SW16, T.SomeW T.SW32, T.SomeW T.SW64, T.SomeW T.SW1]
+      d <- choose (1, 4)
+      e <- genTWith varRegs False w d
+      pure (T.SomeExpr e, T.bitsW w)
+    EBatch . (,) es <$> vectorOf 6 genVals
+
+-- (each expression printed where only its low d bits are wanted, d at
+-- most its width: what is printed has those bits right)
+-- (the typed expression i has a value for the values vs)
+hasT :: [T.SomeExpr] -> Int -> [Integer] -> Bool
+hasT tes i vs = case tes !! i of T.SomeExpr e -> isJust (evalT (st vs) e)
+
+propPrintE :: EBatch -> Property
+propPrintE (EBatch (es, vss)) = forAll (M.fromList <$> mapM (\(v, _) -> (,) v <$> elements [Unsigned, Signed]) vars) $ \sg ->
+  forAll (sublistOf (map fst vars)) $ \ptrs ->
+  forAll (vectorOf (length es) (elements [1, 8, 16, 32, 64])) $ \ds ->
+  let cfg = MkPCfg 32 (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing) (`elem` ptrs) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ -> False) (const Nothing) id (const Nothing) (\_ _ -> Nothing) (toInteger . bitsOf)
+      printed = [ (Lo.exact e, d, ceText 32 (pe p), T.SomeExpr e) | ((T.SomeExpr e, n), d0) <- zip es ds, let d = min n d0
+                                                   , Just p <- [prD cfg (toInteger d) (toU e)] ]
+      text n t = if n == 64 then "(uint64_t)(" ++ t ++ ")" else "((uint64_t)(" ++ t ++ ") & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"
+  in counterexample (show (length printed) ++ " printed") $
+       runTextsP False ptrs (hasT [ te | (_, _, _, te) <- printed ]) sg [] [ (if n == 64 then e else Bin And e (Const (2 ^ n - 1)), 64) | (e, n, _, _) <- printed ] [ text n t | (_, n, t, _) <- printed ] vss
+
+-- | As 'propPrintE', with the float printer (Print.hs's 'fltOf', trusted)
+-- for the leaves of floats, variables that hold floats among them, and no
+-- pointers; int of 32 bits for the host, or of 16 compiled for one.
+propPrintEF :: Integer -> Bool -> EBatch -> Property
+propPrintEF ib int16 (EBatch (es, vss)) = forAll kindsOf $ \sg ->
+  forAll (vectorOf (length es) (elements [1, 8, 16, 32, 64])) $ \ds ->
+  let m = rm { rmIntBits = fromInteger ib }
+      cfg = MkPCfg ib (\v -> M.lookup v sg == Just Signed) (\_ _ -> Nothing) (const False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ _ -> Nothing) (\_ _ _ -> False) (\_ _ -> False) (const Nothing) id (fltFor m bitsOf sg) (\_ _ -> Nothing) (toInteger . bitsOf)
+      printed = [ (Lo.exact e, d, ceText ib (pe p), T.SomeExpr e) | ((T.SomeExpr e, n), d0) <- zip es ds, let d = min n d0, not (int16 && wide (toU e))
+                                                   , Just p <- [prD cfg (toInteger d) (toU e)] ]
+      text n t = if n == 64 then "(uint64_t)(" ++ t ++ ")" else "((uint64_t)(" ++ t ++ ") & " ++ show (2 ^ n - 1 :: Integer) ++ "ULL)"
+  in counterexample (show (length printed) ++ " printed") $
+       runTextsP int16 [] (hasT [ te | (_, _, _, te) <- printed ]) sg [] [ (if n == 64 then e else Bin And e (Const (2 ^ n - 1)), 64) | (e, n, _, _) <- printed ] [ text n t | (_, n, t, _) <- printed ] vss
+  where
+    -- (no 128-bit integer for the high multiplies where int has 16 bits)
+    wide e = case e of
+      FE.Bin o a b -> o `elem` [FE.UMulHi, FE.SMulHi] || wide a || wide b
+      FE.Shift _ a b -> wide a || wide b
+      FE.Rel _ a b -> wide a || wide b
+      FE.Logic _ a b -> wide a || wide b
+      FE.Not a -> wide a
+      FE.Un _ a -> wide a
+      FE.ZExt _ a -> wide a
+      FE.SExt _ a -> wide a
+      FE.Trunc _ a -> wide a
+      FE.Sel c a b -> wide c || wide a || wide b
+      FE.MemE _ a -> wide a
+      _ -> False
 
 -- ---------------------------------------------------------------------------
 -- Accesses to arrays and records at fixed addresses
@@ -315,8 +384,10 @@ instance Arbitrary Accesses where
       pure (a, n)
     -- fields of the structs the notes give, at fixed addresses
     fixed <- vectorOf 10 ((\i (o, n) -> (Const (0x8000 + 12 * i + o), n)) <$> choose (0, 3) <*> elements [(0, 32), (4, 16), (6, 8), (7, 8), (8, 32)])
+    -- whole elements of the notes' array, so that it is accessed in every case
+    elems <- vectorOf 3 ((\j v -> (Bin Add (Bin Shl (Bin And (RegE v) (Const 0xF)) (Const 1)) (Const (0x9000 + 2 * j)), 16)) <$> choose (0, 4) <*> elements ["v8", "v16", "v32"])
     vss <- vectorOf 6 (mapM (\(_, b) -> choose (1, 2 ^ min 20 b - 1)) vars)
-    pure (Accesses (as ++ fixed, vss))
+    pure (Accesses (as ++ fixed ++ elems, vss))
     where
       term = do
         v <- RegE <$> elements ["v8", "v16", "v32"]
@@ -334,9 +405,10 @@ instance Arbitrary Accesses where
 propAccess :: Accesses -> Property
 propAccess (Accesses (as, vss)) = forAll kindsOf $ \sg -> forAll arbitrary $ \noted ->
  flip (either (`counterexample` False)) (checkNotes 8 (if noted then notes else noNotes)) $ \valid ->
-  let (decls, lvals) = printAccesses valid ramRm bitsOf sg 8 (if noted then as' else random)
-      as'' = if noted then as' else random
-  in -- (the declarations twice: every function printed to a file has its own)
+  let as'' = if noted then as' else random
+      (decls, lvals) = printAccesses valid ramRm bitsOf sg 8 (feOf . simplifyE) as''
+  in counterexample (unlines lvals) $
+     -- (the declarations twice: every function printed to a file has its own)
      conjoin [ runTexts False sg (decls ++ decls) [ (a, 64) | (a, _) <- as'' ] [ "(uint64_t)(uintptr_t)&" ++ l | l <- lvals ] vss
              , counterexample "no record is accessed" (any ("rec_" `isPrefixOf`) lvals)
              , counterexample "no field of a known struct is accessed" (not noted || or [ ("." ++ f) `isSuffixOf` l | f <- ["total", "gain", "lo", "hi", "last"], l <- lvals ])
@@ -344,6 +416,19 @@ propAccess (Accesses (as, vss)) = forAll kindsOf $ \sg -> forAll arbitrary $ \no
              , counterexample "no array is accessed" (any ("arr_" `isPrefixOf`) lvals) ]
   where
     as' = [ (simplifyE a, n) | (a, n) <- as ]
+    -- (an address as the generator builds it, typed: of 64 bits)
+    feOf a = case a of
+      Const k -> Just (FE.Const FE.W64 (k `mod` 2 ^ (64 :: Int)))
+      RegE v | Just w <- lookup (bitsOf v) [(8, FE.W8), (16, FE.W16), (32, FE.W32)] -> Just (FE.ZExt FE.W64 (FE.RegE (FE.MkReg v w)))
+             | otherwise -> Just (FE.RegE (FE.MkReg v FE.W64))
+      Bin Add x y -> FE.Bin FE.Add <$> feOf x <*> feOf y
+      Bin Sub x y -> FE.Bin FE.Sub <$> feOf x <*> feOf y
+      -- (a product of constants folded, as the lifters' simplifier does)
+      Bin Mul (Const x) (Const y) -> feOf (Const (x * y))
+      Bin Mul x y -> FE.Bin FE.Mul <$> feOf x <*> feOf y
+      Bin And x y -> FE.Bin FE.And <$> feOf x <*> feOf y
+      Bin Shl x (Const k) | k < 64 -> (\fx -> FE.Shift FE.Shl fx (FE.Const FE.W8 k)) <$> feOf x
+      _ -> Nothing
     -- (a fixed address is otherwise a variable, which has no declaration here)
     random = [ (a, n) | (a, n) <- as', not (isConst a) ]
     -- an index of whole elements of two bytes

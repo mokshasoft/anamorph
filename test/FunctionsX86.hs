@@ -39,7 +39,7 @@ x86FunctionTests = testGroup "whole x86 functions"
     -- pxor xmm1,xmm1; ucomiss xmm0,xmm1; jp +6; jne +4; movss xmm0,xmm2
   , check "equal, and neither a NaN, is =="
       [0x66, 0x0F, 0xEF, 0xC9, 0x0F, 0x2E, 0xC1, 0x7A, 0x06, 0x75, 0x04, 0xF3, 0x0F, 0x10, 0xC2]
-      ["xmm0 != 0.0f"] ["TODO", "||", "&&", "double"]
+      ["!(xmm0 == 0.0f)"] ["TODO", "||", "&&", "double"]
     -- addsd xmm0,[rsp+8]: the caller knows the size of what is on the
     -- stack, not that it is a double
   , check "a parameter on the stack is not declared by its use"

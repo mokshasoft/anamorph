@@ -5,21 +5,36 @@
 -- value plus a constant everywhere, register save/restore pairs hidden,
 -- and stack slots turned into variables.
 module Disasm.Decompile.Frame
-  ( Frame(..)
+  ( argEscapes
+  , Frame(..)
   , OnStack(..)
   , framePass
+  , framePassS
+  , mirrorRegs
+  , stackSpAt
+  , spPrinted
   , isStackArg
   , slotName
+  , slotPlain
   , stackArg
   , stackResults
   ) where
 
-import           Data.List (nub, tails)
+import qualified Anamorph.Flow.Frame.Pass as AF
+import qualified Anamorph.Flow.Frame.Rets as AR
+import qualified Anamorph.Flow.Frame.Slots as AS
+import qualified Anamorph.Flow.Frame.Slots.Types as AT
+import qualified Anamorph.Flow.Frame.Sp as A
+import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine))
+import qualified Anamorph.IR.Expr as AE (Expr(MemE), Reg(MkReg, regName), W(W16, W32, W64, W8))
+import qualified Anamorph.IR.Stmt as US (Block(bStart, bStmts, bTerm), namesE, succsOf)
+import           Data.List (nub, sort, sortOn, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
+import           Disasm.Decompile.Bridge (blocksFrom, blockU, convB, exprB, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -28,22 +43,26 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.Decompile.Flow (slotOff, someRegOf)
+import           Disasm.Decompile.Flow
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
+  , liveCfgA
+  , slotOff
+  , someRegOf
+  )
 import           Disasm.IR
-  ( RegModel
-        ( rmCallerSave, rmCallPush, rmLinkReg, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown,
-          rmVirtual )
+  ( Control(Declared)
+  , RegModel
+        ( rmArgRegs, rmCallerSave, rmCallPush, rmControl, rmLinkReg, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmVirtual )
   , callClobbers
   , callPushes
-  , rmIO
   , rmOverlaps
-  , rmParts
   , unitsIn
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
   , BinOp(Add, And, Or)
-  , Conv(Std)
+  , Conv
   , Expr(Bin, Const, MemE, RegE, Shift)
   , Reg(Reg, regName, regW)
   , Res(Res)
@@ -51,7 +70,7 @@ import           Disasm.IR.Typed
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
   , SomeW(SomeW)
-  , Stmt(Call, Set, Store, Todo)
+  , Stmt(Call, Intrinsic, Set, Store, Todo)
   , SW(SW64)
   , W(W64, W8)
   , bitsW
@@ -62,9 +81,9 @@ import           Disasm.IR.Typed
   , regsOf
   , resize
   , signedAt
+  , someBits
   , someName
   , someW
-  , std
   , stmtExprs
   , stmtReads
   , subExprs
@@ -88,7 +107,31 @@ data Frame = Frame
   , frSpRange :: (Integer, Integer)   -- ^ lowest and highest stack-pointer offset from
                                       --   its entry value (the frame's extent, even where
                                       --   it is reached through a pointer)
+  , frRewritten :: [US.Block]         -- ^ the stack pointer's rewrite (its first
+                                      --   step), as the Agda gives it
+  , frEscaped :: Bool                 -- ^ the frame's address escapes: the frame is
+                                      --   kept as memory (then on
+                                      --   the shared stack)
+  , frSlotCheck :: Maybe ([Integer] -> (Integer -> [(Integer, AE.W)]) -> (Integer -> Bool) -> Bool, [(Integer, AE.W)], ([AT.Region], AT.FrameIO, [US.Block]))
+                                      -- ^ where its slots are variables (the Agda's
+                                      --   rewrite): the program's check of its calls'
+                                      --   slots (given the functions whose address is
+                                      --   taken and each one's own slots), its own, and
+                                      --   its regions, lists and blocks (the program's
+                                      --   check, Agda's progSlotsOk)
+  , frBlocksU :: [US.Block]           -- ^ the function's code as the Agda's (the
+                                      --   program's check: closed, its calls' targets)
   }
+
+-- | The register model with the globals that mirror callee-saved registers
+-- (@reg_r4@ for @r4@) in a frame printed as the theorem keeps it
+-- (@--no-object-bounds@): each a variable the compiler has, written
+-- and read as memory is, never dead.
+mirrorRegs :: RegModel -> RegModel
+mirrorRegs rm = rm { rmControl = \n -> case n of
+  'r' : 'e' : 'g' : '_' : r | Just sr <- M.lookup r (rmRegs rm) ->
+    Just (Declared ("extern volatile uint" ++ show (max 8 (someBits sr)) ++ "_t " ++ n ++ ";"))
+  _ -> rmControl rm n }
 
 -- | The variable for a stack slot, by its offset from the entry stack
 -- pointer: the function's own, or one its caller filled.
@@ -103,6 +146,24 @@ slotName rm c
 -- caller may have a stk_m4 of its own).
 stackArg :: String -> String
 stackArg = map (\ch -> if ch == '_' then '.' else ch)
+
+-- | A call's argument or result on the stack named by its width too, where
+-- the function has the slot at two widths (two callees, one taking 16 bits
+-- there and one 32): one width per name, as the passes are proved over.
+-- 'slotPlain' gives the slot's own name back, for printing.
+slotAtWidth :: String -> Int -> String
+slotAtWidth n w = n ++ ".w" ++ show w
+
+slotPlain :: TBlock -> TBlock
+slotPlain b = b { bStmts = map st (bStmts b), bTerm = case bTerm b of { TTRet as -> TTRet (map arg as); t -> t } }
+  where
+    st s = case s of
+      Call t c as rs -> Call t c (map arg as) [ Res (reg m) v | Res m v <- rs ]
+      _ -> s
+    arg (Arg r e) = Arg (reg r) e
+    reg :: Reg w -> Reg w
+    reg r | isStackArg (regName r) = r { regName = "stk." ++ takeWhile (/= '.') (drop 4 (regName r)) }
+          | otherwise = r
 
 isStackArg :: String -> Bool
 isStackArg = (== "stk.") . take 4
@@ -139,16 +200,70 @@ data OnStack = OnStack
 -- it leaves results in are written with those after it. @leaves@ are the
 -- results the function itself returns there.
 framePass :: RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
-framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm of
-  Nothing -> Frame bs0 [] M.empty M.empty [] bs0 Nothing (0, 0)
-  Just (SomeReg sp) -> withSp sp
+framePass = framePassS False False False []
+
+-- | 'framePass', in a program whose stack is the shared stack
+-- or not: in one, each call is told its callee's entry stack
+-- pointer (@stack_sp = sp0 + k@, the stack laid out as the machine's).
+-- And with the frame reached from outside it or not: the frame of a
+-- function whose callee's frame address escapes is, the callee's stack
+-- pointer being made of its own (what @va_arg@ reads so).
+-- @rets@: the function's results, which each return is given (the Agda's
+-- `retsAnn`, framePass's first step: formal/Anamorph/Flow/Frame/Rets.agda).
+framePassS :: Bool -> Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePassS shared reached = framePassR shared reached reached
+
+-- | 'framePassS', the frame reached (its saves its only regions) and on
+-- the shared stack or not: one the program's closure holds (pReached) is,
+-- its callers on it too; a plain frame the proved check refuses, given
+-- the saves as its only regions again, is not (its callers may keep
+-- what they pass it in variables: what it reads is on its own side).
+framePassR :: Bool -> Bool -> Bool -> Bool -> [String] -> RegModel -> Int -> (SomeExpr -> OnStack) -> [(Integer, Int)] -> Word64 -> [TBlock] -> Frame
+framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0 = (case someRegOf rm <$> rmSP rm of
+  Nothing -> Frame annotated [] M.empty M.empty [] annotated Nothing (0, 0) [] False Nothing annotatedU
+  Just (SomeReg sp) -> withSp sp)
   where
+   -- the results, as the Agda's registers, and the blocks with each return
+   -- given them
+   rsU = [ regU r | n <- rets, SomeReg r <- [someRegOf rm n] ]
+   -- (the blocks the program's check reads, as the theorem's version
+   -- after steps 1 and 2: formal/Anamorph/Flow/Pipeline/Frame.agda)
+   annotatedU = AR.retsAnn cfgA rsU (map blockU bs0)
+   annotated = blocksFrom bs0 annotatedU
+   cfgA = liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const S.empty, lcCallRd = const S.empty
+                           , lcResults = \_ _ -> [], lcUnit = unitBits }
    withSp :: forall ws. Reg ws -> Frame
    withSp sp =
     case spOffsets bs0 of
-      Left why   -> Frame bs0 [] M.empty M.empty [] [] (Just why) (0, 0)
-      Right offs -> finish (spRange offs bs0) (deadAddrs (map (rewriteSP offs) bs0))
+      Left why   -> Frame annotated [] M.empty M.empty [] [] (Just why) (0, 0) [] False Nothing annotatedU
+      -- steps 1 and 2 are the Agda's, with the offsets checked
+      -- (formal/Anamorph/Flow/Frame/Pass.agda's framePre: Sp.agda, proved in
+      -- Sp/Sound.agda; dse by the pipeline's guard)
+      Right offs -> case AF.framePre (toInteger unitBits) (rmStackDown rm) cfgA cfgD scA (toInteger entry) (offsetsA offs) rsU (map blockU bs0) of
+        Nothing -> Frame annotated [] M.empty M.empty [] [] (Just "stack pointer offsets not checked") (0, 0) [] False Nothing annotatedU
+        Just us2 -> (finish offs (spRange offs bs0) (blocksFrom bs0 us2))
+                      { frRewritten = fromMaybe [] (A.spRewrite cfgA scA (toInteger entry) (offsetsA offs) annotatedU), frBlocksU = us2 }
     where
+    -- (a frame on the shared stack: an access apart from its regions may be
+    -- on its callers' side, Slots.agda's sideOk)
+    scA = A.MkSpCfg (L.lcMachine cfgA) (regU sp) (rmOverlaps rm (regName sp)) onShared
+    -- Every use of a register that holds a frame address now says so itself.
+    -- A write of one that nothing reads any more goes, or it would count as
+    -- the address escaping: setting up the frame pointer, and an epilogue
+    -- that takes the stack pointer back from it (@adds r7, #28; mov sp, r7;
+    -- pop {r7}@). Likewise a load from the frame: a @pop {r3, pc}@ that only
+    -- gives up the space is no read of the slot. The Agda's dse, proved,
+    -- with only such writes to drop: the caller may read the results, and
+    -- what it expects to be kept.
+    everything = M.keysSet (rmRegs rm)
+    atReturn = S.fromList (rmRetRegs rm ++ rmRareRets rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
+    cfgD = (liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = everything, lcAtRet = const atReturn, lcCallRd = const S.empty
+                             , lcResults = \_ _ -> [], lcUnit = unitBits })
+             { L.lcDrop = \_ e -> isJust (A.slotOff scA e) || case e of { AE.MemE _ a -> isJust (A.slotOff scA a); _ -> False }
+                                 -- a value made of a frame address (flags of
+                                 -- `adds r7, #12` with r7 the frame pointer)
+                                 || A.sp0Name `elem` US.namesE e }
+    offsetsA offs = M.fromList [ (toInteger a, st) | (a, st) <- M.toList offs ]
     sp0 = Reg "sp0" (regW sp)
     -- sp0 + k, at the stack pointer's width
     at :: Integer -> Expr ws
@@ -159,25 +274,19 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
       Just e -> Just e
       Nothing | bitsW v > bitsW (regW sp) -> Just (simplifyT (Bin Add (resize v (RegE sp0)) (withKnown v (cnst k))))
               | otherwise -> Nothing
+    -- sp0 + k as a 64-bit address, sp0 read at its own width (one width
+    -- per name in a function); no machine's stack
+    -- pointer is wider, so atW gives it
+    addr0 :: Integer -> Expr 'W64
+    addr0 k = fromMaybe (atSp0 k) (atW SW64 k)
 
     -- the stack pointer, and each register that holds a frame address here
-    -- (a frame pointer), replaced by sp0 + its offset, and every address in the
-    -- frame written as sp0 + c (a 16-bit stack pointer widened to form an
-    -- address, then offset, reads zext(sp0) + c rather than
-    -- zext(sp0 + o) - k)
-    spSubst :: (Integer, M.Map String Integer) -> Expr v -> Expr v
-    spSubst st = mapExpr canon . simplifyT . substWith (held st)
+    -- (a frame pointer): sp0 + its offset
     held :: (Integer, M.Map String Integer) -> Reg v -> Maybe (Expr v)
     held (o, fr) r
       | isSp r = atW (regW r) o
       | Just k <- M.lookup (regName r) fr = atW (regW r) k
       | otherwise = Nothing
-    canon :: Expr v -> Expr v
-    canon e = case e of
-      RegE _ -> e
-      _ | Just c <- slotOff e, Just e' <- atW (widthOf e) c -> e'
-        | otherwise -> e
-
     -- One statement's effect on (stack pointer offset, frame registers).
     spStep :: (Integer, M.Map String Integer) -> Stmt -> Maybe (Integer, M.Map String Integer)
     spStep (o, fr) x = case x of
@@ -227,66 +336,39 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
                       | b <- bs, Just st0 <- [M.lookup (bStart b) offs] ]
       in (minimum (0 : os), maximum (0 : os))
 
-    rewriteSP offs b = case M.lookup (bStart b) offs of
-      Nothing -> b
-      Just st0 ->
-        let go st [] = ([], st)
-            go st@(o, _) (s : rest) =
-              let s'  = mapStmtExprs (spSubst st) s
-                  -- remember the stack depth at each call (for stack arguments)
-                  s'' = case s' of
-                    Call t ks args res -> Call t ks (args ++ [Arg atSp (cnst o)]) res
-                    _ -> s'
-                  st' = fromMaybe st (spStep st s)
-              in case s of
-                   Set r _ | isSp r -> go st' rest
-                   _ -> let (more, stEnd) = go st' rest in (s'' : more, stEnd)
-            (ss, stEnd') = go st0 (bStmts b)
-            t' = case bTerm b of
-                   TTRet _ -> bTerm b
-                   t       -> mapTTerm (spSubst stEnd') t
-        in b { bStmts = ss, bTerm = t' }
-
-    -- Every use of a register that holds a frame address now says so itself.
-    -- A write of one that nothing reads any more goes, or it would count as
-    -- the address escaping: setting up the frame pointer, and an epilogue
-    -- that takes the stack pointer back from it (@adds r7, #28; mov sp, r7;
-    -- pop {r7}@). Likewise a load from the frame: a @pop {r3, pc}@ that only
-    -- gives up the space is no read of the slot.
-    deadAddrs bs = [ b { bStmts = fst (back liveAt b) } | b <- bs ]
-      where
-        back m b = foldr step ([], foldr gen (liveOut m b) (termRegs (bTerm b))) (bStmts b)
-        step x (acc, live) = case x of
-          Set r e | isJust (slotOff e) || fromSlot e, not (rmIO rm (regName r)), not (any (`S.member` live) (rmOverlaps rm (regName r))) -> (acc, live)
-                  | otherwise -> (x : acc, foldr gen (foldr S.delete live (rmParts rm (regName r))) (map someName (stmtReads x)))
-          Call _ c _ _ -> (x : acc, case c of
-                             Std _ -> foldr gen (foldr S.delete live (callClobbers rm c)) (map someName (stmtReads x))
-                             _     -> everything)
-          Todo _ _ -> (x : acc, everything)
-          _ -> (x : acc, foldr gen live (map someName (stmtReads x)))
-        gen = S.insert
-        fromSlot :: Expr v -> Bool
-        fromSlot e = case e of { MemE a -> isJust (slotOff a); _ -> False }
-        everything = M.keysSet (rmRegs rm)
-        -- the caller may read the results, and what it expects to be kept
-        atReturn = S.fromList (rmRetRegs rm ++ rmRareRets rm) `S.union` (everything `S.difference` S.fromList (rmCallerSave rm))
-        liveOut m b = case bTerm b of
-          TTRet _ -> atReturn
-          t | null (succsOf t) -> everything
-            | otherwise -> S.unions [ M.findWithDefault S.empty x m | x <- succsOf t ]
-        liveAt = settle (M.fromList [ (bStart b, S.empty) | b <- bs ])
-        settle m = if m' == m then m else settle m'
-          where m' = M.fromList [ (bStart b, snd (back m b)) | b <- bs ]
-
     calleeSlots = osTakes . onStack
 
-    finish range atEntry =
-      let bs1 = [ if bStart b == entry then b { bStmts = onlyRoom False (bStmts b) } else b | b <- map withResults atEntry ]
+    -- what a call leaves in its caller's slots, as C gives it back: a
+    -- callee known by name returns it with its result. Through a pointer
+    -- no C type says which function it is, and the call returns one value:
+    -- what it leaves stays in memory, where a callee on the shared stack
+    -- puts it.
+    leftBy t = case t of { SomeExpr (Const _) -> osLeaves (onStack t); _ -> [] }
+
+    -- a stack argument's or result's name in this function: its slot's,
+    -- with its width where the function has the slot at two
+    slotArg c n
+      | maybe False ((> 1) . S.size) (M.lookup c slotWidths) = slotAtWidth nm n
+      | otherwise = nm
+      where nm = stackArg (slotName rm c)
+    slotWidths = M.fromListWith S.union
+      [ (c, S.singleton n) | (c, n) <- leaves ++ calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64))
+                                       ++ concat [ calleeSlots (SomeExpr t) ++ leftBy (SomeExpr t) | b <- bs0, Call t _ _ _ <- bStmts b ] ]
+
+    finish offs range atEntry =
+      let -- (a frame that never escapes keeps every store: a store that only
+          -- makes room is a dead write of a region's variable, which the
+          -- Agda's dse drops, proved; one that escapes, kept as memory,
+          -- drops it here)
+          bs1 = [ if bStart b == entry && escaped then b { bStmts = onlyRoom False (bStmts b) } else b | b <- bs1W ]
+          bs1W = map withResults atEntry
+          -- (the Agda's input: results on the stack are its own, step 3c)
+          bs1A = atEntry
           accesses = concat [ accs (bStart b) i s | b <- bs1, (i, s) <- zip [0 :: Int ..] (bStmts b) ]
                      ++ [ (c, bitsW (widthOf m), (bStart b, length (bStmts b), Load Nothing))
                         | b <- bs1, SomeExpr e <- ttermExprs (bTerm b), SomeExpr m@(MemE x) <- subExprs e, Just c <- [slotOff x] ]
-          escaped  = any escapes (concatMap bStmts bs1)
-                     || any (\b -> or [ exprEscapes e | SomeExpr e <- ttermExprs (bTerm b) ]) bs1
+          escaped  = reached || any escapes (concatMap bStmts bs1W)
+                     || any (\b -> or [ exprEscapes e | SomeExpr e <- ttermExprs (bTerm b) ]) bs1W
           span' (c, n) = (c, c + unitsIn unitBits n)
           overlap x y = let (a1, b1) = span' x; (a2, b2) = span' y in a1 < b2 && a2 < b1
           slots    = nub [ (c, n) | (c, n, _) <- accesses ]
@@ -352,7 +434,8 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
             | Just s <- writePart e c = Just [s]
             | inside@(_ : _) <- [ (nm, x) | (x, nm) <- M.toList locals, holds slot x ], sets variables slot =
                 -- (the value once: it may read memory, or the variables)
-                let v       = Reg (slotName rm c ++ "_w") (widthOf e)
+                -- (named by its width too: one width per name)
+                let v       = Reg (slotName rm c ++ "_w" ++ show (bitsW (widthOf e))) (widthOf e)
                     (s0, u) = case e of { Const _ -> ([], e); _ -> ([Set v e], RegE v) }
                 in Just (s0 ++ [ Set (Reg nm w) (resize w (Shift Shr u (bitNo (fromInteger (c' - c) * unitBits))))
                                | (nm, (c', n)) <- inside, Just (SomeW w) <- [someW n] ])
@@ -377,30 +460,29 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
                                                            , isNothing (inLocal (c, n)) ])
           localBits = M.fromList [ (nm, n) | ((_, n), nm) <- M.toList locals ]
           stackArgs conv t o =
-            [ Arg (Reg (stackArg (slotName rm c)) ww) (fromMaybe (withKnown ww (MemE (atSp0 k))) (readLocal ww k))
-            | (c, w) <- case t of { SomeExpr (Const _) -> calleeSlots t; _ -> outgoing o }
+            [ Arg (Reg (slotArg c w) ww) (fromMaybe (withKnown ww (MemE (addr0 k))) (readLocal ww k))
+            | (c, w) <- slotsOf t
             , Just (SomeW ww) <- [someW w], let k = stackBase rm conv o + c ]
-          -- The stack arguments of a call through a pointer, where no callee
-          -- says what it reads: the slots next to the stack pointer, up to
-          -- the first that nothing is written to, or that this function
-          -- reads itself. (Their offsets are the callee's, as 'calleeSlots'.)
-          outgoing o = next' firstArg
-            where
-              firstArg = if rmStackDown rm then rmCallPush rm else negate (rmCallPush rm)
-              next' edge = case [ (c, w) | (k, w) <- onlyWritten
-                                         , let c = k - stackBase rm std o, if rmStackDown rm then c == edge else snd (span' (c, w)) == edge ] of
-                (c, w) : _ -> (c, w) : next' (if rmStackDown rm then snd (span' (c, w)) else c)
-                []         -> []
-          onlyWritten
-            | escaped   = [ x | x <- writtenAt, not (any (overlap x) (nub [ (c, n) | (c, n, (_, _, Load _)) <- accesses ])) ]
-            | otherwise = [ x | (x, nm) <- M.toList locals, nm `S.member` written', nm `S.notMember` readHere ]
-          written'  = S.fromList [ nm | w <- writtenAt, (x, nm) <- M.toList locals, overlap x w ]
-          readHere  = S.fromList [ nm | (c, n, (_, _, Load _)) <- accesses, Just (nm, _, _) <- [inLocal (c, n)] ]
+          -- The stack arguments of a call: its callee's (for a call through
+          -- a pointer, those of every function of the program, the widest at
+          -- each offset: the program's check, linkOk's coversOwn, asks that
+          -- they cover each one's). (The slots written next to the stack
+          -- pointer were guessed so before: on ARM and x86 pushed registers,
+          -- never an argument.)
+          slotsOf = calleeSlots
+          -- (a frame on the shared stack, the proved pass's: its calls'
+          -- stack arguments and its results stay in memory, Link's; each
+          -- callee's C parameters given from its slots there, and each
+          -- return its results, printing only, as the raw frame's)
+          withStk b = b { bStmts = map stkCall (bStmts b) }
+          stkCall s = case s of
+            Call t ks args res -> Call t ks (args ++ concat [ stackArgs ks (SomeExpr t) (signedAt k k') | Arg r k@(Const k') <- args, regName r == "@sp" ]) res
+            _ -> s
           rewrite s = case s of
             Call t ks args res ->
               let extra = concat [ stackArgs ks (SomeExpr t) (signedAt k k')
                                  | Arg r k@(Const k') <- args, regName r == "@sp" ]
-              in [mapStmtExprs toLocal (Call t ks ([ a | a@(Arg r _) <- args, regName r /= "@sp" ] ++ extra) res)]
+              in [mapStmtExprs toLocal (Call t ks (args ++ extra) res)]
             Store a v@(RegE x) | Just c <- slotOff a, (c, bitsW (widthOf v), regName x) `elem` hidden -> []
             Set x v@(MemE a)   | Just c <- slotOff a, (c, bitsW (widthOf v), regName x) `elem` hidden -> []
             Store a e | Just c <- slotOff a, Just ss <- writeLocal (toLocal e) c -> ss
@@ -416,12 +498,131 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
           given [] = []
           bs2 = [ b { bStmts = given (concatMap rewrite (bStmts b))
                     , bTerm  = mapTTerm toLocal (bTerm b) } | b <- bs1 ]
-      in Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
+          -- Step 3a, the Agda's (formal/Anamorph/Flow/Frame/Slots.agda):
+          -- where the frame is plain (no save hidden, no stack
+          -- argument or result), its regions are the slots
+          -- that overlap one another, each a variable where its cells (the
+          -- ISA's address units, of unitBits) make a width; the Agda checks
+          -- them and rewrites.
+          -- (step 3c, the callee's side: an incoming slot is a region like
+          -- any, its variable named as the parameter, `stk_c`, the bytes the
+          -- caller left there at the start: the start relation, Link's)
+          plain = not escaped
+          -- (an incoming slot's variable named as a call names the slot,
+          -- `stk.c`, so a call's argument is its value at the entry, Enter's
+          -- ArgsIn; the printer writes it `stk_c`)
+          -- (a frame whose address escapes: only what no C
+          -- object holds, its saves and, where no address above sp0
+          -- escapes, its incoming slots; the rest stays memory)
+          -- (a frame of (2), on the shared stack: its saves only, which
+          -- no function it calls reaches, the stack discipline's premise
+          -- of a run of (2) over a stale set, Link.Top.RunC)
+          regionsA = if reached then [ g | g <- regionsAll, saveOnly g ] else if escaped then [ g | g <- regionsAll, keepE g ] else regionsAll
+          saveOnly g = AS.saveRg uA dA scA (rmOverlaps rm) savedNs (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA g
+          keepE g = AS.saveRg uA dA scA (rmOverlaps rm) savedNs (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA g
+                    || (isIncoming rm (AT.rgOff g) && not (AS.escAbove uA dA scA (rmOverlaps rm) (rmArgRegs rm) (toInteger entry) bsA))
+          -- (the Agda's guard of those regions, the premise's meaning: escOk)
+          savedNs = [ n | n <- M.keys (rmRegs rm), n `notElem` rmCallerSave rm || Just n == rmLinkReg rm
+                        , not (rmVirtual rm n), Just n /= rmSP rm ]
+          regionsAll = [ AT.MkRegion c w (if isIncoming rm c then stackArg (slotName rm c) else slotName rm c) | (c, e) <- components [ (c, c + unitsIn unitBits n) | (c, n, _) <- accesses ]
+                                                       , Just w <- [lookup (e - c) cellWidths] ]
+          -- the widths of whole cells, by their cells
+          cellWidths = [ (toInteger (b `div` unitBits), w) | (b, w) <- [(8, AE.W8), (16, AE.W16), (32, AE.W32), (64, AE.W64)], b `mod` unitBits == 0 ]
+          uA = toInteger unitBits
+          dA = rmStackDown rm
+          -- Step 3b: a save's slot is a region too (`local_c := r4`, and
+          -- `r4 := local_c` before a return); the saved register is not
+          -- live at a return (the caller's call rule keeps it: Link), so
+          -- the Agda's dse, proved, drops the restore, then the save.
+          hiddenNs  = S.fromList [ x | (_, _, x) <- hidden ]
+          saveVars  = S.fromList [ AT.rgName g | g <- regionsA, any (\(c, _, _) -> c == AT.rgOff g) hidden ]
+          cfgS      = (liveCfgA LiveCfg { lcRm = rm, lcSigs = [], lcAll = everything, lcAtRet = const (atReturn `S.difference` hiddenNs)
+                                        , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits })
+                        { L.lcDrop = \r _ -> AE.regName r `S.member` (hiddenNs `S.union` regionNs) }
+          -- (any region's variable: a dead write of one is dropped, a save's
+          -- and a store that only made room alike)
+          regionNs  = S.fromList (map AT.rgName regionsA)
+          -- (the output the Agda's whole pass, framePassA: its steps 1 and 2
+          -- give bsA again; step 3 and its dse where the check takes it)
+          -- (a frame of (2), on the shared stack, given to step 3 with
+          -- its saves as its only regions)
+          -- (an escaped frame whose entry makes room with a store, `push
+          -- {r3, lr}`, keeps it in memory: the Agda's step 3c, MemDse,
+          -- drops it where the code overwrites it, proved)
+          viaAgda = if AS.escOk uA dA scA (rmOverlaps rm) savedNs (rmArgRegs rm) (AT.MkFrameIO soA goA lsA deadA ownA) (toInteger entry) bsA regionsA && isJust (AS.slotsRewrite uA dA scA regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA)
+                    then Just (AF.framePassA uA dA cfgA cfgD cfgS scA (toInteger entry) (offsetsA offs) rsU (Just (regionsA, AT.MkFrameIO soA goA lsA deadA ownA)) (map blockU bs0))
+                    else Nothing
+          bsA = map blockU bs1A
+          -- the regions dead at each block's start (step 3's link, 3): the
+          -- least sets the Agda's check takes, by iterating its own step
+          deadA = M.toList (deadFix (M.fromList [ (US.bStart b, []) | b <- bsA ]))
+          deadFix m =
+            let endOf b = foldl (AS.slotDead uA dA scA regionsA (AT.MkFrameIO soA goA lsA [] ownA)) (M.findWithDefault [] (US.bStart b) m) (US.bStmts b)
+                m' = M.map (sort . nub) (M.unionWith (++) m (M.fromListWith (++) [ (a, endOf b) | b <- bsA, a <- US.succsOf (US.bTerm b) ]))
+            in if m' == m then m else deadFix m'
+          -- Step 3c: the slots each call's callee reads, at the caller's
+          -- offsets, and the argument each is given as (stackArgs' list)
+          -- (a frame on the shared stack keeps its calls' stack arguments
+          -- and results, its own and what it leaves, in memory: its
+          -- callees on the shared stack read them there, Link's coversOwn
+          -- checks one that is not)
+          soA t ks o = if onShared then [] else [ (stackBase rm (convB ks) o + c, AE.MkReg (stackArg (slotName rm c)) w)
+                       | (c, n) <- slotsOf (exprB t)
+                       , Just w <- [wA n] ]
+          -- the results a call's callee leaves in the caller's slots, and
+          -- this function's ('withResults')
+          goA t ks o = if onShared then [] else [ (stackBase rm (convB ks) o + a, AE.MkReg (stackArg (slotName rm a)) w)
+                       | (a, n) <- osLeaves (onStack (exprB t)), Just w <- [wA n] ]
+          -- (its own slots: the stack arguments it reads, the results it leaves)
+          ownA = if onShared then [] else [ (c, w) | (c, n) <- calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64)) ++ leaves, Just w <- [wA n] ]
+          lsA = if onShared then [] else [ (c, AE.MkReg (stackArg (slotName rm c)) w) | (c, n) <- leaves, Just w <- [wA n] ]
+          wA n = lookup n [(8, AE.W8), (16, AE.W16), (32, AE.W32), (64, AE.W64)]
+          -- (a save's variable, its save and restores gone, is none)
+          usedRegions us = [ g | g <- regionsA, AT.rgName g `S.notMember` saveVars
+                                               || AT.rgName g `elem` map AE.regName (concatMap A.regsIn us) ]
+          -- (a frame of (2) printed as the theorem keeps it, `--no-object-bounds`
+          -- or a stack walker's caller: framePassA with no
+          -- regions, its steps 1 and 2; no save hidden, no stack argument
+          -- given, no premise that a pointer stays in its object)
+          rawUs = AF.framePassA uA dA cfgA cfgD cfgS scA (toInteger entry) (offsetsA offs) rsU Nothing (map blockU bs0)
+          -- (its callee-saved registers, those it saves, mirrored in globals
+          -- `reg_<r>` at its entry, returns and calls, 'mirrorRegs': what it
+          -- saves on the shared stack is its caller's value, as the machine's,
+          -- for whatever reads the stack)
+          kept1 = [ SomeReg x | Just b <- [entryB], Store _ (RegE x) <- bStmts b
+                              , regName x `elem` [ n | (_, _, n, _) <- saves ], Just (regName x) /= rmLinkReg rm
+                              , M.member (regName x) (rmRegs rm), not (isSp x) ]
+          keptRs = [ r | (i, r@(SomeReg x)) <- zip [0 :: Int ..] kept1, regName x `notElem` [ regName y | SomeReg y <- take i kept1 ] ]
+          glob x = Reg ("reg_" ++ regName x) (regW x)
+          ins  = [ Set x (RegE (glob x)) | SomeReg x <- keptRs ]
+          outs = [ Set (glob x) (RegE x) | SomeReg x <- keptRs ]
+          around s = case s of { Call {} -> outs ++ [s] ++ ins; _ -> [s] }
+          mirror b = b { bStmts = (if bStart b == entry then ins else []) ++ concatMap around (bStmts b)
+                                  ++ (case bTerm b of { TTRet _ -> outs; _ -> [] }) }
+      in if raw && reached
+       then Frame (map (mirror . withResults) (blocksFrom bs1A rawUs)) [] M.empty M.empty [] atEntry
+                  (Just "on the shared stack as the proved pass keeps it: no object bounds assumed") range [] True Nothing []
+       else case viaAgda of
+       Just us ->
+         Frame ((if onShared then map (withStk . withResults) else id) (blocksFrom bs1A us)) (nub [ x | (_, _, x) <- hidden ])
+               (M.fromList [ (AT.rgName g, fromInteger (uA * AS.bytesOf uA dA (AT.rgW g))) | g <- usedRegions us ])
+               (M.fromList [ (AT.rgName g, AT.rgOff g) | g <- usedRegions us ])
+               (if onShared then calleeSlots (SomeExpr (Const (fromIntegral entry) :: Expr 'W64)) else []) atEntry Nothing range [] escaped
+               (Just (\pointed own isC2 -> AS.linkOk uA dA (callPushes rm . convB) pointed own isC2 regionsA (AT.MkFrameIO soA goA lsA deadA ownA) bsA, ownA, (regionsA, AT.MkFrameIO soA goA lsA deadA ownA, bsA))) []
+       -- A plain function the Agda's check refuses (a slot read after a
+       -- call that may have written it, step 3's link, 3) has no proved
+       -- rewrite: its frame is the shared stack's, as an escaped one's
+       -- (in pReached; here, the pass again as reached: not plain then).
+       Nothing | plain ->
+        (framePassR shared True False raw rets rm unitBits onStack leaves entry bs0)
+          { frNote = Just "the frame's slots fail the proved check: kept as memory" }
+       Nothing ->
+        Frame bs2 (nub [ x | (_, _, x) <- hidden ]) localBits
                (M.fromList [ (nm, c) | ((c, _), nm) <- M.toList locals ])
                stackRead
                atEntry
                (if escaped then Just "frame address escapes: stack slots kept as memory" else Nothing)
-               range
+               range [] escaped Nothing []
 
     -- The code without the stores of registers that only make room in the
     -- frame (@push {r3, lr}@): all of the slot is written again before
@@ -460,15 +661,15 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
     -- variables that are stored there, and a return loads them.
     withResults b = b { bStmts = concatMap results (bStmts b), bTerm = returning (bTerm b) }
       where
-        gotName a = "got" ++ drop 3 (slotName rm a)
+        gotName a n = "got" ++ map (\ch -> if ch == '.' then '_' else ch) (drop 3 (slotArg a n))
         results s = case s of
           Call t c args res | o : _ <- [ signedAt k k' | Arg r k@(Const k') <- args, regName r == "@sp" ] ->
-            let got = osLeaves (onStack (SomeExpr t))
-            in Call t c args (res ++ [ Res (Reg (stackArg (slotName rm a)) w) (Reg (gotName a) w) | (a, n) <- got, Just (SomeW w) <- [someW n] ])
-               : [ withKnown w (Store (atSp0 (stackBase rm c o + a)) (RegE (Reg (gotName a) w))) | (a, n) <- got, Just (SomeW w) <- [someW n] ]
+            let got = leftBy (SomeExpr t)
+            in Call t c args (res ++ [ Res (Reg (slotArg a n) w) (Reg (gotName a n) w) | (a, n) <- got, Just (SomeW w) <- [someW n] ])
+               : [ withKnown w (Store (addr0 (stackBase rm c o + a)) (RegE (Reg (gotName a n) w))) | (a, n) <- got, Just (SomeW w) <- [someW n] ]
           _ -> [s]
         returning t = case t of
-          TTRet as -> TTRet (as ++ [ Arg (Reg (stackArg (slotName rm c)) w) (withKnown w (MemE (atSp0 c))) | (c, n) <- leaves, Just (SomeW w) <- [someW n] ])
+          TTRet as -> TTRet (as ++ [ Arg (Reg (slotArg c n) w) (withKnown w (MemE (addr0 c))) | (c, n) <- leaves, Just (SomeW w) <- [someW n] ])
           _ -> t
 
     -- a result's temporary replaced by the variable it is copied to
@@ -481,7 +682,9 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
     writtenBefore i ss = [ regName r | Set r _ <- take i ss ]
 
     accs blk i s = case s of
-      Store a e -> [ (c, bitsW (widthOf e), (blk, i, Stored i)) | Just c <- [slotOff a] ] ++ loads e
+      -- (a store through an address read from the frame reads that slot)
+      Store a e -> [ (c, bitsW (widthOf e), (blk, i, Stored i)) | Just c <- [slotOff a] ]
+                   ++ (if isJust (slotOff a) then [] else loads a) ++ loads e
       Set y v@(MemE a) | Just c <- slotOff a -> [(c, bitsW (widthOf v), (blk, i, Load (Just (regName y))))]
       _ -> concat [ loads e | SomeExpr e <- stmtExprs s ]
       where loads :: Expr v -> [(Integer, Int, (Word64, Int, Access))]
@@ -501,6 +704,50 @@ framePass rm unitBits onStack leaves entry bs0 = case someRegOf rm <$> rmSP rm o
       RegE r -> regName r == "sp0"
       _ -> or [ exprEscapes x | SomeExpr x <- children e ]
 
+-- | Whether the frame's address escapes other than as the address of one
+-- of its own locals (sp0 + c, c on the locals' side of sp0, past the home
+-- area): a pointer that may reach its incoming arguments or return
+-- address (`va_start`, the address of a stack parameter, sp0 itself
+-- growing down, or arithmetic not known). Under the premise "a pointer
+-- stays in its object", only such a frame needs its
+-- callers' slots in the shared stack. The home area: the argument
+-- registers the entry block stores next to sp0, the varargs layout
+-- (AAPCS), one object with the incoming slots (`va_arg` walks from one
+-- into the other); taken here of every such store, a superset of the
+-- Agda's (Slots.agda's homeEdge), so a frame it seeds is one the Agda's
+-- escAbove keeps the incoming slots of in memory too.
+argEscapes :: RegModel -> Int -> Word64 -> Frame -> Bool
+argEscapes rm unitBits entry fr = any st (concatMap bStmts bs) || or [ ex e | b <- bs, SomeExpr e <- ttermExprs (bTerm b) ]
+  where
+    bs = frAtEntry fr
+    down = rmStackDown rm
+    local c = if down then c < home else c >= home
+    homes = [ (c, unitsIn unitBits (bitsW (widthOf v)))
+            | b <- bs, bStart b == entry, Store a v@(RegE r) <- bStmts b, regName r `elem` rmArgRegs rm, Just c <- [slotOff a] ]
+    home = grow homes (0 :: Integer)
+    grow hs h = case [ if down then c else c + n | (c, n) <- hs, (if down then c + n else c) == h ] of
+      h' : _ -> grow hs h'  -- (each step past one slot: n >= 1)
+      [] -> h
+    st s = case s of
+      Set r _ | rmVirtual rm (regName r) -> False
+      Store a e | isJust (slotOff a) -> ex e
+      _ -> or [ ex e | SomeExpr e <- stmtExprs s ]
+    ex :: Expr v -> Bool
+    ex e = case e of
+      MemE a | isJust (slotOff a) -> False
+      _ | Just c <- slotOff e, local c -> False
+      RegE r -> regName r == "sp0"
+      _ -> or [ ex x | SomeExpr x <- children e ]
+
+-- | Intervals that overlap, joined: each (start, end) of a group.
+components :: [(Integer, Integer)] -> [(Integer, Integer)]
+components = reverse . foldl join [] . sortOn fst . nub
+  where
+    -- (left to right, by start: an access that spans several later ones
+    -- takes them all, not only the first: [-8,-4) with [-8,-7), [-7,-6))
+    join ((a, b) : done) (c, d) | c < b = (a, max b d) : done
+    join done x = x : done
+
 -- | The pseudo-register a call carries its stack depth in, until the frame
 -- pass turns that into the call's stack arguments.
 atSp :: Reg 'W64
@@ -519,12 +766,39 @@ coerceW v e = case testEquality v (widthOf e) of
 
 -- | The callee's entry stack pointer, for a call made at @sp0 + o@: the call
 -- pushed its return address.
+-- | The shared stack's pointer set to a callee's entry stack pointer, an
+-- offset from the caller's.
+stackSpAt :: Integer -> String
+stackSpAt k = "stack_sp = sp0 " ++ (if k < 0 then "- 0x" else "+ 0x") ++ showHex (abs k) ""
+
+-- | A call's `@sp` argument (step 1's: the callee's entry stack pointer is
+-- sp0 plus it) as printed: dropped, and where the function tells its
+-- callees their stack pointer (on the shared stack) a
+-- `stack_sp` line before the call, and one putting it back as found before
+-- a return (for a caller that does not tell, one not decompiled). Flow
+-- keeps `@sp`: the semantics reads it (`depthOf`), so this is the
+-- printer's, after the passes.
+spPrinted :: Bool -> RegModel -> TBlock -> TBlock
+spPrinted tells rm b = b { bStmts = concatMap st (bStmts b) ++ back (bTerm b) }
+  where
+    st s = case s of
+      Call t ks args res ->
+        [ Intrinsic (stackSpAt (stackBase rm ks (signedAt k k'))) | tells, Arg r k@(Const k') <- args, regName r == "@sp" ]
+        ++ [Call t ks [ a | a@(Arg r _) <- args, regName r /= "@sp" ] res]
+      _ -> [s]
+    back t = case t of { TTRet _ | tells -> [Intrinsic "stack_sp = sp0"]; _ -> [] }
+
 stackBase :: RegModel -> Conv -> Integer -> Integer
 stackBase rm conv o = if rmStackDown rm then o - callPushes rm conv else o + callPushes rm conv
 
 -- | Is this offset from the entry stack pointer among the stack arguments?
+-- Growing up, every cell below sp0 may be (the C28x's FFC pushes nothing,
+-- its argument next to the stack pointer: the proved check's split, its
+-- `localAt`, and each caller's slots then say whether a call passes it;
+-- the push's cells no caller covers). Growing down, past the push (every
+-- such target's calls push the convention's).
 isIncoming :: RegModel -> Integer -> Bool
-isIncoming rm c = if rmStackDown rm then c >= rmCallPush rm else c < negate (rmCallPush rm)
+isIncoming rm c = if rmStackDown rm then c >= rmCallPush rm else c < 0
 
 -- | The results functions return in the slots their stack arguments came in,
 -- of the code of each ('frAtEntry'): a slot the function writes and a caller

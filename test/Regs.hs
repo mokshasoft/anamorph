@@ -29,8 +29,12 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
+import           Disasm.Decompile.Flow (clobFlatDiff, keptOkOf, rowsOkOf, spPartOk)
 import           Disasm.IR
-  ( RegModel(rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP, rmVirtual)
+  ( RegModel
+        ( rmArgRegs, rmCallerSave, rmLinkReg, rmModes, rmRegs, rmRetRegs, rmSP, rmViews, rmVirtual )
+  , Views(viewRows)
+  , callClobbers
   , rmOverlaps
   , rmParts
   , rmSplit
@@ -53,6 +57,19 @@ regTests :: TestTree
 regTests = testGroup "register files"
   (concat [ [ testProperty (isaName isa ++ " register file closed") (once (propClosed rm))
             , testProperty (isaName isa ++ " lifter registers have the file's widths") (propWidths isa sem)
+            , testProperty (isaName isa ++ " a register parts do not make up has one part, its low bits") (once (propLow rm))
+            , testProperty (isaName isa ++ " register model rows well formed (the proved register file's)")
+                (once (rowsOkOf rm (viewRows (rmViews rm))))
+            , testProperty (isaName isa ++ " rows with a name twice are not well formed")
+                (once (all (\r -> not (rowsOkOf rm (r : viewRows (rmViews rm)))) (take 1 (viewRows (rmViews rm)))))
+            , testProperty (isaName isa ++ " a stack pointer that is a part, of a whole its parts make (the proved spCanon's)")
+                (once (spPartOk rm))
+            , testProperty (isaName isa ++ " no caller-save register meets the stack pointer or sp0 (the proved spKept's keptOk)")
+                (once (keptOkOf rm))
+            , testProperty (isaName isa ++ " a call's clobbers the same with the rows and without (clobOF)")
+                (once (clobFlatDiff rm === []))
+            , testProperty (isaName isa ++ " no call of its own convention changes the stack pointer")
+                (once (all (\n -> n `notElem` callClobbers rm (T.Own [])) (catMaybes [rmSP rm] ++ concatMap (rmOverlaps rm) (catMaybes [rmSP rm]))))
             , testProperty (isaName isa ++ " register names are C identifiers")
                 (once (filter (\n -> not (identifier n || rmVirtual rm n)) (M.keys (rmRegs rm)) === []))
             ]
@@ -69,6 +86,17 @@ propClosed rm =
       named = rmArgRegs rm ++ rmRetRegs rm ++ rmCallerSave rm ++ rmModes rm ++ catMaybes [rmSP rm, rmLinkReg rm]
               ++ concat [ rmSplit rm n ++ rmParts rm n ++ rmOverlaps rm n | n <- M.keys file ]
   in filter (`M.notMember` file) named === []
+
+-- | Propagation's premise low-read (formal/TRUSTED.md): a register whose
+-- parts do not exactly make it up ('rmSplit' is []) has at most one part,
+-- narrower than it, and so its low bits (C28x XARn: ARn). Propagation
+-- gives every such part the low bits of the whole's constant.
+propLow :: RegModel -> Property
+propLow rm =
+  let width n = maybe 0 T.someBits (M.lookup n (rmRegs rm))
+      bad = [ (n, ps) | n <- M.keys (rmRegs rm), null (rmSplit rm n), let ps = drop 1 (rmParts rm n)
+                      , length ps > 1 || any (\p -> width p >= width n) ps ]
+  in counterexample (show bad) (null bad)
 
 -- | Random units at a fixed address, decoded and lifted: every register
 -- the statements name that the file has is at the file's width.

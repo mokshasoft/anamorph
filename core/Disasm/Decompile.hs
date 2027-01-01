@@ -19,6 +19,8 @@ module Disasm.Decompile
   , decompileNoted
   , decompileAs
   , decompileInSteps
+  , decompileInStepsB
+  , stackWalkers
   , Work(..)
   , Form(..)
   , Decl(..)
@@ -27,14 +29,20 @@ module Disasm.Decompile
   , functionsOf
   , declaredPointers
   , plainProto
+  , callReadsOf
+  , websCallRd
   ) where
 
+import qualified Anamorph.Flow.FixCall as FX
+import qualified Anamorph.Flow.Frame.Slots.Room as AR (machsNS, slotsAt)
+import qualified Anamorph.Flow.Frame.Slots.Widths as AW (regionsVersion)
+import qualified Anamorph.Flow.Model.Cfg as AC
+import qualified Anamorph.Flow.Pipeline as PL
 import           Data.Char (isAlphaNum)
-import           Data.List (intercalate, isInfixOf, nub, sortOn, stripPrefix)
+import           Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (listToMaybe, mapMaybe)
+import           Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import qualified Data.Set as S
-import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
@@ -47,34 +55,46 @@ import           Disasm.Core
   , semRegs
   )
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
+import           Disasm.Decompile.Bridge (blockB, blockU, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStmts, bTerm)
+  , TBlock
   , TTerm(TTIf, TTRet, TTSwitch)
   , checkFunction
   , liftInsns
+  , mapTTerm
   )
-import           Disasm.Decompile.Cases (casesFromTests)
+import           Disasm.Decompile.Cases (casesLook, casesPick)
+import           Disasm.Decompile.Checked (checked, plainC)
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
-  , constBranches
-  , dse
-  , foldConds
-  , foldTemps
+  , fnCfgA
+  , inOrderA
+  , liveAfterCalls
+  , liveCfgA
   , liveIn
-  , liveIns
-  , pruneUnreachable
+  , modelCfgA
+  , rowsOkA
   , someRegOf
   , stmtNames
-  , threadJumps
+  , widthsOneOf
+  , widthsTwo
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frIncoming, frLocals, frNote, frSaved, frSlots, frSpRange)
+  ( Frame
+        ( frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frNote, frRewritten, frSaved,
+          frSlotCheck, frSlots, frSpRange )
   , OnStack(OnStack)
-  , framePass
+  , argEscapes
+  , framePassS
   , isStackArg
+  , mirrorRegs
   , slotName
+  , slotPlain
+  , spPrinted
   , stackArg
+  , stackSpAt
   )
 import           Disasm.Decompile.Pointers
   ( Kind(Floating, Signed, Unsigned)
@@ -96,6 +116,7 @@ import           Disasm.Decompile.Print
   , cExprs
   , ctype
   , floatVotes
+  , frameExtent
   , frameStorage
   , globalsOf
   , hexA
@@ -120,12 +141,18 @@ import           Disasm.Decompile.Print
   , viaPointers
   )
 import           Disasm.Decompile.Program
-  ( Program(Program, pFuncs)
+  ( Bounds(Bounds)
+  , Program(Program, pFuncs, pPassesInMemory, pRaw, pReached, pSigs, pWhy)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
-  , buildProgram
+  , buildProgramB
+  , objectBounds
+  , progFails
+  , progSigsU
+  , pShared
   , sigOf
+  , slotTableOf
   )
 import           Disasm.Decompile.Propagate (modeDataflow, propagateAll)
 import           Disasm.Decompile.Rename
@@ -136,10 +163,10 @@ import           Disasm.Decompile.Rename
   , rename
   , renameParts
   )
-import           Disasm.Decompile.Storage (separate)
+import           Disasm.Decompile.Storage (sepCfgA)
 import           Disasm.Decompile.Structure (gotoCounts, structured, sugar)
-import           Disasm.Decompile.Tables (boundSwitches, functionCode)
-import           Disasm.Decompile.Webs (splitPointers)
+import           Disasm.Decompile.Tables (boundKept, functionCode)
+import           Disasm.Decompile.Webs (splitPointersB)
 import           Disasm.IR
   ( BinOp(Add)
   , Control(Declared)
@@ -147,10 +174,12 @@ import           Disasm.IR
   , Handler(hdCompiler, hdKeyword, hdReturn)
   , MemSym(MemVar)
   , RegModel
-        ( rmAddrBits, rmArgRegs, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler,
-          rmMemSym, rmPair, rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmStackDown, rmVirtual )
+        ( rmAddrBits, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler, rmMemSym, rmPair,
+          rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
+  , callClobbers
   , flatModel
   , isPair
+  , keptNames
   , pairSecond
   , rmIO
   , rmOverlaps
@@ -158,7 +187,7 @@ import           Disasm.IR
   )
 import qualified Disasm.IR.Typed as T
 import           Disasm.Notes
-  ( FuncNote(fnComment, fnTypes)
+  ( FuncNote(fnComment, fnName, fnTypes)
   , GlobalNote(gnComment, gnType)
   , Item(OfGlobal, OfStruct)
   , Notes(nFuncs, nGlobals, nStructs)
@@ -198,6 +227,12 @@ data Printed = Printed
   , prRefused :: [Refused]      -- ^ names from the notes that could not be given
   , prVia     :: [[String]]     -- ^ what each call through a pointer passes: the
                                 --   arguments' names
+  , prInImage :: Either String (String, String)
+                                -- ^ for the function put back into its image,
+                                --   where no C has the program's stack: what
+                                --   declares `stack_` and `stack_sp` instead
+                                --   (an array of its own, and its end), or
+                                --   why nothing can
   }
 
 -- | A declaration of a global or a struct (or of a CPU register: nothing
@@ -232,22 +267,51 @@ decompileAs form isa img notes entries = snd <$> decompileInSteps form isa img n
 
 -- | 'decompileAs', and the work for it in the order it is needed.
 decompileInSteps :: Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
-decompileInSteps form isa img notes entries = decompileFrom (analyse isa img entries) form isa img notes entries
+decompileInSteps = decompileInStepsB False
+
+-- | 'decompileInSteps', with @--no-object-bounds@ or not:
+-- without, a pointer into a frame is taken to stay in its object, except
+-- in the callers of a stack walker named in the notes.
+decompileInStepsB :: Bool -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
+decompileInStepsB strict form isa img notes entries =
+  decompileFrom (analyseB (Bounds strict (stackWalkers notes)) isa img entries) form isa img notes entries
+
+-- | The functions the notes name as stack walkers: they read frames not
+-- their own (unwinders, @backtrace@, context switches), which breaks the
+-- premise that a pointer stays in its object for their callers.
+stackWalkers :: Notes -> S.Set Word64
+stackWalkers notes = S.fromList [ a | (a, fn) <- M.toList (nFuncs notes), Just n <- [fnName fn], walker n ]
+  where
+    walker n = n `elem` ["backtrace", "getcontext", "setcontext", "swapcontext", "makecontext"]
+               || any (`isPrefixOf` n) ["_Unwind_", "__gcc_personality", "unw_"]
 
 -- | The analysis of a whole image: the functions in it, these among them,
 -- and what each takes and returns.
 analyse :: Isa -> Image -> [Word64] -> Program
-analyse isa img entries = maybe (Program S.empty M.empty M.empty M.empty) (\sem -> buildProgram isa sem img entries) (isaSem isa)
+analyse = analyseB objectBounds
+
+-- | 'analyse' with the premise of object bounds given.
+analyseB :: Bounds -> Isa -> Image -> [Word64] -> Program
+analyseB bounds isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty M.empty S.empty S.empty) (\sem -> buildProgramB bounds isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
-decompileFrom prog form isa img notes entries = case isaSem isa of
+decompileFrom prog0 form isa img notes entries = case isaSem isa of
   Nothing  -> Left ("no decompiler semantics for ISA " ++ isaName isa)
   Just _ | e : _ <- filter (not . inImage img) entries -> Left ("0x" ++ showHex e " is not in the image")
-  Just _ | e : _ <- filter (`S.notMember` pFuncs prog) entries -> Left ("the analysis was not made for a function at 0x" ++ showHex e "")
-  Just sem -> do
+  Just _ | e : _ <- filter (`S.notMember` pFuncs prog0) entries -> Left ("the analysis was not made for a function at 0x" ++ showHex e "")
+  Just sem0 -> do
     valid <- checkNotes (unitOf isa) notes
-    let fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
+    let sem  = sem0
+        -- the program's check again, of the functions as they are printed
+        -- (the theorem's okP, Pipeline/FrameWhole.agda: of framePass's third
+        -- version): if it fails, no frame is step 3's (every frame the
+        -- shared stack's), as when the analysis's check fails
+        fails = progFails isa sem prog0 (snd . finalFrameAnn isa sem img prog0)
+        prog = if pReached prog0 == pFuncs prog0 || null fails
+                 then prog0 else prog0 { pReached = pFuncs prog0
+                                       , pWhy = M.union (pWhy prog0) (M.fromSet (const ("the program's check failed: " ++ intercalate ", " fails)) (pFuncs prog0)) }
+        fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
         gl   = mconcat [ g | (_, (_, g, _)) <- fs ]
         solved = solvedPointers (unitOf isa) (semRegs sem) (validNotes valid) gl
@@ -287,7 +351,7 @@ decompileFrom prog form isa img notes entries = case isaSem isa of
               (heads, (dnames, dtexts)) = splitAt (length decls) <$> splitAt 2 new
               named = fst . rename (namesFrom notes e (S.fromList (concatMap (S.toList . identifiers) (rdProto r))))
           in Printed e (concat (take 1 heads)) (zipWith3 Decl (map dcItem decls) dnames dtexts) (rdPointers r) (concat (drop 1 heads)) (map named (rdProto r)) (rdVars r)
-                     (M.fromList [ (c, fst (rename (namesFrom notes e (S.singleton c)) p)) | c <- S.toList names, Just p <- [plain c] ]) names refused (rdVia r)
+                     (M.fromList [ (c, fst (rename (namesFrom notes e (S.singleton c)) p)) | c <- S.toList names, Just p <- [plain c] ]) names refused (rdVia r) (rdInImage r)
         plain c = case stripPrefix "sub_" c of
           Just h | [(g, "")] <- readHex h -> Just (maybe (unseen c) (plainProto (semRegs sem) c) (sigOf prog g))
           _ -> Nothing
@@ -300,6 +364,27 @@ decompileFrom prog form isa img notes entries = case isaSem isa of
         instructions f = length (liftInsns isa (semLift sem) (pFuncs prog) img f)
         work (e, (w, g, _)) = Work (Just e) (instructions e) (maybe 0 length w + sum (M.elems (gSizes g)))
     pure $ (,) (analysis : map work fs) [ printed e r (inForm e (rdProto r, rdDecls r, rdBody r)) | (e, (_, _, render')) <- fs, let r = render' gl solved ]
+
+-- | What a call reads besides its arguments: the stack pointer and sp0,
+-- where the callee's frame starts (the call rule, Flow.Sem.Prog); and an
+-- indirect call any slot of the frame (a direct call's stack arguments are
+-- explicit). Without the stack pointer, dse took a write of it before a
+-- call, read by no statement after, as dead (found proving the call
+-- premises from the program's semantics).
+-- | What a call reads besides its arguments, for splitPointers (as
+-- 'callReadsOf'): the stack pointer and sp0, where its callee's frame
+-- starts (sp0 at the stack pointer's width); an indirect one, any slot of
+-- the frame, by its bits.
+websCallRd :: RegModel -> [(String, Int)] -> T.SomeExpr -> [T.SomeReg]
+websCallRd m locals (T.SomeExpr t) = spRegs ++ case t of
+  T.Const _ -> []
+  _         -> [ T.SomeReg (T.Reg n w) | (n, b) <- locals, Just (T.SomeW w) <- [T.someW b] ]
+  where spRegs = [ s | Just n <- [rmSP m], T.SomeReg r <- [someRegOf m n], s <- [T.SomeReg r, T.SomeReg (T.Reg "sp0" (T.regW r))] ]
+
+callReadsOf :: RegModel -> [String] -> T.SomeExpr -> S.Set String
+callReadsOf m locals (T.SomeExpr t) = S.union (S.fromList ("sp0" : maybe [] pure (rmSP m))) $ case t of
+  T.Const _ -> S.empty
+  _         -> S.fromList locals
 
 -- | A prototype that says only which registers: for a function that is
 -- called and not printed.
@@ -343,49 +428,67 @@ data Rendered = Rendered
   , rdDecls    :: [Decl]
   , rdBody     :: String
   , rdVia      :: [[String]]
+  , rdInImage  :: Either String (String, String)
   }
 
 -- | One function: what it says about the globals it uses; and its
 -- prototype and its text, given what all the functions printed say (the
 -- globals, and 'solvedPointers').
-decompileWith :: Isa -> Semantics -> Image -> Valid -> Program -> Word64 -> (Maybe String, Globals, Globals -> Solved -> Rendered)
-decompileWith isa sem img valid prog entry =
-  let rm0      = semRegs sem
-      notes    = validNotes valid
+-- | A function's code with its calls annotated, and its frame
+-- (framePass, which decompileWith continues from): what the program's
+-- check reads ('progFails').
+finalFrameAnn :: Isa -> Semantics -> Image -> Program -> Word64 -> ([TBlock], Frame)
+finalFrameAnn isa sem img prog entry =
+  let rm0      = mirrorRegs (semRegs sem)
       unitBits = unitOf isa
       raw      = maybe id withoutOwn handler (functionCode isa sem (pFuncs prog) img entry)
       handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
       -- (what the compiler does in every interrupt handler itself)
       withoutOwn h bs = [ b { bStmts = filter (\s -> case s of { T.Intrinsic i -> i `notElem` hdReturn h : hdCompiler h; _ -> True }) (bStmts b) } | b <- bs ]
-      sigAt    = sigOf prog
       ann      = annotateCalls rm0 (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) raw
       slotsOf (T.SomeExpr t) = case t of
         T.Const g | Just s <- sigAt (fromInteger g) -> OnStack (sigStack s) (sigLeft s)
-        _         -> OnStack [] []
-      frame    = framePass rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
+        -- (through a pointer: what any function of the program reads and
+        -- leaves, at each offset the widest, as Program.hs's)
+        _         -> OnStack (widestAt (concatMap sigStack sigs)) (widestAt (concatMap sigLeft sigs))
+      sigs     = M.elems (pSigs prog)
+      widestAt xs = M.toList (M.fromListWith max xs)
+      frame    = framePassS (pShared prog) (entry `S.member` pReached prog) (entry `S.member` pRaw prog) rets rm0 { rmRareRets = filter (`elem` rets) (rmRareRets rm0) } unitBits slotsOf (maybe [] sigLeft (sigAt entry)) entry ann
+      sigAt    = sigOf prog
+      rets     = maybe [] sigRets (sigAt entry)
+  in (ann, frame)
+
+decompileWith :: Isa -> Semantics -> Image -> Valid -> Program -> Word64 -> (Maybe String, Globals, Globals -> Solved -> Rendered)
+decompileWith isa sem img valid prog entry =
+  let rm0      = semRegs sem
+      notes    = validNotes valid
+      unitBits = unitOf isa
+      sigAt    = sigOf prog
+      (ann, frame) = finalFrameAnn isa sem img prog entry
+      handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
       locals   = frLocals frame
       -- (no type is narrower than what an address holds: the C28x has no uint8_t)
       stypeHere k = stype k . max unitBits
       ctypeHere = stypeHere Unsigned
-      rm       = rm0
+      rm       = mirrorRegs rm0
       rets     = maybe [] sigRets (sigAt entry)
       callersKnown = maybe False (\s -> sigCalled s || sigHandler s) (sigAt entry)
-      bs1      = [ case bTerm b of
-                     TTRet onStack -> b { bTerm = TTRet ([ T.Arg r (T.RegE r) | n <- rets, T.SomeReg r <- [someRegOf rm n] ] ++ onStack) }
-                     _       -> b
-                 | b <- frBlocks frame ]
+      -- (each return given the results: framePass's first step, the Agda's)
+      bs1      = frBlocks frame
       seeds    = modeDataflow rm entry bs1
-      bs2      = pruneUnreachable entry (boundSwitches rm entry (map resolved (propagateAll rm entry seeds bs1)))
-      -- an indirect call whose target propagation made constant gets the
-      -- callee's real parameters instead of the heuristic argument list
-      resolved b = b { bStmts = map fixCall (bStmts b) }
-      fixCall (T.Call t@(T.Const g) ks args res)
-        | Just ps <- sigParams <$> sigAt (fromInteger g)
-        , let names = [ T.regName a | T.Arg a _ <- args ]
-        , not (all (`elem` ps) names && length ps == length args) =
-            T.Call t ks ([ argFor r args | n <- ps, T.SomeReg r <- [someRegOf rm n] ]
-                         ++ [ a | a@(T.Arg r _) <- args, isStackArg (T.regName r) ]) res
-      fixCall s = s
+      bs2p     = propagateAll rm entry seeds bs1
+      -- the jump tables' cases no path takes dropped, then the blocks no
+      -- longer reached: proved (formal/Anamorph/Flow/Pipeline.agda's
+      -- preVersion); the analysis gives what each switch keeps
+      bs2r     = map blockB (FX.fixBlocks sigsU (map blockU bs2p))
+      -- each target's parameters, as the semantics gives a call them
+      sigsU    = progSigsU rm prog
+      bs2      = map blockB (PL.preVersion (AC.liveCfgOf (modelCfgA rm unitBits) (AC.progFn progBase sigsU (fnCfgA (liveCfg rm bs2r))))
+                               (toInteger entry) (boundKept rm entry bs2r) (map blockU bs2r))
+      -- what unknown code reads at least: the machine's registers, the
+      -- stack pointer and sp0 (each configuration of the pipeline reads
+      -- them, so it is named as the semantics': Model/Cfg.agda)
+      progBase = S.fromList (keptNames rm ++ M.keys (rmRegs rm))
       callerSave = S.fromList (rmCallerSave rm)
       written  = nub [ T.regName r | b <- bs2, T.Set r _ <- bStmts b ]
       keptAtRet = S.fromList
@@ -395,20 +498,18 @@ decompileWith isa sem img valid prog entry =
              , not (M.member r locals), r `notElem` frSaved frame ]
          ++ (if callersKnown then drop 1 rets else [ r | r <- take 1 (rmRetRegs rm), not (any (rmFloatReg rm) rets) ]))
       -- what code the function cannot see may read: the machine's
-      -- registers and the frame, never the core's own variables (a
-      -- repeated load's register, a flag's copy)
-      allRegs bs = S.filter (\r -> M.member r (rmRegs rm) || M.member r locals) $
-                 S.fromList (concat [ concatMap stmtNames (bStmts b) ++ [ T.regName r | T.Set r _ <- bStmts b ] | b <- bs ]
-                             ++ rmRetRegs rm ++ rmArgRegs rm ++ rmCallerSave rm)
+      -- registers, every one (the program's: each function's
+      -- analysis names at least them, Sem.CfgTr's allA), and the frame,
+      -- never the core's own variables (a repeated load's register, a
+      -- flag's copy); always the stack pointer and sp0, which a callee or
+      -- a jump is given
+      allRegs bs = S.unions [ S.fromList ("sp0" : maybe [] pure (rmSP rm)), M.keysSet (rmRegs rm)
+                            , S.filter (`M.member` locals) (S.fromList (concat [ concatMap stmtNames (bStmts b) ++ [ T.regName r | T.Set r _ <- bStmts b ] | b <- bs ])) ]
       liveCfg m bs = LiveCfg
         { lcRm      = m
         , lcAll     = allRegs bs
         , lcAtRet   = \rs -> S.union keptAtRet (returned rs)
-        , lcCallRd  = \(T.SomeExpr t) -> case t of
-            -- a direct call's stack arguments are explicit; an indirect
-            -- call may read any slot of the frame
-            T.Const _ -> S.empty
-            _         -> S.fromList (M.keys locals)
+        , lcCallRd  = callReadsOf m (M.keys locals)
         , lcResults = \(T.SomeExpr t) live ->
             let cands = case t of
                   T.Const g -> maybe [] sigRets (sigAt (fromInteger g))
@@ -421,12 +522,52 @@ decompileWith isa sem img valid prog entry =
                 part r = case filter (`S.member` live) (rmSplit rm r) of { [p] -> p; _ -> r }
             in [ someRegOf rm r | r <- cands, any (`S.member` live) (rmOverlaps m r) ]
         , lcUnit    = unitBits
+        , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = closed bsW
+      bs3      = map (stkPrinted . declaredArgs . spPrinted tells rm . slotPlain) (closed (oneWidth bsW))
+      -- (a call through a register that turned out to hold a function's
+      -- address: it was given the stack arguments of every function of the
+      -- program, and is printed as a call of that one, with its own)
+      declaredArgs b = b { bStmts = map ofCallee (bStmts b) }
+      ofCallee s = case s of
+        T.Call t@(T.Const g) c as rs | Just sg <- sigAt (fromInteger g) ->
+          T.Call t c [ a | a@(T.Arg r _) <- as, not (isStackArg (T.regName r)) || T.regName r `elem` [ stackArg (slotName rm k) | (k, _) <- sigStack sg ] ] rs
+        _ -> s
+      -- (a function on the shared stack that tells its callees their stack
+      -- pointer: its frame escapes, or it calls with `@sp`)
+      tells    = pShared prog && (frEscaped frame || or [ True | b <- frBlocks frame, T.Call _ _ args _ <- bStmts b, T.Arg r _ <- args, T.regName r == "@sp" ])
+      -- the frame's variables as printed (an incoming slot's `stk.c` is
+      -- `stk_c`, 'stkPrinted')
+      localsP  = M.mapKeys printedName locals
+      -- every version of the function at one width per name, the machine's
+      -- registers at the model's: the register file the passes are proved
+      -- over gives each name one
+      versions = regionsV : frRewritten frame : map (map blockU) [ann, frAtEntry frame, frBlocks frame, bs1, bs2p, bs2, bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5, bsD6, bsD, bsW]
+      -- (and step 3's regions, each its variable at its width, used or not:
+      -- the file gives every one of them a width, step 3's link's fitsV)
+      regionsV = AW.regionsVersion (maybe [] (\(_, _, (gs, _, _)) -> gs) (frSlotCheck frame))
+      oneWidth bs | widthsOneOf rm versions bases && slotsAtTable = bs
+                  | otherwise = error ("sub_" ++ hexA entry ++ ": a name at two widths, or a machine register not at its own, or a slot not at its table's: " ++ intercalate "; " (take 5 (widthsTwo rm versions bases)))
+      -- each slot the versions name at the width its table gives it
+      -- (Frame/Slots/Room.agda: with the program check's progRoomOk, room
+      -- in the target's file for each slot a call passes)
+      slotsAtTable = AR.slotsAt (slotTableOf rm prog entry frame) machsU versions && AR.machsNS machsU
+      machsU = [ regU r | T.SomeReg r <- M.elems (rmRegs rm) ]
       -- which variables are pointers is known from here: those, and those a
       -- person said
-      (bsW, ptrs) = splitPointers rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) entry (dse cfg (casesFromTests (liveIns cfg) entry (foldConds entry (threadJumps entry (constBranches entry (foldTemps cfg (dse cfg bsC)))))))
+      (bsW, ptrs, bases) = splitPointersB rm unitBits ownName (\g v -> maybe False ((v `elem`) . sigPointers) (sigAt g)) callRd entry sigsU (PL.websTry (rowsOkA cfg) (liveCfgA cfg) rets) bsD
+      -- The passes that read a return through what is live are proved given
+      -- that every return gives the function's results (check (1),
+      -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): the
+      -- pipeline runs each where its input passes the check, else the blocks
+      -- stay as they are (casesFromTests, at each of its steps).
+      -- casesFromTests's driver and dse after it: proved too (Pipeline.agda's
+      -- tailVersions), the analysis's choices of switches an input
+      (bsD6, bsD) = case map (map blockB) (PL.tailVersions (casesLook cfg) casesPick (rowsOkA cfg) (liveCfgA cfg) rets (toInteger entry) (map blockU bsD5)) of
+        [a, b] -> (a, b)
+        _ -> error "tailVersions: two versions"
+      callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves
       ownName v = (M.lookup v locals `orElse` (T.someBits <$> M.lookup v (rmRegs rm))) == Just (rmAddrBits rm) && not (rmIO rm v || v == "sp0" || isStackArg v)
@@ -434,13 +575,26 @@ decompileWith isa sem img valid prog entry =
       -- From here on a register name is a C variable: no two overlap. The
       -- calls' results are known first ('dse' records them), and dead
       -- writes are gone, so they ask for no merging.
-      bsR      = dse cfgR bs2
+      -- dse, separation, dse and foldTemps in the variables' file, the
+      -- control passes: the proved pipeline (formal/Anamorph/Flow/Pipeline.agda)
       cfgR     = liveCfg rm bs2
-      bsC      = separate rm params (liveIns cfgR { lcAtRet = returned } bsR) entry bsR
-      cfg      = liveCfg (flatModel rm) bsC
+      cfgOf bs = liveCfg (flatModel rm) bs
+      cfg      = cfgOf bsC
+      -- of the model (formal/Anamorph/Flow/Model/Cfg.agda, midCfgOf): each
+      -- configuration named as the semantics', reading at unknown code at
+      -- least the machine's registers, the stack pointer and sp0
+      midCfg   = AC.midCfgOf (modelCfgA rm unitBits) progBase sigsU
+                   (fnCfgA cfgR) (sepCfgA rm sigsU params entry) (fnCfgA . cfgOf . map blockB) (rmVirtual rm) (inOrderA rm)
+      (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg rets (toInteger entry) (map blockU bs2)) of
+        [a, b, c, d, e, f, g] -> (a, b, c, d, e, f, g)
+        _ -> error "midVersions: seven versions"
       returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
-      csT      = sugar (structured bs3)
+      -- the structurer's tree where it is checked to be the blocks' code
+      -- (Checked.hs), else the blocks as they are
+      csS      = sugar (structured bs3)
+      structOk = checked entry bs3 csS
+      csT      = if structOk then csS else plainC bs3
       used     = gotoCounts csT
       -- the printer reads the lowered IR
       cs       = map (intoStructs rm unitBits known . lowerC) csT
@@ -469,7 +623,7 @@ decompileWith isa sem img valid prog entry =
       -- register of the function's typed IR (machine registers, the core's
       -- temporaries, flag copies) or one of the register file's (a
       -- parameter, a result)
-      widths   = M.unions [ locals, M.fromList [ (nm, n) | (nm, _, n) <- stkInMemory ]
+      widths   = M.unions [ localsP, M.fromList [ (nm, n) | (nm, _, n) <- stkInMemory ]
                           , M.fromListWith max [ (T.someName x, T.someBits x) | b <- bs3, x <- blockRegs b ]
                           , M.map T.someBits (rmRegs rm) ]
       blockRegs b = concatMap T.stmtRegs (bStmts b) ++ case bTerm b of
@@ -477,8 +631,11 @@ decompileWith isa sem img valid prog entry =
         TTIf c _ _   -> T.regsOf c
         TTSwitch e _ -> T.regsOf e
         _            -> []
-      -- (sp0 is declared so: 'frameStorage')
-      varBits v | v == "sp0" = rmAddrBits rm
+      -- (sp0 is declared so, 'frameStorage': of the width the typed IR
+      -- gives it, the stack pointer's, which on the C28x (16 bits) is not
+      -- the address's (22); else of the address's)
+      sp0Bits = fromMaybe (rmAddrBits rm) (rmSP rm >>= \sp -> T.someBits <$> M.lookup sp (rmRegs rm))
+      varBits v | v == "sp0" = sp0Bits
                 | otherwise  = M.findWithDefault (error ("no width for " ++ v)) v widths
       retType  = case retsOf entry of
                    [r]     -> stypeHere (passedKind rm r) (varBits r)
@@ -490,6 +647,7 @@ decompileWith isa sem img valid prog entry =
       comment t = "/* " ++ concat [ if c == '/' && p == '*' then " /" else [c] | (p, c) <- zip (' ' : t) t ] ++ " */"
       remarks  = [ comment c | Just c <- [fnComment =<< M.lookup entry (nFuncs notes)] ]
                  ++ [ "/* " ++ n ++ " */" | Just n <- [frNote frame] ]
+                 ++ [ "/* the structured form is not checked to be the code's: printed as its blocks */" | not structOk ]
                  ++ [ "/* no direct callers (interrupt handler or called through a pointer): return value unknown */"
                     | not callersKnown ]
       used'    = usedRegs cs
@@ -498,21 +656,66 @@ decompileWith isa sem img valid prog entry =
       -- being saved) has no value in C, and a compiler may assume anything
       -- of it. The machine code never depends on those bits, so 0 is as
       -- good as any value, and defined.
-      liveAtEntry = liveIn cfg entry bs3
+      -- So too a register a call may change that is read after it, where
+      -- it is not the call's result (the upper bits around a byte write
+      -- after the call; the callee leaves it alone, or ignores it as an
+      -- argument): its C variable may have no value before (bugs/anamorph.md).
+      liveAtEntry = liveIn cfg entry bs3 `S.union` S.fromList
+        [ n | (T.Call _ c _ rs, live) <- liveAfterCalls cfg bs3, n <- S.toList live, n `elem` callClobbers rm c
+            , all (`notElem` concatMap (rmOverlaps rm) [ T.regName v | T.Res _ v <- rs ]) (rmOverlaps rm n) ]
       -- a frame whose address escapes stays memory: give it storage
-      frameDecl = frameStorage (rmAddrBits rm) unitBits (rmStackDown rm) (frSpRange frame)
-                    ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
+      frameDecl
+        | pShared prog = sharedDecl
+        | otherwise = frameStorage sp0Bits unitBits (rmStackDown rm) (frSpRange frame) inMemory
+      inMemory = [ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs
+      -- In its image the function is called by machine code and calls
+      -- machine code, which have the machine's stack: what it takes and
+      -- passes on the stack are C's arguments, and its frame is an array of
+      -- its own, where the shared stack's pointer starts. But where an
+      -- address of its incoming arguments escapes (`va_arg` walks over
+      -- them), or the frame is not known to be all it reaches, they would
+      -- have to lie beside that array: no C says so.
+      -- (The array has all of the frame the code allocates and its stack
+      -- arguments, whether or not this analysis keeps them in memory: the C
+      -- may be of one that did, before a function near it was replaced.)
+      inImage
+        | entry `S.member` pRaw prog = Left "its frame is only known as a part of the program's stack"
+        | argEscapes rm unitBits entry frame = Left "an address of its stack arguments escapes (as in a function with any number of them): C has no frame beside them"
+        | entry `S.member` pPassesInMemory prog = Left "it calls a function that takes its arguments from the stack by their address (as one with any number of them does): C does not say where they are"
+        | otherwise = case frameStorage (rmAddrBits rm) unitBits (rmStackDown rm) (frSpRange frame)
+                             (RegE "sp0" : [ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, (c, n)) <- stkSlots ] ++ inMemory) of
+            [array, sp0] -> Right (array, addrT ++ " stack_sp" ++ drop (length (addrT ++ " sp0")) sp0)
+            _            -> Left "its frame is not known"
+        where addrT = ctype (rmAddrBits rm)
+      -- The program's stack is the shared stack, laid out as the machine's:
+      -- the stack pointer on entry is what the caller
+      -- set (each call is told its callee's), a frame whose address escapes
+      -- is there, and every other frame's slots are C variables.
+      sharedDecl
+        | frEscaped frame || any telling (concatMap bStmts bs3) =
+            [ "extern uint" ++ show unitBits ++ "_t stack_[];"
+            , "extern volatile " ++ ctype (rmAddrBits rm) ++ " stack_sp;"
+            , ctype sp0Bits ++ " sp0 = stack_sp;  /* the stack pointer on entry, on the shared stack: "
+                ++ M.findWithDefault "not its frame, it tells a callee on it where that one's starts" entry (pWhy prog) ++ " */"
+            -- past the whole frame, as the machine's stack pointer is at
+            -- its farthest: what interrupts it (or what it calls before it
+            -- says where) is beyond it
+            , stackSpAt (if rmStackDown rm then fst extent else snd extent) ++ ";" ]
+        | otherwise = []
+      extent = frameExtent unitBits (frSpRange frame)
+                 ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
+      telling st = case st of { T.Intrinsic t -> "stack_sp = " `isPrefixOf` t; _ -> False }
       -- what the C does not do
       unsaid   = listToMaybe ([ maybe "its stack" id (frNote frame) | null (frAtEntry frame), not (null ann) ]
                               ++ [ t | b <- bs3, T.Todo t _ <- bStmts b ])
       -- given what all the functions printed say of the globals
       rendered gl solved = Rendered (M.keysSet pointers) variables proto declared1 body
-                             (viaPointers cs)
+                             (viaPointers cs) inImage
         where
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed
           pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits known (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
-          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known
+          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt used varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known [] Nothing
           loaded e = placeOf rm entry (`M.member` pointers) e >>= (`M.lookup` solved)
           pointers = M.fromList [ (v, l) | (Var f v, l) <- M.toList solved, f == entry ]
           -- declared signed: the variables mostly read that way
@@ -531,24 +734,24 @@ decompileWith isa sem img valid prog entry =
                      ++ (if null params then "void" else intercalate ", " [ declared r | r <- params ])
                      ++ ")"
           declared r = maybe (typeOf r (varBits r) ++ " ") pointerType (M.lookup r pointers) ++ r
-          decls = [ declared v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | v <- M.keys locals, v `S.member` used'
+          decls = [ declared v ++ (if v `S.member` liveAtEntry then " = 0;" else ";") | v <- M.keys localsP, v `S.member` used'
                                                 , v `notElem` stkParams ]
           -- registers used as variables, by width
-          regVars = [ (typeOf r (varBits r), r) | r <- S.toList used', not (M.member r pointers), r `notElem` params, not (M.member r locals)
+          regVars = [ (typeOf r (varBits r), r) | r <- S.toList used', not (M.member r pointers), r `notElem` params, not (M.member r localsP)
                                            , r /= "sp0", not (rmIO rm r), all (\c -> c == '_' || isAlphaNum c) r ]
           regDecls = [ t ++ " " ++ intercalate ", " [ r ++ (if r `S.member` liveAtEntry then " = 0" else "")
                                                            | (t', r) <- regVars, t' == t ] ++ ";"
                      | t <- nub (sortOn (\t -> (length t, t)) (map fst regVars)) ]
-            ++ [ declared r ++ (if r `S.member` liveAtEntry then " = 0;" else ";") | r <- M.keys pointers, r `S.member` used', r `notElem` params, not (M.member r locals) ]
+            ++ [ declared r ++ (if r `S.member` liveAtEntry then " = 0;" else ";") | r <- M.keys pointers, r `S.member` used', r `notElem` params, not (M.member r localsP) ]
           -- (all volatile: the text of one function cannot tell what an
           -- interrupt handler or another task changes)
           variables = S.toList (S.unions [ S.fromList (params ++ stkParams ++ map snd regVars)
-                                         , S.intersection used' (S.union (M.keysSet locals) (M.keysSet pointers)) ])
+                                         , S.intersection used' (S.union (M.keysSet localsP) (M.keysSet pointers)) ])
           declared1 = [ Decl (ofGlobal g) g (unlines ["extern volatile " ++ typeOf g n ++ " " ++ g ++ ";" ++ maybe "" (' ' :) (M.lookup g aboutGlobal)]) | (g, _) <- M.toList (M.union (gSizes globals) pointed)
                                , let n = M.findWithDefault 8 g (sizes) ]
                  -- a CPU control register is the machine's, not the function's
                  ++ [ Decl Nothing r (unlines [d]) | r <- S.toList used', Just (Declared d) <- [rmControl rm r] ]
-                 ++ macros (recordDecls unitBits floatAt (recordsIn rm unitBits (recs gl) (concatMap cExprs cs)))
+                 ++ macros (recordDecls unitBits floatAt (recordsIn rm unitBits (recs gl) (concatMap cExprs cs) (concatMap (render ctx 0) cs)))
                  ++ macros (arrayDecls known floatAt arrays)
                  ++ [ Decl (Just (OfStruct (loName l))) (loName l) (unlines d) | l <- nub (M.elems pointers ++ mapMaybe loaded (loadedPointers rm cs) ++ [ l | c <- cs, (g, v) <- passed c, Just l <- [M.lookup (Var g v) (solved)] ]), d@(_ : _) <- [layoutDecl unitBits l] ]
           ofGlobal n = (\(_, a, _) -> OfGlobal a) <$> globalIn n
@@ -562,14 +765,21 @@ decompileWith isa sem img valid prog entry =
           proto = nub [ "struct " ++ loName l ++ ";" | r <- params, Just l <- [M.lookup r pointers], loOnly l == Nothing ] ++ [ sig ++ ";" ]
   in (unsaid, globals, rendered)
 
--- | The argument passed in a register, or the register itself.
-argFor :: forall w. T.Reg w -> [T.Arg] -> T.Arg
-argFor r args = case [ e | a <- args, Just e <- [sameArg a] ] of
-  (e : _) -> T.Arg r e
-  []      -> T.Arg r (T.RegE r)
-  where
-    sameArg :: T.Arg -> Maybe (T.Expr w)
-    sameArg (T.Arg r' e)
-      | T.regName r' == T.regName r, Just Refl <- testEquality (T.regW r) (T.widthOf e) = Just e
-      | otherwise = Nothing
+-- | The printer's name of an incoming slot's variable: `stk.c` in the IR
+-- (as a call names the slot: the callee's entry binds it, Enter's ArgsIn),
+-- `stk_c` in C. A call's arguments and a return's values keep their
+-- registers' names (the printer reads those by 'paramName').
+printedName :: String -> String
+printedName n = if isStackArg n then map (\ch -> if ch == '.' then '_' else ch) n else n
 
+stkPrinted :: TBlock -> TBlock
+stkPrinted b = b { bStmts = map st (bStmts b), bTerm = mapTTerm (T.mapExpr ex) (bTerm b) }
+  where
+    nm :: T.Reg w -> T.Reg w
+    nm r = r { T.regName = printedName (T.regName r) }
+    ex :: T.Expr v -> T.Expr v
+    ex e = case e of { T.RegE r -> T.RegE (nm r); _ -> e }
+    st s = case T.mapStmtExprs (T.mapExpr ex) s of
+      T.Set r e        -> T.Set (nm r) e
+      T.Call t c as rs -> T.Call t c as [ T.Res m (nm v) | T.Res m v <- rs ]
+      s'               -> s'

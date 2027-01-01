@@ -2,9 +2,10 @@
 
 Written 2026-12-15. This is the mathematical picture behind the design: what
 "correct" means for a decompiler, why the tests look the way they do, and
-where the annotation layer fits in. The picture has no proof
-behind it. Each claim below is checked by a property test (named in §6), not
-proved.
+where the annotation layer fits in. The squares from the IR to the C are
+proved in Agda, each on its own (`formal/README.md`; what the proofs trust, and what
+they leave out, is `formal/TRUSTED.md`); the others, and the lifters', are
+checked by property tests and round trips, not proved.
 
 ## 1. A tower of languages
 
@@ -68,7 +69,7 @@ compile (decompile b)  ≈  b          (same behaviour, not the same bytes)
 decompile (compile s)  ≠  s          (in general: names, shapes are lost)
 ```
 
-The round trip (`roundtrip/`, 472/472 on x86-64, 448/448 on ARM Cortex-M3, 232/232 on the C28x) tests exactly the first
+The round trip (`roundtrip/`, 504/504 on x86-64, 480/480 on ARM Cortex-M3, 248/248 on the C28x) tests exactly the first
 line.
 
 Sections are not unique: many C programs compile to something that behaves
@@ -108,9 +109,9 @@ In that space:
 
 This is a vocabulary, not a formalization. In Haskell its computational
 content is the property tests: each one samples a path and checks that its
-two ends behave the same. Proving the squares would need a proof assistant.
-Agda (cubical, where paths are a primitive) could state them directly, but
-so far nothing in Anamorph needs that.
+two ends behave the same. The proofs in `formal/` state the squares as
+refinements between runs (the same events, the same memory at the end), in
+plain Agda; nothing there needs paths as a primitive (cubical Agda).
 
 ## 5. The annotation layer as a lens
 

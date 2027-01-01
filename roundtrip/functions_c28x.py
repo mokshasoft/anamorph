@@ -90,7 +90,7 @@ def results(texts):
             else:
                 votes[f][r] += 1
         for f, rest in re.findall(r'fw_ret ret_ = sub_([0-9a-f]+)\(.*?\);(.*)\}', t):
-            for r, i in re.findall(r'\b([A-Z]+\d?[A-Z]?)(?:_\d+)? = (?:\(\w+\)|as_f32\()?ret_\.r\[(\d)\]', rest):
+            for r, i in re.findall(r'\b([A-Z]+\d?[A-Z]?)(?:_\d+)? = (?:\(\w+\)|as_f32\(|\([\w ]+\*\)\(?)?ret_\.r\[(\d)\]', rest):
                 fields[f][int(i)][r] += 1
     out = {f: v.most_common(1)[0][0] for f, v in votes.items()}
     out.update({f: tuple(sorted((i, c.most_common(1)[0][0]) for i, c in v.items())) for f, v in fields.items()})
@@ -117,12 +117,12 @@ def places(ret, f, where):
 
 def on_stack(texts):
     """Functions with results on the stack (the compiler's 64-bit division):
-    after those in registers, and in which slots the C does not say. (Or
-    all of them there: the caller keeps them in its frame, not registers.)"""
-    return {f for t in texts for f in re.findall(r'\bsub_([0-9a-f]+)\([^;\n]*\)\.r\[[2-7]\]', t) + re.findall(r'ret_ = sub_([0-9a-f]+)\(.*ret_\.r\[[2-7]\]', t)
+    after those in registers, and in which slots the C does not say: the
+    caller keeps them in its frame, not in result registers."""
+    return {f for t in texts for f in re.findall(r'\bsub_([0-9a-f]+)\([^;\n]*\)\.r\[[2-7]\]', t)
             + [g for x, g in re.findall(r'\b(\w+?)(?:_\d+)? = sub_([0-9a-f]+)\([^;\n]*\)\.r\[\d\];', t) if x.rstrip('_') not in PLACES]
             + [g for g, rest in re.findall(r'fw_ret ret_ = sub_([0-9a-f]+)\(.*?\);(.*)\}', t)
-               if any(x.rstrip('_') not in PLACES for x, _ in re.findall(r'\b(\w+?)(?:_\d+)? = (?:\(\w+\)|as_f32\()?ret_\.r\[(\d)\]', rest))]}
+               if any(x.rstrip('_') not in PLACES for x, _ in re.findall(r'\b(\w+?)(?:_\d+)? = (?:\(\w+\)|as_f32\(|\([\w ]+\*\)\(?)?ret_\.r\[(\d)\]', rest))]}
 
 
 def callee(ret, f, params, where):

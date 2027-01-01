@@ -22,7 +22,7 @@ import           Disasm.Core
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
   , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdJump, bdSteps)
+  , Builder(Builder, bdHint, bdJump, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead)
@@ -73,12 +73,13 @@ builder = Builder
       ( [ ("at.ld", "SECTIONS { .text " ++ hex (blAt b) ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
                     ++ "/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) } }\n" ++ concat [ "PROVIDE(" ++ n ++ " = " ++ hex a ++ ");\n" | (n, a, _) <- blSymbols b ]) ]
       , [ ["gcc", "-Os", "-std=gnu11", "-ffreestanding", "-fno-pie", "-ffunction-sections", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"
-          , "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"] ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
+          , "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fbuiltin", "-fno-math-errno"] ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
         , ["ld", "-n", "-T", "at.ld", "-e", blEntry b, "new.o", "-o", "out"] ] )
     -- jmp rel32
   , bdJump = \from to ->
       let d = toInteger to - toInteger from - 5
       in if abs d >= 2 ^ (31 :: Int) then Nothing else Just (0xE9 : [ fromInteger (d `div` 256 ^ k `mod` 256) | k <- [0 .. 3 :: Int] ])
+  , bdHint = const Nothing
   }
   where hex n = "0x" ++ showHex n ""
 

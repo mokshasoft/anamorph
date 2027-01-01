@@ -28,6 +28,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run as rt  # noqa: E402
 
 SPACE = 0x8000
+# What a compiler or a linker says, not anamorph: a refusal is anamorph's
+# decision, and C it printed that does not build is a failure.
+BROKEN = re.compile(r'\berror:|undefined reference|unresolved symbol|ld returned')
 
 
 def put_back(ref, segs, base, old, new, path):
@@ -43,6 +46,15 @@ def put_back(ref, segs, base, old, new, path):
 
 def functions_of(d, own):
     return [(v, nm) for v, _s, typ, _b, _f, nm in rt.syms(os.path.join(d, 'ref')) if typ == 2 and nm in own]
+
+
+def list_functions(notes, dec):
+    """The functions the round trip decompiled, in the notes: one that is only
+    called through a pointer is found in no other way, and the C may name it."""
+    with open(notes, 'a') as f:
+        for x in sorted(os.listdir(dec)):
+            if x.startswith('0x') and x.endswith('.c'):
+                f.write(f'\n[function.{x[:-2]}]\ncomment = "in the round trip"\n')
 
 
 def one(arch, src, cc, opt, out, tool, vectors):
@@ -62,6 +74,7 @@ def one(arch, src, cc, opt, out, tool, vectors):
     if os.path.exists(notes):
         os.remove(notes)
     rt.sh([tool, 'init', notes, arch.isa, 'ref.bin', '--base', hex(base)])
+    list_functions(notes, os.path.join(d, 'dec'))
     ref, old = (open(os.path.join(d, n), 'rb').read() for n in ('ref', 'ref.bin'))
     want = open(os.path.join(d, 'ref.out')).read()
     space = next(v for v, _s, _t, _b, _f, nm in rt.syms(os.path.join(d, 'ref')) if nm == 'rt_space')
@@ -79,6 +92,10 @@ def one(arch, src, cc, opt, out, tool, vectors):
             continue
         if rc:
             why = e.strip().splitlines()
+            broken = BROKEN.search(o + e)
+            if broken:
+                res.append((f'{name} {nm}', 'NOT BUILT', next(l for l in (o + e).splitlines() if BROKEN.search(l)).strip()[-170:]))
+                continue
             res.append((f'{name} {nm}', 'refused', re.sub(r'\b(?:0x|sub_)?[0-9a-f]*[0-9][0-9a-f]*\b', 'N', (why or ['?'])[-1 if 'rror' in e else 0])[:150]))
             continue
         put_back(ref, segs, base, old, open(os.path.join(d, 'new.bin'), 'rb').read(), os.path.join(d, 'ref.new'))
@@ -120,19 +137,24 @@ def one_c28x(d, out, tool):
         return [(name, 'DIFFERS', 'checksum: ' + e.strip()[-150:])]
     # the functions the round trip decompiled, the driver's too: what a
     # function returns is what its callers read
-    with open(notes, 'a') as f:
-        for x in sorted(os.listdir(os.path.join(d, 'dec'))):
-            if x.startswith('0x'):
-                f.write(f'\n[function.{x[:-2]}]\ncomment = "in the round trip"\n')
+    list_functions(notes, os.path.join(d, 'dec'))
     res = []
     moved = []
     inner = []
     for f in sorted(x for x in os.listdir(os.path.join(d, 'dec')) if x.startswith('0x')):
         v = int(f[2:-2], 16)
-        p = subprocess.run([tool, 'replace', '--notes', notes, f'sub_{v:x}', os.path.join(d, 'dec', f), '--out', os.path.join(w, 'new.bin'),
-                            '--free', f'{space:#x}:0x1000', '--', f'-I{os.path.dirname(rt.FWDEC)}', '--float_support=fpu32', '-O0'], capture_output=True, text=True, env=env)
+        # (or with what it says to compile with)
+        for flag in ('-O0', '--opt_level=off'):
+            p = subprocess.run([tool, 'replace', '--notes', notes, f'sub_{v:x}', os.path.join(d, 'dec', f), '--out', os.path.join(w, 'new.bin'),
+                                '--free', f'{space:#x}:0x1000', '--', f'-I{os.path.dirname(rt.FWDEC)}', '--float_support=fpu32', flag], capture_output=True, text=True, env=env)
+            if '-- --opt_level=off keeps it' not in p.stderr + p.stdout:
+                break
         if p.returncode:
             why = [l for l in (p.stderr + p.stdout).splitlines() if l.strip()]
+            broken = [l for l in why if BROKEN.search(l)]
+            if broken:
+                res.append((f'{name} {v:x}', 'NOT BUILT', broken[0].strip()[-170:]))
+                continue
             why = next((l for l in why if 'error' in l.lower()), (why or ['?'])[0])
             res.append((f'{name} {v:x}', 'refused', re.sub(r'\b(?:0x|sub_)?[0-9a-f]*[0-9][0-9a-f]*\b', 'N', why)[:150]))
             continue
@@ -189,14 +211,14 @@ def report(results, out):
         for who, what, why in sorted(results):
             f.write(f'{who}: {what}{": " + why if why else ""}\n')
     for who, what, why in sorted(results):
-        if what in ('DIFFERS', 'TIMEOUT', 'no round trip'):
+        if what in ('DIFFERS', 'TIMEOUT', 'NOT BUILT', 'no round trip'):
             print(who, what, why)
     print()
     for why, n in Counter(w for _, what, w in results if what == 'refused').most_common(12):
         print(f'refused {n}: {why}')
     c = Counter(what for _, what, _ in results)
     print('summary: ' + ', '.join(f'{k} {n}' for k, n in c.most_common()) + f' (of {len(results)})')
-    sys.exit(1 if c['DIFFERS'] or c['TIMEOUT'] or c['no round trip'] else 0)
+    sys.exit(1 if c['DIFFERS'] or c['TIMEOUT'] or c['NOT BUILT'] or c['no round trip'] else 0)
 
 
 if __name__ == '__main__':

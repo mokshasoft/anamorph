@@ -20,8 +20,14 @@
 -- default, the others list their values.
 module Disasm.Decompile.Cases
   ( casesFromTests
+  , Known
+  , casesLook
+  , casesPick
   ) where
 
+import qualified Anamorph.Flow.Pipeline as PL
+import qualified Anamorph.IR.Expr as UE
+import qualified Anamorph.IR.Stmt as U
 import           Data.List (sortOn)
 import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
@@ -29,6 +35,7 @@ import           Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
+import           Disasm.Decompile.Bridge (blockB, blockU, casesU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , Cases(Cases, caseArms)
@@ -37,7 +44,7 @@ import           Disasm.Decompile.CFG
   , caseFor
   , caseTargets
   )
-import           Disasm.Decompile.Flow (predMap, pruneUnreachable)
+import           Disasm.Decompile.Flow (LiveCfg, liveCfgA, liveIns, predMap)
 import           Disasm.Decompile.Propagate (exprSize)
 import           Disasm.IR.Eval (St(stRegs), initSt)
 import           Disasm.IR.Typed
@@ -57,19 +64,43 @@ import           Disasm.IR.Typed
   , widthOf
   )
 import           Disasm.IR.Typed.Eval (evalT)
-import           Disasm.IR.Typed.Simplify (simplifyT)
+import           Disasm.IR.Typed.Simplify (simplifyT, toU)
 
--- | The registers live at the start of each block, for these blocks; the
--- function's entry; its blocks.
-casesFromTests :: ([TBlock] -> M.Map Word64 (S.Set String)) -> Word64 -> [TBlock] -> [TBlock]
-casesFromTests liveAt entry bs0 = go (map bStart bs0) bs0 (look bs0)
-  where
-    -- in order, so that the root of a search comes before its parts
-    go [] bs _ = bs
-    go (a : as) bs l@(byA, preds, live) = case switchAt live preds byA =<< M.lookup a byA of
-      Just t  -> let bs' = pruneUnreachable entry [ if bStart x == a then x { bTerm = t } else x | x <- bs ] in go as bs' (look bs')
-      Nothing -> go as bs l
-    look bs = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveAt bs))
+-- | The registers' model, as liveness takes it; the function's entry; its
+-- blocks.
+--
+-- What is found here is checked by Anamorph.Flow.Cases, extracted from the
+-- Agda where it is proved (formal/Anamorph/Flow/Cases.agda): it
+-- works out the region's tests again, runs them at every value of x where
+-- one may change its answer, and gives the blocks with the root's end the
+-- switch, without what the region set (dse), where they agree and what the
+-- region set is dead where the switch goes. Where the check fails the root
+-- keeps its tests.
+--
+-- The driver over the blocks is the proved one (Anamorph.Flow.Pipeline's
+-- casesFrom, as the decompiler runs it): each step taken only where its
+-- input passes the check its theorem needs (check (1): the returns give
+-- the function's results, @rets@, 'Anamorph.Flow.Rets') and @ok@ holds.
+casesFromTests :: Bool -> LiveCfg -> [String] -> Word64 -> [TBlock] -> [TBlock]
+casesFromTests ok cfg rets entry bs =
+  map blockB (PL.casesFrom PL.realPasses (casesLook cfg) casesPick ok (liveCfgA cfg) rets (toInteger entry) (map blockU bs))
+
+-- | What the analysis knows of the blocks: each by its address, its
+-- predecessors, what is live at each.
+type Known = (M.Map Word64 TBlock, M.Map Word64 [Word64], Word64 -> S.Set String)
+
+-- | It, of the blocks the proved driver gives
+-- (formal/Anamorph/Flow/Pipeline.agda's casesFrom).
+casesLook :: LiveCfg -> [U.Block] -> Known
+casesLook cfg us = (M.fromList [ (bStart b, b) | b <- bs ], predMap bs, \t -> M.findWithDefault S.empty t (liveIns cfg bs))
+  where bs = map blockB us
+
+-- | The switch to look for at a block, if any: the analysis's choice, which
+-- the step checks.
+casesPick :: Known -> Integer -> Maybe (UE.Expr, U.Cases)
+casesPick (byA, preds, live) a = case switchAt live preds byA =<< M.lookup (fromInteger a) byA of
+  Just (TTSwitch x cs) -> Just (toU x, casesU cs)
+  _ -> Nothing
 
 -- | What a region does, from some block on: leave for an address, go on,
 -- or test.

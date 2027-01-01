@@ -1,0 +1,110 @@
+{-# OPTIONS --safe #-}
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- The integer operations the extracted code uses.
+--
+-- Each is defined here on the standard library's ℤ (which is agda2hs's
+-- Integer: both are Agda's builtin Int), and that definition is what the
+-- proofs compute with. In the Haskell, a rewrite rule of
+-- formal/agda2hs.yaml puts GHC's own function in its place. That file is
+-- the trusted list: for every input, GHC's function is the definition
+-- here. So each is total on both sides: where GHC would fail (a division
+-- by zero, a negative power), the Haskell side is a function of
+-- formal/ghc/Anamorph/Prim/GHC.hs that gives what is defined here.
+--
+-- Nothing here is compiled itself; only its uses are, rewritten.
+module Anamorph.Prim where
+
+open import Data.Bool.Base using (Bool; true; false; if_then_else_)
+open import Data.Integer.Base as ℤ using (ℤ; +_; -[1+_])
+open import Data.Integer.DivMod using (_/ℕ_)
+open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _∸_; _^_; _≡ᵇ_; _%_; _/_)
+
+open import Anamorph.Word using (tdiv; tmod; andN; orN; xorN; popcnt; ctz; clz; bitLen)
+
+-- ---------------------------------------------------------------------------
+-- Arithmetic and comparison (GHC: +, -, *, negate, ==, <, <=, min, max)
+
+addI subI mulI minI maxI : ℤ → ℤ → ℤ
+addI = ℤ._+_
+subI = ℤ._-_
+mulI = ℤ._*_
+-- As GHC's min and max, by a comparison: the standard library's ℤ._⊓_ and
+-- ℤ._⊔_ go through ℕ._⊓_ and ℕ._⊔_, which are no builtins and take one suc
+-- at a time, so near 2^64 Agda cannot compute them (Once's
+-- docs/performance-patterns.md A10; 2026-12-21, 1.5 GB was not enough).
+minI x y = if x ℤ.≤ᵇ y then x else y
+maxI x y = if x ℤ.≤ᵇ y then y else x
+
+negI : ℤ → ℤ
+negI = ℤ.-_
+
+eqI : ℤ → ℤ → Bool
+eqI (+ m)    (+ n)    = m ≡ᵇ n
+eqI -[1+ m ] -[1+ n ] = m ≡ᵇ n
+eqI _        _        = false
+
+ltI leI : ℤ → ℤ → Bool
+ltI = ℤ._<ᵇ_
+leI = ℤ._≤ᵇ_
+
+-- ---------------------------------------------------------------------------
+-- Bits (GHC: Data.Bits .&., .|., xor, on two's complement integers)
+
+-- The bits of naturals are Anamorph.Word's andN, orN, xorN (the model's).
+-- -[1+ m ] is the complement of m (every bit of m flipped, and the
+-- infinitely many above set).
+andI orI xorI : ℤ → ℤ → ℤ
+andI (+ a)    (+ b)    = + andN a b
+andI (+ a)    -[1+ m ] = + (a ∸ andN a m)          -- a and not m
+andI -[1+ m ] (+ b)    = + (b ∸ andN b m)
+andI -[1+ m ] -[1+ n ] = -[1+ orN m n ]            -- not (m or n)
+orI  (+ a)    (+ b)    = + orN a b
+orI  (+ a)    -[1+ m ] = -[1+ m ∸ andN m a ]       -- not (m and not a)
+orI  -[1+ m ] (+ b)    = -[1+ m ∸ andN m b ]
+orI  -[1+ m ] -[1+ n ] = -[1+ andN m n ]           -- not (m and n)
+xorI (+ a)    (+ b)    = + xorN a b
+xorI (+ a)    -[1+ m ] = -[1+ xorN a m ]
+xorI -[1+ m ] (+ b)    = -[1+ xorN m b ]
+xorI -[1+ m ] -[1+ n ] = + xorN m n
+
+-- ---------------------------------------------------------------------------
+-- Powers and division (GHC: Anamorph.Prim.GHC, guarded)
+
+-- 2^k; 0 for a negative k (GHC's ^ fails there).
+pow2 : ℤ → ℤ
+pow2 (+ k)    = + (2 ^ k)
+pow2 -[1+ _ ] = + 0
+
+-- Division rounding down (Haskell's div) and its remainder (mod); by 0,
+-- 0 and x (GHC's fail).
+divI modI : ℤ → ℤ → ℤ
+divI x (+ zero)   = + 0
+divI x (+ suc n)  = x /ℕ suc n
+divI x -[1+ n ]   = (ℤ.- x) /ℕ suc n
+modI x d = x ℤ.- d ℤ.* divI x d
+
+-- Division toward zero (quot) and its remainder (rem); by 0, 0 and x.
+quotI remI : ℤ → ℤ → ℤ
+quotI = tdiv
+remI  = tmod
+
+-- ---------------------------------------------------------------------------
+-- Counting bits of a w-bit word (GHC: Anamorph.Prim.GHC, as Eval.hs counts:
+-- popCount, and testBit from the bottom or the top): the model's popcnt,
+-- ctz and clz (Anamorph.Word); 0 for a negative width or value.
+popcntI ctzI clzI : ℤ → ℤ → ℤ
+popcntI (+ w) (+ x) = + popcnt w x
+popcntI _     _     = + 0
+ctzI    (+ w) (+ x) = + ctz w x
+ctzI    _     _     = + 0
+clzI    (+ w) (+ x) = + clz w x
+clzI    _     _     = + 0
+
+-- How many bits an integer needs (GHC: as Simplify.hs's bitsBound counts
+-- them, the length of takeWhile (> 0) (iterate (`div` 2) k)): 0 for 0 and
+-- for a negative k.
+bitLenI : ℤ → ℤ
+bitLenI (+ n)    = + bitLen n
+bitLenI -[1+ _ ] = + 0

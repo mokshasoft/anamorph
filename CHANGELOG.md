@@ -3,6 +3,23 @@
 One entry for each plan merged into `main`, newest first. Each plan's file in
 `plans/` says in full what it did and what it left.
 
+## Plan 0.16: the passes from the IR to the C, proved
+
+- The simplifier, every pass on the IR, the frame's rewrite and the check of
+  the structured C are written in Agda (`formal/`), proved to keep a
+  program's events and memory, and run as the Haskell agda2hs extracts.
+- Expressions, assignments, stores and tests are printed by a proved
+  printer; the C subset's semantics is checked against clang and Cerberus.
+- A frame whose address escapes is on one shared stack in the C;
+  `--no-object-bounds` drops the premise that a pointer stays in its object.
+  Put back into an image (`replace`), a function has a frame of its own.
+- Decompiling takes two to four and a half times the CPU time it did (plan
+  0.23).
+- What the proofs trust is `formal/TRUSTED.md`. Not proved: one theorem
+  from the lifted program to the printed C (each part has its own), the
+  printed calls, runs that reach an unspecified value, some frame-pointer
+  frames (plan 0.23), the lifters (0.18).
+
 ## Plan 0.9 (2026-12-18): from the C back to an image
 
 - `anamorph replace`: one function's C compiled and put back into the image,

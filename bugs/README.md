@@ -40,7 +40,8 @@ reading the code; `survey` output read or counted (the firmware, or a
 corpus no round trip runs yet); `use` naming things in a real image; `image`
 the functions of a real image run beside their C (`roundtrip/functions.py`,
 `functions_c28x.py`); `type` a stronger type or a generated table;
-`objdump` a decoder's listing against llvm-objdump's. Two finders: the first
+`objdump` a decoder's listing against llvm-objdump's; `proof` a formal proof
+that would not go through (`formal/`). Two finders: the first
 found it first.
 
 **Kind**, what sort of mistake it was. Settled from the lines, not before
@@ -119,6 +120,8 @@ Those are said as such in anamorph's comments, where it meets them.
 |---|---|---|---|
 | `llvm/hexagon-cmp-n1-immext` | 0.10 | not filed | `repro.s` and a flake: `BUG` |
 | `llvm/hexagon-hwloops-several-exits` | 0.10 | not filed | `repro.c` under qemu-hexagon: `BUG` at -O1 and -Os |
+| `llvm/hexagon-loop-idiom-crc16` | 0.16 | not filed | `repro.c` under qemu-hexagon (2026-12-31): `BUG` at -O1, -O2 and -Os |
+| `llvm/hexagon-packet-same-register` | 0.16 | not filed | `repro.c` under qemu-hexagon (2027-01-01): `BUG` at -Og, -O1, -O2 and -Os |
 | `ti-cl2000/cut-sum-added-uncut` | 0.13 | not filed | `repro.c`: the listing at -O0 to -O2 |
 | `ti-cl2000/signed-product-narrowed` | 0.13 | not filed | `repro.c`: the listing at -O0 to -O2 |
 | `ti-cl2000/widened-unsigned-compared-signed` | 0.8 | not filed | `repro.c`: the listing at -Ooff |
@@ -130,6 +133,12 @@ The three of TI's compiler were `test` lines of `anamorph.md` before
 
 From the same history; none has a folder:
 
+- unicorn 2.1.4 (Cortex-M3) ran astray in `roundtrip/functions.py`, once in
+  595 functions (plan 0.16, 2026-12-31): in an IT block, after a load from
+  memory that a hook maps when it is touched. The same machine code gives
+  the right result when a hook watches the reads, or without IT blocks,
+  which is how the check now compiles. Three small programs of that shape
+  do not show it, so there is no reproduction yet.
 - llvm-objdump decodes A32 words that are UNPREDICTABLE, and prints some of
   them oddly (RFE with a number for its base, BFI with a field past the
   register). UNPREDICTABLE may be decoded either way, so this is not

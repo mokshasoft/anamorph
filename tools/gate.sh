@@ -42,6 +42,7 @@ step rt-hexagon ./build.sh roundtrip --jobs 4 --arch hexagon --out "$OUT/rt-hexa
 step rt-c28x c28x ./build.sh roundtrip-c28x --jobs 4 --out "$OUT/rt-c28x"
 step asm-x86 ./build.sh roundtrip --jobs 4 --assembly --out "$OUT/asm-x86"
 step asm-arm ./build.sh roundtrip --jobs 4 --arch arm --assembly --out "$OUT/asm-arm"
+step formal formal/check.sh
 step a32-decoder python3 -I isa/armv7a/tools/a32_check.py --lib --random 200000 --jobs 4
 step hexagon-decoder-corpus python3 -I isa/hexagon/tools/hexagon_check.py corpus --out "$OUT/hx-corpus"
 step hexagon-decoder-random python3 -I isa/hexagon/tools/hexagon_check.py random --out "$OUT/hx-random" --seed 2 --count 25000
@@ -82,6 +83,7 @@ step replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT
 step replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rep-c28x" "$OUT"/rt-c28x/*
 # random programs (GATE_SEED picks others)
 python3 -I roundtrip/random_c.py --out "$OUT/random" --seed "${GATE_SEED:-918}" --count 12 > /dev/null 2>&1
+step random-rt-a32 python3 -I roundtrip/run.py --arch a32 --cc clang --jobs 4 --out "$OUT/rnd-rt-a32" "$OUT"/random/*.c
 step random-replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rnd-x86" "$OUT"/random/*.c
 step random-replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rnd-arm" "$OUT"/random/*.c
 step random-rt-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/rnd-rt-c28x" "$OUT"/random/*.c

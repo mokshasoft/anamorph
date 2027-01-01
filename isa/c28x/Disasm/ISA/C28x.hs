@@ -18,7 +18,7 @@ module Disasm.ISA.C28x
   ) where
 
 import           Data.Bits ((.&.), shiftL, shiftR)
-import           Data.List (find, intercalate, mapAccumL)
+import           Data.List (find, intercalate, isInfixOf, mapAccumL)
 import qualified Data.Map.Lazy as M
 import           Data.Maybe (listToMaybe, maybeToList)
 import           Data.Word (Word16, Word64)
@@ -29,7 +29,7 @@ import           Disasm.Core
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
   , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdJump, bdSteps)
+  , Builder(Builder, bdHint, bdJump, bdSteps)
   , DecodeError
   , Endian(BigEndian)
   , Image(imgSpans)
@@ -87,6 +87,11 @@ builder = Builder
         , ["lnk2000", "--abi=eabi", "--entry_point=" ++ blEntry b, "new.obj", "at.cmd", "-l", "libc.a", "-o", "out"] ] )
     -- LB
   , bdJump = \_ to -> if to > 0x3fffff then Nothing else Just [fromIntegral (0x0040 + to `div` 0x10000), fromIntegral (to `mod` 0x10000)]
+    -- (a function that only calls another with what it was given: cl2000
+    -- calls it that one's other name too, and lnk2000 drops its code)
+  , bdHint = \e -> if "no input section is linked in" `isInfixOf` e
+      then Just "the compiler made it another name of the function it calls, without code of its own: -- --opt_level=off keeps it"
+      else Nothing
   }
   where hex n = "0x" ++ showHex n ""
 

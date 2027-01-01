@@ -163,7 +163,8 @@ genCase = do
           NoOff -> set b (dataBase + target)
           ImmOff neg n | mode == PostIndex -> set b (dataBase + target)
                        | otherwise -> set b ((dataBase + target - (if neg then negate n else n)) `mod` 2 ^ (32 :: Int))
-          RegOff x _ -> [ if n == b then dataBase + target else if n == x then small else v | (n, v) <- zip regs13 rs ]
+          -- the index shifted stays under 16: the access stays in the area
+          RegOff x sh -> [ if n == b then dataBase + target else if n == x then small `shiftR` fromInteger sh else v | (n, v) <- zip regs13 rs ]
         _ | dMn d `elem` multiple, Reg b : _ <- dOps d -> set (filter (/= '!') b) (dataBase + 128)
           | otherwise -> rs
   pure (Case it ws rs' (fl * 0x10000000) mem)

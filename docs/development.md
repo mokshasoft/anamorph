@@ -29,7 +29,7 @@ Builds and tests run under a cgroup memory cap (`tools/safe.sh`; caps in
 
 ## Layout
 
-One cabal package, six libraries; each has its own source directory:
+One cabal package; each library has its own source directory:
 
 ```
 core/        library core: CPU-agnostic
@@ -47,6 +47,8 @@ isa/thumb2/  library isa-thumb2: Disasm.ISA.Thumb2.*  (decoder, lifter, STM32F1 
 isa/c28x/    library isa-c28x:   Disasm.ISA.C28x.*    (table-driven decoder, lifter, F2806x map)
 isa/armv7a/  library isa-armv7a: Disasm.ISA.ARMv7A.*  (A32 decoder; its lifter is Thumb-2's)
 isa/hexagon/ library isa-hexagon: Disasm.ISA.Hexagon.* (table-driven decoder of packets, lifter)
+formal/      the proofs (Agda) and library formal: hs/, the Haskell agda2hs writes from them,
+             which the decompiler runs (below, "The proofs")
 src/         main library: Disasm.Registry, the one list of known ISAs, and the notes' file
 app/         the anamorph executable
 ```
@@ -267,7 +269,10 @@ unknown values stay visible, shapes not proven stay `goto`.
   One program shares its
   variables with an interrupt handler, called from a timer. Each CPU has a
   program with a context switch, which must come out as assembly;
-  `--assembly` prints every function so.
+  `--assembly` prints every function so. `--no-object-bounds` drops the
+  premise that a pointer into a frame stays in its object (formal/TRUSTED.md):
+  every frame whose address escapes is on the shared stack as the proved
+  pass keeps it, callee-saved registers mirrored in `reg_<r>` globals.
 - Random programs (`roundtrip/random_c.py --out DIR --seed N --count N`):
   C without undefined behaviour, for any size of `int`, to give to either
   round trip (`./build.sh roundtrip --out DIR2 DIR/*.c`).
@@ -285,7 +290,7 @@ unknown values stay visible, shapes not proven stay `goto`.
 - Replacing (`roundtrip/replace.py`): in every program of the round trips
   each function is replaced in turn (`anamorph replace`) and the program
   runs (natively, under qemu, or on the host for the C28x) and must do what
-  it did.
+  it did. A refusal passes; C that does not build fails.
 - Time (`roundtrip/time.py --arch x86|arm DIR/*`, on what `run.py --out DIR`
   left): both programs run again under qemu with a plugin that counts the
   instructions each address runs (`roundtrip/count.c`); each function's
@@ -303,15 +308,16 @@ unknown values stay visible, shapes not proven stay `goto`.
 
 Round trips at the last count:
 
-- **x86-64**: 60 programs × gcc/clang × -O0/-O1/-O2/-Os (488/488), three of
+- **x86-64**: 63 programs × gcc/clang × -O0/-O1/-O2/-Os (504/504), three of
   them with floats and doubles (SSE).
-- **ARM Thumb-2**: the same on an emulated Cortex-M3, which has no floats
-  (464/464); also used on real firmware.
-- **Hexagon**: the 60 programs by clang at four levels under qemu-hexagon
-  (240/240), with floats and doubles.
-- **TI C28x**: the same programs compiled by TI's compiler at four levels,
-  and two more with floats for its FPU, checked against the source
-  (244/244); also used on real firmware.
+- **ARM Thumb-2**: the same but the three with floats, on an emulated
+  Cortex-M3, which has none (480/480); also used on real firmware.
+- **ARMv7-A** (A32): the same but one in assembly (472/472).
+- **Hexagon**: 62 programs by clang at four levels under qemu-hexagon
+  (248/248), with floats and doubles.
+- **TI C28x**: 62 programs compiled by TI's compiler at four levels, two of
+  them with floats for its FPU, checked against the source (248/248); also
+  used on real firmware.
 
 The C28x round trip needs TI's C2000 compiler. It is unfree (TI's licence)
 and not part of this repository: the flake fetches it from TI, for this test
@@ -364,8 +370,41 @@ disassembler drops the extender of a compare with -1 and jump (it adds the
 -1 after it decodes the target, so it looks one operand too far); this one
 applies it, and the script counts those apart.
 
+## The proofs
+
+`formal/` holds the decompiler's passes from the IR to the C, written in
+Agda and proved; agda2hs writes them as Haskell (`formal/hs`, committed),
+and that is what runs. `formal/check.sh` checks every proof and compiles the
+Haskell; run it after a change there and commit `formal/hs` with it.
+
+- **Proved:** the simplifier; the passes on a whole program, from the lifted
+  functions to the last version (`Anamorph.Flow.Pipeline.FrameWhole`,
+  `whole-mid`: the same events, the same memory); the structured C against
+  the graph it came from (`Anamorph.C.Check`, run on every function); the
+  expressions, assignments, stores and tests as printed
+  (`Anamorph.C.PrintE`, `Anamorph.C.PrintS`), against a semantics of the C
+  subset that clang and Cerberus were run against
+  (`tools/cint-agrees.py`, `cstmt-agrees.py`, `cctl-agrees.py`).
+- **Not proved:** that these three join into one theorem, from the lifted
+  program to the printed C; calls as printed, any run that reaches a value
+  the manual leaves unspecified, and some frames that use a frame pointer
+  (plan 0.23); the lifters and decoders (plan 0.18); notes and `replace`
+  (plan 0.17).
+- **`formal/README.md`** says where the meaning, the code and the proofs
+  are. **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate
+  or a pragma that turns a check off fails `check.sh`.
+- **Checking cost.** Agda runs under a memory cap, and no module may take
+  more than 60 s of its own. What makes one slow is mostly the application
+  of a module with many arguments, which copies its definitions with all of
+  them: use its theorems as functions, or give its premises as one value (a
+  record generic in its fields' types, as `Pipeline/Frame.agda`'s
+  `Prem1R`). `using` on a module's application copies only what is named.
+
 ## Known gaps
 
+- On a 32-bit target, a call through a pointer with more than one argument
+  on the stack prints C that passes the second and later ones wrong (each
+  typed as 64 bits; plan 0.23, part 1).
 - Operand pretty-printing on the C28x: `loc16`/addressing modes and the full
   22-bit `MOVL` immediate print as raw `name=0xHEX` fields.
 - Names for the remaining ARM flags at loop heads, call results folded into

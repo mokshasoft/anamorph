@@ -1189,13 +1189,16 @@ emit next effs ends =
       lastOf xs = [ x | (k, x@(r, _)) <- zip [0 :: Int ..] xs, r `notElem` [ r' | (r', _) <- drop (k + 1) xs ] ]
       branches = [ e | e@(Eff c k) <- effs, isBranch k, isJump k || isNothing' c ]
       guarded0 = [ e | e@(Eff (Just _) k) <- effs, not (isJump k) ]
-      -- conditional stores beside a branch, a loop end, or what runs under
-      -- another condition: each stores what is there unless its condition
-      -- holds (no jump around them inside a packet)
+      -- conditional stores beside a branch, a loop end, what runs under
+      -- another condition, or a load after them in the packet (which reads
+      -- what they store, so they come before the register writes): each
+      -- stores what is there unless its condition holds (no jump around
+      -- them inside a packet)
       gStores = [ e | e@(Eff _ (KStore {})) <- guarded0 ]
       gOthers = [ e | e@(Eff _ k) <- guarded0, not (isStore k) ]
       asStores = not (null gStores)
-                 && (not (null branches) || not (null ends) || not (null gOthers) || length (nub [ c | Eff c _ <- gStores ]) > 1)
+                 && (not (null branches) || not (null ends) || not (null gOthers) || length (nub [ c | Eff c _ <- gStores ]) > 1
+                     || not (null afterStore))
       stores = [ (n, a, v) | Eff Nothing (KStore n a v) <- effs ]
                ++ [ (n, a, select g (wordOf n v) (loadV n a)) | asStores, Eff (Just g) (KStore n a v) <- gStores ]
       guarded = if asStores then gOthers else guarded0

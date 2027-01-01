@@ -20,6 +20,7 @@ module Disasm.Decompile.CFG
   , Label(..)
   , tableCases
   , mapCases
+  , byTarget
   , caseFor
   , caseTargets
   , labelled

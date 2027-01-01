@@ -14,15 +14,24 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG
-  ( BlockOf(Block, bStart, bStmts, bTerm)
-  , CfgStmt(succsOf)
+  ( BlockOf(Block, bTerm)
   , TBlock
   , TTerm(TTFall, TTGoto, TTIf, TTRet, TTSwitch)
   , lowerBlock
   , tableCases
-  , ttermExprs
   )
 import           Disasm.Decompile.Cases (casesFromTests)
+import           Disasm.Decompile.Flow
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
+  )
+import           Disasm.IR
+  ( RegModel
+        ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
+          rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
+          rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+  , views
+  )
 import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
   , Outcome(Done, OutOfFuel, Undefined)
@@ -33,17 +42,17 @@ import           Disasm.IR.Typed
   ( Arg(Arg)
   , BinOp(Add, And, Xor)
   , Expr(Bin, RegE, Rel, Shift, ZExt)
-  , Reg
+  , Reg(regName)
   , RelOp(Eq, Le, UGe, UGt, ULe)
   , ShOp(Shl)
-  , SomeExpr(SomeExpr)
+  , SomeReg(SomeReg)
   , Stmt(Set)
   , W(W1, W32, W64, W8)
   , cnst
   , reg
+  , regFile
   , regsOf
   , someName
-  , stmtReads
   )
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
@@ -67,7 +76,8 @@ import           Test.Tasty.QuickCheck
 casesTests :: TestTree
 casesTests = testGroup "switches from comparisons"
   [ testProperty "every value leaves where it did, from one switch" propCases
-  , testProperty "a value that reads the one before twice stays small" propDoubling ]
+  , testProperty "a value that reads the one before twice stays small" propDoubling
+  , testProperty "where check (1) fails, no step is taken" propUnchecked ]
 
 -- | A root whose last value reads the one before it twice, forty times
 -- over, tested against a constant: what each value is, in the root's
@@ -78,7 +88,11 @@ propDoubling = once $ within 20000000 $
       chain = [ Set b (Bin Xor (Shift Shl (RegE a) (cnst 1 :: Expr 'W8)) (Bin And (RegE a) (cnst 0x80))) | (a, b) <- zip rs (drop 1 rs) ]
       bs = [ Block 0 chain (TTIf (Rel Eq (RegE (last rs)) (cnst 0)) 16 32)
            , Block 16 [] (TTRet []), Block 32 [] (TTRet []) ]
-  in length (casesFromTests reads' 0 bs) === 3
+  in length (casesFromTests True lcfg (retsOf bs) 0 bs) === 3
+
+-- | A function's results: what its first return gives.
+retsOf :: [TBlock] -> [String]
+retsOf bs = concat (take 1 [ [ regName r | Arg r _ <- xs ] | Block _ _ (TTRet xs) <- bs ])
 
 -- | How one step of the search is written: the kind, and an offset.
 type Style = (Int, Integer)
@@ -171,9 +185,15 @@ build signed table others to = go
           b <- emit [] (TTIf (Rel le (RegE x) (cnst v)) lo hi)
           emit [] (TTIf (Rel Eq (plus (RegE x) c) (cnst (v + c))) (to v) b)
 
+-- | A function whose returns are not checked to give its results (check
+-- (1) fails) keeps its blocks: the theorem of a step needs it.
+propUnchecked :: Property
+propUnchecked = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Search bs _ _) ->
+  map show (casesFromTests False lcfg (retsOf bs) 0 bs) === map show bs
+
 propCases :: Property
 propCases = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Search bs vs n) ->
-  let after = casesFromTests reads' 0 bs
+  let after = casesFromTests True lcfg (retsOf bs) 0 bs
       at v b = case runBlocks cfg 400 0 (map lowerBlock b) (initSt (\r -> if r == "x" then v else 0) (const 0)) of
         Done _ _ rs   -> Right rs
         Undefined why -> Left why
@@ -185,9 +205,19 @@ propCases = forAllShow search (\(Search bs _ _) -> unlines (map show bs)) $ \(Se
   where
     cfg = Cfg { cfgBits = const 32, cfgResults = [], cfgClobber = const [] }
 
--- | What a block or any after it reads: no less than what is live.
-reads' :: [TBlock] -> M.Map Word64 (S.Set String)
-reads' bs = iterate next here !! length bs
-  where
-    here = M.fromList [ (bStart b, S.fromList (map someName (concatMap stmtReads (bStmts b)) ++ [ someName r | SomeExpr e <- ttermExprs (bTerm b), r <- regsOf e ])) | b <- bs ]
-    next m = M.fromList [ (bStart b, S.unions (here M.! bStart b : [ m M.! s | s <- succsOf (bTerm b) ])) | b <- bs ]
+-- | Liveness with no register model to speak of (no name overlaps another);
+-- a return reads what its values read.
+lcfg :: LiveCfg
+lcfg = LiveCfg
+  { lcRm = rmPlain, lcAll = S.empty, lcAtRet = \as -> S.fromList [ someName r | Arg _ e <- as, r <- regsOf e ], lcCallRd = const S.empty
+  , lcResults = \_ _ -> [], lcUnit = 8, lcSigs = [] }
+
+rmPlain :: RegModel
+rmPlain = RegModel
+  { rmViews = views []
+  , rmVirtual = const False, rmModes = [], rmModesAtCalls = [], rmRareArgs = [], rmRareRets = [], rmPair = Nothing, rmFloatReg = const False
+  , rmArgRegs = [], rmCallerSave = [], rmRetRegs = [], rmArgOrder = []
+  , rmRegs = regFile [SomeReg x, SomeReg y, SomeReg out, SomeReg same, SomeReg below]
+  , rmSP = Nothing, rmStackDown = True, rmLinkReg = Nothing, rmControl = const Nothing, rmDeclares = const [], rmDevice = const Nothing, rmHandler = Nothing
+  , rmCodeBits = 0, rmCodePtr = const Nothing, rmCallPush = 0, rmMemSym = \_ _ -> Nothing, rmPtrSym = const Nothing
+  , rmAddrBits = 32, rmIntBits = 32, rmPointerArgs = [] }

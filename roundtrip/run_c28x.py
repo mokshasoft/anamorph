@@ -158,15 +158,24 @@ def through_pointers(text):
     memory: its arguments are passed by the 16-bit unit, as the function may
     read one in two halves."""
     out, names = '', set()
+
+    def number(e, ptrs):
+        # a variable that is a pointer is a host address: its number is
+        # the C28x one (ADDR), as on_host makes it where it is read
+        v = re.fullmatch(r'(?:\(void \*\))?(\w+)', e.strip())
+        return f'(uint32_t)ADDR({v[1]})' if v and v[1] in ptrs else f'(uint32_t)(uintptr_t)({e})'
     while True:
         m = re.search(r'\(\*\((\w+) \(\*\)\(([^()]*)\)\)', text)
         if not m:
             return out + text, names
+        before = out + text[:m.start()]
+        # the pointers of the function the call is in
+        ptrs = pointers(before[before.rfind('\n}\n') + 1:])
         f, rest = closing(text[m.end():])
         args, rest = closing(rest[1:])
         pairs = re.findall(r'/\*(\w+)\*/ (.*?)(?=, /\*\w+\*/ |$)', args, re.S)
         types = m.group(2).split(', ') if m.group(2) not in ('', 'void') else [''] * len(pairs)
-        pairs = units([(n, f'as_u32({e})' if t == 'float' else f'(uint32_t)(uintptr_t)({e})' if t.endswith('*') else e)
+        pairs = units([(n, f'as_u32({e})' if t == 'float' else number(e, ptrs) if t.endswith('*') else e)
                        for (n, e), t in zip(pairs, types, strict=True)])
         names |= {n for n, _e in pairs}
         result = 'as_f32(' if m.group(1) == 'float' else f'(({m.group(1)})'
@@ -372,8 +381,15 @@ def one(src, opt, out, decompiler, cgt, nvec):
     structs = common.struct_defs(dec.values())
     body, names = through_pointers('\n'.join(on_host(dec[v]) for v in sorted(dec)))
     rt_args, rt_call = dispatch(sigs, names)
+    # the program's stack, where a frame's address escapes:
+    # in MEM, where the frames kept in memory are (c28x_mem.h), growing up
+    # (and the globals mirroring callee-saved registers, --no-object-bounds)
+    stack_c = os.path.join(d, 'dec', 'stack.c')
+    shared = ('\nvolatile uint32_t stack_sp = 0x400;\n'
+              + ''.join(l + '\n' for l in open(stack_c).read().splitlines() if re.match(r'^volatile \w+ reg_\w+;$', l))
+              if os.path.exists(stack_c) else '')
     open(os.path.join(d, 'dec.c'), 'w').write(
-        f'#include "{common.FWDEC}"\n#include "c28x_mem.h"\n' + structs + rt_args + '\n'.join(sigs) + '\n\n' + body + rt_call)
+        f'#include "{common.FWDEC}"\n#include "c28x_mem.h"\n' + structs + rt_args + '\n'.join(sigs) + '\n\n' + body + rt_call + shared)
     got = {funcs.get(v, '?') for v, t in dec.items() if '/* Assembly' in t}
     if got != common.must_be_assembly(text):
         return fail('form', f'printed as assembly: {", ".join(sorted(got)) or "nothing"}')
@@ -468,7 +484,9 @@ def main():
     a = ap.parse_args()
     if not os.path.exists(os.path.join(a.cgt, 'bin', 'cl2000')):
         sys.exit("no cl2000: give --cgt DIR (nix build .#c2000-cgt) or $C2000_CGT")
-    files = a.files or common.corpus('') + common.corpus('c28x')
+    # (not a variadic program: the reference is clang's for the MSP430 run on
+    # the host, and a va_list is not the same on both)
+    files = a.files or [f for f in common.corpus('') + common.corpus('c28x') if '<stdarg.h>' not in open(f).read()]
     # (TI's fpu32 computes doubles in software)
     files = [f for f in files if not common.needs_doubles(open(f).read())]
     files = [os.path.abspath(f) for f in files]

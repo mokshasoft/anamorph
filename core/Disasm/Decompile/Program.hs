@@ -27,14 +27,34 @@ module Disasm.Decompile.Program
   , Sig(..)
   , sigOf
   , callersOf
+  , pShared
+  , Bounds(..)
+  , objectBounds
   , buildProgram
+  , buildProgramB
+  , progFails
+  , progSigsU
+  , slotTables
+  , slotTableOf
   , paramsOf
   ) where
 
+import           Anamorph.Flow.FixCall (isSlot)
+import qualified Anamorph.Flow.Frame.Slots as AS (outTargets, progSlotsOk, reachedOk)
+import qualified Anamorph.Flow.Frame.Slots.Room as AR (frameTab, progRoomOk)
+import qualified Anamorph.Flow.Frame.Slots.Widths as AW
+  ( regionsVersion
+  , retsIn
+  , retsPlainIn
+  , sigsIn
+  )
+import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
+import qualified Anamorph.IR.Expr as UE (Reg)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
+import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
-import           Data.Maybe (listToMaybe)
+import           Data.Maybe (isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -51,6 +71,7 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
+import           Disasm.Decompile.Bridge (blockU, convB, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
   , CfgStmt(succsOf)
@@ -59,20 +80,27 @@ import           Disasm.Decompile.CFG
   , liftFunction
   )
 import           Disasm.Decompile.Flow
-  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcUnit)
+  ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
   , dse
   , expandLive
   , liveIn
   , liveness
+  , modelCfgA
   , predMap
+  , someRegOf
   , stmtNames
   , termRegs
   )
 import           Disasm.Decompile.Frame
-  ( Frame(frAtEntry, frBlocks, frIncoming, frLocals, frSlots)
+  ( Frame
+        ( frAtEntry, frBlocks, frBlocksU, frEscaped, frIncoming, frLocals, frRewritten,
+          frSlotCheck, frSlots )
   , OnStack(OnStack)
+  , argEscapes
   , framePass
+  , slotName
+  , stackArg
   , stackResults
   )
 import           Disasm.Decompile.Propagate (propagateAll)
@@ -82,8 +110,10 @@ import           Disasm.IR
   ( Handler(hdReturn, hdVector)
   , RegModel
         ( rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCodeBits, rmCodePtr, rmFloatReg,
-          rmHandler, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs, rmSP, rmVirtual )
+          rmHandler, rmLinkReg, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs,
+          rmSP, rmStackDown, rmVirtual )
   , callClobbers
+  , callPushes
   , pairSecond
   , rmIO
   , rmOverlaps
@@ -99,6 +129,7 @@ import           Disasm.IR.Typed
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
   , SomeExpr(SomeExpr)
+  , SomeReg(SomeReg)
   , Stmt(Call, Comment, Goto, Intrinsic, Ret, Set, Store, Todo)
   , regsOf
   , someBits
@@ -115,7 +146,36 @@ data Program = Program
   , pKept  :: M.Map Word64 [String]   -- ^ caller-save registers that a caller in code
                                       --   no known function contains reads after
                                       --   calling it, as they were: it leaves them alone
+  , pReached :: S.Set Word64          -- ^ the functions whose frame is reached from
+                                      --   outside it: its address escapes, or a
+                                      --   callee's does (whose stack pointer is made
+                                      --   of its own). Their frames are on the shared
+                                      --   stack, laid out as the machine's
+  , pWhy :: M.Map Word64 String       -- ^ for each of pReached, why (its comment)
+  , pRaw :: S.Set Word64              -- ^ those of pReached printed as the theorem
+                                      --   keeps them: no premise that a pointer
+                                      --   stays in its object ('Bounds')
+  , pPassesInMemory :: S.Set Word64   -- ^ the functions that call, or may call through
+                                      --   a pointer, one that an address of its incoming
+                                      --   arguments escapes from (`va_arg`): what they
+                                      --   pass it on the stack is in their frame only,
+                                      --   not among the call's C arguments
   } deriving (Eq, Read, Show)
+
+-- | Whether a pointer into a frame is taken to stay in its object (the
+-- default, an ABI premise in formal/TRUSTED.md), and the
+-- stack walkers (functions that read frames not their own: unwinders,
+-- @backtrace@, context switches), whose callers break it.
+data Bounds = Bounds
+  { bdStrict  :: Bool              -- ^ @--no-object-bounds@: no frame whose address
+                                   --   escapes is taken by step 3; it and its callers
+                                   --   are on the shared stack, as the theorem keeps them
+  , bdWalkers :: S.Set Word64      -- ^ the stack walkers, by address
+  } deriving (Eq, Show)
+
+-- | The default: the premise, no walker known.
+objectBounds :: Bounds
+objectBounds = Bounds False S.empty
 
 data Sig = Sig
   { sigParams   :: [String]        -- ^ argument registers, in order
@@ -140,16 +200,174 @@ data Sig = Sig
 data Evidence = Seen | Possible
 
 -- | A function's signature, if it is one of the program's.
+-- | The signatures as the semantics reads them (the configuration's,
+-- propagation's): each function's parameter registers.
+progSigsU :: RegModel -> Program -> [(Integer, [UE.Reg])]
+progSigsU rm prog = [ (toInteger g, [ regU r | n <- sigParams sg, SomeReg r <- [someRegOf rm n] ]) | (g, sg) <- M.toList (pSigs prog) ]
+
+-- | The slots each function's code may name, with their widths in bits
+-- (the Agda's table, Frame/Slots/Room.agda): its own stack arguments and
+-- results, and its callees'; and a call's depth argument, `@sp`, of 64
+-- bits (Frame/Sp.agda's atSpArg). Data, not trusted: Decompile.hs checks each
+-- function's versions against it (slotsAt), the program check the calls
+-- of the functions of (1) (progRoomOk).
+slotTables :: RegModel -> Program -> (Word64 -> Frame) -> [(Integer, [(String, Integer)])]
+slotTables rm prog frameOf = [ (toInteger g, slotTableOf rm prog g (frameOf g)) | g <- S.toList (pFuncs prog) ]
+
+-- | A function's table of its slots' widths (untrusted data:
+-- Frame/Slots/Room.agda checks the function's versions against it, and
+-- the program's calls): the stack pointer's, each slot the frame's
+-- versions name at its width ('AR.frameTab', a call through a pointer's
+-- too), and the slots of its own and its callees' signatures.
+slotTableOf :: RegModel -> Program -> Word64 -> Frame -> [(String, Integer)]
+slotTableOf rm prog g fr = ("@sp", 64) : nub (AR.frameTab machs vs ++ concatMap slotsOf (g : M.findWithDefault [] g (pCalls prog)))
+  where
+    slotsOf h = [ (n, toInteger b) | Just s <- [sigOf prog h], (c, b) <- sigStack s ++ sigLeft s, let n = stackArg (slotName rm c), isSlot n ]
+    vs = AW.regionsVersion (maybe [] (\(_, _, (gs, _, _)) -> gs) (frSlotCheck fr)) : frRewritten fr : map (map blockU) [frAtEntry fr, frBlocks fr]
+    machs = [ regU r | SomeReg r <- M.elems (rmRegs rm) ]
+
 sigOf :: Program -> Word64 -> Maybe Sig
 sigOf p f = M.lookup f (pSigs p)
+
+-- | The program's stack is the shared stack.
+pShared :: Program -> Bool
+pShared = not . S.null . pReached
 
 -- | The functions that call this one by its address.
 callersOf :: Program -> Word64 -> [Word64]
 callersOf p f = [ c | (c, gs) <- M.toList (pCalls p), f `elem` gs, c /= f ]
 
-buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs
+-- | The names no region of (1) may have (the Agda's check, step 3's
+-- link): the register model's, and the convention's registers.
+checkNames :: RegModel -> Int -> [String]
+checkNames rm unitBits = AC.modelNames (modelCfgA rm unitBits) ++ maybe [] pure (rmSP rm) ++ maybe [] pure (rmLinkReg rm)
+                         ++ rmModes rm ++ map fst (rmModesAtCalls rm)
+
+-- | The program's check (the Agda's progSlotsOk, the theorem's okP) of
+-- the functions as they are printed: each function's code after
+-- framePass's first two steps ('frBlocksU', the theorem's third version)
+-- and, where step 3 takes its frame (not reached), its regions and lists.
+-- Which parts of it fail (none: it passes), for the comment of a frame put
+-- on the shared stack because of it.
+progFails :: Isa -> Semantics -> Program -> (Word64 -> Frame) -> [String]
+progFails isa sem prog frameOf =
+  [ "the calls' slots" | not (AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) (checkNames rm unitBits) fs) ]
+    ++ [ "the room of the frames" | not (AR.progRoomOk (toInteger unitBits) (rmStackDown rm) (slotTables rm prog frameOf) fs) ]
+    ++ [ "the signatures' registers" | not (AW.sigsIn ns (progSigsU rm prog)) ]
+    ++ [ "the results' registers" | not (AW.retsIn ns rets) ]
+    ++ [ "results in the stack pointer" | not (AW.retsPlainIn (maybe [] (rmOverlaps rm) (rmSP rm)) rets) ]
   where
+    ns = checkNames rm unitBits
+    fs = [ fn f | f <- S.toList (pFuncs prog) ]
+    rets = [ maybe [] sigRets (sigOf prog f) | f <- S.toList (pFuncs prog) ]
+    rm = semRegs sem
+    unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
+    fn f = let fr = frameOf f
+           in (toInteger f, (frBlocksU fr, case frSlotCheck fr of
+                                             Just (_, _, (gs, so, _)) | f `S.notMember` pReached prog -> Just (gs, so)
+                                             _ -> Nothing))
+
+buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
+buildProgram = buildProgramB objectBounds
+
+-- | 'buildProgram' with the premise of object bounds given.
+buildProgramB :: Bounds -> Isa -> Semantics -> Image -> [Word64] -> Program
+buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached why raw inMemory
+  where
+    inMemory = let walked = S.fromList [ f | f <- M.keys blocksOf, argEscapes rm unitBits f (framedAt f) ]
+               in S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` walked) gs ]
+                    `S.union` S.fromList [ f | f <- M.keys blocksOf, any (`S.member` walked) (outsOf f) ]
+                    `S.union` (if any (`S.member` walked) (S.toList pointedTo) then indirect else S.empty)
+    -- (printed as the theorem keeps them: with --no-object-bounds every
+    -- frame of the shared stack, else a stack walker's callers)
+    raw = if bdStrict bounds then reached else S.filter walks reached
+    walks f = any (`S.member` bdWalkers bounds) (M.findWithDefault [] f calls)
+    -- (a frame whose address escapes seeds the closure where the premise
+    -- does not hold: --no-object-bounds, or its function calls a walker)
+    noBounds f = walks f || (bdStrict bounds && frEscaped (framedAt f))
+    -- (seeded by the program's own functions, those it prints: a function
+    -- only found by the analysis is outside the output program, an
+    -- external call at the convention's boundary, whatever its frame)
+    -- closed under callers, by address or through a pointer (a call
+    -- through one may reach any function whose address is taken: step 3's
+    -- link, 4), and checked so by the Agda (if not, every frame is the
+    -- shared stack's)
+    -- (seeded too by a function whose calls' slots fail the program's
+    -- check: a callee's own slots not among those it passes and takes back,
+    -- step 3's link; checked again of the functions left, every frame the
+    -- shared stack's if not)
+    -- (and by a function that jumps out, a tail call, and its targets:
+    -- step 3's link, only of (2) to (2); outOk in the check)
+    -- (a frame whose address escapes is a seed only where an address of
+    -- its incoming arguments does, `va_start` or `&param`: under the
+    -- premise that a pointer stays in its object no other
+    -- reaches its callers' frames, and step 3 takes such a frame, its
+    -- saves and incoming slots its only regions)
+    closure = let r0 = grow (S.union (S.fromList [ f | f <- M.keys blocksOf, f `elem` extra
+                                                     , argEscapes rm unitBits f (framedAt f) || not (slotsOkAt ownAll noCheck f) || noBounds f ])
+                                     (S.fromList [ f | f <- M.keys blocksOf, not (null (outsOf f)) ]))
+                  ownIn r' e = if fromInteger e `S.member` r' then [] else ownAll e
+                  inR r' e = fromInteger e `S.member` r' || noCheck e
+                  -- (to a fixpoint: a function whose check fails against
+                  -- those reached so far is reached too, and its callers)
+                  fixR r' = let r'' = grow (S.unions [ r', S.fromList [ f | f <- M.keys blocksOf, f `S.notMember` r'
+                                                                          , not (slotsOkAt (ownIn r') (inR r') f) || ownCalled2 r' f ]
+                                                     , S.fromList [ t | f <- S.toList r', t <- outsOf f, t `M.member` blocksOf ] ])
+                            in if r'' == r' then r' else fixR r''
+              in fixR r0
+    reached = let r = closure
+              in if AS.reachedOk (toInteger unitBits) (rmStackDown rm) [ (toInteger f, map toInteger gs) | (f, gs) <- M.toList calls ] (map toInteger (S.toList indirect))
+                                 (map toInteger (S.toList pointedTo)) (map toInteger (S.toList r))
+                    && AS.progSlotsOk (toInteger unitBits) (rmStackDown rm) (callPushes rm . convB) modelNs [ progFn r f | f <- M.keys blocksOf ]
+                   then r else M.keysSet blocksOf
+    -- why each function is on the shared stack, for its comment: the first
+    -- reason of the closure's that holds
+    why = M.fromList [ (f, reason f) | f <- S.toList reached ]
+    reason f
+      | reached /= closure = "the program's check of the closure failed"
+      | f `elem` extra && argEscapes rm unitBits f (framedAt f) = "an address of its incoming arguments escapes"
+      | f `elem` extra && not (slotsOkAt ownAll noCheck f) = "its stack slots fail the check"
+      | f `elem` extra && walks f = "it calls a stack walker"
+      | f `elem` extra && noBounds f = "its frame's address escapes (no object bounds assumed)"
+      | not (null (outsOf f)) = "it jumps out of itself"
+      | any (`S.member` reached) (M.findWithDefault [] f calls) = "it calls a function on the shared stack"
+      | ownCalled2 reached f = "one on the shared stack calls it with stack slots"
+      | otherwise = "its calls' slots fail the check, or it calls through a pointer"
+    -- a function with slots of its own (stack arguments it reads, results
+    -- it leaves) called by one of (2), or by one through a pointer: of (2)
+    -- too (step 3's link, D10: such a caller passes no slot and reads what
+    -- the callee leaves in memory)
+    ownCalled2 r' f = not (null (ownAll (toInteger f)))
+                      && (any (two r') [ g | (g, gs) <- M.toList calls, f `elem` gs ] || any (two r') (S.toList indirect))
+    two r' g = g `S.member` r' || noCheck (toInteger g)
+    -- (a call through a pointer may reach any function of the program:
+    -- pointedTo is the analysis's, not trusted here)
+    slotsOkAt own isC2 f = maybe True (\(chk, _, _) -> chk (map toInteger (M.keys blocksOf)) own isC2) (frSlotCheck (framedAt f))
+    -- a function of the program the proved rewrite does not take (of (2)
+    -- whatever the closure: a call through a pointer passes it no slot)
+    noCheck e = case justKey (fromInteger e) of
+      Just f -> isNothing (frSlotCheck (framedAt f))
+      Nothing -> False
+    ownAll e = maybe [] (\(_, o, _) -> o) (frSlotCheck =<< fmap framedAt (justKey (fromInteger e)))
+    -- the names no region of (1) may have (the Agda's check, step 3's
+    -- link): the register model's, and the convention's registers
+    modelNs = checkNames rm unitBits
+    -- the program's check (the Agda's, progSlotsOk) of a choice: each
+    -- function's blocks, and its regions and lists if of (1)
+    progFn r f = let fr = framedAt f
+                 in case frSlotCheck fr of
+                      Just (_, _, (gs, so, bsA)) -> (toInteger f, (bsA, if f `S.member` r then Nothing else Just (gs, so)))
+                      Nothing -> (toInteger f, (frBlocksU fr, Nothing))
+    justKey f = if f `M.member` blocksOf then Just f else Nothing
+    -- where a function's run jumps out to (the check's blocks)
+    outsOf f = [ fromInteger t :: Word64 | t <- AS.outTargets (toInteger unitBits) (rmStackDown rm) (toInteger f) (fst (snd (progFn S.empty f))) ]
+    grow r = let r' = S.unions [ r, S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` r) gs ]
+                               , if any (`S.member` r) pointedTo then indirect else S.empty ]
+             in if r' == r then r else grow r'
+    -- the functions that call through a pointer
+    indirect = S.fromList [ f | (f, bs) <- M.toList blocksOf, or [ True | b <- bs, Call t _ _ _ <- bStmts b, notConst t ] ]
+    notConst :: Expr w -> Bool
+    notConst e = case e of { Const _ -> False; _ -> True }
     -- what a caller reads after a call that the callee does not change, at
     -- the calls in code no known function contains (code only reached
     -- through a pointer, say): such a caller is not printed, so the check of
@@ -349,6 +567,10 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
 
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
     blocksOf = M.fromList [ (f, functionCode isa sem funcs img f) | f <- S.toList funcs ]
+    -- each function's frame, given what all of them take: asked for many
+    -- times below, worked out once
+    framedAt f = M.findWithDefault (frameWith taken f) f frameTable
+    frameTable = ML.fromList [ (f, frameWith taken f) | f <- M.keys blocksOf ]
     frameWith (ps, ss) f = framePass (if f `S.member` leavesRare then rm else rm { rmRareRets = [] }) unitBits (calleeSlots ss) (M.findWithDefault [] f onStack) f
                        (map (withoutFillers ps) (annotateCalls rm (fmap (map fst) . (`M.lookup` ps)) (`M.lookup` clobbers) leavesOf (M.findWithDefault [] f blocksOf)))
 
@@ -367,7 +589,10 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
 
     calleeSlots ss (SomeExpr t) = case t of
       Const g -> OnStack (M.findWithDefault [] (fromInteger g) ss) (M.findWithDefault [] (fromInteger g) onStack)
-      _       -> OnStack [] []
+      -- (a call through a pointer: what any function of the program reads
+      -- and leaves, at each offset the widest)
+      _       -> OnStack (widestAt (concat (M.elems ss))) (widestAt (concat (M.elems onStack)))
+    widestAt xs = M.toList (M.fromListWith max xs)
     onStack = stackResults rm unitBits plainFrames
     plainFrames = M.mapWithKey (\f bs -> frAtEntry (framePass rm unitBits (const (OnStack [] [])) [] f bs)) blocksOf
     -- Functions that change stacks return to somebody else's caller, if to
@@ -537,7 +762,7 @@ buildProgram isa sem img extra = Program funcs sigs (M.map (filter (`S.member` f
     -- can come from a function called last, a few calls deep
     leavesFloat = foldr (\_ m -> M.mapMaybe (floatResult rm unitBits (`M.lookup` m)) blocksOf) M.empty [1 .. 4 :: Int]
     firstResult f = maybe (take 1 (rmRetRegs rm)) pure (M.lookup f leavesFloat)
-    framed = M.mapWithKey (\f _ -> frBlocks (frameWith taken f)) blocksOf
+    framed = M.mapWithKey (\f _ -> frBlocks (framedAt f)) blocksOf
     -- the functions with callers that no direct call shows: their address is a
     -- constant in the code, or a word of the image (a table of handlers)
     pointedTo = S.fromList (ptrs ++ [ f | v <- constants ++ stored, Just f <- [M.lookup v byPointer] ])
@@ -726,7 +951,7 @@ paramsOf cfg notGiven full entry bs =
 -- not).
 paramCfg :: Evidence -> RegModel -> Int -> [String] -> Bool -> Maybe (S.Set String) -> [TBlock] -> LiveCfg
 paramCfg ev rm unitBits result pointed callersRead bs = LiveCfg
-  { lcRm = rm, lcAll = possibly (S.fromList (usualArgs rm)), lcAtRet = \as -> S.union atReturn (S.fromList (map someName (concat [ regsOf e | Arg _ e <- as ])))
+  { lcRm = rm, lcSigs = [], lcAll = possibly (S.fromList (usualArgs rm)), lcAtRet = \as -> S.union atReturn (S.fromList (map someName (concat [ regsOf e | Arg _ e <- as ])))
   , lcCallRd = const S.empty
   , lcResults = \_ _ -> [], lcUnit = unitBits }
   where
@@ -754,7 +979,7 @@ leftUnused rm unitBits bs r = not saved && or [ True | b <- bs, left (bStart b) 
     saved = or [ True | b <- take 1 bs, let entering = takeWhile (not . sets) (bStmts b)
                       , Store a (RegE v) <- entering, regName v `elem` parts, any (`elem` names a) (rmSP rm) ]
     sets s = case s of { Set v _ -> regName v `elem` parts; Call{} -> True; _ -> False }
-    liveOut = liveness LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (M.keysSet (rmRegs rm) S.\\ S.fromList parts)
+    liveOut = liveness LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const (M.keysSet (rmRegs rm) S.\\ S.fromList parts)
                                , lcCallRd = const (S.singleton r), lcResults = \_ _ -> [], lcUnit = unitBits } bs
     left a w [] = w && not (any (`S.member` M.findWithDefault S.empty a liveOut) parts)
     left a w (s : ss) = case s of
@@ -797,7 +1022,7 @@ leavesPair rm unitBits ofCallee bs = case rmPair rm of
     withoutFlags = [ b { bStmts = [ s | s <- bStmts b, not (setsFlag s) ] } | b <- bs ]
     setsFlag s = case s of { Set f _ -> rmVirtual rm (regName f); _ -> False }
     -- without the flags nobody tests
-    tested = dse LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (S.filter (not . rmVirtual rm) (M.keysSet (rmRegs rm)))
+    tested = dse LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const (S.filter (not . rmVirtual rm) (M.keysSet (rmRegs rm)))
                          , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits } bs
     -- after the call, nothing but the restoring of registers; or the second
     -- register written and not read again (flags aside, as above: those
@@ -844,7 +1069,7 @@ floatResult rm unitBits ofCallee bs0 = case filter (rmFloatReg rm) (rmRetRegs rm
       Call (Const g) _ _ _ -> ofCallee (fromInteger g) /= Nothing
       _ -> False
     -- without what is dead (flags nobody tests)
-    bs = dse LiveCfg { lcRm = rm, lcAll = S.empty, lcAtRet = const (S.fromList (concatMap (rmOverlaps rm) (rmRetRegs rm)))
+    bs = dse LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const (S.fromList (concatMap (rmOverlaps rm) (rmRetRegs rm)))
                      , lcCallRd = const S.empty, lcResults = \_ _ -> [], lcUnit = unitBits } bs0
     byStart = M.fromList [ (bStart b, b) | b <- bs ]
     preds = predMap bs

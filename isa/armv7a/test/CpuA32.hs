@@ -374,6 +374,16 @@ byOffsets = either (const []) liftInsn (isaDecode isa img 0x1010)
     bytes = M.fromList (zip [0x1000 ..] (concatMap le code) ++ zip [0x1030 ..] (le 0x1100) ++ zip [0x1100 ..] [0, 2, 1, 0])
     img = Image { imgSpans = [(0x1000, 0x104)], imgRead = \a -> fromIntegral <$> M.lookup a bytes }
 
+-- | clang's switch in a loop, by a table of addresses: the first and the
+-- third case go back, before the jump; the table ends at the second's code.
+byAddresses :: [Stmt]
+byAddresses = either (const []) liftInsn (isaDecode isa img 0x1010)
+  where
+    words' = [ 0xe320f000, 0xe320f000, 0xe320f000, 0xe28f1000, 0xe791f100   -- add r1, pc, #0; ldr pc, [r1, r0, lsl #2]
+             , 0x1000, 0x1024, 0x1008, 0x1028, 0x1004 ]                       -- (the last: code that looks like a case)
+    bytes = M.fromList (zip [0x1000 ..] (concatMap le words'))
+    img = Image { imgSpans = [(0x1000, 0x30)], imgRead = \a -> fromIntegral <$> M.lookup a bytes }
+
 -- | What jumps, by the statements it lifts to: the instruction set is part
 -- of the target (bit 0: Thumb), as BX, BLX and a load of the pc have it.
 propJumps :: Property
@@ -392,6 +402,7 @@ propJumps = conjoin
   , shape 0x0a000000 ["if " ++ showHex (codeAt + 8) ""] -- beq: a branch on the condition
   , shape 0x112fff1e ["if " ++ showHex (codeAt + 4) "", "ret"]  -- bxne lr: jumped over when false
   , counterexample "a jump by a table of byte offsets" (map kind byOffsets === ["switch 1018 101c 1020"])
+  , counterexample "a jump by a table of addresses, some before it" (map kind byAddresses === ["switch 1000 1024 1008 1028"])
     -- (not to the CPU: the oracle's own stack)
   , counterexample "push {sp, lr}: sp as it was before" $
       let ss = maybe [] (map wrapped . liftInsn) (insnOf (Case 0xe92d6000 [] 0 []))

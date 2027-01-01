@@ -1,0 +1,85 @@
+/* Copyright (C) 2026 Jonas Claeson
+ * SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Pattern: functions that take one stack slot at different widths, called
+ * from one function: its frame in variables, its frame's address given
+ * away, and through a pointer with locals live across the call */
+#include <stdint.h>
+
+#define NOINLINE __attribute__((noinline))
+
+uint32_t seen;
+
+NOINLINE uint32_t word(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g)
+{
+    seen = a;
+    return a ^ b ^ c ^ d ^ (e * 3u) ^ (f * 7u) ^ g;
+}
+
+NOINLINE uint32_t halves(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint16_t e, uint16_t f, uint16_t g)
+{
+    seen = b;
+    return a + b + c + d + e * 5u + f + g * 9u;
+}
+
+NOINLINE uint32_t byte(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int8_t e, uint8_t f, int8_t g)
+{
+    seen = c;
+    return a - b - c - d - (uint32_t)e - f - (uint32_t)g;
+}
+
+NOINLINE void fill(uint32_t *p, uint32_t v)
+{
+    uint16_t i;
+    for (i = 0; i < 4; i++)
+        p[i] = v * i;
+}
+
+uint32_t t_plain(uint32_t a, uint32_t b)
+{
+    return word(a, b, 1, 2, a * b, a, b) + halves(b, a, 3, 4, (uint16_t)(a >> 3), (uint16_t)b, 9)
+         + byte(a, a, b, b, (int8_t)(a + b), (uint8_t)a, 5);
+}
+
+/* (its own argument in the slot too) */
+NOINLINE uint32_t own(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint16_t e)
+{
+    return word(a, b, c, d, a * b + e, c, d) + halves(b, a, c, d, e, (uint16_t)b, (uint16_t)c);
+}
+
+uint32_t t_own(uint32_t a, uint32_t b, uint32_t c, uint16_t d)
+{
+    return own(a, b, c, a ^ c, d);
+}
+
+uint32_t t_escaped(uint32_t a, uint32_t b)
+{
+    uint32_t q[4];
+    fill(q, a);
+    return word(a, b, q[b & 3], 2, q[a & 3], b, a) + halves(b, q[1], 3, 4, (uint16_t)q[2], (uint16_t)b, 1)
+         + byte(a, a, b, b, (int8_t)q[3], 2, (int8_t)a);
+}
+
+/* (through a pointer one argument on the stack, at two widths) */
+NOINLINE uint32_t one_word(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e)
+{
+    seen = d;
+    return (a ^ b) + (c ^ d) + e * 3u;
+}
+
+NOINLINE uint32_t one_half(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint16_t e)
+{
+    seen = a;
+    return (a + b) ^ (c + d) ^ (e * 5u);
+}
+
+uint32_t (*const words[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) = { one_word, one_word };
+uint32_t (*const narrow[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint16_t) = { one_half, one_half };
+
+uint32_t t_pointer(uint32_t a, uint32_t b)
+{
+    uint32_t q[4], r;
+    fill(q, b);
+    r = words[a & 1](a, b, q[1], q[2], q[3]);
+    r += narrow[b & 1](b, a, 3, 4, (uint16_t)(a >> 3));
+    return r + q[b & 3] + q[a & 3] * 3u;
+}

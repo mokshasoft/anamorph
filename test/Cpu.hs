@@ -82,9 +82,14 @@ cpuTests = withResource buildOracle removeFile $ \getExe ->
 buildOracle :: IO FilePath
 buildOracle = do
   tmp <- getTemporaryDirectory
-  (exe, h) <- openTempFile tmp "x86-oracle"
+  -- (a name from a closed tag file; the program's own path is never opened
+  -- here, so no descriptor of ours, inherited by a process another test
+  -- spawns, keeps it open for writing: running it would fail as busy)
+  (tag, h) <- openTempFile tmp "x86-oracle"
   hClose h
+  let exe = tag ++ ".bin"
   callProcess "cc" ["-O1", "-o", exe, "test/cpu/oracle.c"]
+  removeFile tag
   pure exe
 
 xmmHalves :: [String]

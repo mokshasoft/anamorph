@@ -72,7 +72,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- mpy acc,al,#100; mov al,t
   , check "MPY ACC,loc16,#16bit leaves the operand in T" [0x34A9, 100, 0x92AC] ["0xffff0000) | AL;"] ["TODO", "T"]
     -- add al,ah; movb ah,#0; movb al,#0; movb al,#1,his
-  , check "an addition sets the carry that HIS reads" [0x94A8, 0x9B00, 0x9A00, 0x56B7, 0x01A9] ["cmp_c = ((AL + AH) & 0xffff) < AL;"] ["TODO"]
+  , check "an addition sets the carry that HIS reads" [0x94A8, 0x9B00, 0x9A00, 0x56B7, 0x01A9] ["cmp_c_ = (uint16_t)((uint32_t)AL + AH) < AL;"] ["TODO"]
     -- setc c (clrc c); movb acc,#k; and the instruction
   , check "ROL takes the carry from before it" [0x3B08, 0x0203, 0xFF53] ["return 7;"] ["TODO"]
   , check "ROR takes the carry from before it" [0x3B08, 0x0202, 0xFF52] ["return 0x80000001;"] ["TODO"]
@@ -97,9 +97,11 @@ c28xFunctionTests = testGroup "whole C28x functions"
       [(0, [0xFE04, 0x1E42, 0xA844, 0x00FD, 0x8020, 0xFE84]), (0x20, [0x0642, 0x7620])] ["/*stk_m2*/ ACC)"] ["TODO", "XAR4)"]
     -- addb sp,#2; movl *-sp[2],acc; lcr 0x3d8020; movl acc,*-sp[2]; subb sp,#2;
     -- lretr. There: movl acc,*-sp[4]; lsl acc,#1; movl *-sp[4],acc; movb acc,#0
+    -- (the proved check takes no result back in a call's slots, its (c):
+    -- the frame is the shared stack's, the slot passed and read back)
   , checkAt "a result in the slot the argument came in"
       [(0, [0xFE02, 0x1E42, 0x767D, 0x8020, 0x0642, 0xFE82]), (0x20, [0x0644, 0xFF30, 0x1E44, 0x0200])]
-      ["= sub_3d8020(/*stk_m4*/ ACC)"] ["TODO", "return ACC;"]
+      ["got_m4 = sub_3d8020(/*stk_m4*/ *(uint32_t *)(sp0));", "*(uint32_t *)(sp0) = got_m4;"] ["TODO"]
     -- addul p,*-sp[4]; addcl acc,*-sp[6]; lretr (no caller is known)
   , check "a 64-bit sum is returned whole: the carry is no use of its low half" [0x5657, 0x0044, 0x5640, 0x0046]
       ["uint64_t sub_3d8000("] ["TODO"]
@@ -142,7 +144,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- The FPU (SPRUHS1). movz ar6,al; rptb end,ar6; mov32 r0h,*xar4; mpyf32
     -- r0h,r1h,r0h; nop; addf32 r0h,#1.0,r0h; nop; mov32 *xar4++,r0h
   , check "a repeat block is a loop" [0x88A9, 0xB50A, 0x00A6, 0xE2AF, 0x00C4, 0xE700, 0x0008, 0x7700, 0xE88F, 0xE000, 0x7700, 0xE203, 0x0084]
-      ["do {", "(R1H * (*XAR4)) + 1.0f;", "XAR4 = XAR4 + 1;", "while (RC != 0);"] ["TODO", "goto"]
+      ["do {", "(R1H * *XAR4) + 1.0f;", "XAR4 = XAR4 + 1;", "while (RC != 0);"] ["TODO", "goto"]
     -- lcr 0x3fb510, whose second word would be an rptb; nops
   , check "an operand that looks like RPTB repeats nothing" (0x767F : 0xB510 : replicate 0x12 0x7700) ["sub_3fb510("] ["TODO", "RC", "do {"]
     -- rptb with an instruction across the end of its block

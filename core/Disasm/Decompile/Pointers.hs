@@ -20,6 +20,7 @@ module Disasm.Decompile.Pointers
   , Solved
   , solve
   , fromNotes
+  , structName
   ) where
 
 import           Data.List (sortOn)
@@ -154,7 +155,8 @@ structName p = "s_" ++ case p of
   Global a -> showHex a ""
   Var f v  -> showHex f ("_" ++ v)
   Result f -> showHex f "_ret"
-  Field q o -> drop 2 (structName q) ++ "_f" ++ showHex o ""
+  -- (before what the pointer points at, too)
+  Field q o -> drop 2 (structName q) ++ (if o < 0 then "_m" else "_f") ++ showHex (abs o) ""
 
 -- | What a person says a pointer points at.
 fromNotes :: String -> Struct -> Layout

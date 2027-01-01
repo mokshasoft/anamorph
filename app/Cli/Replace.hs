@@ -16,8 +16,9 @@ import           Cli.Analysis (Analysed(anImage, anIsa, anProgram))
 import           Control.Monad (filterM, forM_, when)
 import qualified Data.ByteString as BS
 import           Data.Char (isSpace)
-import           Data.List (intercalate)
+import           Data.List (dropWhileEnd, intercalate)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (fromMaybe, isJust)
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Checksum
@@ -30,7 +31,7 @@ import           Disasm.Checksum
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Build(Build, blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(bdJump, bdSteps)
+  , Builder(bdHint, bdJump, bdSteps)
   , Endian(BigEndian, LittleEndian)
   , Image(imgRead)
   , Isa(isaBuild, isaEndian, isaSem, isaUnit)
@@ -38,7 +39,7 @@ import           Disasm.Core
   )
 import           Disasm.Decompile
   ( Form(AsC)
-  , Printed(prEntry, prName, prProto, prVia)
+  , Printed(prEntry, prInImage, prName, prProto, prVia)
   , declaredPointers
   , decompileFrom
   , functionsOf
@@ -89,16 +90,20 @@ replace an file base copies sums notes o = do
       functions = [ (n, a, True) | a <- functionsOf prog, a /= orEntry o, n <- maybe id (:) (given a) ["sub_" ++ hex a], n `S.member` names ]
       globals = M.toList (M.fromList [ (n, fromInteger a) | n <- S.toList names ++ [ n | g <- M.elems (nGlobals notes), Just n <- [gnName g], n `S.member` names ]
                                                          , Right (Global a) <- [resolve notes n] ])
-      build b entry at = do
+      build b entry text at = do
         createDirectoryIfMissing True work
+        -- (its lines are the source's, and so are its includes)
+        own' <- makeAbsolute (work </> "source.c")
+        when (isJust text) $ writeFile own' ("#line 1 \"" ++ path ++ "\"\n" ++ fromMaybe "" text)
         old <- doesFileExist (work </> "out")
         when old $ removeFile (work </> "out")
-        let (fs, steps) = bdSteps b Build { blSource = path, blFlags = flags, blEntry = entry, blAt = at
+        let (fs, steps) = bdSteps b Build { blSource = if isJust text then own' else path
+                                          , blFlags = [ "-I" ++ takeDirectory path | isJust text ] ++ flags, blEntry = entry, blAt = at
                                           , blSymbols = functions ++ [ (n, a, False) | (n, a) <- globals ] }
         forM_ fs $ \(n, t) -> writeFile (work </> n) t
         ran <- runAll work steps
         case ran of
-          Left e   -> pure (Left e)
+          Left e   -> pure (Left (fromMaybe e (bdHint b e)))
           Right () -> do
             out <- BS.readFile (work </> "out")
             -- (what the linker added: the compiler's helpers)
@@ -119,7 +124,18 @@ replace an file base copies sums notes o = do
         -- another prototype is compiled to pass them otherwise)
         sameProto entry [ p | p <- ps, prEntry p == orEntry o ]
         sameCallees sem ps
-        pure (b, entry)
+        written <- readAs entry [ p | p <- ps, prEntry p == orEntry o ]
+        pure (b, entry, written)
+      -- A frame that is a part of the program's stack (`stack_sp`) is an
+      -- array of its own here: the image has the machine's stack only.
+      readAs entry ours
+        | "stack_sp" `S.notMember` names = Right Nothing
+        | p : _ <- ours = case prInImage p of
+            Left why -> Left why
+            Right frame
+              | Just t <- withFrame entry frame source -> Right (Just t)
+              | otherwise -> Left (orSource o ++ ": it uses stack_sp, which no image has, and does not declare it in " ++ entry ++ " as the C printed of it does")
+        | otherwise = Right Nothing
       sameProto entry ours = case (defined entry source, [ q | p <- ours, l <- prProto p, Just q <- [defined (prName p) l] ]) of
         (Just theirs, mine : _)
           | theirs /= mine -> Left (orSource o ++ " defines " ++ shown entry theirs ++ ", and the image's is " ++ shown entry mine)
@@ -134,15 +150,15 @@ replace an file base copies sums notes o = do
                                     ++ [ plainProto (semRegs sem) n s | Just s <- [sigOf prog a] ] ] ]
   case checked of
     Left e -> pure (Left e)
-    Right (b, entry) -> do
-      here <- build b entry (orEntry o)
+    Right (b, entry, written) -> do
+      here <- build b entry written (orEntry o)
       case here of
         Left e -> pure (Left e)
         Right (new, added)
           | size new <= space -> write isa [(orEntry o, new)] added (what new ++ ", over the original (" ++ show space ++ ")")
           | Nothing <- orFree o -> pure (Left (what new ++ ", and there is room for " ++ show space ++ ": say where there is free space, --free ADDRESS:SIZE"))
           | Just (at, n) <- orFree o -> do
-              there <- build b entry at
+              there <- build b entry written at
               let jump = bdJump b (orEntry o) at
               case there of
                 Left e -> pure (Left e)
@@ -194,6 +210,25 @@ replace an file base copies sums notes o = do
       '-' : 'I' : d@(_ : _) -> ("-I" ++) <$> makeAbsolute d
       _ -> pure f
     hex n = showHex n ""
+
+-- | A C text where one function has a frame of its own: the lines of its
+-- definition that declare the program's stack, each changed to one line.
+-- Nothing if they are not there.
+withFrame :: String -> (String, String) -> String -> Maybe String
+withFrame entry (array, pointer) t = case break defines (lines t) of
+  (before, d : more) ->
+    let (body, after) = break (== "}") more
+    in (\b -> unlines (before ++ d : b ++ after)) <$> (one "stack_[];" array body >>= one "stack_sp;" pointer)
+  _ -> Nothing
+  where
+    defines l = entry `S.member` identifiers l && take 1 (reverse (trimmed l)) /= ";" && take 1 l `notElem` [" ", "#", "/"]
+    trimmed = dropWhileEnd isSpace
+    one what is ls = case break (declares what) ls of
+      (before, l : after) -> Just (before ++ (takeWhile isSpace l ++ is) : after)
+      _ -> Nothing
+    declares what l = case words (trimmed l) of
+      "extern" : ws@(_ : _) -> last ws == what
+      _ -> False
 
 -- | The text of a C file and of the files it includes with quotes, each
 -- found beside the file that includes it or in one of these directories.

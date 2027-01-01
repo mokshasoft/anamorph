@@ -22,7 +22,7 @@ import           Disasm.IR.Typed
   ( Expr(Logic, Not, Rel, Sel, SExt, Trunc)
   , LogOp(LAnd, LOr)
   , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne)
-  , W(W1, W16, W32, W64, W8)
+  , W(W1, W16, W32, W64)
   , cnst
   )
 
@@ -38,7 +38,7 @@ testsV c = c `elem` [0xA, 0xB]
 -- signed values of the compare's width, @w@ (16 or 32). With 1 for a width they
 -- are floats, which the FPU compared.
 condExpr :: Integer       -- ^ COND code
-         -> Expr 'W8      -- ^ compare width in bits (16 or 32), or 1
+         -> Expr 'W16     -- ^ compare width in bits (16 or 32), or 1
          -> Expr 'W32     -- ^ compare lhs
          -> Expr 'W32     -- ^ compare rhs
          -> Expr 'W1      -- ^ carry

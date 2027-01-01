@@ -23,7 +23,9 @@
 --  * Popcnt counts the set bits; Ctz64 and Clz64 count trailing/leading
 --    zero bits of the 64-bit pattern, and give 64 for zero.
 --  * Relations, LAnd, LOr and Not yield 0 or 1.
---  * A load of n bits reads n/8 bytes little-endian; a store writes them.
+--  * Memory is of cells of 'stCell' bits (the ISA's address unit: 8, but
+--    16 on the word-addressed C28x), one at each address. A load of n bits
+--    reads max 1 (n/c) cells little-endian; a store writes them.
 --  * A register write keeps the register's low 'cfgBits' bits.
 --  * 'Unk' has no value: evaluation gives 'Nothing'.
 module Disasm.IR.Eval
@@ -32,6 +34,7 @@ module Disasm.IR.Eval
   , Cfg(..)
   , Outcome(..)
   , initSt
+  , initStCell
   , evalE
   , execStmt
   , runBlocks
@@ -60,7 +63,7 @@ import           Disasm.IR
   )
 import           Disasm.IR.Float (fpArith, fpFun, fpRel)
 
--- | Machine state: registers and byte memory, each with a default for
+-- | Machine state: registers and memory of cells, each with a default for
 -- locations never written (so random initial states need no enumeration).
 data St = St
   { stRegs    :: !(M.Map String Integer)
@@ -70,6 +73,8 @@ data St = St
   , stUndef   :: !(S.Set String)      -- ^ registers with no defined value (a
                                        --   call destroyed them): reading one
                                        --   has no result
+  , stCell    :: !Int                 -- ^ a memory cell's bits (formal:
+                                       --   Flow.Sem's Floats cp, cp + 1 bits)
   }
 
 -- | What the outside world sees besides the final state.
@@ -89,7 +94,11 @@ data Outcome
   | OutOfFuel
 
 initSt :: (String -> Integer) -> (Integer -> Integer) -> St
-initSt r m = St M.empty (wrap . r) M.empty ((`mod` 256) . m) S.empty
+initSt = initStCell 8
+
+-- | A state whose memory's cells are of u bits.
+initStCell :: Int -> (String -> Integer) -> (Integer -> Integer) -> St
+initStCell u r m = St M.empty (wrap . r) M.empty ((`mod` (2 ^ u)) . m) S.empty u
 
 wrap :: Integer -> Integer
 wrap x = x `mod` (2 ^ (64 :: Int))
@@ -100,13 +109,17 @@ toSigned n x = let m = 2 ^ n; v = x `mod` m in if v >= m `div` 2 then v - m else
 reg :: St -> String -> Integer
 reg st r = M.findWithDefault (stRegInit st r) r (stRegs st)
 
+-- the cells an access of n bits touches (at least one: formal Meaning.load)
+cellsOf :: St -> Int -> [Integer]
+cellsOf st n = [0 .. toInteger (max 1 (n `div` stCell st)) - 1]
+
 loadMem :: St -> Integer -> Int -> Integer
-loadMem st a n = sum [ byte (wrap (a + i)) * 2 ^ (8 * i) | i <- [0 .. toInteger (n `div` 8) - 1] ]
-  where byte x = M.findWithDefault (stMemInit st x) x (stMem st)
+loadMem st a n = sum [ cell (wrap (a + i)) * 2 ^ (toInteger (stCell st) * i) | i <- cellsOf st n ]
+  where cell x = M.findWithDefault (stMemInit st x) x (stMem st)
 
 storeMem :: Integer -> Int -> Integer -> St -> St
-storeMem a n v st = st { stMem = foldr put (stMem st) [0 .. toInteger (n `div` 8) - 1] }
-  where put i = M.insert (wrap (a + i)) ((v `shiftR` (8 * fromInteger i)) .&. 0xFF)
+storeMem a n v st = st { stMem = foldr put (stMem st) (cellsOf st n) }
+  where put i = M.insert (wrap (a + i)) ((v `shiftR` (stCell st * fromInteger i)) .&. (2 ^ stCell st - 1))
 
 evalE :: St -> Expr -> Maybe Integer
 evalE st ex = case ex of
@@ -196,8 +209,12 @@ execStmt cfg st s = case s of
     pure (storeMem x n v st, [])
   Call t _ args res -> do
     tv <- val t
-    avs <- mapM (val . snd) args
-    let out r = wrap (fromIntegral (hashStr (r ++ show (tv : avs))))
+    avs0 <- mapM (val . snd) args
+    -- (an external call is given its real arguments, as Flow.Sem.Prog's
+    -- `realArgs`: not the callee's entry stack pointer, `@sp`, nor the
+    -- slot arguments, `stk.c`, which are in memory at its entry)
+    let avs = [ v | ((n, _), v) <- zip args avs0, n /= "@sp", take 4 n /= "stk." ]
+        out r = wrap (fromIntegral (hashStr (r ++ show (tv : avs))))
         st' = foldl (\acc (r, v) -> setReg cfg v (out r) acc) st results
         -- what the call destroys besides its results has no value after it
         destroyed = [ r | r <- cfgClobber cfg tv, r `notElem` map snd results ]

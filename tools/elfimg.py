@@ -3,16 +3,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Flatten an ELF executable (32 or 64 bits) into a raw image, and list its symbols.
 
-    elfimg.py image  <elf> <out.bin> [code end] [--from-data]
+    elfimg.py image  <elf> <out.bin> [code end] [--fill HEX] [--from-data]
                                        -> prints the base address (hex)
     elfimg.py syms   <elf>             -> "value size type bind file name" per symbol
     elfimg.py segs   <elf>             -> "vaddr filesz memsz flags offset" per PT_LOAD
 
 The image covers every PT_LOAD segment from the lowest address, gaps and
 .bss zero-filled, so addresses in it are the program's run-time addresses.
-With a code end, the code from that address on (the libraries) is all ones,
-while the constants stay: a table of handlers there says what is called
-through it. And it ends at a gap of more than 1 MB (the RAM of a
+With a code end, the code from that address on (the libraries) is --fill
+over and over (else all ones), while the constants stay: a table of handlers
+there says what is called through it. The filler should be no instruction of
+the target. (Ones are one on Thumb-2, and it goes on to the next: a call
+into them was a function of all that follows.) And it ends at a gap of more than 1 MB (the RAM of a
 microcontroller, far from its flash).
 It starts at the first code, or with --from-data at the first section of
 the program's bytes (Hexagon's linker puts the constants, jump tables
@@ -98,6 +100,11 @@ def main():
     b = read(path)
     if cmd == 'image':
         args = [a for a in sys.argv[4:] if a != '--from-data']
+        fill = b'\xff'
+        if '--fill' in args:
+            i = args.index('--fill')
+            fill = bytes.fromhex(args[i + 1])
+            del args[i:i + 2]
         code_end = int(args[0], 0) if args else None
         segs = sorted(segments(b))
         # From the first code on: the ELF headers and symbol tables before it
@@ -122,7 +129,9 @@ def main():
         for s in sections(b) if code_end is not None else []:
             lo, hi = max(s[3], code_end), min(s[3] + s[5], end)
             if s[2] & 4 and lo < hi:           # SHF_EXECINSTR
-                img[lo - base:hi - base] = b'\xff' * (hi - lo)
+                if (lo - base) % len(fill):
+                    sys.exit(f'the code end {lo:#x} is not at an instruction')
+                img[lo - base:hi - base] = (fill * ((hi - lo) // len(fill) + 1))[:hi - lo]
         with open(sys.argv[3], 'wb') as out:
             out.write(img)
         print(hex(base))

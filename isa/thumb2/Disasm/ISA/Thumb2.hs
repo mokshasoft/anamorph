@@ -33,7 +33,7 @@ import           Disasm.Core
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
   , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdJump, bdSteps)
+  , Builder(Builder, bdHint, bdJump, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead, imgSpans)
@@ -100,6 +100,7 @@ builder = Builder
       in if abs d >= 2 ^ (24 :: Int) - 4 || odd d then Nothing
          else Just (concatMap (\h -> [fromInteger (h `mod` 256), fromInteger (h `div` 256)])
                 [ 0xF000 + s * 0x400 + d `div` 0x1000 `mod` 0x400, 0x9000 + j 23 * 0x2000 + j 22 * 0x800 + d `div` 2 `mod` 0x800 ])
+  , bdHint = const Nothing
   }
   where
     gcc = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb"]

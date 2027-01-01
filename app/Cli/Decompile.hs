@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | CLI: decompile one function of a firmware image to C.
 --
---   anamorph decompile <isa> <image.bin> --base 0xHEX [--copy FROM:TO:SIZE] --func 0xHEX [--func 0xHEX ...] [--out DIR] [--notes FILE] [--assembly]
+--   anamorph decompile <isa> <image.bin> --base 0xHEX [--copy FROM:TO:SIZE] --func 0xHEX [--func 0xHEX ...] [--out DIR] [--notes FILE] [--assembly] [--no-object-bounds]
 --   anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...]
 --
 -- Addresses are program addresses (same space as --base). Several
@@ -28,7 +28,7 @@ import           Disasm.Decompile
   ( Form(AsAssembly, AsC)
   , Printed(prRefused)
   , Work(wkDone, wkFunction, wkSize)
-  , decompileInSteps
+  , decompileInStepsB
   , prText
   )
 import           Disasm.Decompile.Lifted (lifted)
@@ -48,7 +48,7 @@ lift = do
   args <- getArgs
   case args of
     isaName : path : rest | Just isa <- lookupIsa isaName, Just sem <- isaSem isa -> do
-      fl <- parseFlags rest (Flags 0 [] [] Nothing noNotes AsC)
+      fl <- parseFlags rest (Flags 0 [] [] Nothing noNotes AsC False)
       img <- loadImage (isaUnit isa) (isaEndian isa) (flBase fl) path >>= either die pure . withCopies (flCopies fl)
       putStr (lifted isa sem img (nub [ f | f <- flFuncs fl, inImage img f ]))
     _ -> die "usage: anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...]"
@@ -61,18 +61,18 @@ main = do
       case lookupIsa isaName of
         Nothing  -> die ("unknown isa: " ++ isaName)
         Just isa -> do
-          Flags base copies funcs out notes form <- parseFlags rest (Flags 0 [] [] Nothing noNotes AsC)
+          Flags base copies funcs out notes form strict <- parseFlags rest (Flags 0 [] [] Nothing noNotes AsC False)
           if null funcs then die "missing --func 0xADDR" else do
             img <- loadImage (isaUnit isa) (isaEndian isa) base path >>= either die pure . withCopies copies
             -- (a list of call targets can have some that are data read as code)
             let (inside, outside) = partition (inImage img) (reverse funcs)
             forM_ outside $ \f -> hPutStrLn stderr ("0x" ++ showHex f " is not in the image: left out")
-            if null inside then exitFailure else case decompileInSteps form isa img notes inside of
+            if null inside then exitFailure else case decompileInStepsB strict form isa img notes inside of
               Left err -> die err
               Right (steps, rs) -> mapM_ timed steps >> case out of
                 Just dir -> writeOut dir isa notes rs
                 Nothing  -> forM_ rs $ \p -> putStr (prText p) >> mapM_ (hPutStrLn stderr . refusal) (prRefused p)
-    _ -> die "usage: anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR] [--notes FILE] [--assembly]"
+    _ -> die "usage: anamorph decompile <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR] [--notes FILE] [--assembly] [--no-object-bounds]"
 
 -- | Do a part of the work, and say so if it takes far longer than its size
 -- explains: that is a bug in here, not a property of the code. (Not in the
@@ -89,7 +89,7 @@ timed w = do
   where
     what = maybe "the analysis of the whole image" (\f -> "sub_" ++ showHex f "") (wkFunction w)
 
-data Flags = Flags { flBase :: !Word64, flCopies :: ![Copy], flFuncs :: ![Word64], flOut :: !(Maybe FilePath), flNotes :: !Notes, flForm :: !Form }
+data Flags = Flags { flBase :: !Word64, flCopies :: ![Copy], flFuncs :: ![Word64], flOut :: !(Maybe FilePath), flNotes :: !Notes, flForm :: !Form, flStrict :: !Bool }
 
 parseFlags :: [String] -> Flags -> IO Flags
 parseFlags [] acc = pure acc
@@ -101,6 +101,7 @@ parseFlags ("--func":v:xs) f = hexArg v >>= \x -> parseFlags xs f { flFuncs = x 
 parseFlags ("--out":d:xs)  f = parseFlags xs f { flOut = Just d }
 parseFlags ("--notes":p:xs) f = loadNotes p >>= \n -> parseFlags xs f { flNotes = nfNotes n }
 parseFlags ("--assembly":xs) f = parseFlags xs f { flForm = AsAssembly }
+parseFlags ("--no-object-bounds":xs) f = parseFlags xs f { flStrict = True }
 parseFlags (x:_) _ = die ("unexpected argument: " ++ x)
 
 hexArg :: String -> IO Word64

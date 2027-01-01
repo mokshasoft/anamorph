@@ -25,6 +25,56 @@ common warnings
 -- own source directory: a shared one would make an ISA library recompile
 -- core modules instead of using the core library.
 
+-- What is proved (formal/, plan 0.16), compiled from Agda by agda2hs:
+-- formal/hs is written by formal/check.sh and committed, so that this
+-- builds without Agda; the flake's check `formal` has the Agda give it.
+-- formal/ghc: the GHC functions the trusted primitives compile to.
+library formal
+  import:           warnings
+  hs-source-dirs:   formal/hs formal/ghc
+  default-language: Haskell2010
+  exposed-modules:
+      Anamorph.Flow.Control
+      Anamorph.Flow.Bound
+      Anamorph.Flow.Frame.MemDse
+      Anamorph.Flow.Frame.Pass
+      Anamorph.Flow.Frame.Rets
+      Anamorph.Flow.Frame.Sp
+      Anamorph.Flow.Frame.Slots
+      Anamorph.Flow.Frame.Slots.Room
+      Anamorph.Flow.Frame.Slots.Types
+      Anamorph.Flow.Frame.Slots.Widths
+      Anamorph.Flow.Model
+      Anamorph.Flow.Model.Cfg
+      Anamorph.Flow.Pipeline
+      Anamorph.Flow.Rets
+      Anamorph.Flow.Cases
+      Anamorph.Flow.FixCall
+      Anamorph.Flow.Fold
+      Anamorph.Flow.Live
+      Anamorph.Flow.Prop
+      Anamorph.Flow.Sep
+      Anamorph.Flow.Webs
+      Anamorph.IR.Equal
+      Anamorph.IR.EvalI
+      Anamorph.IR.Expr
+      Anamorph.IR.Simplify
+      Anamorph.IR.Stmt
+      Anamorph.C.Tree
+      Anamorph.C.Cont
+      Anamorph.C.Equal
+      Anamorph.C.Check
+      Anamorph.C.PrintE
+      Anamorph.C.Run
+      Anamorph.C.PrintS
+      Anamorph.C.Stmt
+      Anamorph.C.Syntax
+      Anamorph.Prim.Containers
+      Anamorph.Prim.GHC
+  build-depends:
+      base      >=4.14 && <5
+    , containers
+
 library core
   import:           warnings
   hs-source-dirs:   core
@@ -48,6 +98,9 @@ library core
       Disasm.Decompile.Access
       Disasm.Decompile.Assembly
       Disasm.Decompile.Place
+      Disasm.Decompile.Bridge
+      Disasm.Decompile.Checked
+      Disasm.Decompile.CText
       Disasm.Decompile.CFG
       Disasm.Decompile.Expr
       Disasm.Decompile.Cases
@@ -72,6 +125,7 @@ library core
       base      >=4.14 && <5
     , bytestring
     , containers
+    , formal
 
 library isa-x86
   import:           warnings
@@ -214,6 +268,7 @@ test-suite props
     , containers
     , core
     , directory
+    , formal
     , isa-armv7a
     , isa-c28x
     , isa-hexagon

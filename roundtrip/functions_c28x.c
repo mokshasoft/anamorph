@@ -26,6 +26,9 @@ enum { BLOCKS = 20000 };
 
 extern u64 R_SP, R_ACC, R_P, R_XAR4, R_R0H;
 uint16_t *rt_frames;
+/* The C's shared stack (frames whose address escapes): the upper half of its
+ * frames', by addresses, growing up. */
+volatile uint32_t stack_sp;
 
 static uint16_t *image;
 static uint32_t base, image_words;
@@ -413,6 +416,8 @@ static void running(struct side *s, void (*f)(void))
     store.kind = NONE;
     depth = outs = 0;
     rt_frames = MEM + FRAMES;
+    stack_sp = (FRAMES + STACKS_END) / 2;
+    make(stack_sp / PAGE), make(stack_sp / PAGE - 1);
     cycles = insns = own_cycles = own_insns = 0;
     memset(frame, 0, sizeof frame);
     for (int i = 0; lifted_registers[i].name; i++) *lifted_registers[i].value = start[i];
