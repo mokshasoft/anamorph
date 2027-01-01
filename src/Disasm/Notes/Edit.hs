@@ -14,6 +14,7 @@ module Disasm.Notes.Edit
   , items
   , setFile
   , setSkip
+  , setUnclear
   ) where
 
 import           Control.Monad (unless, when)
@@ -25,7 +26,7 @@ import           Disasm.Notes
   ( FuncNote(fnComment, fnName, fnSkips, fnTypes, fnVars)
   , GlobalNote(gnComment, gnName, gnType)
   , Item(OfFunc, OfGlobal, OfStruct)
-  , Notes(nFiles, nFuncs, nGlobals, nSkips, nStructs)
+  , Notes(nFiles, nFuncs, nGlobals, nSkips, nStructs, nUnclear)
   , Struct
   , Type(Pointer)
   , checkNotes
@@ -142,6 +143,10 @@ setSkip on s notes = case resolve notes s of
   where
     change :: Ord a => a -> S.Set a -> S.Set a
     change = if on then S.insert else S.delete
+
+-- | Mark a function, global or struct as not understood, or take that away.
+setUnclear :: Bool -> String -> Notes -> Either String Notes
+setUnclear on s notes = (\is -> notes { nUnclear = foldr (if on then S.insert else S.delete) (nUnclear notes) is }) <$> items notes s
 
 -- An entry that says nothing any more is no entry.
 onFunc :: Word64 -> (FuncNote -> FuncNote) -> Notes -> Notes

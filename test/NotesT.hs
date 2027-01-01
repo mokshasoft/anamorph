@@ -154,7 +154,7 @@ notesFile = do
   structs <- mapOf name struct
   let item = oneof ([OfFunc <$> word, OfGlobal <$> number] ++ [ elements (map OfStruct (M.keys structs)) | not (M.null structs) ])
   NotesFile image <$> (Notes <$> mapOf (fromInteger <$> number) func <*> mapOf number global <*> pure structs
-                             <*> mapOf item text <*> (S.fromList <$> listOf item))
+                             <*> mapOf item text <*> (S.fromList <$> listOf item) <*> (S.fromList <$> listOf item))
   where
     func = FuncNote <$> opt text <*> opt text <*> mapOf text text <*> mapOf text name <*> (S.fromList <$> listOf text)
     name = listOf1 (elements "abc_1")

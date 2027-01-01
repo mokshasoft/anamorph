@@ -52,8 +52,8 @@ import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refNew, refOld, refWhy))
 import           Disasm.Decompile.Todo
   ( Kind(Variable)
-  , Open(opAt, opKind, opLines, opName, opUses)
-  , Want
+  , Open(opAt, opKind, opLines, opName, opSays, opUnread, opUses)
+  , Want(Unclear)
   , todo
   )
 import           Disasm.IR (RegModel(rmRegs))
@@ -80,6 +80,7 @@ import           Disasm.Notes.Edit
   , setSkip
   , setStruct
   , setType
+  , setUnclear
   )
 import           Disasm.Notes.File
   ( ImageRef(ImageRef, irBase, irChecksums, irCopies, irFile, irIsa)
@@ -109,7 +110,7 @@ import           System.IO
   )
 
 commands :: [String]
-commands = ["init", "copy", "checksum", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "orphans", "replace"]
+commands = ["init", "copy", "checksum", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "unclear", "orphans", "replace"]
 
 main :: String -> [String] -> IO ()
 main "init" [path, isa, image, "--base", b] = do
@@ -170,19 +171,23 @@ main cmd args0 = do
       orDie (setFile m is notes >>= checkNotes (unitOf isa)) >>= keep . validNotes
     ("skip", "--undo" : what@(_ : _)) -> orDie (foldM (flip (setSkip False)) notes what) >>= keep
     ("skip", what@(_ : _)) -> orDie (foldM (flip (setSkip True)) notes what) >>= keep
+    ("unclear", "--undo" : what@(_ : _)) -> orDie (foldM (flip (setUnclear False)) notes what) >>= keep
+    ("unclear", what@(_ : _)) -> orDie (foldM (flip (setUnclear True)) notes what) >>= keep
     ("todo", what) | Just (want, counted) <- asked what -> do
       ps <- snd <$> shown f path []
       case want of
         Nothing -> forM_ [minBound .. maxBound] $ \w -> case todo notes ps w Nothing of
           [] -> pure ()
-          os -> putStrLn ("without a " ++ word w ++ ": " ++ intercalate ", "
-                  [ show n ++ " " ++ word k ++ (if n == 1 then "" else "s") | k <- [minBound .. maxBound], let n = length (filter ((== k) . opKind) os), n > 0 ])
+          os -> putStrLn ((if w == Unclear then "not understood" else "without a " ++ word w) ++ ": " ++ intercalate ", "
+                  [ show n ++ " " ++ word k ++ (if n == 1 then "" else "s") ++ (if later > 0 then " (" ++ show later ++ " in functions without a name)" else "")
+                  | k <- [minBound .. maxBound], let { these = filter ((== k) . opKind) os; n = length these; later = length (filter opUnread these) }, n > 0 ])
         Just (w, kinds, m) -> do
           only <- orDie (traverse readModule m)
           let os = [ o | o <- todo notes ps w only, null kinds || opKind o `elem` kinds ]
           if counted then print (length os)
             else forM_ os $ \o -> putStrLn (unwords ([word (opKind o), opName o] ++ [ "0x" ++ showHex a "" | Just a <- [opAt o] ]
-                   ++ [ show n ++ " lines" | Just n <- [opLines o] ] ++ [ "used by " ++ show (opUses o) | opKind o /= Variable ]))
+                   ++ [ show n ++ " lines" | Just n <- [opLines o] ] ++ [ "used by " ++ show (opUses o) | opKind o /= Variable ]
+                   ++ [ "(its function has no name)" | opUnread o ] ++ [ "/* " ++ t ++ " */" | Just t <- [opSays o] ]))
     ("copy", [from, to, size]) -> do
       c <- orDie (Copy <$> (fromInteger <$> number from) <*> (fromInteger <$> number to) <*> (fromInteger <$> number size))
       let ref = nfImage f

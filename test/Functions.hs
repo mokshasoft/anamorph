@@ -37,7 +37,7 @@ import           Disasm.Decompile.Modules (files)
 import qualified Disasm.Decompile.Pointers as Ptr (Place(Field, Var), structName)
 import           Disasm.Decompile.Print (Record(Record), recordsIn)
 import           Disasm.Decompile.Rename (Refused(refOld))
-import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name), todo)
+import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name, Unclear), todo)
 import           Disasm.Decompile.Webs (splitPointers)
 import           Disasm.IR.Typed
   ( BinOp(Add, And, Sub)
@@ -67,7 +67,7 @@ import           Disasm.Notes
   , noGlobal
   , noNotes
   )
-import           Disasm.Notes.Edit (setSkip)
+import           Disasm.Notes.Edit (setSkip, setUnclear)
 import           Kept (keptSame)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
@@ -408,11 +408,16 @@ functionTests = testGroup "whole functions"
         , names n0 File Nothing === ["samples", "sub_8000080"], names n0 File (Just "pid") === []
         , names (moduleNotes []) File Nothing === ["sample", "step", "sub_8000080"]
         , names (skipped "sub_8000080") Comment Nothing === names n0 Comment Nothing `without` "sub_8000080"
-        , names (either error id (setSkip False "sub_8000080" (skipped "sub_8000080"))) Comment Nothing === names n0 Comment Nothing ]
+        , names (either error id (setSkip False "sub_8000080" (skipped "sub_8000080"))) Comment Nothing === names n0 Comment Nothing
+        -- what is marked as not understood is listed as that, whatever else it has or lacks
+        , names n0 Unclear Nothing === [], names (marked n0) Unclear Nothing === ["samples", "step"]
+        , names (marked n0) Unclear (Just "pid") === ["step"], names (marked n0) Name Nothing === names n0 Name Nothing
+        , foldr (\s n -> n >>= setUnclear False s) (Right (marked n0)) ["step", "samples"] === Right n0 ]
   , testProperty "any struct is refused or printed" $ forAll struct $ \(size, fields) ->
       either (\e -> property (not (null e))) (\ps -> property (sum (map (length . prText) ps) > 0)) (printed ram (Structs "channel" 2) size fields) ]
   where
     without xs x = filter (/= x) xs
+    marked n = either error id (setUnclear True "step" n >>= setUnclear True "samples")
     at3 i = flash + 0x40 * i
     -- push {r3,lr}; ldr r3,[pc,#8]; ldrb r0,[r3,r0]; bl 1; pop {r3,pc}; .word 0x20000100
     -- ldr r3,[pc,#8]; ldrb r0,[r3,r0]; ldr r3,[pc,#8]; str r0,[r3]; bx lr; nop; .word 0x20000100, 0x20000200

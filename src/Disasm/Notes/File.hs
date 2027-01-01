@@ -32,7 +32,7 @@ import           Disasm.Notes
   , FuncNote(FuncNote, fnComment, fnName, fnSkips, fnTypes, fnVars)
   , GlobalNote(GlobalNote, gnComment, gnName, gnType)
   , Item(OfFunc, OfGlobal, OfStruct)
-  , Notes(Notes, nFiles, nFuncs, nGlobals, nSkips, nStructs)
+  , Notes(Notes, nFiles, nFuncs, nGlobals, nSkips, nStructs, nUnclear)
   , Struct(Struct, stFields, stSize)
   , Type(Pointer)
   , noFunc
@@ -76,26 +76,27 @@ parseNotes src = do
                <*> maybe (pure []) (\x -> list x >>= mapM copy) (M.lookup "copies" i)
                <*> maybe (pure []) (\x -> list x >>= mapM checksum) (M.lookup "checksums" i)
   funcs <- byAddress t "function" $ \v -> do
-    f <- keysOf "a function" ["name", "comment", "var", "type", "file", "skip", "skips"] v
+    f <- keysOf "a function" ["name", "comment", "var", "type", "file", "skip", "unclear", "skips"] v
     let each k g = maybe (pure M.empty) (\x -> entries x >>= traverse g) (M.lookup k f)
     vars <- each "var" string
     types <- each "type" (\x -> string x >>= at x . pointerTo)
     (,) <$> placed f <*> (FuncNote <$> opt f "name" string <*> opt f "comment" string <*> pure vars <*> pure types
                                   <*> maybe (pure S.empty) (\x -> S.fromList <$> (list x >>= mapM string)) (M.lookup "skips" f))
   globals <- byAddress t "global" $ \v -> do
-    g <- keysOf "a global" ["name", "comment", "type", "file", "skip"] v
+    g <- keysOf "a global" ["name", "comment", "type", "file", "skip", "unclear"] v
     (,) <$> placed g <*> (GlobalNote <$> opt g "name" string <*> opt g "comment" string <*> opt g "type" (\x -> string x >>= at x . readType))
   structs <- maybe (pure M.empty) entries (M.lookup "struct" t) >>= traverse (\v -> do
-    s <- keysOf "a struct" ["size", "fields", "file", "skip"] v
+    s <- keysOf "a struct" ["size", "fields", "file", "skip", "unclear"] v
     (,) <$> placed s <*> (Struct <$> (natural =<< need "a struct" "size" s) <*> maybe (pure []) (\x -> list x >>= mapM field) (M.lookup "fields" s)))
   let items = [ (OfFunc (fromInteger a), p) | (a, (p, _)) <- M.toList funcs ] ++ [ (OfGlobal a, p) | (a, (p, _)) <- M.toList globals ]
               ++ [ (OfStruct n, p) | (n, (p, _)) <- M.toList structs ]
       -- (an entry that says only where the thing belongs says nothing about it)
-      about none = fmap snd . M.filter (\((f, s), n) -> n /= none || (f == Nothing && not s))
+      about none = fmap snd . M.filter (\((f, s, u), n) -> n /= none || (f == Nothing && not s && not u))
   pure (NotesFile image (Notes (M.mapKeys fromInteger (about noFunc funcs)) (about noGlobal globals) (fmap snd structs)
-                               (M.fromList [ (i, f) | (i, (Just f, _)) <- items ]) (S.fromList [ i | (i, (_, True)) <- items ])))
+                               (M.fromList [ (i, f) | (i, (Just f, _, _)) <- items ]) (S.fromList [ i | (i, (_, True, _)) <- items ])
+                               (S.fromList [ i | (i, (_, _, True)) <- items ])))
   where
-    placed m = (,) <$> opt m "file" string <*> (maybe False id <$> opt m "skip" yes)
+    placed m = (,,) <$> opt m "file" string <*> (maybe False id <$> opt m "skip" yes) <*> (maybe False id <$> opt m "unclear" yes)
     yes v = case v of { (_, Bool' _ b) -> Right b; _ -> at v (Left "must be true or false") }
     pointerTo s = readType s >>= \t -> case t of { Pointer n -> Right n; _ -> Left "a variable's type is a pointer: struct NAME *" }
     copy v = do
@@ -181,8 +182,9 @@ renderNotes (NotesFile image notes) = intercalate "\n" (map unlines (header : co
               ++ [ "skips = [" ++ intercalate ", " (map str (S.toList (fnSkips f))) ++ "]" | not (S.null (fnSkips f)) ]
               ++ placed (OfFunc a)
             | (a, f) <- M.toList (M.union (nFuncs notes) (M.fromList [ (a, noFunc) | OfFunc a <- only ])) ]
-    only = M.keys (nFiles notes) ++ S.toList (nSkips notes)
-    placed i = catMaybes [line "file" (M.lookup i (nFiles notes)), if S.member i (nSkips notes) then Just "skip = true" else Nothing]
+    only = M.keys (nFiles notes) ++ S.toList (nSkips notes) ++ S.toList (nUnclear notes)
+    placed i = catMaybes [line "file" (M.lookup i (nFiles notes)), if S.member i (nSkips notes) then Just "skip = true" else Nothing
+                         , if S.member i (nUnclear notes) then Just "unclear = true" else Nothing]
     line k = fmap (\v -> k ++ " = " ++ str v)
     hex :: Integral a => a -> String
     hex n = "0x" ++ showHex (toInteger n) ""

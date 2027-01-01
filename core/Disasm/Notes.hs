@@ -52,6 +52,8 @@ data Notes = Notes
     --   functions go to its @.c@, the rest to its @.h@ ('readModule')
   , nSkips   :: !(S.Set Item)
     -- ^ what is to stay as the decompiler has it: not asked for again
+  , nUnclear :: !(S.Set Item)
+    -- ^ what somebody looked at and did not understand: to come back to
   } deriving (Eq, Show)
 
 -- | What can belong to a module.
@@ -94,7 +96,7 @@ data Type
   deriving (Eq, Show)
 
 noNotes :: Notes
-noNotes = Notes M.empty M.empty M.empty M.empty S.empty
+noNotes = Notes M.empty M.empty M.empty M.empty S.empty S.empty
 
 noFunc :: FuncNote
 noFunc = FuncNote Nothing Nothing M.empty M.empty S.empty
@@ -207,7 +209,7 @@ checkNotes unitBits notes = do
   _ <- M.traverseWithKey (\a g -> about ("the global at 0x" ++ showHex a "") (mapM_ (checkType unitBits structs a) (gnType g))) (nGlobals notes)
   _ <- M.traverseWithKey (\a f -> about ("the function at 0x" ++ showHex a "") (mapM_ (structNamed structs) (fnTypes f))) (nFuncs notes)
   _ <- M.traverseWithKey (\i f -> about (itemText i) (readModule f >>= \m -> unless (m == f) (Left ("not a module's name: " ++ f)))) (nFiles notes)
-  mapM_ (\i -> case i of { OfStruct n -> about (itemText i) (structNamed structs n); _ -> Right (Struct 1 []) }) (M.keys (nFiles notes) ++ S.toList (nSkips notes))
+  mapM_ (\i -> case i of { OfStruct n -> about (itemText i) (structNamed structs n); _ -> Right (Struct 1 []) }) (M.keys (nFiles notes) ++ S.toList (nSkips notes) ++ S.toList (nUnclear notes))
   modulesApart (M.elems (nFiles notes))
   macrosApart notes
   pure (Valid notes { nStructs = structs })
