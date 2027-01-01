@@ -489,7 +489,9 @@ def main():
     files = a.files or [f for f in common.corpus('') + common.corpus('c28x') if '<stdarg.h>' not in open(f).read()]
     # (TI's fpu32 computes doubles in software)
     files = [f for f in files if not common.needs_doubles(open(f).read())]
-    files = [os.path.abspath(f) for f in files]
+    # (each once: a program has one directory, and two runs in it at a time
+    # take each other's files)
+    files = list(dict.fromkeys(os.path.abspath(f) for f in files))
     decompiler = common.find_decompiler()
     results = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
