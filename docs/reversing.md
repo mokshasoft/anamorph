@@ -1,13 +1,21 @@
 # Reversing a firmware, and replacing it
 
-How to get from an image nobody has the source of to a new program that is
-shown to do the same: read the image, build a rig that runs it on the
-computer, write the new one, and compare the two on the same inputs.
+Two jobs, one after the other:
+
+- **Reversing**: from an image nobody has the source of to C that a person
+  can read and a description of what the device does. This needs the image,
+  the manuals and `anamorph`.
+- **Reimplementing**: a new program that is shown to do the same. This needs
+  a *rig* as well: something that runs the original on the computer, so that
+  the new one can be compared with it on the same inputs.
+
+If you only want to understand a firmware, or repair one function in it, the
+first part is all you need.
 
 It is written from doing this on a device with two boards, one with a
 Cortex-M3 and one with a TI C28x, which no emulator runs. The rig itself is
 not in this repository, since most of it is about that one device. What is
-here is how it was made and what it taught. Commands of `anamorph` are
+here is how to make one, and what making it taught. Commands of `anamorph` are
 described in full in `usage.md`.
 
 > **Warning:** a rig shows that two programs do the same on a model. It does
@@ -17,8 +25,13 @@ described in full in `usage.md`.
 
 ## The whole way
 
+Reversing:
+
 1. **Load** the image right: CPU, base address, code that is copied to RAM.
 2. **Read** it: names, types, structs and comments, until nothing is left.
+
+Reimplementing:
+
 3. **Run** the original on the computer, in an emulator or as lifted code.
 4. **Record** what it puts out, from scenarios of inputs.
 5. **Test the rig**: does it find faults, and accept what is right?
@@ -26,14 +39,16 @@ described in full in `usage.md`.
 7. **Compare** it with the original on every scenario.
 8. **Build** it for the chip, and compare again there.
 
-Steps 2 and 3 help each other, so start the rig early. Reading says what the
-rig must model, and a run says what a function is for much faster than its
-code does. Names that were guesses get settled by seeing the values.
+Reading does not need the rig, but gains from one that is there anyway: a run
+shows values, which settles names that were guesses. And what the rig must
+model is known only from reading.
 
 Keep the maker's image, and all that is made from it (listings, the C,
 lifted code, recordings), out of public repositories. Whether you may
 reverse a device, and use what you find, depends on where you are and on its
 licence: find out first.
+
+# Reversing
 
 ## 1. Load the image
 
@@ -110,6 +125,11 @@ What made it go well:
 - **Use one vocabulary**: the same word for the same thing on every board,
   and the unit in the comment (`0.1 V`, `1/25 V`).
 - **Run `anamorph orphans`** after a change of base, copies or types.
+
+# Reimplementing
+
+From here on a rig is needed. It is made for one device, and is a program of
+its own beside the notes.
 
 ## 3. Run the original
 
@@ -445,8 +465,13 @@ people qualified for it, and no result of a rig takes its place.
 
 ## Checklist
 
+Reversing:
+
 - [ ] Base address and copied code are right; the vectors are found
 - [ ] `anamorph todo` is empty, and what is not understood is marked
+
+Reimplementing:
+
 - [ ] The original runs in the rig to the end of every scenario
 - [ ] Two runs give the same bytes
 - [ ] Planted faults are found; the original, a little slower, is accepted
