@@ -39,10 +39,18 @@ module Disasm.ISA.Hexagon
   ) where
 
 import           Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import           Data.Char (isAlpha, isAlphaNum)
 import           Data.List (intercalate, isInfixOf, nub)
+import           Data.Maybe (isNothing)
 import           Data.Word (Word16, Word32, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
+  , AsmStyle(OneStatement)
+  , Assembler
+        ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
+          asUnits )
+  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead)
@@ -51,6 +59,10 @@ import           Disasm.Core
         ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
           isaPacket, isaSem, isaUnit )
   , Operand(Addr, Field, Imm, Reg)
+  , Passed(paName, paStack)
+  , Piece(Name, Text)
+  , Target(There)
+  , inSlots
   )
 import           Disasm.ISA.Hexagon.Decode
   ( Insn(Insn, iExtended, iOp, iVals)
@@ -67,8 +79,8 @@ import           Disasm.ISA.Hexagon.Decode
   )
 import           Disasm.ISA.Hexagon.Op
   ( Op
-        ( A2_add, C4_addipc, J2_jumpr, J2_loop0i, J2_loop0r, J2_loop1i, J2_loop1r, L4_loadri_rr,
-          S2_allocframe, S6_allocframe_to_raw, SA1_addrx, SS2_allocframe )
+        ( A2_add, C4_addipc, J2_call, J2_jump, J2_jumpr, J2_loop0i, J2_loop0r, J2_loop1i,
+          J2_loop1r, L4_loadri_rr, S2_allocframe, S6_allocframe_to_raw, SA1_addrx, SS2_allocframe )
   )
 import           Disasm.ISA.Hexagon.Sem (semantics)
 import           Numeric (showHex)
@@ -84,8 +96,70 @@ isa = Isa
   , isaSem     = Just semantics
   , isaAlign   = 4
   , isaEntries = const []
-  , isaAsm     = Nothing
-  , isaBuild   = Nothing
+  , isaAsm     = Just assembler
+  , isaBuild   = Just builder
+  }
+
+-- | For LLVM's assembler, a packet a line. It has no way to say "these
+-- bits, and here the distance to that name", so of what leads out of the
+-- function only a call or a jump alone in its packet can move.
+assembler :: Assembler
+assembler = Assembler
+  { asStyle = OneStatement
+  , asPrologue = const (map ((: []) . Text) [".pushsection .text,\"ax\",@progbits", ".p2align 4"])
+  , asEntry = \f -> [[Text ".globl ", Name f], [Text ".type ", Name f, Text ", @function"], [Name f, Text ":"]]
+  , asOutside = const []
+  , asEnd = [[Text ".popsection"]]
+  , asInsn = \goals _ i -> insn [ n | (_, There n) <- goals ] i (fst (packetWords i))
+  , asUnits = \ws -> ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
+  , asConstants = const Nothing
+  , asPassed = passed
+  }
+  where
+    insn outs i ws = case (outs, [ x | (xs, _) <- ws, x <- xs ]) of
+      (_, [])                                          -> Left "it is not decoded"
+      (n : _, [Insn J2_call _ _])                      -> Right [Text "{ call ", Name n, Text " }"]
+      (n : _, [Insn J2_jump _ _])                      -> Right [Text "{ jump ", Name n, Text " }"]
+      (_ : _, _)                                       -> Left "a call or a jump out of the function, in a packet with more"
+      (_, xs) | not (null [ () | Field "case" _ <- insnOps i ]) -> Left "a jump table"
+              | any (reads' "pc") xs                   -> Left "it takes the address of what is near it"
+              | any (reads' "gp") xs                   -> Left "it reads by gp, which each program sets for itself"
+              | otherwise                              -> Right [Text (".word " ++ intercalate ", " (wordsOf (insnRaw i)))]
+    reads' r x = r `elem` identifiers (rAsm (rowOf (iOp x))) || or [ r == v || (r, v) `elem` [("pc", "c9:8"), ("gp", "c11:10")] | VReg v <- iVals x ]
+    identifiers t = case dropWhile (not . isAlpha) t of
+      [] -> []
+      u  -> let (w, more) = span isAlphaNum u in w : identifiers more
+    wordsOf hs = case hs of
+      lo : hi : more -> ("0x" ++ showHex (fromIntegral hi * 65536 + fromIntegral lo :: Word32) "") : wordsOf more
+      _              -> []
+
+-- | Whether the C compiler passes these where their names say: the first
+-- six words in r0 to r5, the rest on the stack.
+passed :: [Passed] -> Bool
+passed ps = rs == take (length rs) [ 'r' : show n | n <- [0 .. 5 :: Int] ] && (length rs == length ps || length rs == 6) && inSlots 0 4 ps
+  where rs = [ paName p | p <- ps, isNothing (paStack p) ]
+
+-- | Clang for Hexagon, by the name Qualcomm's SDK and the dev shell give
+-- it. No variable goes where gp points (there is none of its own), and no
+-- hardware loop is made: clang 21 counts one with several exits wrong
+-- (roundtrip/run.py, @cflags_dec@).
+builder :: Builder
+builder = Builder
+  { bdSteps = \b ->
+      ( [ ("at.ld", "SECTIONS { .text 0x" ++ showHex (blAt b) "" ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.sdata*) *(.bss*) *(.sbss*) *(COMMON) }\n"
+                    ++ "/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) } }\n" ++ concat [ "PROVIDE(" ++ n ++ " = 0x" ++ showHex a "" ++ ");\n" | (n, a, _) <- blSymbols b ]) ]
+      , [ ["hexagon-clang", "-Os", "-std=gnu11", "-ffreestanding", "-ffunction-sections", "-fno-pic", "-G0", "-fno-asynchronous-unwind-tables", "-fwrapv", "-fno-strict-aliasing"
+          , "-fno-delete-null-pointer-checks", "-mllvm", "-disable-hexagon-hwloops"] ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
+        , ["hexagon-clang", "-nostartfiles", "-static", "-Wl,-n", "-Wl,-T,at.ld", "-Wl,-e," ++ blEntry b, "new.o", "-o", "out"] ] )
+    -- jump, alone in its packet
+  , bdJump = \from to ->
+      let d = toInteger to - toInteger from
+          k = d `div` 4
+          w = 0x5800C000 + k `div` 0x2000 `mod` 0x200 * 0x10000 + k `mod` 0x2000 * 2
+      in if d < -0x800000 || d >= 0x800000 || d `mod` 4 /= 0 then Nothing
+         else Just [ fromInteger (w `div` 256 ^ n `mod` 256) | n <- [0 .. 3 :: Int] ]
+  , bdHint = const Nothing
+  , bdByLink = False
   }
 
 -- | The little-endian word at an address.

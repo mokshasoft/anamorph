@@ -41,6 +41,7 @@ module Disasm.ISA.Thumb2.Sem
   , flagRegs
   , ccCS
   , shiftByImm
+  , passed
   , shiftByReg
   , rrx
   ) where
@@ -48,12 +49,15 @@ module Disasm.ISA.Thumb2.Sem
 import           Data.Bits ((.&.), xor)
 import           Data.Char (toUpper)
 import           Data.List (isPrefixOf, nub, stripPrefix)
+import           Data.Maybe (isNothing)
 import           Data.Word (Word64)
 import           Disasm.Core
   ( Instruction(insnAddr, insnMnemonic, insnOps, insnRaw, insnUnits)
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
+  , Passed(paName, paStack)
   , Semantics
+  , inSlots
   , mkSemantics
   , semLift
   )
@@ -103,6 +107,12 @@ import qualified Disasm.ISA.Thumb2.STM32F1 as Chip
 
 semantics :: Semantics
 semantics = mkSemantics liftT regModel
+
+-- | Whether the C compiler passes these where their names say (AAPCS, no
+-- float registers): the first four words in r0 to r3, the rest on the stack.
+passed :: [Passed] -> Bool
+passed ps = rs == take (length rs) ["r0", "r1", "r2", "r3"] && (length rs == length ps || length rs == 4) && inSlots 0 4 ps
+  where rs = [ paName p | p <- ps, isNothing (paStack p) ]
 
 -- | AAPCS: arguments in r0-r3, result in r0(/r1); r4-r11 and sp are
 -- callee-saved; r0-r3, ip (r12), lr and the flags are not.

@@ -18,7 +18,7 @@ import qualified Data.ByteString as BS
 import           Data.Char (isSpace)
 import           Data.List (dropWhileEnd, intercalate)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (fromMaybe, isJust)
+import           Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Checksum
@@ -30,8 +30,8 @@ import           Disasm.Checksum
   )
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
-  , Build(Build, blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(bdHint, bdJump, bdSteps)
+  , Build(Build, blAt, blByLink, blEntry, blFlags, blSource, blSymbols)
+  , Builder(bdByLink, bdHint, bdJump, bdSteps)
   , Endian(BigEndian, LittleEndian)
   , Image(imgRead)
   , Isa(isaBuild, isaEndian, isaSem, isaUnit)
@@ -90,7 +90,7 @@ replace an file base copies sums notes o = do
       functions = [ (n, a, True) | a <- functionsOf prog, a /= orEntry o, n <- maybe id (:) (given a) ["sub_" ++ hex a], n `S.member` names ]
       globals = M.toList (M.fromList [ (n, fromInteger a) | n <- S.toList names ++ [ n | g <- M.elems (nGlobals notes), Just n <- [gnName g], n `S.member` names ]
                                                          , Right (Global a) <- [resolve notes n] ])
-      build b entry text at = do
+      build b entry links text at = do
         createDirectoryIfMissing True work
         -- (its lines are the source's, and so are its includes)
         own' <- makeAbsolute (work </> "source.c")
@@ -99,7 +99,8 @@ replace an file base copies sums notes o = do
         when old $ removeFile (work </> "out")
         let (fs, steps) = bdSteps b Build { blSource = if isJust text then own' else path
                                           , blFlags = [ "-I" ++ takeDirectory path | isJust text ] ++ flags, blEntry = entry, blAt = at
-                                          , blSymbols = functions ++ [ (n, a, False) | (n, a) <- globals ] }
+                                          , blByLink = [ (n, a, k) | (n, a, _) <- functions, Just k <- [lookup a links] ]
+                                          , blSymbols = [ f | f@(_, a, _) <- functions, isNothing (lookup a links) ] ++ [ (n, a, False) | (n, a) <- globals ] }
         forM_ fs $ \(n, t) -> writeFile (work </> n) t
         ran <- runAll work steps
         case ran of
@@ -116,7 +117,8 @@ replace an file base copies sums notes o = do
         -- (what it and its callers call is all that is asked about)
         let near = entry0 : callersOf prog entry0
         (_, ps) <- decompileFrom prog AsC isa img notes (S.toList (S.fromList (near ++ concat [ M.findWithDefault [] f (pCalls prog) | f <- near ])))
-        replaceable isa sem prog (declaredPointers ps) (concat [ prVia p | p <- ps, prEntry p == orEntry o ]) img (orEntry o)
+        links <- replaceable isa sem prog (declaredPointers ps) (concat [ prVia p | p <- ps, prEntry p == orEntry o ]) img (orEntry o)
+        when (not (null links || bdByLink b)) $ Left "it calls by the link register, as C does not"
         entry <- case own of
           n : _ -> Right n
           []    -> Left (orSource o ++ " has no function " ++ maybe "" (++ " or ") (given (orEntry o)) ++ "sub_" ++ hex (orEntry o))
@@ -125,7 +127,7 @@ replace an file base copies sums notes o = do
         sameProto entry [ p | p <- ps, prEntry p == orEntry o ]
         sameCallees sem ps
         written <- readAs entry [ p | p <- ps, prEntry p == orEntry o ]
-        pure (b, entry, written)
+        pure (b, entry, links, written)
       -- A frame that is a part of the program's stack (`stack_sp`) is an
       -- array of its own here: the image has the machine's stack only.
       readAs entry ours
@@ -150,15 +152,15 @@ replace an file base copies sums notes o = do
                                     ++ [ plainProto (semRegs sem) n s | Just s <- [sigOf prog a] ] ] ]
   case checked of
     Left e -> pure (Left e)
-    Right (b, entry, written) -> do
-      here <- build b entry written (orEntry o)
+    Right (b, entry, links, written) -> do
+      here <- build b entry links written (orEntry o)
       case here of
         Left e -> pure (Left e)
         Right (new, added)
           | size new <= space -> write isa [(orEntry o, new)] added (what new ++ ", over the original (" ++ show space ++ ")")
           | Nothing <- orFree o -> pure (Left (what new ++ ", and there is room for " ++ show space ++ ": say where there is free space, --free ADDRESS:SIZE"))
           | Just (at, n) <- orFree o -> do
-              there <- build b entry written at
+              there <- build b entry links written at
               let jump = bdJump b (orEntry o) at
               case there of
                 Left e -> pure (Left e)

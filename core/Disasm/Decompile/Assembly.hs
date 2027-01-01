@@ -13,6 +13,7 @@ module Disasm.Decompile.Assembly
   , conventional
   , Joined(..)
   , joined
+  , byLinkCalls
   , instructionsOf
   ) where
 
@@ -38,7 +39,7 @@ import           Disasm.Core
   , unitAt
   )
 import           Disasm.Decompile.CFG
-  ( BlockOf(bStart)
+  ( BlockOf(bStart, bStmts)
   , CfgStmt(targetOf)
   , TBlock
   , functionBlocks
@@ -58,7 +59,9 @@ import           Disasm.Decompile.Program
   )
 import           Disasm.Decompile.Tables (functionCode)
 import           Disasm.IR
-  ( RegModel(rmCallerSave, rmFloatReg, rmModes, rmModesAtCalls, rmRareRets, rmRegs, rmRetRegs)
+  ( RegModel
+        ( rmCallerSave, rmCallPush, rmFloatReg, rmModes, rmModesAtCalls, rmRareRets, rmRegs,
+          rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , isPair
   , linked
   , rmOverlaps
@@ -168,6 +171,32 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\new old -> case (
       , lcCallRd = const S.empty
       , lcResults = \_ live -> [ r | n <- nub (rmRetRegs rm ++ rmRareRets rm ++ rmCallerSave rm), n `S.member` live, Just r <- [M.lookup n (rmRegs rm)] ]
       }
+
+-- | What a function calls by the link register: for each, the units of its
+-- arguments on the stack, if a function called as C does can call it with
+-- just what it was given: it takes and gives its values where C puts them
+-- (on the stack without the return address, which it does not have there),
+-- calls nothing itself, and changes only what C takes a call to change.
+byLinkCalls :: Isa -> Semantics -> Assembler -> Program -> (Word64 -> String -> Bool) -> Image -> Word64 -> M.Map Word64 (Maybe Int)
+byLinkCalls isa sem asm prog isPointer img entry = M.fromListWith (\a b -> min <$> a <*> b)
+  [ (fromInteger g, units (fromInteger g))
+  | b <- functionCode isa sem (pFuncs prog) img entry, T.Call (T.Const g) conv _ _ <- bStmts b, linked conv ]
+  where
+    rm = semRegs sem
+    units g = case sigOf prog g of
+      Just s | not (rmStackDown rm)
+             , conventional asm rm (isPointer g) s { sigStack = [ (c - rmCallPush rm, n) | (c, n) <- sigStack s ] }
+             , and [ lookup m (sigLeaves s) == Just v | (m, v) <- rmModesAtCalls rm, m `elem` sigClobbers s ]
+             , all own (functionCode isa sem (pFuncs prog) img g) -> Just (fromInteger (maximum (0 : [ negate c | (c, _) <- sigStack s ])))
+      _ -> Nothing
+    own b = all fine (bStmts b)
+    fine s = case s of
+      T.Set r _ | n <- T.regName r -> M.notMember n (rmRegs rm) || rmVirtual rm n || n `elem` rmCallerSave rm || Just n == rmSP rm
+      T.Store{} -> True
+      T.Intrinsic{} -> False
+      T.Call{} -> False
+      T.Todo{} -> False
+      _ -> True
 
 -- | A function's code with what each call passes and gives.
 annotated :: Isa -> Semantics -> Program -> Image -> Word64 -> [TBlock]

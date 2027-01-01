@@ -131,8 +131,8 @@ anamorph replace read_channel read_channel.c --out new.bin --free 0x3f0000:0x800
 anamorph checksum crc32 0x3d8000 0x7ff0 0x3dfff0   # one the image keeps: from, how many units, where
 ```
 
-The function is compiled (GCC for ARM and x86, TI's cl2000 for the C28x),
-with the other functions and the globals at their addresses in the image.
+The function is compiled (GCC for x86 and ARM, in both of its instruction
+sets, TI's cl2000 for the C28x, `hexagon-clang` for Hexagon), with the other functions and the globals at their addresses in the image.
 It goes over the original if it fits in what is only the original's (up to
 the first instruction that other code runs too), else to the free space
 given, with a jump where the original starts. It says which addresses

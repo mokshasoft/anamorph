@@ -23,7 +23,7 @@ module Disasm.ISA.Thumb2
 
 import           Data.Bits ((.&.), (.|.), complement, shiftL, testBit)
 import           Data.List (intercalate, isPrefixOf)
-import           Data.Maybe (isNothing, listToMaybe)
+import           Data.Maybe (listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
@@ -33,7 +33,7 @@ import           Disasm.Core
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
   , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdHint, bdJump, bdSteps)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead, imgSpans)
@@ -44,11 +44,9 @@ import           Disasm.Core
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
   , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Rel, Shifted)
-  , Passed(paName, paStack)
   , Piece(Name, Text)
   , Target(There)
   , inImage
-  , inSlots
   )
 import qualified Disasm.IR.Typed as T
 import           Disasm.ISA.Thumb2.Decode
@@ -101,6 +99,7 @@ builder = Builder
          else Just (concatMap (\h -> [fromInteger (h `mod` 256), fromInteger (h `div` 256)])
                 [ 0xF000 + s * 0x400 + d `div` 0x1000 `mod` 0x400, 0x9000 + j 23 * 0x2000 + j 22 * 0x800 + d `div` 2 `mod` 0x800 ])
   , bdHint = const Nothing
+  , bdByLink = False
   }
   where
     gcc = ["arm-none-eabi-gcc", "-mcpu=cortex-m3", "-mthumb"]
@@ -119,8 +118,7 @@ assembler = Assembler
   , asInsn = insn
   , asUnits = \ws -> ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
   , asConstants = \i -> listToMaybe [ (fromInteger at, fromInteger at + 8) | Field "near" at <- insnOps i ]
-  , asPassed = \ps -> let rs = [ paName p | p <- ps, isNothing (paStack p) ] in rs == take (length rs) ["r0", "r1", "r2", "r3"] && (length rs == length ps || length rs == 4)
-                                                                         && inSlots 0 4 ps
+  , asPassed = Sem.passed
   }
   where
     insn goals _ i

@@ -175,6 +175,7 @@ data Builder = Builder
                                         -- ^ a jump from an address to another, in units
   , bdHint  :: String -> Maybe String   -- ^ what a tool's error means, where it does
                                         --   not say it
+  , bdByLink :: !Bool                   -- ^ it heeds 'blByLink'
   }
 
 data Build = Build
@@ -182,6 +183,12 @@ data Build = Build
   , blFlags   :: ![String]              -- ^ more for the compiler
   , blEntry   :: !String                -- ^ the function
   , blAt      :: !Word64                -- ^ its address, and that of what comes with it after
+  , blByLink  :: ![(String, Word64, Int)]
+                                        -- ^ what of the image is called by the link
+                                        --   register (C28x: FFC), which C has no call for:
+                                        --   the name is to be a function called as C does
+                                        --   that calls it. With each, the units of its
+                                        --   arguments on the stack
   , blSymbols :: ![(String, Word64, Bool)]
                                         -- ^ what is in the image; with each, whether it is
                                         --   a function

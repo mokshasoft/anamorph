@@ -28,8 +28,8 @@ import           Disasm.Core
   , Assembler
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
-  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdHint, bdJump, bdSteps)
+  , Build(blAt, blByLink, blEntry, blFlags, blSource, blSymbols)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
   , DecodeError
   , Endian(BigEndian)
   , Image(imgSpans)
@@ -83,8 +83,10 @@ builder = Builder
       ( [ ("at.cmd", concat [ n ++ " = " ++ hex a ++ ";\n" | (n, a, _) <- blSymbols b ]
                      ++ "MEMORY { PAGE 0: ALL : origin = " ++ hex (blAt b) ++ ", length = " ++ hex (min 0x10000 (0x3fffff - blAt b)) ++ " }\n"
                      ++ "SECTIONS { GROUP : { .text:" ++ blEntry b ++ " {} .text {} .const {} .switch {} .data {} .bss {} } > ALL PAGE 0 }\n") ]
-      , [ ["cl2000", "-v28", "-ml", "-mt", "--abi=eabi", "-O2", "--opt_for_space=3", "--c11", "--gen_func_subsections=on"] ++ blFlags b ++ ["-c", blSource b, "--output_file=new.obj"]
-        , ["lnk2000", "--abi=eabi", "--entry_point=" ++ blEntry b, "new.obj", "at.cmd", "-l", "libc.a", "-o", "out"] ] )
+        ++ [ ("bylink.asm", unlines ("\t.sect \".text\"" : concatMap byLink (blByLink b))) | linkers b ]
+      , [ ["cl2000", "-v28", "-ml", "-mt", "--abi=eabi", "-O2", "--opt_for_space=3", "--c11", "--gen_func_subsections=on"] ++ blFlags b ++ ["-c", blSource b, "--output_file=new.obj"] ]
+        ++ [ ["cl2000", "-v28", "-ml", "-mt", "--abi=eabi", "-c", "bylink.asm", "--output_file=bylink.obj"] | linkers b ]
+        ++ [ ["lnk2000", "--abi=eabi", "--entry_point=" ++ blEntry b, "new.obj"] ++ [ "bylink.obj" | linkers b ] ++ ["at.cmd", "-l", "libc.a", "-o", "out"] ] )
     -- LB
   , bdJump = \_ to -> if to > 0x3fffff then Nothing else Just [fromIntegral (0x0040 + to `div` 0x10000), fromIntegral (to `mod` 0x10000)]
     -- (a function that only calls another with what it was given: cl2000
@@ -92,8 +94,20 @@ builder = Builder
   , bdHint = \e -> if "no input section is linked in" `isInfixOf` e
       then Just "the compiler made it another name of the function it calls, without code of its own: -- --opt_level=off keeps it"
       else Nothing
+  , bdByLink = True
   }
-  where hex n = "0x" ++ showHex n ""
+  where
+    hex n = "0x" ++ showHex n ""
+    linkers = not . null . blByLink
+    -- Called by LCR, calls by FFC, which pushes no return address: what it
+    -- reads on the stack is copied to where it looks for it (XAR6 passes
+    -- nothing where C puts arguments). The registers stay as they are, but
+    -- XAR7, which C takes to be lost at a call.
+    byLink (n, a, units) =
+      let k = (units + 1) `div` 2 * 2
+      in ["\t.global " ++ n, n ++ ":\t.asmfunc"]
+         ++ concat (replicate (k `div` 2) ["\tMOVL\tXAR6,*-SP[" ++ show (k + 2) ++ "]", "\tMOVL\t*SP++,XAR6"])
+         ++ ["\tFFC\tXAR7,#" ++ hex a] ++ [ "\tSUBB\tSP,#" ++ show k | k > 0 ] ++ ["\tLRETR", "\t.endasmfunc"]
 
 -- | An image starts with a jump (LB) to its first function: the boot ROM
 -- does not know where that is.

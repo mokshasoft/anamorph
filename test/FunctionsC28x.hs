@@ -51,6 +51,9 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- mov al,*+xar6[0]: nobody calls it, and C passes no pointer in XAR6
   , replacing "a function that takes a value where C would not put it is not replaced" [(0, [0x92C6])] 0 (Just "where C would not put them")
   , replacing "one that takes it where C puts it is" [(0, [0x92C4])] 0 Nothing
+    -- FFC XAR7 to a helper that returns with LB *XAR7
+  , replacing "a function that calls a helper by the link register is" [(0, [0x00FD, 0x8020]), (0x20, [0x0205, 0x7620])] 0 Nothing
+  , replacing "but not if the helper changes a register that C keeps" [(0, [0x00FD, 0x8020]), (0x20, [0xD105, 0x0205, 0x7620])] 0 (Just "calling sub_3d8020")
   , check "POP RPC takes the return address from the stack, two words down" [0x0007]
       ["RPC = "] ["TODO", "SP?"]
   , check "POP DP:ST1: ST1 is the low word, DP the high" [0x7601]
@@ -338,7 +341,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
             (_, ps) <- decompileFrom prog AsC isa img noNotes (functionsOf prog)
             replaceable isa (fromJust (isaSem isa)) prog (declaredPointers ps) [] img (flash + at)
       in counterexample (show got) $ case (refused, got) of
-           (Nothing, Right ()) -> True
+           (Nothing, Right _)  -> True
            (Just why, Left e)  -> why `isInfixOf` e
            _                   -> False
     textOf parts = either id id (decompileFunc isa (image (laid parts)) flash)

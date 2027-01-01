@@ -16,10 +16,18 @@ module Disasm.ISA.ARMv7A
   , fetch
   ) where
 
-import           Data.Bits ((.&.), (.|.), rotateR, shiftL, shiftR)
+import           Data.Bits ((.&.), (.|.), rotateR, shiftL, shiftR, testBit)
+import           Data.List (intercalate, isPrefixOf)
+import           Data.Maybe (isNothing, listToMaybe)
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
+  , AsmStyle(OneStatement)
+  , Assembler
+        ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
+          asUnits )
+  , Build(blAt, blEntry, blFlags, blSource, blSymbols)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead, imgSpans)
@@ -30,6 +38,8 @@ import           Disasm.Core
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
   , Operand(Addr, Field, Imm, Mem, Raw, Reg, RegList, Shifted)
+  , Piece(Name, Text)
+  , Target(There)
   , inImage
   )
 import           Disasm.ISA.ARMv7A.Decode
@@ -47,6 +57,7 @@ import           Disasm.ISA.ARMv7A.Decode
   )
 import qualified Disasm.ISA.ARMv7A.Mn as Mn
 import qualified Disasm.ISA.ARMv7A.Sem as Sem
+import           Disasm.ISA.Thumb2.Sem (passed)
 import           Numeric (showHex)
 
 isa :: Isa
@@ -59,10 +70,82 @@ isa = Isa
   , isaSem     = Just Sem.semantics
   , isaAlign   = 4
   , isaEntries = vectors
-  , isaAsm     = Nothing
-  , isaBuild   = Nothing
+  , isaAsm     = Just assembler
+  , isaBuild   = Just builder
   , isaPacket  = Nothing
   }
+
+-- | For GNU as. What an instruction reads from near itself moves with it;
+-- one that takes the address of what is near it cannot be moved.
+assembler :: Assembler
+assembler = Assembler
+  { asStyle = OneStatement
+  , asPrologue = const (map ((: []) . Text) [".pushsection .text,\"ax\"", ".syntax unified", ".arm", ".p2align 2"])
+  , asEntry = \f -> [[Text ".globl ", Name f], [Text ".type ", Name f, Text ", %function"], [Name f, Text ":"]]
+  , asOutside = const []
+  , asEnd = [[Text ".popsection"]]
+  , asInsn = \goals _ i -> insn [ n | (_, There n) <- goals ] i (word i)
+  , asUnits = \ws -> ".byte " ++ intercalate ", " [ "0x" ++ showHex w "" | w <- ws ]
+  , asConstants = \i -> listToMaybe [ (at, at + 8) | Mem "pc" off _ <- insnOps i, Just at <- [near (insnAddr i) off] ]
+  , asPassed = passed
+  }
+  where
+    word i = foldl (\acc h -> acc * 65536 + fromIntegral h) 0 (insnRaw i) :: Word32
+    near a off = case off of
+      NoOff           -> Just (a + 8)
+      ImmOff False k  -> Just (a + 8 + fromInteger k)
+      ImmOff True k   -> Just (a + 8 - fromInteger k)
+      RegOff _ _      -> Nothing
+    insn outs i w
+      -- (b and bl, with their condition; blx to Thumb code has none)
+      | w .&. 0x0E000000 == 0x0A000000, n : _ <- outs =
+          if w `shiftR` 28 == 15 then Left "a call of Thumb code"
+          else Right [Text ((if testBit w 24 then "bl" else "b") ++ condition (w `shiftR` 28) ++ " "), Name n]
+      | _ : _ <- outs = Left "a jump out of the function that is no b"
+      -- (the cases of an add to the pc are among the code, and relative)
+      | Reg "pc" : Reg "pc" : _ <- insnOps i, "add" `isPrefixOf` insnMnemonic i, cases = same
+      | cases = Left "a jump table of whole addresses"
+      | any ofPc (drop 1 (insnOps i)) = Left "it takes the address of what is near it"
+      -- (not decoded: a load of a float from near the pc)
+      | insnMnemonic i == ".word", w .&. 0x0E0F0000 == 0x0C0F0000 = Left "it reads what is near it, and is not decoded"
+      | otherwise = same
+      where
+        cases = not (null [ () | Field "case" _ <- insnOps i ])
+        same = Right [Text (".inst 0x" ++ hex8 w)]
+    ofPc o = case o of
+      Reg "pc"           -> True
+      Shifted "pc" _ _   -> True
+      Mem "pc" off _     -> isNothing (near 0 off)
+      _                  -> False
+    condition c = case drop (fromIntegral c) ["eq", "ne", "hs", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le"] of
+      n : _ -> n
+      []    -> ""
+
+-- | GNU C for the ARM instruction set, for any ARMv7-A (not all divide; the
+-- flags given come after and may say more). What is in the image is named by
+-- its address. It is linked with the libraries in ARM code, which are the
+-- default's: those for ARMv7-A are Thumb.
+builder :: Builder
+builder = Builder
+  { bdSteps = \b ->
+      ( [ ("there.s", unlines (".syntax unified" : ".arm" : concat [ [".weak " ++ n] ++ [ ".type " ++ n ++ ",%function" | function ] ++ [n ++ " = 0x" ++ showHex a ""]
+                                                                  | (n, a, function) <- blSymbols b ]))
+        , ("at.ld", "SECTIONS { .text 0x" ++ showHex (blAt b) "" ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
+                    ++ "/DISCARD/ : { *(.ARM*) *(.comment) *(.note*) } }\n") ]
+      , [ cc ++ ["-Os", "-std=gnu11", "-ffreestanding", "-ffunction-sections", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks"]
+             ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
+        , cc ++ ["-c", "there.s", "-o", "there.o"]
+        , ["arm-none-eabi-gcc", "-marm", "-nostdlib", "-Wl,-n", "-Wl,-T,at.ld", "-Wl,-e," ++ blEntry b, "new.o", "there.o", "-lgcc", "-o", "out"] ] )
+    -- b
+  , bdJump = \from to ->
+      let d = toInteger to - toInteger from - 8
+          w = 0xEA000000 + d `div` 4 `mod` 0x1000000
+      in if d < -0x2000000 || d >= 0x2000000 || d `mod` 4 /= 0 then Nothing
+         else Just [ fromInteger (w `div` 256 ^ k `mod` 256) | k <- [0 .. 3 :: Int] ]
+  , bdHint = const Nothing
+  , bdByLink = False
+  }
+  where cc = ["arm-none-eabi-gcc", "-march=armv7-a", "-marm", "-mfloat-abi=soft"]
 
 -- | The little-endian word at a byte address.
 fetch :: Image -> Word64 -> Maybe Word32
