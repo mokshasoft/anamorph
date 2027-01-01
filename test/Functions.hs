@@ -34,6 +34,7 @@ import           Disasm.Decompile.Frame
   , framePass
   )
 import           Disasm.Decompile.Modules (files)
+import qualified Disasm.Decompile.Pointers as Ptr (Place(Field, Var), structName)
 import           Disasm.Decompile.Rename (Refused(refOld))
 import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name), todo)
 import           Disasm.Decompile.Webs (splitPointers)
@@ -218,6 +219,10 @@ functionTests = testGroup "whole functions"
     -- ldr r1,[r0,#4]; ldrh r2,[r0,#8]; adds r0,r1,r2; bx lr
   , check "accesses through a pointer are a struct's fields" 0 [[0x6841, 0x8902, 0x1888, 0x4770]]
       ["struct s_8000000_r0 { uint8_t pad0[4]; uint32_t f4; uint16_t f8; uint8_t pada[2]; };", "volatile struct s_8000000_r0 *r0)", "r0->f4", "r0->f8"] ["(r0 +"]
+    -- (what the pointer 8 before it points at, too: hex of a negative number was an error)
+  , testProperty "a struct's name is an identifier, and one offset's" $ \(o, o') ->
+      let name k = Ptr.structName (Ptr.Field (Ptr.Field (Ptr.Var 0x8000000 "r0") k) 4)
+      in counterexample (name o) (all (`elem` '_' : ['0' .. '9'] ++ ['a' .. 'z']) (name o) && (name o == name o') == (o == o'))
     -- ldrb r1,[r0]; ldrh r2,[r0,#0]; adds r0,r1,r2; bx lr
   , check "an access no field has stays a number's" 0 [[0x7801, 0x8802, 0x1888, 0x4770]] ["volatile uint16_t *r0", "*(volatile uint8_t *)((uint32_t)r0)"] []
     -- push {r4,lr}; mov r4,r0; bl 0x40; ldr r0,[r4,#4]; pop {r4,pc}. There: ldrh r0,[r0,#8]; bx lr
