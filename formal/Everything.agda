@@ -83,6 +83,8 @@ import Anamorph.Flow.Cases.Typed
 import Anamorph.Flow.Cases.XSem
 import Anamorph.Flow.Cases.Env
 import Anamorph.Flow.Cases.Sound
+import Anamorph.Flow.Cases.Reached
+import Anamorph.Flow.Cases.Facts
 import Anamorph.Flow.Cases.Link
 import Anamorph.Flow.Bound
 import Anamorph.Flow.Bound.Sound
@@ -267,6 +269,7 @@ import Anamorph.Flow.Sem.FactsB
 import Anamorph.Flow.Live.Sets
 import Anamorph.Flow.Live.Agree
 import Anamorph.Flow.Live.Step
+import Anamorph.Flow.Live.Keeps
 import Anamorph.Flow.Live.Back
 import Anamorph.Prim.Names.Maps
 import Anamorph.Flow.Sem.Graph
@@ -286,8 +289,10 @@ import Anamorph.Example.Mid
 import Anamorph.Example.Prem1
 import Anamorph.Example.Prem3b
 import Anamorph.Example.Last
+import Anamorph.Example.Files
 import Anamorph.Example.Programs
 import Anamorph.Example.Prop
+import Anamorph.Example.Stages
 import Anamorph.Example.Versions
 import Anamorph.Flow.Prop.FnB
 import Anamorph.Flow.Prop.FnOk
