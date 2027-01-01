@@ -272,14 +272,16 @@ on what every return keeps; else on `lcAll`; all of memory).
   The register file stays one it can be in (`fw-ok₁`, `fw-ok₂`). These are what `CallSpec` asks of
   each call, stated once for every call a round makes.
 - **The configuration** (`ResCfg`, `RetCfg`): the results `lcResults`
-  gives a call by the convention are registers it kills, and those of a
-  helper with its own convention are machine registers (`lcAll`); every
+  gives a call are machine registers (`lcAll`); every
   register is among its own overlaps and parts (`rs-ov`, `rs-pt`). What a
   return keeps is what every return keeps and the registers its values read
   (`Decompile.hs`'s `lcAtRet`: `keptAtRet` and `returned`).
 - **The statements** (`ProgOK`, `Good`): every expression typed and every
   register written at its width (the typed IR gives this); a call's results
-  as the configuration's; a helper with its own convention passed only
+  as the configuration's, and what `lcResults` gives a call by the
+  convention registers that call changes, those it keeps left out (`Gives`:
+  of its own target, or of any while the target is not an address;
+  `Decompile/Program.hs`'s `mayChange`); a helper with its own convention passed only
   machine registers. Each round keeps these (dse's statements, and the
   folds).
 - **The memory reads** need no order: reading memory changes nothing in the

@@ -37,7 +37,7 @@ open import Anamorph.IR.Stmt
 open import Data.Integer.Base using (+_)
 open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.IR.Typing using (_∶_)
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.IR.Simplify using (isConst; Fuel; Done; More)
 open import Anamorph.Flow.Live hiding (goEnd)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Sets using (Killed)
@@ -52,7 +52,7 @@ open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem)
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Sem.Same using (module SameW)
-open import Anamorph.Flow.Prop using (mapStmtE)
+open import Anamorph.Flow.Prop using (hasMem; mapStmtE)
 open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Flow.Fold
 open import Anamorph.Flow.Fold.Steps
@@ -90,11 +90,32 @@ module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive
   -- ---------------------------------------------------------------------------
   -- The statements' premise
 
+  -- What a call by the convention can be given as results (`lcResults`) are
+  -- registers it changes, those it keeps (ks) left out: of its own target
+  -- where that is an address, and of any where it is not, since a fold may
+  -- put the address there. (Of each call, not of the configuration: no
+  -- configuration gives results that a call changes whatever it keeps.)
+  Gives : Expr → List Reg → Set
+  Gives t ks = ∀ t′ L n → (isConst t ≡ True → t′ ≡ t) → n ∈N HP.map regName (lcResults cfg t′ L) → Killed cfg n (lcClobbers cfg (Std ks))
+
+  gives-sub : ∀ r e t ks → Gives t ks → Gives (subF fc r e t) ks
+  gives-sub r e t ks g = go (isConst t) refl
+    where
+      go : ∀ b → isConst t ≡ b → Gives (subF fc r e t) ks
+      go True  c t′ L n h i = g t′ L n (λ _ → trans (h (trans (cong isConst (const-sub t c)) c)) (const-sub t c)) i
+        where
+          at-const : ∀ b w k → (if b then firstRead e (Const w k) else Const w k) ≡ Const w k
+          at-const True  w k = refl
+          at-const False w k = refl
+          const-sub : ∀ t → isConst t ≡ True → subF fc r e t ≡ t
+          const-sub (Const w k) _ = at-const (hasMem e) w k
+      go False c t′ L n h i = g t′ L n (λ q → magic (T≢F q c)) i
+
   -- A call's results: their registers, by the convention, registers it
   -- changes; of a helper with its own convention, machine registers, as
   -- what it reads. And their laws (Steps' ResFacts).
   CallG : Stmt → Set
-  CallG (Call t (Std ks) args was) = (∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks))) × ResFacts was
+  CallG (Call t (Std ks) args was) = (∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks))) × (ResFacts was × Gives t ks)
   CallG (Call t (Own ks) args was) = (∀ n → n ∈N argNames t args → n ∈N lcAll cfg) × ((∀ n → n ∈N resRegs was → n ∈N lcAll cfg) × ResFacts was)
   CallG (Assign _ _)    = ⊤
   CallG (Store _ _)     = ⊤
@@ -113,7 +134,7 @@ module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive
   good-st s g = proj₁ g
 
   callg-sub : ∀ r e u → useOK fc r e u ≡ True → CallG u → CallG (mapStmtE (subF fc r e) u)
-  callg-sub r e (Call g (Std ks) args was) uok c = c
+  callg-sub r e (Call g (Std ks) args was) uok (k , (rf , gv)) = k , (rf , gives-sub r e g ks gv)
   callg-sub r e (Call g (Own ks) args was) uok c = magic (T≢F (f-call (facts r e (Call g (Own ks) args was) uok)) refl)
   callg-sub r e (Assign _ _) uok c = tt
   callg-sub r e (Store _ _) uok c = tt
@@ -152,11 +173,11 @@ module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive
     σ₂′ , (d₂ ,ʰ gives-ok (sg-mem G) (fw-ok₁ W d o₁) (fw-ok₂ W d₂ o₂) (λ n q → sg-reg G n (std-or {ks} {was} {σ₁} {σ₂} rk n q)))
 
   std-spec : FoldWorld → ∀ t ks args was → CallG (Call t (Std ks) args was) → CallSpec t (Std ks) args was
-  std-spec W t ks args was (rk , rf) = record
+  std-spec W t ks args was (rk , (rf , gv)) = record
     { sees  = std-sees t ks args
     ; resFacts = rf
     ; stepC = λ et sr sm o₁ o₂ d →
-                std-give W {t} {ks} {args} {was} (rk , rf) o₁ o₂ d
+                std-give W {t} {ks} {args} {was} (rk , (rf , gv)) o₁ o₂ d
                   (fw-std W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (callExtra cfg t args) (∈-unionˡ n (lcCallRd cfg t) (paramsRd cfg t args) u))) sm o₂ d)
     ; cutC  = λ et sr sm o₁ o₂ k →
                 fw-std-cut W (t-at t ks args et sr sm) (λ n u → sr n (∈-unionʳ n (argNames t args) (callExtra cfg t args) (∈-unionˡ n (lcCallRd cfg t) (paramsRd cfg t args) u))) sm o₂ k
@@ -268,11 +289,10 @@ module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive
     res-or f fr r rs p was n (inj₁ e) = inj₁ e
     res-or f fr r rs p was n (inj₂ i) = inj₂ (res-new f fr rs p was n i)
 
-  -- The configuration's results: by the convention, registers it changes;
-  -- of a helper with its own convention, machine registers.
+  -- The configuration's results: machine registers. (That a call by the
+  -- convention changes them is of each call: Gives.)
   record ResCfg : Set where
     field
-      rs-std : ∀ t L ks n → n ∈N HP.map regName (lcResults cfg t L) → Killed cfg n (lcClobbers cfg (Std ks))
       rs-own : ∀ t L n → n ∈N HP.map regName (lcResults cfg t L) → n ∈N lcAll cfg
       -- (of the register model: each register among its own overlaps and parts)
       rs-ov  : ∀ n → n ∈N lcOverlaps cfg n
@@ -282,10 +302,10 @@ module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive
   open ResCfg public
 
   module _ (RC : ResCfg) where
-    std-new : ∀ t ks L was → (∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks)))
+    std-new : ∀ t ks L was → Gives t ks → (∀ n → n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks)))
             → ∀ n → n ∈N HP.map regName (lcResults cfg t L) ⊎ n ∈N resRegs was → Killed cfg n (lcClobbers cfg (Std ks))
-    std-new t ks L was rk n (inj₁ i) = rs-std RC t L ks n i
-    std-new t ks L was rk n (inj₂ i) = rk n i
+    std-new t ks L was gv rk n (inj₁ i) = gv t L n (λ _ → refl) i
+    std-new t ks L was gv rk n (inj₂ i) = rk n i
 
     own-new : ∀ t L was → (∀ n → n ∈N resRegs was → n ∈N lcAll cfg)
             → ∀ n → n ∈N HP.map regName (lcResults cfg t L) ⊎ n ∈N resRegs was → n ∈N lcAll cfg
@@ -294,10 +314,10 @@ module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive
 
     good-call : ∀ t c args was L → Good (Call t c args was)
               → Good (Call t c args (HP.map (λ r → MkRes r r) (lcResults cfg t L) ++ filter (keptRes cfg L) was))
-    good-call t (Std ks) args was L ((ty , _) , (rk , rf)) =
-      (ty , (λ n i → std-new t ks L was rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))) ,
-      ((λ n i → std-new t ks L was rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))
-       , facts-new t was L (rs-ov RC) (rs-pt RC) (λ r i → fits-reg r (rs-reg RC t L r i)) rf)
+    good-call t (Std ks) args was L ((ty , _) , (rk , (rf , gv))) =
+      (ty , (λ n i → std-new t ks L was gv rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))) ,
+      ((λ n i → std-new t ks L was gv rk n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))
+       , (facts-new t was L (rs-ov RC) (rs-pt RC) (λ r i → fits-reg r (rs-reg RC t L r i)) rf , gv))
     good-call t (Own ks) args was L (so , (sa , (ra , rf))) =
       so , (sa , ((λ n i → own-new t L was ra n (res-new resReg (λ r → refl) (lcResults cfg t L) (keptRes cfg L) was n i))
                  , facts-new t was L (rs-ov RC) (rs-pt RC) (λ r i → fits-reg r (rs-reg RC t L r i)) rf))
