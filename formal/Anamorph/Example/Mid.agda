@@ -22,7 +22,7 @@ open import Anamorph.Flow.Fold using (foldTemps)
 open import Anamorph.Flow.Live using (LiveCfg; dse; lcClobbers)
 open import Anamorph.Flow.Model.Cfg using (liveCfgOf; midCfgOf; progFn)
 open import Anamorph.Flow.Pipeline using (MidCfg; Passes; MkPasses)
-open import Anamorph.Flow.Pipeline.FrameMid using (MidIn)
+open import Anamorph.Flow.Pipeline.FrameMid using (MidIn; Runs)
 open import Anamorph.Flow.Prop using (PropCfg; MkPropCfg)
 open import Anamorph.Flow.Sep using (SepCfg; MkSepCfg; separate)
 open import Anamorph.Flow.Webs using (WebCfg; MkWebCfg; webs)
@@ -33,8 +33,16 @@ open import Anamorph.IR.Stmt
 base : List String
 base = "r0" ∷ "r1" ∷ "sp" ∷ "sp0" ∷ []
 
-passes : Passes
-passes = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep
+-- (opaque: two versions are compared as what the passes give, without
+-- running them; what runs them says so, `unfolding passes`)
+opaque
+  passes : Passes
+  passes = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep
+
+opaque
+  unfolding passes
+  passes-run : Runs passes
+  passes-run = record { eDse = refl ; eSep = refl ; eFold = refl ; eConst = refl ; eThread = refl ; eConds = refl ; eCases = refl ; ePrune = refl ; eWebs = refl ; eBound = refl }
 
 -- no register has parts: no views
 sepAt : Integer → SepCfg
@@ -57,7 +65,7 @@ pc = MkPropCfg (λ _ → False) (λ _ → False) [] [] (λ n → n ∷ []) (λ n
 mid : MidIn F Pr
 mid = record
   { ps = passes
-  ; runs = record { eDse = refl ; eSep = refl ; eFold = refl ; eConst = refl ; eThread = refl ; eConds = refl ; eCases = refl ; ePrune = refl ; eWebs = refl ; eBound = refl }
+  ; runs = passes-run
   ; cfgF = cfg ; RFf = RFof ; FOf = FO
   ; mcAt = mcAt ; L = λ _ → ⊤ ; lookAt = λ _ _ → tt ; pickAt = λ _ _ _ → HM.Nothing
   ; wcAt = wcAt ; bcAt = λ _ _ → liveCfgOf model (progFn base [] fnCfg) ; kAt = λ _ _ → []

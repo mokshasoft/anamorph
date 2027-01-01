@@ -16,5 +16,7 @@ open import Anamorph.Example.Programs
 open import Anamorph.Flow.Pipeline.FrameMid using (module FrameMid)
 open import Anamorph.Flow.Sem.Prog
 
-last-is : FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid framed ≡ last
-last-is = refl
+opaque
+  unfolding passes
+  last-is : FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid framed ≡ last
+  last-is = refl
