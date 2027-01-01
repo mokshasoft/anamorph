@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-252 root causes. A row with two finders counts for the first, which found
+254 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 61, lift 55, pass 49, print 37, test 34, simp 6, build 6,
+By place: conv 61, lift 55, pass 49, print 37, test 34, simp 6, build 8,
 struct 4.
 
-By what found them: trip 67, random 34, cpu 22, prop 27, replace 24, read
-18, proof 24, survey 11, use 12, image 9, type 3, objdump 1.
+By what found them: trip 67, random 34, cpu 22, prop 27, replace 25, read
+18, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
 
-By kind: assume 69, missing 50, width 43, extent 26, name 17, order 13,
+By kind: assume 71, missing 50, width 43, extent 26, name 17, order 13,
 unknown 10, twice 7, cost 8, undefined 9.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 48; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 50; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 81, all 86, Thumb-2 37, x86 35, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 82, all 87, Thumb-2 37, x86 35, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
@@ -39,16 +39,16 @@ Place and what found them:
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
 | print | 6 | 2 |  | 12 | 3 | 6 |  | 3 | 2 |  |  | 3 | 37 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
-| build |  | 1 |  |  | 5 |  |  |  |  |  |  |  | 6 |
+| build |  | 1 |  |  | 6 |  |  | 1 |  |  |  |  | 8 |
 | test | 9 | 6 | 3 | 2 | 10 | 3 |  |  | 1 |  |  |  | 34 |
-| all | 67 | 34 | 22 | 27 | 24 | 18 | 11 | 12 | 9 | 3 | 1 | 24 | 252 |
+| all | 67 | 34 | 22 | 27 | 25 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 254 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 18 | 12 | 1 | 4 | 4 | 4 | 1 | 3 | 2 |  |  | 1 | 50 |
-| assume | 14 | 7 | 9 | 4 | 8 | 7 | 2 | 1 | 3 |  |  | 14 | 69 |
+| assume | 14 | 7 | 9 | 4 | 9 | 7 | 2 | 2 | 3 |  |  | 14 | 71 |
 | width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 2 | 43 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 26 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
@@ -57,16 +57,16 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 2 |  | 1 |  |  |  |  |  | 2 | 9 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 67 | 34 | 22 | 27 | 24 | 18 | 11 | 12 | 9 | 3 | 1 | 24 | 252 |
+| all | 67 | 34 | 22 | 27 | 25 | 18 | 11 | 13 | 9 | 3 | 1 | 24 | 254 |
 
 What they say:
 
 - The lifters have 55, just behind what crosses a call (61):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 163 of the 252 are in the generic part (all but `lift` and
+  rest, 165 of the 254 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 125. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 126. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
@@ -352,3 +352,5 @@ What they say:
 | print | all | random | missing | 0.16 | a record array named in the text and not declared: the formal printer sees an index the scan for the declarations (`stridedAccess`) does not. What the text names is declared now (`recordsIn`). Test: "a record its text names is declared" |
 | conv | all | replace | assume | 0.16 | a function the notes name dropped out of the analysis: only those it does not find itself are given to the second analysis, and there another of them, which jumps into it, had it as a part of itself (`__aeabi_memset` and `memset`): "the analysis was not made for a function at". Now all are given if one is lost (`app/Cli/Analysis.hs`) |
 | test | all | read | assume | 0.16 | `replace.py` counted C that does not build as a refusal, and refusals pass: 813 of the 15965 replacements of the gate, many of them the missing `stack_sp` above; others call a function only known through a pointer, which the notes did not name on x86 and ARM. Build errors fail now, and the notes name every function |
+| build | C28x | replace | assume | 0.16 | a function that only calls another with what it was given did not link: cl2000 also marks it as that one's other name (`.symalias`), and lnk2000 drops its code. Counted as a refusal since plan 0.9. `replace` says what it is now, and that `--opt_level=off` keeps the code (`bdHint`); `replace.py` does so |
+| build | all | use | assume | 0.16 | `formal/check.sh` needs a UTF-8 locale to write Haskell with names outside ASCII, which a shell has and the flake's sandbox not: the flake's check failed. It sets one now |

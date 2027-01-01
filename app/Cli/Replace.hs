@@ -31,7 +31,7 @@ import           Disasm.Checksum
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Build(Build, blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(bdJump, bdSteps)
+  , Builder(bdHint, bdJump, bdSteps)
   , Endian(BigEndian, LittleEndian)
   , Image(imgRead)
   , Isa(isaBuild, isaEndian, isaSem, isaUnit)
@@ -103,7 +103,7 @@ replace an file base copies sums notes o = do
         forM_ fs $ \(n, t) -> writeFile (work </> n) t
         ran <- runAll work steps
         case ran of
-          Left e   -> pure (Left e)
+          Left e   -> pure (Left (fromMaybe e (bdHint b e)))
           Right () -> do
             out <- BS.readFile (work </> "out")
             -- (what the linker added: the compiler's helpers)

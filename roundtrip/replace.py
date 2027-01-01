@@ -143,8 +143,12 @@ def one_c28x(d, out, tool):
     inner = []
     for f in sorted(x for x in os.listdir(os.path.join(d, 'dec')) if x.startswith('0x')):
         v = int(f[2:-2], 16)
-        p = subprocess.run([tool, 'replace', '--notes', notes, f'sub_{v:x}', os.path.join(d, 'dec', f), '--out', os.path.join(w, 'new.bin'),
-                            '--free', f'{space:#x}:0x1000', '--', f'-I{os.path.dirname(rt.FWDEC)}', '--float_support=fpu32', '-O0'], capture_output=True, text=True, env=env)
+        # (or with what it says to compile with)
+        for flag in ('-O0', '--opt_level=off'):
+            p = subprocess.run([tool, 'replace', '--notes', notes, f'sub_{v:x}', os.path.join(d, 'dec', f), '--out', os.path.join(w, 'new.bin'),
+                                '--free', f'{space:#x}:0x1000', '--', f'-I{os.path.dirname(rt.FWDEC)}', '--float_support=fpu32', flag], capture_output=True, text=True, env=env)
+            if '-- --opt_level=off keeps it' not in p.stderr + p.stdout:
+                break
         if p.returncode:
             why = [l for l in (p.stderr + p.stdout).splitlines() if l.strip()]
             broken = [l for l in why if BROKEN.search(l)]

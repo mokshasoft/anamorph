@@ -22,6 +22,9 @@
 # patch too expensive to check (see Once's docs/performance-patterns.md).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# (the sources and the Haskell written have names outside ASCII, and the
+# flake's sandbox sets no locale)
+export LC_ALL=C.UTF-8
 mem=${ANAMORPH_CHECK_MEM:-3300M}
 if [ -z "${ANAMORPH_CHECK_CAPPED:-}" ] && command -v systemd-run > /dev/null \
    && systemctl --user show-environment > /dev/null 2>&1; then

@@ -173,6 +173,8 @@ data Builder = Builder
                                         --   among them; they leave an ELF file @out@
   , bdJump  :: Word64 -> Word64 -> Maybe [Word16]
                                         -- ^ a jump from an address to another, in units
+  , bdHint  :: String -> Maybe String   -- ^ what a tool's error means, where it does
+                                        --   not say it
   }
 
 data Build = Build
