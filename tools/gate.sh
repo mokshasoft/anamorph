@@ -89,5 +89,11 @@ step random-replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --ou
 step random-replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rnd-arm" "$OUT"/random/*.c
 step random-rt-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/rnd-rt-c28x" "$OUT"/random/*.c
 step random-replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rnd-c28x" "$OUT"/rnd-rt-c28x/*
+# random programs that call through pointers, and divide by what may be 0
+python3 -I roundtrip/random_c.py --pointers --out "$OUT/random-ptr" --seed "${GATE_SEED:-919}" --count 8 > /dev/null 2>&1
+for a in x86 arm a32 hexagon; do
+  step "random-ptr-$a" python3 -I roundtrip/run.py --arch "$a" --cc clang --opt O1,O2 --jobs 4 --out "$OUT/ptr-$a" "$OUT"/random-ptr/*.c
+done
+step random-ptr-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/ptr-c28x" "$OUT"/random-ptr/*.c
 echo "gate $([ $bad = 0 ] && echo passed || echo FAILED) $(date +%T)" >> "$P"
 exit $bad

@@ -10,78 +10,76 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-264 root causes. A row with two finders counts for the first, which found
+271 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 62, lift 57, pass 51, print 40, test 35, simp 6, build 9,
+By place: conv 62, lift 62, pass 53, print 40, test 35, simp 6, build 9,
 struct 4.
 
-By what found them: trip 69, random 38, cpu 22, prop 27, replace 27, read
+By what found them: trip 69, random 45, cpu 22, prop 27, replace 27, read
 20, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
 
-By kind: assume 74, missing 53, width 44, extent 27, name 18, order 13,
-unknown 10, twice 7, cost 8, undefined 10.
+By kind: assume 74, missing 54, width 44, extent 30, name 18, order 14,
+unknown 11, twice 8, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 15, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 22, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 85, all 91, Thumb-2 40, x86 36, Hexagon 26, ARMv7-A 9.
+By architecture: C28x 85, all 92, Thumb-2 40, x86 37, Hexagon 31, ARMv7-A 9.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| lift | Thumb-2, ARMv7-A | read | assume | 0.11 | `sdiv` and `udiv` were `a / b`, which C leaves undefined for a division by 0 (ARM gives 0) and for the least number by -1 (ARM gives it back): a compiler drops a later test for 0. The CPU properties skipped such a case as one the lifter leaves undefined. 27 divisions by a variable in one image; all 8 A32 builds of the program that has it now were wrong |
-| lift | 19 | 9 | 18 | 2 | 1 | 4 | 1 |  |  | 2 | 1 |  | 57 |
-| conv | Thumb-2, ARMv7-A, Hexagon, C28x | trip | missing | 0.11 | a result that only a call through a pointer is given was no result: `(*p)(b, f(a))`, where the caller copies it into the argument's register, and `(*p)(f(a), b)`, where it is there already and no instruction reads it; then the argument of `f` that only the result needs was lost too. A copy in an argument register at such a call is passed (`putFor`), and so is what a function leaves that wrote it for somebody (`leavesIn`), on the C28x also P, the low half of 64 bits. None in the two images; `62_stack_widths.c` has them now |
+| lift | 19 | 14 | 18 | 2 | 1 | 4 | 1 |  |  | 2 | 1 |  | 62 |
 | conv | 18 | 11 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 62 |
-| pass | 16 | 8 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 51 |
+| pass | 16 | 10 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 53 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
 | print | 7 | 3 |  | 12 | 3 | 7 |  | 3 | 2 |  |  | 3 | 40 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 9 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 35 |
-| all | 69 | 38 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 264 |
+| all | 69 | 45 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 271 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 20 | 12 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 53 |
+| missing | 20 | 13 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 54 |
 | assume | 14 | 8 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 74 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
-| extent | 10 | 5 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 27 |
+| extent | 10 | 8 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 30 |
 | name | 4 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 18 |
-| order | 4 | 1 | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 13 |
-| unknown | 1 | 2 |  |  | 2 |  | 3 |  | 2 |  |  |  | 10 |
+| order | 4 | 2 | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 14 |
+| unknown | 1 | 3 |  |  | 2 |  | 3 |  | 2 |  |  |  | 11 |
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
-| twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
+| twice | 2 | 2 |  |  | 2 |  |  |  |  |  |  | 2 | 8 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 69 | 38 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 264 |
+| all | 69 | 45 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 271 |
 
 What they say:
 
-- The lifters have 57, just behind what crosses a call (62):
+- The lifters have 62, just behind what crosses a call (62):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 172 of the 264 are in the generic part (all but `lift` and
+  rest, 174 of the 271 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 134. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 141. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
   and signs (18 of 44), and those are 18 of the 49 they found. The CPU
   found lifter bugs (18 of 22; the others a rewrite loop and three in the
   tests' own random cases). The round trips found most cases not
-  handled (35 of 51). Real images (use, image) found where functions begin
+  handled (38 of 54). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
-- A guess taken as a fact (`unknown`, 10) is mostly in what crosses a call
+- A guess taken as a fact (`unknown`, 11) is mostly in what crosses a call
   (6), found by the round trips, the surveys and the images: never by a
   property or the CPU, whose programs have no code that is not lifted and
   no callers that are not known.
-- One thing decided in two places (`twice`, 7): three of them came with
+- One thing decided in two places (`twice`, 8): three of them came with
   `replace`, the C printed with one analysis and the image checked with
   another.
 - The structurer had 4, three found by the property of random trees and
@@ -90,8 +88,9 @@ What they say:
   generic part (four in the passes, two in the printer); 19 are in their
   lifters, 8 in the tests. When that plan was written it counted 58 of 83
   in the generic part. A new architecture now finds mostly its own bugs:
-  the core is close to general, though A32 and Hexagon have had no random
-  programs yet.
+  the core is close to general, and the first random programs on
+  Hexagon (plan 0.11) found five more in its lifter and loops, one in the
+  core.
 - The proofs (`proof`, 24) found bugs in code every round trip passed: 12 in
   the passes, 7 in what crosses a call. 14 are a wrong assumption.
 - The test programs and the harness are 34: a round trip is code too, and
@@ -135,6 +134,7 @@ What they say:
 | lift | C28x | trip, read | order | 0.7 | a result that needs the old carry got the new one (ADDCL, found by a program with 64-bit sums; then ROL, ROR, ADDCU and SBBU, read against the manual) |
 | lift | C28x | read | missing | 0.8 | overflow mode ignored: ACC did not saturate |
 | lift | x86 | random | missing | 0.8 | 64-bit remainder alone had no value, and its name was printed |
+| lift | x86 | random | extent | 0.11 | a jump table without a bounds check (clang knows the index's range) was read on into the function's next table: cases that are not, and where those had another stack depth the whole function was marked as not analysed. A table ends where code near the jump names another |
 | lift | Thumb-2 | random | extent | 0.8 | data before a function read as the IT of its first instruction |
 | lift | Thumb-2 | random | assume | 0.8 | ADDW from pc at an address that is no multiple of 4 |
 | lift | Thumb-2 | random | missing | 0.8 | missing: LDR pc from a table of addresses |
@@ -158,6 +158,12 @@ What they say:
 | lift | Hexagon | cpu | assume | 0.10 | `sfmpy` `:lib` and `:scale` with a product of zero left an Rx that is a NaN as it was: the CPU makes its own NaN |
 | lift | Hexagon | cpu | assume | 0.10 | `Rx += sfmpy(Rs,Rt,Pu):scale` with a product of zero left Rx unscaled |
 | lift | Hexagon | random | order | 0.16 | a packet with a conditional store and a load of the address it stores (`if (!p1) memw(r13++#12) = r10; r0 = memub(r13+r26<<#2)`): the store, jumped over at the packet's end when its condition fails, came after the load, which read the memory before it; the CPU's load reads what the store wrote. Such a store is now written as a store of what is there unless its condition holds, before the packet's register writes |
+| lift | Hexagon | random | order | 0.11 | two stores to one address in a packet, the first conditional (`if (!p1) memw(r1) = #7; memw(r1) = #10`): the conditional one was done last, and its value stayed. The random packets almost never stored twice to one place; a share of them does now, and finds it in the first batch of 300 |
+| lift | Hexagon | random | extent | 0.11 | a table without a bounds check (the index is masked) was read to its first word that leads nowhere, past its end into the next table or the code after it |
+| lift | Hexagon | random | twice | 0.11 | a jump by a table looked back eight packets for the table's load, and the load only three ahead for the jump: with more between them the load did not keep the index, and the jump switched on the index of the switch before |
+| lift | Hexagon | random | missing | 0.11 | a jump table whose address is made more than eight packets before its load, or outside the loop the switch is in, was not found. It is now, where the function puts no other table's address in that register; one kept in the frame is still not, and is marked |
+| pass | Hexagon | random | extent | 0.11 | a hardware loop whose body has two ways through ends at two packets; only the nearest was given the loop's start, and the other marked as not known |
+| pass | all | random | unknown | 0.11 | a jump through a register that is no table the lifter knows was printed as a tail call, with nothing said, though the function's stack frame is still there: then it is a jump within the function, and is marked (TODO). None in the two images; 3 of 48 random builds on Hexagon had one |
 | conv | all | trip | unknown | 0.1 | an instruction not lifted read nothing: parameters lost |
 | conv | x86 | trip | width | 0.1 | partial register writes became parameters |
 | conv | x86 | trip | assume | 0.1 | stack arguments pushed before a call taken for saves |
@@ -355,6 +361,7 @@ What they say:
 | build | all | replace | missing | 0.16 | C on the shared stack (item 5) declares `stack_` and `stack_sp`, which `decompile` defines and no image has: `anamorph replace` of such a function did not link (an image's 370 of 595 functions; 12 of 24 tried that the version before replaced). Put back into an image a function has a frame of its own now (`Decompile.hs`, `prInImage`); refused, and said so, where an address of its stack arguments escapes, or of those it passes (`va_arg`) |
 | print | all | random | missing | 0.16 | a record array named in the text and not declared: the formal printer sees an index the scan for the declarations (`stridedAccess`) does not. What the text names is declared now (`recordsIn`). Test: "a record its text names is declared" |
 | conv | all | replace | assume | 0.16 | a function the notes name dropped out of the analysis: only those it does not find itself are given to the second analysis, and there another of them, which jumps into it, had it as a part of itself (`__aeabi_memset` and `memset`): "the analysis was not made for a function at". Now all are given if one is lost (`app/Cli/Analysis.hs`) |
+| conv | Thumb-2, ARMv7-A, Hexagon, C28x | trip | missing | 0.11 | a result that only a call through a pointer is given was no result: `(*p)(b, f(a))`, where the caller copies it into the argument's register, and `(*p)(f(a), b)`, where it is there already and no instruction reads it; then the argument of `f` that only the result needs was lost too. A copy in an argument register at such a call is passed (`putFor`), and so is what a function leaves that wrote it for somebody (`leavesIn`), on the C28x also P, the low half of 64 bits. None in the two images; `62_stack_widths.c` has them now |
 | test | all | read | assume | 0.16 | `replace.py` counted C that does not build as a refusal, and refusals pass: 813 of the 15965 replacements of the gate, many of them the missing `stack_sp` above; others call a function only known through a pointer, which the notes did not name on x86 and ARM. Build errors fail now, and the notes name every function |
 | build | C28x | replace | assume | 0.16 | a function that only calls another with what it was given did not link: cl2000 also marks it as that one's other name (`.symalias`), and lnk2000 drops its code. Counted as a refusal since plan 0.9. `replace` says what it is now, and that `--opt_level=off` keeps the code (`bdHint`); `replace.py` does so |
 | build | all | use | assume | 0.16 | `formal/check.sh` needs a UTF-8 locale to write Haskell with names outside ASCII, which a shell has and the flake's sandbox not: the flake's check failed. It sets one now |
@@ -363,4 +370,5 @@ What they say:
 | pass | all | random | undefined | 0.16 | after a call through a pointer, what any function of the program leaves in its caller's slots was stored in the frame from variables never set (`got_m8`): C's call gives back one value. It wrote over locals, a wrong result. What such a call leaves stays in memory now, where the callee puts it (`leftBy`). 7 of 48 builds of random programs on the C28x |
 | build | x86 | replace | assume | 0.16 | a function that takes a square root did not link: gcc keeps a call of `sqrt` for `errno`, and with `-ffreestanding` knows no `sqrt` at all. Compiled with `-fbuiltin -fno-math-errno` |
 | lift | ARMv7-A | random | extent | 0.16 | a jump table of addresses was read up to its first case before the jump (clang's `continue` out of a switch in a loop): the cases after it were missing with nothing said, or with the first case one, the switch was a call through a pointer. Only a case after the table bounds it now (`switchTable`). 4 of 96 builds of random programs in A32, which the gate had none of; it has now |
+| lift | Thumb-2, ARMv7-A | read | assume | 0.11 | `sdiv` and `udiv` were `a / b`, which C leaves undefined for a division by 0 (ARM gives 0) and for the least number by -1 (ARM gives it back): a compiler drops a later test for 0. The CPU properties skipped such a case as one the lifter leaves undefined. 27 divisions by a variable in one image; all 8 A32 builds of the program that has it now were wrong |
 | test | C28x | replace | missing | 0.16 | `functions_c28x.py` finds where a function's results are by how its callers take them, and did not know one taken as a pointer (`XAR4 = (volatile uint16_t *)(ret_.r[2])`): the callee it stands in for gave 0 there, and the C under test handed the 0 on. A difference that was none (random program r927 at -Ooff); hidden while another register was 0 too |

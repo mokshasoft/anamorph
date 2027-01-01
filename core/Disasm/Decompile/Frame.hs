@@ -384,7 +384,14 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
           Nothing -> go m w
           Just b  -> case foldl (\st x -> st >>= \st' -> spStep st' x) (Just (m M.! a)) (bStmts b) of
             Nothing -> Left "stack pointer not a constant offset"
+            Just (o, _) | o /= 0, jumpsOut b -> Left "a jump to an address not known, with the stack frame still there (a jump table?)"
             Just st -> push m w st (succsOf (bTerm b))
+        -- A jump through a register is lifted as a tail call. A function
+        -- gives up its frame before one: with the frame still there, it is
+        -- a jump within the function.
+        jumpsOut b = case (bTerm b, reverse (bStmts b)) of
+          (TTRet _, Call t _ _ _ : _) -> case t of { Const _ -> False; _ -> True }
+          _ -> False
         push m w _ [] = go m w
         push m w st@(o, fr) (x : xs) = case M.lookup x m of
           Nothing -> push (M.insert x st m) (w ++ [x]) st xs

@@ -60,6 +60,12 @@ x86FunctionTests = testGroup "whole x86 functions"
   , check "or where the index does"
       ([0x83, 0xE7, 0x01, 0x90, 0x90, 0x90, 0x90] ++ switched)
       ["rax = 5;", "return 6;"] ["case 2", "for (", "while (", "TODO"]
+    -- jmp [rdi*8+0x400018]; jmp [rsi*8+0x400028]; mov eax,5; ret; nops;
+    -- the first's two entries (the second jump, the mov), the second's two
+  , check "or, where nothing says, where the next table begins"
+      ([0xFF, 0x24, 0xFD, 0x18, 0, 0x40, 0, 0xFF, 0x24, 0xF5, 0x28, 0, 0x40, 0, 0xB8, 5, 0, 0, 0, 0xC3, 0x90, 0x90, 0x90, 0x90]
+       ++ concat [ [t, 0, 0x40, 0, 0, 0, 0, 0] | t <- [0x07, 0x0E, 0x0E, 0x0E] ])
+      ["switch (", "return 5;"] ["case 2", "TODO"]
     -- mov rax,rdi; cqo; idiv rsi; mov rax,rdx
   , check "a remainder alone of 64 bits" [0x48, 0x89, 0xF8, 0x48, 0x99, 0x48, 0xF7, 0xFE, 0x48, 0x89, 0xD0]
       ["(int64_t)rdi % (int64_t)rsi"] ["128", "?"]

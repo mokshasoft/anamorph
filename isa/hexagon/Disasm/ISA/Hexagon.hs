@@ -39,7 +39,7 @@ module Disasm.ISA.Hexagon
   ) where
 
 import           Data.Bits ((.&.), (.|.), shiftL, shiftR)
-import           Data.List (intercalate, isInfixOf)
+import           Data.List (intercalate, isInfixOf, nub)
 import           Data.Word (Word16, Word32, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed)
@@ -68,7 +68,7 @@ import           Disasm.ISA.Hexagon.Decode
 import           Disasm.ISA.Hexagon.Op
   ( Op
         ( A2_add, C4_addipc, J2_jumpr, J2_loop0i, J2_loop0r, J2_loop1i, J2_loop1r, L4_loadri_rr,
-          SA1_addrx )
+          S2_allocframe, S6_allocframe_to_raw, SA1_addrx, SS2_allocframe )
   )
 import           Disasm.ISA.Hexagon.Sem (semantics)
 import           Numeric (showHex)
@@ -147,33 +147,52 @@ packetAt img a = case fetch32 img a of
 -- each case's target, @Field "case" t@, from the table. How many: what the
 -- bounds check before the load lets through (@cmp.gtu(ri,#n)@ on the index,
 -- not written between: n + 1). Without one, its entries for as long as each
--- gives the start of a packet in the image (up to 1024; what the check never
+-- gives the start of a packet in the image, outside the table, and no entry
+-- leads to where it has come (up to 1024; what the check never
 -- lets through, "Disasm.Decompile.Tables" drops); a table longer than its
 -- cases reads the words after it, and a target in the middle of a packet
 -- would split the function's real packets. The packet of the load gets
 -- @Field "index" 1@: the lifter keeps the index there
 -- ("Disasm.ISA.Hexagon.Sem"), which the jump no longer has. Both are found
--- from the jump, looking back over eight packets.
+-- from the jump, looking back over eight packets; the table's address may
+-- be from further back ('baseReach': set up once, before a loop).
 jumpTable :: Image -> Packet -> [Operand]
 jumpTable img p =
   [ Field "case" (toInteger t) | Just (_, base, bound) <- [tableOf img p], t <- entries base bound ]
     ++ [ Field "index" 1 | or [ True | Insn L4_loadri_rr _ _ <- insnsOf p ]
-                           , any (\q -> fmap (\(a, _, _) -> a) (tableOf img q) == Just (pkAddr p)) (following (3 :: Int) p) ]
+                           , any (\q -> fmap (\(a, _, _) -> a) (tableOf img q) == Just (pkAddr p)) (following tableReach p) ]
   where
-    entries base bound = go base (maybe 1024 id bound)
+    entries base bound = go base (maybe 1024 id bound) maxBound
       where
-        go e n
-          | n == 0 = []
+        -- (up to the nearest code after the table that an entry leads to)
+        go e n code
+          | n == 0 || (bound == Nothing && e >= code) = []
           | Just w <- fetch32 img e
           , let t = (base + fromIntegral w) .&. 0xFFFFFFFF
           , t .&. 3 == 0, Just _ <- fetch32 img t
-          , bound /= Nothing || packetStart (fetch32 img) t == Just t = t : go (e + 4) (n - 1)
+          , bound /= Nothing || isCode e t = t : go (e + 4) (n - 1) (if t > e then min code t else code)
           | otherwise = []
+        -- the start of a packet, and not in the table
+        isCode e t = (t < base || t > e) && packetStart (fetch32 img) t == Just t
+                     && either (const False) (const True) (decodePacket (fetch32 img) t)
     following k q
       | k == 0 = []
       | otherwise = case decodePacket (fetch32 img) (pkAddr q + 4 * fromIntegral (length (pkWords q))) of
           Right q' -> q' : following (k - 1) q'
           Left _ -> []
+
+-- | How many packets before its jump a table's load may be. The jump looks
+-- back so far for the load, and the load as far ahead for the jump: if it
+-- did not find it, the jump would read the index of a switch before.
+tableReach :: Int
+tableReach = 8
+
+-- | How many packets before the load the table's address may be made. So
+-- far back, the nearest write of the register need not be the one that
+-- reaches the load: the address counts if the function puts no other one
+-- in that register.
+baseReach :: Int
+baseReach = 1024
 
 -- | The load of a jump by a table ('jumpTable'), from the packet of its
 -- @jumpr@: the load's packet, the table's address, and how many entries the
@@ -181,7 +200,7 @@ jumpTable img p =
 tableOf :: Image -> Packet -> Maybe (Word64, Word64, Maybe Int)
 tableOf img p = do
   t <- case [ r | Insn J2_jumpr [VReg r] _ <- insnsOf p, r /= "r31" ] of { [r] -> Just r; _ -> Nothing }
-  (_, addI, rest1) <- nearest [t] (before (8 :: Int) (pkAddr p))
+  (_, addI, rest1) <- nearest [t] (before tableReach (pkAddr p))
   srcs <- case addI of
     Insn A2_add [VReg _, VReg s1, VReg s2] _ -> Just [s1, s2]
     Insn SA1_addrx vs _ -> Just [ v | VReg v <- vs ]
@@ -190,11 +209,26 @@ tableOf img p = do
   (b, i) <- case loadI of
     Insn L4_loadri_rr [VReg d, VReg rb, VReg ri, VImm 2] _ | d `elem` srcs, rb `elem` srcs, d /= rb -> Just (rb, ri)
     _ -> Nothing
-  (pcA, pcI, _) <- nearest [b] rest2
-  case pcI of
-    Insn C4_addipc [VReg _, VImm k] _ -> Just (loadA, (pcA + fromInteger k) .&. 0xFFFFFFFF, guard i rest2)
-    _ -> Nothing
+  base <- case nearest [b] rest2 of
+    Just (pcA, pcI, _) -> pcOf b (pcA, pcI)
+    Nothing -> case nub [ x | q <- functionAt loadA, y <- insnsOf q, Just x <- [pcOf b (pkAddr q, y)] ] of
+      [x] | Just (pcA, pcI, _) <- nearest [b] (before baseReach loadA), pcOf b (pcA, pcI) == Just x -> Just x
+      _ -> Nothing
+  Just (loadA, base, guard i rest2)
   where
+    -- rb = add(pc,##k)
+    pcOf b (a, x) = case x of
+      Insn C4_addipc [VReg d, VImm k] _ | d == b -> Just ((a + fromInteger k) .&. 0xFFFFFFFF)
+      _ -> Nothing
+    -- the packets around an address, as far as where a frame is made
+    functionAt a = upTo (before baseReach a) ++ takeWhile (not . makesFrame) (after baseReach a)
+    upTo qs = case break makesFrame qs of { (xs, x : _) -> xs ++ [x]; (xs, []) -> xs }
+    makesFrame q = or [ iOp x `elem` [S2_allocframe, SS2_allocframe, S6_allocframe_to_raw] | x <- insnsOf q ]
+    after k a
+      | k == 0 = []
+      | otherwise = case decodePacket (fetch32 img) a of
+          Right q -> q : after (k - 1 :: Int) (a + 4 * fromIntegral (length (pkWords q)))
+          Left _ -> []
     -- the nearest compare of the index, unsigned, with a constant, before
     -- anything writes it (a compare in the load's packet reads it as before)
     guard i ps = case [ n | q <- takeWhile (not . any ((i `elem`) . writes) . insnsOf) ps, Just n <- map (gtu i) (insnsOf q) ] of
