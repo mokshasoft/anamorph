@@ -113,7 +113,7 @@ selfPart n = ∈-here n []
 -- framePass's steps 1 and 2 of it, and step 3's check
 
 module FS = FrameSound F Pr E True cfg RFof FO refl refl ra selfPart prog0 rsOf sc refl refl (λ _ _ _ ()) offsOf refl (λ _ → cfg)
-  using (prog3; okOf; Prem1; module Chain1)
+  using (prog3; okOf; dseF)
 
 -- step 1 takes both functions
 known : map FS.okOf prog0 ≡ True ∷ True ∷ []

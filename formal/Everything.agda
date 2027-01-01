@@ -281,6 +281,9 @@ import Anamorph.Example
 import Anamorph.Example.Mid
 import Anamorph.Example.Prem1
 import Anamorph.Example.Prem3b
+import Anamorph.Example.Last
+import Anamorph.Example.Programs
 import Anamorph.Example.Prop
+import Anamorph.Example.Versions
 import Anamorph.Flow.Prop.FnB
 import Anamorph.Flow.Prop.FnOk

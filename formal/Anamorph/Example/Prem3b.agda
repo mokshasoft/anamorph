@@ -32,7 +32,7 @@ module S3 = SlotsComp cfg F RFof Pr refl E FS.prog3 sc frOf push names using (fr
 
 module FSL = FrameSlots cfg F RFof Pr refl E FO refl refl ra selfPart FS.prog3 sc S3.frC (S3.Ok.closedC taken) push S3.pointedC S3.ownC S3.isC2C
   (λ _ → cfg) fRets
-  using (Prem3b; memF; dse5F; progM; prog5; prog6)
+  using (Prem3b; memF; dse5F; dse6F; progM; prog5; prog6)
 
 module SD = SlotsDefs cfg F RFof Pr refl E FS.prog3 sc S3.frC (S3.Ok.closedC taken) push S3.pointedC S3.ownC S3.isC2C using (C1; rwOf; rwOf-def)
 
