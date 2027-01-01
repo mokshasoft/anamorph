@@ -178,6 +178,7 @@ import Anamorph.C.Check.Neg
 import Anamorph.C.Check.Sound
 import Anamorph.C.Link
 import Anamorph.C.Steps
+import Anamorph.C.Printed
 import Anamorph.C.Run
 import Anamorph.C.Run.Sound
 import Anamorph.C.Run.Sim
@@ -226,6 +227,8 @@ import Anamorph.C.PrintS.Sound
 import Anamorph.C.PrintS.Assign
 import Anamorph.C.PrintS.Store
 import Anamorph.C.PrintS.Run
+import Anamorph.C.PrintLink
+import Anamorph.C.Whole
 import Anamorph.Flow.Sem.Prog
 import Anamorph.Flow.Sem.Link
 import Anamorph.Flow.Sem.LinkP
