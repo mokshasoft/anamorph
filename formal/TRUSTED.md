@@ -556,7 +556,9 @@ register model as the program's configuration is built (the
 configurations are trusted, above). `AllCalls` is proved of the
 program's calls (`Sem.CallSpecs`) but for what the configuration says of
 each call (`facts`: it reads its target, arguments, the stack pointer and
-sp0, its results are registers it clobbers; an assignment's types).
+sp0, its results are registers it clobbers; an assignment's types), which
+a check that runs decides (`Sem.FactsB`'s `blocksB`; the code does not run
+it, so of a real program these facts are still a premise).
 Further premises: the convention's `selfPart`,
 as for the other links; check
 (1), every return writes the function's results (`kept`); what a return

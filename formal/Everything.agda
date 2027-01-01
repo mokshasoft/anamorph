@@ -260,6 +260,7 @@ import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Laws
 import Anamorph.Flow.Sem
 import Anamorph.Flow.Sem.Eval
+import Anamorph.Flow.Sem.FactsB
 import Anamorph.Flow.Live.Sets
 import Anamorph.Flow.Live.Agree
 import Anamorph.Flow.Live.Step
@@ -277,3 +278,5 @@ import Anamorph.Flow.Live.PartOf
 import Anamorph.Flow.Live.Parts
 import Anamorph.Whole
 import Anamorph.Example
+import Anamorph.Example.Prem1
+import Anamorph.Example.Prem3b

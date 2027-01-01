@@ -53,8 +53,10 @@ input's undefined behaviour may become anything.
 
 What `Whole` asks that no proof gives is named in `C.Whole`'s header: how
 calls, returns and the other trusted texts are printed. `Example` applies
-`C.Whole`'s part to a small program, every premise met; the passes' part is
-not applied to one yet: its premises are met by checks as the code runs, by
+`C.Whole`'s part to a small program, every premise met. Of the same program
+as it is lifted, with its frames (`Example.Lifted`), framePass's premises
+are met (`Example.Prem1`, `Example.Prem3b`); those of the passes after it
+are not shown of a program yet: they are met by checks as the code runs, by
 the register model, or are assumed, and `TRUSTED.md` says which.
 
 ## Words the comments use
