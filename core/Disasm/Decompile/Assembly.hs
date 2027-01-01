@@ -170,7 +170,7 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
 -- | A function's code with what each call passes and gives.
 annotated :: Isa -> Semantics -> Program -> Image -> Word64 -> [TBlock]
 annotated isa sem prog img entry =
-  annotateCalls (semRegs sem) (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) (functionCode isa sem (pFuncs prog) img entry)
+  annotateCalls (semRegs sem) (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) (maybe [] sigRets . sigAt) (functionCode isa sem (pFuncs prog) img entry)
   where sigAt = sigOf prog
 
 -- | Why two functions are printed in one form.

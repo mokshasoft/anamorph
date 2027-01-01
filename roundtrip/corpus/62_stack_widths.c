@@ -132,3 +132,56 @@ uint32_t t_halved(uint32_t a, uint32_t b)
     struct halfwords g = { (uint16_t)a, (uint16_t)(b >> 3) };
     return halved[b & 1](a, b, a + b, a ^ b, a * 3u, b * 5u, g, a - b) + upper(b, a, 1, 2, 3, 4, g, 5);
 }
+
+/* (a result that only a function called through a pointer is given) */
+NOINLINE uint32_t scaled(uint32_t a)
+{
+    seen = a;
+    return a * 10u;
+}
+
+NOINLINE uint32_t second(uint32_t a, uint32_t b)
+{
+    return (a ^ 0x5au) + b * 3u;
+}
+
+uint32_t (*const pairs[2])(uint32_t, uint32_t) = { second, second };
+
+uint32_t t_handed(uint32_t a, uint32_t b)
+{
+    return pairs[a & 1](b, scaled(a)) + 1;
+}
+
+/* (as its first argument, where the result already is; and of a function
+ * whose argument only its result says it reads) */
+NOINLINE uint32_t pure(uint32_t a)
+{
+    return (a ^ 0x1234u) * 9u;
+}
+
+uint32_t t_straight(uint32_t a, uint32_t b)
+{
+    return pairs[b & 1](pure(a), b) + 1;
+}
+
+NOINLINE uint32_t last(uint32_t a)
+{
+    return pure(a + 3u);
+}
+
+NOINLINE uint64_t wide(uint32_t a, uint32_t b)
+{
+    return ((uint64_t)a * b) ^ 0x123456789abcdefull;
+}
+
+NOINLINE uint32_t folded(uint64_t a, uint32_t b)
+{
+    return (uint32_t)(a >> 32) * 7u + (uint32_t)a + b;
+}
+
+uint32_t (*const folds[2])(uint64_t, uint32_t) = { folded, folded };
+
+uint32_t t_through(uint32_t a, uint32_t b)
+{
+    return pairs[b & 1](last(a), b) ^ folds[a & 1](wide(a, b), b);
+}

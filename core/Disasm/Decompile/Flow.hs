@@ -166,9 +166,9 @@ simplifyStmt s = case s of
 -- the caller wrote and has not read since: the value is for the callee. (A
 -- flag computed from it is no reader: a 64-bit sum takes the carry of its
 -- low half.)
-annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> (Word64 -> [(String, Integer)]) -> [TBlock] -> [TBlock]
-annotateCalls rm params clobbers leaves bs =
-  [ b { bStmts = concat [ ann (rs ++ fs) s : modesAfter s | (rs, (fs, s)) <- zip (leftForCall rm bs b) (floatsSet rm bs b) ] } | b <- bs ]
+annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> (Word64 -> [(String, Integer)]) -> (Word64 -> [String]) -> [TBlock] -> [TBlock]
+annotateCalls rm params clobbers leaves rets bs =
+  [ b { bStmts = concat [ ann (rs ++ fs) s : modesAfter s | (rs, (fs, s)) <- zip (leftForCall rm rets bs b) (floatsSet rm bs b) ] } | b <- bs ]
   where
     ann fs s = case s of
       Call t c _ res ->
@@ -187,9 +187,10 @@ annotateCalls rm params clobbers leaves bs =
       _ -> []
 
 -- | For each statement of the block, the rare argument registers written
--- (somewhere on the way there since the last call) and not read since.
-leftForCall :: RegModel -> [TBlock] -> TBlock -> [[String]]
-leftForCall rm bs
+-- (somewhere on the way there since the last call, or by that call: given
+-- what each function returns) and not read since.
+leftForCall :: RegModel -> (Word64 -> [String]) -> [TBlock] -> TBlock -> [[String]]
+leftForCall rm rets bs
   | null rare = \b -> [ [] | _ <- bStmts b ]
   | otherwise = \b -> [ filter (`S.member` k) rare | k <- scanl after (M.findWithDefault S.empty (bStart b) ins) (bStmts b) ]
   where
@@ -200,6 +201,7 @@ leftForCall rm bs
                    [ (t, foldl after (M.findWithDefault S.empty (bStart b) m) (bStmts b)) | b <- bs, t <- succsOf (bTerm b) ]
     after k s = case s of
       Set r _ -> S.union (S.fromList [ x | x <- rare, regName r `elem` rmOverlaps rm x ]) (unread s k)
+      Call (Const g) _ _ _ -> S.fromList [ x | x <- rare, r <- rets (fromInteger g), r `elem` rmOverlaps rm x ]
       Call {} -> S.empty
       _       -> unread s k
     unread s = case s of

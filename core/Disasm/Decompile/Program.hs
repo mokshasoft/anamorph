@@ -54,7 +54,7 @@ import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)
 import qualified Data.Map.Lazy as ML
 import qualified Data.Map.Strict as M
-import           Data.Maybe (isNothing, listToMaybe)
+import           Data.Maybe (isJust, isNothing, listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -374,7 +374,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- the known callers ('joined', by their whole liveness) never sees it,
     -- and its code stays as it is. Only reads seen, not guesses.
     keptRegs = M.filter (not . null) (M.mapWithKey (\f us -> [ r | r <- S.toList us, r `elem` rmCallerSave rm, r `notElem` modes, leftAlone f r ])
-                 (M.fromListWith S.union [ (t, usedAfter Seen (readOnes (fst tk)) after) | (after, t) <- sites ]))
+                 (M.fromListWith S.union [ (t, usedAfter Seen (readOnes (fst tk)) t after) | (after, t) <- sites ]))
     leftAlone f r = maybe False (\cs -> not (any (`elem` cs) (rmOverlaps rm r))) (M.lookup f clobbers)
     modes = rmModes rm ++ map fst (rmModesAtCalls rm)
     sigs = M.fromList [ (f, Sig (M.findWithDefault [] f params) (M.findWithDefault [] f stackSlots)
@@ -572,7 +572,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     framedAt f = M.findWithDefault (frameWith taken f) f frameTable
     frameTable = ML.fromList [ (f, frameWith taken f) | f <- M.keys blocksOf ]
     frameWith (ps, ss) f = framePass (if f `S.member` leavesRare then rm else rm { rmRareRets = [] }) unitBits (calleeSlots ss) (M.findWithDefault [] f onStack) f
-                       (map (withoutFillers ps) (annotateCalls rm (fmap (map fst) . (`M.lookup` ps)) (`M.lookup` clobbers) leavesOf (M.findWithDefault [] f blocksOf)))
+                       (map (withoutFillers ps) (annotateCalls rm (fmap (map fst) . (`M.lookup` ps)) (`M.lookup` clobbers) leavesOf (\g -> [ r | g `S.member` leavesWide, Just r <- [pairSecond rm] ]) (M.findWithDefault [] f blocksOf)))
 
     -- A parameter that the callee does not read is given to it only where the
     -- caller sets the register for the call, not where something is left in it.
@@ -725,7 +725,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
          | (g, bs) <- M.toList blocksOf, which g
          , let byS = M.fromList [ (bStart b', b') | b' <- bs ]
          , b <- bs, (j, Call (Const t) _ _ _) <- zip [0 :: Int ..] (bStmts b) ])
-      (M.fromListWith S.union [ (t, usedAfter ev ps after) | swept, (after, t) <- sites ])
+      (M.fromListWith S.union [ (t, usedAfter ev ps t after) | swept, (after, t) <- sites ])
     isRare r = any (`elem` rmRareRets rm) (rmOverlaps rm r)
     -- The second register of a pair read alone after a call to a function
     -- that leaves a pair is a half of that pair (on the C28x P, the low
@@ -817,7 +817,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
                Call t@(Const g') c _ _ ->
                  stmts rest (wrote k (changedBy t c))
                        (S.union acc (rd (M.findWithDefault [] (fromInteger g') ps)))
-               Call t c _ _ -> stmts rest (wrote k (changedBy t c)) (S.union acc (rd (names t ++ passedOn ev)))
+               Call t c _ _ -> stmts rest (wrote k (changedBy t c)) (S.unions [acc, rd (names t ++ passedOn ev ++ leftFor callee), putFor k])
                -- what it reads counts; past it nothing is known
                Todo _ (ReadsRegs rs) -> (S.union acc (rd (map someName rs)), k, True)
                Todo _ ReadsAny       -> (S.union acc (rd (unseen ev)), k, True)
@@ -856,11 +856,22 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- is not considered: hardly any function has one, and every function
     -- called before such a call would seem to.)
     passedOn ev = case ev of { Seen -> []; Possible -> filter (`elem` rmArgRegs rm) (take 1 (rmRetRegs rm)) }
+    -- but one that an instruction copied into an argument register is
+    -- passed: compilers copy nothing for no use (a copy alone is no read,
+    -- 'newReads', and nothing later in this code reads it)
+    putFor k = S.fromList [ p | r <- S.toList (halves (rmArgRegs rm)), Just (Just p) <- [M.lookup r k] ]
+    -- and so is a result left where the argument goes, by a function that
+    -- leaves one there: in no instruction of the caller, but the callee
+    -- wrote it for somebody ('leavesIn')
+    leftFor callee = filter (`elem` rmArgRegs rm) $
+      (if callee `S.member` leavesFirst || callee `M.member` leavesFloat then firstResult callee else [])
+      ++ (if callee `S.member` leavesWide then maybe [] pure (pairSecond rm) else [])
+    leavesFirst = foldr (\_ s -> M.keysSet (M.filter (leavesIn rm unitBits (take 1 (rmRetRegs rm)) (`S.member` s)) blocksOf)) S.empty [1 .. 4 :: Int]
 
     -- registers read after a call site, before being overwritten:
     -- straight-line, up to 16 instructions, through a jump (to where the
     -- cases of a switch meet), stopping at other control flow
-    usedAfter ev ps a0 = go a0 (0 :: Int) M.empty S.empty
+    usedAfter ev ps callee a0 = go a0 (0 :: Int) M.empty S.empty
       where
         go a n killed acc
           | n >= 16 = acc
@@ -878,7 +889,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
                Store{}   -> walk rest k (S.union acc (rd (stmtNames s))) cont jump
                Goto t    -> jump t k acc
                Call (Const g) _ _ _ -> S.union acc (rd (M.findWithDefault [] (fromInteger g) ps))
-               Call t _ _ _ -> S.union acc (rd (names t ++ passedOn ev))
+               Call t _ _ _ -> S.unions [acc, rd (names t ++ passedOn ev ++ leftFor callee), putFor k]
                Todo _ (ReadsRegs rs) -> S.union acc (rd (map someName rs))
                Todo _ ReadsAny       -> S.union acc (rd (unseen ev))
                Intrinsic _ -> walk rest k acc cont jump
@@ -1000,11 +1011,15 @@ leftUnused rm unitBits bs r = not saved && or [ True | b <- bs, left (bStart b) 
 -- on a real image a function of that kind returned the pair, and every
 -- callee on its other ways was then taken to return the second register.)
 leavesPair :: RegModel -> Int -> (Word64 -> Bool) -> [TBlock] -> Bool
-leavesPair rm unitBits ofCallee bs = case rmPair rm of
-  Nothing -> False
-  Just (lo, _) -> (any (\r -> leftUnused rm unitBits (if r == lo then withoutFlags else tested) r) (pairSecond rm)
-                    || Just Leaves `elem` ways)
-                  && Just CalleeLeft `notElem` ways
+leavesPair rm unitBits ofCallee bs = isJust (rmPair rm) && leavesIn rm unitBits (maybe [] pure (pairSecond rm)) ofCallee bs
+
+-- | Does a function leave a value in this result register (or none given)?
+-- As 'leavesPair' says of a pair's second.
+leavesIn :: RegModel -> Int -> [String] -> (Word64 -> Bool) -> [TBlock] -> Bool
+leavesIn rm unitBits reg ofCallee bs =
+  (any (\r -> leftUnused rm unitBits (if Just r == (fst <$> rmPair rm) && Just r == pairSecond rm then withoutFlags else tested) r) reg
+   || Just Leaves `elem` ways)
+  && Just CalleeLeft `notElem` ways
   where
     ways = [ endsIn (4 :: Int) b | b <- tested, TTRet _ <- [bTerm b] ]
     -- (the code before the return may be in blocks of its own, the return
@@ -1040,7 +1055,7 @@ leavesPair rm unitBits ofCallee bs = case rmPair rm of
       _ | any (`elem` second) (stmtNames s) -> Just Other
         | otherwise -> ends ss
     ends [] = Nothing
-    second = maybe [] (rmOverlaps rm) (pairSecond rm)
+    second = concatMap (rmOverlaps rm) reg
 
 -- | What a way to a return leaves in the second register of a pair: a
 -- value of the function's (or of a callee that leaves a pair), what a

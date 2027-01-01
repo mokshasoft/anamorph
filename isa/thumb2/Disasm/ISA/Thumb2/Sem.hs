@@ -302,6 +302,11 @@ condition c = case c of
 negative :: Expr w -> B
 negative e = withKnown (widthOf e) (Rel Lt e (cnst 0))
 
+-- | SDIV: the quotients that C does not define (and the IR gives no value)
+-- are 0 by 0, where the CPU is not told to trap, and the one of 2^32 wrapped.
+quotient :: E -> E -> E
+quotient a b = Sel (isZero b) (k32 0) (Sel (Rel Eq b (k32 0xFFFFFFFF)) (Bin Sub (k32 0) a) (Bin SDiv a b))
+
 isZero :: E -> B
 isZero e = Rel Eq e (k32 0)
 
@@ -477,8 +482,8 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Smull, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Mul (SExt (rE rn)) (SExt (rE rm)))
   (Mn.Umlal, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Add (pair lo hi) (Bin Mul (ZExt (rE rn)) (ZExt (rE rm))))
   (Mn.Smlal, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Add (pair lo hi) (Bin Mul (SExt (rE rn)) (SExt (rE rm))))
-  (Mn.Sdiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (Bin SDiv (rE rn) (rE rm))]
-  (Mn.Udiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (Bin UDiv (rE rn) (rE rm))]
+  (Mn.Sdiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (quotient (rE rn) (rE rm))]
+  (Mn.Udiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (Sel (isZero (rE rm)) (k32 0) (Bin UDiv (rE rn) (rE rm)))]
 
   -- compares --------------------------------------------------------------
   (Mn.Cmp, [C.Reg rn, o]) -> compareFlags (rE rn) (val o)

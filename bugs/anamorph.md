@@ -10,45 +10,47 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-262 root causes. A row with two finders counts for the first, which found
+264 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 61, lift 56, pass 51, print 40, test 35, simp 6, build 9,
+By place: conv 62, lift 57, pass 51, print 40, test 35, simp 6, build 9,
 struct 4.
 
-By what found them: trip 68, random 38, cpu 22, prop 27, replace 27, read
-19, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
+By what found them: trip 69, random 38, cpu 22, prop 27, replace 27, read
+20, proof 24, survey 11, use 13, image 9, type 3, objdump 1.
 
-By kind: assume 73, missing 52, width 44, extent 27, name 18, order 13,
+By kind: assume 74, missing 53, width 44, extent 27, name 18, order 13,
 unknown 10, twice 7, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 13, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 15, 0.12 2, 0.13 16, 0.16 56; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 84, all 91, Thumb-2 38, x86 36, Hexagon 25, ARMv7-A 7.
+By architecture: C28x 85, all 91, Thumb-2 40, x86 36, Hexagon 26, ARMv7-A 9.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| lift | 19 | 9 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 56 |
-| conv | 17 | 11 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 61 |
+| lift | Thumb-2, ARMv7-A | read | assume | 0.11 | `sdiv` and `udiv` were `a / b`, which C leaves undefined for a division by 0 (ARM gives 0) and for the least number by -1 (ARM gives it back): a compiler drops a later test for 0. The CPU properties skipped such a case as one the lifter leaves undefined. 27 divisions by a variable in one image; all 8 A32 builds of the program that has it now were wrong |
+| lift | 19 | 9 | 18 | 2 | 1 | 4 | 1 |  |  | 2 | 1 |  | 57 |
+| conv | Thumb-2, ARMv7-A, Hexagon, C28x | trip | missing | 0.11 | a result that only a call through a pointer is given was no result: `(*p)(b, f(a))`, where the caller copies it into the argument's register, and `(*p)(f(a), b)`, where it is there already and no instruction reads it; then the argument of `f` that only the result needs was lost too. A copy in an argument register at such a call is passed (`putFor`), and so is what a function leaves that wrote it for somebody (`leavesIn`), on the C28x also P, the low half of 64 bits. None in the two images; `62_stack_widths.c` has them now |
+| conv | 18 | 11 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 62 |
 | pass | 16 | 8 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 51 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
 | print | 7 | 3 |  | 12 | 3 | 7 |  | 3 | 2 |  |  | 3 | 40 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 9 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 35 |
-| all | 68 | 38 | 22 | 27 | 27 | 19 | 11 | 13 | 9 | 3 | 1 | 24 | 262 |
+| all | 69 | 38 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 264 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 19 | 12 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 52 |
-| assume | 14 | 8 | 9 | 4 | 10 | 7 | 2 | 2 | 3 |  |  | 14 | 73 |
+| missing | 20 | 12 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 53 |
+| assume | 14 | 8 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 74 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
 | extent | 10 | 5 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 27 |
 | name | 4 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 18 |
@@ -57,16 +59,16 @@ Kind and what found them:
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 68 | 38 | 22 | 27 | 27 | 19 | 11 | 13 | 9 | 3 | 1 | 24 | 262 |
+| all | 69 | 38 | 22 | 27 | 27 | 20 | 11 | 13 | 9 | 3 | 1 | 24 | 264 |
 
 What they say:
 
-- The lifters have 56, just behind what crosses a call (61):
+- The lifters have 57, just behind what crosses a call (62):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 171 of the 262 are in the generic part (all but `lift` and
+  rest, 172 of the 264 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 133. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 134. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
