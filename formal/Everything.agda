@@ -293,6 +293,7 @@ import Anamorph.Example.Files
 import Anamorph.Example.Programs
 import Anamorph.Example.Prop
 import Anamorph.Example.Stages
+import Anamorph.Example.Stages2
 import Anamorph.Example.Versions
 import Anamorph.Flow.Prop.FnB
 import Anamorph.Flow.Prop.FnOk
