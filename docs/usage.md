@@ -132,13 +132,15 @@ anamorph checksum crc32 0x3d8000 0x7ff0 0x3dfff0   # one the image keeps: from, 
 ```
 
 The function is compiled (GCC for x86 and ARM, in both of its instruction
-sets, TI's cl2000 for the C28x, `hexagon-clang` for Hexagon), with the other functions and the globals at their addresses in the image.
+sets, TI's cl2000 for the C28x, `hexagon-clang` for Hexagon), with the other
+functions and the globals at their addresses in the image.
 It goes over the original if it fits in what is only the original's (up to
 the first instruction that other code runs too), else to the free space
 given, with a jump where the original starts. It says which addresses
 changed. Nothing is written when anything is not certain: when C cannot say
 how the function is called or how it calls (arguments where no C compiler
-puts them, a call through a pointer with arguments on the stack), or when
+puts them; on the C28x also a call through a pointer with arguments on the
+stack), or when
 the new code has variables of its own. Where a caller keeps a caller-save
 register across the call, a few instructions before the new code save it and
 put it back (ARM and C28x; refused on the others, and where the function has

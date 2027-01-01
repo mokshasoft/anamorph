@@ -14,6 +14,8 @@ One entry for each plan merged into `main`, newest first. Each plan's file in
   jump tables that ended in the wrong place, Hexagon packets that store
   twice to one address, and two silent bugs of the C28x. An unknown jump is
   marked, where it was printed as a tail call.
+- A function with several results that may be called through a pointer too is
+  printed as assembly: C calls the two in different ways.
 - ARM's division by 0 gives 0 in the C, as the CPU does.
 - A parameter's register used again for another value is a variable of its
   own. `(x << 25) >> 24` is `(x << 1) & 0xff` (proved).

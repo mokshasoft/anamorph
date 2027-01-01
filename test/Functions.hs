@@ -226,14 +226,17 @@ functionTests = testGroup "whole functions"
     check "a call through a pointer passes the program's stack arguments" 0
       [[0xB500, 0xB083, 0x9300, 0x4798, 0xB003, 0xBD00]]
       ["))r3)(r0, r1, r2, r3);"] ["sp0"]
-  , -- the address of the second function: nowhere, in data, made by movw
-    -- and movt, in a call only
+  , -- the address of a function: nowhere; in data; made by movw and movt; by
+    -- adding pc to a literal, forward and back; in a call only
     testProperty "a function whose address is a value may be called through a pointer" $ once $
-      let used fs = addressed isa (fromMaybe (error "no semantics") (isaSem isa)) (S.fromList [at3 0, at3 1]) (image fs) (S.fromList [at3 1])
-      in map (not . S.null . used)
-           [ [[0x4770], [0x4770]], [[0x4770], [0x4770], [0x0041, 0x0800]], [[0xF240, 0x0341, 0xF6C0, 0x0300, 0x4718], [0x4770]]
-           , [[0xB508, 0xF000, 0xF81D, 0xBD08], [0x4770]] ]
-         === [False, True, True, False]
+      let used i fs = not (S.null (addressed isa (fromMaybe (error "no semantics") (isaSem isa)) (S.fromList [at3 0, at3 1]) (image fs) (S.fromList [at3 i])))
+      in [ used 1 [[0x4770], [0x4770]]
+         , used 1 [[0x4770], [0x4770], [0x0041, 0x0800]]
+         , used 1 [[0xF240, 0x0341, 0xF6C0, 0x0300, 0x4718], [0x4770]]
+         , used 1 [[0x4B01, 0x447B, 0x4718, 0xBF00, 0x003B, 0x0000], [0x4770]]
+         , used 0 [[0x4770], [0x4B01, 0x447B, 0x4718, 0xBF00, 0xFFBB, 0xFFFF]]
+         , used 1 [[0xB508, 0xF000, 0xF81D, 0xBD08], [0x4770]] ]
+         === [False, True, True, True, True, False]
   , -- push {r4,lr}; ldr r3,=f1|1; blx r3; pop {r4,pc} | movs r0,#1; bx lr | ldr r0,[sp]; bx lr
     check "a call through a register that holds a function has that one's arguments" 0
       [[0xB510, 0x4B01, 0x4798, 0xBD10, 0x0041, 0x0800], [0x2001, 0x4770], [0x9800, 0x4770]]

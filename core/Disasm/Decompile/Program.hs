@@ -277,7 +277,6 @@ progFails isa sem prog frameOf =
 buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
 buildProgram = buildProgramB objectBounds
 
--- | 'buildProgram' with the premise of object bounds given.
 -- | The functions called with a convention of their own of which all code is
 -- known and writes no register that the usual convention keeps, nor does what
 -- they call (the greatest solution: of the functions that call each other,
@@ -302,6 +301,7 @@ asUsual helpers = map (\b -> b { bStmts = map usual (bStmts b) })
       Call t@(Const g) (Own ks) as rs | fromInteger g `S.member` helpers -> Call t (Std (byLink : ks)) as rs
       _ -> s
 
+-- | 'buildProgram' with the premise of object bounds given.
 buildProgramB :: Bounds -> Isa -> Semantics -> Image -> [Word64] -> Program
 buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs helpers reached why raw inMemory
   where
