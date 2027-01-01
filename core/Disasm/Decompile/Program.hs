@@ -156,6 +156,11 @@ data Program = Program
   , pRaw :: S.Set Word64              -- ^ those of pReached printed as the theorem
                                       --   keeps them: no premise that a pointer
                                       --   stays in its object ('Bounds')
+  , pPassesInMemory :: S.Set Word64   -- ^ the functions that call, or may call through
+                                      --   a pointer, one that an address of its incoming
+                                      --   arguments escapes from (`va_arg`): what they
+                                      --   pass it on the stack is in their frame only,
+                                      --   not among the call's C arguments
   } deriving (Eq, Read, Show)
 
 -- | Whether a pointer into a frame is taken to stay in its object (plan
@@ -268,8 +273,12 @@ buildProgram = buildProgramB objectBounds
 
 -- | 'buildProgram' with the premise of object bounds given.
 buildProgramB :: Bounds -> Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached why raw
+buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached why raw inMemory
   where
+    inMemory = let walked = S.fromList [ f | f <- M.keys blocksOf, argEscapes rm unitBits f (framedAt f) ]
+               in S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` walked) gs ]
+                    `S.union` S.fromList [ f | f <- M.keys blocksOf, any (`S.member` walked) (outsOf f) ]
+                    `S.union` (if any (`S.member` walked) (S.toList pointedTo) then indirect else S.empty)
     -- (printed as the theorem keeps them: with --no-object-bounds every
     -- frame of the shared stack, else a stack walker's callers)
     raw = if bdStrict bounds then reached else S.filter walks reached

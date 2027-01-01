@@ -10,45 +10,45 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-248 root causes. A row with two finders counts for the first, which found
+252 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 60, lift 55, pass 49, print 36, test 33, simp 6, build 5,
+By place: conv 61, lift 55, pass 49, print 37, test 34, simp 6, build 6,
 struct 4.
 
-By what found them: trip 67, random 33, cpu 22, prop 27, replace 22, read
-17, proof 24, survey 11, use 12, image 9, type 3, objdump 1.
+By what found them: trip 67, random 34, cpu 22, prop 27, replace 24, read
+18, proof 24, survey 11, use 12, image 9, type 3, objdump 1.
 
-By kind: assume 67, missing 48, width 43, extent 26, name 17, order 13,
+By kind: assume 69, missing 50, width 43, extent 26, name 17, order 13,
 unknown 10, twice 7, cost 8, undefined 9.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 44; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 11, 0.12 2, 0.13 16, 0.16 48; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 81, all 82, Thumb-2 37, x86 35, Hexagon 24, ARMv7-A 5.
+By architecture: C28x 81, all 86, Thumb-2 37, x86 35, Hexagon 24, ARMv7-A 5.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 8 | 18 | 2 | 1 | 3 | 1 |  |  | 2 | 1 |  | 55 |
-| conv | 17 | 11 |  | 2 | 3 | 2 | 6 | 6 | 6 |  |  | 7 | 60 |
+| conv | 17 | 11 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 61 |
 | pass | 16 | 6 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 49 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
-| print | 6 | 1 |  | 12 | 3 | 6 |  | 3 | 2 |  |  | 3 | 36 |
+| print | 6 | 2 |  | 12 | 3 | 6 |  | 3 | 2 |  |  | 3 | 37 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
-| build |  | 1 |  |  | 4 |  |  |  |  |  |  |  | 5 |
-| test | 9 | 6 | 3 | 2 | 10 | 2 |  |  | 1 |  |  |  | 33 |
-| all | 67 | 33 | 22 | 27 | 22 | 17 | 11 | 12 | 9 | 3 | 1 | 24 | 248 |
+| build |  | 1 |  |  | 5 |  |  |  |  |  |  |  | 6 |
+| test | 9 | 6 | 3 | 2 | 10 | 3 |  |  | 1 |  |  |  | 34 |
+| all | 67 | 34 | 22 | 27 | 24 | 18 | 11 | 12 | 9 | 3 | 1 | 24 | 252 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 18 | 11 | 1 | 4 | 3 | 4 | 1 | 3 | 2 |  |  | 1 | 48 |
-| assume | 14 | 7 | 9 | 4 | 7 | 6 | 2 | 1 | 3 |  |  | 14 | 67 |
+| missing | 18 | 12 | 1 | 4 | 4 | 4 | 1 | 3 | 2 |  |  | 1 | 50 |
+| assume | 14 | 7 | 9 | 4 | 8 | 7 | 2 | 1 | 3 |  |  | 14 | 69 |
 | width | 9 | 5 | 7 | 11 | 2 | 2 |  | 2 |  | 2 | 1 | 2 | 43 |
 | extent | 10 | 4 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 26 |
 | name | 4 |  |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 17 |
@@ -57,23 +57,23 @@ Kind and what found them:
 | undefined | 2 | 2 |  | 2 |  | 1 |  |  |  |  |  | 2 | 9 |
 | twice | 2 | 1 |  |  | 2 |  |  |  |  |  |  | 2 | 7 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 67 | 33 | 22 | 27 | 22 | 17 | 11 | 12 | 9 | 3 | 1 | 24 | 248 |
+| all | 67 | 34 | 22 | 27 | 24 | 18 | 11 | 12 | 9 | 3 | 1 | 24 | 252 |
 
 What they say:
 
-- The lifters have 55, just behind what crosses a call (60):
+- The lifters have 55, just behind what crosses a call (61):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 160 of the 248 are in the generic part (all but `lift` and
+  rest, 163 of the 252 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 122. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 125. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
   and signs (18 of 43), and those are 18 of the 49 they found. The CPU
   found lifter bugs (18 of 22; the others a rewrite loop and three in the
   tests' own random cases). The round trips found most cases not
-  handled (32 of 48). Real images (use, image) found where functions begin
+  handled (34 of 50). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
 - A guess taken as a fact (`unknown`, 10) is mostly in what crosses a call
   (6), found by the round trips, the surveys and the images: never by a
@@ -92,7 +92,7 @@ What they say:
   programs yet.
 - The proofs (`proof`, 24) found bugs in code every round trip passed: 12 in
   the passes, 7 in what crosses a call. 14 are a wrong assumption.
-- The test programs and the harness are 33: a round trip is code too, and
+- The test programs and the harness are 34: a round trip is code too, and
   wrong in the same ways (a width, a name, an unspecified order), and in
   assuming where an interrupt can come (three of plan 0.10's eight).
 
@@ -348,3 +348,7 @@ What they say:
 | pass | x86, all | replace | cost | 0.16 | propagation's check that no block reads a virtual register looked each read up in a list with one entry per assignment, not per name: quadratic in a function's length, 32 of 4490 replacements over 300 s (an image's 32 KB of zeros are thousands of `add [rax], al`) |
 | struct | all | use | assume | 0.16 | a struct named after the field that points at it, with the field's offset in hex: before the start of its record (`[r30 - 8]`) the offset is negative, and `show` ended with an error of `showHex` |
 | test | Thumb-2, x86 | replace | cost | 0.16 | the round trips' images had all ones for the libraries' blanked code, on Thumb-2 an instruction that goes on to the next (`mrc2`), and `replace.py` zeros for free space, instructions on both: functions of thousands of lines in every run, over 80 % of the time on Thumb-2; one seemed to read r1 after `memset`, printed with 64 bits of result |
+| build | all | replace | missing | 0.16 | C on the shared stack (item 5) declares `stack_` and `stack_sp`, which `decompile` defines and no image has: `anamorph replace` of such a function did not link (an image's 370 of 595 functions; 12 of 24 tried that the version before replaced). Put back into an image a function has a frame of its own now (`Decompile.hs`, `prInImage`); refused, and said so, where an address of its stack arguments escapes, or of those it passes (`va_arg`) |
+| print | all | random | missing | 0.16 | a record array named in the text and not declared: the formal printer sees an index the scan for the declarations (`stridedAccess`) does not. What the text names is declared now (`recordsIn`). Test: "a record its text names is declared" |
+| conv | all | replace | assume | 0.16 | a function the notes name dropped out of the analysis: only those it does not find itself are given to the second analysis, and there another of them, which jumps into it, had it as a part of itself (`__aeabi_memset` and `memset`): "the analysis was not made for a function at". Now all are given if one is lost (`app/Cli/Analysis.hs`) |
+| test | all | read | assume | 0.16 | `replace.py` counted C that does not build as a refusal, and refusals pass: 813 of the 15965 replacements of the gate, many of them the missing `stack_sp` above; others call a function only known through a pointer, which the notes did not name on x86 and ARM. Build errors fail now, and the notes name every function |

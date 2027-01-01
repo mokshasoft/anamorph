@@ -24,6 +24,7 @@ module Disasm.Decompile.Print
   , Known(knRecords)
   , knownFrom
   , intoStructs
+  , Record(Record)
   , recordsIn
   , recordDecls
   , usedRegs
@@ -357,10 +358,19 @@ fieldAccess rm unitBits rs a n = case stridedAccess rm unitBits a n of
     []    -> Nothing
   Nothing -> Nothing
 
--- | The records the code accesses.
-recordsIn :: RegModel -> Int -> [Record] -> [Expr] -> [Record]
-recordsIn rm unitBits rs es = M.elems (M.fromList
+-- | The records the code accesses, and those its text names: the formal
+-- printer sees an index where 'stridedAccess' does not (one it makes of
+-- the address on the way), and what is named has to be declared.
+recordsIn :: RegModel -> Int -> [Record] -> [Expr] -> [String] -> [Record]
+recordsIn rm unitBits rs es text = M.elems (M.fromList $
+  [ ((recBase r, recStride r), r) | r <- rs, recordName r `S.member` named ] ++
   [ ((recBase r, recStride r), r) | e <- es, MemE a n <- universeE e, Just (r, _, _) <- [fieldAccess rm unitBits rs a n] ])
+  where
+    named = S.fromList (concatMap names text)
+    names s = case dropWhile (not . part) s of
+      "" -> []
+      s' -> let (w, more) = span part s' in w : names more
+    part c = c == '_' || isAlphaNum c
 
 -- | The address as a pointer to a struct with the fields at their offsets.
 -- The struct has no tag: each function prints its declarations, and C allows
@@ -1665,7 +1675,7 @@ fltFor rm bits kinds = fltOf (Ctx rm M.empty 8 M.empty [] kinds S.empty M.empty 
 -- need (for the test suite): the declarations from the lowered addresses,
 -- the lvalues by the formal printer, of the addresses typed by @typed@.
 printAccesses :: Valid -> RegModel -> (String -> Int) -> M.Map String Kind -> Int -> (Expr -> Maybe FE.Expr) -> [(Expr, Int)] -> ([String], [String])
-printAccesses notes rm bits kinds unitBits typed as0 = (recordDecls unitBits S.empty (recordsIn rm unitBits recs es) ++ arrayDecls known S.empty arrs, map lval as)
+printAccesses notes rm bits kinds unitBits typed as0 = (recordDecls unitBits S.empty (recordsIn rm unitBits recs es (map lval as)) ++ arrayDecls known S.empty arrs, map lval as)
   where
     lval (a, n) = fromMaybe refused (feW n >>= \w -> typed a >>= \fa -> prE (cfgOf ctx) (FE.MemE w fa) >>= units ctx . strip . cText ctx . pe)
     ib = toInteger (rmIntBits rm)

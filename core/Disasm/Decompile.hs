@@ -85,6 +85,7 @@ import           Disasm.Decompile.Frame
         ( frAtEntry, frBlocks, frEscaped, frIncoming, frLocals, frNote, frRewritten, frSaved,
           frSlotCheck, frSlots, frSpRange )
   , OnStack(OnStack)
+  , argEscapes
   , framePassS
   , isStackArg
   , mirrorRegs
@@ -139,7 +140,7 @@ import           Disasm.Decompile.Print
   )
 import           Disasm.Decompile.Program
   ( Bounds(Bounds)
-  , Program(Program, pFuncs, pRaw, pReached, pSigs, pWhy)
+  , Program(Program, pFuncs, pPassesInMemory, pRaw, pReached, pSigs, pWhy)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
@@ -224,6 +225,12 @@ data Printed = Printed
   , prRefused :: [Refused]      -- ^ names from the notes that could not be given
   , prVia     :: [[String]]     -- ^ what each call through a pointer passes: the
                                 --   arguments' names
+  , prInImage :: Either String (String, String)
+                                -- ^ for the function put back into its image,
+                                --   where no C has the program's stack: what
+                                --   declares `stack_` and `stack_sp` instead
+                                --   (an array of its own, and its end), or
+                                --   why nothing can
   }
 
 -- | A declaration of a global or a struct (or of a CPU register: nothing
@@ -283,7 +290,7 @@ analyse = analyseB objectBounds
 
 -- | 'analyse' with the premise of object bounds given.
 analyseB :: Bounds -> Isa -> Image -> [Word64] -> Program
-analyseB bounds isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty M.empty S.empty) (\sem -> buildProgramB bounds isa sem img entries) (isaSem isa)
+analyseB bounds isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty M.empty S.empty S.empty) (\sem -> buildProgramB bounds isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -342,7 +349,7 @@ decompileFrom prog0 form isa img notes entries = case isaSem isa of
               (heads, (dnames, dtexts)) = splitAt (length decls) <$> splitAt 2 new
               named = fst . rename (namesFrom notes e (S.fromList (concatMap (S.toList . identifiers) (rdProto r))))
           in Printed e (concat (take 1 heads)) (zipWith3 Decl (map dcItem decls) dnames dtexts) (rdPointers r) (concat (drop 1 heads)) (map named (rdProto r)) (rdVars r)
-                     (M.fromList [ (c, fst (rename (namesFrom notes e (S.singleton c)) p)) | c <- S.toList names, Just p <- [plain c] ]) names refused (rdVia r)
+                     (M.fromList [ (c, fst (rename (namesFrom notes e (S.singleton c)) p)) | c <- S.toList names, Just p <- [plain c] ]) names refused (rdVia r) (rdInImage r)
         plain c = case stripPrefix "sub_" c of
           Just h | [(g, "")] <- readHex h -> Just (maybe (unseen c) (plainProto (semRegs sem) c) (sigOf prog g))
           _ -> Nothing
@@ -419,6 +426,7 @@ data Rendered = Rendered
   , rdDecls    :: [Decl]
   , rdBody     :: String
   , rdVia      :: [[String]]
+  , rdInImage  :: Either String (String, String)
   }
 
 -- | One function: what it says about the globals it uses; and its
@@ -656,8 +664,27 @@ decompileWith isa sem img valid prog entry =
       -- a frame whose address escapes stays memory: give it storage
       frameDecl
         | pShared prog = sharedDecl
-        | otherwise = frameStorage sp0Bits unitBits (rmStackDown rm) (frSpRange frame)
-                        ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
+        | otherwise = frameStorage sp0Bits unitBits (rmStackDown rm) (frSpRange frame) inMemory
+      inMemory = [ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs
+      -- In its image the function is called by machine code and calls
+      -- machine code, which have the machine's stack: what it takes and
+      -- passes on the stack are C's arguments, and its frame is an array of
+      -- its own, where the shared stack's pointer starts. But where an
+      -- address of its incoming arguments escapes (`va_arg` walks over
+      -- them), or the frame is not known to be all it reaches, they would
+      -- have to lie beside that array: no C says so.
+      -- (The array has all of the frame the code allocates and its stack
+      -- arguments, whether or not this analysis keeps them in memory: the C
+      -- may be of one that did, before a function near it was replaced.)
+      inImage
+        | entry `S.member` pRaw prog = Left "its frame is only known as a part of the program's stack"
+        | argEscapes rm unitBits entry frame = Left "an address of its stack arguments escapes (as in a function with any number of them): C has no frame beside them"
+        | entry `S.member` pPassesInMemory prog = Left "it calls a function that takes its arguments from the stack by their address (as one with any number of them does): C does not say where they are"
+        | otherwise = case frameStorage (rmAddrBits rm) unitBits (rmStackDown rm) (frSpRange frame)
+                             (RegE "sp0" : [ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, (c, n)) <- stkSlots ] ++ inMemory) of
+            [array, sp0] -> Right (array, addrT ++ " stack_sp" ++ drop (length (addrT ++ " sp0")) sp0)
+            _            -> Left "its frame is not known"
+        where addrT = ctype (rmAddrBits rm)
       -- The program's stack is the shared stack, laid out as the machine's
       -- (plan 0.16, item 5): the stack pointer on entry is what the caller
       -- set (each call is told its callee's), a frame whose address escapes
@@ -681,7 +708,7 @@ decompileWith isa sem img valid prog entry =
                               ++ [ t | b <- bs3, T.Todo t _ <- bStmts b ])
       -- given what all the functions printed say of the globals
       rendered gl solved = Rendered (M.keysSet pointers) variables proto declared1 body
-                             (viaPointers cs)
+                             (viaPointers cs) inImage
         where
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed
@@ -722,7 +749,7 @@ decompileWith isa sem img valid prog entry =
                                , let n = M.findWithDefault 8 g (sizes) ]
                  -- a CPU control register is the machine's, not the function's
                  ++ [ Decl Nothing r (unlines [d]) | r <- S.toList used', Just (Declared d) <- [rmControl rm r] ]
-                 ++ macros (recordDecls unitBits floatAt (recordsIn rm unitBits (recs gl) (concatMap cExprs cs)))
+                 ++ macros (recordDecls unitBits floatAt (recordsIn rm unitBits (recs gl) (concatMap cExprs cs) (concatMap (render ctx 0) cs)))
                  ++ macros (arrayDecls known floatAt arrays)
                  ++ [ Decl (Just (OfStruct (loName l))) (loName l) (unlines d) | l <- nub (M.elems pointers ++ mapMaybe loaded (loadedPointers rm cs) ++ [ l | c <- cs, (g, v) <- passed c, Just l <- [M.lookup (Var g v) (solved)] ]), d@(_ : _) <- [layoutDecl unitBits l] ]
           ofGlobal n = (\(_, a, _) -> OfGlobal a) <$> globalIn n

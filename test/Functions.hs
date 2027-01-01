@@ -10,14 +10,14 @@ module Functions
   ) where
 
 import           Data.Either (isLeft)
-import           Data.List (isInfixOf)
+import           Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
 import           Disasm.Decompile
   ( Form(AsC)
-  , Printed(prRefused)
+  , Printed(prInImage, prRefused)
   , analyse
   , decompileFunc
   , decompileInStepsB
@@ -35,6 +35,7 @@ import           Disasm.Decompile.Frame
   )
 import           Disasm.Decompile.Modules (files)
 import qualified Disasm.Decompile.Pointers as Ptr (Place(Field, Var), structName)
+import           Disasm.Decompile.Print (Record(Record), recordsIn)
 import           Disasm.Decompile.Rename (Refused(refOld))
 import           Disasm.Decompile.Todo (Open(opName), Want(Comment, File, Name), todo)
 import           Disasm.Decompile.Webs (splitPointers)
@@ -161,8 +162,28 @@ functionTests = testGroup "whole functions"
     -- made below sp0 reads past it (plan 0.16, G3): its callers' slots
     -- are on the shared stack.
     check "a pointer into the argument registers stored at the entry reaches the stack arguments" 0
-      [[0xB40E, 0xB082, 0xAB02, 0x9301, 0x68D8, 0xB002, 0xB003, 0x4770]]
+      [vaStart]
       ["an address of its incoming arguments escapes"] []
+  , -- Put back into its image a function has the machine's stack: what
+    -- says where its frame is on the program's becomes an array of its own
+    -- (here of the caller of the one above), but not where it walks over its
+    -- stack arguments, which no C puts beside that array.
+    -- Nor its caller, which passes it them in that array.
+    testProperty "in its image a function has a frame of its own" $ once $
+      case decompileNoted isa (image (stackArg ++ [vaStart])) noNotes [flash, flash + 0x40, flash + 0x80] of
+        Right [caller, callee, walker] -> counterexample (concatMap prText [caller, callee, walker] ++ show (map prInImage [caller, callee, walker])) $
+          conjoin [ says (prText caller) ["extern uint8_t stack_[];", "extern volatile uint32_t stack_sp;"] []
+                  , counterexample "its 16 bytes" (case prInImage caller of { Right (array, sp) -> "uint8_t frame[0x" `isPrefixOf` array && "uint32_t stack_sp = (uint32_t)(uintptr_t)&frame[0x10];" == sp; _ -> False })
+                  , counterexample "the walker is refused" (either ("its stack arguments escapes" `isInfixOf`) (const False) (prInImage walker)) ]
+        other -> counterexample (either id (concatMap prText) other) (property False)
+  , testProperty "nor has a caller of one that walks over its stack arguments" $ once $
+      case decompileNoted isa (image (take 1 stackArg ++ [vaStart])) noNotes [flash, flash + 0x40] of
+        Right [caller, _] -> counterexample (prText caller ++ show (prInImage caller)) (either ("it calls a function that takes its arguments" `isPrefixOf`) (const False) (prInImage caller))
+        other -> counterexample (either id (concatMap prText) other) (property False)
+  , testProperty "a record its text names is declared" $ once $
+      let r = Record "20000100" 0x20000100 8 [(0, 8), (4, 32)] M.empty
+      in conjoin [ counterexample "named" (length (recordsIn regs 8 [r] [] ["x = rec_20000100[*(uint32_t *)(sp0 - 8) & 1].f0;"]) == 1)
+                 , counterexample "not named" (null (recordsIn regs 8 [r] [] ["x = rec_20000100_8[0].f0;"])) ]
   , -- push {lr}; sub sp,#12; strh.w r1,[sp]; bl (the function above); add sp,#12; pop {pc}
     -- The callee's frame address escapes only as a local's (plan 0.16, G3:
     -- a pointer stays in its object), so its stack argument is a parameter
@@ -416,6 +437,7 @@ functionTests = testGroup "whole functions"
       , nStructs = M.singleton "channel" (Struct 8 [Field 0 U32 "sum", Field 4 I16 "gain", Field 7 I8 "hi"]) }
     roomy = [ [0xB508, 0xF000, 0xF81D, 0xF000, 0xF83B, 0xBD08], [0x2105, 0x2020, 0x7001, 0x4770]
             , [0xB508, 0x2002, 0x9000, 0x4668, 0xF000, 0xF81A, 0xBD08], [0x6801, 0x6041, 0x4770] ]
+    vaStart = [0xB40E, 0xB082, 0xAB02, 0x9301, 0x68D8, 0xB002, 0xB003, 0x4770]
     stackArg = [ [0xB500, 0xB083, 0xF8AD, 0x1000, 0xF000, 0xF81A, 0xB003, 0xBD00]
                , [0xB084, 0x4669, 0x6001, 0xF8BD, 0x0010, 0xB004, 0x4770] ]
     -- the C of function i has every text of the first list, none of the second

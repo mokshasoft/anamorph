@@ -15,7 +15,6 @@ module Cli.Analysis
 
 import           Control.Exception (IOException, evaluate, try)
 import           Control.Monad (void)
-import           Data.List (sort)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core (Image, Isa(isaEndian, isaName, isaUnit), inImage)
@@ -67,8 +66,13 @@ analysedImage isa how path wanted img = do
                           renameFile (kept extra <.> "new") (kept extra)) :: IO (Either IOException ()))
             pure p
   found <- with []
-  let known = S.fromList (functionsOf found)
+  let asked = [ a | a <- S.toList (S.fromList wanted), inImage img a ]
+      missing p = filter (`S.notMember` S.fromList (functionsOf p)) asked
   -- only what it does not find itself makes another analysis
-  Analysed isa img <$> case [ a | a <- S.toList (S.fromList (sort wanted)), inImage img a, a `S.notMember` known ] of
+  Analysed isa img <$> case missing found of
     []    -> pure found
-    extra -> with extra
+    extra -> do
+      p <- with extra
+      -- (one found before may not be now: a function that is asked for and
+      -- jumps into it has it as a part of itself, if it is not asked for)
+      if null (missing p) then pure p else with asked
