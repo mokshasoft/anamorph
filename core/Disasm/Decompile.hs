@@ -101,7 +101,7 @@ import           Disasm.Decompile.Frame
   )
 import           Disasm.Decompile.Pointers
   ( Kind(Floating, Signed, Unsigned)
-  , Layout(loName, loOnly)
+  , Layout(Layout, loName, loOnly)
   , Place(Global, Var)
   , Solved
   , fromNotes
@@ -179,7 +179,7 @@ import           Disasm.IR
   , MemSym(MemVar)
   , RegModel
         ( rmAddrBits, rmCallerSave, rmControl, rmDevice, rmFloatReg, rmHandler, rmMemSym, rmPair,
-          rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
+          rmPointerArgs, rmPtrSym, rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , callClobbers
   , flatModel
   , isPair
@@ -318,7 +318,7 @@ decompileFrom prog0 form isa img notes entries = case isaSem isa of
         fs   = [ (e, decompileWith isa sem img valid prog e) | e <- entries ]
         -- every function declares a global with the same (widest) size
         gl   = mconcat [ g | (_, (_, g, _)) <- fs ]
-        solved = solvedPointers (unitOf isa) (semRegs sem) (validNotes valid) gl
+        solved = solvedPointers (unitOf isa) (semRegs sem) (validNotes valid) (pSigs prog) gl
         -- in assembly, with the C (or why not) for who reads it
         inForm e (proto, decls, body) = let { text = concatMap dcText decls ++ body; whole t = ([], t) } in case (M.lookup e asmOf, M.lookup e unsaid) of
           (Just (Right ls), w) ->
@@ -417,10 +417,14 @@ functionsOf :: Program -> [Word64]
 functionsOf = S.toList . pFuncs
 
 -- | Which variables point to which structs: what all the functions printed
--- say, and a person.
-solvedPointers :: Int -> RegModel -> Notes -> Globals -> Solved
-solvedPointers unitBits rm notes gl = solve unitBits (rmDevice rm) said (gPointers gl)
+-- say, and a person. A parameter in a register the compiler passes only
+-- pointers in is one, whether or not anything says to what: declared a
+-- number, C would pass it elsewhere.
+solvedPointers :: Int -> RegModel -> Notes -> M.Map Word64 Sig -> Globals -> Solved
+solvedPointers unitBits rm notes sigs gl = M.union (solve unitBits (rmDevice rm) said (gPointers gl)) passedSo
   where
+    passedSo = M.fromList [ (Var f r, Layout "" 1 M.empty (Just (unitBits, Unsigned)) False False)
+                          | not (null (rmPointerArgs rm)), (f, s) <- M.toList sigs, not (sigHandler s), r <- sigParams s, r `elem` rmPointerArgs rm ]
     said = M.fromList ([ (Var f v, l) | (f, fn) <- M.toList (nFuncs notes), (v, n) <- M.toList (fnTypes fn), Just l <- [saidLayout n] ]
                        ++ [ (Global a, l) | (a, g) <- M.toList (nGlobals notes), Just (Pointer n) <- [gnType g], Just l <- [saidLayout n] ])
     saidLayout n = fromNotes n <$> M.lookup n (nStructs notes)

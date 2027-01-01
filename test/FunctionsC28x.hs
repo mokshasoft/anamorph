@@ -45,7 +45,8 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- mov ph,@al; lcr 0x3d8020; xor al,@ph. There: movb al,#5
   [ replacing "a function whose caller keeps a register across the call is not replaced by C"
       [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0x20 (Just "keeps PH")
-  , replacing "nor is a function that calls one so" [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0 (Just "keeps PH")
+    -- (the caller itself, compiled, keeps its own)
+  , replacing "the function that keeps one across its call is" [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0 Nothing
   , replacing "one whose caller does not is" [(0, [0x767D, 0x8020]), (0x20, [0x9A05])] 0x20 Nothing
     -- mov al,*+xar6[0]: nobody calls it, and C passes no pointer in XAR6
   , replacing "a function that takes a value where C would not put it is not replaced" [(0, [0x92C6])] 0 (Just "where C would not put them")
@@ -215,7 +216,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
   , check "CMPR 1 is AR0 above the current register" (compared 0x5619) ["ACC = 0;"] ["TODO", "if"]
   , check "CMPR 2 is AR0 below it" (compared 0x5618) ["ACC = 1;"] ["TODO", "if"]
     -- mov *++,al,eq
-  , check "a conditional move through *++ stores before the step" [0x77B4, 0x562A, 0x01B9] ["= XAR4;"] ["TODO", "arp", "XAR5"]
+  , check "a conditional move through *++ stores before the step" [0x77B4, 0x562A, 0x01B9] ["= (uint32_t)XAR4;"] ["TODO", "arp", "XAR5"]
     -- movb xar1,#k; movb xar6,#7; nop *ar6%++; movl acc,xar6
   , check "*AR6%++ goes on in the buffer" [0xD109, 0xBE07, 0x77BF, 0x06A6] ["XAR6 = 8;"] ["TODO"]
   , check "and back to its start at the end" [0xD107, 0xBE07, 0x77BF, 0x06A6] ["XAR6 = 0;"] ["TODO"]

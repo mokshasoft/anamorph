@@ -46,7 +46,7 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.IR (RegModel(rmRegs, rmSP), callClobbers)
+import           Disasm.IR (RegModel(rmPointerArgs, rmRegs, rmSP), callClobbers)
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
 import           Disasm.IR.Typed
@@ -177,8 +177,11 @@ webs rm unitBits may callee entry bs0 =
                   in S.unions (d : hit) : miss
 
     -- a web is a pointer when memory is accessed at it, and when it is
-    -- handed on to one: a parameter that is a pointer, or a variable
-    pointers = close (S.fromList [ (v, web v d) | (v, ds, True) <- uses, d <- take 1 (S.toList ds) ])
+    -- handed on to one: a parameter that is a pointer, or a variable. And
+    -- what a function gets in a register that only pointers are passed in
+    -- (another value it puts there later may be none)
+    pointers = close (S.fromList ([ (v, web v d) | (v, ds, True) <- uses, d <- take 1 (S.toList ds) ]
+                                  ++ [ (v, web v Entry) | (v, ds, _) <- uses, v `elem` rmPointerArgs rm, Entry `S.member` ds ]))
     close ps | S.null new = ps
              | otherwise  = close (S.union ps new)
       where new = S.fromList [ from | (to, from) <- copies, to `S.member` ps ] S.\\ ps
