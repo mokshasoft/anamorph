@@ -2,8 +2,9 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 {-# LANGUAGE GADTs #-}
 -- | The lifted instructions of functions as C to be run: an emulator of
--- those functions, against which their decompiled C can be compared
--- (roundtrip/functions_c28x.py). It is not made to be read.
+-- those functions, where the CPU has none (docs/reversing.md), and against
+-- which their decompiled C can be compared (roundtrip/functions_c28x.py). It
+-- is not made to be read.
 --
 -- Nothing after the lifter is in it, on purpose: no simplification, no
 -- variables, no types, not the C printer. Registers are globals, every
@@ -11,9 +12,15 @@
 -- is done before the next one. What the names mean is in
 -- roundtrip/lifted.h.
 module Disasm.Decompile.Lifted
-  ( lifted
+  ( Lifted(Lifted, lfAt, lfRegisters, lfText)
+  , liftedFunction
+  , whole
+  , inFiles
   ) where
 
+import qualified Data.ByteString as BS
+import           Data.ByteString.Builder (stringUtf8, toLazyByteString)
+import qualified Data.ByteString.Lazy as BL
 import           Data.Char (isAlphaNum)
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
@@ -43,22 +50,53 @@ import           Disasm.IR.Typed
   )
 import           Numeric (showHex)
 
--- | The functions at these addresses, and a table of them.
-lifted :: Isa -> Semantics -> Image -> [Word64] -> String
-lifted isa sem img entries = unlines $
-  [ "#include \"lifted.h\"" ]
-  ++ [ "REGISTER(" ++ cName r ++ ")" | r <- S.toList registers ]
-  ++ [ "void f_" ++ hex f ++ "(void);" | f <- entries ]
-  ++ concat [ function rm f bs | (f, bs) <- code ]
-  ++ [ "const struct lifted_function lifted_functions[] = {" ]
-  ++ [ "  { 0x" ++ hex f ++ ", f_" ++ hex f ++ " }," | f <- entries ]
-  ++ [ "  { 0, 0 }", "};", "const struct lifted_register lifted_registers[] = {" ]
-  ++ [ "  { " ++ show r ++ ", &" ++ cName r ++ " }," | r <- S.toList registers ]
-  ++ [ "  { 0, 0 }", "};" ]
+-- | One function: the registers it names (and every one of the machine), and
+-- its text.
+data Lifted = Lifted { lfAt :: !Word64, lfRegisters :: ![String], lfText :: !BS.ByteString }
+
+-- | The function at an address, among these functions of the image.
+liftedFunction :: Isa -> Semantics -> Image -> S.Set Word64 -> Word64 -> Lifted
+liftedFunction isa sem img entries f = Lifted f (S.toList registers) (bytes (unlines (function rm f code)))
   where
     rm = semRegs sem
-    code = [ (f, functionBlocks isa rm (semLift sem) (S.fromList entries) img f) | f <- entries ]
-    registers = S.fromList (map (fst . place rm) (M.elems (rmRegs rm) ++ concat [ stmtRegs s | (_, bs) <- code, b <- bs, s <- bStmts b ]))
+    code = functionBlocks isa rm (semLift sem) entries img f
+    registers = S.fromList (map (fst . place rm) (M.elems (rmRegs rm) ++ concat [ stmtRegs s | b <- code, s <- bStmts b ]))
+
+-- | What comes before the functions and after them, all in one file.
+whole :: [Lifted] -> [BS.ByteString]
+whole fs = bytes (unlines ([ "#include \"lifted.h\"" ] ++ [ "REGISTER(" ++ cName r ++ ")" | r <- registersOf fs ] ++ map prototype fs)) : map lfText fs ++ [tables fs]
+
+-- | The same as several files, by their names, so that no compile is a large
+-- one: a header (@functions.h@), the registers and the tables
+-- (@tables.c@), and the functions by where they are in the image, so that a
+-- change to one function changes one file. Each of these says which it is
+-- (@PART@): with the number of a line, which block runs.
+inFiles :: [Lifted] -> [(FilePath, [BS.ByteString])]
+inFiles fs =
+  ("functions.h", [bytes (unlines ([ "#include \"lifted.h\"" ] ++ [ "extern u64 " ++ cName r ++ ";" | r <- registersOf fs ] ++ map prototype fs))])
+  : ("tables.c", [bytes (unlines (include : [ "REGISTER(" ++ cName r ++ ")" | r <- registersOf fs ])), tables fs])
+  : [ ("code_" ++ hex (k * part) ++ ".c", bytes (unlines ["#define PART 0x" ++ hex (k * part), include]) : map lfText these)
+    | (k, these) <- M.toList (M.fromListWith (flip (++)) [ (lfAt f `div` part, [f]) | f <- fs ]) ]
+  where
+    include = "#include \"functions.h\""
+    part = 0x1000
+
+registersOf :: [Lifted] -> [String]
+registersOf = S.toList . S.fromList . concatMap lfRegisters
+
+prototype :: Lifted -> String
+prototype f = "void f_" ++ hex (lfAt f) ++ "(void);"
+
+bytes :: String -> BS.ByteString
+bytes = BL.toStrict . toLazyByteString . stringUtf8
+
+tables :: [Lifted] -> BS.ByteString
+tables fs = bytes $ unlines $
+  [ "const struct lifted_function lifted_functions[] = {" ]
+  ++ [ "  { 0x" ++ hex (lfAt f) ++ ", f_" ++ hex (lfAt f) ++ " }," | f <- fs ]
+  ++ [ "  { 0, 0 }", "};", "const struct lifted_register lifted_registers[] = {" ]
+  ++ [ "  { " ++ show r ++ ", &" ++ cName r ++ " }," | r <- registersOf fs ]
+  ++ [ "  { 0, 0 }", "};" ]
 
 -- | Where a register is: a whole one, and from which bit.
 place :: RegModel -> SomeReg -> (String, Int)

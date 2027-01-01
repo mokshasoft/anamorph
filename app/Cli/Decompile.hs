@@ -3,7 +3,7 @@
 -- | CLI: decompile one function of a firmware image to C.
 --
 --   anamorph decompile <isa> <image.bin> --base 0xHEX [--copy FROM:TO:SIZE] --func 0xHEX [--func 0xHEX ...] [--out DIR] [--notes FILE] [--assembly] [--no-object-bounds]
---   anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...]
+--   anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func 0xHEX ...] [--out DIR]
 --
 -- Addresses are program addresses (same space as --base). Several
 -- functions share one whole-image analysis (call sites, parameters,
@@ -13,15 +13,21 @@
 -- With --assembly all are printed as assembly in C, not only those that C
 -- cannot say.
 --
--- "lifted" prints the functions as an emulator of them, for tests
--- ("Disasm.Decompile.Lifted").
+-- "lifted" prints the functions as an emulator of them ("Disasm.Decompile.Lifted"),
+-- to run the code where the CPU has no other; with --out as several files.
 module Cli.Decompile (main, lift) where
 
+import           Cli.Cores (onAllCores)
 import           Cli.Notes (loadNotes, refusal, writeOut)
-import           Control.Exception (evaluate)
-import           Control.Monad (forM_, when)
+import           Control.Exception (IOException, evaluate, try)
+import           Control.Monad (forM_, unless, when)
+import           Data.Binary (decode, encode)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as BL
 import           Data.Char (toLower)
-import           Data.List (nub, partition)
+import           Data.List (isPrefixOf, partition, sortOn)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core (Isa(isaEndian, isaSem, isaUnit), inImage)
 import           Disasm.Decompile
@@ -31,15 +37,22 @@ import           Disasm.Decompile
   , decompileInStepsB
   , prText
   )
-import           Disasm.Decompile.Lifted (lifted)
+import           Disasm.Decompile.Lifted
+  ( Lifted(Lifted, lfRegisters, lfText)
+  , inFiles
+  , liftedFunction
+  , whole
+  )
 import           Disasm.Image (Copy(Copy), loadImage, withCopies)
 import           Disasm.Notes (Notes, noNotes)
 import           Disasm.Notes.File (NotesFile(nfNotes))
 import           Disasm.Registry (lookupIsa)
 import           Numeric (readHex, showHex)
 import           System.CPUTime (getCPUTime)
+import           System.Directory (createDirectoryIfMissing, listDirectory)
 import           System.Environment (getArgs)
 import           System.Exit (exitFailure)
+import           System.FilePath ((</>))
 import           System.IO (hPutStrLn, stderr)
 
 -- | The lifted instructions, as C to be run.
@@ -50,8 +63,27 @@ lift = do
     isaName : path : rest | Just isa <- lookupIsa isaName, Just sem <- isaSem isa -> do
       fl <- parseFlags rest (Flags 0 [] [] Nothing noNotes AsC False)
       img <- loadImage (isaUnit isa) (isaEndian isa) (flBase fl) path >>= either die pure . withCopies (flCopies fl)
-      putStr (lifted isa sem img (nub [ f | f <- flFuncs fl, inImage img f ]))
-    _ -> die "usage: anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...]"
+      let entries = S.fromList [ f | f <- flFuncs fl, inImage img f ]
+          one f = let l = liftedFunction isa sem img entries f in BL.toStrict (encode (lfRegisters l, lfText l))
+      done <- M.fromList <$> onAllCores one (S.toList entries)
+      -- (in the order asked for, each once)
+      let asked = M.fromListWith min (zip (flFuncs fl) [0 :: Int ..])
+          back f = case decode . BL.fromStrict <$> M.lookup f done of
+            Just (rs, t) -> Lifted f rs t
+            Nothing      -> liftedFunction isa sem img entries f
+          fs = map back (sortOn (`M.lookup` asked) (S.toList entries))
+      case flOut fl of
+        Nothing  -> mapM_ BS.putStr (whole fs)
+        Just dir -> do
+          createDirectoryIfMissing True dir
+          old <- filter (\n -> "code_" `isPrefixOf` n && n `notElem` map fst (inFiles fs)) <$> listDirectory dir
+          unless (null old) $ hPutStrLn stderr ("from before, and not written now: " ++ unwords (map (dir </>) old))
+          -- (one that stays the same keeps its time, and is not compiled again)
+          forM_ (inFiles fs) $ \(name, parts) -> do
+            let new = BS.concat parts
+            was <- try (BS.readFile (dir </> name)) :: IO (Either IOException BS.ByteString)
+            unless (either (const False) (== new) was) $ BS.writeFile (dir </> name) new
+    _ -> die "usage: anamorph lifted <isa> <image.bin> --base 0xHEX --func 0xHEX [--func ...] [--out DIR]"
 
 main :: IO ()
 main = do

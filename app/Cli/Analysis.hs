@@ -16,12 +16,12 @@ module Cli.Analysis
   , anProgram
   , analysed
   , fronts
+  , accesses
   ) where
 
-import           Control.Concurrent (forkIO, getNumCapabilities, setNumCapabilities)
-import           Control.Concurrent.MVar (modifyMVar, newEmptyMVar, newMVar, putMVar, takeMVar)
-import           Control.Exception (IOException, SomeException, evaluate, try)
-import           Control.Monad (replicateM, void)
+import           Cli.Cores (onAllCores)
+import           Control.Exception (IOException, evaluate, try)
+import           Control.Monad (void)
 import           Data.Binary (decodeOrFail, encode)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
@@ -31,14 +31,14 @@ import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core (Image, Isa(isaEndian, isaName, isaUnit), inImage)
 import           Disasm.Decompile (Ready(readyProgram), analyse, frontOfReady, functionsOf, ready)
-import           Disasm.Decompile.Front (Front, packed, unpacked)
+import           Disasm.Decompile.Front (Front(ftAccesses), packed, unpacked)
 import           Disasm.Decompile.Program (Program)
 import           Disasm.Image (Copy, loadImage, withCopies)
-import           GHC.Conc (getNumProcessors)
 import           GHC.Fingerprint (fingerprintString, getFileHash)
 import           System.Directory
   ( XdgDirectory(XdgCache)
   , createDirectoryIfMissing
+  , doesFileExist
   , getXdgDirectory
   , renameFile
   )
@@ -114,6 +114,16 @@ fronts an wanted = do
                   renameFile (anKept an <.> "new") (anKept an)) :: IO (Either IOException ()))
   pure (\e -> fromMaybe (new e) (M.lookup e parts >>= unpacked))
 
+-- | What all the image's functions read and write at fixed addresses, and
+-- with how many bits; nothing if they are not kept and only what is quick is
+-- wanted.
+accesses :: Bool -> Analysed -> IO (Maybe (S.Set (Integer, Int)))
+accesses quick an = do
+  have <- doesFileExist (anKept an)
+  if quick && not have then pure Nothing else do
+    front <- fronts an (functionsOf (anProgram an))
+    pure (Just (S.unions [ ftAccesses (front e) | e <- functionsOf (anProgram an) ]))
+
 -- | The functions in a file of them, if this program wrote it: what wrote
 -- it, where each ends, and their bytes one after another.
 partsOf :: String -> BS.ByteString -> M.Map Word64 BS.ByteString
@@ -123,20 +133,3 @@ partsOf tool file = case decodeOrFail (BL.fromStrict file) of
   where
     cut _ [] = []
     cut b ((e, n) : more) = let (x, y) = BS.splitAt n b in (e, x) : cut y more
-
--- | A function of each of these, on as many cores as there are. One that
--- fails is left out: who needs it gets its error.
-onAllCores :: (a -> BS.ByteString) -> [a] -> IO [(a, BS.ByteString)]
-onAllCores f xs = do
-  before <- getNumCapabilities
-  cores <- max before <$> getNumProcessors
-  setNumCapabilities cores
-  queue <- newMVar xs
-  let next = modifyMVar queue (\q -> pure (drop 1 q, take 1 q))
-      work done = next >>= \got -> case got of
-        x : _ -> (try (evaluate (f x)) :: IO (Either SomeException BS.ByteString)) >>= \r -> work (either (const done) (\b -> (x, b) : done) r)
-        []    -> pure done
-  ends <- replicateM cores (do { end <- newEmptyMVar; _ <- forkIO (work [] >>= putMVar end); pure end })
-  done <- concat <$> mapM takeMVar ends
-  setNumCapabilities before
-  pure done

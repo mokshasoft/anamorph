@@ -120,8 +120,9 @@ What made it go well:
 - **Modules as soon as they show.** Functions side by side explain each other.
 - **Write down what you do not know.** A comment "not known: seems to be a
   filter's state" is worth more than a name that is a guess. Later, a wrong
-  name costs more than a missing one. An empty `todo` says that all has a
-  name, not that all is understood.
+  name costs more than a missing one. Mark such a thing (`anamorph unclear`),
+  and come back to it (`anamorph todo unclear`): an empty `todo` says that all
+  has a name, not that all is understood.
 - **Use one vocabulary**: the same word for the same thing on every board,
   and the unit in the comment (`0.1 V`, `1/25 V`).
 - **Run `anamorph orphans`** after a change of base, copies or types.
@@ -241,8 +242,9 @@ What has to be added to that, for a real one:
 - **Floats.** Compile with `-ffp-contract=off`, or the host joins operations
   that the chip rounds one by one.
 
-Compiling takes much memory: 6 MB of lifted C took gcc 2.5 GB and 80 s. Run
-it alone and under a memory cap (`tools/safe.sh`).
+Give `lifted` a directory (`--out`) when it is a whole image: as one file, 6
+MB of lifted C took gcc 2.5 GB and 80 s; as 14 files at most 0.4 GB each, and
+only what changed is compiled again.
 
 **Is the lifting right?** The rig is only as good as the lifter. The other
 CPUs' lifters are tested against the CPU itself or an emulator. For the C28x there is nothing

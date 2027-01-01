@@ -57,6 +57,7 @@ import           Disasm.Core
   , semLift
   , semRegs
   )
+import           Disasm.Decompile.Access (universeE)
 import           Disasm.Decompile.Assembly (Joined(Both), assembly, joined)
 import           Disasm.Decompile.Bridge (blockB, blockU, regU)
 import           Disasm.Decompile.CFG
@@ -101,8 +102,8 @@ import           Disasm.Decompile.Frame
   )
 import           Disasm.Decompile.Front
   ( Front
-        ( Front, ftArgEscapes, ftChecked, ftCode, ftGotos, ftIncoming, ftLiveAtEntry, ftLocals,
-          ftNote, ftOnShared, ftPointers, ftSlots, ftSpRange, ftUnsaid, ftWidths )
+        ( Front, ftAccesses, ftArgEscapes, ftChecked, ftCode, ftGotos, ftIncoming, ftLiveAtEntry,
+          ftLocals, ftNote, ftOnShared, ftPointers, ftSlots, ftSpRange, ftUnsaid, ftWidths )
   )
 import           Disasm.Decompile.Pointers
   ( Kind(Floating, Signed, Unsigned)
@@ -640,8 +641,9 @@ frontOf isa sem img prog entry =
       -- what the C does not do
       unsaid   = listToMaybe ([ maybe "its stack" id (frNote frame) | null (frAtEntry frame), not (null ann) ]
                               ++ [ t | b <- bs3, T.Todo t _ <- bStmts b ])
+      code     = map lowerC csT
   in Front
-       { ftCode = map lowerC csT
+       { ftCode = code
        , ftGotos = gotoCounts csT
        , ftChecked = structOk
        , ftPointers = ptrs
@@ -655,6 +657,7 @@ frontOf isa sem img prog entry =
        , ftUnsaid = unsaid
        , ftWidths = M.fromListWith max [ (T.someName x, T.someBits x) | b <- bs3, x <- blockRegs b ]
        , ftLiveAtEntry = liveAtEntry
+       , ftAccesses = S.fromList [ (a, n) | MemE (Const a) n <- concatMap universeE (concatMap cExprs code) ]
        }
 
 -- | The rest of it, with the notes: what the function says about the globals

@@ -68,6 +68,8 @@ data Front = Front
   , ftUnsaid    :: Maybe String         -- ^ what the C does not do
   , ftWidths    :: M.Map String Int     -- ^ the registers its code names, size in bits
   , ftLiveAtEntry :: S.Set String       -- ^ variables read before they are written
+  , ftAccesses  :: S.Set (Integer, Int) -- ^ the fixed addresses it reads or writes, and
+                                        --   how many bits
   } deriving Generic
 
 packed :: Front -> BS.ByteString

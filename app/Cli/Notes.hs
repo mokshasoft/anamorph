@@ -25,7 +25,13 @@ module Cli.Notes
   , writeOut
   ) where
 
-import           Cli.Analysis (Analysed(anImage, anIsa, anReady), analysed, anProgram, fronts)
+import           Cli.Analysis
+  ( Analysed(anImage, anIsa, anReady)
+  , accesses
+  , analysed
+  , anProgram
+  , fronts
+  )
 import           Cli.Replace (Order(Order, orFlags, orFree), replace)
 import           Control.Monad (foldM, forM_, unless, when)
 import qualified Data.ByteString as BS
@@ -48,6 +54,7 @@ import           Disasm.Decompile
   , functionsOf
   , prText
   )
+import           Disasm.Decompile.Covered (Covered(cvBy, cvMisfits, cvNoted), covered)
 import           Disasm.Decompile.Modules (files)
 import           Disasm.Decompile.Rename (Refused(refNew, refOld, refWhy))
 import           Disasm.Decompile.Todo
@@ -56,11 +63,12 @@ import           Disasm.Decompile.Todo
   , Want(Unclear)
   , todo
   )
-import           Disasm.IR (RegModel(rmRegs))
+import           Disasm.IR (RegModel(rmAddrBits, rmRegs))
 import           Disasm.Image (Copy(Copy), loadImage, withCopies)
 import           Disasm.Notes
   ( Field(Field)
   , FuncNote(fnTypes, fnVars)
+  , GlobalNote(gnName)
   , Item(OfFunc)
   , Notes(nFiles, nFuncs, nGlobals)
   , Struct(Struct)
@@ -71,7 +79,7 @@ import           Disasm.Notes
   , validNotes
   )
 import           Disasm.Notes.Edit
-  ( Thing(Func, Var)
+  ( Thing(Func, Global, Var)
   , items
   , resolve
   , setComment
@@ -160,7 +168,14 @@ main cmd args0 = do
             thing <- resolve n what
             n' <- setType (unitOf isa) thing text n
             pure (n', (thing, text) : done)
-      orDie (foldM one (notes, []) pairs) >>= uncurry checked
+      (new, done) <- orDie (foldM one (notes, []) pairs)
+      checked new done
+      -- (what the code does there only if that is known already: it is asked
+      -- for after every type)
+      let typed = [ a | (Global a, _ : _) <- done ]
+      unless (null typed) $ do
+        seen <- analysedFor path f [] >>= accesses True
+        mapM_ (hPutStrLn stderr) [ l | c <- hidden isa new (maybe S.empty id seen), cvBy c `elem` typed, l <- hiding new c ]
     ("struct", name : size : fields) -> do
       isa <- isaOf
       orDie (Struct <$> number size <*> mapM field fields >>= \s -> setStruct (unitOf isa) name s notes) >>= keep
@@ -288,6 +303,17 @@ function notes s = orDie (resolve notes s) >>= \t -> case t of
   Func a -> pure a
   _      -> die (s ++ " is not a function")
 
+-- | The globals that another one's type covers ("Disasm.Decompile.Covered").
+hidden :: Isa -> Notes -> S.Set (Integer, Int) -> [Covered]
+hidden isa notes seen = maybe [] (\sem -> covered (unitOf isa) (rmAddrBits (semRegs sem)) notes seen) (isaSem isa)
+
+-- | That in words.
+hiding :: Notes -> Covered -> [String]
+hiding notes c =
+  [ called (cvBy c) ++ "'s type covers " ++ called a ++ ", which has notes of its own" | a <- cvNoted c ]
+  ++ [ called (cvBy c) ++ "'s type covers 0x" ++ showHex a "" ++ ", where code reads or writes " ++ show n ++ " bits that are no element or field of it" | (a, n) <- cvMisfits c ]
+  where called a = maybe ("the global at 0x" ++ showHex a "") id (gnName =<< M.lookup a (nGlobals notes))
+
 -- | Entries whose key is not there: a function the analysis does not find,
 -- a variable its function does not use, a global no function mentions.
 -- And the names that could not be given, with the reason.
@@ -309,6 +335,8 @@ orphans path f = do
       putStrLn ("no such variable: " ++ v ++ " in sub_" ++ showHex a "")
   forM_ [ a | a <- M.keys (nGlobals notes), a `S.notMember` usedAt ] $ \a ->
     putStrLn ("no function uses the global at 0x" ++ showHex a "")
+  seen <- accesses False an
+  mapM_ putStrLn (concatMap (hiding notes) (hidden isa notes (maybe S.empty id seen)))
   forM_ printed $ \p -> forM_ (prRefused p) $ \r ->
     putStrLn ("in sub_" ++ showHex (prEntry p) "" ++ ": " ++ refusal r)
 
