@@ -24,6 +24,8 @@ module Disasm.IR
   , callClobbers
   , keptNames
   , callPushes
+  , linked
+  , byLink
   , Control(..)
   , rmIO
   , isPair
@@ -47,7 +49,16 @@ import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust)
 import           Data.Word (Word64)
 import           Disasm.IR.Float (FpFun, FpOp, FpRel)
-import           Disasm.IR.Typed (Conv(Own, Std), Res, SomeReg, resVar, someBits, someName)
+import           Disasm.IR.Typed
+  ( Conv(Own, Std)
+  , Reg(Reg)
+  , Res
+  , SomeReg(SomeReg)
+  , SW(SW32)
+  , resVar
+  , someBits
+  , someName
+  )
 
 data BinOp
   = Add | Sub | And | Or | Xor | Shl | Shr | Mul
@@ -469,9 +480,19 @@ usualArgs :: RegModel -> [String]
 usualArgs rm = [ r | r <- rmArgRegs rm, not (any (`elem` rmRareArgs rm) (rmOverlaps rm r)) ]
 
 -- | The units a call pushes before its callee runs: the return address. A
--- helper with its own convention gets that in a register ('rmLinkReg').
+-- helper with its own convention gets that in a register ('rmLinkReg'), and
+-- so does one known to follow the usual convention otherwise ('linked').
 callPushes :: RegModel -> Conv -> Integer
-callPushes rm c = case c of { Std _ -> rmCallPush rm; Own _ -> 0 }
+callPushes rm c = case c of { Std _ | not (linked c) -> rmCallPush rm; _ -> 0 }
+
+-- | Does the callee get its return address in the link register, where
+-- calls push it? Said by a name among those the call keeps that is no
+-- register: nothing writes it, so that the call keeps it says nothing.
+linked :: Conv -> Bool
+linked c = case c of { Std ks -> any ((== someName byLink) . someName) ks; Own _ -> True }
+
+byLink :: SomeReg
+byLink = SomeReg (Reg "@link" SW32)
 
 -- | The registers a call may change ('Disasm.IR.Typed.Conv'): the
 -- caller-save registers, or with its own convention every machine

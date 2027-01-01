@@ -86,8 +86,10 @@ import           Disasm.Decompile.CFG
 import           Disasm.IR
   ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmViews, rmVirtual)
   , atDevice
+  , byLink
   , callClobbers
   , keptNames
+  , linked
   , rmCallerSave
   , rmIO
   , rmOverlaps
@@ -177,7 +179,7 @@ annotateCalls rm params clobbers leaves rets bs =
               _ -> [ r | r <- usualArgs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (usualArgs rm)) ] ++ fs
             c' = case (t, c) of
               (Const g, Std _) | Just cs <- clobbers (fromInteger g) ->
-                Std [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ]
+                Std ([ byLink | linked c ] ++ [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ])
               _ -> c
         in Call t c' [ Arg r (RegE r) | n <- rs, SomeReg r <- [someRegOf rm n] ] res
       _ -> s

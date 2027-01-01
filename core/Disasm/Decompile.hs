@@ -145,10 +145,11 @@ import           Disasm.Decompile.Print
   )
 import           Disasm.Decompile.Program
   ( Bounds(Bounds)
-  , Program(Program, pFuncs, pPassesInMemory, pRaw, pReached, pSigs, pWhy)
+  , Program(Program, pFuncs, pHelpers, pPassesInMemory, pRaw, pReached, pSigs, pWhy)
   , Sig
         ( sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers, sigRets,
           sigStack )
+  , asUsual
   , buildProgramB
   , objectBounds
   , progFails
@@ -228,7 +229,7 @@ data Printed = Printed
                                 --   from its registers alone
   , prNames   :: S.Set String   -- ^ the identifiers it uses, before renaming
   , prRefused :: [Refused]      -- ^ names from the notes that could not be given
-  , prVia     :: [[String]]     -- ^ what each call through a pointer passes: the
+  , prVia     :: [[(String, Int)]] -- ^ what each call through a pointer passes: the
                                 --   arguments' names
   , prInImage :: Either String (String, String)
                                 -- ^ for the function put back into its image,
@@ -295,7 +296,7 @@ analyse = analyseB objectBounds
 
 -- | 'analyse' with the premise of object bounds given.
 analyseB :: Bounds -> Isa -> Image -> [Word64] -> Program
-analyseB bounds isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty M.empty S.empty S.empty) (\sem -> buildProgramB bounds isa sem img entries) (isaSem isa)
+analyseB bounds isa img entries = maybe (Program S.empty M.empty M.empty M.empty S.empty S.empty M.empty S.empty S.empty) (\sem -> buildProgramB bounds isa sem img entries) (isaSem isa)
 
 -- | 'decompileInSteps' of functions of an image that is analysed already.
 decompileFrom :: Program -> Form -> Isa -> Image -> Notes -> [Word64] -> Either String ([Work], [Printed])
@@ -430,7 +431,7 @@ data Rendered = Rendered
   , rdProto    :: [String]
   , rdDecls    :: [Decl]
   , rdBody     :: String
-  , rdVia      :: [[String]]
+  , rdVia      :: [[(String, Int)]]
   , rdInImage  :: Either String (String, String)
   }
 
@@ -444,7 +445,7 @@ finalFrameAnn :: Isa -> Semantics -> Image -> Program -> Word64 -> ([TBlock], Fr
 finalFrameAnn isa sem img prog entry =
   let rm0      = mirrorRegs (semRegs sem)
       unitBits = unitOf isa
-      raw      = maybe id withoutOwn handler (functionCode isa sem (pFuncs prog) img entry)
+      raw      = maybe id withoutOwn handler (asUsual (pHelpers prog) (functionCode isa sem (pFuncs prog) img entry))
       handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
       -- (what the compiler does in every interrupt handler itself)
       withoutOwn h bs = [ b { bStmts = filter (\s -> case s of { T.Intrinsic i -> i `notElem` hdReturn h : hdCompiler h; _ -> True }) (bStmts b) } | b <- bs ]

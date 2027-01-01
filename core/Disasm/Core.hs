@@ -222,9 +222,8 @@ data Passed = Passed
 -- | Whether the parameters on the stack are where a C compiler puts them
 -- (as GNU C does on x86-64 and ARM): in the order they are declared, the
 -- first at this place, each in the slots of this size after the one before
--- it, one wider than a slot aligned to its size. A function that reads only
--- its second stack argument is not declared so: C would put that one where
--- the first is.
+-- it, one wider than a slot aligned to its size. (Of a function that
+-- does not read its first, that one is declared too: 'cellsOf'.)
 inSlots :: Integer -> Integer -> [Passed] -> Bool
 inSlots first slot ps = go first [ (c, toInteger (paBits p)) | p <- ps, Just c <- [paStack p] ]
   where

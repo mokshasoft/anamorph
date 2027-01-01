@@ -51,14 +51,16 @@ import           Disasm.Decompile.Flow
   )
 import           Disasm.Decompile.Frame (Cell(Cell), cellsOf, slotName)
 import           Disasm.Decompile.Program
-  ( Program(pFuncs)
+  ( Program(pFuncs, pHelpers)
   , Sig(sigClobbers, sigLeaves, sigLeft, sigParams, sigRets, sigStack)
+  , asUsual
   , sigOf
   )
 import           Disasm.Decompile.Tables (functionCode)
 import           Disasm.IR
   ( RegModel(rmCallerSave, rmFloatReg, rmModes, rmModesAtCalls, rmRareRets, rmRegs, rmRetRegs)
   , isPair
+  , linked
   , rmOverlaps
   )
 import           Disasm.IR.Typed (someBits)
@@ -134,7 +136,7 @@ after i = insnAddr i + fromIntegral (max 1 (insnUnits i))
 -- two functions in C that is settled by what is printed for both; but if one
 -- is assembly, the other must be too. With each, why.
 joined :: Isa -> Semantics -> Assembler -> Program -> (Word64 -> String -> Bool) -> Image -> Word64 -> M.Map Word64 Joined
-joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
+joined isa sem asm prog isPointer img entry = M.fromListWith (\new old -> case (old, new) of { (Kept _, Both _) -> new; _ -> old })
   [ (fromInteger g, why) | (T.Call (T.Const g) conv _ res, live) <- liveAfterCalls cfg code
                          , Just why <- [(Both <$> own (fromInteger g) conv [ n | T.Res r _ <- res, let n = T.regName r, M.member n (rmRegs rm) ]) `orElse` (Kept <$> kept g live)] ]
   where
@@ -143,7 +145,7 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
     code = annotated isa sem prog img entry
     sigAt = sigOf prog
     own g conv res = case (conv, sigAt g) of
-      (T.Own _, _) -> Just "its arguments are in registers of its own"
+      _ | linked conv -> Just "it is called, and returns, by a register, not as C does"
       (_, Nothing) -> Nothing
       (_, Just s) | not (conventional asm rm (isPointer g) s) -> Just "it takes or gives values where C would not put them"
                   | not (returned rm (filter (given s) res)) -> Just "the caller reads results C would not give"
@@ -170,7 +172,7 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
 -- | A function's code with what each call passes and gives.
 annotated :: Isa -> Semantics -> Program -> Image -> Word64 -> [TBlock]
 annotated isa sem prog img entry =
-  annotateCalls (semRegs sem) (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) (maybe [] sigRets . sigAt) (functionCode isa sem (pFuncs prog) img entry)
+  annotateCalls (semRegs sem) (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) (maybe [] sigRets . sigAt) (asUsual (pHelpers prog) (functionCode isa sem (pFuncs prog) img entry))
   where sigAt = sigOf prog
 
 -- | Why two functions are printed in one form.

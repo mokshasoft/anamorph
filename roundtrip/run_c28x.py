@@ -25,7 +25,7 @@ both programs.
 Needs cl2000 (TI's C2000-CGT, unfree; the flake has it as c2000-cgt) and a
 clang with the MSP430 target.
 
-    run_c28x.py --cgt DIR [--out DIR] [--opt off,0,1,2] [--jobs N] [files...]
+    run_c28x.py --cgt DIR [--out DIR] [--opt off,0,1,2] [--jobs N] [--ffc] [files...]
 """
 import argparse
 import collections
@@ -273,9 +273,17 @@ def one(src, opt, out, decompiler, cgt, nvec):
     if fpu:
         cl.insert(2, '--float_support=fpu32')
     for f in ('prog', 'driver'):
-        rc, o, e = sh([*cl, f + '.c', f'--output_file={f}.obj'])
+        rc, o, e = sh([*cl, f + '.c', f'--output_file={f}.obj', *(['-k'] if f == 'prog' and FFC else [])])
         if rc:
             return fail('c28x-compile', errors(o, e))
+    if FFC:
+        text, n = with_ffc(open(os.path.join(d, 'prog.asm')).read())
+        if n == 0:
+            return None
+        open(os.path.join(d, 'ffc.asm'), 'w').write(text + open(os.path.join(HERE, 'c28x_ffc.asm')).read())
+        rc, o, e = sh([*cl, 'ffc.asm', '--output_file=prog.obj'])
+        if rc:
+            return fail('c28x-ffc', errors(o, e))
     rc, o, e = sh([f'{cgt}/bin/lnk2000', '--abi=eabi', '--ram_model', '--entry_point=rt_drive', 'prog.obj', 'driver.obj',
                    os.path.join(HERE, 'c28x.cmd'), f'-i{cgt}/lib', '-l', 'rts2800_fpu32_eabi.lib' if fpu else 'rts2800_ml_eabi.lib', '-o', 'c28x.out'])
     if rc or not os.path.exists(os.path.join(d, 'c28x.out')):
@@ -473,15 +481,41 @@ def same_bits(d, sh, cmd, dec, image, cl, cgt):
     return ''
 
 
+FFC = False     # --ffc
+
+
+def with_ffc(asm):
+    """A program in cl2000's assembly with the calls of its division helpers
+    made FFC calls of ours (c28x_ffc.asm), and how many: in the functions
+    that do not use XAR7, where FFC puts the return address (the compiler
+    may keep a value there across its own helper)."""
+    n = 0
+
+    def function(m):
+        nonlocal n
+        if 'AR7' in m[0]:
+            return m[0]
+        text, k = re.subn(r'\bLCR(\s+)#(?:\|\|)?__c28xabi_(divl|modl|modu)\b(?:\|\|)?', r'FFC\1XAR7,#ffc_\2', m[0])
+        n += k
+        return text
+
+    asm = re.sub(r'(?ms)^(\|\|)?\w+(\|\|)?:\s*\n.*?^\s+\.dwendtag|^(\|\|)?[A-Za-z_]\w*(\|\|)?:.*?^\s+LRETR\b', function, asm)
+    used = sorted(set(re.findall(r'#(ffc_\w+)', asm)))
+    return asm + '\n' + ''.join(f'\t.global {u}\n' for u in used), n
+
+
 def main():
+    global FFC
     ap = argparse.ArgumentParser()
     ap.add_argument('--cgt', default=os.environ.get('C2000_CGT', ''))
     ap.add_argument('--out', default='/tmp/roundtrip-c28x')
     ap.add_argument('--opt', default='off,0,1,2')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--vectors', type=int, default=400)
+    ap.add_argument('--ffc', action='store_true', help='call the division helpers with FFC, as the older ABI does; only the programs that divide so')
     ap.add_argument('files', nargs='*')
     a = ap.parse_args()
+    FFC = a.ffc
     if not os.path.exists(os.path.join(a.cgt, 'bin', 'cl2000')):
         sys.exit("no cl2000: give --cgt DIR (nix build .#c2000-cgt) or $C2000_CGT")
     # (not a variadic program: the reference is clang's for the MSP430 run on
@@ -498,6 +532,8 @@ def main():
             f, o = futs[fu]
             try:
                 results.append(fu.result())
+                if results[-1] is None:       # --ffc, and it calls none
+                    results.pop()
             except Exception as exc:          # a harness bug, not a decompiler result
                 results.append({'name': os.path.basename(f), 'opt': o, 'status': 'harness-error', 'msg': repr(exc)[:150], 'gotos': 0, 'todo': 0})
     results.sort(key=lambda r: (r['name'], r['opt']))

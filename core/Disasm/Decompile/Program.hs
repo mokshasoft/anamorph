@@ -30,6 +30,7 @@ module Disasm.Decompile.Program
   , pShared
   , Bounds(..)
   , objectBounds
+  , asUsual
   , buildProgram
   , buildProgramB
   , progFails
@@ -112,6 +113,7 @@ import           Disasm.IR
         ( rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCodeBits, rmCodePtr, rmFloatReg,
           rmHandler, rmLinkReg, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs,
           rmSP, rmStackDown, rmVirtual )
+  , byLink
   , callClobbers
   , callPushes
   , pairSecond
@@ -124,7 +126,7 @@ import           Disasm.IR
   )
 import           Disasm.IR.Typed
   ( Arg(Arg)
-  , Conv(Std)
+  , Conv(Own, Std)
   , Expr(Const, RegE)
   , Reads(ReadsAny, ReadsRegs)
   , Reg(regName)
@@ -146,6 +148,11 @@ data Program = Program
   , pKept  :: M.Map Word64 [String]   -- ^ caller-save registers that a caller in code
                                       --   no known function contains reads after
                                       --   calling it, as they were: it leaves them alone
+  , pHelpers :: S.Set Word64          -- ^ the helpers with a convention of their own
+                                      --   (C28x FFC) that change no register but those
+                                      --   the usual one lets them: a call of one reads
+                                      --   its parameters, not every register
+                                      --   ('asUsual')
   , pReached :: S.Set Word64          -- ^ the functions whose frame is reached from
                                       --   outside it: its address escapes, or a
                                       --   callee's does (whose stack pointer is made
@@ -271,8 +278,32 @@ buildProgram :: Isa -> Semantics -> Image -> [Word64] -> Program
 buildProgram = buildProgramB objectBounds
 
 -- | 'buildProgram' with the premise of object bounds given.
+-- | The functions called with a convention of their own of which all code is
+-- known and writes no register that the usual convention keeps, nor does what
+-- they call (the greatest solution: of the functions that call each other,
+-- all or none).
+helpersOf :: RegModel -> M.Map Word64 [TBlock] -> S.Set Word64
+helpersOf rm code = go (S.fromList [ g | (Own _, Just g) <- concatMap callsOf (M.elems code), g `M.member` code ])
+  where
+    go hs = let hs' = S.filter (\h -> maybe False (all (fine hs) . concatMap bStmts) (M.lookup h code)) hs in if hs' == hs then hs else go hs'
+    fine hs s = case s of
+      Set r _ -> all (\n -> n `elem` rmCallerSave rm || M.notMember n (rmRegs rm) || rmVirtual rm n || Just n == rmSP rm) (rmParts rm (regName r))
+      Call t c _ _ | Const g <- t -> case c of { Own _ -> fromInteger g `S.member` hs; Std _ -> fromInteger g `M.member` code }
+                   | otherwise -> False
+      Todo{} -> False
+      _ -> True
+    callsOf bs = [ (c, case t of { Const g -> Just (fromInteger g); _ -> Nothing }) | b <- bs, Call t c _ _ <- bStmts b ]
+
+-- | A function's code, with its calls of such helpers ordinary ones.
+asUsual :: S.Set Word64 -> [TBlock] -> [TBlock]
+asUsual helpers = map (\b -> b { bStmts = map usual (bStmts b) })
+  where
+    usual s = case s of
+      Call t@(Const g) (Own ks) as rs | fromInteger g `S.member` helpers -> Call t (Std (byLink : ks)) as rs
+      _ -> s
+
 buildProgramB :: Bounds -> Isa -> Semantics -> Image -> [Word64] -> Program
-buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs reached why raw inMemory
+buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.member` funcs)) calls) keptRegs helpers reached why raw inMemory
   where
     inMemory = let walked = S.fromList [ f | f <- M.keys blocksOf, argEscapes rm unitBits f (framedAt f) ]
                in S.fromList [ f | (f, gs) <- M.toList calls, any (`S.member` walked) gs ]
@@ -416,7 +447,9 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
       in S.union direct (S.filter (\c -> case rmSplit rm0 c of { hs@(_ : _) -> all (`S.member` direct) hs; [] -> False }) allSave)
     -- of each function: the caller-save registers it changes itself, and the
     -- functions it calls
-    changes = M.map (\bs -> let ss = concatMap bStmts bs in (S.unions (map changed ss), [ g | s <- ss, Just g <- [callee s] ])) blocksOf
+    -- (of a helper: the register its caller's call put the return address in)
+    changes = M.mapWithKey (\f bs -> let ss = concatMap bStmts bs
+                                     in (S.unions (S.fromList [ r | f `S.member` helpers, Just l <- [rmLinkReg rm0], r <- rmParts rm0 l, r `S.member` allSave ] : map changed ss), [ g | s <- ss, Just g <- [callee s] ])) blocksOf
     changed s = case s of
       Set w _ -> S.intersection allSave (S.fromList (rmParts rm0 (regName w)))
       Call{} | Just _ <- callee s -> S.empty
@@ -566,7 +599,9 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
                                 , u <- [a .. a + fromIntegral (max 1 (insnUnits insn)) - 1] ]
 
     unitBits = case isaUnit isa of { ByteAddressed -> 8; WordAddressed n -> n }
-    blocksOf = M.fromList [ (f, functionCode isa sem funcs img f) | f <- S.toList funcs ]
+    blocksOf = M.map (asUsual helpers) asLifted
+    asLifted = M.fromList [ (f, functionCode isa sem funcs img f) | f <- S.toList funcs ]
+    helpers = helpersOf rm asLifted
     -- each function's frame, given what all of them take: asked for many
     -- times below, worked out once
     framedAt f = M.findWithDefault (frameWith taken f) f frameTable
@@ -844,7 +879,13 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     copied k r e = case e of
       RegE v | not (rmIO rm (regName r)), let { to = inOrder (regName r); from = inOrder (regName v) }, map size to == map size from ->
         Just (foldr (\(a, b) -> M.insert a (listToMaybe (left k b))) (wrote k (rmParts rm (regName r))) (zip to from))
+      -- (a flag made of flags, of which one may still be from before: ARM's
+      -- "higher", of the carry, at each instruction that sets the others;
+      -- the C28x's count of overflows, of itself. Read when it is tested)
+      _ | flag (regName r), [ p ] <- S.toList (newReads k (names e)), flag p ->
+          Just (M.insert (regName r) (Just p) (wrote k (rmParts rm (regName r))))
       _ -> Nothing
+    flag = rmVirtual rm
     inOrder r = case rmSplit rm r of { [] -> [r]; hs -> concatMap inOrder hs }
     size r = maybe 0 someBits (M.lookup r (rmRegs rm))
 

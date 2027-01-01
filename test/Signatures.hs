@@ -13,6 +13,7 @@ module Signatures
 
 import           Data.List (intercalate, isPrefixOf)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
   ( AddressUnit(WordAddressed)
@@ -28,7 +29,8 @@ import           Disasm.Core
 import           Disasm.Decompile (plainProto)
 import           Disasm.Decompile.Place (declaredAs)
 import           Disasm.Decompile.Program
-  ( Sig
+  ( Program(pHelpers)
+  , Sig
         ( Sig, sigCalled, sigClobbers, sigHandler, sigLeaves, sigLeft, sigParams, sigPointers,
           sigRets, sigStack )
   , buildProgram
@@ -43,7 +45,8 @@ import           Disasm.IR
   , views
   )
 import           Disasm.IR.Typed
-  ( Expr(RegE, Rel)
+  ( Conv(Own)
+  , Expr(RegE, Rel)
   , Reads(ReadsAny)
   , Reg
   , RelOp(Eq)
@@ -105,7 +108,10 @@ rmPairs = rm { rmPair = Just ("A", "X"), rmVirtual = (== "F")
 -- The one at 0x1000, which calls the others, is left out.
 signatures :: RegModel -> [(Word64, [Stmt])] -> [(Word64, [String], [String])]
 signatures model fs =
-  [ (f, maybe [] sigParams sig, maybe [] sigRets sig) | (f, _) <- fs, f /= 0x1000, let sig = sigOf prog f ]
+  [ (f, maybe [] sigParams sig, maybe [] sigRets sig) | (f, _) <- fs, f /= 0x1000, let sig = sigOf (program model fs) f ]
+
+program :: RegModel -> [(Word64, [Stmt])] -> Program
+program model fs = prog
   where
     code = M.fromList (concat [ zip [f ..] (map pure ss) | (f, ss) <- fs ])
     prog = buildProgram isa sem img (map fst (take 1 fs))
@@ -118,6 +124,15 @@ signatures model fs =
 
 call :: Word64 -> Stmt
 call f = Call (cnst (toInteger f) :: Expr 'W32) std [] []
+
+-- | A call of a helper with a convention of its own, its return address in
+-- the link register (the C28x's FFC).
+callOwn :: Word64 -> Stmt
+callOwn f = Call (cnst (toInteger f) :: Expr 'W32) (Own []) [] []
+
+-- | With a link register, Y; S is the caller's over a call.
+rmLinked :: RegModel
+rmLinked = rm { rmLinkReg = Just "Y" }
 
 out :: Reg w -> Stmt
 out r = Store (cnst 0x40 :: Expr 'W32) (RegE r)
@@ -191,11 +206,27 @@ signatureTests = testGroup "signatures"
   , expectP "the second register alone, of a function that leaves no pair, is no result"
       [(main_, [call f, out x, Set a (cnst 0), Ret]), (f, [Set x (cnst 2), out x, Set a (cnst 1), Ret])]
       [(f, [], [])]
+    -- a helper that changes only what any call may: its call reads what the
+    -- helper reads, so g takes no more than that
+  , expectL "a helper's call reads its parameters"
+      [(main_, [call g, Set a (cnst 0), Ret]), (g, [callOwn f, Set a (cnst 0), Ret]), (f, [out x, Set al (cnst 1), Ret])]
+      [(g, ["X"], []), (f, ["X"], [])]
+    -- one that changes a register that is the caller's (S), and one whose
+    -- callee does: nothing is known of their calls
+  , testProperty "a helper that changes a register of its caller's stays one" $ once $
+      let own ss = pHelpers (program rmLinked ([(main_, [callOwn f, Ret]), (f, ss)] ++ [(g, [Set s (cnst 1), Ret])]))
+      in (own [Set al (cnst 1), Ret], own [Set s (cnst 1), Ret], own [callOwn g, Ret], own [Call (RegE x) std [] [], Ret], own [Todo "hole" ReadsAny, Ret])
+           === (S.singleton f, S.empty, S.empty, S.empty, S.empty)
+    -- the call itself writes the link register, which f does not
+  , testProperty "a helper's call changes the link register" $ once $
+      let clobbered c = maybe [] sigClobbers (sigOf (program rmLinked [(main_, [c f, Ret]), (f, [Set al (cnst 1), Ret])]) f)
+      in ("Y" `elem` clobbered callOwn, "Y" `elem` clobbered call, "X" `elem` clobbered callOwn) === (True, False, False)
   , testProperty "a callee declared as the image's, or refused" propDeclared ]
   where
     (main_, f, g) = (0x1000, 0x1100, 0x1200)
-    expect, expectP :: String -> [(Word64, [Stmt])] -> [(Word64, [String], [String])] -> TestTree
+    expect, expectL, expectP :: String -> [(Word64, [Stmt])] -> [(Word64, [String], [String])] -> TestTree
     expect name fs want = testProperty name (once (signatures rm fs === want) :: Property)
+    expectL name fs want = testProperty name (once (signatures rmLinked fs === want) :: Property)
     expectP name fs want = testProperty name (once (signatures rmPairs fs === want) :: Property)
 
 -- | What 'declaredAs' lets through: a C file's declaration of a function it

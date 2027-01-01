@@ -82,6 +82,17 @@ static int32_t sdiv(int32_t a, int32_t b)
     __asm__("sdiv %0, %1, %2" : "=r"(q) : "r"(a), "r"(b));
     return q;
 }
+#else
+static uint32_t udiv(uint32_t a, uint32_t b)
+{
+    return b == 0 ? 0 : a / b;
+}
+
+static int32_t sdiv(int32_t a, int32_t b)
+{
+    return b == 0 ? 0 : b == -1 ? (int32_t)(0u - (uint32_t)a) : a / b;
+}
+#endif
 
 int32_t t_div_any(int32_t a, int32_t b)
 {
@@ -93,4 +104,3 @@ int32_t t_div_any(int32_t a, int32_t b)
         s += 77;
     return (int32_t)((uint32_t)s * 3u + q + (uint32_t)sdiv(INT32_MIN, b % 3));
 }
-#endif

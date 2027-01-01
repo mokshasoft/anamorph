@@ -218,6 +218,7 @@ unknown values stay visible, shapes not proven stay `goto`.
 ./build.sh props CPU 300         # one, with a case count
 ./build.sh roundtrip --out DIR --jobs 4
 ./build.sh roundtrip-c28x --jobs 4      # with $C2000_CGT, see below
+./build.sh roundtrip-c28x --jobs 4 --ffc   # the division helpers called as TI's older ABI does (FFC)
 ```
 
 - P1 `simplifyE keeps the value`, P2 `passes keep the meaning`: random

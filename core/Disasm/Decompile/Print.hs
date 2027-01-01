@@ -571,19 +571,22 @@ setBy s = case s of
 
 -- | Every statement, also those in conditions and loop heads.
 stmtsOf :: PC -> [Stmt]
-stmtsOf c = case c of
-  PStmt s         -> [tsS s]
-  PRetCall s      -> [tsS s]
-  PIf e a b       -> inCond e ++ concatMap stmtsOf a ++ concatMap stmtsOf b
+stmtsOf = map tsS . typedStmts
+
+typedStmts :: PC -> [TStmt]
+typedStmts c = case c of
+  PStmt s         -> [s]
+  PRetCall s      -> [s]
+  PIf e a b       -> inCond e ++ concatMap typedStmts a ++ concatMap typedStmts b
   PIfGoto e _     -> inCond e
   PIfBreak e      -> inCond e
-  PSwitchS _ arms -> concatMap (concatMap stmtsOf . snd) arms
-  PLoop k b       -> loopHead k ++ concatMap stmtsOf b
+  PSwitchS _ arms -> concatMap (concatMap typedStmts . snd) arms
+  PLoop k b       -> loopHead k ++ concatMap typedStmts b
   _               -> []
   where
-    inCond e = [ tsS s | Left s <- condParts e ]
+    inCond e = [ s | Left s <- condParts e ]
     loopHead k = case k of
-      PFor a e b -> tsS a : inCond e ++ [tsS b]
+      PFor a e b -> a : inCond e ++ [b]
       PDoWhile e -> inCond e
       PWhile e   -> inCond e
       PForever   -> []
@@ -600,10 +603,13 @@ passed c = [ (fromInteger g, paramName r) | Call (Const g) _ as _ <- stmtsOf c, 
 paramName :: String -> String
 paramName = map (\c -> if c == '.' then '_' else c)
 
--- | What each call through a pointer passes: the names of its arguments.
-viaPointers :: [PC] -> [[String]]
-viaPointers cs = [ [ paramName p | (p, _) <- as ] | c <- cs, Call t _ as _ <- stmtsOf c, notConst t ]
-  where notConst t = case t of { Const _ -> False; _ -> True }
+-- | What each call through a pointer passes: the names of its arguments, and
+-- the widths they are given (0: not known).
+viaPointers :: [PC] -> [[(String, Int)]]
+viaPointers cs = [ zip (map (paramName . fst) as) (widths typed ++ repeat 0) | c <- cs, TStmt (Call t _ as _) typed <- typedStmts c, notConst t ]
+  where
+    notConst t = case t of { Const _ -> False; _ -> True }
+    widths typed = case typed of { TArgs _ es -> map (fromInteger . wB) es; _ -> [] }
 
 -- | What a function says about its pointers: where each is accessed, and
 -- what it is the same as. A variable is taken for a pointer when the code
