@@ -88,6 +88,7 @@ class Thumb:
     floats = []
     saved = [getattr(A, f'UC_ARM_REG_R{k}') for k in range(4, 13)]
     given = [r for _n, r in args] + [A.UC_ARM_REG_R12]  # what a call outside leaves anything in
+    unpassed = [A.UC_ARM_REG_R12]   # what a call changes, and passes nothing in
     pc = A.UC_ARM_REG_PC
     script = f'-Wl,-Ttext={NEW:#x}'
 
@@ -125,7 +126,9 @@ class X86:
     args = [(n, getattr(X, f'UC_X86_REG_{n.upper()}')) for n in ('rdi', 'rsi', 'rdx', 'rcx', 'r8', 'r9')]
     floats = [(f'xmm{k}', getattr(X, f'UC_X86_REG_XMM{k}')) for k in range(8)]
     saved = [getattr(X, f'UC_X86_REG_{n}') for n in ('RAX', 'RBX', 'RBP', 'R10', 'R11', 'R12', 'R13', 'R14', 'R15')]
-    given = [X.UC_X86_REG_RAX] + [r for _n, r in args] + [X.UC_X86_REG_R10, X.UC_X86_REG_R11]
+    # (a function that sets al only gives the rest of rax as it was)
+    unpassed = [X.UC_X86_REG_RAX, X.UC_X86_REG_R10, X.UC_X86_REG_R11]
+    given = [r for _n, r in args] + unpassed
     pc = X.UC_X86_REG_RIP
     script = '-Wl,-T,at.ld'
 
@@ -218,7 +221,7 @@ class Machine:
         parameters holds then, the compiled C cannot know, and some
         functions depend on it (a variable never set): it gets what the
         original had at this call."""
-        others = [r for n, r in self.cpu.args + self.cpu.floats if n not in names and n + 'd' not in names]
+        others = [r for n, r in self.cpu.args + self.cpu.floats if n not in names and n + 'd' not in names] + self.cpu.unpassed
         if self.follow is None:
             self.left.append([uc.reg_read(r) for r in others])
         elif self.follow:
@@ -285,9 +288,13 @@ class Machine:
                 self.log.append(self.event)
                 for r in self.cpu.given:
                     uc.reg_write(r, number(self.outside, self.plain))
-                pc = self.cpu.come_back(uc)
-                if pc == BACK:
-                    end = 'returns'
+                try:
+                    pc = self.cpu.come_back(uc)
+                except U.UcError as e:  # (the stack pointer is anywhere)
+                    end = f'stops: {e}'
+                else:
+                    if pc == BACK:
+                        end = 'returns'
             elif self.event:
                 self.log.append(self.event)
                 end = f'exception {self.event[1]}'
@@ -345,6 +352,10 @@ def compiled(a, v, d):
     header = open(os.path.join(a.dec, 'image.h')).read()
     if re.search(rf'^fw_ret sub_{v:x}\(', text, re.M):
         return None, 0, 'several results', set()
+    # (what is passed there the original has on the machine's stack, where C
+    # may put none of it: both sides have to be decompiled)
+    if a.arch == 'x86' and re.search(r'on the shared stack: (?:it calls a function on|one on the shared stack calls it with|an address of its incoming)', text):
+        return None, 0, 'arguments on the shared stack', set()
     several = set(re.findall(r'^fw_ret (sub_[0-9a-f]+)\(', header, re.M))
     if several & set(re.findall(r'\bsub_[0-9a-f]+\b', text)):
         return None, 0, 'calls a function with several results', set()
