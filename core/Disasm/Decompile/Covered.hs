@@ -22,8 +22,8 @@ import           Disasm.Notes
   )
 
 -- | A global with a type, and in it: those that have notes of their own, and
--- what code reads or writes there that is no element or field of it (the
--- address and the bits).
+-- what else code reads or writes there that is no element or field of it
+-- (the address and the bits).
 data Covered = Covered { cvBy :: !Integer, cvNoted :: ![Integer], cvMisfits :: ![(Integer, Int)] }
   deriving (Eq, Show)
 
@@ -35,8 +35,10 @@ covered unitBits addrBits notes accesses =
   where
     at a t =
       let end = a + size t
-      in Covered a (M.keys (inside a end (nGlobals notes)))
-                   [ (b, n) | (b, n) <- S.toList (S.takeWhileAntitone ((< end) . fst) (S.dropWhileAntitone ((<= a) . fst) accesses)), not (fits t (b - a) n) ]
+          noted = M.keysSet (inside a end (nGlobals notes))
+      in Covered a (S.toList noted)
+                   [ (b, n) | (b, n) <- S.toList (S.takeWhileAntitone ((< end) . fst) (S.dropWhileAntitone ((<= a) . fst) accesses))
+                            , b `S.notMember` noted, not (fits t (b - a) n) ]
     inside a end = M.takeWhileAntitone (< end) . M.dropWhileAntitone (<= a)
     units = unitsIn unitBits
     size t = case t of

@@ -404,7 +404,9 @@ functionTests = testGroup "whole functions"
           n0 = moduleNotes [(0, "pid"), (1, "io/adc")]
           skipped s = either error id (setSkip True s n0)
       in conjoin
-        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "step:r0", "sub_8000080"]
+        -- (the variables of a function without a name last, and with a skipped one off the list)
+        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "step:r0", "sub_8000080", "sub_8000080:r0"]
+        , names (skipped "sub_8000080") Name Nothing === ["g_20000200", "sample:r0", "step:r0"]
         , names n0 File Nothing === ["samples", "sub_8000080"], names n0 File (Just "pid") === []
         , names (moduleNotes []) File Nothing === ["sample", "step", "sub_8000080"]
         , names (skipped "sub_8000080") Comment Nothing === names n0 Comment Nothing `without` "sub_8000080"
