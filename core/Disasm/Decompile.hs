@@ -118,6 +118,7 @@ import           Disasm.Decompile.Print
   , FloatVotes(fvNamed)
   , Globals(gFloatAt, gFloats, gPointers, gSizes, gVotes)
   , Known(knRecords)
+  , Record
   , arrayDecls
   , arraysOf
   , called
@@ -334,10 +335,13 @@ decompileFrom (Ready prog) front form isa img notes entries = case isaSem isa of
   Just _ | e : _ <- filter (`S.notMember` pFuncs prog) entries -> Left ("the analysis was not made for a function at 0x" ++ showHex e "")
   Just sem -> do
     valid <- checkNotes (unitOf isa) notes
-    let fs   = [ (e, withNotes isa sem valid prog e (front e)) | e <- entries ]
+    let one  = withNotes isa sem valid prog
+        fs   = [ (e, one e (front e)) | e <- entries ]
         -- every function declares a global with the same (widest) size
         gl   = mconcat [ g | (_, (_, g, _)) <- fs ]
         solved = solvedPointers (unitOf isa) (semRegs sem) (validNotes valid) gl
+        recs   = recordsOf (unitOf isa) (knRecords (knownFrom valid)) gl
+        rendered = [ (e, render' gl recs solved) | (e, (_, _, render')) <- fs ]
         -- in assembly, with the C (or why not) for who reads it
         inForm e (proto, decls, body) = let { text = concatMap dcText decls ++ body; whole t = ([], t) } in case (M.lookup e asmOf, M.lookup e unsaid) of
           (Just (Right ls), w) ->
@@ -347,7 +351,7 @@ decompileFrom (Ready prog) front form isa img notes entries = case isaSem isa of
           (Just (Left no), Nothing) | form == AsAssembly -> whole $ "/* not as assembly: " ++ no ++ " */\n" ++ text
           _ -> (decls, body)
         unsaid = M.fromList [ (e, w) | (e, (Just w, _, _)) <- fs ]
-        declared = M.fromList [ (e, ps) | (e, (_, _, render')) <- fs, let ps = rdPointers (render' gl solved) ]
+        declared = M.fromList [ (e, ps) | (e, r) <- rendered, let ps = rdPointers r ]
         -- functions that must be printed in one form go together
         asmOf = M.unions [ inOne group | group <- groups (S.fromList (if form == AsAssembly then entries else M.keys unsaid)) ]
         inOne group =
@@ -386,7 +390,7 @@ decompileFrom (Ready prog) front form isa img notes entries = case isaSem isa of
                         (sum [ length (sigParams s ++ sigRets s) | f <- S.toList (pFuncs prog), Just s <- [sigOf prog f] ])
         instructions f = length (liftInsns isa (semLift sem) (pFuncs prog) img f)
         work (e, (w, g, _)) = Work (Just e) (instructions e) (maybe 0 length w + sum (M.elems (gSizes g)))
-    pure $ (,) (analysis : map work fs) [ printed e r (inForm e (rdProto r, rdDecls r, rdBody r)) | (e, (_, _, render')) <- fs, let r = render' gl solved ]
+    pure $ (,) (analysis : map work fs) [ printed e r (inForm e (rdProto r, rdDecls r, rdBody r)) | (e, r) <- rendered ]
 
 -- | What a call reads besides its arguments: the stack pointer and sp0,
 -- where the callee's frame starts (the call rule, Flow.Sem.Prog); and an
@@ -656,24 +660,33 @@ frontOf isa sem img prog entry =
 -- | The rest of it, with the notes: what the function says about the globals
 -- it uses; and its prototype and its text, given what all the functions
 -- printed say (the globals, and 'solvedPointers').
-withNotes :: Isa -> Semantics -> Valid -> Program -> Word64 -> Front -> (Maybe String, Globals, Globals -> Solved -> Rendered)
-withNotes isa sem valid prog entry front =
+withNotes :: Isa -> Semantics -> Valid -> Program -> Word64 -> Front -> (Maybe String, Globals, Globals -> [Record] -> Solved -> Rendered)
+withNotes isa sem valid prog =
+  -- (what is the same for every function, made once)
   let rm0      = semRegs sem
       notes    = validNotes valid
       unitBits = unitOf isa
-      sigAt    = sigOf prog
+      rm       = mirrorRegs rm0
+      known    = knownFrom valid
+      -- a type from the notes settles the sign; the size only where the
+      -- code never accesses more ('globals')
+      typed = M.fromList [ (v, scalarKind t) | (v, _, t) <- scalars ]
+      scalars = [ (v, scalarBits t, t) | (a, g) <- M.toList (nGlobals notes), Just (Scalar t) <- [gnType g]
+                                       , Just (MemVar v) <- [rmMemSym rm a (scalarBits t)] ]
+      aboutGlobal = M.fromList [ (v, comment c) | (a, g) <- M.toList (nGlobals notes), Just c <- [gnComment g], Just (MemVar v) <- [rmMemSym rm a 8, rmMemSym rm a 16] ]
+      -- (a comment cannot end itself)
+      comment t = "/* " ++ concat [ if c == '/' && p == '*' then " /" else [c] | (p, c) <- zip (' ' : t) t ] ++ " */"
+  in \entry front ->
+  let sigAt    = sigOf prog
       handler  = if maybe False sigHandler (sigAt entry) then rmHandler rm0 else Nothing
       -- (no type is narrower than what an address holds: the C28x has no uint8_t)
       stypeHere k = stype k . max unitBits
       ctypeHere = stypeHere Unsigned
-      rm       = mirrorRegs rm0
       callersKnown = maybe False (\s -> sigCalled s || sigHandler s) (sigAt entry)
       -- the frame's variables as printed (an incoming slot's `stk.c` is
       -- `stk_c`, 'stkPrinted')
       localsP  = M.mapKeys printedName (ftLocals front)
       cs       = map (intoStructs rm unitBits known) (ftCode front)
-      known    = knownFrom valid
-      recs     = recordsOf unitBits (knRecords known)
       stkSlots = [ (slotName rm c, s) | s@(c, _) <- maybe [] sigStack (sigAt entry)
                                       , s `elem` ftIncoming front || c `S.member` ftSlots front ]
       stkParams = map fst stkSlots
@@ -685,11 +698,6 @@ withNotes isa sem valid prog entry front =
       retsOf g = maybe [] (\s -> sigRets s ++ [ stackArg (slotName rm c) | (c, _) <- sigLeft s ]) (sigAt g)
       said = maybe S.empty (M.keysSet . fnTypes) (M.lookup entry (nFuncs notes))
       floats   = floatVotes rm varBits unitBits params [ (g, retsOf g) | c <- cs, g <- called c ++ [entry] ] entry cs
-      -- a type from the notes settles the sign; the size only where the
-      -- code never accesses more ('globals')
-      typed = M.fromList [ (v, scalarKind t) | (v, _, t) <- scalars ]
-      scalars = [ (v, scalarBits t, t) | (a, g) <- M.toList (nGlobals notes), Just (Scalar t) <- [gnType g]
-                                       , Just (MemVar v) <- [rmMemSym rm a (scalarBits t)] ]
       globals  = let gl = globalsOf rm varBits unitBits known floats cs
                  in gl { gPointers = pointerFacts rm unitBits varBits entry params said (S.union (ftPointers front) said) floats cs
                        , gSizes = M.unionWith max (gSizes gl) (M.fromList [ (v, n) | (v, n, _) <- scalars, M.member v (gSizes gl) ]) }
@@ -711,9 +719,6 @@ withNotes isa sem valid prog entry front =
                    []      -> "void"
                    rs | isPair rm rs -> ctypeHere 64
                       | otherwise    -> "fw_ret"
-      aboutGlobal = M.fromList [ (v, comment c) | (a, g) <- M.toList (nGlobals notes), Just c <- [gnComment g], Just (MemVar v) <- [rmMemSym rm a 8, rmMemSym rm a 16] ]
-      -- (a comment cannot end itself)
-      comment t = "/* " ++ concat [ if c == '/' && p == '*' then " /" else [c] | (p, c) <- zip (' ' : t) t ] ++ " */"
       remarks  = [ comment c | Just c <- [fnComment =<< M.lookup entry (nFuncs notes)] ]
                  ++ [ "/* " ++ n ++ " */" | Just n <- [ftNote front] ]
                  ++ [ "/* the structured form is not checked to be the code's: printed as its blocks */" | not (ftChecked front) ]
@@ -762,13 +767,13 @@ withNotes isa sem valid prog entry front =
       extent = frameExtent unitBits (ftSpRange front)
                  ([ MemE (Bin Add (RegE "sp0") (Const (c `mod` 2 ^ (64 :: Int)))) n | (_, c, n) <- stkInMemory ] ++ concatMap cExprs cs)
       -- given what all the functions printed say of the globals
-      rendered gl solved = Rendered (M.keysSet pointers) variables proto declared1 body
+      rendered gl recs solved = Rendered (M.keysSet pointers) variables proto declared1 body
                              (viaPointers cs) inImage
         where
           -- (those whose address is all that is used here, as their first unit)
           sizes = M.unionWith max (gSizes gl) pointed
           pointed = M.fromList [ (v, unitBits) | v <- pointedVars rm unitBits known (`M.member` pointers) (\g v -> M.member (Var g v) solved) cs ]
-          ctx   = Ctx rm (sizes) unitBits arrays (recs gl) kinds floatAt (ftGotos front) varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known [] Nothing
+          ctx   = Ctx rm (sizes) unitBits arrays recs kinds floatAt (ftGotos front) varBits retsOf pointers loaded (\g v -> M.lookup (Var g v) solved) (`S.member` pFuncs prog) known [] Nothing
           loaded e = placeOf rm entry (`M.member` pointers) e >>= (`M.lookup` solved)
           pointers = M.fromList [ (v, l) | (Var f v, l) <- M.toList solved, f == entry ]
           -- declared signed: the variables mostly read that way
@@ -782,7 +787,7 @@ withNotes isa sem valid prog entry front =
           floatAt = M.keysSet (M.filter (> 0) (gFloatAt gl))
           kinds = M.unions [typed, M.fromSet (const Floating) floating, M.fromSet (const Signed) signed]
           typeOf v = stypeHere (M.findWithDefault Unsigned v kinds) :: Int -> String
-          arrays = arraysOf rm unitBits known (recs gl) (concatMap cExprs cs)
+          arrays = arraysOf rm unitBits known recs (concatMap cExprs cs)
           sig   = maybe "" ((++ " ") . hdKeyword) handler ++ retType ++ " sub_" ++ hexA entry ++ "("
                      ++ (if null params then "void" else intercalate ", " [ declared r | r <- params ])
                      ++ ")"
@@ -804,7 +809,7 @@ withNotes isa sem valid prog entry front =
                                , let n = M.findWithDefault 8 g (sizes) ]
                  -- a CPU control register is the machine's, not the function's
                  ++ [ Decl Nothing r (unlines [d]) | r <- S.toList used', Just (Declared d) <- [rmControl rm r] ]
-                 ++ macros (recordDecls unitBits floatAt (recordsIn rm unitBits (recs gl) (concatMap cExprs cs) (concatMap (render ctx 0) cs)))
+                 ++ macros (recordDecls unitBits floatAt (recordsIn rm unitBits recs (concatMap cExprs cs) (concatMap (render ctx 0) cs)))
                  ++ macros (arrayDecls known floatAt arrays)
                  ++ [ Decl (Just (OfStruct (loName l))) (loName l) (unlines d) | l <- nub (M.elems pointers ++ mapMaybe loaded (loadedPointers rm cs) ++ [ l | c <- cs, (g, v) <- passed c, Just l <- [M.lookup (Var g v) (solved)] ]), d@(_ : _) <- [layoutDecl unitBits l] ]
           ofGlobal n = (\(_, a, _) -> OfGlobal a) <$> globalIn n

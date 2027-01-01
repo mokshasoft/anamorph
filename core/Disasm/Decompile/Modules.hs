@@ -43,7 +43,7 @@ files :: Isa -> Notes -> [Printed] -> [(FilePath, String)]
 files isa notes ps =
   (common ++ ".h", text common) : concat [ (m ++ ".h", text m) : [ (m ++ ".c", source m) | M.member m functions ] | m <- modules ]
   ++ [ (alone p ++ ".c", concatMap (include (alone p)) (common : needs (alone p) (prText p)) ++ prText p) | p <- unplaced ]
-  ++ [ ("stack.c", stackC (semRegs sem)) | any (("stack_sp" `isInfixOf`) . prText) ps, Just sem <- [isaSem isa] ]
+  ++ [ ("stack.c", stackC (semRegs sem)) | any ("stack_sp" `isInfixOf`) texts, Just sem <- [isaSem isa] ]
   where
     -- The program's stack, where a function's frame address escapes:
     -- one C array, laid out as the machine's stack, that
@@ -56,10 +56,13 @@ files isa notes ps =
       -- (the callee-saved registers of frames printed with no object
       -- bounds: one global each, as the machine's register)
       ++ [ "volatile uint" ++ show (max 8 (someBits sr)) ++ "_t " ++ g ++ ";"
-         | (r, sr) <- M.toList (rmRegs rm), let g = "reg_" ++ r, any ((g `isInfixOf`) . prText) ps ]
+         | (r, sr) <- M.toList (rmRegs rm), let g = "reg_" ++ r, any (g `isInfixOf`) saving ]
       where addrT = "uint" ++ show (head ([ n | n <- [8, 16, 32], rmAddrBits rm <= n ] ++ [64 :: Int])) ++ "_t"
     unitT = case isaUnit isa of { ByteAddressed -> "uint8_t"; WordAddressed n -> "uint" ++ show n ++ "_t" }
     stackUnits = case isaUnit isa of { ByteAddressed -> 0x10000; WordAddressed _ -> 0x800 } :: Integer
+    texts = map prText ps
+    -- (looked for once in every text, and not for each register)
+    saving = filter ("reg_" `isInfixOf`) texts
     unplaced = [ p | p <- ps, moduleOf notes p == Nothing ]
     alone p = "0x" ++ showHex (prEntry p) ""
     functions = M.map (sortOn prEntry) (M.fromListWith (++) [ (m, [p]) | p <- ps, Just m <- [moduleOf notes p] ])
