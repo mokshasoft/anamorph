@@ -47,7 +47,7 @@ asPrinted =
 
 x86 :: Target
 x86 = Target
-  { tgCompile = ["gcc"] ++ asPrinted ++ ["-fno-pie", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fbuiltin", "-fno-math-errno"]
+  { tgCompile = ["gcc"] ++ asPrinted ++ ["-fno-pie", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-Dsqrt=__builtin_sqrt", "-Dsqrtf=__builtin_sqrtf", "-fno-math-errno"]
   , tgAssemble = ["gcc"]
   , tgLink = ["gcc", "-no-pie", "-static"]
   , tgHeader = [".text"]
