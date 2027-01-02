@@ -22,6 +22,7 @@ open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog using (Proto; Env)
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.IR.Expr
+open import Anamorph.Flow.FixCall using (isSlot)
 open import Anamorph.IR.Stmt using (argVal; namesE)
 open import Anamorph.Prim.Names using (unionN)
 
@@ -58,7 +59,7 @@ RFof : ℕ → RegFile cfg
 RFof _ = RF
 
 Pr : Proto
-Pr = record { pSp = sp ; pPush = λ _ → 0 ; pLink = HM.Nothing ; pDown = True ; pModes = [] ; pVirtual = λ n → n == "sp0" ; pStack = λ s → (1024 <ᵇ s) && (s <ᵇ 1048576) }
+Pr = record { pSp = sp ; pPush = λ _ → 0 ; pLink = HM.Nothing ; pDown = True ; pModes = [] ; pVirtual = λ n → n == "sp0" || isSlot n ; pStack = λ s → (1024 <ᵇ s) && (s <ᵇ 1048576) }
 
 -- outside the program: a call changes nothing
 E : Env 7

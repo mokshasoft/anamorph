@@ -112,7 +112,7 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
 
     -- Step 3 at a call (Pipeline/FrameStep3.agda, whose step3At gives it
     -- of Final's premises, for this program).
-    module S3 = FrameStep3 cfg F RFof P pd E FS.prog3 sc frOf push ns md p e extra ens ok using (Step3At)
+    module S3 = FrameStep3 cfg F RFof P pd E FS.prog3 sc frOf push ns md p e extra ens ok using (Step3At; step3At)
 
     -- The calls of a version of the program, done and cut, as the chains
     -- have them.
