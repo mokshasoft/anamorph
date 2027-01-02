@@ -295,3 +295,7 @@ import Anamorph.Isa.Part
 import Anamorph.Isa.Block
 import Anamorph.Isa.Cut
 import Anamorph.Isa.Cut.Sound
+import Anamorph.Isa.Arm.Insn
+import Anamorph.Isa.Arm.Spec
+import Anamorph.Isa.Arm.Lift
+import Anamorph.Isa.Arm.Value

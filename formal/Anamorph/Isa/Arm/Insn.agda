@@ -1,0 +1,47 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
+--
+-- ARM's instructions once decoded, A32's and Thumb-2's alike: what the
+-- spec (Anamorph.Isa.Arm.Spec) gives a meaning and the lifter
+-- (Anamorph.Isa.Arm.Lift) statements.
+module Anamorph.Isa.Arm.Insn where
+
+open import Haskell.Prelude hiding (Eq)
+
+data Rn : Set where
+  R0 R1 R2 R3 R4 R5 R6 R7 R8 R9 R10 R11 R12 SP LR PC : Rn
+{-# COMPILE AGDA2HS Rn #-}
+
+-- | The conditions, in the order of their codes (0 to 14).
+data Cond : Set where
+  CEq CNe CCs CCc CMi CPl CVs CVc CHi CLs CGe CLt CGt CLe CAl : Cond
+{-# COMPILE AGDA2HS Cond #-}
+
+data ShiftK : Set where
+  Lsl Lsr Asr Ror : ShiftK
+{-# COMPILE AGDA2HS ShiftK #-}
+
+-- | The second operand: a constant, with the carry a rotated one leaves; a
+-- register; one shifted by a constant (lsr #32 as 32, never ror #0, which
+-- is the next); rotated by one through the carry; or shifted by the low
+-- byte of another.
+data Op2 : Set where
+  Imm   : Integer → Maybe Bool → Op2
+  Plain : Rn → Op2
+  ByImm : Rn → ShiftK → Integer → Op2
+  Rrx   : Rn → Op2
+  ByReg : Rn → ShiftK → Rn → Op2
+{-# COMPILE AGDA2HS Op2 #-}
+
+data Dp : Set where
+  OAnd OEor OSub ORsb OAdd OAdc OSbc ORsc OOrr OMov OBic OMvn : Dp
+{-# COMPILE AGDA2HS Dp #-}
+
+data Insn : Set where
+  -- op{s} rd, rn, op2 (mov and mvn read no rn)
+  DataP : Dp → Bool → Rn → Rn → Op2 → Insn
+  -- tst, teq, cmp, cmn: and, eor, sub, add, for the flags alone
+  Test  : Dp → Rn → Op2 → Insn
+{-# COMPILE AGDA2HS Insn #-}

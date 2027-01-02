@@ -1,0 +1,162 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: it reads Anamorph.Isa.Arm.Insn, which agda2hs compiles;
+-- formal/check.sh refuses what --safe would.)
+--
+-- ARM's instructions (ARMv7-A/R Architecture Reference Manual, ARM DDI
+-- 0406C), as the manual's pseudocode has them: what both instruction sets,
+-- A32 and Thumb-2, do once decoded. Trusted, so written to be read beside
+-- the manual: a subtraction is AddWithCarry of the complement (A2.2.1), not
+-- what the lifter makes of it.
+--
+-- So far: data processing (A8.8), on operands the shifter makes (A8.4),
+-- with its condition (A8.3). An instruction that writes the pc is a jump,
+-- and not among these.
+module Anamorph.Isa.Arm.Spec where
+
+open import Data.Bool.Base using (Bool; true; false; if_then_else_; not; _∧_; _∨_)
+open import Data.Integer.Base using (∣_∣)
+open import Data.Nat.Base using (ℕ; zero; suc; _+_; _*_; _∸_; _^_; _≡ᵇ_)
+open import Data.Nat.DivMod using (_%_)
+open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
+open import Haskell.Prim.Maybe using (Just; Nothing)
+
+open import Anamorph.Isa.Arm.Insn
+open import Anamorph.Isa.Op
+open import Anamorph.Isa.Op.Memory using (Mem)
+open import Anamorph.Word using (and; or; xor; inv; shl; shr; sar; bit; mod2)
+
+-- ---------------------------------------------------------------------------
+-- The state
+
+-- | The registers r0 to r14, the flags, and memory. (The pc is no register
+-- here: an instruction is given its address.)
+record State : Set where
+  constructor state
+  field
+    reg   : Rn → ℕ
+    fl    : Flags
+    mem   : Mem
+open State public
+
+-- | A register's number, and whether two are one.
+numR : Rn → ℕ
+numR R0  = 0
+numR R1  = 1
+numR R2  = 2
+numR R3  = 3
+numR R4  = 4
+numR R5  = 5
+numR R6  = 6
+numR R7  = 7
+numR R8  = 8
+numR R9  = 9
+numR R10 = 10
+numR R11 = 11
+numR R12 = 12
+numR SP  = 13
+numR LR  = 14
+numR PC  = 15
+
+setR : Rn → ℕ → (Rn → ℕ) → Rn → ℕ
+setR d v r n = if numR n ≡ᵇ numR d then v else r n
+
+-- | What a register operand reads: the pc is where the instruction is, and 8
+-- more (A32) or 4 (Thumb): given here.
+rd : ℕ → State → Rn → ℕ
+rd pc s PC = pc
+rd pc s n  = reg s n
+
+-- ---------------------------------------------------------------------------
+-- Conditions (A8.3, table A8-1)
+
+holds : Cond → Flags → Bool
+holds CEq f = Z f
+holds CNe f = not (Z f)
+holds CCs f = C f
+holds CCc f = not (C f)
+holds CMi f = N f
+holds CPl f = not (N f)
+holds CVs f = V f
+holds CVc f = not (V f)
+holds CHi f = C f ∧ not (Z f)
+holds CLs f = not (C f ∧ not (Z f))
+holds CGe f = not (less f)                     -- less: N is not V
+holds CLt f = less f
+holds CGt f = not (less f) ∧ not (Z f)
+holds CLe f = not (not (less f) ∧ not (Z f))
+holds CAl f = true
+
+-- ---------------------------------------------------------------------------
+-- The shifter (A8.4.3, Shift_C): a value, and the carry it leaves
+
+shiftC : ShiftK → ℕ → ℕ → Bool → ℕ × Bool
+shiftC k   x zero      c = x , c
+shiftC Lsl x n@(suc _) c = shl 32 x n , shlOut 32 x n
+shiftC Lsr x n@(suc _) c = shr 32 x n , shrOut x n
+shiftC Asr x n@(suc _) c = sar 32 x n , sarOut 32 x n
+shiftC Ror x n@(suc _) c = r , bitOf r 31
+  where r = rotr 32 x (n % 32)
+
+-- | RRX: one to the right, the carry in at the top.
+rrxC : ℕ → Bool → ℕ × Bool
+rrxC x c = or 32 (shr 32 x 1) (shl 32 (bit c) 31) , bitOf x 0
+
+-- | The second operand.
+op2 : ℕ → State → Op2 → ℕ × Bool
+op2 pc s (Imm v Nothing)  = mod2 32 v , C (fl s)
+op2 pc s (Imm v (Just c)) = mod2 32 v , c
+op2 pc s (Plain m)        = rd pc s m , C (fl s)
+op2 pc s (ByImm m k n)    = shiftC k (rd pc s m) ∣ n ∣ (C (fl s))
+op2 pc s (Rrx m)          = rrxC (rd pc s m) (C (fl s))
+op2 pc s (ByReg m k r)    = shiftC k (rd pc s m) (rd pc s r % 256) (C (fl s))
+
+-- ---------------------------------------------------------------------------
+-- Data processing
+
+-- | A result, and the carry and overflow if the flags are set.
+record Res : Set where
+  constructor res
+  field
+    val : ℕ
+    cy  : Bool
+    ov  : Bool
+open Res public
+
+logic : ℕ → Bool → Flags → Res
+logic x c f = res x c (V f)
+
+arith : Sum → Res
+arith s = res (value s) (carry s) (over s)
+
+-- | Of the first operand x, the second y with the shifter's carry c, and
+-- the flags before.
+alu : Dp → ℕ → ℕ → Bool → Flags → Res
+alu OAnd x y c f = logic (and 32 x y) c f
+alu OEor x y c f = logic (xor 32 x y) c f
+alu OOrr x y c f = logic (or 32 x y) c f
+alu OBic x y c f = logic (and 32 x (inv 32 y)) c f
+alu OMov x y c f = logic y c f
+alu OMvn x y c f = logic (inv 32 y) c f
+alu OAdd x y c f = arith (addWith 32 x y false)
+alu OAdc x y c f = arith (addWith 32 x y (C f))
+alu OSub x y c f = arith (addWith 32 x (inv 32 y) true)
+alu OSbc x y c f = arith (addWith 32 x (inv 32 y) (C f))
+alu ORsb x y c f = arith (addWith 32 (inv 32 x) y true)
+alu ORsc x y c f = arith (addWith 32 (inv 32 x) y (C f))
+
+flagsOf : Res → Flags
+flagsOf r = flags (isNeg 32 (val r)) (isZero (val r)) (cy r) (ov r)
+
+result : ℕ → State → Dp → Rn → Op2 → Res
+result pc s o n b = alu o (rd pc s n) (proj₁ (op2 pc s b)) (proj₂ (op2 pc s b)) (fl s)
+
+exec : ℕ → Insn → State → State
+exec pc (DataP o sf d n b) s = state (setR d (val r) (reg s)) (if sf then flagsOf r else fl s) (mem s)
+  where r = result pc s o n b
+exec pc (Test o n b)   s = state (reg s) (flagsOf (result pc s o n b)) (mem s)
+
+-- | An instruction with its condition: nothing, where it does not hold.
+step : ℕ → Cond → Insn → State → State
+step pc c i s = if holds c (fl s) then exec pc i s else s

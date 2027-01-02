@@ -1,0 +1,253 @@
+-- Copyright (C) 2026 Jonas Claeson
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+--
+-- (Not --safe: COMPILE pragmas; formal/check.sh refuses what --safe would.)
+--
+-- ARM's instructions as writes (Anamorph.Isa.Writes): every value from the
+-- state before. What each means is Anamorph.Isa.Arm.Spec's, proved in
+-- Anamorph.Isa.Arm.Sound.
+--
+-- The flags are kept as what compilers test (eq, cs, mi, vs, hi, lt, le),
+-- so that a compare reads as one.
+module Anamorph.Isa.Arm.Lift where
+
+open import Haskell.Prelude hiding (Eq)
+
+open import Anamorph.IR.Expr
+open import Anamorph.IR.Simplify using (cnst)
+open import Anamorph.Isa.Arm.Insn
+open import Anamorph.Isa.Build
+open import Anamorph.Isa.Build.Bits
+open import Anamorph.Isa.Writes using (Write; ToReg)
+open import Anamorph.Prim using (modI; subI; eqI)
+
+-- ---------------------------------------------------------------------------
+-- Registers
+
+nameR : Rn → String
+nameR R0  = "r0"
+nameR R1  = "r1"
+nameR R2  = "r2"
+nameR R3  = "r3"
+nameR R4  = "r4"
+nameR R5  = "r5"
+nameR R6  = "r6"
+nameR R7  = "r7"
+nameR R8  = "r8"
+nameR R9  = "r9"
+nameR R10 = "r10"
+nameR R11 = "r11"
+nameR R12 = "r12"
+nameR SP  = "sp"
+nameR LR  = "lr"
+nameR PC  = "pc"
+{-# COMPILE AGDA2HS nameR #-}
+
+core : Rn → Reg
+core n = MkReg (nameR n) W32
+{-# COMPILE AGDA2HS core #-}
+
+ccEQ ccCS ccMI ccVS ccHI ccLT ccLE : Reg
+ccEQ = MkReg "cc.eq" W1
+ccCS = MkReg "cc.cs" W1
+ccMI = MkReg "cc.mi" W1
+ccVS = MkReg "cc.vs" W1
+ccHI = MkReg "cc.hi" W1
+ccLT = MkReg "cc.lt" W1
+ccLE = MkReg "cc.le" W1
+{-# COMPILE AGDA2HS ccEQ #-}
+{-# COMPILE AGDA2HS ccCS #-}
+{-# COMPILE AGDA2HS ccMI #-}
+{-# COMPILE AGDA2HS ccVS #-}
+{-# COMPILE AGDA2HS ccHI #-}
+{-# COMPILE AGDA2HS ccLT #-}
+{-# COMPILE AGDA2HS ccLE #-}
+
+k32 : Integer → Expr
+k32 = cnst W32
+{-# COMPILE AGDA2HS k32 #-}
+
+-- | A register read: the pc is a constant.
+readR : Integer → Rn → Expr
+readR pc PC = k32 pc
+readR _  n  = RegE (core n)
+{-# COMPILE AGDA2HS readR #-}
+
+-- ---------------------------------------------------------------------------
+-- Conditions
+
+condE : Cond → Expr
+condE CEq = RegE ccEQ
+condE CNe = Not (RegE ccEQ)
+condE CCs = RegE ccCS
+condE CCc = Not (RegE ccCS)
+condE CMi = RegE ccMI
+condE CPl = Not (RegE ccMI)
+condE CVs = RegE ccVS
+condE CVc = Not (RegE ccVS)
+condE CHi = RegE ccHI
+condE CLs = Not (RegE ccHI)
+condE CGe = Not (RegE ccLT)
+condE CLt = RegE ccLT
+condE CGt = Not (RegE ccLE)
+condE CLe = RegE ccLE
+condE CAl = cnst W1 1
+{-# COMPILE AGDA2HS condE #-}
+
+-- ---------------------------------------------------------------------------
+-- The second operand: its value, and the carry it leaves
+
+record Shifted : Set where
+  no-eta-equality
+  pattern
+  constructor MkShifted
+  field
+    shVal : Expr
+    shCy  : Expr
+open Shifted public
+{-# COMPILE AGDA2HS Shifted #-}
+
+carryBit : Bool → Expr
+carryBit True  = cnst W1 1
+carryBit False = cnst W1 0
+{-# COMPILE AGDA2HS carryBit #-}
+
+rotated : Expr → Integer → Expr
+rotated x n = rotB x (k32 n) (k32 (subI 32 n))
+{-# COMPILE AGDA2HS rotated #-}
+
+-- | By a constant that is not 0.
+byImm : ShiftK → Expr → Integer → Shifted
+byImm Lsl x n = MkShifted (Shift Shl x (k32 n)) (bitB x (k32 (subI 32 n)))
+byImm Lsr x n = MkShifted (Shift Shr x (k32 n)) (bitB x (k32 (subI n 1)))
+byImm Asr x n = MkShifted (Shift Sar x (k32 n)) (asBit x (k32 (subI n 1)))
+byImm Ror x n = MkShifted (rotated x (modI n 32)) (bitB (rotated x (modI n 32)) (k32 31))
+{-# COMPILE AGDA2HS byImm #-}
+
+-- | By a count: what it leaves where that is not 0.
+rotatedBy : Expr → Expr → Expr
+rotatedBy x n = rotB x n (Bin Sub (k32 32) n)
+{-# COMPILE AGDA2HS rotatedBy #-}
+
+byCount : ShiftK → Expr → Expr → Shifted
+byCount Lsl x n = MkShifted (Shift Shl x n) (bitB x (Bin Sub (k32 32) n))
+byCount Lsr x n = MkShifted (Shift Shr x n) (bitB x (Bin Sub n (k32 1)))
+byCount Asr x n = MkShifted (Shift Sar x n) (asBit x (Bin Sub n (k32 1)))
+byCount Ror x n = MkShifted (rotatedBy x (lowB 5 n)) (bitB (rotatedBy x (lowB 5 n)) (k32 31))
+{-# COMPILE AGDA2HS byCount #-}
+
+orKept : Expr → Shifted → Shifted
+orKept n s = MkShifted (shVal s) (Sel (zeroB n) (RegE ccCS) (shCy s))
+{-# COMPILE AGDA2HS orKept #-}
+
+op2E : Integer → Op2 → Shifted
+op2E _  (Imm v Nothing)  = MkShifted (k32 v) (RegE ccCS)
+op2E _  (Imm v (Just c)) = MkShifted (k32 v) (carryBit c)
+op2E pc (Plain m)        = MkShifted (readR pc m) (RegE ccCS)
+op2E pc (ByImm m k n)    = if eqI n 0 then MkShifted (readR pc m) (RegE ccCS) else byImm k (readR pc m) n
+op2E pc (Rrx m)          = MkShifted (Bin Or (Shift Shr (readR pc m) (k32 1)) (Shift Shl (ZExt W32 (RegE ccCS)) (k32 31))) (bitB (readR pc m) (k32 0))
+op2E pc (ByReg m k r)    = orKept (lowB 8 (readR pc r)) (byCount k (readR pc m) (lowB 8 (readR pc r)))
+{-# COMPILE AGDA2HS op2E #-}
+
+-- ---------------------------------------------------------------------------
+-- Results, and the flags of each
+
+record FlagsE : Set where
+  no-eta-equality
+  pattern
+  constructor MkFlagsE
+  field
+    feEQ feCS feMI feVS feHI feLT feLE : Expr
+open FlagsE public
+{-# COMPILE AGDA2HS FlagsE #-}
+
+-- | From Z, N, C and V.
+fromZNCV : Expr → Expr → Expr → Expr → FlagsE
+fromZNCV z n c v = MkFlagsE z c n v (Logic LAnd c (Not z)) (Rel Ne n v) (Logic LOr z (Rel Ne n v))
+{-# COMPILE AGDA2HS fromZNCV #-}
+
+-- | Of a - b: a compare.
+compared : Expr → Expr → FlagsE
+compared a b = MkFlagsE (Rel Eq a b) (unborrowed a b) (negB (Bin Sub a b)) (overSub a b (Bin Sub a b)) (Rel UGt a b) (Rel Lt a b) (Rel Le a b)
+{-# COMPILE AGDA2HS compared #-}
+
+record ResE : Set where
+  no-eta-equality
+  pattern
+  constructor MkResE
+  field
+    reVal   : Expr
+    reFlags : FlagsE
+open ResE public
+{-# COMPILE AGDA2HS ResE #-}
+
+logicE : Expr → Expr → ResE
+logicE v c = MkResE v (fromZNCV (zeroB v) (negB v) c (RegE ccVS))
+{-# COMPILE AGDA2HS logicE #-}
+
+addE : Expr → Expr → ResE
+addE a b = MkResE (Bin Add a b) (fromZNCV (zeroB (Bin Add a b)) (negB (Bin Add a b)) (carryAdd a b) (overAdd a b (Bin Add a b)))
+{-# COMPILE AGDA2HS addE #-}
+
+subE : Expr → Expr → ResE
+subE a b = MkResE (Bin Sub a b) (compared a b)
+{-# COMPILE AGDA2HS subE #-}
+
+adcE : Expr → Expr → ResE
+adcE a b = MkResE r (fromZNCV (zeroB r) (negB r) (carryAddC a r (RegE ccCS)) (overAdd a b r))
+  where r : Expr
+        r = addC a b (RegE ccCS)
+{-# COMPILE AGDA2HS adcE #-}
+
+-- | With a borrow: the carry turned round.
+sbcE : Expr → Expr → ResE
+sbcE a b = MkResE r (fromZNCV (zeroB r) (negB r) (Not (borrowC a b (Not (RegE ccCS)))) (overSub a b r))
+  where r : Expr
+        r = subC a b (Not (RegE ccCS))
+{-# COMPILE AGDA2HS sbcE #-}
+
+complE : Expr → Expr
+complE a = Bin Xor a (k32 0xFFFFFFFF)
+{-# COMPILE AGDA2HS complE #-}
+
+aluE : Dp → Expr → Shifted → ResE
+aluE OAnd x s = logicE (Bin And x (shVal s)) (shCy s)
+aluE OEor x s = logicE (Bin Xor x (shVal s)) (shCy s)
+aluE OOrr x s = logicE (Bin Or x (shVal s)) (shCy s)
+aluE OBic x s = logicE (Bin And x (complE (shVal s))) (shCy s)
+aluE OMov _ s = logicE (shVal s) (shCy s)
+aluE OMvn _ s = logicE (complE (shVal s)) (shCy s)
+aluE OAdd x s = addE x (shVal s)
+aluE OAdc x s = adcE x (shVal s)
+aluE OSub x s = subE x (shVal s)
+aluE OSbc x s = sbcE x (shVal s)
+aluE ORsb x s = subE (shVal s) x
+aluE ORsc x s = sbcE (shVal s) x
+{-# COMPILE AGDA2HS aluE #-}
+
+-- ---------------------------------------------------------------------------
+-- The writes
+
+flagWrites : FlagsE → List Write
+flagWrites f =
+  ToReg ccEQ (feEQ f) ∷ ToReg ccCS (feCS f) ∷ ToReg ccMI (feMI f) ∷ ToReg ccVS (feVS f)
+  ∷ ToReg ccHI (feHI f) ∷ ToReg ccLT (feLT f) ∷ ToReg ccLE (feLE f) ∷ []
+{-# COMPILE AGDA2HS flagWrites #-}
+
+writes : Integer → Insn → List Write
+writes pc (DataP o True  d n b) = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b))) ++ ToReg (core d) (reVal (aluE o (readR pc n) (op2E pc b))) ∷ []
+writes pc (DataP o False d n b) = ToReg (core d) (reVal (aluE o (readR pc n) (op2E pc b))) ∷ []
+writes pc (Test o n b)          = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b)))
+{-# COMPILE AGDA2HS writes #-}
+
+-- | Under a condition: what does not hold writes back what was there.
+guarded : Expr → List Write → List Write
+guarded _ []               = []
+guarded g (ToReg r e ∷ ws) = ToReg r (Sel g e (RegE r)) ∷ guarded g ws
+guarded g (w ∷ ws)         = w ∷ guarded g ws
+{-# COMPILE AGDA2HS guarded #-}
+
+lift : Integer → Cond → Insn → List Write
+lift pc CAl i = writes pc i
+lift pc c   i = guarded (condE c) (writes pc i)
+{-# COMPILE AGDA2HS lift #-}
