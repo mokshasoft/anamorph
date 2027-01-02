@@ -21,7 +21,7 @@ import           Anamorph.C.Syntax
   , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPIx, EPVar, ESel, EUn, EUnk, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CMulHi, CNe, COr,
-          CShl, CShr, CShv, CSub, CXor )
+          CSdz, CShl, CShr, CShv, CSub, CUdz, CXor )
   , CSh(CSa, CSl, CSr)
   , CTy(Ty)
   , CUop(CClz, CCtz, CInv, CNeg, CNot, CPop, CSat)
@@ -96,6 +96,9 @@ ceIn ib e = case e of
   EBin (CMulHi s n) a b -> (if s then "fw_smulhi(" else "fw_umulhi(") ++ strip (ceIn ib a) ++ ", " ++ strip (ceIn ib b) ++ ", " ++ show n ++ ")"
   -- (a shift by a count not known below the width: fwdec.h's helpers)
   EBin (CShv k n) a b -> (case k of { CSl -> "fw_shl("; CSr -> "fw_shr("; CSa -> "fw_sar(" }) ++ strip (ceIn ib a) ++ ", " ++ strip (ceIn ib b) ++ ", " ++ show n ++ ")"
+  -- (ARM's division: fwdec.h's helpers)
+  EBin CUdz a b -> "fw_udiv(" ++ strip (ceIn ib a) ++ ", " ++ strip (ceIn ib b) ++ ")"
+  EBin CSdz a b -> "fw_sdiv(" ++ strip (ceIn ib a) ++ ", " ++ strip (ceIn ib b) ++ ")"
   EBin o a b -> "(" ++ ceIn ib a ++ " " ++ opText o ++ " " ++ ceIn ib b ++ ")"
   -- (- -x would be --x)
   -- (the counts: fwdec.h's helpers, of the value and its width)
@@ -173,6 +176,7 @@ opText o = case o of
   CEq -> "=="; CNe -> "!="; CLAnd -> "&&"; CLOr -> "||"
   CMulHi _ _ -> ""
   CShv _ _ -> ""
+  CUdz -> ""; CSdz -> ""
 
 unText :: CUop -> String
 unText o = case o of { CNeg -> "-"; CInv -> "~"; CNot -> "!"; _ -> "" }

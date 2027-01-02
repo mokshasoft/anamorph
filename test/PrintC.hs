@@ -8,6 +8,7 @@
 -- -fwrapv: signed overflow counts as a failure too), and run on random
 -- values. Each result, as uint64_t, must equal 'evalE' of the expression;
 -- where the IR has no value (division by zero, Unk), the C is not run.
+{-# LANGUAGE DataKinds #-}
 module PrintC (printTests) where
 
 import           Anamorph.C.PrintE (PCfg(MkPCfg), pe, prD)
@@ -313,8 +314,17 @@ instance Arbitrary EBatch where
       T.SomeW w <- elements [T.SomeW T.SW8, T.SomeW T.SW16, T.SomeW T.SW32, T.SomeW T.SW64, T.SomeW T.SW1]
       d <- choose (1, 4)
       e <- genTWith varRegs False w d
-      pure (T.SomeExpr e, T.bitsW w)
+      q <- quotient <$> elements [False, True] <*> genTWith varRegs False T.SW32 (d `div` 2) <*> genTWith varRegs False T.SW32 (d `div` 2)
+      elements (replicate 9 (T.SomeExpr e, T.bitsW w) ++ [(T.SomeExpr q, 32)])
     EBatch . (,) es <$> vectorOf 6 genVals
+
+-- (ARM's division, as its lifter writes it: 0 by 0, and the least number by
+-- -1 itself; the printer has a helper for it)
+quotient :: Bool -> T.Expr 'T.W32 -> T.Expr 'T.W32 -> T.Expr 'T.W32
+quotient signed a b
+  | signed    = T.Sel (T.Rel T.Eq b (k 0)) (k 0) (T.Sel (T.Rel T.Eq b (k 0xFFFFFFFF)) (T.Bin T.Sub (k 0) a) (T.Bin T.SDiv a b))
+  | otherwise = T.Sel (T.Rel T.Eq b (k 0)) (k 0) (T.Bin T.UDiv a b)
+  where k = T.cnst
 
 -- (each expression printed where only its low d bits are wanted, d at
 -- most its width: what is printed has those bits right)

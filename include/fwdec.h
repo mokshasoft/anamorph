@@ -19,6 +19,9 @@
  *   fw_shl(x, c, n),          the n-bit number x shifted by c: left, right,
  *   fw_shr(x, c, n),          right arithmetically (0, or all sign bits, when
  *   fw_sar(x, c, n)           c >= n), its low n bits
+ *   fw_udiv(a, b),            a / b as ARM divides: 0 for a b of 0 (where the
+ *   fw_sdiv(a, b)             CPU is not told to trap), and the least number
+ *                             by -1 is itself
  *   sext_if(c, v)             c ? v sign-extended from 16 bits : v
  *                             (C28x: results that depend on the SXM mode bit)
  *   as_f32(x), as_u32(f)      a float's bits as the float, and back (registers
@@ -109,6 +112,11 @@ static inline uint64_t fw_sar(uint64_t x, uint64_t c, unsigned n)
   int64_t v = (int64_t)fw_sx_(x, n);
   uint64_t k = c < n ? c : n;
   return fw_mask_((uint64_t)(v >> (k < 63 ? k : 63)), n);
+}
+static inline uint32_t fw_udiv(uint32_t a, uint32_t b) { return b == 0 ? 0 : a / b; }
+static inline uint32_t fw_sdiv(uint32_t a, uint32_t b)
+{
+  return b == 0 ? 0 : b == 0xffffffffu ? 0u - a : (uint32_t)((int32_t)a / (int32_t)b);
 }
 static inline uint64_t fw_sat32(uint64_t x, unsigned n)
 {

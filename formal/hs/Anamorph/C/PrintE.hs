@@ -5,12 +5,13 @@ import           Anamorph.C.Syntax
   , CE(EBin, ECast, EGlob, EIx, ELit, ELoad, EPAt, EPIx, EPVar, ESel, EUn, EUnk, EVar)
   , COp
         ( CAdd, CAnd, CDiv, CEq, CGe, CGt, CLAnd, CLe, CLOr, CLt, CMod, CMul, CMulHi, CNe, COr,
-          CShl, CShr, CShv, CSub, CXor )
+          CSdz, CShl, CShr, CShv, CSub, CUdz, CXor )
   , CSh(CSa, CSl, CSr)
   , CTy(Ty, bits, sgn)
   , CUop(CClz, CCtz, CInv, CNeg, CNot, CPop, CSat)
   , PE(PCast, PStep, PVar)
   )
+import           Anamorph.IR.Equal (eqE)
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
@@ -20,6 +21,7 @@ import           Anamorph.IR.Expr
   , ShOp(Sar, Shl, Shr)
   , UnOp(Clz, Ctz, FpTo, Inv, Neg, Popcnt, Sat32)
   , W(W1, W16, W32, W64, W8)
+  , eqW
   , widthOf
   )
 import           Anamorph.Prim.GHC (bitLenI, divI, modI, pow2)
@@ -797,6 +799,8 @@ arithP _ CLAnd n a b = modP CLAnd n a b
 arithP _ CLOr n a b = modP CLOr n a b
 arithP _ (CMulHi s k) n a b = modP (CMulHi s k) n a b
 arithP _ (CShv s k) n a b = modP (CShv s k) n a b
+arithP _ CUdz n a b = modP CUdz n a b
+arithP _ CSdz n a b = modP CSdz n a b
 
 binP ::
      Integer -> (COp, (Bool, Bool)) -> Integer -> P -> P -> Maybe P
@@ -894,6 +898,8 @@ eqS CLAnd _ _ _ = False
 eqS CLOr _ _ _ = False
 eqS (CMulHi _ _) _ _ _ = False
 eqS (CShv _ _) _ _ _ = False
+eqS CUdz _ _ _ = False
+eqS CSdz _ _ _ = False
 
 relQ :: Integer -> Integer -> COp -> Bool -> P -> P -> P
 relQ ib n o s a b
@@ -1021,6 +1027,45 @@ andNest _ _ (Trunc _ _) _ _ = Nothing
 andNest _ _ (Sel _ _ _) _ _ = Nothing
 andNest _ _ (Unk _ _) _ _ = Nothing
 
+intOp :: BinOp -> Bool
+intOp Add = True
+intOp Sub = True
+intOp Mul = True
+intOp And = True
+intOp Or = True
+intOp Xor = True
+intOp _ = False
+
+hasV :: Expr -> Bool
+hasV (Const _ _) = True
+hasV (RegE _) = True
+hasV (MemE _ a) = hasV a
+hasV (Bin o a b) = intOp o && hasV a && hasV b
+hasV (Shift _ a b) = hasV a && hasV b
+hasV (ZExt _ a) = hasV a
+hasV (SExt _ a) = hasV a
+hasV (Trunc _ a) = hasV a
+hasV _ = False
+
+isUDiv :: BinOp -> Bool
+isUDiv UDiv = True
+isUDiv _ = False
+
+isSDiv :: BinOp -> Bool
+isSDiv SDiv = True
+isSDiv _ = False
+
+isDz :: Expr -> Expr -> Expr -> Expr -> Bool
+isDz x a p q
+  = eqE x (Rel Eq q (Const W32 0)) &&
+      eqE a (Const W32 0) && hasV p && eqW (widthOf p) W32
+
+dzP :: COp -> Maybe P -> Maybe P -> Maybe P
+dzP o mp mq
+  = do pp <- mp
+       pq <- mq
+       Just (MkP (EBin o (pe pp) (pe pq)) (Ty False 32) False 32)
+
 andIn :: PCfg -> Integer -> BinOp -> Expr -> Expr -> Maybe P
 andIn c d o a b
   = if isAnd o then
@@ -1029,6 +1074,13 @@ andIn c d o a b
          pa <- prD c (wB a) a
          pb <- prD c (wB a) b
          Just (hiP (pib c) s (wB a) pa pb)
+
+divZ :: PCfg -> Expr -> Expr -> Expr -> Maybe P
+divZ c x a (Bin o p q)
+  = if isUDiv o && isDz x a p q then
+      dzP CUdz (prD c 32 p) (prD c 32 q) else Nothing
+divZ c x a (Sel y m d) = divS c x a y m d
+divZ _ _ _ _ = Nothing
 
 prMem :: PCfg -> W -> Expr -> Maybe P
 prMem c w a
@@ -1101,10 +1153,13 @@ prD c nd (SExt _ a)
          if (==) (wB a) 1 then Nothing else
            Just (asSigned (pib c) (wB a) pa)
 prD c nd (Sel x a b)
-  = do px <- prD c (wB x) x
-       pa <- prD c nd a
-       pb <- prD c nd b
-       Just (selP (pib c) nd (wB x) px pa pb)
+  = maybe
+      (do px <- prD c (wB x) x
+          pa <- prD c nd a
+          pb <- prD c nd b
+          Just (selP (pib c) nd (wB x) px pa pb))
+      Just
+      (divZ c x a b)
 prD c _ (MemE w a) = maybe (prMem c w a) Just (fltE c (MemE w a))
 prD c _ (Shift o a e)
   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e)
@@ -1136,6 +1191,16 @@ prD c _ (Unk _ s)
 
 prE :: PCfg -> Expr -> Maybe P
 prE c e = prD c (wB e) e
+
+divS :: PCfg -> Expr -> Expr -> Expr -> Expr -> Expr -> Maybe P
+divS c x a y m (Bin o p q)
+  = if
+      isSDiv o &&
+        isDz x a p q &&
+          eqE y (Rel Eq q (Const W32 4294967295)) &&
+            eqE m (Bin Sub (Const W32 0) p)
+      then dzP CSdz (prD c 32 p) (prD c 32 q) else Nothing
+divS _ _ _ _ _ _ = Nothing
 
 andFold :: PCfg -> Integer -> Expr -> Integer -> W -> Maybe P
 andFold c d x k w

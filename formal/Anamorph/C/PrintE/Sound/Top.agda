@@ -76,6 +76,7 @@ open import Data.Nat.Properties using (≤-refl; ≤⇒≤ᵇ; ≡ᵇ⇒≡)
 
 open import Anamorph.C.PrintE.Sound.TopBase
 open import Anamorph.C.PrintE.Sound.Mem
+open import Anamorph.C.PrintE.Sound.Divide using (module DivP)
 
 module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : ℤ → ℤ → HM.Maybe HP.String) (isPtr : HP.String → Bool)
            (sa : HP.String → ℤ → ℤ → HM.Maybe AtS) (sas : HP.String → ℤ → ℤ → Bool)
@@ -97,6 +98,7 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   open FM j ρ j6 pT32 pT64 using (module DivC; module ShrK; sarAs-ok; sextAs-ok; relSgn2-ok; exNumF; exX)
   open UM j ρ using (module NP)
   open HelpersM j ρ using (satW; hiW; shvQW)
+  open DivP M j ρ c using (divZ-st; divZ-ok; DivIH; OpsIH)
   open NP pT32 pT64 using (negP-ok; invP-ok)
   open Mem M j ρ sg sy isPtr sa sas si sis same elm pty vw j6 j31 regs mem syms ixs fl flts ixb
 
@@ -767,11 +769,11 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   prD-static (tZExt {a = a} lt ha) .(+ suc m) (m , refl) p hp = zSt a m p (prD-static ha) (leI (+ suc m) (wB a)) hp
   prD-static (tSExt {a = a} lt ha) .(+ suc m) (m , refl) p hp = sSt a m p (prD-static ha) (leI (+ suc m) (wB a)) hp
   prD-static (tTrunc {w} {v} {a} lt ha) d pd p hp = orE (fltE c (Trunc w a)) _ p (fltSt (Trunc w a) p) (prD-static ha d pd p) hp
-  prD-static (tSel {x0} {a} {b} hc ha hb) .(+ suc m) (m , refl) p hp =
-    let (px , epx , q1) = hbind (prD c (wB x0) x0) _ hp
+  prD-static (tSel {x0} {a} {b} hc ha hb) .(+ suc m) (m , refl) p hp = orE (PE.divZ c x0 a b) _ p (divZ-st x0 a b) (λ hs →
+    let (px , epx , q1) = hbind (prD c (wB x0) x0) _ hs
         (pa , epa , q2) = hbind (prD c (+ suc m) a) _ q1
         (pb , epb , q3) = hbind (prD c (+ suc m) b) _ q2
-    in subst Static (hjust q3) (selStT (pe (exactP (+ suc j) (wB x0) px)) m pa pb (prD-static ha _ (m , refl) pa epa) (prD-static hb _ (m , refl) pb epb) (HP.not (pneg pa) HP.&& HP.not (pneg pb)))
+    in subst Static (hjust q3) (selStT (pe (exactP (+ suc j) (wB x0) px)) m pa pb (prD-static ha _ (m , refl) pa epa) (prD-static hb _ (m , refl) pb epb) (HP.not (pneg pa) HP.&& HP.not (pneg pb)))) hp
   prD-static tUnk d pd p hp = subst Static (hjust hp) (st (sym (promote-eq j false 64)) (promote-sh j false 63) (64 , refl))
 
   -- (a branch that is not negative: its number and its bound)
@@ -808,7 +810,9 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   selV a b w m x px pa pb vc oc ha hb le epa epb iha ihb r = selT a b w m x px pa pb vc oc ha hb le epa epb iha ihb r _ refl
 
   caseSel : ∀ x0 a b w m x p → x0 ∶ W1 → a ∶ w → b ∶ w → suc m ≤ bits w → IHF x0 W1 → IHD a w → IHD b w →
-            IM.eval (Sel x0 a b) ≡ just x → prD c (+ suc m) (Sel x0 a b) ≡ HM.Just p → Ok (suc m) (mod2 (suc m) (+ x)) p
+            IM.eval (Sel x0 a b) ≡ just x →
+            (prD c (wB x0) x0 HP.>>= λ px → prD c (+ suc m) a HP.>>= λ pa → prD c (+ suc m) b HP.>>= λ pb → HM.Just (selP (pib c) (+ suc m) (wB x0) px pa pb)) ≡ HM.Just p →
+            Ok (suc m) (mod2 (suc m) (+ x)) p
   caseSel x0 a b w m x p hc ha hb le ihc iha ihb he hp =
     let (px , epx , q1) = hbind (prD c (wB x0) x0) _ hp
         (pa , epa , q2) = hbind (prD c (+ suc m) a) _ q1
@@ -817,6 +821,10 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
     in subst (Ok (suc m) (mod2 (suc m) (+ x)))
              (trans (cong (λ u → SelP u (+ suc m) px pa pb) (sym (widthOf-sound hc))) (hjust q3))
              (selV a b w m x px pa pb vc (ihc vc px ec epx) ha hb le epa epb iha ihb r1)
+
+  -- (the low bits of a quotient printed by its helper)
+  divLow : ∀ b w m x p → b ∶ w → suc m ≤ bits w → (widthOf b ≡ W32) ⊗ Ok 32 x p → Ok (suc m) (mod2 (suc m) (+ x)) p
+  divLow b w m x p hb le (e , o) = trunc-ok (subst (λ u → Ok (bits u) x p) (trans (sym e) (widthOf-sound hb)) o) (suc m) le
 
 
   -- ---------------------------------------------------------------------------
@@ -1023,6 +1031,8 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   subIH : ∀ {t u} → t ∶ u → SubIH t u
   andIH : ∀ {a u} → a ∶ u → AndIH a u
   ixIH : ∀ {a u} → a ∶ u → IxIH a u
+  divIH : ∀ {a u} → a ∶ u → DivIH a
+  opsIH : ∀ {a u} → a ∶ u → OpsIH a
 
   prD-ok : ∀ {e w} → e ∶ w → IHD e w
   prD-ok (tConst {w} {n} lt) m le x p he hp = trunc-ok (caseConst w n x p lt he hp) (suc m) le
@@ -1057,7 +1067,9 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   prD-ok (tTrunc {w} {v} {a} lt ha) m le x p he hp =
     orE (fltE c (Trunc w a)) _ p (λ h → trunc-ok (fltOk (Trunc w a) w x p (tTrunc lt ha) he h) (suc m) le)
       (caseTrunc v w a m x p lt ha le (prD-ok ha) he) hp
-  prD-ok (tSel {x0} {a} {b} {w} hc ha hb) m le x p he hp = caseSel x0 a b w m x p hc ha hb le (full hc (prD-ok hc)) (prD-ok ha) (prD-ok hb) he hp
+  prD-ok (tSel {x0} {a} {b} {w} hc ha hb) m le x p he hp =
+    orE (PE.divZ c x0 a b) _ p (λ h → divLow b w m x p hb le (divZ-ok x0 a b (divIH hb) he h))
+      (caseSel x0 a b w m x p hc ha hb le (full hc (prD-ok hc)) (prD-ok ha) (prD-ok hb) he) hp
   prD-ok tUnk m le x p () hp
 
   subIH hh@(tBin hx hb) = full hh (prD-ok hh) , full hx (prD-ok hx)
@@ -1089,6 +1101,41 @@ module Top (M : Machine) (j : ℕ) (ρ : CEnv) (sg : HP.String → Bool) (sy : �
   ixIH (tTrunc lt ha) = tt
   ixIH (tSel hc ha hb) = tt
   ixIH (tUnk) = tt
+
+  -- (the operands of a quotient of 32 bits)
+  opsIH (tBin {w = w} hp hq) wp = at w (trans (sym (widthOf-sound hp)) wp) hp hq (prD-ok hp) (prD-ok hq)
+    where
+      at : ∀ w → w ≡ W32 → ∀ {p q} → p ∶ w → q ∶ w → IHD p w → IHD q w →
+           (∀ x r → IM.eval p ≡ just x → prD c (+ 32) p ≡ HM.Just r → Ok 32 x r) ⊗ (∀ x r → IM.eval q ≡ just x → prD c (+ 32) q ≡ HM.Just r → Ok 32 x r)
+      at .W32 refl tp tq ip iq = fullW W32 _ tp ip , fullW W32 _ tq iq
+  opsIH (tConst lt) = tt
+  opsIH tReg = tt
+  opsIH (tMem h) = tt
+  opsIH (tShift ha hc) = tt
+  opsIH (tRel ha hb) = tt
+  opsIH (tLogic ha hb) = tt
+  opsIH (tNot ha) = tt
+  opsIH (tUn ha) = tt
+  opsIH (tZExt lt ha) = tt
+  opsIH (tSExt lt ha) = tt
+  opsIH (tTrunc lt ha) = tt
+  opsIH (tSel hc ha hb) = tt
+  opsIH tUnk = tt
+
+  divIH h@(tBin hp hq) = opsIH h
+  divIH (tSel hc ha hb) = opsIH hb
+  divIH (tConst lt) = tt
+  divIH tReg = tt
+  divIH (tMem h) = tt
+  divIH (tShift ha hc) = tt
+  divIH (tRel ha hb) = tt
+  divIH (tLogic ha hb) = tt
+  divIH (tNot ha) = tt
+  divIH (tUn ha) = tt
+  divIH (tZExt lt ha) = tt
+  divIH (tSExt lt ha) = tt
+  divIH (tTrunc lt ha) = tt
+  divIH tUnk = tt
 
   andIH (tBin hx hb) = prD-ok hx
   andIH (tConst lt) = tt

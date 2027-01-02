@@ -841,12 +841,14 @@ supply:
 - **The helpers of `include/fwdec.h` compute the model's operators:**
   `fw_clz`, `fw_ctz`, `fw_popcnt` (`CClz`, `CCtz`, `CPop`), `fw_sat32`
   (`CSat`), `fw_umulhi`, `fw_smulhi` (`CMulHi`), `fw_shl`, `fw_shr`,
-  `fw_sar` (`CShv`), plain C of 64-bit unsigned arithmetic (`fw_sar`: and
+  `fw_sar` (`CShv`), `fw_udiv`, `fw_sdiv` (`CUdz`, `CSdz`: ARM's division,
+  by zero 0), plain C of 64-bit unsigned arithmetic (`fw_sar`: and
   `>>` of a negative `int64_t` arithmetic, as the compilers do it), are
   what `C.Int` says those operators give. Tested, not proved: the formal
   printer's random test (P3, under UBSan) and a test of the high
   multiplies, the saturation and the shifts against the IR's definitions
-  (`Anamorph.Word`) on 200,000 inputs each, of every width, with UBSan.
+  (`Anamorph.Word`) on 200,000 inputs each, of every width, with UBSan;
+  the divisions against `C.Int`'s formula on 50,000,000 pairs, with UBSan.
 - **A result in a pair of registers** (`rmPair`) is the integer whose high
   half is the high register's value, `hi << n | lo` (`pairFE`, constants
   folded): printed by the formal printer as that IR expression.
@@ -878,7 +880,11 @@ supply:
 - **Calls and returns in the printed C (plan 0.23):** `printed-runs`
   (`Anamorph.C.PrintS.Run`) is of statements with a proved printer; a
   call's text (its target, its arguments' order and types, the variables
-  its results go to) and a return's are Print.hs's. After a call the IR's
+  its results go to) and a return's are Print.hs's. Where the tree's return
+  has an assignment before it (`C.Tree`'s `CRetOf`), `return e;` is printed
+  and the assignment is not: that no one can tell is trusted, as the
+  variable is the function's own (one that is not, `rmIO`, keeps it).
+  After a call the IR's
   registers hold what the callee left and the C's variables their old
   values: that no bit of such a variable reaches the function's behaviour
   is trusted. Tested by the round trips; measured on 100 programs

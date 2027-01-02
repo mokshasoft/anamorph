@@ -28,6 +28,8 @@ data COp = CAdd
          | CLOr
          | CMulHi Bool Integer
          | CShv CSh Integer
+         | CUdz
+         | CSdz
              deriving (Eq, Show)
 
 data CUop = CNeg

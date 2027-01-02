@@ -40,6 +40,10 @@ data COp : Set where
   -- bits (0, or all sign bits, by n or more), its low n bits (fwdec.h's
   -- fw_shl, fw_shr, fw_sar), of type uint64_t
   CShv : CSh → Integer → COp
+  -- the quotient of the arguments converted to uint32_t, unsigned or of the
+  -- signed 32-bit numbers, as ARM divides (by zero 0, and the least number
+  -- by -1 itself: fwdec.h's fw_udiv, fw_sdiv), of type uint32_t
+  CUdz CSdz : COp
 {-# COMPILE AGDA2HS COp deriving (Eq, Show) #-}
 
 data CUop : Set where

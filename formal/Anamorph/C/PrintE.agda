@@ -16,6 +16,7 @@ module Anamorph.C.PrintE where
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
+open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.C.Syntax
 open import Anamorph.Prim using (pow2; ltI; leI; eqI; subI; negI; andI; modI; divI; mulI; addI; minI; maxI; bitLenI)
 
@@ -841,6 +842,8 @@ arithP _ CLAnd n a b = modP CLAnd n a b
 arithP _ CLOr  n a b = modP CLOr n a b
 arithP _ (CMulHi s k) n a b = modP (CMulHi s k) n a b
 arithP _ (CShv s k) n a b = modP (CShv s k) n a b
+arithP _ CUdz  n a b = modP CUdz n a b
+arithP _ CSdz  n a b = modP CSdz n a b
 {-# COMPILE AGDA2HS arithP #-}
 
 binP : Integer → COp × (Bool × Bool) → Integer → P → P → Maybe P
@@ -944,6 +947,8 @@ eqS CLAnd _ _ _ = False
 eqS CLOr _ _ _ = False
 eqS (CMulHi _ _) _ _ _ = False
 eqS (CShv _ _) _ _ _ = False
+eqS CUdz _ _ _ = False
+eqS CSdz _ _ _ = False
 {-# COMPILE AGDA2HS eqS #-}
 
 -- (the operands: as signed numbers where s, else exact)
@@ -994,9 +999,51 @@ pixTry : PCfg → W → Reg → Expr → Maybe P
 pixM : PCfg → W → Expr → Expr → Maybe P
 ixWhole : PCfg → W → Integer → Integer → Expr → Ix → Maybe P
 andNest : PCfg → Integer → Expr → Integer → W → Maybe P
+-- (has a value wherever its registers have: it may be evaluated where the
+-- machine's code did not need it)
+intOp : BinOp → Bool
+intOp Add = True
+intOp Sub = True
+intOp Mul = True
+intOp And = True
+intOp Or  = True
+intOp Xor = True
+intOp _   = False
+{-# COMPILE AGDA2HS intOp #-}
+
+hasV : Expr → Bool
+hasV (Const _ _)   = True
+hasV (RegE _)      = True
+hasV (MemE _ a)    = hasV a
+hasV (Bin o a b)   = intOp o && hasV a && hasV b
+hasV (Shift _ a b) = hasV a && hasV b
+hasV (ZExt _ a)    = hasV a
+hasV (SExt _ a)    = hasV a
+hasV (Trunc _ a)   = hasV a
+hasV _             = False
+{-# COMPILE AGDA2HS hasV #-}
+
+isUDiv isSDiv : BinOp → Bool
+isUDiv UDiv = True
+isUDiv _    = False
+isSDiv SDiv = True
+isSDiv _    = False
+{-# COMPILE AGDA2HS isUDiv #-}
+{-# COMPILE AGDA2HS isSDiv #-}
+
+-- (x ? a : p / q of 32 bits is 0 for a q of 0, and p can be evaluated then)
+isDz : Expr → Expr → Expr → Expr → Bool
+isDz x a p q = eqE x (Rel Eq q (Const W32 0)) && eqE a (Const W32 0) && hasV p && eqW (widthOf p) W32
+{-# COMPILE AGDA2HS isDz #-}
+
+dzP : COp → Maybe P → Maybe P → Maybe P
+dzP o mp mq = mp >>= λ pp → mq >>= λ pq → Just (MkP (EBin o (pe pp) (pe pq)) (Ty False 32) False 32)
+{-# COMPILE AGDA2HS dzP #-}
+
 -- (an operator printed whole rather than by binC: an & of an &, folded;
 -- a high multiply, by its helper)
 andIn : PCfg → Integer → BinOp → Expr → Expr → Maybe P
+divZ : PCfg → Expr → Expr → Expr → Maybe P
 -- (a register, a load, an operator, a comparison: where the float printer
 -- prints none of them)
 prMem : PCfg → W → Expr → Maybe P
@@ -1023,7 +1070,7 @@ prD c nd (SExt _ a)      =
   if leI nd (wB a) then prD c nd a
   else (prD c (wB a) a >>= λ pa → if eqI (wB a) 1 then Nothing else Just (asSigned (pib c) (wB a) pa))
 prD c nd (Sel x a b)     =
-  prD c (wB x) x >>= λ px → prD c nd a >>= λ pa → prD c nd b >>= λ pb → Just (selP (pib c) nd (wB x) px pa pb)
+  maybe (prD c (wB x) x >>= λ px → prD c nd a >>= λ pa → prD c nd b >>= λ pb → Just (selP (pib c) nd (wB x) px pa pb)) Just (divZ c x a b)
 prD c _  (MemE w a)      = maybe (prMem c w a) Just (fltE c (MemE w a))
 prD c _  (Shift o a e)   = shiftE (pib c) o (wB a) (wB e) (cntOf e) (maskOf e) (prD c (wB a) a) (prD c (wB e) e)
 prD c nd (Un Neg a)      = prD c nd a >>= λ pa → Just (negP nd pa)
@@ -1055,6 +1102,21 @@ prRel c o a b =
      else Just (relP (pib c) (wB a) (fst os) (snd os) pa pb))
 {-# COMPILE AGDA2HS prBin #-}
 {-# COMPILE AGDA2HS prRel #-}
+
+-- ARM's division (fwdec.h's fw_udiv, fw_sdiv): what the machine gives for a
+-- division by zero, and for the least number by -1, is in the IR a choice
+-- around the division.
+divS : PCfg → Expr → Expr → Expr → Expr → Expr → Maybe P
+divS c x a y m (Bin o p q) =
+  if isSDiv o && isDz x a p q && eqE y (Rel Eq q (Const W32 4294967295)) && eqE m (Bin Sub (Const W32 0) p)
+  then dzP CSdz (prD c 32 p) (prD c 32 q) else Nothing
+divS _ _ _ _ _ _ = Nothing
+{-# COMPILE AGDA2HS divS #-}
+
+divZ c x a (Bin o p q) = if isUDiv o && isDz x a p q then dzP CUdz (prD c 32 p) (prD c 32 q) else Nothing
+divZ c x a (Sel y m d) = divS c x a y m d
+divZ _ _ _ _           = Nothing
+{-# COMPILE AGDA2HS divZ #-}
 
 -- An expression, printed: all of its bits.
 -- (x & m1) & m2 is x & (m1 & m2), at the demand d: x where only the

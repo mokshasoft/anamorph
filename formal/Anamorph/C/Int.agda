@@ -92,6 +92,12 @@ shvOf CSl = shl
 shvOf CSr = shr
 shvOf CSa = sar
 
+-- (a helper's quotient of two numbers of 32 bits, by zero 0)
+udz sdz : ℕ → ℕ → ℕ
+udz x 0       = 0
+udz x (suc y) = x ℕ./ suc y
+sdz x y = if y ≡ᵇ 0 then 0 else if y ≡ᵇ 4294967295 then mod2 32 (+ 0 ℤ.- + x) else mod2 32 (tdiv (signed 32 x) (signed 32 y))
+
 -- (`san`: a signed left shift as the compilers' sanitizers check it, for
 -- the test against them, tools/cint-agrees.py: undefined only of a negative
 -- number or where a bit goes past the width, not into the sign bit. C11's
@@ -142,6 +148,8 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   tyBin CXor  a b = common a b
   tyBin (CMulHi _ _) _ _ = Ty false (+ 64)
   tyBin (CShv _ _) _ _ = Ty false (+ 64)
+  tyBin CUdz _ _ = Ty false (+ 32)
+  tyBin CSdz _ _ = Ty false (+ 32)
 
   -- (a truth as int)
   truth : Bool → ℕ
@@ -172,6 +180,8 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   arith CLOr  _ _ _ = nothing
   arith (CMulHi _ _) _ _ _ = nothing
   arith (CShv _ _) _ _ _ = nothing
+  arith CUdz _ _ _ = nothing
+  arith CSdz _ _ _ = nothing
 
   -- A shift (6.5.7): of the promoted left operand t by a count c.
   shiftL shiftR : CTy → ℤ → ℤ → Maybe ℕ
@@ -238,6 +248,11 @@ module SemWith (ib : ℕ) (ρ : CEnv) (san : Bool) where
   evalBin (CMulHi s n) a b =
     eval a >>= λ x → eval b >>= λ y →
       just ((if s then smulhi else umulhi) ℤ.∣ n ∣ (cast (Ty false (+ 64)) (tyOf a) x) (cast (Ty false (+ 64)) (tyOf b) y))
+
+  evalBin CUdz a b =
+    eval a >>= λ x → eval b >>= λ y → just (udz (cast (Ty false (+ 32)) (tyOf a) x) (cast (Ty false (+ 32)) (tyOf b) y))
+  evalBin CSdz a b =
+    eval a >>= λ x → eval b >>= λ y → just (sdz (cast (Ty false (+ 32)) (tyOf a) x) (cast (Ty false (+ 32)) (tyOf b) y))
 
   both o a b =
     eval a >>= λ x → eval b >>= λ y →
