@@ -133,6 +133,7 @@ import           Test.Tasty.QuickCheck
   , testProperty
   , vectorOf
   )
+import           Told (toldTests)
 import           Trees (treeTests)
 import           Typed (typedTests)
 
@@ -184,6 +185,7 @@ partTests =
   [ printTests
   , typedTests
   , regTests
+  , toldTests
   , signatureTests
   , jumpTableTests
   , functionTests

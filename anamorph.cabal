@@ -321,6 +321,7 @@ test-suite props
       PrintC
       Regs
       Signatures
+      Told
       Trees
       Typed
   default-language: Haskell2010

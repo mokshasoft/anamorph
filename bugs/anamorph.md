@@ -10,70 +10,70 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-276 root causes. A row with two finders counts for the first, which found
+282 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 63, lift 62, pass 54, print 42, test 36, simp 6, build 9,
+By place: conv 63, lift 67, pass 54, print 43, test 36, simp 6, build 9,
 struct 4.
 
-By what found them: trip 70, random 48, cpu 22, prop 27, replace 27, read
-20, proof 24, survey 11, use 13, image 10, type 3, objdump 1.
+By what found them: trip 71, random 48, cpu 22, prop 31, replace 27, read
+21, proof 24, survey 11, use 13, image 10, type 3, objdump 1.
 
-By kind: assume 76, missing 55, width 44, extent 30, name 19, order 14,
+By kind: assume 77, missing 59, width 44, extent 30, name 20, order 14,
 unknown 11, twice 9, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2, 0.27 6; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 87, all 95, Thumb-2 40, x86 37, Hexagon 31, ARMv7-A 9.
+By architecture: C28x 88, all 96, Thumb-2 41, x86 39, Hexagon 31, ARMv7-A 10.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| lift | 19 | 14 | 18 | 2 | 1 | 4 | 1 |  |  | 2 | 1 |  | 62 |
+| lift | 19 | 14 | 18 | 6 | 1 | 5 | 1 |  |  | 2 | 1 |  | 67 |
 | conv | 18 | 12 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 63 |
 | pass | 16 | 11 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 54 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
-| print | 7 | 4 |  | 12 | 3 | 7 |  | 3 | 3 |  |  | 3 | 42 |
+| print | 8 | 4 |  | 12 | 3 | 7 |  | 3 | 3 |  |  | 3 | 43 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 10 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 36 |
-| all | 70 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 10 | 3 | 1 | 24 | 276 |
+| all | 71 | 48 | 22 | 31 | 27 | 21 | 11 | 13 | 10 | 3 | 1 | 24 | 282 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 20 | 14 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 55 |
-| assume | 14 | 10 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 76 |
+| missing | 20 | 14 | 1 | 7 | 5 | 5 | 1 | 3 | 2 |  |  | 1 | 59 |
+| assume | 14 | 10 | 9 | 5 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 77 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
 | extent | 10 | 8 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 30 |
-| name | 5 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 19 |
+| name | 6 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 20 |
 | order | 4 | 2 | 3 | 1 | 1 | 1 |  |  |  |  |  | 2 | 14 |
 | unknown | 1 | 3 |  |  | 2 |  | 3 |  | 2 |  |  |  | 11 |
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 2 |  |  | 2 |  |  |  | 1 |  |  | 2 | 9 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 70 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 10 | 3 | 1 | 24 | 276 |
+| all | 71 | 48 | 22 | 31 | 27 | 21 | 11 | 13 | 10 | 3 | 1 | 24 | 282 |
 
 What they say:
 
-- The lifters have 62, just behind what crosses a call (63):
+- The lifters have 67, just ahead of what crosses a call (63):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 178 of the 276 are in the generic part (all but `lift` and
+  rest, 179 of the 282 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
-  replace) found 145. Each new one found many at once: x86-64 in 0.1, ARM
+  replace) found 146. Each new one found many at once: x86-64 in 0.1, ARM
   in 0.4, the C28x in 0.7, the random programs in 0.8, replace in 0.9,
   Hexagon in 0.10.
 - Finders find kinds. The properties and the CPU found many of the widths
-  and signs (18 of 44), and those are 18 of the 49 they found. The CPU
+  and signs (18 of 44), and those are 18 of the 53 they found. The CPU
   found lifter bugs (18 of 22; the others a rewrite loop and three in the
   tests' own random cases). The round trips found most cases not
-  handled (39 of 55). Real images (use, image) found where functions begin
+  handled (39 of 59). Real images (use, image) found where functions begin
   and end and what crosses a call, and no lifter bug.
 - A guess taken as a fact (`unknown`, 11) is mostly in what crosses a call
   (6), found by the round trips, the surveys and the images: never by a
@@ -135,9 +135,12 @@ What they say:
 | lift | C28x | read | missing | 0.8 | overflow mode ignored: ACC did not saturate |
 | lift | x86 | random | missing | 0.8 | 64-bit remainder alone had no value, and its name was printed |
 | lift | x86 | random | extent | 0.11 | a jump table without a bounds check (clang knows the index's range) was read on into the function's next table: cases that are not, and where those had another stack depth the whole function was marked as not analysed. A table ends where code near the jump names another |
+| lift | x86 | read | missing | 0.27 | the `fs:` and `gs:` of a memory operand were decoded and printed in the listing, and not lifted: `mov rax, fs:0x28` was a read of address 0x28, with nothing said, and the same C as without the prefix. The operand was a record, the lifter took its fields by name, and nothing says which are left. A segment that has a base is a constructor of its own now (`Seg`), its base a register added in the one function that makes an address (`addrOf`), read in C by an accessor. The CPU test said "all prefixes" and made no segment and no index register: it makes both now. What holds the class: `test/Told.hs`, two encodings one bit apart with different listings lift differently |
+| lift | x86 | prop | missing | 0.27 | `ret n` was lifted as `ret`, and the bytes of arguments it takes off the stack dropped (the same class as `fs:`, found by its detector). It says so now, and the function is printed as assembly |
 | lift | Thumb-2 | random | extent | 0.8 | data before a function read as the IT of its first instruction |
 | lift | Thumb-2 | random | assume | 0.8 | ADDW from pc at an address that is no multiple of 4 |
 | lift | Thumb-2 | random | missing | 0.8 | missing: LDR pc from a table of addresses |
+| lift | Thumb-2 | prop | missing | 0.27 | `cpsid if` and `cpsie if` name two masks, and only the `f` was lifted: the interrupts were not disabled or enabled in the C, with nothing said; a `cps` that names none was lifted as `i`. The lifter asked whether there is an `f`; it goes through the letters now (the same class as `fs:`, found by its detector) |
 | lift | C28x | random | missing | 0.8 | repeated SUBCUL with a remainder in ACC (64-bit division) was unknown |
 | lift | Hexagon | cpu | width | 0.10 | halves added (`add(Rt.L,Rs.H)`) were not sign-extended |
 | lift | Hexagon | cpu | width | 0.10 | `cmpb.eq` against a constant is unsigned, `cmph.eq` signed, and an extended constant is compared whole |
@@ -150,6 +153,7 @@ What they say:
 | lift | Hexagon | trip | extent | 0.10 | a jump table's length was read from the words after it: targets in the middle of packets split the function |
 | lift | Hexagon | trip | extent | 0.10 | a word inside a packet decoded as a packet of its own: a call read without its extender made code of a function a function, the jump to it a tail call |
 | lift | C28x | replace | missing | 0.9 | a jump table with a move between its comparison and its branch was a jump through a pointer |
+| lift | C28x | prop | missing | 0.27 | `LRETE` returns and lets interrupts in again, and was lifted as a plain return: the C left them off, with nothing said (the same class as `fs:`, found by its detector) |
 | lift | all | objdump | width | 0.10 | reading an image at an address far above it (one computed below 0) crashed: the offset became a negative index |
 | lift | all | type | width | 0.2 | the registers' widths in the name tables were wrong: 1-bit flags of 64 bits (x86) and 32 (Thumb-2); C28x had two tables that disagreed (`sxm` and `tc` 1 bit, `cmp.w` and `pm` 8, and 32 in the one the printer used) |
 | lift | Thumb-2, ARMv7-A | prop | name | 0.10 | an unlifted ldm or stm whose base is written back read the register `r1!`, a name the register file does not have, so the base looked unread (the property that every name the lifter uses is a C identifier found it) |
@@ -373,7 +377,9 @@ What they say:
 | pass | all | random | assume | 0.11 | where the proved check refused a function its new variable names (`webs`), a variable with a pointer among its values was declared a pointer, whatever the others were: an integer kept in it went wrong |
 | build | x86 | replace | assume | 0.16 | a function that takes a square root did not link: gcc keeps a call of `sqrt` for `errno`, and with `-ffreestanding` knows no `sqrt` at all. Compiled with `-fbuiltin -fno-math-errno` |
 | lift | ARMv7-A | random | extent | 0.16 | a jump table of addresses was read up to its first case before the jump (clang's `continue` out of a switch in a loop): the cases after it were missing with nothing said, or with the first case one, the switch was a call through a pointer. Only a case after the table bounds it now (`switchTable`). 4 of 96 builds of random programs in A32, which the gate had none of; it has now |
+| lift | ARMv7-A | prop | assume | 0.27 | a load of a byte or a halfword, and one with a program's rights, into the pc is UNPREDICTABLE, and was decoded: `ldrb pc` was lifted as the jump of `ldr pc`. The decoder says so now |
 | lift | Thumb-2, ARMv7-A | read | assume | 0.11 | `sdiv` and `udiv` were `a / b`, which C leaves undefined for a division by 0 (ARM gives 0) and for the least number by -1 (ARM gives it back): a compiler drops a later test for 0. The CPU properties skipped such a case as one the lifter leaves undefined. 27 divisions by a variable in one image; all 8 A32 builds of the program that has it now were wrong |
 | test | C28x | replace | missing | 0.16 | `functions_c28x.py` finds where a function's results are by how its callers take them, and did not know one taken as a pointer (`XAR4 = (volatile uint16_t *)(ret_.r[2])`): the callee it stands in for gave 0 there, and the C under test handed the 0 on. A difference that was none (random program r927 at -Ooff); hidden while another register was 0 too |
 | print | all | random | assume | 0.11 | a function with several results returns a struct, and a call of it through a pointer was printed with a type of one result: C passes the address of a large struct as an argument, so the callee stored its results through another argument. Nothing said so. Where its address is a value anywhere it is printed as assembly (`Addressed.hs`). 1 of 32 builds of random programs on x86-64, no function of the two images |
+| print | all | trip | name | 0.27 | a register that C reads by an accessor was printed by its bare name, which C does not have, where what is read through it is given to a pointer variable (`p = *(T **)fs_base`; `msp` on Thumb-2): the text of a pointer's value (`peText`) did not go through the function that puts the accessors in. It takes that function as an argument now, and the renaming has no wildcard |
 | test | C28x | trip | name | 0.17 | `run_c28x.py` given a program twice (`fast.sh`'s two patterns both have `51_fnptr_chain.c`) ran it twice at a time in one directory, and the two took each other's files: a harness error now and then. Each is run once now, in `run.py` too. No type holds it: the programs are a list of paths in Python; the invariant is one directory for one run |

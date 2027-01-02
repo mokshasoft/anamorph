@@ -39,9 +39,10 @@ import           Disasm.Core
   )
 import           Disasm.ISA.X86_64.Decode
   ( D(dLen, dMn, dOps)
-  , MemX(mBase, mDisp, mIdx, mRip, mSize)
+  , MemX(mBase, mDisp, mIdx, mRip, mSeg, mSize)
   , Mn(Jmp, Mov)
   , Op(M, R)
+  , Seg(Flat)
   , decode
   , formatD
   , mnText
@@ -151,7 +152,7 @@ format insn = case decoded insn of
 tableLoad :: Image -> Word64 -> D -> Maybe Int
 tableLoad img a d = case (dMn d, dOps d) of
   (Mov, [R r 64, M m])
-    | (Nothing, Just (ix, 8), Just _, Nothing) <- (mBase m, mIdx m, mDisp m, mRip m)
+    | (Nothing, Just (ix, 8), Just _, Nothing, Flat _) <- (mBase m, mIdx m, mDisp m, mRip m, mSeg m)
     , Just j <- decode (a + fromIntegral (dLen d)) (byteAt img (a + fromIntegral (dLen d)))
     , dMn j == Jmp, [R r' 64] <- dOps j, r' == r -> Just ix
   _ -> Nothing
@@ -180,8 +181,8 @@ jumpTable img a d = case (dMn d, dOps d) of
       []           -> Nothing
   _ -> Nothing
   where
-    tableOf m = case (mBase m, mIdx m, mDisp m, mRip m) of
-      (Nothing, Just (ix, 8), Just t, Nothing) | mSize m == 64 -> Just (ix, fromInteger t :: Word64)
+    tableOf m = case (mBase m, mIdx m, mDisp m, mRip m, mSeg m) of
+      (Nothing, Just (ix, 8), Just t, Nothing, Flat _) | mSize m == 64 -> Just (ix, fromInteger t :: Word64)
       _ -> Nothing
     entries t = go 0
       where

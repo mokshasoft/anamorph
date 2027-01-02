@@ -12,7 +12,7 @@ module Disasm.ISA.X86_64.Operands
     -- * Values
   , sized, k_, n8, lo, lo8, asW, ones, full
     -- * Operands
-  , sizeOf, addrOf, rd, wr, wrv, opRegs
+  , sizeOf, addrOf, offsetOf, baseReg, rd, wr, wrv, opRegs
   , unkF, isZero
   ) where
 
@@ -37,8 +37,10 @@ import           Disasm.IR.Typed
   , withKnown
   )
 import           Disasm.ISA.X86_64.Decode
-  ( MemX(mBase, mDisp, mIdx, mRip, mSize)
+  ( Base(FS, GS)
+  , MemX(mBase, mDisp, mIdx, mRip, mSeg, mSize)
   , Op(I, M, One, R, RH, V)
+  , Seg(Based, Flat)
   , regName
   )
 
@@ -140,8 +142,22 @@ sizeOf o = case o of
   V _   -> 128
   _     -> 64
 
+-- | Where an access through the operand goes: the segment's base and the
+-- offset in it.
 addrOf :: MemX -> Expr 'W64
-addrOf m = case mRip m of
+addrOf m = case mSeg m of
+  Flat _  -> offsetOf m
+  Based b -> Bin Add (RegE (baseReg b)) (offsetOf m)
+
+-- | The base of fs or gs, which no instruction lifted here changes.
+baseReg :: Base -> Reg 'W64
+baseReg b = case b of
+  FS -> Reg "fs_base" SW64
+  GS -> Reg "gs_base" SW64
+
+-- | The offset alone: what lea computes, whatever the segment.
+offsetOf :: MemX -> Expr 'W64
+offsetOf m = case mRip m of
   Just a -> cnst (toInteger a)
   Nothing -> case parts of
     [] -> cnst (maybe 0 id (mDisp m))
@@ -199,7 +215,7 @@ opRegs o = case o of
   R n _ -> [SomeReg (r64 n)]
   RH n  -> [SomeReg (r64 n)]
   V n   -> [SomeReg (xmmLow n), SomeReg (xmmHigh n)]
-  M m   -> [ SomeReg (r64 b) | Just b <- [mBase m] ] ++ [ SomeReg (r64 i) | Just (i, _) <- [mIdx m] ]
+  M m   -> [ SomeReg (baseReg b) | Based b <- [mSeg m] ] ++ [ SomeReg (r64 b) | Just b <- [mBase m] ] ++ [ SomeReg (r64 i) | Just (i, _) <- [mIdx m] ]
   _     -> []
 
 -- ---------------------------------------------------------------------------

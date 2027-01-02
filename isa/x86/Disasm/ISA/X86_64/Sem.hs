@@ -37,7 +37,8 @@ import           Disasm.Core
   , semLift
   )
 import           Disasm.IR
-  ( MemSym(MemVar)
+  ( Control(Accessors)
+  , MemSym(MemVar)
   , RegModel
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
           rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
@@ -73,7 +74,8 @@ import           Disasm.IR.Typed
   , widthOf
   )
 import           Disasm.ISA.X86_64.Decode
-  ( D(dLen, dMn, dOps, dPfx)
+  ( Base(FS, GS)
+  , D(dLen, dMn, dOps, dPfx)
   , MemX(mBase, mIdx)
   , Op(I, M, One, R, RH, S, T)
   , condName
@@ -90,8 +92,8 @@ import qualified Disasm.ISA.X86_64.Decode as X
           Xor )
   )
 import           Disasm.ISA.X86_64.Operands
-  ( addrOf
-  , asW
+  ( asW
+  , baseReg
   , ccB
   , ccBE
   , ccE
@@ -107,6 +109,7 @@ import           Disasm.ISA.X86_64.Operands
   , lo
   , lo8
   , n8
+  , offsetOf
   , opRegs
   , r64
   , rax
@@ -162,14 +165,17 @@ regModel = RegModel
   , rmRetRegs    = ["rax", "rdx", regName (xmmLow 0)]
   , rmRareRets   = []
   , rmArgOrder   = [map (: []) integers, floats]
-  , rmRegs       = regFile ([ SomeReg (r64 n) | n <- [0 .. 15] ] ++ map SomeReg [tmp, tmp2, res, swIdx]
+  , rmRegs       = regFile ([ SomeReg (r64 n) | n <- [0 .. 15] ] ++ map SomeReg [baseReg FS, baseReg GS, tmp, tmp2, res, swIdx]
                             ++ map SomeReg flagRegs ++ sseTemps
                             ++ concat [ map SomeReg [xmmLow n, xmmHigh n] ++ map SomeReg (xmmSingles n) | n <- [0 .. 15] ])
   , rmSP         = Just "rsp"
   , rmStackDown  = True
   , rmLinkReg    = Nothing
-  , rmControl    = const Nothing
-  , rmDeclares   = const []
+    -- (read as the CPU has them; nothing here sets them)
+  , rmControl    = \r -> if r `elem` map fst bases then Just (Accessors ("fw_" ++ r ++ "()") ("fw_set_" ++ r)) else Nothing
+  , rmDeclares   = \used ->
+      [ "static inline uint64_t fw_" ++ r ++ "(void) { uint64_t v; __asm__ volatile (\"" ++ i ++ " %0\" : \"=r\" (v)); return v; }"
+      | (r, i) <- bases, used ("fw_" ++ r) ]
   , rmDevice     = const Nothing
   , rmHandler    = Nothing
   , rmCodeBits   = 0
@@ -182,6 +188,7 @@ regModel = RegModel
   , rmPointerArgs = []
   }
   where
+    bases = [ (regName (baseReg FS), "rdfsbase"), (regName (baseReg GS), "rdgsbase") ]
     integers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
     floats = [ [regName (xmmLow n)] ++ map regName (take 1 (xmmSingles n)) | n <- [0 .. 7] ]
 
@@ -318,7 +325,7 @@ lift d cases index swidx = case dMn d of
   X.Movzx  -> two (\dst src -> sized (sizeOf src) (\ws -> sized (sizeOf dst) (\w -> wr dst (lo w (rd ws src)))))
   X.Movsx  -> two (\dst src -> sized (sizeOf src) (\ws -> sized (sizeOf dst) (\w -> wr dst (sresize w (rd ws src)))))
   X.Movsxd -> two (\dst src -> sized (sizeOf dst) (\w -> wr dst (sresize w (rd SW32 src))))
-  X.Lea    -> case ops of { [dst, M m] -> wr dst (addrOf m); _ -> shape }
+  X.Lea    -> case ops of { [dst, M m] -> wr dst (offsetOf m); _ -> shape }
   X.Cdqe   -> [Set rax (sresize SW64 (lo SW32 (RegE rax)))]
   X.Cwde   -> wr (R 0 32) (sresize SW32 (lo SW16 (RegE rax)))
   X.Cbw    -> wr (R 0 16) (sresize SW16 (lo8 (RegE rax)))
@@ -518,7 +525,9 @@ lift d cases index swidx = case dMn d of
     [T t] -> [Call (cnst @'W64 (toInteger t)) std [] []]
     [a]   -> sized (sizeOf a) (\w -> [Call (rd w a) std [] []])
     _     -> shape
-  X.Ret -> [Ret]
+  -- (ret n also takes n bytes of arguments off the stack, which a caller
+  -- here does not know of)
+  X.Ret -> [ Todo "ret that takes arguments off the stack" (ReadsRegs [SomeReg rsp]) | I n _ <- ops, n /= 0 ] ++ [Ret]
   X.Jmp -> case ops of
     [T t] -> [Goto t]
     [_] | not (null cases), Just ix <- index ->
