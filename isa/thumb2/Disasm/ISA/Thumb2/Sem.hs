@@ -70,7 +70,7 @@ import           Disasm.IR
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
           rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
           rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
-          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmUnlifted, rmViews, rmVirtual )
   , views
   )
 import qualified Disasm.IR as L
@@ -139,6 +139,7 @@ regModel :: RegModel
 regModel = RegModel
   { rmViews      = views []
   , rmVirtual    = \r -> "cc." `isPrefixOf` r
+  , rmUnlifted   = const Nothing
   , rmModes      = []
   , rmModesAtCalls = []
   , rmArgRegs    = ["r0", "r1", "r2", "r3"]

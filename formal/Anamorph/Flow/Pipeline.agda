@@ -43,9 +43,12 @@ kept rowsOk cfg rets pass bs = choose (rowsOk && retsKept cfg rets bs) pass bs
 {-# COMPILE AGDA2HS kept #-}
 
 -- The versions from dse in the machine's file to foldConds
--- (Decompile.hs's bsR, bsC, bsD1 to bsD5): dse with the machine's
+-- (Decompile.hs's bsR, bsC, bsT, bsD1 to bsD5): dse with the machine's
 -- configuration, separation, then in the variables' (flat) configuration
--- dse and foldTemps, and the passes on the control flow.
+-- what is needed of no bit taken out (trimBits: before dse, which drops what
+-- that leaves unread and says which results of a call are used, and before
+-- foldTemps puts one expression in another), dse and foldTemps, and the
+-- passes on the control flow.
 record MidCfg : Set where
   no-eta-equality
   constructor MkMidCfg
@@ -84,16 +87,39 @@ realPasses : Passes
 realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep trimBits
 {-# COMPILE AGDA2HS realPasses #-}
 
+-- (Each version is an argument of the function that makes the next: agda2hs
+-- writes a `let` out at each of its uses, and each version would be made
+-- again for every later one.)
+fromD4 : Passes → Integer → List Block → List (List Block)
+fromD4 ps entry bsD4 = bsD4 ∷ psConds ps entry bsD4 ∷ []
+{-# COMPILE AGDA2HS fromD4 #-}
+
+fromD3 : Passes → Integer → List Block → List (List Block)
+fromD3 ps entry bsD3 = bsD3 ∷ fromD4 ps entry (psThread ps entry bsD3)
+{-# COMPILE AGDA2HS fromD3 #-}
+
+fromD2 : Passes → Integer → List Block → List (List Block)
+fromD2 ps entry bsD2 = bsD2 ∷ fromD3 ps entry (psConst ps entry bsD2)
+{-# COMPILE AGDA2HS fromD2 #-}
+
+fromD1 : Passes → MidCfg → List String → Integer → List Block → LiveCfg → List Block → List (List Block)
+fromD1 ps m rets entry bsC lf bsD1 = bsD1 ∷ fromD2 ps entry (kept (mcRowsOkF m) lf rets (psFold ps (mcFold m bsC)) bsD1)
+{-# COMPILE AGDA2HS fromD1 #-}
+
+fromT : Passes → MidCfg → List String → Integer → List Block → LiveCfg → List Block → List (List Block)
+fromT ps m rets entry bsC lf bsT = bsT ∷ fromD1 ps m rets entry bsC lf (kept (mcRowsOkF m) lf rets (psDse ps lf) bsT)
+{-# COMPILE AGDA2HS fromT #-}
+
+fromLf : Passes → MidCfg → List String → Integer → List Block → LiveCfg → List (List Block)
+fromLf ps m rets entry bsC lf = fromT ps m rets entry bsC lf (kept (mcRowsOkF m) lf rets (psTrim ps lf) bsC)
+{-# COMPILE AGDA2HS fromLf #-}
+
+fromC : Passes → MidCfg → List String → Integer → List Block → List (List Block)
+fromC ps m rets entry bsC = bsC ∷ fromLf ps m rets entry bsC (mcLiveF m bsC)
+{-# COMPILE AGDA2HS fromC #-}
+
 midFromWith : Passes → MidCfg → List String → Integer → List Block → List (List Block)
-midFromWith ps m rets entry bsR =
-  let bsC  = psSep ps (mcSep m) bsR
-      lf   = mcLiveF m bsC
-      bsD1 = kept (mcRowsOkF m) lf rets (psDse ps lf) bsC
-      bsD2 = kept (mcRowsOkF m) lf rets (psFold ps (mcFold m bsC)) bsD1
-      bsD3 = psConst ps entry bsD2
-      bsD4 = psThread ps entry bsD3
-      bsD5 = psConds ps entry bsD4
-  in bsR ∷ bsC ∷ bsD1 ∷ bsD2 ∷ bsD3 ∷ bsD4 ∷ bsD5 ∷ []
+midFromWith ps m rets entry bsR = bsR ∷ fromC ps m rets entry (psSep ps (mcSep m) bsR)
 {-# COMPILE AGDA2HS midFromWith #-}
 
 midVersionsWith : Passes → MidCfg → List String → Integer → List Block → List (List Block)
@@ -163,16 +189,15 @@ casesFrom : {l : Set} → Passes → (List Block → l) → (l → Integer → M
 casesFrom ps look pick ok cfg rets entry bs = casesLoop ps look pick ok cfg rets entry (map bStart bs) bs (look bs)
 {-# COMPILE AGDA2HS casesFrom #-}
 
--- The versions after foldConds: casesFromTests's, what is needed of no bit
--- taken out of it (trimBits), then dse's, which drops what that left
--- unread; in the variables' configuration of separation's blocks
--- (Decompile.hs's bsD6, bsD).
+-- The versions after foldConds: casesFromTests's, then dse's, in the
+-- variables' configuration of separation's blocks (Decompile.hs's bsD6, bsD).
+fromD6 : Passes → Bool → LiveCfg → List String → List Block → List (List Block)
+fromD6 ps ok lf rets bsD6 = bsD6 ∷ kept ok lf rets (psDse ps lf) bsD6 ∷ []
+{-# COMPILE AGDA2HS fromD6 #-}
+
 tailVersionsWith : {l : Set} → Passes → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer
                  → List Block → List (List Block)
-tailVersionsWith ps look pick ok lf rets entry bsD5 =
-  let bsD6 = casesFrom ps look pick ok lf rets entry bsD5
-      bsT  = kept ok lf rets (psTrim ps lf) bsD6
-  in bsD6 ∷ bsT ∷ kept ok lf rets (psDse ps lf) bsT ∷ []
+tailVersionsWith ps look pick ok lf rets entry bsD5 = fromD6 ps ok lf rets (casesFrom ps look pick ok lf rets entry bsD5)
 {-# COMPILE AGDA2HS tailVersionsWith #-}
 
 tailVersions : {l : Set} → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer

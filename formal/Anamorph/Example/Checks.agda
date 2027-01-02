@@ -35,7 +35,7 @@ open import Anamorph.Prim.Names.Member using (keyed)
 
 -- (the passes and configurations read out of `mid`, as the theorem reads
 -- them: the versions are then the same terms, compared without running)
-open Versions (MidInR.ps mid) (MidInR.mcAt mid) (MidInR.L mid) (MidInR.lookAt mid) (MidInR.pickAt mid) (MidInR.wcAt mid) (MidInR.bcAt mid) (MidInR.kAt mid) public using (vB; vR; vC; vD1; vD2; vD3; vD4; vD5; vD6; vT; vD7; vD8)
+open Versions (MidInR.ps mid) (MidInR.mcAt mid) (MidInR.L mid) (MidInR.lookAt mid) (MidInR.pickAt mid) (MidInR.wcAt mid) (MidInR.bcAt mid) (MidInR.kAt mid) public using (vB; vR; vC; vT; vD1; vD2; vD3; vD4; vD5; vD6; vD7; vD8)
 
 prog0 : List Func
 prog0 = map (fixF (MidInR.sigs mid)) (map (propOf (MidInR.pc mid) (MidInR.seedsOf mid)) framed)
@@ -85,8 +85,16 @@ opaque
   ofSep : ∀ a f → At progR a f → cSep f ≡ True
   ofSep = at-fn progR cSep refl
 
+cTrim : Func → Bool
+cTrim f = CkA.blocksB (fBlocks (vC f))
+
+opaque
+  unfolding passes
+  ofTrim : ∀ a f → At prog0 a f → cTrim f ≡ True
+  ofTrim = at-fn prog0 cTrim refl
+
 cDse1 : Func → Bool
-cDse1 f = CkA.blocksB (fBlocks (vC f))
+cDse1 f = CkA.blocksB (fBlocks (vT f))
 
 opaque
   unfolding passes
@@ -141,16 +149,8 @@ opaque
   ofGives : ∀ a f → At prog0 a f → cGives f ≡ True
   ofGives = at-fn prog0 cGives refl
 
-cTrim : Func → Bool
-cTrim f = CkA.blocksB (fBlocks (vD6 f))
-
-opaque
-  unfolding passes
-  ofTrim : ∀ a f → At prog0 a f → cTrim f ≡ True
-  ofTrim = at-fn prog0 cTrim refl
-
 cDse7 : Func → Bool
-cDse7 f = CkA.blocksB (fBlocks (vT f))
+cDse7 f = CkA.blocksB (fBlocks (vD6 f))
 
 opaque
   unfolding passes

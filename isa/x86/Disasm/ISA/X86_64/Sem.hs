@@ -42,7 +42,7 @@ import           Disasm.IR
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
           rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
           rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
-          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmUnlifted, rmViews, rmVirtual )
   , views
   )
 import qualified Disasm.IR as L
@@ -151,6 +151,7 @@ regModel = RegModel
                             , (regName (xmmHigh n), map regName (drop 2 (xmmSingles n))) ] | n <- [0 .. 15] ]
                    ++ [ (regName (double i), map (regName . single) [2 * i, 2 * i + 1]) | i <- [0 .. 3] ]
   , rmVirtual    = \r -> "cc." `isPrefixOf` r || "sw." `isPrefixOf` r
+  , rmUnlifted   = \t -> if t == "cpuid" then Just ["rax", "rbx", "rcx", "rdx"] else Nothing
   , rmModes      = []
   , rmModesAtCalls = []
   , rmArgRegs    = integers ++ concat floats

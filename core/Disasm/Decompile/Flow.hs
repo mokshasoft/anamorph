@@ -31,6 +31,8 @@ module Disasm.Decompile.Flow
   , foldCfgA
   , widthsOneOf
   , widthsTwo
+  , askedAfterCalls
+  , askedAtEntry
   , liveness
   , liveIn
   , liveIns
@@ -49,6 +51,8 @@ module Disasm.Decompile.Flow
   , predMap
   ) where
 
+import qualified Anamorph.Flow.Bits as FB (Ask(Only))
+import qualified Anamorph.Flow.Bits.Live as LB (backB, endB, liveBits)
 import qualified Anamorph.Flow.Control as C
 import qualified Anamorph.Flow.Fold as FT
 import qualified Anamorph.Flow.Live as A
@@ -58,7 +62,8 @@ import qualified Anamorph.Flow.Target as TG
 import qualified Anamorph.IR.EvalI as EI (bitsI)
 import qualified Anamorph.IR.Expr as UE
 import qualified Anamorph.IR.Stmt as U
-import           Data.List (nub)
+import qualified Anamorph.Prim.Containers as PC (toListNM)
+import           Data.List (nub, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
@@ -111,6 +116,7 @@ import           Disasm.IR.Typed
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
   , Stmt(Call, Set, Store)
+  , W(W64)
   , children
   , cnst
   , eqE
@@ -403,6 +409,38 @@ expandLive rm = A.expandLive (liveCfgA (LiveCfg rm S.empty (const S.empty) (cons
 -- | Each call, with the registers live right after it.
 liveAfterCalls :: LiveCfg -> [TBlock] -> [(Stmt, S.Set String)]
 liveAfterCalls cfg bs = [ (stmtB s, l) | (s, l) <- A.liveAfterCalls (liveCfgA cfg) (map blockU bs) ]
+
+-- | What is asked after the calls to each address: the registers of which
+-- some bit matters there ('LB.liveBits', proved of a file where no two
+-- registers overlap). Of one that overlaps another nothing is said of bits:
+-- a write of it is taken to need all it reads, and it is left to
+-- 'liveAfterCalls', which knows of overlaps.
+askedAfterCalls :: LiveCfg -> [TBlock] -> M.Map Integer (S.Set String)
+askedAfterCalls cfg bs = M.fromListWith S.union
+  [ (t, asked rest)
+  | (b, asked) <- askedBefore cfg bs, (U.Call (UE.Const _ t) _ _ _, rest) <- zip (U.bStmts b) (drop 1 (tails (U.bStmts b))) ]
+
+-- | The same where a function is entered: of its registers live there by
+-- name ('liveIn'), those of which some bit matters. (`mov cx, dx` keeps the
+-- upper bits of rcx, and is no reading of it where they reach nothing.)
+askedAtEntry :: LiveCfg -> Word64 -> [TBlock] -> S.Set String
+askedAtEntry cfg entry bs = S.filter (\r -> r `S.member` asked || rmOverlaps (lcRm cfg) r /= [r]) live
+  where
+    live  = liveIn cfg entry bs
+    asked = S.unions [ before (U.bStmts b) | (b, before) <- askedBefore cfg bs, U.bStart b == toInteger entry ]
+
+-- | Each block, and what is asked before a last part of its statements.
+askedBefore :: LiveCfg -> [TBlock] -> [(U.Block, [U.Stmt] -> S.Set String)]
+askedBefore cfg bs = [ (b, \ss -> S.fromList [ n | (n, q) <- PC.toListNM (snd (LB.backB cfgA (LB.endB ends b) ss)), asks q ]) | b <- us ]
+  where
+    cfgA = liveCfgA cfg
+    us   = map (blockU . plain) bs
+    ends = LB.liveBits cfgA us
+    asks q = case q of { FB.Only 0 -> False; _ -> True }
+    plain b = b { bStmts = map whole (bStmts b) }
+    whole s = case s of
+      Set r e | rmOverlaps (lcRm cfg) (regName r) /= [regName r] -> Store (Const 0 :: Expr 'W64) e
+      _ -> s
 
 -- | Live registers on entry to each block.
 liveIns :: LiveCfg -> [TBlock] -> M.Map Word64 (S.Set String)

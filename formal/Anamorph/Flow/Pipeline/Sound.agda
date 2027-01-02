@@ -101,13 +101,13 @@ record RunPremR
   (T-factsB : T-namesB → Set)
   (T-premR : Set)
   (T-fnOK : Set₁)
+  (T-premT : Set)
   (T-premD1 : Set)
   (T-premD2 : Set)
   (T-prem4 : Set)
   (T-prem5 : Set)
   (T-prem6 : Set)
   (T-facts6 : T-prem6 → Set)
-  (T-premT : Set)
   (T-premD7 : Set)
   (T-premD8 : Set) : Set₁ where
   field
@@ -121,13 +121,13 @@ record RunPremR
     factsB : T-factsB namesB
     premR : T-premR
     fnOK : T-fnOK
+    premT : T-premT
     premD1 : T-premD1
     premD2 : T-premD2
     prem4 : T-prem4
     prem5 : T-prem5
     prem6 : T-prem6
     facts6 : T-facts6 prem6
-    premT : T-premT
     premD7 : T-premD7
     premD8 : T-premD8
 
@@ -161,17 +161,17 @@ module MidSound (ps : Passes)
   prog0 : List Func
   prog0 = map (fixF sigs) progPre
 
-  progB progR progC progD1 progD2 progD3 progD4 progD5 progD6 progT progD7 progD8 : List Func
+  progB progR progC progT progD1 progD2 progD3 progD4 progD5 progD6 progD7 progD8 : List Func
   progB  = map vB prog0
   progR  = map vR prog0
   progC  = map vC prog0
+  progT  = map vT prog0
   progD1 = map vD1 prog0
   progD2 = map vD2 prog0
   progD3 = map vD3 prog0
   progD4 = map vD4 prog0
   progD5 = map vD5 prog0
   progD6 = map vD6 prog0
-  progT  = map vT prog0
   progD7 = map vD7 prog0
   progD8 = map vD8 prog0
 
@@ -227,7 +227,9 @@ module MidSound (ps : Passes)
       (∀ tv f → lookupM (+ tv) (Prog.byEntry cfgO F RFo P E progR) ≡ HM.Just f
         → SepLink.Linked.SepFn F P E progR progC cfgO cfgF RFo RFf okOF okMixF allSub clobOF listedF touchF clobFitF selfPartF tv (scOf f) f)
       (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vC f))) ≡ True
-        → DseStage.DsePrem cfgF F RFf P E FOf progC progD1 spMachF spNV raF selfPartF tv (vC f) (lfOf f))
+        → DseStage.DsePrem cfgF F RFf P E FOf progC progT spMachF spNV raF selfPartF tv (vC f) (lfOf f))
+      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vT f))) ≡ True
+        → DseStage.DsePrem cfgF F RFf P E FOf progT progD1 spMachF spNV raF selfPartF tv (vT f) (lfOf f))
       (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD1 f))) ≡ True
         → FoldStage.FoldPrem cfgF F RFf P E FOf progD1 progD2 spMachF spNV selfPartF tv (vD1 f) (fcOf f) × Names cfgF (lfOf f))
       (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → CondsT (fBlocks (vD3 f)))
@@ -236,9 +238,7 @@ module MidSound (ps : Passes)
       (λ prem6 → ∀ tv f (e : BaseAt (+ tv) ≡ HM.Just f) → ∀ bs → CasesStage.Fn.Reach cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) bs
                → ∀ n b → In b bs → ∀ s → In s (bStmts b) → CasesStage.Fn.Facts cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF tv (vD5 f) (lfOf f) (prem6 tv f e) n s)
       (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD6 f))) ≡ True
-        → DseStage.DsePrem cfgF F RFf P E FOf progD6 progT spMachF spNV raF selfPartF tv (vD6 f) (lfOf f))
-      (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vT f))) ≡ True
-        → DseStage.DsePrem cfgF F RFf P E FOf progT progD7 spMachF spNV raF selfPartF tv (vT f) (lfOf f))
+        → DseStage.DsePrem cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF tv (vD6 f) (lfOf f))
       (∀ tv f → BaseAt (+ tv) ≡ HM.Just f → (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD7 f))) ≡ True
         → WebsStage.WebPrem cfgF F RFf P E progD7 progD8 selfPartF wFrameF listed8 spMachF spNV tv (vD7 f) (lfOf f) (wcOf f))
 
@@ -257,7 +257,7 @@ module MidSound (ps : Passes)
       N = Prog.callsAt cfgF F RFf P E
 
       open VersionsT ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound eTrim mcAt L lookAt pickAt wcAt bcAt kAt
-        using (aB; aR; aC; aD1; aD2; aD3; aD4; aD5; aD6; aT; aD7)
+        using (aB; aR; aC; aT; aD1; aD2; aD3; aD4; aD5; aD6; aD7)
 
       tailsPre : TailsOf.Of.TailsOK cfgO F RFo P E progPre
       tailsPre = TailsOf.Mapped.tails-map cfgO F RFo P E progLift (propOf pc seedsOf) (λ _ → refl) (λ _ → refl) (prop-tgt pc seedsOf) tailsLift
@@ -287,8 +287,10 @@ module MidSound (ps : Passes)
       tsR {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E progB (TailsOf.Mapped.tails-map cfgO F RFo P E prog0 vB (λ _ → refl) (λ _ → refl) aB tails0) {n} {tv} {f} {σ} {e} {a} {σ1}
       tsC : SameLink.TailSub cfgO F RFo P E progR progC spMachO spNV
       tsC {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E progR (TailsOf.Mapped.tails-map cfgO F RFo P E prog0 vR (λ _ → refl) (λ _ → refl) aR tails0) {n} {tv} {f} {σ} {e} {a} {σ1}
-      tsD1 : SameLink.TailSub cfgF F RFf P E progC progD1 spMachF spNV
-      tsD1 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progC (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vC (λ _ → refl) (λ _ → refl) aC tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsT : SameLink.TailSub cfgF F RFf P E progC progT spMachF spNV
+      tsT {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progC (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vC (λ _ → refl) (λ _ → refl) aC tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD1 : SameLink.TailSub cfgF F RFf P E progT progD1 spMachF spNV
+      tsD1 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progT (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vT (λ _ → refl) (λ _ → refl) aT tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
       tsD2 : SameLink.TailSub cfgF F RFf P E progD1 progD2 spMachF spNV
       tsD2 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD1 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD1 (λ _ → refl) (λ _ → refl) aD1 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
       tsD3 : SameLink.TailSub cfgF F RFf P E progD2 progD3 spMachF spNV
@@ -299,10 +301,8 @@ module MidSound (ps : Passes)
       tsD5 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD4 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD4 (λ _ → refl) (λ _ → refl) aD4 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
       tsD6 : SameLink.TailSub cfgF F RFf P E progD5 progD6 spMachF spNV
       tsD6 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD5 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD5 (λ _ → refl) (λ _ → refl) aD5 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
-      tsT : SameLink.TailSub cfgF F RFf P E progD6 progT spMachF spNV
-      tsT {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD6 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD6 (λ _ → refl) (λ _ → refl) aD6 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
-      tsD7 : SameLink.TailSub cfgF F RFf P E progT progD7 spMachF spNV
-      tsD7 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progT (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vT (λ _ → refl) (λ _ → refl) aT tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
+      tsD7 : SameLink.TailSub cfgF F RFf P E progD6 progD7 spMachF spNV
+      tsD7 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD6 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD6 (λ _ → refl) (λ _ → refl) aD6 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
       tsD8 : SameLink.TailSub cfgF F RFf P E progD7 progD8 spMachF spNV
       tsD8 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD7 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD7 (λ _ → refl) (λ _ → refl) aD7 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
 
@@ -320,9 +320,14 @@ module MidSound (ps : Passes)
       pC = SepLink.Linked.Whole.asPass F P E progR progC cfgO cfgF RFo RFf okOF okMixF allSub clobOF listedF touchF clobFitF selfPartF
              scOf sep-eq fnOK (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsC {n} {tv} {f} {σ} {e} {a} {σ1}) G B (back-clob cfgO cfgF clobOF) gOk
 
-      pD1 : Pass G B (N progC) (N progD1)
-      pD1 = DseStage.DsePass.dsePass cfgF F RFf P E FOf progC progD1 spMachF spNV raF selfPartF (psDse ps) eDse
+      pT : Pass G B (N progC) (N progT)
+      pT = TrimStage.TrimPass.trimPass cfgF F RFf P E FOf progC progT spMachF spNV raF selfPartF flatF (psTrim ps) eTrim
               prog0 vC (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets refl refl
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsT {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premT G B
+
+      pD1 : Pass G B (N progT) (N progD1)
+      pD1 = DseStage.DsePass.dsePass cfgF F RFf P E FOf progT progD1 spMachF spNV raF selfPartF (psDse ps) eDse
+              prog0 vT (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets refl refl
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD1 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD1 G B
 
       pD2 : Pass G B (N progD1) (N progD2)
@@ -351,14 +356,9 @@ module MidSound (ps : Passes)
               prog0 vD5 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets fEntry refl refl
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD6 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) (λ _ _ _ → refl) prem6 facts6 G B
 
-      pT : Pass G B (N progD6) (N progT)
-      pT = TrimStage.TrimPass.trimPass cfgF F RFf P E FOf progD6 progT spMachF spNV raF selfPartF flatF (psTrim ps) eTrim
+      pD7 : Pass G B (N progD6) (N progD7)
+      pD7 = DseStage.DsePass.dsePass cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF (psDse ps) eDse
               prog0 vD6 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets refl refl
-              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsT {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premT G B
-
-      pD7 : Pass G B (N progT) (N progD7)
-      pD7 = DseStage.DsePass.dsePass cfgF F RFf P E FOf progT progD7 spMachF spNV raF selfPartF (psDse ps) eDse
-              prog0 vT (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets refl refl
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD7 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD7 G B
 
       pD8 : Pass G B (N progD7) (N progD8)
@@ -367,7 +367,7 @@ module MidSound (ps : Passes)
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD8 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD8 G B
 
       chain : Chain G B (O progLift) (N progD8)
-      chain = pP ▸ (pX ▸ (pB ▸ (pR ▸ (pC ▸ (pD1 ▸ (pD2 ▸ (pD3 ▸ (pD4 ▸ (pD5 ▸ (pD6 ▸ (pT ▸ (pD7 ▸ only pD8))))))))))))
+      chain = pP ▸ (pX ▸ (pB ▸ (pR ▸ (pC ▸ (pT ▸ (pD1 ▸ (pD2 ▸ (pD3 ▸ (pD4 ▸ (pD5 ▸ (pD6 ▸ (pD7 ▸ only pD8))))))))))))
 
       -- From the same caller, the last version makes the same events as
       -- the first, and ends the same (memory, and what the call gives
@@ -392,7 +392,7 @@ versions-real : ∀ (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : 
             (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer)) f
               → midVersions (Versions.mOf realPasses mcAt L lookAt pickAt wcAt bcAt kAt f) (fRets f) (fEntry f) (fBlocks (Versions.vB realPasses mcAt L lookAt pickAt wcAt bcAt kAt f))
               ≡ map fBlocks (Versions.vR realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ Versions.vC realPasses mcAt L lookAt pickAt wcAt bcAt kAt f
-                             ∷ Versions.vD1 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ Versions.vD2 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f
+                             ∷ Versions.vT realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ Versions.vD1 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ Versions.vD2 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f
                              ∷ Versions.vD3 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ Versions.vD4 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f
                              ∷ Versions.vD5 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ [])
 versions-real mcAt L lookAt pickAt wcAt bcAt kAt f = Versions.versions-eq realPasses mcAt L lookAt pickAt wcAt bcAt kAt f
@@ -401,8 +401,7 @@ tail-real : ∀ (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ 
             (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer)) f
           → tailVersions (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mcAt (fEntry f))) (Versions.lfOf realPasses mcAt L lookAt pickAt wcAt bcAt kAt f)
                          (fRets f) (fEntry f) (fBlocks (Versions.vD5 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f))
-          ≡ map fBlocks (Versions.vD6 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ Versions.vT realPasses mcAt L lookAt pickAt wcAt bcAt kAt f
-                         ∷ Versions.vD7 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ [])
+          ≡ map fBlocks (Versions.vD6 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ Versions.vD7 realPasses mcAt L lookAt pickAt wcAt bcAt kAt f ∷ [])
 tail-real mcAt L lookAt pickAt wcAt bcAt kAt f = Versions.tail-eq realPasses mcAt L lookAt pickAt wcAt bcAt kAt f
 
 -- splitPointers's step, as the code that runs takes it (Webs.hs's

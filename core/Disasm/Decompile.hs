@@ -569,7 +569,7 @@ frontOf isa sem img prog entry =
         , lcSigs    = sigsU
         }
       -- the passes keep the graph closed; checked at the structurer
-      bs3      = map (stkPrinted . placed . declaredArgs . spPrinted tells rm . slotPlain) (closed (oneWidth bsW))
+      bs3      = map (stkPrinted rm . placed . declaredArgs . spPrinted tells rm . slotPlain) (closed (oneWidth bsW))
       -- (a call through a register that turned out to hold a function's
       -- address: it was given the stack arguments of every function of the
       -- program, and is printed as a call of that one, with its own)
@@ -605,12 +605,11 @@ frontOf isa sem img prog entry =
       -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): the
       -- pipeline runs each where its input passes the check, else the blocks
       -- stay as they are (casesFromTests, at each of its steps).
-      -- casesFromTests's driver, what is needed of no bit taken out, and dse
-      -- after it: proved too (Pipeline.agda's
+      -- casesFromTests's driver and dse after it: proved too (Pipeline.agda's
       -- tailVersions), the analysis's choices of switches an input
       (bsD6, bsD) = case map (map blockB) (PL.tailVersions (casesLook cfg) casesPick (rowsOkA cfg) (liveCfgA cfg) rets (toInteger entry) (map blockU bsD5)) of
-        [a, _, b] -> (a, b)
-        _ -> error "tailVersions: three versions"
+        [a, b] -> (a, b)
+        _ -> error "tailVersions: two versions"
       callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves
@@ -619,7 +618,8 @@ frontOf isa sem img prog entry =
       -- From here on a register name is a C variable: no two overlap. The
       -- calls' results are known first ('dse' records them), and dead
       -- writes are gone, so they ask for no merging.
-      -- dse, separation, dse and foldTemps in the variables' file, the
+      -- dse, separation, what is needed of no bit taken out, dse and
+      -- foldTemps in the variables' file, the
       -- control passes: the proved pipeline (formal/Anamorph/Flow/Pipeline.agda)
       -- (the registers it takes, and its stack arguments that are used)
       params   = maybe [] sigParams (sigAt entry) ++ [ slotName rm c | s@(c, _) <- maybe [] sigStack (sigAt entry)
@@ -633,8 +633,8 @@ frontOf isa sem img prog entry =
       midCfg   = AC.midCfgOf (modelCfgA rm unitBits) progBase sigsU
                    (fnCfgA cfgR) (sepCfgA rm sigsU params entry) (fnCfgA . cfgOf . map blockB) (rmVirtual rm) (inOrderA rm)
       (bsR, bsC, bsD1, bsD2, bsD3, bsD4, bsD5) = case map (map blockB) (PL.midVersions midCfg rets (toInteger entry) (map blockU bs2)) of
-        [a, b, c, d, e, f, g] -> (a, b, c, d, e, f, g)
-        _ -> error "midVersions: seven versions"
+        [a, b, _, c, d, e, f, g] -> (a, b, c, d, e, f, g)
+        _ -> error "midVersions: eight versions"
       returned rs = S.fromList [ T.someName x | T.Arg _ e <- rs, x <- T.regsOf e ]
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
       -- the structurer's tree where it is checked to be the blocks' code
@@ -711,7 +711,7 @@ withNotes isa sem valid prog =
       callersKnown = maybe False (\s -> sigCalled s || sigHandler s) (sigAt entry)
       -- the frame's variables as printed (an incoming slot's `stk.c` is
       -- `stk_c`, 'stkPrinted')
-      localsP  = M.mapKeys printedName (ftLocals front)
+      localsP  = M.mapKeys (printedName rm) (ftLocals front)
       cs       = map (intoStructs rm unitBits known) (ftCode front)
       stkSlots = [ (slotName rm c, s) | s@(c, _) <- maybe [] sigStack (sigAt entry)
                                       , s `elem` ftIncoming front || c `S.member` ftSlots front ]
@@ -870,14 +870,16 @@ withNotes isa sem valid prog =
 -- (as a call names the slot: the callee's entry binds it, Enter's ArgsIn),
 -- `stk_c` in C. A call's arguments and a return's values keep their
 -- registers' names (the printer reads those by 'paramName').
-printedName :: String -> String
-printedName n = if isStackArg n then map (\ch -> if ch == '.' then '_' else ch) n else n
+-- And of a flag that is a variable of its own, as one a function gives back
+-- is where it is called: `cc.b` is `cc_b`.
+printedName :: RegModel -> String -> String
+printedName rm n = if isStackArg n || rmVirtual rm n then map (\ch -> if ch == '.' then '_' else ch) n else n
 
-stkPrinted :: TBlock -> TBlock
-stkPrinted b = b { bStmts = map st (bStmts b), bTerm = mapTTerm (T.mapExpr ex) (bTerm b) }
+stkPrinted :: RegModel -> TBlock -> TBlock
+stkPrinted rm b = b { bStmts = map st (bStmts b), bTerm = mapTTerm (T.mapExpr ex) (bTerm b) }
   where
     nm :: T.Reg w -> T.Reg w
-    nm r = r { T.regName = printedName (T.regName r) }
+    nm r = r { T.regName = printedName rm (T.regName r) }
     ex :: T.Expr v -> T.Expr v
     ex e = case e of { T.RegE r -> T.RegE (nm r); _ -> e }
     st s = case T.mapStmtExprs (T.mapExpr ex) s of

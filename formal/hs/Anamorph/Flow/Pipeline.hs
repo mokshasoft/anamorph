@@ -52,39 +52,51 @@ realPasses
       boundStep
       trimBits
 
+fromD4 :: Passes -> Integer -> [Block] -> [[Block]]
+fromD4 ps entry bsD4 = [bsD4, psConds ps entry bsD4]
+
+fromD3 :: Passes -> Integer -> [Block] -> [[Block]]
+fromD3 ps entry bsD3
+  = bsD3 : fromD4 ps entry (psThread ps entry bsD3)
+
+fromD2 :: Passes -> Integer -> [Block] -> [[Block]]
+fromD2 ps entry bsD2
+  = bsD2 : fromD3 ps entry (psConst ps entry bsD2)
+
+fromD1 ::
+       Passes ->
+         MidCfg ->
+           [String] -> Integer -> [Block] -> LiveCfg -> [Block] -> [[Block]]
+fromD1 ps m rets entry bsC lf bsD1
+  = bsD1 :
+      fromD2 ps entry
+        (kept (mcRowsOkF m) lf rets (psFold ps (mcFold m bsC)) bsD1)
+
+fromT ::
+      Passes ->
+        MidCfg ->
+          [String] -> Integer -> [Block] -> LiveCfg -> [Block] -> [[Block]]
+fromT ps m rets entry bsC lf bsT
+  = bsT :
+      fromD1 ps m rets entry bsC lf
+        (kept (mcRowsOkF m) lf rets (psDse ps lf) bsT)
+
+fromLf ::
+       Passes ->
+         MidCfg -> [String] -> Integer -> [Block] -> LiveCfg -> [[Block]]
+fromLf ps m rets entry bsC lf
+  = fromT ps m rets entry bsC lf
+      (kept (mcRowsOkF m) lf rets (psTrim ps lf) bsC)
+
+fromC ::
+      Passes -> MidCfg -> [String] -> Integer -> [Block] -> [[Block]]
+fromC ps m rets entry bsC
+  = bsC : fromLf ps m rets entry bsC (mcLiveF m bsC)
+
 midFromWith ::
             Passes -> MidCfg -> [String] -> Integer -> [Block] -> [[Block]]
 midFromWith ps m rets entry bsR
-  = [bsR, psSep ps (mcSep m) bsR,
-     kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-       (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
-       (psSep ps (mcSep m) bsR),
-     kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-       (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-       (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-          (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
-          (psSep ps (mcSep m) bsR)),
-     psConst ps entry
-       (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-          (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-          (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-             (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
-             (psSep ps (mcSep m) bsR))),
-     psThread ps entry
-       (psConst ps entry
-          (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-             (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-             (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-                (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
-                (psSep ps (mcSep m) bsR)))),
-     psConds ps entry
-       (psThread ps entry
-          (psConst ps entry
-             (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-                (psFold ps (mcFold m (psSep ps (mcSep m) bsR)))
-                (kept (mcRowsOkF m) (mcLiveF m (psSep ps (mcSep m) bsR)) rets
-                   (psDse ps (mcLiveF m (psSep ps (mcSep m) bsR)))
-                   (psSep ps (mcSep m) bsR)))))]
+  = bsR : fromC ps m rets entry (psSep ps (mcSep m) bsR)
 
 midVersionsWith ::
                 Passes -> MidCfg -> [String] -> Integer -> [Block] -> [[Block]]
@@ -167,18 +179,19 @@ casesFrom ps look pick ok cfg rets entry bs
       bs
       (look bs)
 
+fromD6 ::
+       Passes -> Bool -> LiveCfg -> [String] -> [Block] -> [[Block]]
+fromD6 ps ok lf rets bsD6
+  = [bsD6, kept ok lf rets (psDse ps lf) bsD6]
+
 tailVersionsWith ::
                  Passes ->
                    ([Block] -> l) ->
                      (l -> Integer -> Maybe (Expr, Cases)) ->
                        Bool -> LiveCfg -> [String] -> Integer -> [Block] -> [[Block]]
 tailVersionsWith ps look pick ok lf rets entry bsD5
-  = [casesFrom ps look pick ok lf rets entry bsD5,
-     kept ok lf rets (psTrim ps lf)
-       (casesFrom ps look pick ok lf rets entry bsD5),
-     kept ok lf rets (psDse ps lf)
-       (kept ok lf rets (psTrim ps lf)
-          (casesFrom ps look pick ok lf rets entry bsD5))]
+  = fromD6 ps ok lf rets
+      (casesFrom ps look pick ok lf rets entry bsD5)
 
 tailVersions ::
              ([Block] -> l) ->

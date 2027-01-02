@@ -83,8 +83,11 @@ import           Disasm.Decompile.CFG
 import           Disasm.Decompile.Flow
   ( LiveCfg(LiveCfg, lcAll, lcAtRet, lcCallRd, lcResults, lcRm, lcSigs, lcUnit)
   , annotateCalls
+  , askedAfterCalls
+  , askedAtEntry
   , dse
   , expandLive
+  , liveAfterCalls
   , liveIn
   , liveness
   , modelCfgA
@@ -112,7 +115,7 @@ import           Disasm.IR
   , RegModel
         ( rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCodeBits, rmCodePtr, rmFloatReg,
           rmHandler, rmLinkReg, rmModes, rmModesAtCalls, rmPair, rmRareRets, rmRegs, rmRetRegs,
-          rmSP, rmStackDown, rmVirtual )
+          rmSP, rmStackDown, rmUnlifted, rmVirtual )
   , byLink
   , callClobbers
   , callPushes
@@ -454,7 +457,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
       Set w _ -> S.intersection allSave (S.fromList (rmParts rm0 (regName w)))
       Call{} | Just _ <- callee s -> S.empty
              | otherwise -> allSave
-      Todo{}  -> allSave
+      Todo t _ -> maybe allSave (S.intersection allSave . S.fromList . concatMap (rmParts rm0)) (rmUnlifted rm0 t)
       _       -> S.empty
     callee :: Stmt -> Maybe Word64
     callee s = case s of
@@ -701,7 +704,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
       where
         fr  = frameWith t f
         bs  = frBlocks fr
-        cfg = paramCfg ev rm unitBits (firstResult f) (f `S.member` pointedTo) (S.filter (\r -> mayChange f r && isResult r) . halves . S.toList <$> M.lookup f (M.unionWith S.union wide u)) bs
+        cfg = paramCfg ev rm unitBits (firstResult f) (f `S.member` pointedTo) (S.filter (\r -> mayChange f r && (isResult r || isOther r)) . halves . S.toList <$> M.lookup f (M.unionWith S.union wide u)) bs
         -- incoming stack slots read before being written ("stk_*"
         -- variables), or read at all when the frame is kept as memory
         slots = sortOn (abs . fst) $ frIncoming fr ++
@@ -743,8 +746,8 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- a function seen to leave something there)
     resultOf t r = isResult r && (not (isRare r) || case t of { Const g -> fromInteger g `S.member` leavesRare; _ -> False })
 
-    -- a register results come in: a caller that reads another one after the
-    -- call is not reading something the function returned
+    -- a register results come in, by the convention. Code that no compiler
+    -- made has results in others too: 'otherReads'
     isResult r = any (`elem` concatMap (rmParts rm) (rmRetRegs rm ++ rmRareRets rm)) (rmOverlaps rm r)
 
     -- the registers callers read after a call to each function, along every
@@ -754,13 +757,45 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- for, and of such code if asked for; a function nothing calls directly
     -- has no entry.)
     retsStep :: Evidence -> (Word64 -> Bool) -> Bool -> M.Map Word64 [String] -> M.Map Word64 (S.Set String) -> M.Map Word64 (S.Set String)
-    retsStep ev which swept ps us = M.mapWithKey pairUp $ M.unionWith S.union
+    retsStep ev which swept ps us = M.unionWith S.union (otherReads which ps us) $ M.mapWithKey pairUp $ M.map (S.filter isResult) $ M.unionWith S.union
       (M.fromListWith S.union
          [ (fromInteger t, readsAfter ev ps us g (fromInteger t) byS b j)
          | (g, bs) <- M.toList blocksOf, which g
          , let byS = M.fromList [ (bStart b', b') | b' <- bs ]
          , b <- bs, (j, Call (Const t) _ _ _) <- zip [0 :: Int ..] (bStmts b) ])
       (M.fromListWith S.union [ (t, usedAfter ev ps t after) | swept, (after, t) <- sites ])
+    -- A function known to change a register the convention has for no result,
+    -- of which some bit matters to a caller after the call, returns it: what
+    -- the caller reads there is the callee's, whoever wrote the code. By all
+    -- the ways on from the call (no limit), and by bits, so that the upper
+    -- ones around a byte write, which reach nothing, are no reading.
+    otherReads :: (Word64 -> Bool) -> M.Map Word64 [String] -> M.Map Word64 (S.Set String) -> M.Map Word64 (S.Set String)
+    otherReads which ps us = M.fromListWith S.union
+      [ (f, rs)
+      | (g, bs) <- M.toList blocksOf, which g
+      , let -- what the caller itself returns (if its callers are not all
+            -- known, its first result or its pair too)
+            returned = S.unions (M.findWithDefault S.empty g us : if callersKnown g then [] else [halves (firstResult g), M.findWithDefault S.empty g wide])
+            named  = S.unions (returned : [ S.fromList (stmtNames s) | b <- bs, s <- bStmts b ] ++ [ S.fromList (termRegs (bTerm b)) | b <- bs ])
+            left   = M.fromList [ (t, cs) | b <- bs, Call (Const t) (Std _) _ _ <- bStmts b
+                                          , Just all' <- [M.lookup (fromInteger t) clobbers]
+                                          , let cs = S.filter isOther (S.fromList (concatMap (rmOverlaps rm) all'))
+                                          , any (`S.member` named) cs ]
+      , not (M.null left)
+      , let cfg = LiveCfg { lcRm = rm, lcSigs = [], lcAll = S.empty, lcAtRet = const returned
+                          , lcCallRd = \(SomeExpr t) -> case t of { Const h -> S.fromList (M.findWithDefault [] (fromInteger h) ps); _ -> S.empty }
+                          , lcResults = \_ _ -> [], lcUnit = unitBits }
+            live  = M.fromListWith S.union [ (t, l) | (Call (Const t) _ _ _, l) <- liveAfterCalls cfg bs ]
+            asked = askedAfterCalls cfg bs
+      , (t, cs) <- M.toList left
+      , let f  = fromInteger t
+            at m = M.findWithDefault S.empty t m
+            rs = S.filter (\r -> r `S.member` at live && (r `S.member` at asked || rmOverlaps rm r /= [r])) cs
+      , not (S.null rs) ]
+    -- (not the stack pointer, a device's register or one of the core's own;
+    -- nor one wider than what a call gives back in C)
+    isOther r = not (isResult r) && Just r /= rmSP rm && not (rmIO rm r)
+                && maybe False ((<= 64) . someBits) (M.lookup r (rmRegs rm))
     isRare r = any (`elem` rmRareRets rm) (rmOverlaps rm r)
     -- The second register of a pair read alone after a call to a function
     -- that leaves a pair is a half of that pair (on the C28x P, the low
@@ -811,7 +846,9 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
 
     -- a register the callee leaves alone still holds the caller's value
     -- after the call: only what the callee may change can be returned
-    rets = M.mapWithKey (\f us -> normRets rm (f `S.member` leavesWide) (S.filter (mayChange f) us)) usedRets
+    rets = M.mapWithKey (\f us' -> let rs = S.filter (mayChange f) us' in normRets rm (f `S.member` leavesWide) rs ++ otherRets rs) usedRets
+    -- (a part of another one that is there is in it)
+    otherRets rs = [ r | r <- S.toList rs, isOther r, not (any (\q -> q /= r && r `elem` rmParts rm q) (S.toList rs)) ]
     mayChange f r = (not (isRare r) || f `S.member` leavesRare) && case M.lookup f clobbers of
       Nothing -> True
       Just cs -> any (`elem` cs) (rmOverlaps rm r)
@@ -938,7 +975,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
                _         -> S.union acc (rd (stmtNames s))   -- branches, return: stop
 
 -- | Parameters, and whether the function reads each: argument registers live
--- on entry. With positional
+-- on entry, by bits ('askedAtEntry'). With positional
 -- arguments (AAPCS), using argument k means arguments 0..k-1 exist too.
 --
 -- So does a stack argument: the registers (for integers) were full. That matters to a
@@ -949,7 +986,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
 paramsOf :: LiveCfg -> S.Set String -> Bool -> Word64 -> [TBlock] -> [(String, Bool)]
 paramsOf cfg notGiven full entry bs =
   let rm   = lcRm cfg
-      live = liveIn cfg entry bs `S.difference` notGiven
+      live = askedAtEntry cfg entry bs `S.difference` notGiven
       picked = pick [] (rmArgRegs rm)
         where isLive a = a `S.member` live || (not (null (rmSplit rm a)) && all (`S.member` live) (rmSplit rm a))
               pick acc [] = reverse acc

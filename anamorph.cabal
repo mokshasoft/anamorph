@@ -33,6 +33,8 @@ library formal
   import:           warnings
   hs-source-dirs:   formal/hs formal/ghc
   default-language: Haskell2010
+  -- (a module of formal/hs not listed here was found by the linker only)
+  ghc-options:      -Werror=missing-home-modules
   exposed-modules:
       Anamorph.Flow.Control
       Anamorph.Flow.Bits

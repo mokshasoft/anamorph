@@ -43,7 +43,7 @@ import           Disasm.IR
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
           rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
           rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
-          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmUnlifted, rmViews, rmVirtual )
   , views
   )
 import qualified Disasm.IR as L
@@ -1124,6 +1124,7 @@ regModel = RegModel
   { rmViews      = views $ [("ACC", ["AL", "AH"]), ("P", ["PL", "PH"]), ("XT", ["TL", "T"])]
                      ++ [ ("XAR" ++ show n, ["AR" ++ show n]) | n <- [0 .. 7 :: Int] ]
   , rmVirtual    = \r -> r `elem` ["DP", "sxm", "pm", "ovm", "arp"] || take 4 r == "cmp."
+  , rmUnlifted   = const Nothing
   , rmModes      = ["DP", "sxm", "pm", "ovm", "arp"]
     -- compiled code assumes SPM 0 and OVM 0 when it is entered and when a
     -- call returns; the interrupt handlers set them before they call any

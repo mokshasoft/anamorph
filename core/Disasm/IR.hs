@@ -135,6 +135,10 @@ data RegModel = RegModel
                                         --   What overlaps what is derived from this
                                         --   ('rmOverlaps', 'rmParts', 'rmSplit')
   , rmVirtual    :: String -> Bool      -- ^ flag/addressing plumbing, never emitted
+  , rmUnlifted   :: String -> Maybe [String]
+                                        -- ^ the registers an instruction that is not
+                                        --   lifted writes, by its text, where the CPU
+                                        --   says: else it may write any
   , rmModes      :: [String]            -- ^ mode regs (page, SXM, ...) whose constant
                                         --   values are carried across blocks
   , rmModesAtCalls :: [(String, Integer)]

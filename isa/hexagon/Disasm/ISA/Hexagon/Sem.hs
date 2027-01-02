@@ -63,7 +63,7 @@ import           Disasm.IR
         ( RegModel, rmAddrBits, rmArgOrder, rmArgRegs, rmCallerSave, rmCallPush, rmCodeBits,
           rmCodePtr, rmControl, rmDeclares, rmDevice, rmFloatReg, rmHandler, rmIntBits, rmLinkReg,
           rmMemSym, rmModes, rmModesAtCalls, rmPair, rmPointerArgs, rmPtrSym, rmRareArgs,
-          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmViews, rmVirtual )
+          rmRareRets, rmRegs, rmRetRegs, rmSP, rmStackDown, rmUnlifted, rmViews, rmVirtual )
   , rmOverlaps
   , views
   )
@@ -141,6 +141,7 @@ regModel = RegModel
   { rmViews      = views ([ (pairName n, ['r' : show n, 'r' : show (n + 1)]) | n <- [0, 2 .. 30 :: Int] ]
                           ++ [("p3_p0", preds)])
   , rmVirtual    = const False
+  , rmUnlifted   = const Nothing
   , rmModes      = []
   , rmModesAtCalls = []
   , rmArgRegs    = ["r0", "r1", "r2", "r3", "r4", "r5"]
