@@ -14,7 +14,9 @@ import           Disasm.Core
   , Endian(LittleEndian)
   , Image(imgRead)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
-  , Isa(..)
+  , Isa
+        ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaPacket,
+          isaSem, isaUnit )
   )
 import           Numeric (showHex)
 
