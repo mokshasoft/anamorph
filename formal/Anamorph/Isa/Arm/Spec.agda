@@ -16,10 +16,13 @@
 module Anamorph.Isa.Arm.Spec where
 
 open import Data.Bool.Base using (Bool; true; false; if_then_else_; not; _∧_; _∨_)
-open import Data.Integer.Base using (∣_∣)
-open import Data.Nat.Base using (ℕ; zero; suc; _+_; _*_; _∸_; _^_; _≡ᵇ_)
+open import Data.Empty using (⊥)
+open import Data.Integer.Base using (+_; ∣_∣)
+open import Data.Nat.Base using (ℕ; zero; suc; _+_; _*_; _∸_; _^_; _≡ᵇ_; _≤_)
 open import Data.Nat.DivMod using (_%_)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
+open import Data.Unit.Base using (⊤)
+open import Relation.Binary.PropositionalEquality using (_≡_)
 open import Haskell.Prim.Maybe using (Just; Nothing)
 
 open import Anamorph.Isa.Arm.Insn
@@ -160,3 +163,16 @@ exec pc (Test o n b)   s = state (reg s) (flagsOf (result pc s o n b)) (mem s)
 -- | An instruction with its condition: nothing, where it does not hold.
 step : ℕ → Cond → Insn → State → State
 step pc c i s = if holds c (fl s) then exec pc i s else s
+
+-- ---------------------------------------------------------------------------
+-- The instructions there are
+
+-- | A shift by a constant is of at most 32.
+Good2 : Op2 → Set
+Good2 (ByImm _ _ n) = ∣ n ∣ ≤ 32 × n ≡ + ∣ n ∣
+Good2 _             = ⊤
+
+-- | And no result goes to the pc: that is a jump.
+Good : Insn → Set
+Good (DataP _ _ d _ b) = (d ≡ PC → ⊥) × Good2 b
+Good (Test _ _ b)      = Good2 b

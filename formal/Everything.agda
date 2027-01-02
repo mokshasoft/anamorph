@@ -299,3 +299,7 @@ import Anamorph.Isa.Arm.Insn
 import Anamorph.Isa.Arm.Spec
 import Anamorph.Isa.Arm.Lift
 import Anamorph.Isa.Arm.Value
+import Anamorph.Isa.Flat
+import Anamorph.Isa.Arm.Sound
+import Anamorph.Isa.Arm.A32
+import Anamorph.Isa.Arm.A32.Sound

@@ -167,11 +167,6 @@ record ShHas (e : Shifted) (r : ℕ × Bool) : Set where
     cy-ok  : Has (shCy e) W1 (bool (proj₂ r))
 open ShHas
 
--- | A shift by a constant that the encodings have: up to 32.
-Good2 : Op2 → Set
-Good2 (ByImm _ _ n) = ∣ n ∣ ≤ 32 × n ≡ + ∣ n ∣
-Good2 _             = ⊤
-
 module _ {s : State} (R : Reads s) {pc : ℕ} (pc< : pc < 2 ^ 32) where
   open Reads R
 

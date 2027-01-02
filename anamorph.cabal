@@ -60,6 +60,7 @@ library formal
       Anamorph.IR.Expr
       Anamorph.IR.Simplify
       Anamorph.IR.Stmt
+      Anamorph.Isa.Arm.A32
       Anamorph.Isa.Arm.Insn
       Anamorph.Isa.Arm.Lift
       Anamorph.Isa.Build
