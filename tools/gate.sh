@@ -94,7 +94,8 @@ step random-rt-a32 python3 -I roundtrip/run.py --arch a32 --cc clang --jobs 4 --
 step random-rt-hexagon python3 -I roundtrip/run.py --arch hexagon --opt O1,O2 --jobs 4 --out "$OUT/rnd-rt-hexagon" "$OUT"/random/*.c
 step random-replace-x86 python3 -I roundtrip/replace.py --arch x86 --jobs 4 --out "$OUT/rnd-x86" "$OUT"/random/*.c
 step random-replace-arm python3 -I roundtrip/replace.py --arch arm --jobs 4 --out "$OUT/rnd-arm" "$OUT"/random/*.c
-step random-replace-a32 python3 -I roundtrip/replace.py --arch a32 --jobs 4 --out "$OUT/rnd-a32" "$OUT"/random/*.c
+# (by clang, as the round trip above: gcc's tables are plan 0.23's)
+step random-replace-a32 python3 -I roundtrip/replace.py --arch a32 --cc clang --jobs 4 --out "$OUT/rnd-a32" "$OUT"/random/*.c
 step random-rt-c28x c28x python3 -I roundtrip/run_c28x.py --jobs 4 --out "$OUT/rnd-rt-c28x" "$OUT"/random/*.c
 step random-replace-c28x c28x python3 -I roundtrip/replace.py --arch c28x --jobs 4 --out "$OUT/rnd-c28x" "$OUT"/rnd-rt-c28x/*
 # random programs that call through pointers, and divide by what may be 0
