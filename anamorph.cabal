@@ -272,7 +272,7 @@ test-suite props
   type:             exitcode-stdio-1.0
   hs-source-dirs:   test isa/armv7a/test
   main-is:          Props.hs
-  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuA32, CpuArm, CpuHexagon, Functions, FunctionsC28x, FunctionsX86, HexagonT, ImageT, JumpTable, Kept, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
+  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuA32, CpuArm, CpuHexagon, Functions, FunctionsC28x, FunctionsX86, HexagonT, ImageT, JumpTable, Kept, NotesT, Passing, PrintC, Regs, Signatures, Told, Trees, Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:

@@ -704,7 +704,7 @@ liftOne insn = case opOf syntax of
           -> modeBits "SETC" 1
           | op `elem` [Op.CLRC_OVM, Op.CLRC_TC, Op.CLRC_INTM, Op.CLRC_DBGM, Op.CLRC_PAGE0, Op.CLRC_VMAP, Op.CLRC_mode]
           -> modeBits "CLRC" 0
-  Just Op.LRETE            -> [Ret]
+  Just Op.LRETE            -> [Intrinsic "EINT", Ret]
   Just Op.IRET             -> [Intrinsic "IRET", Ret]
 
   _ | take 7 syntax == "POP XAR" -> load32' 0xBE (\v -> [Set (r32 (drop 4 syntax)) v])  -- = MOVL XARn,*--SP

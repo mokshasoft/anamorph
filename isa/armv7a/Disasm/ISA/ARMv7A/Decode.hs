@@ -369,18 +369,20 @@ decode addr w
     am3
       | t 22 = MemI rn (not (t 23)) (toInteger (f 11 8 * 16 + rm)) mode Dec
       | otherwise = MemR rn (not (t 23)) rm SLsl 0 mode
+    -- (part of a word does not go to the pc, nor comes from it)
+    part m = if rd == 15 then unpredictable else mk m [R rd, am3]
     extra = fixed (t 22 || zeros 11 8) $ case (f 6 5, s) of
-      (1, False) -> mk Strh [R rd, am3]
-      (1, True)  -> mk Ldrh [R rd, am3]
+      (1, False) -> part Strh
+      (1, True)  -> part Ldrh
       (2, False) -> fixed (even rd && rd /= 14) (mk Ldrd [R rd, R (rd + 1), am3])
-      (2, True)  -> mk Ldrsb [R rd, am3]
+      (2, True)  -> part Ldrsb
       (3, False) -> fixed (even rd && rd /= 14) (mk Strd [R rd, R (rd + 1), am3])
-      _          -> mk Ldrsh [R rd, am3]
+      _          -> part Ldrsh
     extraUnpriv = fixed (t 22 || zeros 11 8) $ case (f 6 5, s) of
-      (1, False) -> mk Strht [R rd, am3]
-      (1, True)  -> mk Ldrht [R rd, am3]
-      (2, True)  -> mk Ldrsbt [R rd, am3]
-      (3, True)  -> mk Ldrsht [R rd, am3]
+      (1, False) -> part Strht
+      (1, True)  -> part Ldrht
+      (2, True)  -> part Ldrsbt
+      (3, True)  -> part Ldrsht
       _          -> undef
 
     -- load and store word or byte (A5.3) ----------------------------------
@@ -397,7 +399,8 @@ decode addr w
                  (True, True, True)    -> Ldrbt
           a | not (t 25) = MemI rn (not (t 23)) (toInteger (f 11 0)) mode (if mode == Post then Dec else Hex)
             | otherwise = let (k, n) = immShift (f 6 5) (f 11 7) in MemR rn (not (t 23)) rm k n mode
-      in mk mn [R rd, a]
+      -- (only a whole word goes to the pc)
+      in if rd == 15 && (t 22 || s && unpriv) then unpredictable else mk mn [R rd, a]
 
     -- media (A5.4) ---------------------------------------------------------
     media = case f 24 20 of

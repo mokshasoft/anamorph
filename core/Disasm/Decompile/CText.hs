@@ -46,7 +46,9 @@ csText ce pe s = case s of
   SText t      -> t
 
 -- | The expression with its variables renamed (a control register read by
--- its getter, whose text names it as a variable does).
+-- its getter, whose text names it as a variable does). A name declared as
+-- a pointer stays: a control register is never one. (No wildcard: a form
+-- left out would keep the register's bare name, which C does not have.)
 renameVars :: (String -> String) -> CE -> CE
 renameVars f = go
   where
@@ -59,19 +61,24 @@ renameVars f = go
       EBin o a b          -> EBin o (go a) (go b)
       EUn o a             -> EUn o (go a)
       ESel c a b          -> ESel (go c) (go a) (go b)
-      _                   -> e
+      EPVar _ _           -> e
+      EPAt _ _ _ _ _      -> e
+      EGlob _ _           -> e
+      ELit _ _            -> e
+      EUnk _ _            -> e
 
 ceText :: Integer -> CE -> String
 ceText ib e = strip (ceIn ib e)
 
 -- | The text of what a pointer variable is given: a pointer, some elements
 -- on from one, or a number converted to the pointer's type (in
--- parentheses unless a name).
-peText :: Integer -> PE -> String
-peText ib p = case p of
+-- parentheses unless a name). The number's text is the caller's, who knows
+-- the registers that have getters: 'ceText' here would not.
+peText :: (CE -> String) -> PE -> String
+peText ce p = case p of
   PVar q -> q
   PStep q _ j _ -> q ++ (if j < 0 then " - " else " + ") ++ show (abs j)
-  PCast t _ e -> let x = ceText ib e in
+  PCast t _ e -> let x = ce e in
     "(" ++ t ++ ")" ++ (if all (\ch -> isAlphaNum ch || ch == '_') x then x else "(" ++ x ++ ")")
 
 -- (a binary operation and ?: in parentheses, so every operand stands

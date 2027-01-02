@@ -376,12 +376,10 @@ sextBits 16 e = SExt (Trunc e :: Expr 'W16)
 sextBits n e  = let s = 2 ^ (n - 1) :: Integer
                 in Bin Sub (Bin Xor (Bin And e (k32 (2 ^ n - 1))) (k32 s)) (k32 s)
 
--- | The CPS operand names the mask: "i" (PRIMASK) or "f" (FAULTMASK).
-isF :: [C.Operand] -> Bool
-isF ops = or [ 'f' `elem` t | C.Raw t <- ops ]
-
-maskReg :: [C.Operand] -> R
-maskReg ops = r32 (if isF ops then "faultmask" else "primask")
+-- | The masks a cps names, each with its register and the name CMSIS has for
+-- it: one, both or none. (The a is of other profiles: M has no such mask.)
+masks :: [C.Operand] -> [(R, String)]
+masks ops = [ m | C.Raw t <- ops, c <- t, Just m <- [lookup c [('i', (r32 "primask", "irq")), ('f', (r32 "faultmask", "fault_irq"))]] ]
 
 -- | Bit n of a value.
 bitOf :: E -> Integer -> B
@@ -571,8 +569,8 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   -- CPSID/CPSIE change PRIMASK (i) or FAULTMASK (f): a value read from
   -- the mask before them must not be moved past them. The "?"-marked
   -- unknown value is hidden in the output but stops propagation.
-  (Mn.Cpsid, ops) -> [Intrinsic (if isF ops then "__disable_fault_irq()" else "__disable_irq()"), Set (maskReg ops) (Unk "1?")]
-  (Mn.Cpsie, ops) -> [Intrinsic (if isF ops then "__enable_fault_irq()" else "__enable_irq()"), Set (maskReg ops) (Unk "0?")]
+  (Mn.Cpsid, ops) -> concat [ [Intrinsic ("__disable_" ++ n ++ "()"), Set r (Unk "1?")] | (r, n) <- masks ops ]
+  (Mn.Cpsie, ops) -> concat [ [Intrinsic ("__enable_" ++ n ++ "()"), Set r (Unk "0?")] | (r, n) <- masks ops ]
   (Mn.Mrs, [C.Reg rd, C.Raw sr]) -> [Set (r32 rd) (rE sr)]
   (Mn.Msr, [C.Raw sr, C.Reg rn]) -> [Set (r32 sr) (rE rn)]
   (Mn.Dsb, _) -> [Intrinsic "__DSB()"]

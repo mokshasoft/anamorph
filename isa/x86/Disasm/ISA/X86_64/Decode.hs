@@ -22,6 +22,8 @@ module Disasm.ISA.X86_64.Decode
   , mnText
   , Op(..)
   , MemX(..)
+  , Seg(..)
+  , Base(..)
   , decode
   , formatD
   , regName
@@ -44,8 +46,18 @@ data MemX = MemX
   , mIdx   :: !(Maybe (Int, Int))
   , mDisp  :: !(Maybe Integer)
   , mRip   :: !(Maybe Word64)      -- ^ absolute address when rip-relative
-  , mSeg   :: !(Maybe String)
+  , mSeg   :: !Seg
   } deriving (Eq, Show)
+
+-- | The segment of a memory operand. In 64-bit mode cs, ds, es and ss start
+-- at 0: such a prefix is only text. fs and gs have a base, a register of
+-- its own, which is part of the address of every access ('addrOf' adds it;
+-- lea gives the offset in the segment).
+data Seg = Flat !(Maybe String) | Based !Base
+  deriving (Eq, Show)
+
+data Base = FS | GS
+  deriving (Eq, Show)
 
 data Op
   = R !Int !Int        -- ^ register number, size in bits (8: al..r15b incl. spl..dil)
@@ -143,11 +155,11 @@ data D = D
   } deriving (Eq, Show)
 
 data Pfx = Pfx
-  { p66 :: !Bool, pF2 :: !Bool, pF3 :: !Bool, pSeg :: !(Maybe String)
+  { p66 :: !Bool, pF2 :: !Bool, pF3 :: !Bool, pSeg :: !Seg
   , pRex :: !(Maybe Word8), pSegB :: !(Maybe Word8) }
 
 noPfx :: Pfx
-noPfx = Pfx False False False Nothing Nothing Nothing
+noPfx = Pfx False False False (Flat Nothing) Nothing Nothing
 
 -- | Decode the instruction at @addr@; @byteAt i@ is the byte at @addr + i@.
 decode :: Word64 -> (Int -> Maybe Word8) -> Maybe D
@@ -165,12 +177,12 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
             0x66 -> prefixes (i + 1) p { p66 = True }
             0xF2 -> prefixes (i + 1) p { pF2 = True }
             0xF3 -> prefixes (i + 1) p { pF3 = True }
-            0x2E -> prefixes (i + 1) p { pSeg = Just "cs", pSegB = Just x }
-            0x3E -> prefixes (i + 1) p { pSeg = Just "ds", pSegB = Just x }
-            0x26 -> prefixes (i + 1) p { pSeg = Just "es", pSegB = Just x }
-            0x36 -> prefixes (i + 1) p { pSeg = Just "ss", pSegB = Just x }
-            0x64 -> prefixes (i + 1) p { pSeg = Just "fs", pSegB = Just x }
-            0x65 -> prefixes (i + 1) p { pSeg = Just "gs", pSegB = Just x }
+            0x2E -> prefixes (i + 1) p { pSeg = Flat (Just "cs"), pSegB = Just x }
+            0x3E -> prefixes (i + 1) p { pSeg = Flat (Just "ds"), pSegB = Just x }
+            0x26 -> prefixes (i + 1) p { pSeg = Flat (Just "es"), pSegB = Just x }
+            0x36 -> prefixes (i + 1) p { pSeg = Flat (Just "ss"), pSegB = Just x }
+            0x64 -> prefixes (i + 1) p { pSeg = Based FS, pSegB = Just x }
+            0x65 -> prefixes (i + 1) p { pSeg = Based GS, pSegB = Just x }
             _ | x >= 0x40 && x <= 0x4F -> opcode (i + 1) p { pRex = Just x }
               | otherwise -> opcode i p
 
@@ -289,6 +301,8 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
       | op == 0x99 = mk p (case osz p of { 64 -> Cqo; 16 -> Cwd; _ -> Cdq }) [] i
       | op == 0xA8 = do { v <- s8 i; mk p Test [R 0 8, I v 8] (i + 1) }
       | op == 0xA9 = do { (v, n) <- immz p i; mk p Test [R 0 (osz p), I v (osz p)] (i + n) }
+      -- (movs reads through the segment the prefix names: not decoded)
+      | op `elem` [0xA4, 0xA5], Based _ <- pSeg p = Nothing
       | op `elem` [0xA4, 0xA5, 0xAA, 0xAB] =
           let s = if even op then 8 else osz p
               kw = sizeKw s
@@ -580,13 +594,14 @@ formatD d = unwords (dPfx d ++ [mnText (dMn d)]) ++ (if null (dOps d) then "" el
       One   -> "1"
       T a   -> showHex a ""
       S t   -> t
-      M m   -> sizeKw (mSize m) ++ maybe "" (++ ":") (mSeg m) ++ inner m
+      M m   -> sizeKw (mSize m) ++ maybe "" (++ ":") (segText (mSeg m)) ++ inner m
     inner m = case (mBase m, mIdx m, mRip m) of
       (_, _, Just _)          -> "[rip" ++ disp (mDisp m) ++ "]"
-      (Nothing, Nothing, _)   -> (if mSeg m == Nothing then "ds:" else "") ++ maybe "0x0" hex32 (mDisp m)
+      (Nothing, Nothing, _)   -> (if mSeg m == Flat Nothing then "ds:" else "") ++ maybe "0x0" hex32 (mDisp m)
       (b, ix, _) ->
         "[" ++ intercalate "+" ([regName 64 r | Just r <- [b]] ++ [regName 64 r ++ "*" ++ show sc | Just (r, sc) <- [ix]])
         ++ disp (mDisp m) ++ "]"
+    segText s = case s of { Flat t -> t; Based FS -> Just "fs"; Based GS -> Just "gs" }
     disp Nothing = ""
     disp (Just k) | k < 0     = "-" ++ hex (negate k)
                   | otherwise = "+" ++ hex k
