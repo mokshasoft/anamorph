@@ -962,6 +962,21 @@ module Sim (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd : W
       fold-go f entry bs2 (Fold.nd2 entry bs bs2 (mg-in entry (predMap bs) bs e) ND T) (Fold.conds2 entry bs bs2 (mg-in entry (predMap bs) bs e) ND T)
         (Fold.ms entry bs bs2 (mg-in entry (predMap bs) bs e) ND T (Fold.entry-not-b entry bs bs2 (mg-in entry (predMap bs) bs e) ND T) r)
 
-  -- foldConds: where the blocks have each their own start.
-  fold-sim : ∀ {entry bs σ e fin} → NoDupK bStart bs → CondsT bs → Runs bs entry σ e fin → Runs (foldConds entry bs) entry σ e fin
-  fold-sim {entry} {bs} ND T r = fold-go (More (fuelL bs Done)) entry bs ND T r
+  -- joinConds: where the blocks have each their own start.
+  join-sim : ∀ {entry bs σ e fin} → NoDupK bStart bs → CondsT bs → Runs bs entry σ e fin → Runs (joinConds entry bs) entry σ e fin
+  join-sim {entry} {bs} ND T r = fold-go (More (fuelL bs Done)) entry bs ND T r
+
+  -- And what it gives has too, and its conditions are of one bit.
+  mutual
+    inv-go : ∀ (f : Fuel) entry bs → NoDupK bStart bs → CondsT bs → NoDupK bStart (foldGo f entry bs) × CondsT (foldGo f entry bs)
+    inv-go Done     entry bs ND T = ND , T
+    inv-go (More f) entry bs ND T = inv-nx f entry bs ND T (mergeIn entry (predMap bs) bs) refl
+
+    inv-nx : ∀ (f : Fuel) entry bs → NoDupK bStart bs → CondsT bs → (mb : HP.Maybe (List Block)) → mergeIn entry (predMap bs) bs ≡ mb
+           → NoDupK bStart (foldNext f entry bs mb) × CondsT (foldNext f entry bs mb)
+    inv-nx f entry bs ND T HP.Nothing    e = ND , T
+    inv-nx f entry bs ND T (HP.Just bs2) e =
+      inv-go f entry bs2 (Fold.nd2 entry bs bs2 (mg-in entry (predMap bs) bs e) ND T) (Fold.conds2 entry bs bs2 (mg-in entry (predMap bs) bs e) ND T)
+
+  join-inv : ∀ entry bs → NoDupK bStart bs → CondsT bs → NoDupK bStart (joinConds entry bs) × CondsT (joinConds entry bs)
+  join-inv entry bs ND T = inv-go (More (fuelL bs Done)) entry bs ND T

@@ -26,6 +26,7 @@ open import Anamorph.IR.Cases using (uniq-in)
 open import Anamorph.Flow.Live using (byAddr; predMap)
 open import Anamorph.Flow.Control
 open import Anamorph.Flow.Prop.GraphSim using (found-in)
+open import Anamorph.Flow.Control.Value using (site-inv; module IsSite; valued-eq)
 open import Anamorph.Flow.Sem.Tails using (TargetIn; TargetsIn; tgt-trans; tgt-refl)
 open import Anamorph.Prim.Names using (AddrMap; emptyM; lookupM; memberM; insertM)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
@@ -345,5 +346,25 @@ mutual
   foldNext-tgt f entry bs (HM.Just bs2) e =
     tgt-trans (λ x t → inj₂ (mergeIn-ok entry (predMap bs) bs bs2 e x t)) (foldGo-tgt f entry bs2)
 
+join-tgt : ∀ entry bs → TargetsIn entry bs (joinConds entry bs)
+join-tgt entry bs = foldGo-tgt (More (fuelL bs Done)) entry bs
+
+-- A branch that is a value goes where its first side did.
+site-first : ∀ entry bm preds a t g e → siteT entry bm preds a t ≡ HM.Just (HT._,_ g e) → In g (succsOf t)
+site-first entry bm preds a t g e h = subst (λ q → In g (succsOf q)) (sym (IsSite.s-t (site-inv entry bm preds a t h))) in-here
+
+value-at : ∀ entry bs b → In b bs → (s : HM.Maybe (HT._×_ Integer Expr)) → siteT entry (byAddr bs) (predMap bs) (bStart b) (bTerm b) ≡ s
+         → ∀ x → In x (succsOf (endV (bTerm b) s)) → TargetIn bs x
+value-at entry bs b i HM.Nothing              e x j       = b , i , j
+value-at entry bs b i (HM.Just (HT._,_ g x₁)) e .g in-here = b , i , site-first entry (byAddr bs) (predMap bs) (bStart b) (bTerm b) g x₁ e
+value-at entry bs b i (HM.Just (HT._,_ g x₁)) e x (in-there ())
+
+values-tgt : ∀ entry bs → TargetsIn entry bs (values entry bs)
+values-tgt entry bs x (b′ , i , j) = inj₂ (go (in-map-inv (valueB entry (byAddr bs) (predMap bs)) b′ bs i) j)
+  where
+    go : Σ Block (λ b → In b bs × (b′ ≡ valueB entry (byAddr bs) (predMap bs) b)) → In x (succsOf (bTerm b′)) → TargetIn bs x
+    go (b , ib , refl) j = value-at entry bs b ib (siteT entry (byAddr bs) (predMap bs) (bStart b) (bTerm b)) refl x j
+
 conds-tgt : ∀ entry bs → TargetsIn entry bs (foldConds entry bs)
-conds-tgt entry bs = foldGo-tgt (More (fuelL bs Done)) entry bs
+conds-tgt entry bs =
+  subst (TargetsIn entry bs) (sym (valued-eq entry (joinConds entry bs))) (tgt-trans (tgt-trans (join-tgt entry bs) (values-tgt entry (joinConds entry bs))) (prune-tgt entry (values entry (joinConds entry bs))))

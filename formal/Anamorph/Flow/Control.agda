@@ -7,13 +7,14 @@
 -- core/Disasm/Decompile/Flow.hs as they were: a condition that is constant
 -- is no branch (constBranches), a jump to a block that only jumps goes on
 -- (threadJumps), a branch to a block that only branches is one condition
--- (foldConds), what no path reaches goes (pruneUnreachable), and a block's
+-- (joinConds) and one whose sides only say which was taken a value
+-- (values), what no path reaches goes (pruneUnreachable), and a block's
 -- end says what the order of the blocks no longer does (onward).
 --
 -- Where the Haskell needed a fixpoint by general recursion, the Agda has
 -- fuel that suffices, and what it gives is checked before it is used:
 -- pruneUnreachable keeps the blocks only where what it keeps is closed
--- under the successors (else all of them), and foldConds merges as many
+-- under the successors (else all of them), and joinConds merges as many
 -- times as there are blocks at most (each merge takes one away).
 module Anamorph.Flow.Control where
 
@@ -23,6 +24,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (bitsI; mod2I)
 open import Anamorph.IR.Simplify using (Fuel; Done; More; deep; notE; logicE)
 open import Anamorph.IR.Stmt
+open import Anamorph.C.Check using (negT)
 open import Anamorph.Flow.Live using (byAddr; predMap)
 open import Anamorph.Prim using (eqI)
 open import Anamorph.Prim.Names using (AddrMap; emptyM; lookupM; memberM; insertM)
@@ -280,6 +282,132 @@ mutual
 --
 -- c2 was computed from the state at the end of A (B is empty and its only
 -- predecessor is A), so evaluating it there is exact.
+joinConds : Integer → List Block → List Block
+joinConds entry bs = foldGo (More (fuelL bs Done)) entry bs
+{-# COMPILE AGDA2HS joinConds #-}
+
+-- ---------------------------------------------------------------------------
+-- A condition that is a value
+
+-- A block that only sets a register to 1 (True) or 0, and goes on to j.
+record Arm : Set where
+  no-eta-equality
+  pattern
+  constructor MkArm
+  field
+    armReg : Reg
+    armBit : Bool
+    armTo  : Integer
+open Arm public
+{-# COMPILE AGDA2HS Arm #-}
+
+bitOf : Expr → Maybe Bool
+bitOf (Const _ k) = if eqI k 1 then Just True else if eqI k 0 then Just False else Nothing
+bitOf _           = Nothing
+{-# COMPILE AGDA2HS bitOf #-}
+
+toOf : Term → Maybe Integer
+toOf (TFall n) = Just n
+toOf (TGoto n) = Just n
+toOf _         = Nothing
+{-# COMPILE AGDA2HS toOf #-}
+
+armWith : Reg → Maybe Bool → Maybe Integer → Maybe Arm
+armWith r (Just v) (Just j) = Just (MkArm r v j)
+armWith _ _        _        = Nothing
+{-# COMPILE AGDA2HS armWith #-}
+
+armS : List Stmt → Term → Maybe Arm
+armS (Assign r e ∷ []) t = armWith r (bitOf e) (toOf t)
+armS _                 _ = Nothing
+{-# COMPILE AGDA2HS armS #-}
+
+armOf : Maybe Block → Maybe Arm
+armOf Nothing  = Nothing
+armOf (Just b) = armS (bStmts b) (bTerm b)
+{-# COMPILE AGDA2HS armOf #-}
+
+-- The condition, as wide as the register.
+widen : W → Expr → Expr
+widen w c = if eqW w W1 then c else ZExt w c
+{-# COMPILE AGDA2HS widen #-}
+
+-- The value the two arms give, where they give one register 1 and 0 and go
+-- on to one place.
+valueE : Expr → Maybe Arm → Maybe Arm → Maybe Expr
+valueE c (Just (MkArm r v j)) (Just (MkArm q u k)) =
+  if regName r == regName q && eqW (regW r) (regW q) && eqI j k && not (v == u)
+    then Just (widen (regW r) (if v then c else negT c)) else Nothing
+valueE _ _ _ = Nothing
+{-# COMPILE AGDA2HS valueE #-}
+
+-- A's branch, if it is such a value, set in the block it branches to: one
+-- that only A reaches, and not the entry.
+siteT : Integer → AddrMap Block → AddrMap (List Integer) → Integer → Term → Maybe (Integer × Expr)
+siteT entry bm preds a (TIf c g n) =
+  if g /= entry && g /= n && lookupM g preds == Just (a ∷ [])
+    then fmap (λ e → (g , e)) (valueE c (armOf (lookupM g bm)) (armOf (lookupM n bm))) else Nothing
+siteT _ _ _ _ _ = Nothing
+{-# COMPILE AGDA2HS siteT #-}
+
+siteAt : Integer → AddrMap Block → AddrMap (List Integer) → Maybe Block → Maybe (Integer × Expr)
+siteAt _     _  _     Nothing  = Nothing
+siteAt entry bm preds (Just a) = siteT entry bm preds (bStart a) (bTerm a)
+{-# COMPILE AGDA2HS siteAt #-}
+
+endV : Term → Maybe (Integer × Expr) → Term
+endV t Nothing        = t
+endV _ (Just (g , _)) = TGoto g
+{-# COMPILE AGDA2HS endV #-}
+
+setV : Expr → List Stmt → List Stmt
+setV e (Assign r _ ∷ ss) = Assign r e ∷ ss
+setV _ ss                = ss
+{-# COMPILE AGDA2HS setV #-}
+
+-- (the block b, where the one block that reaches it has its value in b)
+stmtsV : Integer → List Stmt → Maybe (Integer × Expr) → List Stmt
+stmtsV _ ss Nothing        = ss
+stmtsV b ss (Just (g , e)) = if eqI g b then setV e ss else ss
+{-# COMPILE AGDA2HS stmtsV #-}
+
+onlyPred : Maybe (List Integer) → Maybe Integer
+onlyPred (Just (a ∷ [])) = Just a
+onlyPred _               = Nothing
+{-# COMPILE AGDA2HS onlyPred #-}
+
+predBlock : AddrMap Block → Maybe Integer → Maybe Block
+predBlock _  Nothing  = Nothing
+predBlock bm (Just a) = lookupM a bm
+{-# COMPILE AGDA2HS predBlock #-}
+
+valueB : Integer → AddrMap Block → AddrMap (List Integer) → Block → Block
+valueB entry bm preds b =
+  MkBlock (bStart b)
+          (stmtsV (bStart b) (bStmts b) (siteAt entry bm preds (predBlock bm (onlyPred (lookupM (bStart b) preds)))))
+          (endV (bTerm b) (siteT entry bm preds (bStart b) (bTerm b)))
+{-# COMPILE AGDA2HS valueB #-}
+
+-- A branch whose two sides only say whether it was taken is the condition's
+-- value:
+--
+--   A: if (c) goto X; Y: r = 0; goto J; X: r = 1; J:  =>  A: goto X; X: r = c; J:
+--
+-- It is set in X, where the run was given the 1, so a run cut after A is
+-- the same. Nothing else reaches X; Y may be reached from elsewhere.
+values : Integer → List Block → List Block
+values entry bs = map (valueB entry (byAddr bs) (predMap bs)) bs
+{-# COMPILE AGDA2HS values #-}
+
+-- Conditions joined, then those that are values, and without what is no
+-- longer reached.
+-- (Of a list that is there: of one not known yet Agda goes no further, and
+-- does not write the steps out in every type that says foldConds.)
+valued : Integer → List Block → List Block
+valued _     []       = []
+valued entry (b ∷ bs) = pruneUnreachable entry (values entry (b ∷ bs))
+{-# COMPILE AGDA2HS valued #-}
+
 foldConds : Integer → List Block → List Block
-foldConds entry bs = foldGo (More (fuelL bs Done)) entry bs
+foldConds entry bs = valued entry (joinConds entry bs)
 {-# COMPILE AGDA2HS foldConds #-}

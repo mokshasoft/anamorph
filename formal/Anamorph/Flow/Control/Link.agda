@@ -21,6 +21,7 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Control using (pruneUnreachable; constBranches; threadJumps; foldConds)
+open import Anamorph.Flow.Control.Value using (module Values)
 open import Anamorph.Flow.Control.Sim using (module Sim; CondsT)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 open import Anamorph.Prim.Names using (lookupM)
@@ -43,7 +44,7 @@ module ControlLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → Re
   thread-fun tv f T = one-world tv f _ (λ n o r → Sim.thread-sim cfg F (RFof tv) (PQ.callsAt n tv) FO T r)
 
   fold-fun : ∀ tv f → NoDupK bStart (fBlocks f) → CondsT (fBlocks f) → FunSim tv f (MkFunc (fEntry f) (foldConds (fEntry f) (fBlocks f)) (fRets f))
-  fold-fun tv f ND T = one-world tv f _ (λ n o r → Sim.fold-sim cfg F (RFof tv) (PQ.callsAt n tv) FO ND T r)
+  fold-fun tv f ND T = one-world tv f _ (λ n o r → Values.fold-sim cfg F (RFof tv) (PQ.callsAt n tv) FO ND T r)
 
   -- Each, of every function: the whole program.
   pruneF constF threadF foldF : Func → Func
