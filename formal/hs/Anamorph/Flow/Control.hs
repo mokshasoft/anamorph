@@ -1,14 +1,19 @@
 module Anamorph.Flow.Control where
 
+import           Anamorph.C.Check (negT)
 import           Anamorph.Flow.Live (byAddr, predMap)
 import           Anamorph.IR.EvalI (bitsI, mod2I)
 import           Anamorph.IR.Expr
   ( Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd, LOr)
+  , Reg(regName, regW)
+  , W(W1)
+  , eqW
   )
 import           Anamorph.IR.Simplify (Fuel(Done, More), deep, logicE, notE)
 import           Anamorph.IR.Stmt
   ( Block(MkBlock, bStart, bStmts, bTerm)
+  , Stmt(Assign)
   , Term(TEnd, TFall, TGoto, TIf, TRet, TSwitch)
   , mapCases
   , succsOf
@@ -231,6 +236,99 @@ foldNext :: Fuel -> Integer -> [Block] -> Maybe [Block] -> [Block]
 foldNext _ _ bs Nothing = bs
 foldNext f entry _ (Just bs2) = foldGo f entry bs2
 
+joinConds :: Integer -> [Block] -> [Block]
+joinConds entry bs = foldGo (More (fuelL bs Done)) entry bs
+
+data Arm = MkArm{armReg :: Reg, armBit :: Bool, armTo :: Integer}
+
+bitOf :: Expr -> Maybe Bool
+bitOf (Const _ k)
+  = if (==) k 1 then Just True else
+      if (==) k 0 then Just False else Nothing
+bitOf _ = Nothing
+
+toOf :: Term -> Maybe Integer
+toOf (TFall n) = Just n
+toOf (TGoto n) = Just n
+toOf _ = Nothing
+
+armWith :: Reg -> Maybe Bool -> Maybe Integer -> Maybe Arm
+armWith r (Just v) (Just j) = Just (MkArm r v j)
+armWith _ _ _ = Nothing
+
+armS :: [Stmt] -> Term -> Maybe Arm
+armS [Assign r e] t = armWith r (bitOf e) (toOf t)
+armS _ _ = Nothing
+
+armOf :: Maybe Block -> Maybe Arm
+armOf Nothing = Nothing
+armOf (Just b) = armS (bStmts b) (bTerm b)
+
+widen :: W -> Expr -> Expr
+widen w c = if eqW w W1 then c else ZExt w c
+
+valueE :: Expr -> Maybe Arm -> Maybe Arm -> Maybe Expr
+valueE c (Just (MkArm r v j)) (Just (MkArm q u k))
+  = if
+      (Prelude.==) (regName r) (regName q) &&
+        eqW (regW r) (regW q) && (==) j k && not ((Prelude.==) v u)
+      then Just (widen (regW r) (if v then c else negT c)) else Nothing
+valueE _ _ _ = Nothing
+
+siteT ::
+      Integer ->
+        AddrMap Block ->
+          AddrMap [Integer] -> Integer -> Term -> Maybe (Integer, Expr)
+siteT entry bm preds a (TIf c g n)
+  = if
+      g /= entry && g /= n && (Prelude.==) (lookupM g preds) (Just [a])
+      then
+      fmap (\ e -> (g, e))
+        (valueE c (armOf (lookupM g bm)) (armOf (lookupM n bm)))
+      else Nothing
+siteT _ _ _ _ _ = Nothing
+
+siteAt ::
+       Integer ->
+         AddrMap Block ->
+           AddrMap [Integer] -> Maybe Block -> Maybe (Integer, Expr)
+siteAt _ _ _ Nothing = Nothing
+siteAt entry bm preds (Just a)
+  = siteT entry bm preds (bStart a) (bTerm a)
+
+endV :: Term -> Maybe (Integer, Expr) -> Term
+endV t Nothing = t
+endV _ (Just (g, _)) = TGoto g
+
+setV :: Expr -> [Stmt] -> [Stmt]
+setV e (Assign r _ : ss) = Assign r e : ss
+setV _ ss = ss
+
+stmtsV :: Integer -> [Stmt] -> Maybe (Integer, Expr) -> [Stmt]
+stmtsV _ ss Nothing = ss
+stmtsV b ss (Just (g, e)) = if (==) g b then setV e ss else ss
+
+onlyPred :: Maybe [Integer] -> Maybe Integer
+onlyPred (Just [a]) = Just a
+onlyPred _ = Nothing
+
+predBlock :: AddrMap Block -> Maybe Integer -> Maybe Block
+predBlock _ Nothing = Nothing
+predBlock bm (Just a) = lookupM a bm
+
+valueB ::
+       Integer -> AddrMap Block -> AddrMap [Integer] -> Block -> Block
+valueB entry bm preds b
+  = MkBlock (bStart b)
+      (stmtsV (bStart b) (bStmts b)
+         (siteAt entry bm preds
+            (predBlock bm (onlyPred (lookupM (bStart b) preds)))))
+      (endV (bTerm b) (siteT entry bm preds (bStart b) (bTerm b)))
+
+values :: Integer -> [Block] -> [Block]
+values entry bs = map (valueB entry (byAddr bs) (predMap bs)) bs
+
 foldConds :: Integer -> [Block] -> [Block]
-foldConds entry bs = foldGo (More (fuelL bs Done)) entry bs
+foldConds entry bs
+  = pruneUnreachable entry (values entry (joinConds entry bs))
 
