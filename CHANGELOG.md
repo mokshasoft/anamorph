@@ -3,6 +3,18 @@
 One entry for each plan merged into `main`, newest first. Each plan's file in
 `plans/` says in full what it did and what it left.
 
+## Plan 0.20: the control structure of the C written
+
+- Guard clauses: `if (c) return x;`, and then the rest, where it was an
+  if/else. A return that several paths share is at each of them.
+- `return a && b;`, where an if set 1 or 0 (proved), and `return e;`, where a
+  variable was set first.
+- A `case` that returns does so itself.
+- Fewer gotos: code that one jump goes to is where the jump is, a loop in a
+  loop is one, and a branch does not jump past the code after the if.
+- ARM's division by a variable is `fw_udiv(a, b)` or `fw_sdiv(a, b)`, where it
+  was a choice around the division (proved).
+
 ## Plan 0.11: what use showed
 
 - Calls through a pointer: arguments on the stack are in C's order, each of
