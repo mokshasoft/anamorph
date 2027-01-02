@@ -10,45 +10,45 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-282 root causes. A row with two finders counts for the first, which found
+284 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 63, lift 67, pass 54, print 43, test 36, simp 6, build 9,
+By place: conv 65, lift 67, pass 54, print 43, test 36, simp 6, build 9,
 struct 4.
 
 By what found them: trip 71, random 48, cpu 22, prop 31, replace 27, read
-21, proof 24, survey 11, use 13, image 10, type 3, objdump 1.
+23, proof 24, survey 11, use 13, image 10, type 3, objdump 1.
 
-By kind: assume 77, missing 59, width 44, extent 30, name 20, order 14,
+By kind: assume 78, missing 60, width 44, extent 30, name 20, order 14,
 unknown 11, twice 9, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2, 0.27 6; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2, 0.27 8; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 88, all 96, Thumb-2 41, x86 39, Hexagon 31, ARMv7-A 10.
+By architecture: C28x 88, all 98, Thumb-2 41, x86 39, Hexagon 31, ARMv7-A 10.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 14 | 18 | 6 | 1 | 5 | 1 |  |  | 2 | 1 |  | 67 |
-| conv | 18 | 12 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 63 |
+| conv | 18 | 12 |  | 2 | 4 | 4 | 6 | 6 | 6 |  |  | 7 | 65 |
 | pass | 16 | 11 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 54 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
 | print | 8 | 4 |  | 12 | 3 | 7 |  | 3 | 3 |  |  | 3 | 43 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 10 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 36 |
-| all | 71 | 48 | 22 | 31 | 27 | 21 | 11 | 13 | 10 | 3 | 1 | 24 | 282 |
+| all | 71 | 48 | 22 | 31 | 27 | 23 | 11 | 13 | 10 | 3 | 1 | 24 | 284 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| missing | 20 | 14 | 1 | 7 | 5 | 5 | 1 | 3 | 2 |  |  | 1 | 59 |
-| assume | 14 | 10 | 9 | 5 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 77 |
+| missing | 20 | 14 | 1 | 7 | 5 | 6 | 1 | 3 | 2 |  |  | 1 | 60 |
+| assume | 14 | 10 | 9 | 5 | 10 | 9 | 2 | 2 | 3 |  |  | 14 | 78 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
 | extent | 10 | 8 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 30 |
 | name | 6 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 20 |
@@ -57,13 +57,13 @@ Kind and what found them:
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 2 |  |  | 2 |  |  |  | 1 |  |  | 2 | 9 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 71 | 48 | 22 | 31 | 27 | 21 | 11 | 13 | 10 | 3 | 1 | 24 | 282 |
+| all | 71 | 48 | 22 | 31 | 27 | 23 | 11 | 13 | 10 | 3 | 1 | 24 | 284 |
 
 What they say:
 
-- The lifters have 67, just ahead of what crosses a call (63):
+- The lifters have 67, just ahead of what crosses a call (65):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 179 of the 282 are in the generic part (all but `lift` and
+  rest, 181 of the 284 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
   replace) found 146. Each new one found many at once: x86-64 in 0.1, ARM
@@ -383,3 +383,5 @@ What they say:
 | print | all | random | assume | 0.11 | a function with several results returns a struct, and a call of it through a pointer was printed with a type of one result: C passes the address of a large struct as an argument, so the callee stored its results through another argument. Nothing said so. Where its address is a value anywhere it is printed as assembly (`Addressed.hs`). 1 of 32 builds of random programs on x86-64, no function of the two images |
 | print | all | trip | name | 0.27 | a register that C reads by an accessor was printed by its bare name, which C does not have, where what is read through it is given to a pointer variable (`p = *(T **)fs_base`; `msp` on Thumb-2): the text of a pointer's value (`peText`) did not go through the function that puts the accessors in. It takes that function as an argument now, and the renaming has no wildcard |
 | test | C28x | trip | name | 0.17 | `run_c28x.py` given a program twice (`fast.sh`'s two patterns both have `51_fnptr_chain.c`) ran it twice at a time in one directory, and the two took each other's files: a harness error now and then. Each is run once now, in `run.py` too. No type holds it: the programs are a list of paths in Python; the invariant is one directory for one run |
+| conv | all | read | assume | 0.27 | a function called by name with its result unused, and through a pointer with it used, lost the result: wrong C, with nothing said (18 of 28 builds of `63_called_both_ways`). Who is called through a pointer was known from the constants one instruction puts in a register; an address made by two (ARM's `movw` and `movt`), stored or passed without a register (x86's `mov [mem], imm`) was not seen. Every constant of a statement counts now but what a call names (`constantsIn`), before and after propagation |
+| conv | all | read | missing | 0.27 | a function that only a pointer reaches was not found where its address is stored without a register or made by two instructions: it was missing from the output. The same pattern as the one above, in `addressesIn` (`test/Found.hs`) |

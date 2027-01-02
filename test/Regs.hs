@@ -40,6 +40,7 @@ import           Disasm.IR
   , rmSplit
   )
 import qualified Disasm.IR.Typed as T
+import           Disasm.IR.Typed.Access (isAccessReg)
 import           Disasm.Registry (registry)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
@@ -99,7 +100,10 @@ propLow rm =
   in counterexample (show bad) (null bad)
 
 -- | Random units at a fixed address, decoded and lifted: every register
--- the statements name that the file has is at the file's width.
+-- the statements name is in the file, at the file's width. (But for the
+-- temporaries 'mkSemantics' makes, so that memory is read once.) One left
+-- out of the file would be a register no pass knows: no view of another, not
+-- kept or changed by a call, and no law here would look at it.
 propWidths :: Isa -> Semantics -> Property
 propWidths isa sem = forAll (vectorOf 8 (choose (0, unitMax))) $ \us ->
   case unitAt isa (image us) base of
@@ -110,8 +114,10 @@ propWidths isa sem = forAll (vectorOf 8 (choose (0, unitMax))) $ \us ->
                 | s <- ss, r <- T.stmtRegs s, Just f <- [M.lookup (T.someName r) (rmRegs (semRegs sem))]
                 , T.someBits r /= T.someBits f ]
           names = [ n | s <- ss, r <- T.stmtRegs s, let n = T.someName r, not (identifier n || rmVirtual (semRegs sem) n) ]
-      in counterexample (show insn ++ "\n  " ++ show ss ++ "\n  (name, lifted, file): " ++ show bad
-                         ++ "\n  not C identifiers: " ++ show names) (null bad && null names)
+          absent = [ n | s <- ss, r <- T.stmtRegs s, let n = T.someName r, M.notMember n (rmRegs (semRegs sem))
+                       , not (isAccessReg n) ]
+      in counterexample (show insn ++ "\n  " ++ show ss ++ "\n  (name, lifted, file): " ++ show bad ++ "\n  not in the file: " ++ show absent
+                         ++ "\n  not C identifiers: " ++ show names) (null bad && null names && null absent)
   where
     base = 0x1000 :: Word64
     unitMax :: Word16

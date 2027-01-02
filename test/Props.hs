@@ -97,6 +97,7 @@ import           Disasm.IR.Eval
   , wrap
   )
 import qualified Disasm.IR.Typed as T
+import           Found (foundTests)
 import           Functions (functionTests)
 import           FunctionsC28x (c28xFunctionTests)
 import           FunctionsX86 (x86FunctionTests)
@@ -192,6 +193,7 @@ partTests =
   , chipTests
   , c28xFunctionTests
   , passingTests
+  , foundTests
   , x86FunctionTests
   , notesTests
   , checksumTests
