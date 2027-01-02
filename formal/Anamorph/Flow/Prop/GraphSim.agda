@@ -37,7 +37,8 @@ open import Anamorph.IR.Equal.Views using (eqE-v)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
 import Anamorph.IR.Simplify.Value.Base as VB
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine; byAddr; predMap)
+open import Anamorph.Flow.Live using (predMap)
+open import Anamorph.Flow.Target using (byAddr; lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 import Anamorph.Flow.Live.Parts as LP
 open import Anamorph.Flow.Sem

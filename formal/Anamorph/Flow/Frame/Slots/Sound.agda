@@ -32,8 +32,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Prim.Names.Maps using (In)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs)
-open import Anamorph.Flow.FixCall using (params; isSlot)
+open import Anamorph.Flow.Target using (isSlot; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Frame.Sp using (SpCfg)

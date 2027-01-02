@@ -20,7 +20,7 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcParts; byAddr)
+open import Anamorph.Flow.Target using (byAddr; lcParts; LiveCfg)
 open import Anamorph.Flow.Sem using (World; St; regs; Floats; RegFile; module RegFile; Name; module RunCore; mach)
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; Next; goRet; goTo; goEnd; module Graph)

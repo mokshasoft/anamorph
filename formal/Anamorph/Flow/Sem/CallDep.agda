@@ -36,7 +36,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2--ˡ)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcOverlaps; lcParts)
+open import Anamorph.Flow.Target using (lcClobbers; lcOverlaps; lcParts; LiveCfg)
 open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; Event; ECall; storeAt; storeAt-same)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Prog

@@ -27,7 +27,7 @@ open import Anamorph.Example.Machine
 open import Anamorph.Example.Dse using (fits-ok; fitsB)
 open import Anamorph.Example.Stack using (gs16; gs256; incS; mainS)
 open import Anamorph.Example.StackCalls using (module Calls)
-open import Anamorph.Flow.FixCall using (isSlot)
+open import Anamorph.Flow.Target using (isSlot)
 open import Anamorph.Flow.Frame.Slots 8 True using (bytesOf; localAt; slotsRewrite)
 open import Anamorph.Flow.Frame.Slots.Types
 open import Anamorph.Flow.Pipeline.FrameModel using (elem→In)

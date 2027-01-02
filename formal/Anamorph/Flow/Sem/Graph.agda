@@ -20,7 +20,7 @@ open import Data.Integer.Base using (+_)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; byAddr)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Maps using (In)

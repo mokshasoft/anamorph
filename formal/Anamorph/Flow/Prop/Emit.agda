@@ -19,7 +19,7 @@ import Haskell.Prim.Maybe as HM
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Flow.Prop renaming (subst to substE)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws

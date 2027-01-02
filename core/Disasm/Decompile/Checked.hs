@@ -15,9 +15,9 @@ import qualified Anamorph.C.Check as K
 import qualified Anamorph.C.Cont as K (Cont(Kstop), Pos(At, Cnd), findLabel, next)
 import           Anamorph.C.Equal (eqPos)
 import qualified Anamorph.C.Tree as UT
-import qualified Anamorph.Flow.Live as U (byAddr)
+import qualified Anamorph.Flow.Target as U (byAddr)
+import qualified Anamorph.Fuel as U (Fuel(Done, More))
 import           Anamorph.IR.Equal (eqE)
-import qualified Anamorph.IR.Simplify as U (Fuel(Done, More))
 import qualified Anamorph.IR.Stmt as U
 import qualified Anamorph.Prim.Containers as U (lookupM)
 import qualified Data.Map.Strict as M

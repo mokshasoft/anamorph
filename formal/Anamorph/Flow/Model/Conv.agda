@@ -15,7 +15,7 @@ open import Haskell.Prelude hiding (Eq)
 open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong)
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Model
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcClobbers; lcParts)
+open import Anamorph.Flow.Target using (lcClobbers; lcOverlaps; lcParts; LiveCfg)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Data.Maybe.Base using () renaming (nothing to dnothing)
 open import Anamorph.Flow.Sem.Prog using (module Clob; SelfPart)

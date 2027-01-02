@@ -31,14 +31,14 @@ open import Anamorph.C.Check using (Tab; checkStruct)
 open import Anamorph.C.Check.Sound using (module Top)
 open import Anamorph.C.Sem using (module CSemCore)
 open import Anamorph.C.Tree using (CTree)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Pipeline.Frame using (Joins)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Compose using (Back; Good; Dones; Cuts)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph; module GraphCore)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
-open import Anamorph.IR.Simplify using (Fuel)
+open import Anamorph.Fuel using (Fuel)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Word using (mod2)

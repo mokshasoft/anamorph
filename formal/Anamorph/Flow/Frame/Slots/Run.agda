@@ -37,8 +37,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM; fromListM)
 open import Anamorph.Prim.Names.Laws using (_∉N_; eqS)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; in-rev; lookup-in; lookup-keyed; lookup-keyed-just; fmapM)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcSigs; byAddr)
-open import Anamorph.Flow.FixCall using (params; isSlot)
+open import Anamorph.Flow.Target using (byAddr; isSlot; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Prop using (mapTerm)
 open import Anamorph.Flow.Bound.Sound using (keys-trim)
 open import Anamorph.Flow.Sem

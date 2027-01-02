@@ -27,7 +27,7 @@ open import Anamorph.IR.Eval
 open import Anamorph.IR.Typing using (bits; _∶_; tReg)
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine)
+open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval

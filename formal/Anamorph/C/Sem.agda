@@ -28,7 +28,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.C.Tree
 open import Anamorph.C.Cont
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut)
 

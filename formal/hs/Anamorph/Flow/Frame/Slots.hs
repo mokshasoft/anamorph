@@ -3,7 +3,6 @@
 module Anamorph.Flow.Frame.Slots where
 
 import           Anamorph.Flow.Cases (typedE)
-import           Anamorph.Flow.FixCall (isSlot, nameOff)
 import           Anamorph.Flow.Frame.Slots.Types
   ( FrameIO(fiDead, fiGot, fiLeaves, fiOwn, fiStk)
   , ProgFn
@@ -19,9 +18,9 @@ import           Anamorph.Flow.Frame.Sp
   , sp0Name
   , sp0Of
   )
-import           Anamorph.Flow.Live (byAddr)
 import           Anamorph.Flow.Prop (mapTerm)
 import           Anamorph.Flow.Sep (keepOf)
+import           Anamorph.Flow.Target (byAddr, isSlot, nameOff)
 import           Anamorph.IR.EvalI (bitsI, mod2I, signedI)
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Or)

@@ -21,7 +21,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds)
 open import Anamorph.Flow.Control.Link using (module ControlLink)
 open import Anamorph.Flow.Control.Sim using (CondsT)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll)
+open import Anamorph.Flow.Target using (lcAll; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 open import Anamorph.Flow.Sem using (Floats; RegFile)

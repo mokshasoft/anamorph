@@ -27,7 +27,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Flow.Model using (entriesOf)
 open import Anamorph.Prim using (eqI; leI)
-open import Anamorph.Flow.FixCall using (isSlot)
+open import Anamorph.Flow.Target using (isSlot)
 open import Anamorph.Flow.Frame.Slots.Types using (ProgFn; FrameIO; fiStk)
 import Anamorph.Flow.Frame.Slots as S
 

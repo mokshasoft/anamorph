@@ -28,7 +28,7 @@ open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim using (addI)
 open import Anamorph.IR.EvalI.Closed using (FloatsAgree)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; lcClobbers; lcAll; partRegs; partsAt; lcSigs)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcMachine; lcOverlaps; lcParts; lcRegAt; lcSigs; lcSplit; LiveCfg; partRegs; partsAt)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)

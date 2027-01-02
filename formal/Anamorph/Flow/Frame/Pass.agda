@@ -29,7 +29,8 @@ module Anamorph.Flow.Frame.Pass (u : Integer) (dn : Bool) where
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; dse)
+open import Anamorph.Flow.Live using (dse)
+open import Anamorph.Flow.Target using (lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Frame.MemDse using (memDseB)
 open import Anamorph.Flow.Pipeline using (kept)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; spRewrite)

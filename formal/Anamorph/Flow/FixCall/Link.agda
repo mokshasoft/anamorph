@@ -13,13 +13,13 @@ open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcSigs)
+open import Anamorph.Flow.Target using (lcAll; lcSigs; LiveCfg; Sigs)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Data.Nat.Base using (ℕ)
-open import Anamorph.Flow.FixCall using (Sigs; fixBlocks)
+open import Anamorph.Flow.FixCall using (fixBlocks)
 open import Anamorph.Flow.FixCall.Sound using (module FixGraph; fixB)
 open import Anamorph.Flow.Sem.Tails using (TargetsIn)
 open import Anamorph.Flow.Pipeline.Targets using (map-blk)

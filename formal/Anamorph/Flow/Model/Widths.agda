@@ -28,11 +28,10 @@ open import Anamorph.Prim.Names.Laws using (&&-T; ||-T)
 import Haskell.Prim.Tuple as HT
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcRegAt)
+open import Anamorph.Flow.Target using (lcOverlaps; lcParts; lcRegAt; lcSplit; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (all-In)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Sem using (RegFile)
-open import Anamorph.Flow.Live using (lcSplit; lcParts; lcOverlaps)
 
 -- The table grows: a width it gave a name, it gives still.
 Mono : List Reg → List Reg → Set

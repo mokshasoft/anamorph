@@ -16,8 +16,9 @@ open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; sym)
 
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.IR.Expr
-open import Anamorph.IR.Simplify using (Done; Fuel; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (NameSet)
 open import Anamorph.Prim.Names.Laws using (if-F; if-T)

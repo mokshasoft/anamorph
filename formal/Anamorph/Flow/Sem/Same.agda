@@ -25,7 +25,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; cong;
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt hiding (module Reads)
 open import Anamorph.IR.Typing using (bits)
-open import Anamorph.Flow.Live using (LiveCfg; byAddr)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem; eval-same)
 open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut; module Graph)

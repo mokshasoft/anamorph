@@ -54,7 +54,9 @@ library formal
       Anamorph.Flow.Live
       Anamorph.Flow.Prop
       Anamorph.Flow.Sep
+      Anamorph.Flow.Target
       Anamorph.Flow.Webs
+      Anamorph.Fuel
       Anamorph.IR.Equal
       Anamorph.IR.EvalI
       Anamorph.IR.Expr

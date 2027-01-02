@@ -1,16 +1,7 @@
 module Anamorph.Flow.Cases where
 
 import           Anamorph.Flow.Control (fuelL)
-import           Anamorph.Flow.Live
-  ( LiveCfg(lcMachine, lcOverlaps)
-  , anyLive
-  , byAddr
-  , dseWith
-  , liveness
-  , startsOf
-  , succNeeds
-  , validLive
-  )
+import           Anamorph.Flow.Live (anyLive, dseWith, liveness, startsOf, succNeeds, validLive)
 import           Anamorph.Flow.Prop
   ( Bind(MkBind, bVal)
   , Env
@@ -21,6 +12,8 @@ import           Anamorph.Flow.Prop
   , regsOf
   , substWith
   )
+import           Anamorph.Flow.Target (LiveCfg(lcMachine, lcOverlaps), byAddr)
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.Equal (eqE)
 import           Anamorph.IR.EvalI (MachineI, bitsI, boolI, mod2I, nonzeroI, signedI)
 import           Anamorph.IR.Expr
@@ -34,7 +27,7 @@ import           Anamorph.IR.Expr
   , ltW
   , widthOf
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More), simplifyT, total)
+import           Anamorph.IR.Simplify (simplifyT, total)
 import           Anamorph.IR.Stmt
   ( Block(MkBlock, bStart, bStmts, bTerm)
   , Cases(MkCases)

@@ -30,9 +30,9 @@ open import Haskell.Data.Maybe using (isNothing)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Equal using (eqE)
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
-open import Anamorph.Flow.Live using (byAddr)
+open import Anamorph.Flow.Target using (byAddr)
 open import Anamorph.C.Tree
 open import Anamorph.C.Cont
 open import Anamorph.C.Equal

@@ -15,7 +15,8 @@ open import Data.Product.Base using (Σ; _,_; _×_)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcOverlaps; lcParts; lcSplit; lcRegAt; lcMachine; lcSigs; dse)
+open import Anamorph.Flow.Live using (dse)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcMachine; lcOverlaps; lcParts; lcRegAt; lcSigs; lcSplit; LiveCfg)
 open import Anamorph.Flow.Sem.CfgTr using (module CfgTr)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)

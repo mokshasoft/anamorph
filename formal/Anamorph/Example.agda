@@ -50,7 +50,7 @@ open import Anamorph.Flow.Sem.Compose using (backOf; same-end)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.Prim.Names.Maps using (lookup-all)

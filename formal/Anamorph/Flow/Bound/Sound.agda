@@ -54,6 +54,7 @@ import Anamorph.IR.Simplify.Value as V
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-id)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem

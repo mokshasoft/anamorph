@@ -17,64 +17,9 @@ module Anamorph.Flow.FixCall where
 open import Haskell.Prelude hiding (Eq)
 open import Anamorph.IR.EvalI using (bitsI; mod2I)
 
+open import Anamorph.Flow.Target using (Sigs; isSlot; params; sameReg; sigLookup)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-
--- A stack argument, or the callee's depth: given as annotated.
-isSlot : String → Bool
-isSlot n = n == "@sp" || take 4 n == "stk."
-{-# COMPILE AGDA2HS isSlot #-}
-
--- A slot argument's offset from the callee's entry stack pointer, from its
--- name (`stk.<hex>`, `stk.m<hex>` below it: Frame.hs's `stackArg` of
--- `slotName`, the convention's naming); the program's call rule reads it
--- (Sem.Prog's slotOffOf is this).
-hexDigit : Char → Maybe Integer
-hexDigit '0' = Just 0
-hexDigit '1' = Just 1
-hexDigit '2' = Just 2
-hexDigit '3' = Just 3
-hexDigit '4' = Just 4
-hexDigit '5' = Just 5
-hexDigit '6' = Just 6
-hexDigit '7' = Just 7
-hexDigit '8' = Just 8
-hexDigit '9' = Just 9
-hexDigit 'a' = Just 10
-hexDigit 'b' = Just 11
-hexDigit 'c' = Just 12
-hexDigit 'd' = Just 13
-hexDigit 'e' = Just 14
-hexDigit 'f' = Just 15
-hexDigit _   = Nothing
-{-# COMPILE AGDA2HS hexDigit #-}
-
-hexNum : Integer → List Char → Maybe Integer
-hexNum acc []       = Just acc
-hexNum acc (c ∷ cs) = maybe Nothing (λ d → hexNum (acc * 16 + d) cs) (hexDigit c)
-{-# COMPILE AGDA2HS hexNum #-}
-
--- the offset after the prefix
-offOf : List Char → Maybe Integer
-offOf ('m' ∷ d ∷ ds) = maybe Nothing (λ n → Just (negate n)) (hexNum 0 (d ∷ ds))
-offOf (d ∷ ds)       = hexNum 0 (d ∷ ds)
-offOf []             = Nothing
-{-# COMPILE AGDA2HS offOf #-}
-
--- (the prefix tested as isSlot tests it: a name with an offset is a slot's)
-nameOff : String → Maybe Integer
-nameOff n = if take 4 n == "stk." then offOf (drop 4 n) else Nothing
-{-# COMPILE AGDA2HS nameOff #-}
-
--- The same register: the name and the width.
-sameReg : Reg → Reg → Bool
-sameReg r s = regName r == regName s && eqW (regW r) (regW s)
-{-# COMPILE AGDA2HS sameReg #-}
-
--- A signature's parameters: its registers (no slot).
-params : List Reg → List Reg
-params ps = filter (λ p → not (isSlot (regName p))) ps
-{-# COMPILE AGDA2HS params #-}
 
 -- What the call gives a parameter: the annotated argument of its
 -- register, else the register.
@@ -93,17 +38,6 @@ needsFix : List Reg → List Arg → Bool
 needsFix ps args =
   not (all (λ a → elem (regName (argReg a)) (map regName (params ps))) args && length (params ps) == length args)
 {-# COMPILE AGDA2HS needsFix #-}
-
--- Each target's parameters, where it has a signature (a list of pairs:
--- the first of a key is its).
-Sigs : Set
-Sigs = List (Integer × List Reg)
-{-# COMPILE AGDA2HS Sigs #-}
-
-sigLookup : Integer → Sigs → Maybe (List Reg)
-sigLookup _ []             = Nothing
-sigLookup k ((j , v) ∷ rest) = if k == j then Just v else sigLookup k rest
-{-# COMPILE AGDA2HS sigLookup #-}
 
 -- The signature of a constant target, at its value.
 sigOfConst : Sigs → W → Integer → Maybe (List Reg)

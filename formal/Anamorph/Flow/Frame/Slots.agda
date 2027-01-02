@@ -34,11 +34,11 @@ open import Anamorph.IR.Stmt
 open import Anamorph.IR.EvalI using (bitsI; mod2I; signedI)
 open import Anamorph.Prim using (divI; modI; pow2; addI; subI; mulI; leI; ltI; eqI)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Prop using (regsOf; mapStmtE; mapTerm)
 open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; scShared; scSp; slotOff; sp0Name; sp0Of; constOf; mapE; regsIn)
-open import Anamorph.Flow.FixCall using (nameOff; isSlot)
 open import Anamorph.Prim.Names using (memberM)
 -- (the types: of no cell)
 open import Anamorph.Flow.Frame.Slots.Types public

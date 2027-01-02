@@ -19,7 +19,7 @@ import Haskell.Prim.Maybe as HM
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; lcParts)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcParts; LiveCfg)
 open import Anamorph.Flow.Pipeline using (Passes; psWebs; guardM; websTryWith; orKeep)
 open import Anamorph.Flow.Pipeline.Dse using (and-r)
 open import Anamorph.Flow.Rets using (retsKept)

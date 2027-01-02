@@ -29,6 +29,7 @@ open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.EvalI.Model using (hs)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
+open import Anamorph.Fuel
 open import Anamorph.IR.Simplify.Views
 open import Anamorph.IR.Simplify.Typing using (TM; truncTo-t; fold-t; simplifyT-t; simplifyNode-T; truncLow-t)
 open import Anamorph.Word using (mod2; sext; trunc)

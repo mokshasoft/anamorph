@@ -20,7 +20,7 @@ open import Anamorph.Example.Machine
 open import Anamorph.Example.Mid using (base)
 open import Anamorph.Flow.Fold using (FoldCfg; MkFoldCfg)
 open import Anamorph.Flow.Fold.FnOk using (module FoldChecks; foldB-ok)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll)
+open import Anamorph.Flow.Target using (lcAll; LiveCfg)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Sets using (Killed; killedBy)
 open import Anamorph.Flow.Model.Cfg using (liveCfgOf; names-prog; progFn)

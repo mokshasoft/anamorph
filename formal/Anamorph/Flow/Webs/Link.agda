@@ -27,7 +27,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcOverlaps; lcClobbers; lcSigs)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcOverlaps; lcSigs; LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile; module RegFile; Name)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Sem.Prog

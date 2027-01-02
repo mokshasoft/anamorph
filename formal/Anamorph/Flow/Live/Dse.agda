@@ -27,6 +27,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.Back

@@ -37,7 +37,8 @@ open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.Flow.Control.Sim using (CondsT)
 open import Anamorph.Flow.Fold using (FoldCfg; foldTemps)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcClobbers; dse; lcSigs)
+open import Anamorph.Flow.Live using (dse)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcSigs; LiveCfg; Sigs)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Pipeline
@@ -70,7 +71,6 @@ open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.Prop.Rel using (module Rels)
 import Anamorph.Prim.Names.NameMaps as NM
 import Haskell.Prim as HPr
-open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.FixCall.Link using (fixF; fix-tgt; module FixLink)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
 

@@ -17,6 +17,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; sym
 open import Anamorph.Flow.Cases using (casesOut; casesStep; checkTree; pureX; setTermAt; treeOf)
 open import Anamorph.Flow.Control using (closedUnder; pruneUnreachable; reached)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Keeps using (module Keep)
 open import Anamorph.Flow.Pipeline.Cases using (ReachFrom; r0; rs)
 open import Anamorph.IR.Expr

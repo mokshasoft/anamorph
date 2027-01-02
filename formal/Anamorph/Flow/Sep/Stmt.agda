@@ -42,7 +42,7 @@ open import Anamorph.Flow.Sep.Assign using (module Assigns)
 open import Anamorph.Flow.Sep.Call using (module Calls)
 open import Anamorph.Flow.Sep.Sync using (module Syncs; delsR-in)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Live using (LiveCfg; lcSigs)
+open import Anamorph.Flow.Target using (lcSigs; LiveCfg)
 open import Anamorph.Flow.FixCall using (paramRegsRd)
 open import Anamorph.Flow.Sem.Params using (params-same-at)
 open import Anamorph.Flow.Prop using (substWith; regsOf; mapStmtE)

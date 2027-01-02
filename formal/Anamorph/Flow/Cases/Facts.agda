@@ -23,6 +23,7 @@ open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Cases.Reached using (module Reached)
 open import Anamorph.Flow.Control using (pruneUnreachable)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Back using (ResRegsOf; module Back)
 open import Anamorph.Flow.Live.PartOf using (module UsedFacts; used-of)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; module PartsOK)

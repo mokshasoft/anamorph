@@ -18,10 +18,11 @@ import Haskell.Prelude as HP
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Simplify.Typing using (if-elim)
 open import Anamorph.IR.Cases using (uniq-in)
-open import Anamorph.Flow.Live using (anyLive; LiveCfg; dse; dseFrom; dseWith; liveness; validLive; byAddr; startsOf)
+open import Anamorph.Flow.Live using (anyLive; dse; dseFrom; dseWith; liveness; validLive; startsOf)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Bound using (boundStep; trimBlock; trimTerm; trimCases; trimArms; keepArm)
 open import Anamorph.Flow.Control using (pruneUnreachable)
 open import Anamorph.Flow.Control.Targets

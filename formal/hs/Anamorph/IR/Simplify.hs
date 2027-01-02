@@ -1,5 +1,6 @@
 module Anamorph.IR.Simplify where
 
+import           Anamorph.Fuel (Fuel(Done, More), dbl)
 import           Anamorph.IR.Equal (eqE)
 import           Anamorph.IR.EvalI (MachineI, bitsI, evalI, mod2I)
 import           Anamorph.IR.Expr
@@ -17,13 +18,6 @@ import           Anamorph.IR.Expr
   )
 import           Anamorph.Prim.GHC (bitLenI, divI, pow2)
 import           Data.Bits ((.&.), (.|.))
-
-data Fuel = Done
-          | More Fuel
-
-dbl :: Fuel -> Fuel
-dbl Done = Done
-dbl (More f) = More (More (dbl f))
 
 deep :: Fuel
 deep

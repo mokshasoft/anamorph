@@ -1,9 +1,11 @@
 module Anamorph.Flow.Sep where
 
 import           Anamorph.Flow.Control (fuelL)
-import           Anamorph.Flow.FixCall (Sigs, paramRegsRd)
+import           Anamorph.Flow.FixCall (paramRegsRd)
 import           Anamorph.Flow.Live (partRest)
 import           Anamorph.Flow.Prop (mapStmtE, mapTerm, nubI, regsOf, substWith)
+import           Anamorph.Flow.Target (Sigs)
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.EvalI (MachineI, bitsI)
 import           Anamorph.IR.Expr
   ( BinOp(And, Or)
@@ -12,7 +14,7 @@ import           Anamorph.IR.Expr
   , ShOp(Shl)
   , W(W8)
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More), cnst, resize, simplifyT)
+import           Anamorph.IR.Simplify (cnst, resize, simplifyT)
 import           Anamorph.IR.Stmt
   ( Block(MkBlock, bStart, bStmts, bTerm)
   , Conv(Own, Std)

@@ -15,6 +15,7 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; trans; subst
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
 

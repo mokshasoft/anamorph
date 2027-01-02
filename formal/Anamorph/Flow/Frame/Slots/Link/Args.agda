@@ -22,13 +22,12 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; cong
 open import Anamorph.IR.Expr
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Prim.Names.Laws using (eqS)
-open import Anamorph.Flow.FixCall using (isSlot; nameOff; offOf; params)
+open import Anamorph.Flow.Target using (isSlot; nameOff; offOf; params; sameReg)
 open import Anamorph.Flow.Sem using (slotRegs; slotVals; callRegs; callVals; paramVal)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 open import Anamorph.Flow.Sem.Params using (sl-if; slot-in)
 open import Anamorph.Flow.Sem.Prog using (depthOf; realArgs)
 open import Anamorph.Flow.Sem using (valOf)
-open import Anamorph.Flow.FixCall using (sameReg)
 import Haskell.Prim.Maybe as HMb
 open import Anamorph.Word using (mod2)
 open import Anamorph.IR.Typing using (bits)

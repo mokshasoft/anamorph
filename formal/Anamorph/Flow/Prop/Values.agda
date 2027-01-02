@@ -29,7 +29,7 @@ open import Anamorph.IR.Simplify.Typing using (eqW-sound; simplifyT-t)
 open import Anamorph.IR.Simplify.Value.Base using (run)
 import Anamorph.IR.Simplify.Value as V
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine)
+open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval

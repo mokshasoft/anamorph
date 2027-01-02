@@ -46,7 +46,7 @@ open import Anamorph.IR.EvalI.Model using (bitsI-ok)
 open import Haskell.Data.Maybe using (mapMaybe; isJust)
 open import Anamorph.Prim using (addI; eqI; leI)
 open import Anamorph.Word.Insert hiding (if-T; if-F)
-open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcSplit; lcParts; lcOverlaps; partsAt)
+open import Anamorph.Flow.Target using (lcOverlaps; lcParts; lcRegAt; lcSplit; LiveCfg; partsAt)
 open import Anamorph.Flow.Model
 open import Anamorph.Flow.Sem using (RegFile)
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool; if-T; if-F; ||-T; ∈-here; ∈-there; ∈-∷; ∉→¬∈; _∈N_; _∉N_)

@@ -18,7 +18,7 @@ import Data.Bool.Base as DB
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcCallRd; lcClobbers; lcOverlaps; lcSigs)
+open import Anamorph.Flow.Target using (lcAll; lcCallRd; lcClobbers; lcOverlaps; lcSigs; LiveCfg)
 open import Anamorph.Flow.Live.Sets using (Killed; killedBy)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)

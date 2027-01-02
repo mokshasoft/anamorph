@@ -29,7 +29,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; lookup-in)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem using (St; regs; Floats; RegFile; World; module Run; module RunCore; callGs; callGv; mach)
 open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)

@@ -24,7 +24,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcOverlaps; lcMachine; lcSigs)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile; module RegFile; regs; sigAt)
 open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
@@ -33,7 +33,6 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Tails using (TargetIn; TargetsIn; tgt-refl)
 open import Anamorph.Flow.Control.Targets using (SubT)
 open import Anamorph.Flow.Pipeline.Targets using (mapTerm-sub)
-open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Prop
   using (PropCfg; pcRegAt; keptFlag; propagateModes; propagateChecked; propagateAll; propGo; propNext; propagateBlock;
          modesReal; pcClobbers; pcVirtual; pcModesAtCalls; pcMachine; State; blockWith; blockFrom; endOut; keepAll; withSplits;

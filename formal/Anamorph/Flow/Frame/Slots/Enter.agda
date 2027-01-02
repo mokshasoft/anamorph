@@ -29,7 +29,7 @@ open import Anamorph.Flow.Sem using (storeAt)
 open import Anamorph.Flow.Sem.Prog using (putSlotsW; slotOffOf)
 open import Anamorph.Flow.Frame.Slots.Bytes cp using (byteN)
 open import Anamorph.Flow.Frame.Slots.Store cp dn using (puts-at; puts-miss; store-hb)
-open import Anamorph.Flow.FixCall using (nameOff)
+open import Anamorph.Flow.Target using (nameOff)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 import Haskell.Prim.Maybe as HM

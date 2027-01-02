@@ -24,7 +24,7 @@ open import Anamorph.C.Check using (condNext; nextC)
 open import Anamorph.C.Check.Reach using (Sil; sil0; sil+)
 open import Anamorph.C.Check.EvalLogic using (module Logic1)
 open import Anamorph.C.Sem
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (Final; fCut)
 

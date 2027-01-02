@@ -1,12 +1,14 @@
 module Anamorph.Flow.Control where
 
-import           Anamorph.Flow.Live (byAddr, predMap)
+import           Anamorph.Flow.Live (predMap)
+import           Anamorph.Flow.Target (byAddr)
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.EvalI (bitsI, mod2I)
 import           Anamorph.IR.Expr
   ( Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd, LOr)
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More), deep, logicE, notE)
+import           Anamorph.IR.Simplify (deep, logicE, notE)
 import           Anamorph.IR.Stmt
   ( Block(MkBlock, bStart, bStmts, bTerm)
   , Term(TEnd, TFall, TGoto, TIf, TRet, TSwitch)

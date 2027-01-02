@@ -23,7 +23,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
 open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames)

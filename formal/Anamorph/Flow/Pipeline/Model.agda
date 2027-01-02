@@ -32,7 +32,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; lcClobbers; lcAll; lcMachine)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcMachine; lcOverlaps; lcParts; lcRegAt; lcSplit; LiveCfg; Sigs)
 open import Anamorph.Flow.Floats using (guardI; floatsOf; floats-ok)
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
@@ -50,7 +50,6 @@ open import Anamorph.Prim.Names using (NameSet)
 open import Anamorph.Flow.Sem.CfgTr using (Names)
 open import Anamorph.Flow.Webs using (WebCfg)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
-open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.Pipeline.Sound using (module MidReal)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; flatOf; res-regs; progFn; midCfgOf; names-prog; fnSigs; mdRows; mdRegAt; mdMach; mdKept; mdSave; mdRegs; mdMachine; fnAll)
 open import Anamorph.Prim.Names using (memberN; AddrMap)

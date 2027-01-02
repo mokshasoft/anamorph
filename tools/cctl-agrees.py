@@ -239,7 +239,7 @@ def main():
               "open import Haskell.Prelude using (String; Either; Left; Right; _,_; Integer)",
               "import Haskell.Prelude as HP",
               "open import Data.String.Base using (toList)",
-              "open import Anamorph.IR.Simplify using (Fuel; Done; More)",
+              "open import Anamorph.Fuel using (Done; Fuel; More)",
               "open import Anamorph.C.Exec using (CSt)",
               "open import Anamorph.C.Run using (Ends; ERet; EEnd; EOut; EBad; EFuel)", "",
               "fuelN : ℕ → Fuel",

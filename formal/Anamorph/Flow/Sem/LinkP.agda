@@ -27,7 +27,7 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
+open import Anamorph.Flow.Target using (lcClobbers; LiveCfg)
 open import Anamorph.Flow.Sem using (World; done; cut; St; bytes; Floats; RegFile; Event; ECall; Name)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)

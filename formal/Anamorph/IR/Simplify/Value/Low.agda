@@ -33,6 +33,7 @@ open import Anamorph.IR.Equal.Sound using (eqE-sound)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.IR.Range using (widthOf-sound)
 open import Anamorph.IR.Simplify
+open import Anamorph.Fuel
 open import Anamorph.IR.Simplify.Views
 open import Anamorph.IR.Simplify.Typing using (TM)
 open import Anamorph.Prim using (leI; ltI)

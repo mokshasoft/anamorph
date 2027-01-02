@@ -14,7 +14,7 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Fold using (FoldCfg)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Pipeline
 open import Anamorph.Flow.Webs using (WebCfg)
 open import Anamorph.Prim.Names using (AddrMap)

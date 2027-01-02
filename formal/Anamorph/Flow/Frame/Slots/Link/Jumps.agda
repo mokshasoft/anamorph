@@ -29,7 +29,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Maps using (In; lookup-in)
-open import Anamorph.Flow.Live using (LiveCfg; byAddr)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Sem using (St; Floats; RegFile; World)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fOut; fRet; fEnd; fCut; goTo)
 open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn

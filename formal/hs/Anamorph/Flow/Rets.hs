@@ -1,6 +1,6 @@
 module Anamorph.Flow.Rets where
 
-import           Anamorph.Flow.Live (LiveCfg(lcParts))
+import           Anamorph.Flow.Target (LiveCfg(lcParts))
 import           Anamorph.IR.Expr (Reg(regName))
 import           Anamorph.IR.Stmt
   ( Arg(argReg)

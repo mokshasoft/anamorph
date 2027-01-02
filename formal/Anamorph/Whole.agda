@@ -24,12 +24,11 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcMachine; lcOverlaps; lcSigs)
+open import Anamorph.Flow.Target using (lcAll; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; scSp; scMachine; scOver)
 open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
-open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; done; cut)
 open import Anamorph.Flow.Sem.Prog
@@ -43,7 +42,7 @@ open import Anamorph.C.Printed using (FunP)
 open import Anamorph.C.Tree using (CTree)
 open import Anamorph.C.Whole using (module Whole)
 open import Anamorph.Flow.Pipeline.FrameWhole cp dn using (module FrameWhole)
-open import Anamorph.IR.Simplify using (Fuel)
+open import Anamorph.Fuel using (Fuel)
 
 module Lifted {F : Floats cp} {P : Proto} {E : Env cp}
   (cfg : LiveCfg) (RFof : ℕ → RegFile cfg) (FO : FloatsOK cfg F) (pd : pDown P ≡ dn)

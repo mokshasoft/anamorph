@@ -19,14 +19,13 @@ import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
 open import Anamorph.Example.Machine
-open import Anamorph.Flow.FixCall using (params)
+open import Anamorph.Flow.Target using (lcSigs; params)
 open import Anamorph.Flow.Frame.Slots.Types
 open import Anamorph.Flow.Frame.Sp using (SpCfg; MkSpCfg; SpAt; scOver)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Model.Cfg using (modelNames)
 open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)
-open import Anamorph.Flow.Live using (lcSigs)
 open import Anamorph.Flow.Sem using (sigAt)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr

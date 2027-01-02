@@ -27,7 +27,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2; modulus)
 open import Anamorph.Word.Laws using (mod2-<)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps)
+open import Anamorph.Flow.Target using (lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Name)
 open import Anamorph.Flow.Prop using (PropCfg; pcRegAt; keptFlag; flagVar)
 open import Anamorph.Flow.Prop.Rel using (module Rels)

@@ -1,7 +1,15 @@
 module Anamorph.Flow.Live where
 
-import           Anamorph.Flow.FixCall (Sigs, paramRegsRd)
-import           Anamorph.IR.EvalI (MachineI, bitsI)
+import           Anamorph.Flow.FixCall (paramRegsRd)
+import           Anamorph.Flow.Target
+  ( LiveCfg
+        ( lcAll, lcAtRet, lcCallRd, lcClobbers, lcDrop, lcIO, lcIoRead, lcMachine, lcOverlaps,
+          lcParts, lcRegAt, lcResults, lcRows, lcSigs, lcSplit )
+  , byAddr
+  , partsAt
+  )
+import           Anamorph.Fuel (Fuel(Done, More), dbl)
+import           Anamorph.IR.EvalI (bitsI)
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
   , Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
@@ -11,7 +19,7 @@ import           Anamorph.IR.Expr
   , W(W8)
   , eqW
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More), cnst, dbl, resize, simplifyT)
+import           Anamorph.IR.Simplify (cnst, resize, simplifyT)
 import           Anamorph.IR.Stmt
   ( Arg(argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)
@@ -50,16 +58,7 @@ import           Anamorph.Prim.Containers
   , unionsN
   )
 import           Anamorph.Prim.GHC (divI, pow2)
-import           Data.Maybe (isJust, isNothing, mapMaybe)
-
-data LiveCfg = MkLiveCfg{lcOverlaps :: String -> [String],
-                         lcParts :: String -> [String], lcSplit :: String -> [String],
-                         lcRows :: [String], lcRegAt :: String -> Maybe Reg,
-                         lcIO :: String -> Bool, lcIoRead :: Expr -> Bool,
-                         lcDrop :: Reg -> Expr -> Bool, lcClobbers :: Conv -> [String],
-                         lcAll :: NameSet, lcAtRet :: [Arg] -> NameSet,
-                         lcCallRd :: Expr -> NameSet, lcSigs :: Sigs,
-                         lcResults :: Expr -> NameSet -> [Reg], lcMachine :: MachineI}
+import           Data.Maybe (isJust, isNothing)
 
 countF :: [String] -> Fuel
 countF [] = Done
@@ -134,14 +133,6 @@ bitwise (SExt _ _) = False
 bitwise (Trunc _ _) = False
 bitwise (Sel _ _ _) = False
 bitwise (Unk _ _) = False
-
-partRegs :: LiveCfg -> Reg -> [Reg]
-partRegs cfg r = mapMaybe (lcRegAt cfg) (lcSplit cfg (regName r))
-
-partsAt :: LiveCfg -> Reg -> [(Integer, Reg)]
-partsAt cfg r
-  = zip (scanl (+) 0 (map (\ p -> bitsI (regW p)) (partRegs cfg r)))
-      (partRegs cfg r)
 
 lookupOff :: Integer -> [(Integer, Reg)] -> Maybe Reg
 lookupOff _ [] = Nothing
@@ -344,9 +335,6 @@ stepAll cfg n (s : ss) al = step cfg n s (stepAll cfg n ss al)
 backBlock :: LiveCfg -> NameSet -> [Stmt] -> ([Stmt], NameSet)
 backBlock cfg liveEnd ss
   = stepAll cfg (depth cfg) ss ([], expandLive cfg liveEnd)
-
-byAddr :: [Block] -> AddrMap Block
-byAddr bs = fromListM (map (\ b -> (bStart b, b)) bs)
 
 predMap :: [Block] -> AddrMap [Integer]
 predMap bs

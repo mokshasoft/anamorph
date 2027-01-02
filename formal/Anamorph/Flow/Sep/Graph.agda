@@ -43,7 +43,7 @@ open import Anamorph.Flow.Sep.End using (module Ends)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Graph
-open import Anamorph.Flow.Live using (byAddr; LiveCfg)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Prop using (regsOf; mapTerm; nubI; mapStmtE)
 open import Anamorph.Prim.Names.Laws using (if-T; if-F)
@@ -53,7 +53,7 @@ open import Anamorph.Flow.Prop.GraphSim using (go-succ; pred-nub)
 open import Anamorph.Prim.Names using (lookupM; emptyNM; fromListM; lookupNM; unionNM)
 open import Anamorph.Prim.Names.NameMaps using (lookup-union)
 open import Anamorph.Prim using (eqI)
-open import Anamorph.IR.Simplify using (Done; More)
+open import Anamorph.Fuel using (Done; More)
 open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-keyed; lookup-keyed-just; fmapM)
 

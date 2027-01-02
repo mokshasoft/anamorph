@@ -26,23 +26,14 @@ module Anamorph.IR.Simplify where
 
 open import Haskell.Prelude hiding (Eq)
 
+open import Anamorph.Fuel
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Equal
 open import Anamorph.IR.EvalI
 open import Anamorph.Prim
 
 -- ---------------------------------------------------------------------------
--- Fuel
-
-data Fuel : Set where
-  Done : Fuel
-  More : Fuel → Fuel
-{-# COMPILE AGDA2HS Fuel #-}
-
-dbl : Fuel → Fuel
-dbl Done     = Done
-dbl (More f) = More (More (dbl f))
-{-# COMPILE AGDA2HS dbl #-}
+-- How deep the simplifier may go (Fuel)
 
 -- | 1024 nested calls.
 deep : Fuel

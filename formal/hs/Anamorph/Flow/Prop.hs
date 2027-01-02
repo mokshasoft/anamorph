@@ -1,6 +1,8 @@
 module Anamorph.Flow.Prop where
 
-import           Anamorph.Flow.Live (byAddr, countF, predMap, visits)
+import           Anamorph.Flow.Live (countF, predMap, visits)
+import           Anamorph.Flow.Target (byAddr)
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.Equal (eqE)
 import           Anamorph.IR.EvalI (MachineI, bitsI)
 import           Anamorph.IR.Expr
@@ -9,7 +11,7 @@ import           Anamorph.IR.Expr
   , RelOp(Eq)
   , eqW
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More), cnst, simplifyT)
+import           Anamorph.IR.Simplify (cnst, simplifyT)
 import           Anamorph.IR.Stmt
   ( Arg(MkArg, argReg, argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)

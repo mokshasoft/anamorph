@@ -39,7 +39,7 @@ open import Anamorph.Word.Laws using (mod2-id)
 open import Anamorph.Word.Arith using (mod2-mod2)
 open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Halves
-open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcSplit; lcParts; partsAt)
+open import Anamorph.Flow.Target using (lcParts; lcRegAt; lcSplit; LiveCfg; partsAt)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Prop renaming (subst to substE)
 open import Anamorph.Flow.Prop.Rel

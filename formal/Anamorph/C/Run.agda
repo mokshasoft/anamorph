@@ -16,7 +16,7 @@ open import Haskell.Prelude hiding (Eq; _>>=_; foldr)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.C.Tree
 open import Anamorph.C.Cont
 

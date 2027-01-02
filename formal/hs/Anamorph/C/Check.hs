@@ -18,14 +18,14 @@ import           Anamorph.C.Tree
   , Label(Default, Is)
   , LoopKind(For)
   )
-import           Anamorph.Flow.Live (byAddr)
+import           Anamorph.Flow.Target (byAddr)
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.Equal (eqE)
 import           Anamorph.IR.Expr
   ( Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , LogOp(LAnd, LOr)
   , RelOp(Eq, FpIs, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More))
 import           Anamorph.IR.Stmt
   ( Arg
   , Block(bStmts, bTerm)

@@ -22,9 +22,11 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Equal using (eqE)
-open import Anamorph.IR.Simplify using (simplifyT; Fuel; Done; More)
+open import Anamorph.IR.Simplify using (simplifyT)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Flow.Prop using (substWith; hasMem; mapTerm; mapStmtE; regsOf; lengthI)
 open import Anamorph.Prim.Names

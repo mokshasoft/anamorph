@@ -19,7 +19,8 @@ open import Relation.Binary.PropositionalEquality using (subst; sym)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; dse)
+open import Anamorph.Flow.Live using (dse)
+open import Anamorph.Flow.Target using (lcAll; LiveCfg)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Link using (module DseLink)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)

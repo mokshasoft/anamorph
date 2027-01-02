@@ -26,7 +26,7 @@ open import Anamorph.IR.Typing using (bits; _∶_; tReg)
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-<)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps)
+open import Anamorph.Flow.Target using (lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop renaming (subst to substE)

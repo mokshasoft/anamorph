@@ -18,7 +18,7 @@ open import Data.Integer.Base using (+_)
 open import Relation.Binary.PropositionalEquality using (_≡_)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem using (World; done; cut; St; Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Sem.Prog

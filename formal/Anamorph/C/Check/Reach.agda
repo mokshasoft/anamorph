@@ -12,7 +12,7 @@ open import Haskell.Prelude hiding (Eq)
 open import Data.Product.Base using (Σ; proj₁; proj₂) renaming (_×_ to _⊗_; _,_ to _⸴_)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Prim.Names.Laws using (||-T)
 open import Anamorph.C.Tree
 open import Anamorph.C.Cont

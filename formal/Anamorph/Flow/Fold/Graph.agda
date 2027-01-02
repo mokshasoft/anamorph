@@ -37,8 +37,10 @@ open import Anamorph.IR.Stmt
 open import Data.Integer.Base using (+_)
 open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.IR.Typing using (_∶_)
-open import Anamorph.IR.Simplify using (isConst; Fuel; Done; More)
+open import Anamorph.IR.Simplify using (isConst)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Flow.Live hiding (goEnd)
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Sets using (Killed)
 open import Anamorph.Flow.Live.Agree using (Agree; agree; ok₁; ok₂) renaming (same to agS; mem to agM)

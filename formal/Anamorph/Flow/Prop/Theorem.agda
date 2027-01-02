@@ -14,7 +14,7 @@ open import Haskell.Prelude using (_≡_)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prelude as HP
 open import Anamorph.IR.Expr using (Reg; regName)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine)
+open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile; World)
 open import Anamorph.Flow.Prop using (PropCfg; pcRegAt; pcMachine)

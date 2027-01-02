@@ -46,10 +46,12 @@ open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.EvalI using (nonzeroI)
 open import Anamorph.IR.Cases using (case-in)
-open import Anamorph.IR.Simplify using (Fuel; More; total; simplifyT) renaming (Done to FDone)
+open import Anamorph.IR.Simplify using (total; simplifyT)
+open import Anamorph.Fuel using (Fuel; More) renaming (Done to FDone)
 open import Anamorph.IR.Simplify.Typing using (self)
 import Anamorph.IR.Simplify.Value.Logic as VL
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.Back

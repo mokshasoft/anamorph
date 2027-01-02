@@ -41,7 +41,7 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.IR.Eval using (module Meaning)
 import Data.Maybe.Base
 open import Haskell.Data.Maybe using (isJust)
-open import Anamorph.Flow.Live using (LiveCfg; byAddr)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
@@ -51,7 +51,7 @@ open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Live.Parts using (all-In)
 open import Anamorph.Flow.Prop.Seeds using (in-map′; in-map-inv′; NoDupK; nd-nil; nd-cons; UniqK; nodup-uniq; lookup-uniq; PredAt)
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Flow.Prop.GraphSim using (go-succ; found-in; found-at; pred-in)
 open import Anamorph.IR.Simplify.Typing using (notE-t; logicE-t)
 open import Anamorph.Flow.Prop using (nubI)

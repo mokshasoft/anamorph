@@ -16,7 +16,7 @@ open import Data.Product.Base using (_,_)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; sym)
 
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
+open import Anamorph.Flow.Target using (lcClobbers; LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; Name; RegFile)
 open import Anamorph.Flow.Sem.FactsB using (all-in; all-name)
 open import Anamorph.Flow.Sem.Prog

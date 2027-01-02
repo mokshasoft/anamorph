@@ -35,7 +35,8 @@ open import Anamorph.IR.EvalI.Closed using (ClosedAgree; floats-closed)
 open import Anamorph.Flow.Sep
 open import Anamorph.Flow.Sep.Rel
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Live using (partRest; LiveCfg)
+open import Anamorph.Flow.Live using (partRest)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Live.PartOf using (partRest-t; module Value)
 open import Anamorph.Flow.Prop using (substWith; regsOf)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; val; subst-t; module Values; ∈R-++ˡ; ∈R-++ʳ)

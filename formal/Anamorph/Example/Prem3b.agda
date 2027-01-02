@@ -19,7 +19,8 @@ open import Anamorph.Example.Lifted
 open import Anamorph.Example.Machine
 open import Anamorph.Flow.Frame.Slots 8 True using (slotsRewrite)
 open import Anamorph.Flow.Frame.Slots.Link.Defs 7 True using (module SlotsDefs)
-open import Anamorph.Flow.Live using (lcOverlaps; dse)
+open import Anamorph.Flow.Live using (dse)
+open import Anamorph.Flow.Target using (lcOverlaps)
 open import Anamorph.Flow.Pipeline using (kept)
 open import Anamorph.Flow.Pipeline.FrameSlots 7 True using (memWith)
 open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)

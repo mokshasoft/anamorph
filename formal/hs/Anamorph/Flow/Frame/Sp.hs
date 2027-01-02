@@ -1,8 +1,8 @@
 module Anamorph.Flow.Frame.Sp where
 
 import           Anamorph.Flow.Cases (typedE)
-import           Anamorph.Flow.Live (LiveCfg(lcClobbers, lcOverlaps), byAddr)
 import           Anamorph.Flow.Prop (mapStmtE, regsOf, substWith)
+import           Anamorph.Flow.Target (LiveCfg(lcClobbers, lcOverlaps), byAddr)
 import           Anamorph.IR.EvalI (MachineI, bitsI, mod2I, signedI)
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)

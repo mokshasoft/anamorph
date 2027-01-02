@@ -36,7 +36,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcOverlaps)
+open import Anamorph.Flow.Target using (byAddr; lcAll; lcClobbers; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Name; done)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Compose using (Back; EndKept; Good; Pass; same-end)
@@ -58,8 +58,6 @@ open import Relation.Binary.PropositionalEquality using (cong₂; subst₂)
 open import Anamorph.Flow.Prop using (notElem) renaming (Env to PEnv)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 import Anamorph.Prim.Names.NameMaps as NM
-open import Anamorph.Flow.Live using (lcMachine; byAddr; lcSigs)
-open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (World; sigAt)
 open import Anamorph.IR.Stmt using (Res; resVar)

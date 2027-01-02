@@ -38,6 +38,7 @@ open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.IR.EvalI.Model using (bitsI-ok)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
+open import Anamorph.Fuel
 open import Anamorph.IR.Simplify.Views
 open import Anamorph.IR.Simplify.Typing using (&&-l; TM; R; SR; cnst-t; eqW-sound; unnarrowed-T)
 open import Anamorph.Prim using (subI; negI; pow2)

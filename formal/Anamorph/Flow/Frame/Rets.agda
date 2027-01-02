@@ -17,8 +17,7 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcOverlaps)
-open import Anamorph.Flow.FixCall using (sameReg)
+open import Anamorph.Flow.Target using (lcOverlaps; lcRegAt; LiveCfg; sameReg)
 
 -- A register given its own value.
 selfArg : Reg → Arg

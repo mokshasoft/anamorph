@@ -2,9 +2,7 @@ module Anamorph.Flow.Fold where
 
 import           Anamorph.Flow.Control (fuelL)
 import           Anamorph.Flow.Live
-  ( LiveCfg(lcAll, lcAtRet, lcClobbers, lcMachine, lcOverlaps, lcParts, lcSplit)
-  , anyLive
-  , byAddr
+  ( anyLive
   , callExtra
   , dseWith
   , liveness
@@ -13,6 +11,11 @@ import           Anamorph.Flow.Live
   , validLive
   )
 import           Anamorph.Flow.Prop (hasMem, lengthI, mapStmtE, mapTerm, regsOf, substWith)
+import           Anamorph.Flow.Target
+  ( LiveCfg(lcAll, lcAtRet, lcClobbers, lcMachine, lcOverlaps, lcParts, lcSplit)
+  , byAddr
+  )
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.Equal (eqE)
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Fp, Mul, Or, SDiv, SMod, SMulHi, Sub, UDiv, UMod, UMulHi, Xor)
@@ -21,7 +24,7 @@ import           Anamorph.IR.Expr
   , eqW
   , widthOf
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More), simplifyT)
+import           Anamorph.IR.Simplify (simplifyT)
 import           Anamorph.IR.Stmt
   ( Block(MkBlock, bStart, bStmts, bTerm)
   , Conv(Own, Std)

@@ -378,6 +378,7 @@ module {modname} where
 open import Haskell.Prelude hiding (Eq)
 open import Agda.Builtin.Equality using (_≡_; refl)
 
+open import Anamorph.Fuel
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Equal
 open import Anamorph.IR.EvalI

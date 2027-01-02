@@ -23,7 +23,7 @@ open import Data.Integer.Base using (+_)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names.Maps using (In)
-open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcSplit; lcParts; lcOverlaps)
+open import Anamorph.Flow.Target using (lcOverlaps; lcParts; lcRegAt; lcSplit; LiveCfg)
 open import Anamorph.Flow.Sem using (Floats)
 open import Anamorph.Flow.Sem.Prog using (Func; Proto; pDown; Env; Conv)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)

@@ -27,10 +27,12 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.IR.EvalI using (MachineI; bitsI; mod2I; signedI; boolI; nonzeroI)
-open import Anamorph.IR.Simplify using (Fuel; Done; More; total; simplifyT)
+open import Anamorph.IR.Simplify using (total; simplifyT)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Prim using (eqI; ltI; leI; addI; subI; pow2; divI)
 open import Anamorph.Prim.Names
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Prop using (hasMem; hasUnk; exprSize; Env; Bind; MkBind; bVal; bReg; lookupE; substWith; regsOf)
 open import Anamorph.Flow.Control using (fuelL)
 

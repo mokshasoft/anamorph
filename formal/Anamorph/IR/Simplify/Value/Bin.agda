@@ -30,6 +30,7 @@ open import Anamorph.IR.Typing
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.IR.Simplify
+open import Anamorph.Fuel
   using (Fuel; Done; More; bin; binAdd; binSub; binMul; binAnd; binOr; binXor; sel; notE;
          rZeroR; rZeroL; rOneR; rOneL; rMulZeroR; rMulZeroL; rMulMulR; rMulMulL; rAllOnes; rMask;
          rSubSelf; rSelf; rXorSelf; rUModL; rUModR; rSModL; rSModR; rAddConst; rAddAdd; rAddSub;

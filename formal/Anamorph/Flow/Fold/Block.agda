@@ -30,8 +30,9 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.Range using (range)
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcCallRd; lcClobbers; anyLive)
+open import Anamorph.Fuel using (Done; Fuel; More)
+open import Anamorph.Flow.Live using (anyLive)
+open import Anamorph.Flow.Target using (lcCallRd; lcClobbers; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Live.Sets using (Killed)
 open import Anamorph.Flow.Live.Agree using (Agree; agree; ok₁; ok₂) renaming (same to agS; mem to agM)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)

@@ -32,12 +32,12 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.IR.Equal.Sound using (eqE-sound)
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Prim.Names.Laws using (||-T)
-open import Anamorph.Flow.Live using (LiveCfg; byAddr)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Cases.Conds using (elem-in; in-elem)
 open import Anamorph.IR.Cases using (case-in)
 open import Anamorph.Flow.Sem

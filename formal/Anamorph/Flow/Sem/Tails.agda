@@ -23,7 +23,7 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; byAddr)
+open import Anamorph.Flow.Target using (byAddr; lcClobbers; LiveCfg)
 open import Anamorph.Flow.Sem using (World; Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Graph using (Final; fOut; module Graph)
 open import Anamorph.Flow.Sem.Prog

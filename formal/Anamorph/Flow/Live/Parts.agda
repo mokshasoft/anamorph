@@ -36,6 +36,7 @@ open import Anamorph.IR.Simplify using (simplifyT)
 open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.PartOf using (partOf-t; used-of; UsedFacts; used-facts; module Value)

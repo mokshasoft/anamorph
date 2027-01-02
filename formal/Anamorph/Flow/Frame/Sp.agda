@@ -31,6 +31,7 @@ open import Anamorph.IR.Simplify using (simplifyT)
 open import Anamorph.Prim using (addI; subI)
 open import Anamorph.Prim.Names
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Prop using (substWith; regsOf; mapStmtE; mapTerm)
 open import Anamorph.Flow.Cases using (typedE)
 

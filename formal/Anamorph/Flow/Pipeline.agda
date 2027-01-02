@@ -16,7 +16,8 @@ module Anamorph.Flow.Pipeline where
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; dse)
+open import Anamorph.Flow.Live using (dse)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Sep using (SepCfg; separate)
 open import Anamorph.Flow.Fold using (FoldCfg; foldTemps)

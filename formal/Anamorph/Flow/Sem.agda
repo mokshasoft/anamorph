@@ -46,8 +46,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcSplit; lcRegAt; partsAt; lcSigs)
-open import Anamorph.Flow.FixCall using (isSlot; sameReg; params; Sigs; sigLookup)
+open import Anamorph.Flow.Target using (isSlot; lcOverlaps; lcParts; lcRegAt; lcSigs; lcSplit; LiveCfg; params; partsAt; sameReg; sigLookup; Sigs)
 open import Data.Empty using (⊥)
 import Haskell.Prim.Maybe as HMb
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)

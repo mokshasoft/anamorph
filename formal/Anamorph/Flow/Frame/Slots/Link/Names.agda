@@ -36,18 +36,16 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM; memberN)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; eqS; eqS-refl; ∈-here; ||-T)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcParts; lcClobbers; lcSigs)
+open import Anamorph.Flow.Target using (isSlot; lcClobbers; lcOverlaps; lcParts; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
 open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
-open import Anamorph.Flow.FixCall using (params; isSlot)
 open import Anamorph.Flow.Model using (Rows; rowNames; overlapsOf; partsOf; viewOf; viewParts; clobbersOf; without; keepOne; convOwn; convKeeps) renaming (apart to apartM)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames; mdRows; mdSave; mdRegs; mdMach; mdKept)
 open import Anamorph.Flow.Frame.Slots.Ints cp dn using (all-in)
 open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
 open import Anamorph.Flow.Frame.Slots.Link.Comp cp dn using (module SlotsComp; nt-F)
-open import Anamorph.Flow.Live using (lcOverlaps)
 
 -- ---------------------------------------------------------------------------
 -- Lists of names

@@ -32,6 +32,7 @@ open import Anamorph.IR.EvalI.Model using (mod2I-okW; hs)
 open import Anamorph.IR.EvalI.Closed using (ClosedAgree; closed-of)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
+open import Anamorph.Fuel
 open import Anamorph.IR.Simplify.Views
 open import Anamorph.Word.Laws using (mod2-<)
 open import Anamorph.Prim

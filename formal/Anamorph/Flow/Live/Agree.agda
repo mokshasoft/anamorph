@@ -19,7 +19,8 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; tra
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Flow.Target
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names

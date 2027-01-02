@@ -62,6 +62,7 @@ open import Anamorph.Word.Laws using (mod2-id; mod2-<; widen; mod2-signed)
 open import Anamorph.Word.Arith using () renaming (mod2-mod2 to mod2-idem)
 open import Anamorph.Word.Ring using (addAdd; subSub)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem)
@@ -86,7 +87,6 @@ open import Anamorph.Prim.Names.NameMaps using (look-other; look-same; lookup-in
 open import Anamorph.Flow.Frame.Sp
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-trans; sl-args; eval-len)
 open import Anamorph.Flow.Sem.Params using (sl-call; sl-len; callRegs-snoc; callVals-snoc)
-open import Anamorph.Flow.FixCall using (params; isSlot)
 import Data.Bool.Base as DB
 import Data.List.Base as L
 

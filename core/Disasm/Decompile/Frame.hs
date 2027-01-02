@@ -28,7 +28,7 @@ import qualified Anamorph.Flow.Frame.Rets as AR
 import qualified Anamorph.Flow.Frame.Slots as AS
 import qualified Anamorph.Flow.Frame.Slots.Types as AT
 import qualified Anamorph.Flow.Frame.Sp as A
-import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine))
+import qualified Anamorph.Flow.Target as L (LiveCfg(lcDrop, lcMachine))
 import qualified Anamorph.IR.Expr as AE (Expr(MemE), Reg(MkReg, regName), W(W16, W32, W64, W8))
 import qualified Anamorph.IR.Stmt as US (Block(bStart, bStmts, bTerm), namesE, succsOf)
 import           Data.List (nub, sort, sortOn, tails)

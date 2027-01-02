@@ -43,7 +43,7 @@ open import Anamorph.IR.Simplify.Typing using (eqW-sound; simplifyT-t; cnst-t)
 open import Anamorph.IR.Simplify.Value.Base using (run)
 import Anamorph.IR.Simplify.Value as V
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (lcSigs; LiveCfg; lcMachine; lcOverlaps; byAddr)
+open import Anamorph.Flow.Target using (byAddr; lcMachine; lcOverlaps; lcSigs; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval

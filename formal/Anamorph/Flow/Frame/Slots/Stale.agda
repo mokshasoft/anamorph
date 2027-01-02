@@ -18,7 +18,7 @@ module Anamorph.Flow.Frame.Slots.Stale (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; List; []; _∷_)
 open import Data.Maybe.Base using (Maybe; just; nothing; _>>=_; map)
-open import Anamorph.Flow.FixCall using (params; isSlot)
+open import Anamorph.Flow.Target using (byAddr; isSlot; lcSigs; LiveCfg; params)
 open import Data.Unit.Base using (⊤; tt)
 open import Data.Product.Base using (Σ; _×_; _,_; proj₁; proj₂)
 open import Data.Nat.Base as ℕ using (ℕ)
@@ -117,9 +117,7 @@ module StaleE (F : Floats cp) (Ok : (Name → ℤ) → Set) (g : ℕ → Bool) w
     ev-eq (Unk w t)     A = refl
 
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; module Run; module RunCore; callGs; callGv; callVals-cong; sigAt; Event)
-open import Anamorph.Flow.Live using (lcSigs)
 import Haskell.Prim.Maybe as HMb
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Frame.Slots.Store cp dn using (puts-at; puts-miss; store-hb)
@@ -129,7 +127,6 @@ import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Data.List.Base as DL
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Flow.Live using (byAddr)
 
 -- What the run must give, said of it (of the run only: the link states
 -- it before it has the calls' simulations).

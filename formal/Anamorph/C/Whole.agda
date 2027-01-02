@@ -36,13 +36,13 @@ open import Anamorph.C.Exec using (CSt)
 open import Anamorph.C.Link using (module CProg; module StructLink)
 open import Anamorph.C.Printed
 open import Anamorph.C.Tree using (CTree)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Pipeline.Frame using (Joins)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Compose using (Back; Good; Dones; Cuts; SameEnd)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
-open import Anamorph.IR.Simplify using (Fuel)
+open import Anamorph.Fuel using (Fuel)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
 

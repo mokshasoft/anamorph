@@ -21,9 +21,11 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (bitsI; mod2I)
-open import Anamorph.IR.Simplify using (Fuel; Done; More; deep; notE; logicE)
+open import Anamorph.IR.Simplify using (deep; notE; logicE)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (byAddr; predMap)
+open import Anamorph.Flow.Live using (predMap)
+open import Anamorph.Flow.Target using (byAddr)
 open import Anamorph.Prim using (eqI)
 open import Anamorph.Prim.Names using (AddrMap; emptyM; lookupM; memberM; insertM)
 

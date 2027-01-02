@@ -31,7 +31,7 @@ open import Anamorph.IR.Eval
 open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.Stmt using (namesE)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop

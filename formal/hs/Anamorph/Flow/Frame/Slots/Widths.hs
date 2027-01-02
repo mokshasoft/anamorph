@@ -1,8 +1,8 @@
 module Anamorph.Flow.Frame.Slots.Widths where
 
-import           Anamorph.Flow.FixCall (Sigs, isSlot)
 import           Anamorph.Flow.Frame.Slots.Types (Region, rgVar)
 import           Anamorph.Flow.Frame.Sp (sp0Name)
+import           Anamorph.Flow.Target (Sigs, isSlot)
 import           Anamorph.IR.Expr (Expr(RegE), Reg(regName))
 import           Anamorph.IR.Stmt (Block(MkBlock), Stmt(Assign), Term(TEnd))
 

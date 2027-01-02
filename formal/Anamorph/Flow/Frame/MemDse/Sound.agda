@@ -39,7 +39,7 @@ open import Anamorph.IR.Equal.Sound using (eqE-sound)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Prop using (hasMem)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcAll; byAddr)
+open import Anamorph.Flow.Target using (byAddr; lcAll; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (eval-same)

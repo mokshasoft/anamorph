@@ -21,7 +21,7 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcCallRd; lcOverlaps)
+open import Anamorph.Flow.Target using (lcAll; lcCallRd; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (St; regs; bytes; Floats; RegFile; module RegFile; Name)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)

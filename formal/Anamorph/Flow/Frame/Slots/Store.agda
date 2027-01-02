@@ -49,7 +49,7 @@ open import Anamorph.Word.Insert using (insert; ins-mid; ins-hi; ltb-t; if-T; if
 open import Anamorph.Prim using (eqI; subI; pow2)
 open import Anamorph.Prim.Names.Laws using (_∉N_; eqS; neqS)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps)
+open import Anamorph.Flow.Target using (lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Sep using (keepOf)
 open import Anamorph.Flow.Sep.Join using (keepN; keep-nat; sub1)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; mach; Floats; RegFile; Name; storeAt; putByte; putByte-cong)

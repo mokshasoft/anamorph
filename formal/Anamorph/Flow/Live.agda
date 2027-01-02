@@ -30,34 +30,14 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (MachineI; bitsI)
-open import Anamorph.Flow.FixCall using (paramRegsRd; Sigs)
-open import Anamorph.IR.Simplify using (simplifyT; cnst; resize; Fuel; Done; More; dbl)
+open import Anamorph.Flow.FixCall using (paramRegsRd)
+open import Anamorph.Flow.Target
+open import Anamorph.IR.Simplify using (simplifyT; cnst; resize)
+open import Anamorph.Fuel using (dbl; Done; Fuel; More)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (addI; divI; pow2; eqI; leI)
 open import Anamorph.Prim.Names
 open import Haskell.Data.Maybe using (isJust; isNothing; mapMaybe)
-
-record LiveCfg : Set where
-  no-eta-equality
-  constructor MkLiveCfg
-  field
-    lcOverlaps : String → List String   -- ^ rmOverlaps
-    lcParts    : String → List String   -- ^ rmParts: what writing it wholly overwrites
-    lcSplit    : String → List String   -- ^ rmSplit: the parts that exactly make it up
-    lcRows     : List String            -- ^ the wholes of the views, in order
-    lcRegAt    : String → Maybe Reg     -- ^ rmRegs
-    lcIO       : String → Bool          -- ^ rmIO: a control register
-    lcIoRead   : Expr → Bool            -- ^ ioRead of the expression lowered
-    lcDrop     : Reg → Expr → Bool      -- ^ a dead write the pass may drop (framePass: frame addresses only)
-    lcClobbers : Conv → List String     -- ^ callClobbers
-    lcAll      : NameSet                -- ^ "everything": unknown code reads this
-    lcAtRet    : List Arg → NameSet     -- ^ live at a return
-    lcCallRd   : Expr → NameSet         -- ^ more a call to this target reads
-    lcSigs     : Sigs     -- ^ each target's parameters, where it has a signature
-    lcResults  : Expr → NameSet → List Reg  -- ^ results of a call used afterwards
-    lcMachine  : MachineI               -- ^ the simplifier's
-open LiveCfg public
-{-# COMPILE AGDA2HS LiveCfg #-}
 
 -- ---------------------------------------------------------------------------
 -- A register that is exactly a pair of halves is live as its halves
@@ -152,15 +132,6 @@ bitwise (Trunc _ _)   = False
 bitwise (Sel _ _ _)   = False
 bitwise (Unk _ _)     = False
 {-# COMPILE AGDA2HS bitwise #-}
-
--- The parts that make up a register, each with its lowest bit.
-partRegs : LiveCfg → Reg → List Reg
-partRegs cfg r = mapMaybe (lcRegAt cfg) (lcSplit cfg (regName r))
-{-# COMPILE AGDA2HS partRegs #-}
-
-partsAt : LiveCfg → Reg → List (Integer × Reg)
-partsAt cfg r = zip (scanl addI 0 (map (λ p → bitsI (regW p)) (partRegs cfg r))) (partRegs cfg r)
-{-# COMPILE AGDA2HS partsAt #-}
 
 lookupOff : Integer → List (Integer × Reg) → Maybe Reg
 lookupOff _ []             = Nothing
@@ -356,10 +327,6 @@ backBlock cfg liveEnd ss = stepAll cfg (depth cfg) ss ([] , expandLive cfg liveE
 
 -- ---------------------------------------------------------------------------
 -- Every block
-
-byAddr : List Block → AddrMap Block
-byAddr bs = fromListM (map (λ b → (bStart b , b)) bs)
-{-# COMPILE AGDA2HS byAddr #-}
 
 predMap : List Block → AddrMap (List Integer)
 predMap bs = fromListWithM _++_ (concatMap (λ b → map (λ s → (s , bStart b ∷ [])) (succsOf (bTerm b))) bs)

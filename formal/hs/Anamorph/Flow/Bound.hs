@@ -1,8 +1,8 @@
 module Anamorph.Flow.Bound where
 
 import           Anamorph.Flow.Cases (inRange, knownAll, setsR, substR, typedE)
-import           Anamorph.Flow.Live (LiveCfg(lcMachine))
 import           Anamorph.Flow.Prop (Env, substWith)
+import           Anamorph.Flow.Target (LiveCfg(lcMachine))
 import           Anamorph.IR.EvalI (MachineI, bitsI, mod2I, nonzeroI)
 import           Anamorph.IR.Expr
   ( Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)

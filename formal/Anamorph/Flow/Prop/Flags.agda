@@ -25,7 +25,7 @@ import Haskell.Prelude as HP
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop renaming (subst to substE)
@@ -35,8 +35,7 @@ open import Anamorph.Flow.Prop.Copy
 open import Anamorph.Flow.Prop.Emit using (Suf; copyDone-suf; before-suf; befores-suf)
 open import Anamorph.Flow.Prop.Values
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
-open import Anamorph.Flow.Live using (lcMachine)
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Haskell.Data.Maybe using (fromMaybe)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws

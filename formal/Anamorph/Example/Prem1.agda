@@ -21,7 +21,7 @@ open import Anamorph.Example.Dse
 open import Anamorph.Example.Lifted
 open import Anamorph.Example.Machine
 open import Anamorph.Flow.Frame.Sp.Sound using (module SpRels)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
+open import Anamorph.Flow.Target using (lcClobbers; LiveCfg)
 open import Anamorph.Flow.Model.Conv using (module Kept)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Pipeline.Dse using (module DseStage)

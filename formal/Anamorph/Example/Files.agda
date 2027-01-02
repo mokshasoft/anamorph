@@ -18,7 +18,7 @@ open import Anamorph.Example.Dse using (fits-ok; fitsB)
 open import Anamorph.Example.Lifted
 open import Anamorph.Example.Machine
 open import Anamorph.Example.Mid
-open import Anamorph.Flow.Live using (lcClobbers)
+open import Anamorph.Flow.Target using (lcClobbers)
 open import Anamorph.Flow.Model using (convKeeps; convOwn)
 open import Anamorph.Flow.Model.Cfg using (mdKept)
 open import Anamorph.Flow.Pipeline.FrameMid using (module FrameMid)

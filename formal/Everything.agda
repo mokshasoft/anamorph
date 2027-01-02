@@ -36,6 +36,8 @@ import Anamorph.IR.Range
 import Anamorph.Prim.Names
 import Anamorph.IR.Stmt
 import Anamorph.Flow.Live
+import Anamorph.Flow.Target
+import Anamorph.Fuel
 import Anamorph.Flow.Prop
 import Anamorph.Flow.Prop.Subst
 import Anamorph.Flow.Prop.Rel

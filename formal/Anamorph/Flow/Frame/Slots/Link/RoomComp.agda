@@ -37,11 +37,10 @@ open import Anamorph.Prim using (leI)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (isSlot; LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)
 open import Anamorph.Flow.Frame.Sp using (SpCfg)
-open import Anamorph.Flow.FixCall using (isSlot)
 open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
 import Anamorph.Flow.Frame.Slots.Room as SR
 open import Anamorph.Flow.Frame.Slots.Ints cp dn using (&&-l; &&-r; all-in)

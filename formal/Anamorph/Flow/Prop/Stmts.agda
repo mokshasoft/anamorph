@@ -31,8 +31,8 @@ open import Anamorph.IR.Simplify using (cnst)
 open import Anamorph.Word using (mod2)
 open import Anamorph.IR.Simplify.Typing using (cnst-t)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcMachine; lcSigs)
-import Anamorph.Flow.FixCall as FX
+open import Anamorph.Flow.Target using (lcMachine; lcOverlaps; lcSigs; LiveCfg)
+import Anamorph.Flow.Target as FT
 open import Anamorph.Flow.Sem.Params using (callRegs-in; ParamOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem
@@ -386,7 +386,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
       c-fresh : ∀ c rs n → ResOK rs → Fresh n → elem n (changedOf pc c rs) ≡ False
       -- a signature's parameters: real names (not virtual), not names
       -- propagation makes (the model's registers)
-      c-sigs  : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → MP.In p (FX.params ps) → (pcVirtual pc (regName p) ≡ False) × (Fresh (regName p) → HP.⊥)
+      c-sigs  : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → MP.In p (FT.params ps) → (pcVirtual pc (regName p) ≡ False) × (Fresh (regName p) → HP.⊥)
   open CallOK public
 
   -- The results set after a call leave a name it does not change, and a

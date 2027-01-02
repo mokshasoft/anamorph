@@ -30,7 +30,7 @@ open import Anamorph.C.Exec using (CSt)
 open import Anamorph.C.Link using (module CProg)
 open import Anamorph.C.Steps
 open import Anamorph.C.Tree using (CTree)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr

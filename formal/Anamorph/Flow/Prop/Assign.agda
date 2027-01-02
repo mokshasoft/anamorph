@@ -27,7 +27,7 @@ open import Anamorph.IR.Typing using (bits; _∶_; tReg)
 open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; lcMachine; lcRegAt; lcSplit; lcParts)
+open import Anamorph.Flow.Target using (lcMachine; lcOverlaps; lcParts; lcRegAt; lcSplit; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval

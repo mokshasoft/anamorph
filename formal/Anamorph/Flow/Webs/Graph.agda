@@ -36,7 +36,7 @@ open import Anamorph.IR.Stmt hiding (module Reads)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; byAddr)
+open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem)

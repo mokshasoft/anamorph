@@ -24,7 +24,7 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; trans; cong
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcAtRet; lcOverlaps)
+open import Anamorph.Flow.Target using (lcAll; lcAtRet; lcClobbers; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Prim.Names.Maps using (fmapM)
 open import Data.Nat.Base using (ℕ)

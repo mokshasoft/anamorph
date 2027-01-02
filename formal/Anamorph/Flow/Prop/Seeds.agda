@@ -22,7 +22,7 @@ open import Haskell.Data.Maybe using (mapMaybe)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (byAddr)
+open import Anamorph.Flow.Target using (byAddr)
 open import Anamorph.Flow.Prop renaming (subst to substE)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F; T≢F; ||-T)

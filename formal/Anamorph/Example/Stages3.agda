@@ -19,7 +19,7 @@ open import Anamorph.Example.Machine
 open import Anamorph.Example.Prop using (one)
 open import Anamorph.Example.Stages
 open import Anamorph.Flow.Cases.Facts using (GivesS; reach-facts)
-open import Anamorph.Flow.Live using (lcClobbers)
+open import Anamorph.Flow.Target using (lcClobbers)
 open import Anamorph.Flow.Pipeline.Cases using (module CasesStage)
 open import Anamorph.Flow.Pipeline.Fold using (module FoldStage)
 open import Anamorph.Flow.Sem.FactsB using (all-in; blocksB-ok)

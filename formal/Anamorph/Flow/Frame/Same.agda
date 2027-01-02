@@ -24,8 +24,7 @@ open import Haskell.Data.Maybe using (fromMaybe)
 open import Anamorph.Prim.Names using (lookupM; lookupNM)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcRegAt; lcOverlaps; lcClobbers)
-open import Anamorph.Flow.FixCall using (sameReg)
+open import Anamorph.Flow.Target using (lcClobbers; lcOverlaps; lcRegAt; LiveCfg; sameReg)
 open import Anamorph.Flow.Frame.Rets using (ownReg; apartFrom; termApart; annOk; annWith; retsAnn)
 
 -- (lists)

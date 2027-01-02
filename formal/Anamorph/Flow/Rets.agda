@@ -15,7 +15,7 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcParts)
+open import Anamorph.Flow.Target using (lcParts; LiveCfg)
 
 -- A name some register of a return wholly covers (a register is among
 -- its parts).

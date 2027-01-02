@@ -1,8 +1,6 @@
 module Anamorph.Flow.Model.Cfg where
 
-import           Anamorph.Flow.FixCall (Sigs)
 import           Anamorph.Flow.Fold (FoldCfg(MkFoldCfg))
-import           Anamorph.Flow.Live (LiveCfg(MkLiveCfg))
 import           Anamorph.Flow.Model
   ( Rows
   , clobbersOf
@@ -16,6 +14,7 @@ import           Anamorph.Flow.Model
   )
 import           Anamorph.Flow.Pipeline (MidCfg(MkMidCfg))
 import           Anamorph.Flow.Sep (SepCfg)
+import           Anamorph.Flow.Target (LiveCfg(MkLiveCfg), Sigs)
 import           Anamorph.IR.EvalI (MachineI)
 import           Anamorph.IR.Expr (Expr, Reg(regName))
 import           Anamorph.IR.Stmt (Arg, Block)

@@ -22,6 +22,7 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)

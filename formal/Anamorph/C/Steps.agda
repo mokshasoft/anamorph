@@ -26,7 +26,7 @@ import Haskell.Prim.Maybe as HM
 open import Anamorph.C.Cont
 open import Anamorph.C.Sem using (⟪_,_⟫; module CSemCore)
 open import Anamorph.C.Tree
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut)
 open import Anamorph.IR.Expr

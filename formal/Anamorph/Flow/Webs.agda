@@ -31,13 +31,13 @@ module Anamorph.Flow.Webs where
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
-open import Anamorph.Flow.FixCall using (paramRegsRd; Sigs)
+open import Anamorph.Flow.FixCall using (paramRegsRd)
+open import Anamorph.Flow.Target using (byAddr; Sigs)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (eqI; addI)
 open import Anamorph.Prim.Names
 open import Haskell.Data.Maybe using (fromMaybe)
-open import Anamorph.Flow.Live using (byAddr)
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Flow.Control using (fuelL)
 
 -- ---------------------------------------------------------------------------

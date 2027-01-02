@@ -40,7 +40,6 @@ module Disasm.Decompile.Program
   , paramsOf
   ) where
 
-import           Anamorph.Flow.FixCall (isSlot)
 import qualified Anamorph.Flow.Frame.Slots as AS (outTargets, progSlotsOk, reachedOk)
 import qualified Anamorph.Flow.Frame.Slots.Room as AR (frameTab, progRoomOk)
 import qualified Anamorph.Flow.Frame.Slots.Widths as AW
@@ -50,6 +49,7 @@ import qualified Anamorph.Flow.Frame.Slots.Widths as AW
   , sigsIn
   )
 import qualified Anamorph.Flow.Model.Cfg as AC (modelNames)
+import           Anamorph.Flow.Target (isSlot)
 import qualified Anamorph.IR.Expr as UE (Reg)
 import           Data.Bits ((.|.))
 import           Data.List (nub, sortOn)

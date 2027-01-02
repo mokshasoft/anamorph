@@ -14,8 +14,8 @@ module Disasm.Decompile.RunC
 
 import qualified Anamorph.C.Cont as K (Cont(Kstop), Pos(At))
 import qualified Anamorph.C.Run as K
+import qualified Anamorph.Fuel as U (Fuel(Done, More))
 import qualified Anamorph.IR.Expr as U
-import qualified Anamorph.IR.Simplify as U (Fuel(Done, More))
 import qualified Anamorph.IR.Stmt as U
 import           Disasm.Decompile.Bridge (argB, exprB, stmtB)
 import           Disasm.Decompile.Checked (treeU)

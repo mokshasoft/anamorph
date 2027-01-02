@@ -18,7 +18,7 @@ open import Data.Nat.Base using (ℕ)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll)
+open import Anamorph.Flow.Target using (lcAll; lcOverlaps; LiveCfg)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
@@ -31,7 +31,6 @@ open import Anamorph.Flow.Bound using (boundStep)
 open import Anamorph.Flow.Bound.Sound using (module BoundSound)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
 open import Anamorph.Flow.Sem using (Name)
-open import Anamorph.Flow.Live using (lcOverlaps)
 open import Data.Integer.Base using (+_)
 import Data.Bool.Base as DB
 import Haskell.Prim.Maybe as HM

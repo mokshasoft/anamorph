@@ -35,7 +35,7 @@ open import Anamorph.IR.Simplify.Typing using (eqW-sound; simplifyT-t; self)
 open import Anamorph.IR.Simplify.Value.Base using (run)
 import Anamorph.IR.Simplify.Value as V
 open import Anamorph.Word using (mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine; lcOverlaps)
+open import Anamorph.Flow.Target using (lcMachine; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Sem

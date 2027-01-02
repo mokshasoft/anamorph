@@ -15,7 +15,7 @@ open import Data.Product.Base using (Σ; _,_; _×_)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll)
+open import Anamorph.Flow.Target using (lcAll; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Live.Dse using (module Dse; Match)
@@ -31,7 +31,6 @@ open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Prim.Names.Maps using (In)
 open import Anamorph.Prim.Names using (lookupM)
 open import Anamorph.Flow.Sem using (Name; module RegFile)
-open import Anamorph.Flow.Live using (lcOverlaps)
 open import Data.Integer.Base using (+_)
 import Data.Bool.Base as DB
 import Haskell.Prim.Tuple as HT

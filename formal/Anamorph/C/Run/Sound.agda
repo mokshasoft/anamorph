@@ -22,8 +22,8 @@ open import Relation.Binary.PropositionalEquality using (subst; sym; cong)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Fuel using (Done; Fuel; More)
+open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut)
 open import Anamorph.C.Tree

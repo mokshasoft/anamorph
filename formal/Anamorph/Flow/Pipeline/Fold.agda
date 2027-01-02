@@ -23,7 +23,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Fold using (FoldCfg; fcLive; foldTemps)
 open import Anamorph.Flow.Fold.Graph using (module FoldGraph)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcCallRd)
+open import Anamorph.Flow.Target using (lcAll; lcCallRd; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Pipeline using (choose; kept)
 open import Anamorph.Flow.Pipeline.Dse using (choose-sim; and-r)

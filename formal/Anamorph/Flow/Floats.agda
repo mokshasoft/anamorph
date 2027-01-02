@@ -28,7 +28,7 @@ open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-<)
 open import Anamorph.Word.Arith using (mod2-mod2)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine)
+open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; St; mach)
 

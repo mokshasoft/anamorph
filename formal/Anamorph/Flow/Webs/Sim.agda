@@ -36,7 +36,7 @@ open import Anamorph.IR.Range using (range)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-<; mod2-id)
-open import Anamorph.Flow.Live using (LiveCfg; byAddr; lcSigs)
+open import Anamorph.Flow.Target using (byAddr; lcSigs; LiveCfg)
 open import Anamorph.Flow.FixCall using (paramRegsRd)
 open import Anamorph.Flow.Sem.Params using (params-same-at)
 open import Anamorph.Flow.Sem

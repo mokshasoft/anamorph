@@ -42,6 +42,7 @@ open import Anamorph.IR.Simplify using (cnst; resize)
 open import Anamorph.IR.Simplify.Typing using (cnst-t; resize-t; eqW-sound; ifT)
 open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Sem
 open import Anamorph.Prim using (eqI; divI; pow2)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)

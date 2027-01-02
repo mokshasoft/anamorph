@@ -23,7 +23,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; sym
 
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine)
+open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile; mach)
 open import Anamorph.Flow.Sem.FactsB using (all-in)

@@ -19,7 +19,7 @@ open import Anamorph.Example.Dse
 open import Anamorph.Example.Lifted
 open import Anamorph.Example.Machine
 open import Anamorph.Example.Mid
-open import Anamorph.Flow.Live using (lcAll; lcClobbers)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Model using (convOwn; convKeeps)
 open import Anamorph.Flow.Pipeline.Model using (in-clob)

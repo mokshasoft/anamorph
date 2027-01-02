@@ -1,7 +1,6 @@
 module Anamorph.Flow.Frame.Rets where
 
-import           Anamorph.Flow.FixCall (sameReg)
-import           Anamorph.Flow.Live (LiveCfg(lcOverlaps, lcRegAt))
+import           Anamorph.Flow.Target (LiveCfg(lcOverlaps, lcRegAt), sameReg)
 import           Anamorph.IR.Expr (Expr(RegE), Reg(regName))
 import           Anamorph.IR.Stmt
   ( Arg(MkArg, argReg)

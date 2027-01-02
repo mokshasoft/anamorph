@@ -14,7 +14,7 @@ open import Data.Unit.Base using (tt)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcParts)
+open import Anamorph.Flow.Target using (lcAll; lcParts; LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink

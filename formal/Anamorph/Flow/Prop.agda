@@ -22,9 +22,11 @@ open import Haskell.Data.Maybe using (isJust; fromMaybe; mapMaybe)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.IR.EvalI using (MachineI; bitsI)
-open import Anamorph.IR.Simplify using (simplifyT; cnst; Fuel; Done; More)
+open import Anamorph.IR.Simplify using (simplifyT; cnst)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (visits; countF; byAddr; predMap)
+open import Anamorph.Flow.Live using (visits; countF; predMap)
+open import Anamorph.Flow.Target using (byAddr)
 open import Anamorph.Prim using (addI; subI; mulI; divI; modI; pow2; eqI; ltI; leI)
 open import Anamorph.Prim.Names
 

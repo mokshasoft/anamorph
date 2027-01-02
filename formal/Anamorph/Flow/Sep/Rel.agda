@@ -36,7 +36,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt using (Conv; Std; Own)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Flow.Sep
-open import Anamorph.Flow.Live using (LiveCfg; lcSigs)
+open import Anamorph.Flow.Target using (lcSigs; LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)

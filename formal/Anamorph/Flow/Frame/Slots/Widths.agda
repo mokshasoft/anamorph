@@ -14,7 +14,7 @@ open import Haskell.Prelude
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Frame.Slots.Types using (Region; rgVar)
-open import Anamorph.Flow.FixCall using (Sigs; isSlot)
+open import Anamorph.Flow.Target using (isSlot; Sigs)
 open import Anamorph.Flow.Frame.Sp using (sp0Name)
 
 -- each region's variable, written with itself

@@ -1,15 +1,15 @@
 module Anamorph.Flow.Webs where
 
 import           Anamorph.Flow.Control (fuelL)
-import           Anamorph.Flow.FixCall (Sigs, paramRegsRd)
-import           Anamorph.Flow.Live (byAddr)
+import           Anamorph.Flow.FixCall (paramRegsRd)
+import           Anamorph.Flow.Target (Sigs, byAddr)
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.Expr
   ( Expr(Bin, Const, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, Unk, ZExt)
   , Reg(MkReg, regName, regW)
   , W
   , eqW
   )
-import           Anamorph.IR.Simplify (Fuel(Done, More))
 import           Anamorph.IR.Stmt
   ( Arg(MkArg, argReg, argVal)
   , Block(MkBlock, bStart, bStmts, bTerm)

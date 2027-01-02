@@ -20,10 +20,11 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Simplify.Typing using (if-elim)
 open import Anamorph.IR.Cases using (uniq-in)
-open import Anamorph.Flow.Live using (byAddr; predMap)
+open import Anamorph.Flow.Live using (predMap)
+open import Anamorph.Flow.Target using (byAddr)
 open import Anamorph.Flow.Control
 open import Anamorph.Flow.Prop.GraphSim using (found-in)
 open import Anamorph.Flow.Sem.Tails using (TargetIn; TargetsIn; tgt-trans; tgt-refl)

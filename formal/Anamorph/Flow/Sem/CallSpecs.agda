@@ -23,7 +23,7 @@ open import Anamorph.Word using (mod2)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcOverlaps; lcParts)
+open import Anamorph.Flow.Target using (lcClobbers; lcOverlaps; lcParts; LiveCfg)
 open import Anamorph.Flow.Live.Sets using (Killed; killedBy)
 open import Anamorph.Flow.Sem using (World; done; cut; St; regs; Floats; RegFile; module RegFile; Name)
 open import Anamorph.Flow.Sem.Prog

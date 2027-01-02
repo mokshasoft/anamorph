@@ -37,7 +37,7 @@ open import Anamorph.Flow.Frame.Slots.Run 7 True using (module RunAcc)
 open import Anamorph.Flow.Frame.Slots.Stmt 7 True using (module StmtAcc)
 open import Anamorph.Flow.Frame.Slots.Types
 open import Anamorph.Flow.Frame.Sp using (slotOff)
-open import Anamorph.Flow.Live using (byAddr)
+open import Anamorph.Flow.Target using (byAddr)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph

@@ -26,6 +26,7 @@ open import Anamorph.IR.EvalI using (MachineI; bitsI; mod2I; nonzeroI)
 open import Anamorph.IR.Simplify using (simplifyT)
 open import Anamorph.Prim.Names
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Prop using (Env; substWith)
 open import Anamorph.Flow.Cases using (typedE; substR; knownAll; setsR; inRange)
 

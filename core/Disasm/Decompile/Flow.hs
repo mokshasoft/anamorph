@@ -54,6 +54,7 @@ import qualified Anamorph.Flow.Fold as FT
 import qualified Anamorph.Flow.Live as A
 import qualified Anamorph.Flow.Model as AM
 import qualified Anamorph.Flow.Model.Cfg as AC
+import qualified Anamorph.Flow.Target as TG
 import qualified Anamorph.IR.EvalI as EI (bitsI)
 import qualified Anamorph.IR.Expr as UE
 import qualified Anamorph.IR.Stmt as U
@@ -293,7 +294,7 @@ data LiveCfg = LiveCfg
 -- | The register model and the 'LiveCfg', as the liveness compiled from
 -- Agda takes them (formal/Anamorph/Flow/Live.agda, where it is proved). Each
 -- field is the function of the same name here.
-liveCfgA :: LiveCfg -> A.LiveCfg
+liveCfgA :: LiveCfg -> TG.LiveCfg
 liveCfgA cfg = AC.liveCfgOf (modelCfgA (lcRm cfg) (lcUnit cfg)) (fnCfgA cfg)
 
 -- | What of a configuration is the function's.
@@ -362,7 +363,7 @@ keptOkOf rm = AM.keptOk (viewRows (rmViews rm)) (keptNames rm) (rmCallerSave rm)
 -- meets the stack pointer r29, was kept by one and changed by the other.)
 clobFlatDiff :: RegModel -> [String]
 clobFlatDiff rm = filter (\n -> (n `elem` own rm) /= (n `elem` own (L.flatModel rm))) (M.keys (rmRegs rm))
-  where own m = A.lcClobbers (liveCfgA (LiveCfg m S.empty (const S.empty) (const S.empty) (\_ _ -> []) 8 [])) (U.Own [])
+  where own m = TG.lcClobbers (liveCfgA (LiveCfg m S.empty (const S.empty) (const S.empty) (\_ _ -> []) 8 [])) (U.Own [])
 
 -- | One width per name over a function's versions and the names propagation
 -- may make of their registers and the machine's, the machine's registers
@@ -423,7 +424,7 @@ foldCfgA :: LiveCfg -> FT.FoldCfg
 foldCfgA cfg = foldCfgOf (lcRm cfg) (liveCfgA cfg)
 
 -- | foldTemps's configuration, of its liveness.
-foldCfgOf :: RegModel -> A.LiveCfg -> FT.FoldCfg
+foldCfgOf :: RegModel -> TG.LiveCfg -> FT.FoldCfg
 foldCfgOf rm live = FT.MkFoldCfg
   { FT.fcLive    = live
   , FT.fcVirtual = rmVirtual rm

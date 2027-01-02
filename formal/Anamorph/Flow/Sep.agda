@@ -28,8 +28,10 @@ open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.EvalI using (bitsI; MachineI)
-open import Anamorph.IR.Simplify using (simplifyT; cnst; resize; Fuel; Done; More)
-open import Anamorph.Flow.FixCall using (paramRegsRd; Sigs)
+open import Anamorph.IR.Simplify using (simplifyT; cnst; resize)
+open import Anamorph.Fuel using (Done; Fuel; More)
+open import Anamorph.Flow.FixCall using (paramRegsRd)
+open import Anamorph.Flow.Target using (Sigs)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (addI; subI; mulI; pow2; eqI; andI; xorI)
 open import Anamorph.Prim.Names

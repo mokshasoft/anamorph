@@ -26,7 +26,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll)
+open import Anamorph.Flow.Target using (lcAll; lcClobbers; LiveCfg; Sigs)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name; done; cut)
@@ -35,13 +35,12 @@ open import Anamorph.Flow.Pipeline.Sound using (module MidSound)
 open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.Flow.Fold using (foldTemps)
-open import Anamorph.Flow.Live using (lcClobbers; dse)
+open import Anamorph.Flow.Live using (dse)
 open import Anamorph.Flow.Pipeline
 open import Anamorph.Flow.Bound using (boundStep)
 open import Anamorph.Flow.Webs using (WebCfg; webs)
 open import Anamorph.Flow.Sep using (separate)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
-open import Anamorph.Flow.FixCall using (Sigs)
 open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; backOf)
 open import Anamorph.Prim.Names.Maps using (In)
 

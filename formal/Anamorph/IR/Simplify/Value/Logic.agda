@@ -39,6 +39,7 @@ open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.Equal using (eqE)
 open import Anamorph.IR.Range using (widthOf-sound; range)
 open import Anamorph.IR.Simplify
+open import Anamorph.Fuel
   using (Fuel; Done; More; notE; notLogic; logicE; lAndK0; lAndK; lAndK1; lOrK0; lOrK; lOrK0R;
          lAndAbsR; lAndAbsL; lOrAbsR; lOrAbsL; lAndNums; lOrNotR; lOrNotL; lAndRel; lOrRel;
          numbers; only; total; totalOp; totalRel; totalUn; stable; isK; isConst; isRel; cnst;

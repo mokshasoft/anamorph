@@ -15,14 +15,13 @@ open import Data.Product.Base using (_,_)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
-open import Anamorph.Flow.Live using (LiveCfg)
+open import Anamorph.Flow.Target using (isSlot; LiveCfg)
 open import Anamorph.Flow.Model.Cfg using (FnCfg; ModelCfg; MkModelCfg; MkFnCfg; liveCfgOf)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog using (Proto; Env)
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.IR.Expr
-open import Anamorph.Flow.FixCall using (isSlot)
 open import Anamorph.IR.Stmt using (argVal; namesE)
 open import Anamorph.Prim.Names using (unionN)
 

@@ -17,8 +17,8 @@ import           Anamorph.C.Tree
   , Label
   , LoopKind(DoWhile, For, Forever, While)
   )
+import           Anamorph.Fuel (Fuel(Done, More))
 import           Anamorph.IR.Expr (Expr)
-import           Anamorph.IR.Simplify (Fuel(Done, More))
 import           Anamorph.IR.Stmt
   ( Arg
   , Cases

@@ -33,7 +33,7 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Prim.Names using (lookupM; fromListM)
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; &&-T; &&-I)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; fmapM; lookup-keyed; lookup-keyed-just)
-open import Anamorph.Flow.Live using (LiveCfg; lcSigs; byAddr)
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Fold.Sub using (eqW-refl)
 open import Anamorph.Flow.FixCall

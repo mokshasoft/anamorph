@@ -1,9 +1,9 @@
 module Anamorph.Flow.Frame.Slots.Room where
 
-import           Anamorph.Flow.FixCall (isSlot)
 import qualified Anamorph.Flow.Frame.Slots as S (callTargets, depthOf, lookupFn, progKeys)
 import           Anamorph.Flow.Frame.Slots.Types (FrameIO(fiStk), ProgFn)
 import           Anamorph.Flow.Model (entriesOf)
+import           Anamorph.Flow.Target (isSlot)
 import           Anamorph.IR.EvalI (bitsI)
 import           Anamorph.IR.Expr (Expr, Reg(regName, regW))
 import           Anamorph.IR.Stmt

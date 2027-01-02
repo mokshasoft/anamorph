@@ -22,7 +22,7 @@ open import Anamorph.Example.Dse using (fits-ok; fitsB)
 open import Anamorph.Example.Lifted
 open import Anamorph.Example.Machine
 open import Anamorph.Example.Prem1 using (one-name)
-open import Anamorph.Flow.Live using (lcClobbers)
+open import Anamorph.Flow.Target using (lcClobbers)
 open import Anamorph.Flow.Frame.Slots.Store 7 True using (store-hb)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph

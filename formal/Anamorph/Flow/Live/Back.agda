@@ -18,9 +18,10 @@ open import Data.List.Properties using (++-identityʳ; ++-assoc)
 open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst)
 
 open import Anamorph.IR.Expr
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
+open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Sets
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step

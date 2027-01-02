@@ -17,8 +17,7 @@ open import Data.Product.Base using (Σ; _,_; _×_)
 open import Data.Nat.Base using (ℕ)
 import Haskell.Prim.Maybe as HM
 
-open import Anamorph.Flow.FixCall using (isSlot)
-open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
+open import Anamorph.Flow.Target using (isSlot; lcClobbers; LiveCfg)
 open import Anamorph.Flow.Sem using (Event; Name; St; regs)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Prog using (module Clob)

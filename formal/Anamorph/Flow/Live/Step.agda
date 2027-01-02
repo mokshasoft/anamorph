@@ -32,6 +32,7 @@ open import Data.Integer.Base using () renaming (+_ to ℤ+_)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Sets
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Sem

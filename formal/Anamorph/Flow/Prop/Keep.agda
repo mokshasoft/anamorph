@@ -23,8 +23,9 @@ import Haskell.Prelude as HP
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.IR.Simplify using (Fuel; Done; More)
-open import Anamorph.Flow.Live using (LiveCfg; lcMachine; countF)
+open import Anamorph.Fuel using (Done; Fuel; More)
+open import Anamorph.Flow.Live using (countF)
+open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Eval

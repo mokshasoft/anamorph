@@ -30,7 +30,8 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
 open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_)
 open import Anamorph.Prim.Names.Maps using (In; keyed)
-open import Anamorph.Flow.Live using (LiveCfg; lcAll; lcMachine; lcOverlaps; lcSigs; dse)
+open import Anamorph.Flow.Live using (dse)
+open import Anamorph.Flow.Target using (lcAll; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
@@ -46,7 +47,6 @@ import Anamorph.Flow.Frame.Pass as FP
 open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; scSp; scMachine; scOver; spRewrite; spOk; rewriteBlock; rewriteTerm; rewriteAt; rewriteStmts)
 open import Anamorph.Flow.Frame.Sp.Link using (module SpLink)
 open import Anamorph.Flow.Sem using (Floats; RegFile; St; regs; sigAt; Name)
-open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass; Chain; SameEnd; backOf; only; _▸_; Dones; Cuts; chain-done; chain-mid; chain-fin; chain-cut)
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)

@@ -24,6 +24,7 @@ open import Anamorph.Flow.Fold using (FoldCfg; fcLive)
 open import Anamorph.Flow.Fold.Block using (module FoldBlock)
 open import Anamorph.Flow.Fold.Graph using (module FoldGraph)
 open import Anamorph.Flow.Live
+open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Sets using (Killed; killedBy; killed-there)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
