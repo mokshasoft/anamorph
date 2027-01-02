@@ -1,4 +1,4 @@
-# The structure of Anamorph: layers, squares, sections, paths and lenses
+# The structure of Anamorph: layers, squares, sections, directed paths and lenses
 
 Written 2026-12-15. This is the mathematical picture behind the design: what
 "correct" means for a decompiler, why the tests look the way they do, and
@@ -82,36 +82,51 @@ fibre. This gives the decompiler two jobs with different rules:
   structuring, naming and type recovery lives here, and a heuristic that
   leaves the fibre is a bug, whatever it does for readability.
 
-## 4. The homotopy view: paths between programs
+## 4. The homotopy view: directed paths between programs
 
-Divide programs by `≈`: two programs that behave the same are the same point.
-In that space:
+Take programs as points and a correct rewrite as a path from the program
+before to the program after. These paths have a direction. Where the program
+before has no meaning (§2), the one after may do anything, so a pass can be
+walked forwards and, in general, not back: it is a refinement, not an
+equivalence. This is the picture of *directed* homotopy.
 
-- **A meaning-preserving rewrite is a path.** Each Flow pass, each simplifier
-  rule and each structuring step takes a program to another program in the
-  same class. The pass *is* a path, and the property test (P1, P2) checks
-  that it really stays in the class.
+- **Each pass is a directed path**: a Flow pass, a simplifier rule, a
+  structuring step. The property tests (P1, P2) sample it; the proofs in
+  `formal/` say it of every run.
+- **Some paths can be walked back**: a rename, a rule that keeps every value
+  and every undefined case. Programs joined by such paths are the same
+  point; these are the ordinary homotopies inside the directed picture.
 - **Running passes in sequence is composing paths.** The pipeline is one
   long path from the lifted blocks to the structured C, built from small
   checked steps.
-- **Different decompiler versions give different paths with the same
-  ends.** Improving a pass changes the route, not the endpoints. That is the
-  sense in which a better decompiler "agrees" with a worse one.
+- **Different decompiler versions give different paths from the same
+  start.** They end in C programs that each refine the lifted code; on the
+  inputs where the code has a meaning, the two agree.
 - **A rename is a trivial path.** It changes no observation
   (α-equivalence). The annotation file (`Disasm.Notes`) is a list of such paths,
   applied at the last layer. That is why a checked rename is "correct by
   construction": it never moves the program out of its point.
-- **Transport.** An annotation attached to a stable key (an entry address, a
-  stack slot) is carried along every path the decompiler takes, because the
-  key does not change along them. Carrying names to another firmware build
-  (SK114.01 → SK114.03) is transport along a coarser path: a matching between
-  two binaries whose functions correspond.
+- **Transport goes one way.** What is shown of every run of the lifted code
+  holds of the C too, not the other way round. An annotation attached to a
+  stable key (an entry address, a stack slot) is carried along every path
+  the decompiler takes, because the key does not change along them. Carrying
+  names to another firmware build (SK114.01 → SK114.03) is transport along a
+  coarser path: a matching between two binaries whose functions correspond.
 
-This is a vocabulary, not a formalization. In Haskell its computational
-content is the property tests: each one samples a path and checks that its
-two ends behave the same. The proofs in `formal/` state the squares as
-refinements between runs (the same events, the same memory at the end), in
-plain Agda; nothing there needs paths as a primitive (cubical Agda).
+**Squares between orders of events.** Two accesses in one order or the other
+are two paths. Where the accesses commute (two reads of plain memory) the
+square between them is filled and the paths are the same; where they do not
+(a read of a device register that changes what the next read gives) there is
+a hole, and the order is behaviour. This is what directed homotopy is used
+for in the theory of concurrent programs, and the question is the same for
+interrupts. Nothing here answers it yet (plan 0.23, 9).
+
+**What of this is in the proofs.** Only whether one program refines another
+is ever asked, not in how many ways. So any two paths with the same ends
+count as one, nothing is left above the paths, and the picture is a category
+whose arrows are ordered by refinement. That needs plain Agda, no paths as a
+primitive: neither cubical Agda, whose paths can all be walked back, nor a
+directed type theory.
 
 ## 5. The annotation layer as a lens
 
