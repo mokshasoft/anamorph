@@ -25,7 +25,7 @@ open import Anamorph.Flow.Pipeline.Dse using (and-r)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Rets.Sound using (module RetsSound)
 open import Anamorph.Flow.Sem using (Floats; RegFile; module RegFile; Name)
-open import Anamorph.Flow.Sem.Compose using (Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Flow.Webs using (WebCfg; webs)
@@ -80,5 +80,5 @@ module WebsStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegF
       sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (websH ps g okOf cfgOf retsOf wcOf f)
       sim tv f e = web-via (psWebs ps) eW tv (g f) (okOf f) (cfgOf f) (retsOf f) (wcOf f) (retsAt tv f e) (prem tv f e)
 
-      websPass : ∀ (G : Good) → Pass G _ _ _ _
-      websPass G = Whole.asPass sim G
+      websPass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      websPass G B = Whole.asPass sim G B

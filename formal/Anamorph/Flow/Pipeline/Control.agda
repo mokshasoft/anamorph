@@ -25,7 +25,7 @@ open import Anamorph.Flow.Live using (LiveCfg; lcAll)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
-open import Anamorph.Flow.Sem.Compose using (Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Prim.Names.Laws using (_∈N_)
@@ -56,8 +56,8 @@ module CtrlStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegF
       sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (ctrlH pass g entOf f)
       sim tv f e = at-entry pass tv (g f) (entOf f) (entAt tv f e) (thm tv (g f) (prem tv f e))
 
-      ctrlPass : ∀ (G : Good) → Pass G _ _ _ _
-      ctrlPass G = Whole.asPass sim G
+      ctrlPass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      ctrlPass G B = Whole.asPass sim G B
 
   -- a pass's theorem, of any function equal to it
   thm-via : ∀ (pass pass′ : Integer → List Block → List Block) → pass ≡ pass′ → (Prem : Func → Set)

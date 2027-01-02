@@ -595,16 +595,18 @@ fails (2026-12-23, every target). That premise is no longer assumed.
 Each pass's linking theorem is also stated as its callers see the program
 (`callKeeps`): from caller states and arguments related, a call into the
 output makes the same events, and after its return the states are related.
-Two such in sequence are one (`calls-trans`). Every pass's relation after
-a call keeps memory the same (`MemKept`), and relates a caller to itself
-where the caller's state can be and its arguments are machine registers
-(`asPass`). So a chain of passes (`Chain`) gives the end-to-end
+Two such in sequence are one (`calls-trans`). Seen by one caller of both
+programs, every pass's relation after a call gives the same end
+(`EndKept`, `SameEnd`): memory, and each register the call gives back,
+which is each one it clobbers that is not a stack slot's own variable
+(`backOf`), so its results are among them. Every pass relates a caller to
+itself where the caller's state can be and its arguments are machine
+registers (`asPass`). So a chain of passes (`Chain`) gives the end-to-end
 statement: called from the same state as the first program, the last one
 makes the same events (the same calls, in the same order, the same device
-accesses) and leaves the same memory (`chain-done`); a cut run stays a cut
-run (`chain-cut`). Registers are not in that conclusion, because separate
-renames them. What a chain keeps of them is the composition of its
-relations. Nothing is assumed here beyond each pass's own premises.
+accesses), leaves the same memory and returns the same values
+(`chain-done`); a cut run stays a cut run (`chain-cut`). Nothing is
+assumed here beyond each pass's own premises.
 
 ### The pipeline, from bound to splitPointers (`Flow.Pipeline`, `Pipeline.Sound`)
 
@@ -617,7 +619,7 @@ does (`Sem.CfgTr.Names`). `Pipeline.Sound.MidReal` is the theorem of that
 code. Each version is a program, a map of the first, and each function
 uses the configurations of its entry. In sequence, as `Sem.Compose`
 chains them, a call into the last version makes the same events as one
-into the first and leaves the same memory (`mid-done`, `mid-cut`).
+into the first and ends the same (`mid-done`, `mid-cut`).
 `versions-real` shows that these versions are the ones `midVersions`
 computes (by `refl`). The theorem is stated over any passes equal to the
 real ones (`Passes`), so a proof never unfolds a pass applied to symbolic

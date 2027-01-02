@@ -48,8 +48,7 @@ open import Anamorph.Flow.Frame.Sp.Link using (module SpLink)
 open import Anamorph.Flow.Sem using (Floats; RegFile; St; regs; sigAt; Name)
 open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; only; _▸_; Dones; Cuts; chain-done; chain-mid; chain-fin; chain-cut)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass; Chain; SameEnd; backOf; only; _▸_; Dones; Cuts; chain-done; chain-mid; chain-fin; chain-cut)
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 open import Anamorph.Flow.Sem.Tails using (TargetsIn; tgt-refl; tgt-trans; module TailsOf)
 open import Anamorph.Flow.Control.Targets using (SubT)
@@ -88,29 +87,29 @@ sp-blk : ∀ cfg sc offs b → SubT (bTerm b) (bTerm (rewriteBlock cfg sc offs b
 sp-blk cfg sc offs b = sp-blk-at cfg sc b (lookupM (bStart b) offs)
 
 -- ---------------------------------------------------------------------------
--- Two chains joined by a step that keeps the events and the memory where
+-- Two chains joined by a step that keeps the events and the end where
 -- a premise of the call holds (step 3: from outside, at the program's
 -- entry, its stale set empty).
 
-module Join {G : Good} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts}
+module Join {G : Good} {B : Back} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts}
   (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set)
-  (c1 : Chain G D₁ K₁ D₂ K₂)
+  (c1 : Chain G B D₁ K₁ D₂ K₂)
   (s3 : ∀ n k {tv args avs c σ σ′ ev} → Q n k tv args avs c σ → D₂ n k tv args avs c σ σ′ ev
-      → Σ St (λ τ′ → D₃ n k tv args avs c σ τ′ ev × SameMem σ′ τ′))
+      → Σ St (λ τ′ → D₃ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′))
   (s3cut : ∀ n k {tv args avs c σ ev} → Q n k tv args avs c σ → K₂ n k tv args avs c σ ev → K₃ n k tv args avs c σ ev)
-  (c2 : Chain G D₃ K₃ D₄ K₄) where
+  (c2 : Chain G B D₃ K₃ D₄ K₄) where
 
   join-mid : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q n k tv args avs c σ
-           → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameMem σ′ τ′)
-           → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+           → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
+           → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
   join-mid n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q (τ′ , d , m) =
     chain-mid c2 n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g
-      (chain-fin {D₃} {n} {k} {tv} {args} {avs} {c} {σ} {σ′} {τ′} {ev} m (s3 n k {tv} {args} {avs} {c} {σ} {τ′} {ev} q d))
+      (chain-fin {B} {D₃} {n} {k} {tv} {args} {avs} {c} {σ} {σ′} {τ′} {ev} m (s3 n k {tv} {args} {avs} {c} {σ} {τ′} {ev} q d))
 
   -- from the same caller, the last version makes the same events as the
-  -- first and leaves the same memory
+  -- first and ends the same (memory, and what the call gives back)
   join-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q n k tv args avs c σ → D₁ n k tv args avs c σ σ′ ev
-            → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+            → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
   join-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d =
     join-mid n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q (chain-done c1 n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d)
 
@@ -121,23 +120,23 @@ module Join {G : Good} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts
 -- last's, from a caller of G where Q holds of the call. (A theorem of the
 -- whole program is given as this record, not as an application of Join: a
 -- module's application copies its definitions with all its arguments.)
-record Joins (G : Good) (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set) (D₁ : Dones) (K₁ : Cuts) (D₄ : Dones) (K₄ : Cuts) : Set where
+record Joins (G : Good) (B : Back) (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set) (D₁ : Dones) (K₁ : Cuts) (D₄ : Dones) (K₄ : Cuts) : Set where
   field
     j-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q n k tv args avs c σ → D₁ n k tv args avs c σ σ′ ev
-           → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+           → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
     j-cut  : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q n k tv args avs c σ → K₁ n k tv args avs c σ ev → K₄ n k tv args avs c σ ev
 
-join : ∀ {G : Good} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts}
+join : ∀ {G : Good} {B : Back} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts}
      → (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set)
-     → Chain G D₁ K₁ D₂ K₂
+     → Chain G B D₁ K₁ D₂ K₂
      → (∀ n k {tv args avs c σ σ′ ev} → Q n k tv args avs c σ → D₂ n k tv args avs c σ σ′ ev
-          → Σ St (λ τ′ → D₃ n k tv args avs c σ τ′ ev × SameMem σ′ τ′))
+          → Σ St (λ τ′ → D₃ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′))
      → (∀ n k {tv args avs c σ ev} → Q n k tv args avs c σ → K₂ n k tv args avs c σ ev → K₃ n k tv args avs c σ ev)
-     → Chain G D₃ K₃ D₄ K₄
-     → Joins G Q D₁ K₁ D₄ K₄
-join {G} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 = record
-  { j-done = λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} → Join.join-done {G} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 n k {tv} {args} {avs} {c} {σ} {σ′} {ev}
-  ; j-cut  = λ n k {tv} {args} {avs} {c} {σ} {ev} → Join.join-cut {G} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 n k {tv} {args} {avs} {c} {σ} {ev}
+     → Chain G B D₃ K₃ D₄ K₄
+     → Joins G B Q D₁ K₁ D₄ K₄
+join {G} {B} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 = record
+  { j-done = λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} → Join.join-done {G} {B} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 n k {tv} {args} {avs} {c} {σ} {σ′} {ev}
+  ; j-cut  = λ n k {tv} {args} {avs} {c} {σ} {ev} → Join.join-cut {G} {B} {D₁} {D₂} {D₃} {D₄} {K₁} {K₂} {K₃} {K₄} Q c1 s3 s3cut c2 n k {tv} {args} {avs} {c} {σ} {ev}
   }
 
 -- The premises of Chain1, as one value.
@@ -314,21 +313,21 @@ module FrameSound {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (dn : Bool
     tsD : SameLink.TailSub cfg F RFof P E prog2 prog3 spMach spNV
     tsD {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfg F RFof P E prog2 tails2 {n} {tv} {f} {σ} {e} {a} {σ1}
 
-    pR : Pass G _ _ _ _
+    pR : Pass G (backOf cfg) _ _ _ _
     pR = RetsLink.RetsWhole.asPass cfg F RFof P E prog0 prog1 spMach spNV rsOf refl
-           (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsR {n} {tv} {f} {σ} {e} {a} {σ1}) G
+           (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsR {n} {tv} {f} {σ} {e} {a} {σ1}) G (backOf cfg)
 
-    pS : Pass G _ _ _ _
+    pS : Pass G (backOf cfg) _ _ _ _
     pS = SPL.Linked.Whole.asPass selfPart ovSelf spKept sp0Kept retsPlain sp0Virt spCanon B64 frameIn refl
-           (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsS {n} {tv} {f} {σ} {e} {a} {σ1}) G gOk
+           (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsS {n} {tv} {f} {σ} {e} {a} {σ1}) G (backOf cfg) gOk
 
-    pD : Pass G _ _ _ _
+    pD : Pass G (backOf cfg) _ _ _ _
     pD = DseStage.DsePass.dsePass cfg F RFof P E FO prog2 prog3 spMach spNV ra selfPart dse refl
            prog0 g2 g2-entry okOf cfgDOf retsOf (map-map spF annF prog0) refl
            (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD {n} {tv} {f} {σ} {e} {a} {σ1})
-           (λ tv f e → trans (retsAt0 tv f e) (sym (sp-rets (annF f)))) premD G
+           (λ tv f e → trans (retsAt0 tv f e) (sym (sp-rets (annF f)))) premD G (backOf cfg)
 
     -- framePass's steps 1 and 2, of the whole program: from the same
     -- caller, the same events and memory
-    chain : Chain G _ _ _ _
+    chain : Chain G (backOf cfg) _ _ _ _
     chain = pR ▸ (pS ▸ only pD)

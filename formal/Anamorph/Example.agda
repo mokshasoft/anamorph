@@ -46,6 +46,7 @@ open import Anamorph.Example.Machine
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
 open import Anamorph.Flow.Pipeline.Frame using (Joins)
+open import Anamorph.Flow.Sem.Compose using (backOf; same-end)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
@@ -238,10 +239,10 @@ tails n tv a {σ1′ = σ1′} _ (_ , ok , _) = Pn.cOf n a σ1′ , Pn.same-c n 
 Calls : ℕ → ℕ → World
 Calls = callsAt
 
-none : Joins (λ _ _ _ _ → ⊤) (λ _ _ _ _ _ _ _ → ⊤) (λ n m → done (Calls n m)) (λ n m → cut (Calls n m)) (λ n m → done (Calls n m)) (λ n m → cut (Calls n m))
-none = record { j-done = λ _ _ {σ′ = σ′} _ _ d → σ′ , d , (λ _ → refl) ; j-cut = λ _ _ _ _ x → x }
+none : Joins (λ _ _ _ _ → ⊤) (backOf cfg) (λ _ _ _ _ _ _ _ → ⊤) (λ n m → done (Calls n m)) (λ n m → cut (Calls n m)) (λ n m → done (Calls n m)) (λ n m → cut (Calls n m))
+none = record { j-done = λ _ _ {σ′ = σ′} _ _ d → σ′ , d , same-end (λ _ → refl) (λ _ _ → refl) ; j-cut = λ _ _ _ _ x → x }
 
-open Th.Of checked enters tails {λ _ _ _ _ → ⊤} {λ _ _ _ _ _ _ _ → ⊤} {λ n m → done (Calls n m)} {λ n m → cut (Calls n m)} none public
+open Th.Of checked enters tails {λ _ _ _ _ → ⊤} {backOf cfg} {λ _ _ _ _ _ _ _ → ⊤} {λ n m → done (Calls n m)} {λ n m → cut (Calls n m)} none public
   using (printed-done; printed-cut)
 
 -- ---------------------------------------------------------------------------

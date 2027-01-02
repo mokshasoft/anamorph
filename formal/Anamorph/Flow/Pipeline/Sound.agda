@@ -54,8 +54,7 @@ open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Sem using (St; done; cut; regs; Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.CfgTr using (Names)
-open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; only; _▸_; chain-done; chain-cut)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass; Chain; SameEnd; back-clob; backOf; only; _▸_; chain-done; chain-cut)
 open import Anamorph.Flow.Sem.Graph using (fOut; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
@@ -238,6 +237,12 @@ module MidSound (ps : Passes)
     module Run (G : Good) (prem : RunPrem G) where
       open RunPremR prem
 
+      -- the registers a call gives back: the convention's, which the two
+      -- configurations clobber alike
+      B : Back
+      B = backOf cfgO
+
+
 
       open VersionsT ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound mcAt L lookAt pickAt wcAt bcAt kAt
         using (aB; aR; aC; aD1; aD2; aD3; aD4; aD5; aD6; aD7)
@@ -248,9 +253,9 @@ module MidSound (ps : Passes)
       tsP : SameLink.TailSub cfgO F RFo P E progLift progPre spMachO spNV
       tsP {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E progLift tailsLift {n} {tv} {f} {σ} {e} {a} {σ1}
 
-      pP : Pass G _ _ _ _
+      pP : Pass G B _ _ _ _
       pP = PropStage.propPass cfgO F RFo P E progLift progPre pc selfPartO spMachO spNV FOo pp seedsOf refl fnsP
-             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsP {n} {tv} {f} {σ} {e} {a} {σ1}) G gP
+             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsP {n} {tv} {f} {σ} {e} {a} {σ1}) G B (back-clob cfgO cfgO (λ _ → refl)) gP
 
       tails0 : TailsOf.Of.TailsOK cfgO F RFo P E prog0
       tails0 = TailsOf.Mapped.tails-map cfgO F RFo P E progPre (fixF sigs) (λ _ → refl) (λ _ → refl) (fix-tgt sigs) tailsPre
@@ -258,8 +263,8 @@ module MidSound (ps : Passes)
       tsX : SameLink.TailSub cfgO F RFo P E progPre prog0 spMachO spNV
       tsX {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgO F RFo P E progPre tailsPre {n} {tv} {f} {σ} {e} {a} {σ1}
 
-      pX : Pass G _ _ _ _
-      pX = FixLink.FixWhole.asPass cfgO F RFo P E progPre prog0 spMachO spNV sigs sgO refl (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsX {n} {tv} {f} {σ} {e} {a} {σ1}) G
+      pX : Pass G B _ _ _ _
+      pX = FixLink.FixWhole.asPass cfgO F RFo P E progPre prog0 spMachO spNV sigs sgO refl (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsX {n} {tv} {f} {σ} {e} {a} {σ1}) G B
 
       tails0F : TailsOf.Of.TailsOK cfgF F RFf P E prog0
       tails0F = TailsCfg.tails-cfg cfgO cfgF F RFo RFf P E (clobOF (Std [])) prog0 tails0
@@ -287,70 +292,71 @@ module MidSound (ps : Passes)
       tsD8 : SameLink.TailSub cfgF F RFf P E progD7 progD8 spMachF spNV
       tsD8 {n} {tv} {f} {σ} {e} {a} {σ1} = TailsOf.Of.tail-sub cfgF F RFf P E progD7 (TailsOf.Mapped.tails-map cfgF F RFf P E prog0 vD7 (λ _ → refl) (λ _ → refl) aD7 tails0F) {n} {tv} {f} {σ} {e} {a} {σ1}
 
-      pB : Pass G _ _ _ _
+      pB : Pass G B _ _ _ _
       pB = BoundStage.PrePass.prePass cfgO F RFo P E FOo prog0 progB spMachO spNV selfPartO ps eBound ePrune
              prog0 (λ f → f) (λ _ → refl) bcOf fEntry kOf (map-id prog0) refl
-             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsB {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) namesB factsB G
+             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsB {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) namesB factsB G B
 
-      pR : Pass G _ _ _ _
+      pR : Pass G B _ _ _ _
       pR = DseStage.DsePass.dsePass cfgO F RFo P E FOo progB progR spMachO spNV raO selfPartO (psDse ps) eDse
              prog0 vB (λ _ → refl) (λ f → mcRowsOkR (mOf f)) (λ f → mcLiveR (mOf f)) fRets refl refl
-             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsR {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premR G
+             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsR {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premR G B
 
-      pC : Pass G _ _ _ _
+      pC : Pass G B _ _ _ _
       pC = SepLink.Linked.Whole.asPass F P E progR progC cfgO cfgF RFo RFf okOF okMixF allSub clobOF listedF touchF clobFitF selfPartF
-             scOf sep-eq fnOK (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsC {n} {tv} {f} {σ} {e} {a} {σ1}) G gOk
+             scOf sep-eq fnOK (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsC {n} {tv} {f} {σ} {e} {a} {σ1}) G B (back-clob cfgO cfgF clobOF) gOk
 
-      pD1 : Pass G _ _ _ _
+      pD1 : Pass G B _ _ _ _
       pD1 = DseStage.DsePass.dsePass cfgF F RFf P E FOf progC progD1 spMachF spNV raF selfPartF (psDse ps) eDse
               prog0 vC (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets refl refl
-              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD1 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD1 G
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD1 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD1 G B
 
-      pD2 : Pass G _ _ _ _
+      pD2 : Pass G B _ _ _ _
       pD2 = FoldStage.FoldPass.foldPass cfgF F RFf P E FOf progD1 progD2 spMachF spNV selfPartF (psFold ps) eFold
               prog0 vD1 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fcOf fRets refl refl
-              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD2 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD2 G
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD2 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD2 G B
 
-      pD3 : Pass G _ _ _ _
+      pD3 : Pass G B _ _ _ _
       pD3 = CtrlStage.CtrlPass.ctrlPass cfgF F RFf P E FOf progD2 progD3 spMachF spNV (psConst ps) prog0 vD2 (λ _ → refl) fEntry refl refl
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD3 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) (CtrlStage.ConstPrem cfgF F RFf P E FOf progD2 progD3 spMachF spNV) (λ _ _ _ → tt)
-              (CtrlStage.thm-via cfgF F RFf P E FOf progD2 progD3 spMachF spNV (psConst ps) constBranches eConst (CtrlStage.ConstPrem cfgF F RFf P E FOf progD2 progD3 spMachF spNV) (CtrlStage.const-thm cfgF F RFf P E FOf progD2 progD3 spMachF spNV)) G
+              (CtrlStage.thm-via cfgF F RFf P E FOf progD2 progD3 spMachF spNV (psConst ps) constBranches eConst (CtrlStage.ConstPrem cfgF F RFf P E FOf progD2 progD3 spMachF spNV) (CtrlStage.const-thm cfgF F RFf P E FOf progD2 progD3 spMachF spNV)) G B
 
-      pD4 : Pass G _ _ _ _
+      pD4 : Pass G B _ _ _ _
       pD4 = CtrlStage.CtrlPass.ctrlPass cfgF F RFf P E FOf progD3 progD4 spMachF spNV (psThread ps) prog0 vD3 (λ _ → refl) fEntry refl refl
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD4 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) (CtrlStage.ThreadPrem cfgF F RFf P E FOf progD3 progD4 spMachF spNV) prem4
-              (CtrlStage.thm-via cfgF F RFf P E FOf progD3 progD4 spMachF spNV (psThread ps) threadJumps eThread (CtrlStage.ThreadPrem cfgF F RFf P E FOf progD3 progD4 spMachF spNV) (CtrlStage.thread-thm cfgF F RFf P E FOf progD3 progD4 spMachF spNV)) G
+              (CtrlStage.thm-via cfgF F RFf P E FOf progD3 progD4 spMachF spNV (psThread ps) threadJumps eThread (CtrlStage.ThreadPrem cfgF F RFf P E FOf progD3 progD4 spMachF spNV) (CtrlStage.thread-thm cfgF F RFf P E FOf progD3 progD4 spMachF spNV)) G B
 
-      pD5 : Pass G _ _ _ _
+      pD5 : Pass G B _ _ _ _
       pD5 = CtrlStage.CtrlPass.ctrlPass cfgF F RFf P E FOf progD4 progD5 spMachF spNV (psConds ps) prog0 vD4 (λ _ → refl) fEntry refl refl
               (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD5 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) (CtrlStage.FoldPrem cfgF F RFf P E FOf progD4 progD5 spMachF spNV) prem5
-              (CtrlStage.thm-via cfgF F RFf P E FOf progD4 progD5 spMachF spNV (psConds ps) foldConds eConds (CtrlStage.FoldPrem cfgF F RFf P E FOf progD4 progD5 spMachF spNV) (CtrlStage.fold-thm cfgF F RFf P E FOf progD4 progD5 spMachF spNV)) G
+              (CtrlStage.thm-via cfgF F RFf P E FOf progD4 progD5 spMachF spNV (psConds ps) foldConds eConds (CtrlStage.FoldPrem cfgF F RFf P E FOf progD4 progD5 spMachF spNV) (CtrlStage.fold-thm cfgF F RFf P E FOf progD4 progD5 spMachF spNV)) G B
 
-      pD6 : Pass G _ _ _ _
+      pD6 : Pass G B _ _ _ _
       pD6 = CasesStage.CasesPass.casesPass cfgF F RFf P E FOf progD5 progD6 spMachF spNV selfPartF ps eCases ePrune
               (λ f → L (fEntry f)) (λ f → lookAt (fEntry f)) (λ f → pickAt (fEntry f))
               prog0 vD5 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets fEntry refl refl
-              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD6 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) (λ _ _ _ → refl) prem6 facts6 G
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD6 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) (λ _ _ _ → refl) prem6 facts6 G B
 
-      pD7 : Pass G _ _ _ _
+      pD7 : Pass G B _ _ _ _
       pD7 = DseStage.DsePass.dsePass cfgF F RFf P E FOf progD6 progD7 spMachF spNV raF selfPartF (psDse ps) eDse
               prog0 vD6 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets refl refl
-              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD7 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD7 G
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD7 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD7 G B
 
-      pD8 : Pass G _ _ _ _
+      pD8 : Pass G B _ _ _ _
       pD8 = WebsStage.WebsPass.websPass cfgF F RFf P E progD7 progD8 selfPartF wFrameF listed8 spMachF spNV ps eWebs
               prog0 vD7 (λ _ → refl) (λ f → mcRowsOkF (mOf f)) lfOf fRets wcOf refl refl
-              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD8 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD8 G
+              (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsD8 {n} {tv} {f} {σ} {e} {a} {σ1}) (λ _ _ _ → refl) premD8 G B
 
-      chain : Chain G _ _ _ _
+      chain : Chain G B _ _ _ _
       chain = pP ▸ (pX ▸ (pB ▸ (pR ▸ (pC ▸ (pD1 ▸ (pD2 ▸ (pD3 ▸ (pD4 ▸ (pD5 ▸ (pD6 ▸ (pD7 ▸ only pD8)))))))))))
 
       -- From the same caller, the last version makes the same events as
-      -- the first, and leaves the same memory; where the first's call is
+      -- the first, and ends the same (memory, and what the call gives
+      -- back); where the first's call is
       -- cut, so is the last's.
       mid-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs
                → done (Prog.callsAt cfgO F RFo P E progLift n k) tv args avs c σ σ′ ev
-               → Σ St (λ ρ′ → done (Prog.callsAt cfgF F RFf P E progD8 n k) tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+               → Σ St (λ ρ′ → done (Prog.callsAt cfgF F RFf P E progD8 n k) tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
       mid-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d = chain-done chain n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d
 
       mid-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs

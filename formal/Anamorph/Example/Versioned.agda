@@ -5,11 +5,10 @@
 --
 -- The example's conclusion of the passes: each run of a call of `main` in
 -- the lifted program, its frames in memory, is one of the last version,
--- its sum and count in variables: the same events, and the same memory
--- after. And a run cut inside the call is one of the last's. Of any
--- argument a, from a state of bytes and of registers of their widths
--- whose stack pointer is 65536. (Not said: that `r0`, the sum it returns,
--- is the same. The passes' theorem does not say it of any program yet.)
+-- its sum and count in variables: the same events, the same memory after
+-- and the same `r0`, the sum it returns (`last-sum`). And a run cut inside
+-- the call is one of the last's. Of any argument a, from a state of bytes
+-- and of registers of their widths whose stack pointer is 65536.
 module Anamorph.Example.Versioned where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; last; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; _<=_; ⊥; ⊤; tt)
@@ -35,7 +34,7 @@ open import Anamorph.Flow.Pipeline.Frame using (Joins)
 open import Anamorph.Flow.Pipeline.FrameMid using (module FrameMid; module MidInR)
 open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)
 open import Anamorph.Flow.Sem using (Event; RegFile; St; World; cut; done; regs)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Compose using (SameEnd; backOf)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
@@ -47,7 +46,7 @@ import Anamorph.Prim.Names.NameMaps as NM
 record Concl (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set) (pr : List Func) : Set where
   constructor concl
   field
-    joins : Joins G Q (λ n k → done (Prog.callsAt cfg F RFof Pr E prog0 n k)) (λ n k → cut (Prog.callsAt cfg F RFof Pr E prog0 n k))
+    joins : Joins G (backOf cfg) Q (λ n k → done (Prog.callsAt cfg F RFof Pr E prog0 n k)) (λ n k → cut (Prog.callsAt cfg F RFof Pr E prog0 n k))
                       (FrameMid.Dlast F Pr E cfg RFof FO refl refl ra selfPart mid pr) (FrameMid.Klast F Pr E cfg RFof FO refl refl ra selfPart mid pr)
 
 At3 : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set
@@ -82,7 +81,7 @@ caller s = At.isRegs s , λ { ._ NM.in-here h → nf "r0" refl h ; _ (NM.in-ther
 -- The conclusion
 
 framed-run : ∀ n {a σ σ′ e} → At σ → done (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ σ′ e
-           → Σ St (λ τ → Run (FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid framed) σ n τ a e × SameMem σ′ τ)
+           → Σ St (λ τ → Run (FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid framed) σ n τ a e × SameEnd (backOf cfg) (Std []) σ′ τ)
 framed-run n {a} {σ} {σ′} {e} s d =
   Joins.j-done (Concl.joins (to-framed output-concl)) (suc n) 0 {16} {r0 ∷ []} {a ∷ []} {Std []} {σ} {σ′} {e}
     (caller {a} {σ} s) (step3 n {a} {σ} (At.isBytes s) (At.isRegs s) (At.isSp s)) d
@@ -95,8 +94,13 @@ framed-cut n {a} {σ} {e} s x =
 
 -- a run of `main` in the lifted program is one of the last version
 last-run : ∀ n {a σ σ′ e} → At σ → done (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ σ′ e
-         → Σ St (λ τ → Run last σ n τ a e × SameMem σ′ τ)
-last-run n {a} {σ} {σ′} {e} s d = subst (λ pl → Σ St (λ τ → Run pl σ n τ a e × SameMem σ′ τ)) last-is (framed-run n {a} {σ} {σ′} {e} s d)
+         → Σ St (λ τ → Run last σ n τ a e × SameEnd (backOf cfg) (Std []) σ′ τ)
+last-run n {a} {σ} {σ′} {e} s d = subst (λ pl → Σ St (λ τ → Run pl σ n τ a e × SameEnd (backOf cfg) (Std []) σ′ τ)) last-is (framed-run n {a} {σ} {σ′} {e} s d)
+
+-- it returns the same sum
+last-sum : ∀ n {a σ σ′ e} → At σ → done (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ σ′ e
+         → Σ St (λ τ → Run last σ n τ a e × (regs σ′ "r0" ≡ regs τ "r0"))
+last-sum n {a} {σ} {σ′} {e} s d = let (τ , r , end) = last-run n {a} {σ} {σ′} {e} s d in τ , r , SameEnd.e-regs end "r0" refl
 
 -- and one cut inside it, one of its
 last-cut : ∀ n {a σ e} → At σ → cut (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ e → Cut last σ n a e

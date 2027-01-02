@@ -27,7 +27,7 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcOverlaps; lcMachine; lcSigs)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile; module RegFile; regs; sigAt)
-open import Anamorph.Flow.Sem.Compose using (Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
 open import Anamorph.Flow.Sem.Graph using (module Graph; fOut)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Tails using (TargetIn; TargetsIn; tgt-refl)
@@ -149,7 +149,7 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
              → (∀ {n tv f σ e a σ1} → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f
                 → Graph.Runs cfg F (RFof tv) (Prog.callsAt cfg F RFof P E progP n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
                 → ∀ m → elem m (fRets f) ≡ True → elem m (Prog.bodyRets cfg F RFof P E progP a) ≡ True)
-             → ∀ (G : Good) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs
+             → ∀ (G : Good) (B : Back) → (∀ c n → B c n ≡ True → Clob.clobB cfg c n ≡ True) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs
                               → Prog.OkAt cfg F RFof P E progP k (regs σ) × (∀ r → NM.In r args → NF (regName r)))
-             → Pass G _ _ _ _
-    propPass seedsOf pe fns ts G g = Fn.Whole.asPass seedsOf pe fns (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) G g
+             → Pass G B _ _ _ _
+    propPass seedsOf pe fns ts G B hB g = Fn.Whole.asPass seedsOf pe fns (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) G B hB g

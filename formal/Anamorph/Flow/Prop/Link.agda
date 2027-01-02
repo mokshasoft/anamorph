@@ -39,7 +39,7 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Live using (LiveCfg; lcClobbers; lcAll; lcOverlaps)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Name; done)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
-open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; EndKept; Good; Pass; same-end)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Link
 open import Anamorph.Flow.Sem.CallDep using (module CallDep)
@@ -162,8 +162,8 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
   callP-refl : ∀ k σ args avs → OkAt k (regs σ) → ArgsNF args → CallP k σ args avs σ args avs
   callP-refl k σ args avs o an = agree refl refl (λ a → refl) , o , an , refl , refl
 
-  memP : MemKept AfterP
-  memP d = d-mem d
+  endP : ∀ {B} → (∀ c n → B c n ≡ True → P₀.clobB c n ≡ True) → EndKept B AfterP
+  endP hB {c = c} d = same-end (d-mem d) (λ n h → d-regs d n (inj₁ (hB c n h)))
 
   -- -------------------------------------------------------------------------
   -- What is read at an entry reads alike where the copies are written.
@@ -815,7 +815,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
 
       -- one pass of the pipeline (Sem.Compose): its callers' states can
       -- be, their arguments machine registers
-      asPass : ∀ (G : Good) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkAt k (regs σ) × ArgsNF args) → Pass G _ _ _ _
-      asPass G g = record { p-call = CallP ; p-after = AfterP ; p-keeps = callKeeps
-                          ; p-mem = λ {k} {c} {σ} {τ} {σ′} {τ′} → memP {k} {c} {σ} {τ} {σ′} {τ′}
+      asPass : ∀ (G : Good) (B : Back) → (∀ c n → B c n ≡ True → P₀.clobB c n ≡ True) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkAt k (regs σ) × ArgsNF args) → Pass G B _ _ _ _
+      asPass G B hB g = record { p-call = CallP ; p-after = AfterP ; p-keeps = callKeeps
+                          ; p-end = λ {k} {c} {σ} {σ′} {τ′} → endP {B} hB {k} {c} {σ} {σ′} {τ′}
                           ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) h → callP-refl k σ args avs (proj₁ (g k σ args avs h)) (proj₂ (g k σ args avs h)) }

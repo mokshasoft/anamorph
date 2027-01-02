@@ -17,10 +17,14 @@ open import Data.Product.Base using (Σ; _,_; _×_)
 open import Data.Nat.Base using (ℕ)
 import Haskell.Prim.Maybe as HM
 
-open import Anamorph.Flow.Sem using (St; Event)
+open import Anamorph.Flow.FixCall using (isSlot)
+open import Anamorph.Flow.Live using (LiveCfg; lcClobbers)
+open import Anamorph.Flow.Sem using (Event; Name; St; regs)
 open import Anamorph.Flow.Sem.Eval using (SameMem)
-open import Relation.Binary.PropositionalEquality using (trans)
+open import Anamorph.Flow.Sem.Prog using (module Clob)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; trans)
 open import Anamorph.IR.Expr using (Reg)
+open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
 open import Anamorph.IR.Stmt using (Conv)
 
 -- A program's meaning: its runs at each depth of calls, from each entry.
@@ -141,75 +145,103 @@ ck-weaken {D₂ = D₂} {AR = AR} {AR′} wc wa x = record
       CallKeeps.ck-cut x n k (wc {k} {σ} {args} {avs} {τ} {args′} {avs′} r) y }
 
 -- ---------------------------------------------------------------------------
--- The end every pass keeps: memory after the call the same. Through any
--- chain of passes, a call into the program makes the same events and
--- leaves the same memory (registers are each pass's names: separate
--- renames them, so what the chain keeps of them is its relations).
+-- The end every pass keeps, seen by one caller of both programs: memory
+-- after the call the same, and the registers the call gives back (its
+-- results among them: what it clobbers). Through any chain of passes, a
+-- call into the program makes the same events, leaves the same memory and
+-- returns the same. (What a call keeps is the caller's own in both.)
 
-MemKept : AfterRel → Set
-MemKept AR = ∀ {k c σ τ σ′ τ′} → AR k c σ τ σ′ τ′ → SameMem σ′ τ′
+-- the registers a call gives back, by its convention
+Back : Set
+Back = Conv → Name → Bool
 
-mem-⨾ : ∀ {A B : AfterRel} → MemKept A → MemKept B → MemKept (A ⨾ᵃ B)
-mem-⨾ ma mb (τ , τ′ , a , b) x = trans (ma a x) (mb b x)
+-- a configuration's: each register the call clobbers, but no stack slot's
+-- own variable (framePass's: no register of the machine)
+backOf : LiveCfg → Back
+backOf cfg c n = elem n (lcClobbers cfg c) && not (isSlot n)
 
-MemAfter : AfterRel
-MemAfter k c σ τ σ′ τ′ = SameMem σ′ τ′
+-- each is one the call clobbers, by a configuration that clobbers alike
+back-clob : ∀ cfg cfg′ → (∀ c → lcClobbers cfg c ≡ lcClobbers cfg′ c) → ∀ c n → backOf cfg c n ≡ True → Clob.clobB cfg′ c n ≡ True
+back-clob cfg cfg′ e c n h = or-l (subst (λ (ns : List Name) → elem n ns ≡ True) (e c) (&&-l (elem n (lcClobbers cfg c)) _ h))
+  where
+    or-l : ∀ {a b} → a ≡ True → (a || b) ≡ True
+    or-l refl = refl
 
-calls-mem : ∀ {D₁ D₂ : Dones} {K₁ K₂ : Cuts} {CR : CallRel} {AR : AfterRel}
-          → MemKept AR → CallKeeps D₁ D₂ K₁ K₂ CR AR → CallKeeps D₁ D₂ K₁ K₂ CR MemAfter
-calls-mem {CR = CR} {AR} m x = ck-weaken {CR = CR} {CR} {AR} {MemAfter} (λ r → r) m x
+back-slot : ∀ cfg c n → backOf cfg c n ≡ True → isSlot n ≡ False
+back-slot cfg c n h = not-t (isSlot n) (&&-r (elem n (lcClobbers cfg c)) _ h)
+  where
+    not-t : ∀ b → not b ≡ True → b ≡ False
+    not-t False _ = refl
+
+record SameEnd (B : Back) (c : Conv) (σ τ : St) : Set where
+  constructor same-end
+  field
+    e-mem  : SameMem σ τ
+    e-regs : ∀ n → B c n ≡ True → regs σ n ≡ regs τ n
+
+end-trans : ∀ {B c σ τ ρ} → SameEnd B c σ τ → SameEnd B c τ ρ → SameEnd B c σ ρ
+end-trans a b = same-end (λ x → trans (SameEnd.e-mem a x) (SameEnd.e-mem b x))
+                         (λ n h → trans (SameEnd.e-regs a n h) (SameEnd.e-regs b n h))
+
+-- (of one caller: the same state before the call)
+EndKept : Back → AfterRel → Set
+EndKept B AR = ∀ {k c σ σ′ τ′} → AR k c σ σ σ′ τ′ → SameEnd B c σ′ τ′
 
 -- ---------------------------------------------------------------------------
 -- The pipeline: a chain of passes, each with its theorem as callers see
--- it, memory kept after a call, and a caller related to itself where `G`
+-- it, its end kept after a call, and a caller related to itself where `G`
 -- holds (what every pass asks of the program's callers: a state that can
 -- be, of the caller's file, arguments machine registers). From the same
 -- caller as the first program's, the last program makes the same events
--- and leaves the same memory.
+-- and ends the same (SameEnd).
 
 Good : Set₁
 Good = ℕ → St → List Reg → List ℕ → Set
 
-record Pass (G : Good) (D₁ : Dones) (K₁ : Cuts) (D₂ : Dones) (K₂ : Cuts) : Set₁ where
+record Pass (G : Good) (B : Back) (D₁ : Dones) (K₁ : Cuts) (D₂ : Dones) (K₂ : Cuts) : Set₁ where
   field
     p-call  : CallRel
     p-after : AfterRel
     p-keeps : CallKeeps D₁ D₂ K₁ K₂ p-call p-after
-    p-mem   : MemKept p-after
+    p-end   : EndKept B p-after
     p-refl  : ∀ k σ args avs → G k σ args avs → p-call k σ args avs σ args avs
 
-data Chain (G : Good) : Dones → Cuts → Dones → Cuts → Set₂ where
-  only : ∀ {D₁ K₁ D₂ K₂} → Pass G D₁ K₁ D₂ K₂ → Chain G D₁ K₁ D₂ K₂
-  _▸_  : ∀ {D₁ K₁ D₂ K₂ D₃ K₃} → Pass G D₁ K₁ D₂ K₂ → Chain G D₂ K₂ D₃ K₃ → Chain G D₁ K₁ D₃ K₃
+data Chain (G : Good) (B : Back) : Dones → Cuts → Dones → Cuts → Set₂ where
+  only : ∀ {D₁ K₁ D₂ K₂} → Pass G B D₁ K₁ D₂ K₂ → Chain G B D₁ K₁ D₂ K₂
+  _▸_  : ∀ {D₁ K₁ D₂ K₂ D₃ K₃} → Pass G B D₁ K₁ D₂ K₂ → Chain G B D₂ K₂ D₃ K₃ → Chain G B D₁ K₁ D₃ K₃
 
 -- one chain after another
-_++C_ : ∀ {G D₁ K₁ D₂ K₂ D₃ K₃} → Chain G D₁ K₁ D₂ K₂ → Chain G D₂ K₂ D₃ K₃ → Chain G D₁ K₁ D₃ K₃
+_++C_ : ∀ {G B D₁ K₁ D₂ K₂ D₃ K₃} → Chain G B D₁ K₁ D₂ K₂ → Chain G B D₂ K₂ D₃ K₃ → Chain G B D₁ K₁ D₃ K₃
 only p  ++C c = p ▸ c
 (p ▸ q) ++C c = p ▸ (q ++C c)
 
-pass-done : ∀ {G D₁ K₁ D₂ K₂} → (p : Pass G D₁ K₁ D₂ K₂) → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → D₁ n k tv args avs c σ σ′ ev
-          → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameMem σ′ τ′)
-pass-done {D₂ = D₂} p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d =
-  ckw-fin {D = D₂} {AR = Pass.p-after p} {MemAfter} {n} {k} {tv} {args} {avs} {c} {σ} {σ} {σ′} {ev}
-    (λ {c₁} {σ₁} {τ₁} {σ₁′} {τ₁′} a → Pass.p-mem p {k} {c₁} {σ₁} {τ₁} {σ₁′} {τ₁′} a)
+pass-fin : ∀ {G B D₁ K₁ D₂ K₂ n k tv args avs c σ σ′ ev} → (p : Pass G B D₁ K₁ D₂ K₂)
+         → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × Pass.p-after p k c σ σ σ′ τ′)
+         → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
+pass-fin {k = k} {c = c} {σ} {σ′} p (τ′ , d , a) = τ′ , d , Pass.p-end p {k} {c} {σ} {σ′} {τ′} a
+
+pass-done : ∀ {G B D₁ K₁ D₂ K₂} → (p : Pass G B D₁ K₁ D₂ K₂) → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → D₁ n k tv args avs c σ σ′ ev
+          → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
+pass-done p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d =
+  pass-fin {n = n} {k} {tv} {args} {avs} {c} {σ} {σ′} {ev} p
     (CallKeeps.ck-done (Pass.p-keeps p) n k {tv} {args} {avs} {args} {avs} {c} {σ} {σ} {σ′} {ev} (Pass.p-refl p k σ args avs g) d)
 
-chain-fin : ∀ {D : Dones} {n k tv args avs c σ σ′ τ′ ev} → SameMem σ′ τ′
-          → Σ St (λ ρ′ → D n k tv args avs c σ ρ′ ev × SameMem τ′ ρ′)
-          → Σ St (λ ρ′ → D n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
-chain-fin m (ρ′ , d , m′) = ρ′ , d , (λ a → trans (m a) (m′ a))
+chain-fin : ∀ {B : Back} {D : Dones} {n k tv args avs c σ σ′ τ′ ev} → SameEnd B c σ′ τ′
+          → Σ St (λ ρ′ → D n k tv args avs c σ ρ′ ev × SameEnd B c τ′ ρ′)
+          → Σ St (λ ρ′ → D n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
+chain-fin m (ρ′ , d , m′) = ρ′ , d , end-trans m m′
 
-chain-done : ∀ {G D₁ K₁ D₂ K₂} → Chain G D₁ K₁ D₂ K₂ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → D₁ n k tv args avs c σ σ′ ev
-           → Σ St (λ ρ′ → D₂ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
-chain-mid  : ∀ {G D₂ K₂ D₃ K₃} → Chain G D₂ K₂ D₃ K₃ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs
-           → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameMem σ′ τ′)
-           → Σ St (λ ρ′ → D₃ n k tv args avs c σ ρ′ ev × SameMem σ′ ρ′)
+chain-done : ∀ {G B D₁ K₁ D₂ K₂} → Chain G B D₁ K₁ D₂ K₂ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → D₁ n k tv args avs c σ σ′ ev
+           → Σ St (λ ρ′ → D₂ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
+chain-mid  : ∀ {G B D₂ K₂ D₃ K₃} → Chain G B D₂ K₂ D₃ K₃ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs
+           → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
+           → Σ St (λ ρ′ → D₃ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
 chain-done (only p) n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d = pass-done p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d
 chain-done (p ▸ ps) n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d =
   chain-mid ps n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g (pass-done p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d)
 chain-mid {D₃ = D₃} ps n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g (τ′ , d , m) =
-  chain-fin {D₃} {n} {k} {tv} {args} {avs} {c} {σ} {σ′} {τ′} {ev} m (chain-done ps n k {tv} {args} {avs} {c} {σ} {τ′} {ev} g d)
+  chain-fin {_} {D₃} {n} {k} {tv} {args} {avs} {c} {σ} {σ′} {τ′} {ev} m (chain-done ps n k {tv} {args} {avs} {c} {σ} {τ′} {ev} g d)
 
-chain-cut : ∀ {G D₁ K₁ D₂ K₂} → Chain G D₁ K₁ D₂ K₂ → ∀ n k {tv args avs c σ ev} → G k σ args avs → K₁ n k tv args avs c σ ev → K₂ n k tv args avs c σ ev
+chain-cut : ∀ {G B D₁ K₁ D₂ K₂} → Chain G B D₁ K₁ D₂ K₂ → ∀ n k {tv args avs c σ ev} → G k σ args avs → K₁ n k tv args avs c σ ev → K₂ n k tv args avs c σ ev
 chain-cut (only p) n k {args = args} {avs} {σ = σ} g x = CallKeeps.ck-cut (Pass.p-keeps p) n k (Pass.p-refl p k σ args avs g) x
 chain-cut (p ▸ ps) n k {args = args} {avs} {σ = σ} g x = chain-cut ps n k g (CallKeeps.ck-cut (Pass.p-keeps p) n k (Pass.p-refl p k σ args avs g) x)

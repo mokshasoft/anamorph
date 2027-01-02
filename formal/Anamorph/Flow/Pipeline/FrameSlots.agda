@@ -52,7 +52,7 @@ open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
 import Anamorph.Flow.Frame.Pass as FP
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; only; _▸_)
+open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; backOf; only; _▸_)
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 
 -- Step 3 makes no target.
@@ -224,20 +224,20 @@ module FrameSlots (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     module ZM = SameLink.ZippedWhole cfg F RFof P E prog4 progM spMach spNV prog3 slotFun memF slot-entry slot-entry (λ _ → refl) refl refl
                   (λ {n} {tv} {f} {σ} {e} {a} {σ1} → tsM {n} {tv} {f} {σ} {e} {a} {σ1})
 
-    pM : Pass G _ _ _ _
-    pM = ZM.Whole.asPass (λ tv f _ → memSim tv (slotFun f) (ok3 f)) G
+    pM : Pass G (backOf cfg) _ _ _ _
+    pM = ZM.Whole.asPass (λ tv f _ → memSim tv (slotFun f) (ok3 f)) G (backOf cfg)
 
-    pD5 : Pass G _ _ _ _
+    pD5 : Pass G (backOf cfg) _ _ _ _
     pD5 = DseStage.DsePass.dsePass cfg F RFof P E FO progM prog5 spMach spNV ra selfPart dse refl
             prog3 memF slot-entry ok3 cfgSOf retsOf refl refl
             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts5 {n} {tv} {f} {σ} {e} {a} {σ1})
-            (λ tv f e → trans (retsAt3 tv f e) (sym (slot-rets f))) premD5 G
+            (λ tv f e → trans (retsAt3 tv f e) (sym (slot-rets f))) premD5 G (backOf cfg)
 
-    pD6 : Pass G _ _ _ _
+    pD6 : Pass G (backOf cfg) _ _ _ _
     pD6 = DseStage.DsePass.dsePass cfg F RFof P E FO prog5 prog6 spMach spNV ra selfPart dse refl
             prog3 dse5F slot-entry ok3 cfgSOf retsOf refl refl
             (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts6 {n} {tv} {f} {σ} {e} {a} {σ1})
-            (λ tv f e → trans (retsAt3 tv f e) (sym (slot-rets f))) premD6 G
+            (λ tv f e → trans (retsAt3 tv f e) (sym (slot-rets f))) premD6 G (backOf cfg)
 
-    chain3b : Chain G _ _ _ _
+    chain3b : Chain G (backOf cfg) _ _ _ _
     chain3b = pM ▸ (pD5 ▸ only pD6)

@@ -13,7 +13,7 @@
 -- call in the third version is one of the fourth's, the same events and
 -- memory, and a run cut inside the call one of the fourth's; FrameStep3's
 -- `step3At` gives it): from the same caller, framePass's output makes the
--- same events as the lifted program and leaves the same memory, and a run
+-- same events as the lifted program and ends the same, and a run
 -- cut inside the call is one of the output's (`frame-whole`, a `Joins`);
 -- `whole` the same with any chain after framePass, and `whole-mid` with
 -- the passes after it (Pipeline/FrameMid.agda), so from the lifted program
@@ -52,7 +52,7 @@ open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelName
 open import Anamorph.Flow.Pipeline.FrameModel using (framePassA-model; framePre-model)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; done; cut)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; _++C_)
+open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; backOf; _++C_)
 open import Anamorph.Flow.Frame.Slots.Link.Comp cp dn using (module SlotsComp)
 open import Anamorph.Flow.Pipeline.FrameStep3 cp dn using (module FrameStep3)
 open import Anamorph.Flow.Pipeline.FrameMid using (MidIn; module FrameMid)
@@ -124,38 +124,38 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
 
     -- framePass's steps 1 and 2, step 3 where it holds at the call, then
     -- any chain from step 3's output.
-    joined : ∀ G → FS.Prem1 G → ∀ {D : Dones} {K : Cuts} → Chain G (Ds FSL.prog4) (Ks FSL.prog4) D K
-           → Joins G S3.Step3At (Ds prog0) (Ks prog0) D K
+    joined : ∀ G → FS.Prem1 G → ∀ {D : Dones} {K : Cuts} → Chain G (backOf cfg) (Ds FSL.prog4) (Ks FSL.prog4) D K
+           → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0) D K
     joined G p1 {D} {K} post =
-      join {G} {Ds prog0} {Ds FS.prog3} {Ds FSL.prog4} {D} {Ks prog0} {Ks FS.prog3} {Ks FSL.prog4} {K} S3.Step3At (FS.Chain1.chain G p1)
+      join {G} {backOf cfg} {Ds prog0} {Ds FS.prog3} {Ds FSL.prog4} {D} {Ks prog0} {Ks FS.prog3} {Ks FSL.prog4} {K} S3.Step3At (FS.Chain1.chain G p1)
         (λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} q d → proj₁ q {σ′} {ev} d)
         (λ n k {tv} {args} {avs} {c} {σ} {ev} q x → proj₂ q {ev} x)
         post
 
     -- dse twice after step 3 (its input's tail calls and results: the
     -- lifted program's, mapped)
-    post3 : ∀ G → FS.Prem1 G → FSL.Prem3b → Chain G (Ds FSL.prog4) (Ks FSL.prog4) (Ds FSL.prog6) (Ks FSL.prog6)
+    post3 : ∀ G → FS.Prem1 G → FSL.Prem3b → Chain G (backOf cfg) (Ds FSL.prog4) (Ks FSL.prog4) (Ds FSL.prog6) (Ks FSL.prog6)
     post3 G p1 p3 = FSL.Chain3b.chain3b G (FS.tails3of (Prem1R.tails0 p1)) (λ _ _ _ → refl) p3
 
     -- framePass, the whole of it: from the same caller, its output makes
-    -- the same events as the lifted program and leaves the same memory
+    -- the same events as the lifted program and ends the same
     -- (j-done), and a run cut inside the call is one of the output's (j-cut).
-    frame-whole : ∀ G → FS.Prem1 G → FSL.Prem3b → Joins G S3.Step3At (Ds prog0) (Ks prog0) (Ds FSL.prog6) (Ks FSL.prog6)
+    frame-whole : ∀ G → FS.Prem1 G → FSL.Prem3b → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0) (Ds FSL.prog6) (Ks FSL.prog6)
     frame-whole G p1 p3 = joined G p1 (post3 G p1 p3)
 
     -- framePass and any chain after it, from its output.
-    whole : ∀ G → FS.Prem1 G → FSL.Prem3b → ∀ {D : Dones} {K : Cuts} → Chain G (Ds FSL.prog6) (Ks FSL.prog6) D K
-          → Joins G S3.Step3At (Ds prog0) (Ks prog0) D K
+    whole : ∀ G → FS.Prem1 G → FSL.Prem3b → ∀ {D : Dones} {K : Cuts} → Chain G (backOf cfg) (Ds FSL.prog6) (Ks FSL.prog6) D K
+          → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0) D K
     whole G p1 p3 {D} {K} mid = joined G p1 (post3 G p1 p3 ++C mid)
 
     -- framePass and the passes after it (Pipeline/FrameMid.agda, their
     -- input framePass's output, of the same configuration and register
     -- files): from the same caller, the last version makes the same events
-    -- as the lifted program and leaves the same memory (j-done); a run cut
+    -- as the lifted program and ends the same (j-done); a run cut
     -- inside the call is one of the last's (j-cut).
     whole-mid : ∀ G → FS.Prem1 G → FSL.Prem3b
               → (mi : MidIn F P) → FrameMid.MidPrem F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6 G
-              → Joins G S3.Step3At (Ds prog0) (Ks prog0)
+              → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0)
                       (FrameMid.Dlast F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6) (FrameMid.Klast F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6)
     whole-mid G p1 p3 mi mp = whole G p1 p3 (FrameMid.mid-chain F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6 G mp)
 

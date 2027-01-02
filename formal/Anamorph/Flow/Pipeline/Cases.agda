@@ -41,7 +41,7 @@ open import Anamorph.Flow.Rets.Sound using (module RetsSound)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name; regs)
 open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
-open import Anamorph.Flow.Sem.Compose using (Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
 open import Anamorph.Flow.Sem.Graph using (Final; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
@@ -252,5 +252,5 @@ module CasesStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → Reg
       sim tv f e = driver-at tv (g f) (cfgOf f) (prem tv f e) ps eC eP (okOf f) (retsOf f) (retsAt tv f e) (facts tv f e)
                      (lookOf f) (pickOf f) (entOf f) (entAt tv f e)
 
-      casesPass : ∀ (G : Good) → Pass G _ _ _ _
-      casesPass G = Whole.asPass sim G
+      casesPass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      casesPass G B = Whole.asPass sim G B

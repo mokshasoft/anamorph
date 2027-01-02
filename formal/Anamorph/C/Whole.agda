@@ -11,7 +11,9 @@
 -- proved printer).
 -- `printed-done`: a call into the lifted program that returns is, of the
 -- function called, a run of its printed C: the same events; it returns the
--- values its structured C returns, and leaves the memory the call leaves.
+-- values its structured C returns, and leaves the memory the call leaves;
+-- and those values are what the lifted program's call gives back (`leave`
+-- and `same`, for each result the call clobbers).
 -- `printed-cut`: a run of the lifted program cut inside the call is one of
 -- the printed C's, cut, with the same events: so what a program that does
 -- not end makes seen, its printed C makes seen.
@@ -37,8 +39,7 @@ open import Anamorph.C.Tree using (CTree)
 open import Anamorph.Flow.Live using (LiveCfg)
 open import Anamorph.Flow.Pipeline.Frame using (Joins)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Dones; Cuts; SameEnd)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Simplify using (Fuel)
@@ -57,7 +58,7 @@ module Whole (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile 
   -- A call that returned, of the printed C: the function's run from a state
   -- related to where the call enters it, and after it memory as the
   -- caller finds it (σ′).
-  record PDone (n k tv : ℕ) (args : List Reg) (avs : List ℕ) (c : Conv) (σ σ′ : St) (ev : List Event) : Set where
+  record PDone (B : Back) (n k tv : ℕ) (args : List Reg) (avs : List ℕ) (c : Conv) (σ σ′ : St) (ev : List Event) : Set where
     constructor pdone
     field
       {fn}       : Func
@@ -70,7 +71,7 @@ module Whole (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile 
       run    : PBody n tv τ ev end
       ends   : EndR n (HM.Just σe) end
       leave  : Leave k c (fRets fn) (callerBase σ args avs) σ σe ρ′
-      memory : SameMem σ′ ρ′
+      same   : SameEnd B c σ′ ρ′
 
   record PCut (n tv : ℕ) (args : List Reg) (avs : List ℕ) (c : Conv) (σ : St) (ev : List Event) : Set where
     constructor pcut
@@ -87,15 +88,15 @@ module Whole (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile 
     (ok     : SL.AllChecked)
     (enters : ∀ n tv {σ args avs c σi} → Enter tv σ args avs c σi → Σ CSt (λ τ → Same n tv σi τ))
     (tails  : ∀ n tv a {σ1 σ1′ τ1} → Same n tv σ1 τ1 → TailEnter a σ1 σ1′ → Σ CSt (λ τ1′ → Same n a σ1′ τ1′))
-    {G : Good} {Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set} {D₀ : Dones} {K₀ : Cuts}
-    (passes : Joins G Q D₀ K₀ (λ n k → done (callsAt n k)) (λ n k → cut (callsAt n k))) where
+    {G : Good} {B : Back} {Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set} {D₀ : Dones} {K₀ : Cuts}
+    (passes : Joins G B Q D₀ K₀ (λ n k → done (callsAt n k)) (λ n k → cut (callsAt n k))) where
     module J = Joined tails
 
-    structured : Joins G Q D₀ K₀ (SL.Checked.Dc ok) (SL.Checked.Kc ok)
-    structured = SL.Checked.joins-struct ok {G} {Q} {D₀} {K₀} passes
+    structured : Joins G B Q D₀ K₀ (SL.Checked.Dc ok) (SL.Checked.Kc ok)
+    structured = SL.Checked.joins-struct ok {G} {B} {Q} {D₀} {K₀} passes
 
     printed-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q (suc n) k tv args avs c σ → D₀ (suc n) k tv args avs c σ σ′ ev
-                 → Σ St (λ ρ′ → ExtDone k tv args avs c σ ρ′ ev × SameMem σ′ ρ′) ⊎ PDone n k tv args avs c σ σ′ ev
+                 → Σ St (λ ρ′ → ExtDone k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′) ⊎ PDone B n k tv args avs c σ σ′ ev
     printed-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d with Joins.j-done structured (suc n) k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d
     ... | ρ′ , inj₁ x , m = inj₁ (ρ′ , x , m)
     ... | ρ′ , inj₂ (f , hf , σi , en , σe , b , l) , m with enters n tv {σ} {args} {avs} {c} {σi} en

@@ -45,7 +45,7 @@ open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Ret using (writes-or; retR-len; runs-ret)
 open import Anamorph.Flow.Sem.Same using (module SameW)
-open import Anamorph.Flow.Sem.Compose using (Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
 import Anamorph.Flow.Sem.Link as SL
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 
@@ -182,7 +182,7 @@ module RetsLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
                 (spNV : pVirtual P (regName (pSp P)) ≡ False)
                 (rsOf : Func → List Reg) where
   open SameLink cfg F RFof P E progP progQ spMach spNV
-    using (module PP; module PQ; CallE; EqvOk; OutE; RetE; AfterE; enterR; leaveR; extR; extTail; tailE; callE-refl; memE;
+    using (module PP; module PQ; CallE; EqvOk; OutE; RetE; AfterE; enterR; leaveR; extR; extTail; tailE; callE-refl; endE;
            module Crossing; module OneWorld; TailSub)
   open ProgEval cfg F using (evalR)
 
@@ -281,5 +281,5 @@ module RetsLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
     -- one pass of the pipeline (Sem.Compose), whatever its callers
-    asPass : ∀ (G : Good) → Pass G (λ n k → done (PP.callsAt n k)) (λ n k → cut (PP.callsAt n k)) (λ n k → done (PQ.callsAt n k)) (λ n k → cut (PQ.callsAt n k))
-    asPass G = record { p-call = CallE ; p-after = AfterE ; p-keeps = callKeeps ; p-mem = λ {k} {c} {σ} {τ} {σ′} {τ′} → memE {k} {c} {σ} {τ} {σ′} {τ′} ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) _ → callE-refl k σ args avs }
+    asPass : ∀ (G : Good) (B : Back) → Pass G B (λ n k → done (PP.callsAt n k)) (λ n k → cut (PP.callsAt n k)) (λ n k → done (PQ.callsAt n k)) (λ n k → cut (PQ.callsAt n k))
+    asPass G B = record { p-call = CallE ; p-after = AfterE ; p-keeps = callKeeps ; p-end = λ {k} {c} {σ} {σ′} {τ′} → endE {B} {k} {c} {σ} {σ′} {τ′} ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) _ → callE-refl k σ args avs }

@@ -29,7 +29,7 @@ open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Prim.Names.Maps using (fmapM)
 open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Live.Dse using (Match; mRet; mEnd; mOut; mCut)
-open import Anamorph.Flow.Sem.Compose using (MemKept; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; EndKept; Good; Pass; same-end)
 open import Anamorph.Flow.Sem.Eval using (SameOn)
 open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Sem using (done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; storeAt; storeAt-same)
@@ -177,8 +177,8 @@ module SameLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
   callE-refl : ∀ k σ args avs → CallE k σ args avs σ args avs
   callE-refl k σ args avs = eqv-refl , refl , refl
 
-  memE : MemKept AfterE
-  memE e = proj₂ e
+  endE : ∀ {B} → EndKept B AfterE
+  endE e = same-end (proj₂ e) (λ n _ → proj₁ e n)
 
   -- A pass that keeps calls as they are keeps the meaning of the whole
   -- program, given its theorem for each function, that it keeps the
@@ -197,8 +197,8 @@ module SameLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
     -- one pass of the pipeline (Sem.Compose), whatever its callers
-    asPass : ∀ (G : Good) → Pass G (λ n k → done (PP.callsAt n k)) (λ n k → cut (PP.callsAt n k)) (λ n k → done (PQ.callsAt n k)) (λ n k → cut (PQ.callsAt n k))
-    asPass G = record { p-call = CallE ; p-after = AfterE ; p-keeps = callKeeps ; p-mem = λ {k} {c} {σ} {τ} {σ′} {τ′} → memE {k} {c} {σ} {τ} {σ′} {τ′} ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) _ → callE-refl k σ args avs }
+    asPass : ∀ (G : Good) (B : Back) → Pass G B (λ n k → done (PP.callsAt n k)) (λ n k → cut (PP.callsAt n k)) (λ n k → done (PQ.callsAt n k)) (λ n k → cut (PQ.callsAt n k))
+    asPass G B = record { p-call = CallE ; p-after = AfterE ; p-keeps = callKeeps ; p-end = λ {k} {c} {σ} {σ′} {τ′} → endE {B} {k} {c} {σ} {σ′} {τ′} ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) _ → callE-refl k σ args avs }
 
   -- -------------------------------------------------------------------------
   -- The crossing a pass proved in one world needs: calls that keep the

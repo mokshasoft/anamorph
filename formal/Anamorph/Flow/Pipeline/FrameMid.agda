@@ -42,7 +42,7 @@ open import Anamorph.Flow.Webs using (WebCfg; webs)
 open import Anamorph.Flow.Sep using (separate)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.FixCall using (Sigs)
-open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain)
+open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; backOf)
 open import Anamorph.Prim.Names.Maps using (In)
 
 -- Each pass the one that runs.
@@ -173,5 +173,5 @@ module FrameMid {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (cfgO : Live
   Klast : Cuts
   Klast n k = cut (Prog.callsAt cfgF F RFf P E progLast n k)
 
-  mid-chain : ∀ G → MidPrem G → Chain G (λ n k → done (Prog.callsAt cfgO F RFo P E progLift n k)) (λ n k → cut (Prog.callsAt cfgO F RFo P E progLift n k)) Dlast Klast
+  mid-chain : ∀ G → MidPrem G → Chain G (backOf cfgO) (λ n k → done (Prog.callsAt cfgO F RFo P E progLift n k)) (λ n k → cut (Prog.callsAt cfgO F RFo P E progLift n k)) Dlast Klast
   mid-chain G mp = Laws.MF.Run.chain (proj₁ mp) G (proj₂ mp)

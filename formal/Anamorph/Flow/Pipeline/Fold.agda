@@ -31,7 +31,7 @@ open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Rets.Sound using (module RetsSound)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name; regs)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
-open import Anamorph.Flow.Sem.Compose using (Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Ret using (eval-world)
@@ -143,5 +143,5 @@ module FoldStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegF
       sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (foldH foldP g okOf cfgOf fcOf retsOf f)
       sim tv f e = fold-via foldP ef tv (g f) (okOf f) (cfgOf f) (fcOf f) (retsOf f) (retsAt tv f e) (prem tv f e)
 
-      foldPass : ∀ (G : Good) → Pass G _ _ _ _
-      foldPass G = Whole.asPass sim G
+      foldPass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      foldPass G B = Whole.asPass sim G B
