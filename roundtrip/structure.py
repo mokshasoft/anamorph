@@ -9,9 +9,10 @@ This compares form. Each decompiled function is matched to the original by
 the reference binary's symbols (`sub_<addr>` to the symbol at <addr>), and
 both are reduced by clang's AST to the nesting of their control statements:
 if (with its else), loop (for, while and do alike), switch, case, default,
-return, break, continue, goto, label; `?:` counts as an if, and a return
-ending a function as none. The structure is the same when those strings
-are equal.
+return, break, continue, goto, label. A `?:` counts as an if, and one that
+is returned as either `if (c) return a; return b;` or `if (c) r = a; else
+r = b;`. A return ending a function counts as none. The structure is the
+same when those strings are equal.
 
 usage:
   structure.py OUT...            per function, tab separated: the program's
@@ -69,25 +70,56 @@ def source(path):
     return written[text]
 
 
-def sig(node):
-    """The control statements under a node, nested."""
+def control(node, early):
+    """The control statements under a node, as a list of (kind, a list of
+    what is in it); an if as ("if", then, else or None). What a return
+    chooses by ?: is, if early, returned where it is chosen."""
     k = node.get("kind")
     inner = node.get("inner", []) or []
-    if k == "ConditionalOperator":
-        kids = [sig(c) for c in inner]
-        return "if(" + kids[1] + ")else(" + kids[2] + ")"
-    if k == "IfStmt":
-        kids = [sig(c) for c in inner]          # the condition, then, else
-        then_ = kids[1] if len(kids) > 1 else ""
-        return "if(" + then_ + ")" + ("else(" + kids[2] + ")" if len(kids) > 2 else "")
-    body = "".join(sig(c) for c in inner)
-    if k in KIND:
-        return KIND[k] + ("(" + body + ")" if body else "")
+    if k in ("ConditionalOperator", "IfStmt"):
+        kids = [control(c, early) for c in inner]      # the condition, then, else
+        return [("if", kids[1] if len(kids) > 1 else [], kids[2] if len(kids) > 2 else None)]
+    if k == "ReturnStmt":
+        body = [x for c in inner for x in control(c, early)]
+        if early:
+            return returned(body)
+        return [*body, ("ret", bool(inner))]
+    body = [x for c in inner for x in control(c, early)]
+    return [(KIND[k], body)] if k in KIND else body
+
+
+def returned(body):
+    """What a ?: in a return says: if (c) return a; return b;"""
+    if len(body) == 1 and body[0][0] == "if" and body[0][2] is not None:
+        return [("if", returned(body[0][1]), None), *returned(body[0][2])]
+    return [*body, ("ret", True)]
+
+
+def ended(body):
+    """Without the returns that say nothing: one of no value where the
+    function ends anyway."""
+    if not body:
+        return body
+    *before, x = body
+    if x == ("ret", False):
+        return ended(before)
+    if x[0] == "if":
+        return [*before, ("if", ended(x[1]), x[2] and ended(x[2]))]
     return body
 
 
+def text(body):
+    def one(x):
+        if x[0] == "if":
+            return "if(" + text(x[1]) + ")" + ("" if x[2] is None else "else(" + text(x[2]) + ")")
+        return x[0] + ("(" + text(x[1]) + ")" if x[0] != "ret" and x[1] else "")
+    return "".join(map(one, body))
+
+
 def funcs(tree):
-    return {n["name"]: re.sub(r"ret$", "", sig(n))
+    """Each function's structure, in the one or two ways to say it: the same
+    but for a ?: that is returned."""
+    return {n["name"]: [re.sub(r"ret$", "", text(ended(control(n, early)))) for early in (True, False)]
             for n in tree.get("inner", [])
             if n.get("kind") == "FunctionDecl"
             and any(c.get("kind") == "CompoundStmt" for c in n.get("inner", []) or [])}
@@ -117,7 +149,7 @@ def program(d):
     if fp is None or tq is None:
         return "parse-fail"
     fq, nm = funcs(tq), names(ref)
-    return [(nm[s], fp[nm[s]] == b, fp[nm[s]], b) for s, b in fq.items() if nm.get(s) in fp]
+    return [(nm[s], bool(set(fp[nm[s]]) & set(b)), fp[nm[s]][0], b[0]) for s, b in fq.items() if nm.get(s) in fp]
 
 
 def programs(outs):

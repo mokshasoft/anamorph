@@ -80,15 +80,21 @@ relabel f = go
       _               -> c
 
 -- | Blocks that return (these values) after at most a few statements: a
--- jump to one is printed as the block itself.
-type Rets = M.Map Word64 ([Stmt], [Arg])
+-- jump to one is printed as the block itself. With how many blocks jump to
+-- it.
+type Rets = M.Map Word64 ([Stmt], [Arg], Int)
 
 returnTails :: [TBlock] -> Rets
 returnTails bs = M.fromList
-  [ (bStart b, (bStmts b, rs)) | b <- drop 1 bs, length (bStmts b) <= 2, TTRet rs <- [bTerm b] ]
+  [ (bStart b, (bStmts b, rs, length (filter (bStart b `elem`) away))) | b <- drop 1 bs, length (bStmts b) <= 2, TTRet rs <- [bTerm b] ]
+  where away = map (jumpsOf . bTerm) bs
 
-tailC :: ([Stmt], [Arg]) -> [C]
-tailC (ss, rs) = map CStmt ss ++ [CRet rs]
+-- | Where it jumps to, but for falling through.
+jumpsOf :: TTerm -> [Word64]
+jumpsOf t = case t of { TTGoto a -> [a]; TTIf _ a _ -> [a]; _ -> [] }
+
+tailC :: ([Stmt], [Arg], Int) -> [C]
+tailC (ss, rs, _) = map CStmt ss ++ [CRet rs]
 
 -- | The jumps to a shared return that nothing made a break (or left out)
 -- become the return itself.
@@ -256,7 +262,7 @@ switchArms rets end cases bs = do
     -- The gotos of the whole run, so that those between two cases count
     -- the same wherever the switch ends.
     cost (j, inside) =
-      ( length gotos, negate (length (filter ((== j) . Just) (concatMap (jumps . bTerm) inside)))
+      ( length gotos, negate (length (filter ((== j) . Just) (concatMap (jumpsOf . bTerm) inside)))
       , length [ () | b <- take 1 (reverse inside), Just n <- [fallOf (bTerm b)], Just n == j ], length inside )
       where
         within = S.fromList (map bStart inside)
@@ -266,7 +272,6 @@ switchArms rets end cases bs = do
                     , not (Just t == j && bStart b `S.member` within), Just t /= n, t `M.notMember` rets
                     , M.lookup t seg /= M.lookup (bStart b) seg ]
                 ++ [ t | (_, t) <- arms, Just t /= j, t `S.notMember` within, t `M.notMember` rets ]
-    jumps t = case t of { TTGoto a -> [a]; TTIf _ a _ -> [a]; _ -> [] }
     fallOf t = case t of { TTFall a -> Just a; TTIf _ _ a -> Just a; _ -> Nothing }
 
 -- | Inside a loop body, jumps to the loop's exit become break. Nested
@@ -287,22 +292,35 @@ breakify (Just x) = map go
 structureIf :: Rets -> Maybe Word64 -> Expr 'W1 -> Word64 -> Word64 -> [TBlock] -> [C]
 structureIf rets end c t _ bs
   | t == curStart = structure rets end bs                      -- branch to next
-  | M.member t rets = CIfGoto (Test c) t : structure rets end bs              -- jump to a shared return
+  | M.member t rets, not (around t) = CIfGoto (Test c) t : structure rets end bs    -- return early
   | t > curStart, Just _ <- blockAt t bs =
       let (thenBs, afterBs) = span ((< t) . bStart) bs
       in case elseSkip thenBs afterBs of
-           Just j ->
+           Just j | not (clause j thenBs (takeWhile ((< j) . bStart) afterBs)) ->
              let (elseBs, rest) = span ((< j) . bStart) afterBs
              -- falling off the then-arm reaches the join j (its jump there
              -- is dropped), not t: a jump to t from inside it stays a goto
              in CIf (Test (negT c)) (structure rets (Just j) (dropSkip j thenBs)) (structure rets (Just j) elseBs)
                   : structure rets end rest
-           Nothing -> CIf (Test (negT c)) (structure rets (Just t) thenBs) [] : structure rets end afterBs
+           _ -> CIf (Test (negT c)) (structure rets (Just t) thenBs) [] : structure rets end afterBs
   | Just t == end, not (null bs) =                        -- skip rest of this arm
       [CIf (Test (negT c)) (structure rets end bs) []]
   | otherwise = CIfGoto (Test c) t : structure rets end bs            -- backward / outside
   where
     curStart = case bs of (b:_) -> bStart b; [] -> maxBound
+    -- The code up to the shared return r all runs on into it, and has no
+    -- loop: a jump to r skips that code. Otherwise r is returned early.
+    around r = isJust (blockAt r bs) && not (null body) && all onwards (zip [1 ..] body)
+      where
+        body = takeWhile ((/= r) . bStart) bs
+        onwards (i, b) = not (null (succsOf (bTerm b))) && all (`elem` (r : drop i (map bStart body))) (succsOf (bTerm b))
+    -- Code that jumps to the shared return j, and j is after what the other
+    -- way does: an else, or a guard clause that returns. A clause if the
+    -- other way returns there early as well; or if others do and some of
+    -- this goes on with the rest (if none do, it is the test of an &&).
+    clause j thenBs elseBs = case M.lookup j rets of
+      Just (_, _, n) -> any ((j `elem`) . jumpsOf . bTerm) elseBs || (n > 1 && t `elem` concatMap (succsOf . bTerm) thenBs)
+      Nothing        -> False
     -- (j may be where this run ends; if that only returns, a then-body that
     -- returns and no else reads better)
     elseSkip thenBs afterBs = case reverse thenBs of
