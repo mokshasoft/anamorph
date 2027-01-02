@@ -278,3 +278,13 @@ import Anamorph.Isa.Op.Wide
 import Anamorph.Isa.Build
 import Anamorph.Isa.Build.Has
 import Anamorph.Isa.Build.Flags
+import Anamorph.Isa.Op.Parts
+import Anamorph.Isa.Op.Sar
+import Anamorph.Isa.Op.Insert
+import Anamorph.Isa.Op.Product
+import Anamorph.Isa.Build.Bits
+import Anamorph.Isa.Build.Parts
+import Anamorph.Isa.Writes
+import Anamorph.Isa.Writes.Sound
+import Anamorph.Isa.Table
+import Anamorph.Isa.Table.Sound
