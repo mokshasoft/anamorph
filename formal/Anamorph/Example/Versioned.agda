@@ -8,7 +8,8 @@
 -- its sum and count in variables: the same events, and the same memory
 -- after. And a run cut inside the call is one of the last's. Of any
 -- argument a, from a state of bytes and of registers of their widths
--- whose stack pointer is 65536.
+-- whose stack pointer is 65536. (Not said: that `r0`, the sum it returns,
+-- is the same. The passes' theorem does not say it of any program yet.)
 module Anamorph.Example.Versioned where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; last; _++_; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; _<=_; ⊥; ⊤; tt)
@@ -16,7 +17,8 @@ open import Data.Empty using (⊥)
 open import Data.Integer.Base using (+_)
 open import Data.Nat.Base using (ℕ; suc)
 open import Data.Product.Base using (Σ; _,_; _×_)
-open import Relation.Binary.PropositionalEquality using (_≡_; cong; subst; trans)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst)
+import Haskell.Prelude as HPr
 
 open import Anamorph.Example.Last using (last-is)
 open import Anamorph.Example.Lifted
@@ -24,29 +26,78 @@ open import Anamorph.Example.Machine
 open import Anamorph.Example.Mid using (mid; pc)
 open import Anamorph.Example.Passed using (passed)
 open import Anamorph.Example.Prem3b using (module FSL)
-open import Anamorph.Example.Programs using (last)
+open import Anamorph.Example.Programs using (framed; last)
+open import Anamorph.Example.Prop using (nf)
+open import Anamorph.Example.Run using (G)
 open import Anamorph.Example.Step3 using (step3)
 open import Anamorph.Example.Versions using (framed-is)
-open import Anamorph.Flow.Pipeline.Frame using (module Joins)
-open import Anamorph.Flow.Pipeline.FrameMid using (module FrameMid)
-open import Anamorph.Flow.Prop.Env using (module Rels)
-open import Anamorph.Flow.Sem using (RegFile; St; cut; done; regs)
+open import Anamorph.Flow.Pipeline.Frame using (Joins)
+open import Anamorph.Flow.Pipeline.FrameMid using (module FrameMid; module MidInR)
+open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)
+open import Anamorph.Flow.Sem using (Event; RegFile; St; World; cut; done; regs)
+open import Anamorph.Flow.Sem.Eval using (SameMem)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 import Anamorph.Prim.Names.NameMaps as NM
 
-Calls : List Func → ℕ → ℕ → _
-Calls = Prog.callsAt cfg F RFof Pr E
+-- The theorem's conclusion: of a program pr the passes after framePass are
+-- given. (A record, so that two are compared by their programs' names: a
+-- definition would unfold, and Agda run the passes to compare them.)
+record Concl (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set) (pr : List Func) : Set where
+  constructor concl
+  field
+    joins : Joins G Q (λ n k → done (Prog.callsAt cfg F RFof Pr E prog0 n k)) (λ n k → cut (Prog.callsAt cfg F RFof Pr E prog0 n k))
+                      (FrameMid.Dlast F Pr E cfg RFof FO refl refl ra selfPart mid pr) (FrameMid.Klast F Pr E cfg RFof FO refl refl ra selfPart mid pr)
 
--- the last version, of framePass's output
-last6 : FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid FSL.prog6 ≡ last
-last6 = trans (cong (FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid) framed-is) last-is
+At3 : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set
+At3 = FrameWhole.WithOk.S3.Step3At {F} {Pr} {E} cfg RFof FO refl refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg) (λ _ → cfg)
+        frOf push names model fnCfg refl [] refl taken
 
--- a call's state: bytes in memory, registers of their widths, the stack
--- pointer at 65536
+output-concl : Concl At3 FSL.prog6
+output-concl = concl passed
+
+to-framed : Concl At3 FSL.prog6 → Concl At3 framed
+to-framed = subst (Concl At3) framed-is
+
+-- A run of `main` in a program, and one cut inside it (the configuration
+-- and register files read out of `mid`, as the theorem has them).
+Run : List Func → St → ℕ → St → ℕ → List Event → Set
+Run pr σ n σ′ a e = done (Prog.callsAt (MidInR.cfgF mid) F (MidInR.RFf mid) Pr E pr (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ σ′ e
+
+Cut : List Func → St → ℕ → ℕ → List Event → Set
+Cut pr σ n a e = cut (Prog.callsAt (MidInR.cfgF mid) F (MidInR.RFf mid) Pr E pr (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ e
+
+-- the state of a call from outside
 record At (σ : St) : Set where
   field
     isBytes : Prog.HoldsBytes cfg F RFof Pr E last σ
     isRegs  : RegFile.Ok RF (regs σ)
     isSp    : regs σ "sp" ≡ + 65536
+
+caller : ∀ {a σ} → At σ → G 0 σ (r0 ∷ []) (a ∷ [])
+caller s = At.isRegs s , λ { ._ NM.in-here h → nf "r0" refl h ; _ (NM.in-there ()) _ }
+
+-- ---------------------------------------------------------------------------
+-- The conclusion
+
+framed-run : ∀ n {a σ σ′ e} → At σ → done (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ σ′ e
+           → Σ St (λ τ → Run (FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid framed) σ n τ a e × SameMem σ′ τ)
+framed-run n {a} {σ} {σ′} {e} s d =
+  Joins.j-done (Concl.joins (to-framed output-concl)) (suc n) 0 {16} {r0 ∷ []} {a ∷ []} {Std []} {σ} {σ′} {e}
+    (caller {a} {σ} s) (step3 n {a} {σ} (At.isBytes s) (At.isRegs s) (At.isSp s)) d
+
+framed-cut : ∀ n {a σ e} → At σ → cut (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ e
+           → Cut (FrameMid.progLast F Pr E cfg RFof FO refl refl ra selfPart mid framed) σ n a e
+framed-cut n {a} {σ} {e} s x =
+  Joins.j-cut (Concl.joins (to-framed output-concl)) (suc n) 0 {16} {r0 ∷ []} {a ∷ []} {Std []} {σ} {e}
+    (caller {a} {σ} s) (step3 n {a} {σ} (At.isBytes s) (At.isRegs s) (At.isSp s)) x
+
+-- a run of `main` in the lifted program is one of the last version
+last-run : ∀ n {a σ σ′ e} → At σ → done (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ σ′ e
+         → Σ St (λ τ → Run last σ n τ a e × SameMem σ′ τ)
+last-run n {a} {σ} {σ′} {e} s d = subst (λ pl → Σ St (λ τ → Run pl σ n τ a e × SameMem σ′ τ)) last-is (framed-run n {a} {σ} {σ′} {e} s d)
+
+-- and one cut inside it, one of its
+last-cut : ∀ n {a σ e} → At σ → cut (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ e → Cut last σ n a e
+last-cut n {a} {σ} {e} s x = subst (λ pl → Cut pl σ n a e) last-is (framed-cut n {a} {σ} {e} s x)
