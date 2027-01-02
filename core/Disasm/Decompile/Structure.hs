@@ -395,7 +395,7 @@ gotoCounts = M.fromListWith (+) . map (\t -> (t, 1)) . concatMap go
 sugar :: (String -> Bool) -> [C] -> [C]
 sugar seen cs0 = iterate pass cs0 !! 3
   where
-    pass cs = let cs' = reached (gotoCounts cs) cs in joins False S.empty S.empty (top (gotoCounts cs') cs')
+    pass cs = let cs' = reached (gotoCounts cs) cs in joins False S.empty S.empty (tails (top (gotoCounts cs') cs'))
     top used = goList
       where
         goList (CGoto l : CLoop (DoWhile c) body : rest)
@@ -479,6 +479,77 @@ sugar seen cs0 = iterate pass cs0 !! 3
           CLoop _ b   -> any hasGotoOrLabel b
           CSwitchS _ arms -> any (any hasGotoOrLabel . snd) arms
           _           -> False
+
+-- | Code that only one jump goes to, and that leaves the function itself, is
+-- where the jump is: @if (c) goto L; B; return; L: T; return x;@ becomes
+-- @if (c) { T; return x; } B; return;@. A case of a switch likewise.
+tails :: [C] -> [C]
+tails cs0 = go cs0
+  where
+    used = gotoCounts cs0
+    moved = M.fromList (apart cs0)
+    go (c : rest@(CLabel l : _)) | stops c, M.member l moved = go [c] ++ go (past rest)
+    go (c : rest) = case c of
+      CGoto l | Just t <- M.lookup l moved     -> go t ++ go rest
+      CIfGoto e l | Just t <- M.lookup l moved -> CIf e (go t) [] : go rest
+      CSwitch e cs | arms <- labelled cs, any ((`M.member` moved) . snd) arms
+        -> CSwitchS e [ (ls, maybe [CGoto t] go (M.lookup t moved)) | (ls, t) <- arms ] : go rest
+      CIf e a b       -> CIf e (go a) (go b) : go rest
+      CLoop k b       -> CLoop k (go b) : go rest
+      CSwitchS e arms -> CSwitchS e [ (ls, go b) | (ls, b) <- arms ] : go rest
+      _               -> c : go rest
+    go [] = []
+    -- (one may follow another)
+    past (CLabel l : rest) | Just t <- M.lookup l moved = past (drop (length t) rest)
+    past cs = cs
+    -- each such code, by its label
+    apart (c : rest@(CLabel l : more)) =
+      [ (l, t) | stops c, M.lookup l used == Just 1, Just t <- [leaves more], not (any loose t), alone l t ]
+      ++ inside c ++ apart rest
+    apart (c : rest) = inside c ++ apart rest
+    apart [] = []
+    -- (the one jump is not its own, and nothing jumps into it)
+    alone l t = M.notMember l own && and [ M.lookup x own == M.lookup x used | x <- concatMap labels t ]
+      where own = gotoCounts t
+    labels c = case c of
+      CLabel l        -> [l]
+      CIf _ a b       -> concatMap labels (a ++ b)
+      CLoop _ b       -> concatMap labels b
+      CSwitchS _ arms -> concatMap (concatMap labels . snd) arms
+      _               -> []
+    inside c = case c of
+      CIf _ a b       -> apart a ++ apart b
+      CLoop _ b       -> apart b
+      CSwitchS _ arms -> concatMap (apart . snd) arms
+      _               -> []
+    -- up to where it leaves, if nothing jumps into it before
+    leaves (CLabel l : _) | M.member l used = Nothing
+    leaves (c : rest) | stops c   = Just [c]
+                      | otherwise = (c :) <$> leaves rest
+    leaves [] = Nothing
+    stops c = case c of
+      CRet _        -> True
+      CRetCall _    -> True
+      CRetVal {}    -> True
+      CGoto _       -> True
+      CBreak        -> True
+      CContinue     -> True
+      CIf _ a b     -> ends a && ends b
+      _             -> False
+    ends cs = not (null cs) && stops (last cs)
+    -- (a break or a continue means another loop where the jump is)
+    loose c = case c of
+      CBreak          -> True
+      CIfBreak _      -> True
+      CContinue       -> True
+      CIf _ a b       -> any loose a || any loose b
+      CSwitchS _ arms -> any (any again . snd) arms
+      _               -> False
+    again c = case c of
+      CContinue       -> True
+      CIf _ a b       -> any again a || any again b
+      CSwitchS _ arms -> any (any again . snd) arms
+      _               -> False
 
 -- | Jumps to where control goes anyway. @again@: running off the end of this
 -- list starts the loop it is in again, as a continue does. @fall@ holds the labels reached by
