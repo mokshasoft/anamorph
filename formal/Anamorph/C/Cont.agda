@@ -60,7 +60,7 @@ mutual
   findLabel l (CContinue ∷ ss)        k = findLabel l ss k
   findLabel l (CRet _ ∷ ss)           k = findLabel l ss k
   findLabel l (CSwitch _ _ ∷ ss)      k = findLabel l ss k
-  findLabel l (CRetCall _ ∷ ss)       k = findLabel l ss k
+  findLabel l (CRetOf _ _ ∷ ss)       k = findLabel l ss k
 
   -- in a switch's arms, each arm's body followed by the later arms'
   findArms : Integer → List (List Label × List CTree) → Cont → Maybe (List CTree × Cont)
@@ -151,7 +151,7 @@ next _    (At (CContinue ∷ _) k)                = fmap (At []) (contK k)
 next _    (At (CLabel _ ∷ ss) k)                = Just (At ss k)
 next _    (At (CRet _ ∷ _) _)                   = Nothing
 next _    (At (CSwitch _ _ ∷ _) _)              = Nothing
-next _    (At (CRetCall _ ∷ _) _)               = Nothing
+next _    (At (CRetOf _ _ ∷ _) _)               = Nothing
 next _    (At (CSwitchS _ _ ∷ _) _)             = Nothing
 next _    (Cnd (Test _) _ _)                    = Nothing
 next _    (Cnd (After _ _) _ _)                 = Nothing

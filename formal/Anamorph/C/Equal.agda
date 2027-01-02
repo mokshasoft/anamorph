@@ -118,7 +118,7 @@ mutual
   eqTree (CLabel a)      (CLabel b)      = a == b
   eqTree (CRet us)       (CRet bs)       = eqArgs us bs
   eqTree (CSwitch e cs)  (CSwitch f ds)  = eqE e f && eqCases cs ds
-  eqTree (CRetCall s)    (CRetCall t)    = eqStmt s t
+  eqTree (CRetOf s xs)   (CRetOf t ys)   = eqStmt s t && eqArgs xs ys
   eqTree (CSwitchS e us) (CSwitchS f bs) = eqE e f && eqArms us bs
   eqTree _               _               = False
 

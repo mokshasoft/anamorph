@@ -124,7 +124,7 @@ block n depth (inLoop, inContinue) = do
       put (l + 1)
       pure (step i ++ body ++ [CLabel l])
     pick = do
-      k <- lift (frequency ([ (2, pure 0), (4, pure 1), (3, pure (2 :: Int)), (1, pure 9) ]
+      k <- lift (frequency ([ (2, pure 0), (4, pure 1), (3, pure (2 :: Int)), (1, pure 9), (1, pure 13) ]
                             ++ [ (3, pure j) | depth > 0, j <- [3, 4, 5, 6, 11, 12] ]
                             ++ [ (3, pure j) | inLoop, j <- [7, 8] ] ++ [ (3, pure 10) | inContinue ]))
       case k of
@@ -151,6 +151,8 @@ block n depth (inLoop, inContinue) = do
         7 -> pure [CBreak]
         8 -> pure [CIfBreak (Test flipped)]
         10 -> pure [CContinue]
+        -- what is returned is set just before
+        13 -> pure (take 1 (step 31) ++ [CRet result])
         _ -> pure [CRet result]
     here = (inLoop, inContinue)
     early l = do
@@ -168,9 +170,9 @@ instance Arbitrary Coins where
 
 propSugar :: Tree -> Coins -> Property
 propSugar t@(Tree cs) (Coins w) = case run 600 cs of
-  Right before -> counterexample (show t ++ "becomes\n" ++ show (Tree (sugar cs)))
-                    (counterexample ("before " ++ show before ++ ", after " ++ show (run 6000 (sugar cs)))
-                      (run 6000 (sugar cs) == Right before))
+  Right before -> counterexample (show t ++ "becomes\n" ++ show (Tree (sugar (const False) cs)))
+                    (counterexample ("before " ++ show before ++ ", after " ++ show (run 6000 (sugar (const False) cs)))
+                      (run 6000 (sugar (const False) cs) == Right before))
   Left _ -> property Discard
   where
     run fuel c = case runC cfg fuel c (initSt (\r -> if r == "coins" then w else 0) (const 0)) of

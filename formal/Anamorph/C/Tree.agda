@@ -53,8 +53,9 @@ data CTree : Set where
   CRet     : List Arg → CTree
   -- a switch that jumps to labels (the cases' targets)
   CSwitch  : Expr → Cases → CTree
-  -- `return f(…);`
-  CRetCall : Stmt → CTree
+  -- `return f(…);`, `return e;`: a statement (a call, or an assignment of e
+  -- to the variable returned), then the return of these
+  CRetOf   : Stmt → List Arg → CTree
   -- a structured switch: each arm's labels and body (a body of a break
   -- for the cases that go straight to the join)
   CSwitchS : Expr → List (List Label × List CTree) → CTree

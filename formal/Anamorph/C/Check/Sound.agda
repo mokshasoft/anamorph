@@ -107,7 +107,7 @@ isRet-T _ (At (CIfBreak _ ∷ _) _) ()
 isRet-T _ (At (CContinue ∷ _) _) ()
 isRet-T _ (At (CLabel _ ∷ _) _) ()
 isRet-T _ (At (CSwitch _ _ ∷ _) _) ()
-isRet-T _ (At (CRetCall _ ∷ _) _) ()
+isRet-T _ (At (CRetOf _ _ ∷ _) _) ()
 isRet-T _ (At (CSwitchS _ _ ∷ _) _) ()
 isRet-T _ (Cnd _ _ _) ()
 
@@ -137,7 +137,7 @@ isOut-T _ _ (At (CContinue ∷ _) _) ()
 isOut-T _ _ (At (CLabel _ ∷ _) _) ()
 isOut-T _ _ (At (CRet _ ∷ _) _) ()
 isOut-T _ _ (At (CSwitch _ _ ∷ _) _) ()
-isOut-T _ _ (At (CRetCall _ ∷ _) _) ()
+isOut-T _ _ (At (CRetOf _ _ ∷ _) _) ()
 isOut-T _ _ (At (CSwitchS _ _ ∷ _) _) ()
 isOut-T _ _ (Cnd _ _ _) ()
 
@@ -250,29 +250,30 @@ module Sound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
             → C.Runs ⟪ At [] (Kloop (For i c u) b k) , σ ⟫ (e0 ++ˡ e′) fin
   step-forR refl x1 r = C.rStep (C.sForR x1) r
 
-  -- `return f(…)`: its call, then the return (or a cut)
-  rc-end : ∀ {tg c args rs rest k σ σ1 e0 e2 fin xs} → Exec1 σ (Call tg c args rs) σ1 e0 → xs ≡ retArgs rs → RetEnd xs σ1 e2 fin
-         → C.Runs ⟪ At (CRetCall (Call tg c args rs) ∷ rest) k , σ ⟫ ((e0 ++ˡ []) ++ˡ e2) fin
+  -- `return f(…)`: its statement, then the return (or a cut)
+  rc-end : ∀ {s rest k σ σ1 e0 e2 fin xs ys} → Exec1 σ s σ1 e0 → xs ≡ ys → RetEnd xs σ1 e2 fin
+         → C.Runs ⟪ At (CRetOf s ys ∷ rest) k , σ ⟫ ((e0 ++ˡ []) ++ˡ e2) fin
   rc-end {rest = rest} {k} {σ} {e0 = e0} x1 refl (refl ⸴ inj₁ refl) =
-    subst (λ e → C.Runs ⟪ At (CRetCall _ ∷ rest) k , σ ⟫ e _) (sym (trans (++-identityʳ _) (++-identityʳ e0))) (C.rStop (C.eRetCall x1))
+    subst (λ e → C.Runs ⟪ At (CRetOf _ _ ∷ rest) k , σ ⟫ e _) (sym (trans (++-identityʳ _) (++-identityʳ e0))) (C.rStop (C.eRetOf x1))
   rc-end {rest = rest} {k} {σ} {e0 = e0} x1 _ (refl ⸴ inj₂ refl) =
-    subst (λ e → C.Runs ⟪ At (CRetCall _ ∷ rest) k , σ ⟫ e fCut) (sym (trans (++-identityʳ _) (++-identityʳ e0))) (C.rStop (C.kRetDone x1))
+    subst (λ e → C.Runs ⟪ At (CRetOf _ _ ∷ rest) k , σ ⟫ e fCut) (sym (trans (++-identityʳ _) (++-identityʳ e0))) (C.rStop (C.kRetDone x1))
 
-  rc-call : ∀ n s2 t {rest k σ σ1 e0 nx e2 fin} → retCallOk n bm s2 t ≡ True → Exec1 σ s2 σ1 e0 → G.Go σ1 t nx → G.Then bs nx σ1 e2 fin
-          → C.Runs ⟪ At (CRetCall s2 ∷ rest) k , σ ⟫ ((e0 ++ˡ []) ++ˡ e2) fin
-  rc-xs : ∀ n tg c args rs t {rest k σ σ1 e0 nx e2 fin} → Σ (List Arg) (λ xs → retEnds n bm t ≡ HP.Just xs ⊗ eqArgs xs (retArgs rs) ≡ True)
-        → Exec1 σ (Call tg c args rs) σ1 e0 → G.Go σ1 t nx → G.Then bs nx σ1 e2 fin
-        → C.Runs ⟪ At (CRetCall (Call tg c args rs) ∷ rest) k , σ ⟫ ((e0 ++ˡ []) ++ˡ e2) fin
-  rc-xs n tg c args rs t (xs ⸴ (re ⸴ ea)) x1 go th = rc-end x1 (eqArgs-sound xs (retArgs rs) ea) (retEnds-run n t re go th)
-  rc-call n (Call tg c args rs) t h x1 go th = rc-xs n tg c args rs t (maybe-T _ (retEnds n bm t) h) x1 go th
+  rc-xs : ∀ n ys t {s rest k σ σ1 e0 nx e2 fin} → Σ (List Arg) (λ xs → retEnds n bm t ≡ HP.Just xs ⊗ eqArgs xs ys ≡ True)
+        → Exec1 σ s σ1 e0 → G.Go σ1 t nx → G.Then bs nx σ1 e2 fin
+        → C.Runs ⟪ At (CRetOf s ys ∷ rest) k , σ ⟫ ((e0 ++ˡ []) ++ˡ e2) fin
+  rc-xs n ys t (xs ⸴ (re ⸴ ea)) x1 go th = rc-end x1 (eqArgs-sound xs ys ea) (retEnds-run n t re go th)
 
-  rc-stmt : ∀ {s s2 rest k σ σ1 e0 e′ fin} → s ≡ s2 → Exec1 σ s σ1 e0
-          → (Exec1 σ s2 σ1 e0 → C.Runs ⟪ At (CRetCall s2 ∷ rest) k , σ ⟫ e′ fin) → C.Runs ⟪ At (CRetCall s2 ∷ rest) k , σ ⟫ e′ fin
+  rc-of : ∀ n ys t {s rest k σ σ1 e0 nx e2 fin} → retOfOk n bm ys t ≡ True → Exec1 σ s σ1 e0 → G.Go σ1 t nx → G.Then bs nx σ1 e2 fin
+        → C.Runs ⟪ At (CRetOf s ys ∷ rest) k , σ ⟫ ((e0 ++ˡ []) ++ˡ e2) fin
+  rc-of n ys t h x1 go th = rc-xs n ys t (maybe-T _ (retEnds n bm t) h) x1 go th
+
+  rc-stmt : ∀ {s s2 ys rest k σ σ1 e0 e′ fin} → s ≡ s2 → Exec1 σ s σ1 e0
+          → (Exec1 σ s2 σ1 e0 → C.Runs ⟪ At (CRetOf s2 ys ∷ rest) k , σ ⟫ e′ fin) → C.Runs ⟪ At (CRetOf s2 ys ∷ rest) k , σ ⟫ e′ fin
   rc-stmt refl x1 f = f x1
 
-  rc-nil : ∀ n s s2 (ss : List Stmt) t {rest k σ σ′ e1 nx e2 fin} → ss ≡ [] → s ≡ s2 → retCallOk n bm s2 t ≡ True
-         → Exec σ (s ∷ ss) σ′ e1 → G.Go σ′ t nx → G.Then bs nx σ′ e2 fin → C.Runs ⟪ At (CRetCall s2 ∷ rest) k , σ ⟫ (e1 ++ˡ e2) fin
-  rc-nil n s s2 [] t refl es h (xCons x1 xNil) go th = rc-stmt es x1 (λ x2 → rc-call n s2 t h x2 go th)
+  rc-nil : ∀ n s s2 ys (ss : List Stmt) t {rest k σ σ′ e1 nx e2 fin} → ss ≡ [] → s ≡ s2 → retOfOk n bm ys t ≡ True
+         → Exec σ (s ∷ ss) σ′ e1 → G.Go σ′ t nx → G.Then bs nx σ′ e2 fin → C.Runs ⟪ At (CRetOf s2 ys ∷ rest) k , σ ⟫ (e1 ++ˡ e2) fin
+  rc-nil n s s2 ys [] t refl es h (xCons x1 xNil) go th = rc-stmt es x1 (λ x2 → rc-of n ys t h x2 go th)
 
   -- (a goto out of the function, as a run of the blocks there)
   out-run : ∀ {g q ss k σ e fin} → q ≡ At (CGoto g ∷ ss) k → findLabel g body Kstop ≡ HP.Nothing → lookupM g bm ≡ HP.Nothing
@@ -305,17 +306,17 @@ module Sound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
   cut-eq : ∀ {s s2 σ e} → s ≡ s2 → Cut1 σ s e → Cut1 σ s2 e
   cut-eq refl c = c
 
-  rc-done : ∀ {s s2 rest k σ σ1 e0} → s ≡ s2 → Exec1 σ s σ1 e0 → C.Runs ⟪ At (CRetCall s2 ∷ rest) k , σ ⟫ (e0 ++ˡ []) fCut
+  rc-done : ∀ {s s2 ys rest k σ σ1 e0} → s ≡ s2 → Exec1 σ s σ1 e0 → C.Runs ⟪ At (CRetOf s2 ys ∷ rest) k , σ ⟫ (e0 ++ˡ []) fCut
   rc-done {rest = rest} {k} {σ} {e0 = e0} refl x1 =
-    subst (λ e → C.Runs ⟪ At (CRetCall _ ∷ rest) k , σ ⟫ e fCut) (sym (++-identityʳ e0)) (C.rStop (C.kRetDone x1))
+    subst (λ e → C.Runs ⟪ At (CRetOf _ _ ∷ rest) k , σ ⟫ e fCut) (sym (++-identityʳ e0)) (C.rStop (C.kRetDone x1))
 
-  rc-stop : ∀ s s2 (ss : List Stmt) {rest k σ σ′ e} → ss ≡ [] → s ≡ s2 → Exec σ (s ∷ ss) σ′ e
-          → C.Runs ⟪ At (CRetCall s2 ∷ rest) k , σ ⟫ e fCut
+  rc-stop : ∀ s s2 (ss : List Stmt) {ys rest k σ σ′ e} → ss ≡ [] → s ≡ s2 → Exec σ (s ∷ ss) σ′ e
+          → C.Runs ⟪ At (CRetOf s2 ys ∷ rest) k , σ ⟫ e fCut
   rc-stop s s2 [] refl es (xCons x1 xNil) = rc-done es x1
 
-  rc-in : ∀ s s2 (ss : List Stmt) {rest k σ e} → ss ≡ [] → s ≡ s2 → ExecCut σ (s ∷ ss) e
-        → C.Runs ⟪ At (CRetCall s2 ∷ rest) k , σ ⟫ e fCut
-  rc-in s s2 [] refl es (cHere c1) = C.rStop (C.kRetCall (cut-eq es c1))
+  rc-in : ∀ s s2 (ss : List Stmt) {ys rest k σ e} → ss ≡ [] → s ≡ s2 → ExecCut σ (s ∷ ss) e
+        → C.Runs ⟪ At (CRetOf s2 ys ∷ rest) k , σ ⟫ e fCut
+  rc-in s s2 [] refl es (cHere c1) = C.rStop (C.kRetOf (cut-eq es c1))
   rc-in s s2 [] refl es (cThere _ ())
 
   mutual
@@ -343,7 +344,7 @@ module Sound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
         (matchB-stop d n (Cnd c (At b (Kloop (For i c u) b (Kseq rest k))) (At [] (Kseq rest k))) ss t (&&-r _ _ h) xs)
     stmt-stop d n (At [] (Kloop (For i c u) b k)) s ss t h (xCons x1 xs) =
       step-forR (eqStmt-sound s u (&&-l _ _ h)) x1 (matchB-stop d n (Cnd c (At b (Kloop (For i c u) b k)) (At [] k)) ss t (&&-r _ _ h) xs)
-    stmt-stop d n (At (CRetCall s2 ∷ rest) k) s ss t h x =
+    stmt-stop d n (At (CRetOf s2 ys ∷ rest) k) s ss t h x =
       rc-stop s s2 ss (null-T ss (&&-l _ _ h)) (eqStmt-sound s s2 (&&-l _ _ (&&-r (null ss) _ h))) x
 
   mutual
@@ -374,7 +375,7 @@ module Sound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
     stmt-in d n (At [] (Kloop (For i c u) b k)) s ss t h (cHere c1) = C.rStop (C.kForR (cut-eq (eqStmt-sound s u (&&-l _ _ h)) c1))
     stmt-in d n (At [] (Kloop (For i c u) b k)) s ss t h (cThere x1 xs) =
       step-forR (eqStmt-sound s u (&&-l _ _ h)) x1 (matchB-in d n (Cnd c (At b (Kloop (For i c u) b k)) (At [] k)) ss t (&&-r _ _ h) xs)
-    stmt-in d n (At (CRetCall s2 ∷ rest) k) s ss t h x =
+    stmt-in d n (At (CRetOf s2 ys ∷ rest) k) s ss t h x =
       rc-in s s2 ss (null-T ss (&&-l _ _ h)) (eqStmt-sound s s2 (&&-l _ _ (&&-r (null ss) _ h))) x
 
   blk-stop : ∀ d n p b b′ {σ σ′ e} → b′ ≡ b → matchB nn d n body bm tab p (bStmts b) (bTerm b) ≡ True → Exec σ (bStmts b′) σ′ e → C.Runs ⟪ p , σ ⟫ e fCut
@@ -541,8 +542,8 @@ module Sound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd :
     stmt-blk d n (At [] (Kloop (For i c u) b k)) s ss t h (xCons {e = e0} {e′ = e1} x1 xs) go th =
       assoc-runs e0 e1 _ (step-forR (eqStmt-sound s u (&&-l _ _ h)) x1
         (matchB-blk d n (Cnd c (At b (Kloop (For i c u) b k)) (At [] k)) ss t (&&-r _ _ h) xs go th))
-    stmt-blk d n (At (CRetCall s2 ∷ rest) k) s ss t h x go th =
-      rc-nil n s s2 ss t (null-T ss (&&-l _ _ h)) (eqStmt-sound s s2 (&&-l _ _ (&&-r (null ss) _ h))) (&&-r _ _ (&&-r (null ss) _ h)) x go th
+    stmt-blk d n (At (CRetOf s2 ys ∷ rest) k) s ss t h x go th =
+      rc-nil n s s2 ys ss t (null-T ss (&&-l _ _ h)) (eqStmt-sound s s2 (&&-l _ _ (&&-r (null ss) _ h))) (&&-r _ _ (&&-r (null ss) _ h)) x go th
 
     -- What a block's end does, from p.
     matchT-sound : ∀ d n p t {σ nx e fin} → matchT nn d n body bm tab p t ≡ True → G.Go σ t nx → G.Then bs nx σ e fin → C.Runs ⟪ p , σ ⟫ e fin

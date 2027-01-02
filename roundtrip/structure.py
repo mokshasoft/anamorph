@@ -85,6 +85,8 @@ def control(node, early):
             return returned(body)
         return [*body, ("ret", bool(inner))]
     body = [x for c in inner for x in control(c, early)]
+    if k in ("CaseStmt", "DefaultStmt", "LabelStmt"):   # (the first statement after
+        return [(KIND[k], []), *body]                   # it is in it, in the AST)
     return [(KIND[k], body)] if k in KIND else body
 
 

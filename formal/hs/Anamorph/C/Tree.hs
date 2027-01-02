@@ -27,6 +27,6 @@ data CTree = CStmt Stmt
            | CLabel Integer
            | CRet [Arg]
            | CSwitch Expr Cases
-           | CRetCall Stmt
+           | CRetOf Stmt [Arg]
            | CSwitchS Expr [([Label], [CTree])]
 

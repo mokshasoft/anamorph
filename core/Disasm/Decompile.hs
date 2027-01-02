@@ -638,7 +638,7 @@ frontOf isa sem img prog entry =
       closed bs = either (\e -> error ("sub_" ++ hexA entry ++ ": " ++ e)) (const bs) (checkFunction bs)
       -- the structurer's tree where it is checked to be the blocks' code
       -- (Checked.hs), else the blocks as they are
-      csS      = sugar (structured bs3)
+      csS      = sugar (rmIO rm) (structured bs3)
       structOk = checked entry bs3 csS
       csT      = if structOk then csS else plainC bs3
       -- the printer reads the lowered IR

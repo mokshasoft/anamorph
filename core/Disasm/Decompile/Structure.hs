@@ -1,6 +1,6 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
-{-# LANGUAGE DataKinds, GADTs #-}
+{-# LANGUAGE DataKinds, ExistentialQuantification, GADTs, StandaloneDeriving #-}
 -- | Structuring: loops, if / if-else, break, switch; anything else stays
 -- goto+label. Every rewrite here is purely syntactic over address-ordered
 -- blocks, and every label that is still jumped to is printed, so the C is
@@ -19,6 +19,7 @@ import           Data.List (find, inits, sortOn)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isJust, listToMaybe)
 import qualified Data.Set as S
+import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
@@ -33,12 +34,13 @@ import           Disasm.Decompile.CFG
   , mapTargets
   )
 import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test), both, condParts, oneOf)
+import           Disasm.Decompile.Frame (isLocal)
 import           Disasm.Decompile.Layout (layout)
 import           Disasm.IR.Typed
   ( Arg(Arg)
   , Expr(Const, Logic, Not, RegE, Rel)
   , LogOp(LAnd, LOr)
-  , Reg(regName)
+  , Reg(regName, regW)
   , RelOp(Eq, Ge, Gt, Le, Lt, Ne, UGe, UGt, ULe, ULt)
   , Res(Res)
   , SomeExpr(SomeExpr)
@@ -127,11 +129,15 @@ data C
   | CRet     ![Arg]
   | CSwitch  !SomeExpr !Cases
   | CRetCall !Stmt                -- ^ return f(...);
+  | forall w. CRetVal !(Reg w) !(Reg w) !(Expr w)
+                                  -- ^ return e; (in this register: e, which the
+                                  --   blocks assign to this variable first)
   | CSwitchS !SomeExpr ![([Label], [C])]
                                   -- ^ structured switch: case labels + body
                                   --   (a body of [CBreak] for cases that go
                                   --   straight to the join)
-  deriving (Show)
+
+deriving instance Show C
 
 -- | Structure a run of blocks (in address order). @end@ is the join the
 -- run falls into when it is the body of an if/else arm: a jump there just
@@ -232,7 +238,7 @@ continues h = concatMap go
 -- switch: case i is the blocks from its target up to the next case's
 -- target (or J), and jumps to J become break. Cases whose target is J
 -- itself are just "break" (the default: nothing); other targets keep a
--- goto.
+-- goto. If J only returns a value, they return instead.
 --
 -- Every block the run goes on with may be J, or the end the run falls
 -- into: the one that leaves the fewest gotos is taken; then the one most
@@ -249,12 +255,21 @@ switchArms rets end cases bs = do
       -- where it goes on
       bodies = [ (labels s, body s next) | (s, next) <- zip starts (map Just (drop 1 starts) ++ [Nothing]) ]
       body s next
-        | Just n <- next, runsInto n (bTerm (last (region s))) = breakify j (structure rets next (region s))
-        | otherwise = breakify j (structure rets j (region s)) ++ [CBreak]
+        | Just n <- next, runsInto n (bTerm (last (region s))) = leaves (structure rets next (region s))
+        | otherwise = leaves (structure rets j (region s)) ++ [leave]
       runsInto n t = fallOf t == Just n || (case t of { TTGoto g -> g == n; _ -> False })
-      others = [ (ls, if Just t == j then [CBreak] else [CGoto t])
+      others = [ (ls, if Just t == j then [leave] else [CGoto t])
                | (ls, t) <- arms, t `notElem` starts, not (Just t == j && Default `elem` ls) ]
-  Just (bodies ++ others, drop (length inside) bs)
+      -- Where J only returns a value, each case returns it itself. But a
+      -- variable of the frame that is returned there is one the cases set,
+      -- and break.
+      given = case j of
+        Just a | Just ([], rs@(_ : _), _) <- M.lookup a rets, not (any isLocal (argNames rs)) -> Just a
+        _ -> Nothing
+      argNames rs = concat [ names e | Arg _ e <- rs ]
+      (leaves, leave) = case given of { Just a -> (id, CGoto a); _ -> (breakify j, CBreak) }
+      past = case given of { Just _ | any ((Default `elem`) . fst) bodies -> drop 1; _ -> id }
+  Just (bodies ++ others, past (drop (length inside) bs))
   where
     arms = labelled cases
     cands = [ (Just (bStart b), before) | (b, before) <- zip bs (inits bs), not (null before) ] ++ [(end, bs)]
@@ -374,9 +389,11 @@ gotoCounts = M.fromListWith (+) . map (\t -> (t, 1)) . concatMap go
 --    condition: @if (a) { s; if (b) goto L; B } else { L: X }@ becomes
 --    @if (a && (s, !b)) { B } else { X }@;
 --  * @r = f(...); return r;@ becomes @return f(...);@;
+--  * @r = e; return r;@ becomes @return e;@, unless r is one whose writes
+--    are seen outside the function (@seen@);
 --  * jumps to where control goes anyway go away ('joins').
-sugar :: [C] -> [C]
-sugar cs0 = iterate pass cs0 !! 3
+sugar :: (String -> Bool) -> [C] -> [C]
+sugar seen cs0 = iterate pass cs0 !! 3
   where
     pass cs = let cs' = reached (gotoCounts cs) cs in joins False S.empty S.empty (top (gotoCounts cs') cs')
     top used = goList
@@ -406,6 +423,8 @@ sugar cs0 = iterate pass cs0 !! 3
         -- (of several results, in the order this function returns them)
         goList (CStmt (Call t ks args res@(_ : _ : _)) : CRet as : rest)
           | Just res' <- mapM (\a -> find (`returnedAs` a) res) as, length res' == length res = CRetCall (Call t ks args res') : goList rest
+        goList (CStmt (Set v e) : CRet [Arg r (RegE v')] : rest)
+          | regName v == regName v', not (seen (regName v)), Just Refl <- testEquality (regW v) (regW r) = CRetVal r v e : goList rest
         goList (x : rest) = go x : goList rest
         goList [] = []
         returnedAs (Res m v) (Arg r' e) = case e of { RegE r'' -> regName m == regName r' && regName v == regName r''; _ -> False }
@@ -524,6 +543,7 @@ reached used = go
     leaves c = case c of
       CRet _     -> True
       CRetCall _ -> True
+      CRetVal {} -> True
       CGoto _    -> True
       CBreak     -> True
       CContinue  -> True

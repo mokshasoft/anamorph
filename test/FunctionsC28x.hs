@@ -75,7 +75,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- rpt #3 || lsl acc,#1
   , check "RPT repeats an ordinary instruction too" [0xF603, 0xFF30] ["ACC << 4"] ["TODO"]
     -- movx tl,al; movl acc,xt
-  , check "MOVX TL extends the sign into T" [0x5621, 0x00A9, 0xABA9] ["int16_t AL)", "ACC = AL;"] ["TODO"]
+  , check "MOVX TL extends the sign into T" [0x5621, 0x00A9, 0xABA9] ["int16_t AL)", "return AL;"] ["TODO"]
     -- mpy acc,al,#100; mov al,t
   , check "MPY ACC,loc16,#16bit leaves the operand in T" [0x34A9, 100, 0x92AC] ["0xffff0000) | AL;"] ["TODO", "T"]
     -- add al,ah; movb ah,#0; movb al,#0; movb al,#1,his
@@ -172,13 +172,13 @@ c28xFunctionTests = testGroup "whole C28x functions"
   , check "an instruction not lifted may change the sign extension mode" [0x3B01, 0x561E, 0x85C4] ["TODO: LPADDR", "sxm"] []
     -- What an instruction computes, from constants: the C is one number.
     -- movb acc,#k (02kk), movl p,acc (ff5a), mov t,al (2da9), ...
-  , check "CSB counts the sign bits less one" [0x0205, 0x5635, 0x92AC] ["ACC = 0x1c;"] ["TODO"]
-  , check "CSB of a negative number" [0x0205, 0xFF55, 0xFF54, 0x5635, 0x92AC] ["ACC = 0x1c;"] ["TODO"]
-  , check "CSB of 0" [0x0200, 0x5635, 0x92AC] ["ACC = 0x1f;"] ["TODO"]
+  , check "CSB counts the sign bits less one" [0x0205, 0x5635, 0x92AC] ["return 0x1c;"] ["TODO"]
+  , check "CSB of a negative number" [0x0205, 0xFF55, 0xFF54, 0x5635, 0x92AC] ["return 0x1c;"] ["TODO"]
+  , check "CSB of 0" [0x0200, 0x5635, 0x92AC] ["return 0x1f;"] ["TODO"]
   , check "FLIP reverses the bits" [0x9A05, 0x5670] ["| 0xa000;"] ["TODO"]
   , check "ZALR" [0x9A05, 0x5613, 0x00A9] ["return 0x58000;"] ["TODO"]
     -- NORM: 5 is moved up 28 times, and XAR4 counts
-  , check "NORM counts the steps in XARn" [0x0205, 0xD400, 0xF61F, 0xFF7C, 0x92A4] ["ACC = 0x5000001c;"] ["TODO"]
+  , check "NORM counts the steps in XARn" [0x0205, 0xD400, 0xF61F, 0xFF7C, 0x92A4] ["return 0x5000001c;"] ["TODO"]
   , check "NORM leaves the number normalized" [0x0205, 0xD400, 0xF61F, 0xFF7C] ["return 0x50000000;"] ["TODO"]
     -- acc = 1, p = 6, al = 1: sqra @al adds P, and P is 1 (the result is ACC:P)
   , check "SQRA adds the last product" [0x0206, 0xFF5A, 0x0201, 0x5615, 0x00A9] ["return 0x700000001;"] ["TODO"]
@@ -196,12 +196,12 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- b *+3,ov; movb acc,#1
   , check "OV is taken after an overflow" (twice ++ [0x0200, 0xFFEB, 3, 0x0201]) ["ACC = 0;"] ["TODO", "if"]
   , check "OV clears the flag it tests" (twice ++ [0x0200, 0xFFEB, 3, 0x0209, 0xFFEB, 3, 0x0207]) ["ACC = 7;"] ["TODO", "if"]
-  , check "OVC counts an overflow up" (0x565C : twice ++ ovc) ["ACC = 1;"] ["TODO"]
-  , check "and one at the other end down, in six bits" (twice ++ [0x565C, 0x07A9] ++ ovc) ["ACC = 0x3f;"] ["TODO"]
-  , check "ADDUL counts carries up" (twice ++ [0x565C, 0x5653, 0x00A9] ++ ovc) ["ACC = 1;"] ["TODO"]
-  , check "MOV loc16,OVC is its upper bits" (0x565C : twice ++ [0x0200, 0x5629, 0x00A9]) ["ACC = 0x400;"] ["TODO"]
+  , check "OVC counts an overflow up" (0x565C : twice ++ ovc) ["return 1;"] ["TODO"]
+  , check "and one at the other end down, in six bits" (twice ++ [0x565C, 0x07A9] ++ ovc) ["return 0x3f;"] ["TODO"]
+  , check "ADDUL counts carries up" (twice ++ [0x565C, 0x5653, 0x00A9] ++ ovc) ["return 1;"] ["TODO"]
+  , check "MOV loc16,OVC is its upper bits" (0x565C : twice ++ [0x0200, 0x5629, 0x00A9]) ["return 0x400;"] ["TODO"]
   , check "in overflow mode ACC saturates" (0x3B02 : twice) ["return 0x7fffffff;"] ["TODO", "OVM"]
-  , check "and OVC does not count" ([0x565C, 0x3B02] ++ twice ++ ovc) ["ACC = 0;"] ["TODO"]
+  , check "and OVC does not count" ([0x565C, 0x3B02] ++ twice ++ ovc) ["return 0;"] ["TODO"]
   , check "SAT goes by OVC" (0x565C : twice ++ [0xFF57]) ["return 0x7fffffff;"] ["TODO"]
   , check "SAT64 fills P" (0x565C : twice ++ [0x563E, 0x06AB]) ["return 0xffffffff;"] ["TODO"]
     -- movb al,#0x3f; movu ovc,@al; sat acc, and 0x400 with mov ovc,@al
@@ -210,7 +210,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- cmp64 acc:p; b *+4,lt; movb acc,#7; lretr; movb acc,#9
   , check "CMP64 sees the sign there would be without the overflow" ([0x0200, 0xFF5A] ++ twice ++ [0x565E, 0xFFE4, 4, 0x0207, 0x0006, 0x0209])
       ["return 0x700000000;"] ["TODO", "return 9"]
-  , check "POP ST0 puts OVC back" ([0x290D, 0x565C] ++ twice ++ [0x7618, 0x565C, 0x7613] ++ ovc) ["ACC = 1;"] ["TODO"]
+  , check "POP ST0 puts OVC back" ([0x290D, 0x565C] ++ twice ++ [0x7618, 0x565C, 0x7613] ++ ovc) ["return 1;"] ["TODO"]
     -- ARP: the auxiliary register that * means. nop *,arp4 is 77b4
   , check "* is the register ARP was set to" [0x77B4, 0x92B9] ["*XAR4"] ["TODO", "arp", "XAR5"]
     -- mov al,*xar5++; add al,*
@@ -226,7 +226,7 @@ c28xFunctionTests = testGroup "whole C28x functions"
     -- movb xar1,#k; movb xar6,#7; nop *ar6%++; movl acc,xar6
   , check "*AR6%++ goes on in the buffer" [0xD109, 0xBE07, 0x77BF, 0x06A6] ["XAR6 = 8;"] ["TODO"]
   , check "and back to its start at the end" [0xD107, 0xBE07, 0x77BF, 0x06A6] ["XAR6 = 0;"] ["TODO"]
-  , check "NORM ACC,*++ counts in the current register" [0x0205, 0xD400, 0x77B4, 0xF61F, 0x565A, 0x92A4] ["ACC = 0x5000001c;"] ["TODO"]
+  , check "NORM ACC,*++ counts in the current register" [0x0205, 0xD400, 0x77B4, 0xF61F, 0x565A, 0x92A4] ["return 0x5000001c;"] ["TODO"]
     -- to the top 64K
     -- addb sp,#18; movl p,xar4; movl *-sp[16],p; lcr *xar7; subb sp,#18
   , check "P set and kept in the frame before a call through a pointer is its argument" [0xFE12, 0xA3A4, 0xA950, 0x3E67, 0xFE92] ["/*P*/"] ["TODO"]

@@ -12,7 +12,7 @@ module Disasm.Decompile.Checked
   ) where
 
 import qualified Anamorph.C.Check as K
-import qualified Anamorph.C.Cont as K (Cont(Kstop), Pos(At, Cnd), findLabel, next)
+import qualified Anamorph.C.Cont as K (Cont(Kstop), Pos(At, Cnd), findLabel, next, retArgs)
 import           Anamorph.C.Equal (eqPos)
 import qualified Anamorph.C.Tree as UT
 import qualified Anamorph.Flow.Live as U (byAddr)
@@ -34,12 +34,12 @@ import           Disasm.Decompile.CFG
 import           Disasm.Decompile.Cond (Cond(After, Both, OneOf, Test))
 import           Disasm.Decompile.Structure
   ( C
-        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
-          CSwitch, CSwitchS )
+        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CRetVal,
+          CStmt, CSwitch, CSwitchS )
   , Condition
   , LoopKind(DoWhile, For, Forever, While)
   )
-import           Disasm.IR.Typed (SomeExpr(SomeExpr))
+import           Disasm.IR.Typed (Arg(Arg), Expr(RegE), SomeExpr(SomeExpr), Stmt(Set))
 import           Disasm.IR.Typed.Simplify (toU)
 
 condU :: Condition -> UT.Cond
@@ -75,7 +75,10 @@ treeU c = case c of
   CLabel l                -> UT.CLabel (toInteger l)
   CRet as                 -> UT.CRet (map argU as)
   CSwitch (SomeExpr e) cs -> UT.CSwitch (toU e) (casesU cs)
-  CRetCall s              -> UT.CRetCall (stmtU s)
+  CRetCall s              -> case stmtU s of
+    u@(U.Call _ _ _ rs) -> UT.CRetOf u (K.retArgs rs)
+    u                    -> UT.CRetOf u []
+  CRetVal r v e           -> UT.CRetOf (stmtU (Set v e)) [argU (Arg r (RegE v))]
   CSwitchS (SomeExpr e) a -> UT.CSwitchS (toU e) [ (map labelU ls, map treeU b) | (ls, b) <- a ]
 
 sizeT :: UT.CTree -> Int

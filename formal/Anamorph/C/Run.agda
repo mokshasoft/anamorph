@@ -73,20 +73,11 @@ switchSX _  _ _ _    Nothing  = OBad "switch index"
 switchSX ss k σ arms (Just i) = armX ss k σ (pickArm i arms)
 {-# COMPILE AGDA2HS switchSX #-}
 
--- (`return f(…)`: the call, then its results returned)
-retCallX : {s v : Set} → Stmt → Either String (s × List v) → Out s v
-retCallX (Call _ _ _ rs) (Right (σ , es)) = ORet (retArgs rs) σ es
-retCallX (Call _ _ _ _)  (Left w)          = OBad w
-retCallX (Assign _ _)    _ = OBad "return of a non-call"
-retCallX (Store _ _)     _ = OBad "return of a non-call"
-retCallX Ret             _ = OBad "return of a non-call"
-retCallX (Goto _)        _ = OBad "return of a non-call"
-retCallX (IfGoto _ _)    _ = OBad "return of a non-call"
-retCallX (Switch _ _)    _ = OBad "return of a non-call"
-retCallX (Intrinsic _)   _ = OBad "return of a non-call"
-retCallX (Comment _)     _ = OBad "return of a non-call"
-retCallX (Todo _ _)      _ = OBad "return of a non-call"
-{-# COMPILE AGDA2HS retCallX #-}
+-- (`return f(…)`: the statement, then these returned)
+retOfX : {s v : Set} → List Arg → Either String (s × List v) → Out s v
+retOfX xs (Right (σ , es)) = ORet xs σ es
+retOfX _  (Left w)         = OBad w
+{-# COMPILE AGDA2HS retOfX #-}
 
 -- The steps that read the state (where `next` has none).
 stepAt : {s v : Set} → List CTree → (Stmt → s → Either String (s × List v)) → (Expr → s → Maybe Integer) → Pos → s → Out s v
@@ -113,7 +104,7 @@ stepAt _    _   _   (At (CContinue ∷ _) _)              _ = OBad "continue out
 stepAt _    _   _   (At (CLabel _ ∷ _) _)               _ = OBad "stuck"
 stepAt _    _   _   (At (CRet xs ∷ _) _)                σ = ORet xs σ []
 stepAt body _   val (At (CSwitch x cs ∷ _) _)           σ = switchX body σ cs (val x σ)
-stepAt _    exe _   (At (CRetCall x ∷ _) _)             σ = retCallX x (exe x σ)
+stepAt _    exe _   (At (CRetOf x xs ∷ _) _)            σ = retOfX xs (exe x σ)
 stepAt _    _   val (At (CSwitchS x arms ∷ ss) k)       σ = switchSX ss k σ arms (val x σ)
 stepAt _    _   val (Cnd (Test x) t f)                  σ = testX t f σ (val x σ)
 stepAt _    exe _   (Cnd (After x d) t f)               σ = afterX (λ σ2 es → OGo (Cnd d t f) σ2 es) (exe x σ)

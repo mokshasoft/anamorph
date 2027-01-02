@@ -4,7 +4,7 @@ import           Anamorph.C.Cont (Cont(Kloop, Kseq, Kstop, Kswitch), Pos(At, Cnd
 import           Anamorph.C.Tree
   ( Cond(After, Both, OneOf, Test)
   , CTree
-        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
+        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetOf, CStmt,
           CSwitch, CSwitchS )
   , Label(Default, Is)
   , LoopKind(DoWhile, For, Forever, While)
@@ -110,7 +110,7 @@ eqTree CContinue CContinue = True
 eqTree (CLabel a) (CLabel b) = (Prelude.==) a b
 eqTree (CRet us) (CRet bs) = eqArgs us bs
 eqTree (CSwitch e cs) (CSwitch f ds) = eqE e f && eqCases cs ds
-eqTree (CRetCall s) (CRetCall t) = eqStmt s t
+eqTree (CRetOf s xs) (CRetOf t ys) = eqStmt s t && eqArgs xs ys
 eqTree (CSwitchS e us) (CSwitchS f bs) = eqE e f && eqArms us bs
 eqTree _ _ = False
 

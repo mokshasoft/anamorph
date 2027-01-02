@@ -114,18 +114,9 @@ module RunSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
   switchS-ok x arms ss k σ (HP.Just i) e = switchS-i x arms ss k σ i (val-ok x σ i e)
 
   -- (`return f(…)`)
-  retCall-ok : ∀ x rest k σ (r : Either String (St × List Event)) → exe x σ ≡ r → OutOk ⟪ At (CRetCall x ∷ rest) k , σ ⟫ (retCallX x r)
-  retCall-ok (Call t c args rs) rest k σ (Right (σ2 , es)) e = C.eRetCall (exe-ok (Call t c args rs) σ σ2 es e)
-  retCall-ok (Call _ _ _ _)     rest k σ (Left _)          _ = tt
-  retCall-ok (Assign _ _)       rest k σ _ _ = tt
-  retCall-ok (Store _ _)        rest k σ _ _ = tt
-  retCall-ok Ret                rest k σ _ _ = tt
-  retCall-ok (Goto _)           rest k σ _ _ = tt
-  retCall-ok (IfGoto _ _)       rest k σ _ _ = tt
-  retCall-ok (Switch _ _)       rest k σ _ _ = tt
-  retCall-ok (Intrinsic _)      rest k σ _ _ = tt
-  retCall-ok (Comment _)        rest k σ _ _ = tt
-  retCall-ok (Todo _ _)         rest k σ _ _ = tt
+  retOf-ok : ∀ x xs rest k σ (r : Either String (St × List Event)) → exe x σ ≡ r → OutOk ⟪ At (CRetOf x xs ∷ rest) k , σ ⟫ (retOfX xs r)
+  retOf-ok x xs rest k σ (Right (σ2 , es)) e = C.eRetOf (exe-ok x σ σ2 es e)
+  retOf-ok x xs rest k σ (Left _)          _ = tt
 
   -- The steps that read the state.
   step-at : ∀ p σ → OutOk ⟪ p , σ ⟫ (stepAt body exe val p σ)
@@ -152,7 +143,7 @@ module RunSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
   step-at (At (CLabel _ ∷ _) _)             σ = tt
   step-at (At (CRet xs ∷ _) _)              σ = C.eRet
   step-at (At (CSwitch x cs ∷ rest) k)      σ = switch-ok x cs rest k σ (val x σ) refl
-  step-at (At (CRetCall x ∷ rest) k)        σ = retCall-ok x rest k σ (exe x σ) refl
+  step-at (At (CRetOf x xs ∷ rest) k)       σ = retOf-ok x xs rest k σ (exe x σ) refl
   step-at (At (CSwitchS x arms ∷ ss) k)     σ = switchS-ok x arms ss k σ (val x σ) refl
   step-at (Cnd (Test x) t f)                σ = test-ok x t f σ (val x σ) refl
   step-at (Cnd (After x d) t f)             σ = after-ok (exe x σ) (Cnd d t f) (λ σ2 es e → C.sAfter (exe-ok x σ σ2 es e))

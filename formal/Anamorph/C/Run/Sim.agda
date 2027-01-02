@@ -107,20 +107,11 @@ module Sim {s1 s2 v : Set} (R : s1 → s2 → Set) where
     valS x σ σc F1 F2 r hj hn = valB x σ σc F1 F2 r hj hn (v1 x σ) refl
 
     -- (`return f(…)`)
-    retB : ∀ x σ σc → R σ σc → ∀ r1 → e1 x σ ≡ r1 → OutR (retCallX x r1) (retCallX x (e2 x σc))
-    retB (Call t c a rs) σ σc r (Left w) eq = rBad
-    retB (Call t c a rs) σ σc r (Right (σ′ HP., evs)) eq =
-      let (σc′ , e , rr) = xs (Call t c a rs) σ σc σ′ evs r eq
-      in subst (λ z → OutR (ORet (retArgs rs) σ′ evs) (retCallX (Call t c a rs) z)) (sym e) (rRet rr)
-    retB (Assign _ _) σ σc r r1 eq = rBad
-    retB (Store _ _) σ σc r r1 eq = rBad
-    retB Ret σ σc r r1 eq = rBad
-    retB (Goto _) σ σc r r1 eq = rBad
-    retB (IfGoto _ _) σ σc r r1 eq = rBad
-    retB (Switch _ _) σ σc r r1 eq = rBad
-    retB (Intrinsic _) σ σc r r1 eq = rBad
-    retB (Comment _) σ σc r r1 eq = rBad
-    retB (Todo _ _) σ σc r r1 eq = rBad
+    retB : ∀ x ys σ σc → R σ σc → ∀ r1 → e1 x σ ≡ r1 → OutR (retOfX ys r1) (retOfX ys (e2 x σc))
+    retB x ys σ σc r (Left w) eq = rBad
+    retB x ys σ σc r (Right (σ′ HP., evs)) eq =
+      let (σc′ , e , rr) = xs x σ σc σ′ evs r eq
+      in subst (λ z → OutR (ORet ys σ′ evs) (retOfX ys z)) (sym e) (rRet rr)
 
     -- Each step: related.
     stepS : ∀ body p σ σc → R σ σc → OutR (stepAt body e1 v1 p σ) (stepAt body e2 v2 p σc)
@@ -151,7 +142,7 @@ module Sim {s1 s2 v : Set} (R : s1 → s2 → Set) where
     stepS _    (At (CRet xs′ ∷ _) _)               σ σc r = rRet r
     stepS body (At (CSwitch x cs ∷ _) _)           σ σc r =
       valS x σ σc (switchX body σ cs) (switchX body σc cs) r (λ i → caseS body (caseFor cs i) r) (λ _ → rBad)
-    stepS _    (At (CRetCall x ∷ _) _)             σ σc r = retB x σ σc r (e1 x σ) refl
+    stepS _    (At (CRetOf x ys ∷ _) _)            σ σc r = retB x ys σ σc r (e1 x σ) refl
     stepS _    (At (CSwitchS x arms ∷ ss) k)       σ σc r =
       valS x σ σc (switchSX ss k σ arms) (switchSX ss k σc arms) r (λ i → armS ss k (pickArm i arms) r) (λ _ → rBad)
     stepS _    (Cnd (Test x) t f)                  σ σc r =

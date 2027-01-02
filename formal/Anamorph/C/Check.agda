@@ -181,12 +181,11 @@ retEnds (More n) bm (TIf _ g h)  =
 retEnds _        _  _            = Nothing
 {-# COMPILE AGDA2HS retEnds #-}
 
--- (`return f(…)` of a block's last call: the call, and a return of its
--- results)
-retCallOk : Fuel → AddrMap Block → Stmt → Term → Bool
-retCallOk n bm (Call _ _ _ rs) t = maybe False (λ xs → eqArgs xs (retArgs rs)) (retEnds n bm t)
-retCallOk _ _  _               _ = False
-{-# COMPILE AGDA2HS retCallOk #-}
+-- (`return f(…)`, `return e` of a block's last statement: what the block's
+-- end returns is what it says)
+retOfOk : Fuel → AddrMap Block → List Arg → Term → Bool
+retOfOk n bm ys t = maybe False (λ xs → eqArgs xs ys) (retEnds n bm t)
+{-# COMPILE AGDA2HS retOfOk #-}
 
 mutual
   -- Where a jump to g goes: the table's position (g a block), or g's code
@@ -262,7 +261,7 @@ mutual
     eqStmt s i && matchB nn d n body bm tab (Cnd c (At b (Kloop (For i c u) b (Kseq rest k))) (At [] (Kseq rest k))) ss t
   stmtAt nn d n body bm tab (At [] (Kloop (For i c u) b k)) s ss t =
     eqStmt s u && matchB nn d n body bm tab (Cnd c (At b (Kloop (For i c u) b k)) (At [] k)) ss t
-  stmtAt _  _ n _    bm _   (At (CRetCall s2 ∷ _) _) s ss t = null ss && eqStmt s s2 && retCallOk n bm s2 t
+  stmtAt _  _ n _    bm _   (At (CRetOf s2 ys ∷ _) _) s ss t = null ss && eqStmt s s2 && retOfOk n bm ys t
   stmtAt _ _ _ _    _  _   _ _ _ _ = False
 {-# COMPILE AGDA2HS tgtOk #-}
 {-# COMPILE AGDA2HS isTest #-}
@@ -351,7 +350,7 @@ mutual
     if eqStmt s i then collectB n body (Cnd c (At b (Kloop (For i c u) b (Kseq rest k))) (At [] (Kseq rest k))) ss t else Nothing
   collectAt n body (At [] (Kloop (For i c u) b k)) s ss t =
     if eqStmt s u then collectB n body (Cnd c (At b (Kloop (For i c u) b k)) (At [] k)) ss t else Nothing
-  collectAt _ _    (At (CRetCall _ ∷ _) _) _ _ _ = Just []
+  collectAt _ _    (At (CRetOf _ _ ∷ _) _) _ _ _ = Just []
   collectAt _ _    _ _ _ _ = Nothing
 {-# COMPILE AGDA2HS collectB #-}
 {-# COMPILE AGDA2HS collectAt #-}
@@ -370,6 +369,6 @@ headsWith s (At (CStmt s2 ∷ _) _)            = eqStmt s s2
 headsWith s (Cnd (After s2 _) _ _)           = eqStmt s s2
 headsWith s (At (CLoop (For i _ _) _ ∷ _) _) = eqStmt s i
 headsWith s (At [] (Kloop (For _ _ u) _ _))  = eqStmt s u
-headsWith s (At (CRetCall s2 ∷ _) _)         = eqStmt s s2
+headsWith s (At (CRetOf s2 _ ∷ _) _)         = eqStmt s s2
 headsWith _ _                                = False
 {-# COMPILE AGDA2HS headsWith #-}

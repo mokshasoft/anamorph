@@ -3,7 +3,7 @@ module Anamorph.C.Cont where
 import           Anamorph.C.Tree
   ( Cond(After, Both, OneOf, Test)
   , CTree
-        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
+        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetOf, CStmt,
           CSwitch, CSwitchS )
   , Label(Default, Is)
   , LoopKind(DoWhile, For, Forever, While)
@@ -44,7 +44,7 @@ findLabel l (CIfBreak _ : ss) k = findLabel l ss k
 findLabel l (CContinue : ss) k = findLabel l ss k
 findLabel l (CRet _ : ss) k = findLabel l ss k
 findLabel l (CSwitch _ _ : ss) k = findLabel l ss k
-findLabel l (CRetCall _ : ss) k = findLabel l ss k
+findLabel l (CRetOf _ _ : ss) k = findLabel l ss k
 
 findArms ::
          Integer -> [([Label], [CTree])] -> Cont -> Maybe ([CTree], Cont)
@@ -125,7 +125,7 @@ next _ (At (CContinue : _) k) = fmap (At []) (contK k)
 next _ (At (CLabel _ : ss) k) = Just (At ss k)
 next _ (At (CRet _ : _) _) = Nothing
 next _ (At (CSwitch _ _ : _) _) = Nothing
-next _ (At (CRetCall _ : _) _) = Nothing
+next _ (At (CRetOf _ _ : _) _) = Nothing
 next _ (At (CSwitchS _ _ : _) _) = Nothing
 next _ (Cnd (Test _) _ _) = Nothing
 next _ (Cnd (After _ _) _ _) = Nothing

@@ -479,7 +479,7 @@ stages bs1 =
        , ("foldTemps", map lowered folded), ("constBranches", map lowered consts), ("threadJumps", map lowered hops)
        , ("foldConds", map lowered conds)
        , ("casesFromTests", map lowered cases), ("splitPointers", map lowered split) ]
-     , [ ("structure", cs), ("sugar", sugar cs) ]
+     , [ ("structure", cs), ("sugar", sugar (const False) cs) ]
      , split )
 
 -- | The CFG builder's graphs are closed (every successor is a block) on

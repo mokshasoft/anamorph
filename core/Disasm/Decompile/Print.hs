@@ -103,8 +103,8 @@ import           Disasm.Decompile.Pointers
   )
 import           Disasm.Decompile.Structure
   ( C
-        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CStmt,
-          CSwitch, CSwitchS )
+        ( CBreak, CContinue, CGoto, CIf, CIfBreak, CIfGoto, CLabel, CLoop, CRet, CRetCall, CRetVal,
+          CStmt, CSwitch, CSwitchS )
   , LoopKind(DoWhile, For, Forever, While)
   )
 import           Disasm.IR
@@ -515,6 +515,7 @@ lowerC c = case c of
   CRet rs      -> PRet [ (T.regName r, v) | T.Arg r e <- rs, Set _ v <- [ls (T.Set r e)] ] [ toU e | T.Arg _ e <- rs ]
   CSwitch (T.SomeExpr e) ts -> PSwitch (TExpr (lx e) (toU e)) ts
   CRetCall s   -> PRetCall (tl s)
+  CRetVal r _ e -> lowerC (CRet [T.Arg r e])
   CSwitchS (T.SomeExpr e) arms -> PSwitchS (TExpr (lx e) (toU e)) [ (is, map go b) | (is, b) <- arms ]
   where
     go = lowerC

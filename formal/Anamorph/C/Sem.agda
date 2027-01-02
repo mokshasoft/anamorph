@@ -76,8 +76,7 @@ module CSemCore (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
   -- How a state ends the run in one step: what it makes seen.
   data Stop : CState → List Event → Final → Set where
     eRet     : ∀ {xs ss k σ} → Stop ⟪ At (CRet xs ∷ ss) k , σ ⟫ [] (fRet xs σ)
-    eRetCall : ∀ {t c args rs ss k σ σ′ e} → Exec1 σ (Call t c args rs) σ′ e
-             → Stop ⟪ At (CRetCall (Call t c args rs) ∷ ss) k , σ ⟫ e (fRet (retArgs rs) σ′)
+    eRetOf   : ∀ {s xs ss k σ σ′ e} → Exec1 σ s σ′ e → Stop ⟪ At (CRetOf s xs ∷ ss) k , σ ⟫ e (fRet xs σ′)
     -- falling off the end of the body
     eEnd     : ∀ {σ} → Stop ⟪ At [] Kstop , σ ⟫ [] (fEnd σ)
     -- a goto to no label of the body: out of the function
@@ -86,10 +85,10 @@ module CSemCore (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (W
              → Stop ⟪ At (CSwitch x cs ∷ ss) k , σ ⟫ [] (fOut a σ)
     -- cut inside a statement: the calls before the cut seen
     kStmt    : ∀ {s ss k σ e} → Cut1 σ s e → Stop ⟪ At (CStmt s ∷ ss) k , σ ⟫ e fCut
-    kRetCall : ∀ {s ss k σ e} → Cut1 σ s e → Stop ⟪ At (CRetCall s ∷ ss) k , σ ⟫ e fCut
-    -- cut after the call of `return f(…)`, before it returns (as a run
+    kRetOf   : ∀ {s xs ss k σ e} → Cut1 σ s e → Stop ⟪ At (CRetOf s xs ∷ ss) k , σ ⟫ e fCut
+    -- cut after the statement of a `return f(…)`, before it returns (as a run
     -- of the blocks may be cut after a block's statements)
-    kRetDone : ∀ {s ss k σ σ′ e} → Exec1 σ s σ′ e → Stop ⟪ At (CRetCall s ∷ ss) k , σ ⟫ e fCut
+    kRetDone : ∀ {s xs ss k σ σ′ e} → Exec1 σ s σ′ e → Stop ⟪ At (CRetOf s xs ∷ ss) k , σ ⟫ e fCut
     kAfter   : ∀ {s d t f σ e} → Cut1 σ s e → Stop ⟪ Cnd (After s d) t f , σ ⟫ e fCut
     kForE    : ∀ {i c u b ss k σ e} → Cut1 σ i e → Stop ⟪ At (CLoop (For i c u) b ∷ ss) k , σ ⟫ e fCut
     kForR    : ∀ {i c u b k σ e} → Cut1 σ u e → Stop ⟪ At [] (Kloop (For i c u) b k) , σ ⟫ e fCut

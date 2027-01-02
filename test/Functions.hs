@@ -349,7 +349,7 @@ functionTests = testGroup "whole functions"
       ["if (", "return"] ["Assembly", "TODO"]
     -- before the function: a halfword that is an IT, if it were code. There: adds r0,#1; bx lr
   , check "data before a function is no IT of its first instruction" 1 [replicate 31 0x4770 ++ [0xBF08], [0x3001, 0x4770]]
-      ["r0 = r0 + 1;"] ["if (", "?"]
+      ["return r0 + 1;"] ["if (", "?"]
     -- push {r4,lr}; bl 0x40; adds r0,r2,r3; pop {r4,pc}. There: mov r2,r0; mov r3,r1; bx lr
   , check "a helper's result in r2 and r3, as its caller reads it" 0 [[0xB510, 0xF000, 0xF81D, 0x18D0, 0xBD10], [0x4602, 0x460B, 0x4770]]
       ["r2 = ret_.r[0]; r3 = ret_.r[1];"] []
@@ -421,7 +421,7 @@ functionTests = testGroup "whole functions"
           skipped s = either error id (setSkip True s n0)
       in conjoin
         -- (the variables of a function without a name last, and with a skipped one off the list)
-        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "sample:r0_2", "step:r0", "step:r0_2", "sub_8000080", "sub_8000080:r0"]
+        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "sample:r0_2", "step:r0", "step:r0_2", "sub_8000080"]
         , names (skipped "sub_8000080") Name Nothing === ["g_20000200", "sample:r0", "sample:r0_2", "step:r0", "step:r0_2"]
         , names n0 File Nothing === ["samples", "sub_8000080"], names n0 File (Just "pid") === []
         , names (moduleNotes []) File Nothing === ["sample", "step", "sub_8000080"]

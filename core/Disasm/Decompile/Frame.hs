@@ -13,6 +13,7 @@ module Disasm.Decompile.Frame
   , mirrorRegs
   , stackSpAt
   , spPrinted
+  , isLocal
   , isStackArg
   , slotName
   , slotPlain
@@ -31,7 +32,7 @@ import qualified Anamorph.Flow.Frame.Sp as A
 import qualified Anamorph.Flow.Live as L (LiveCfg(lcDrop, lcMachine))
 import qualified Anamorph.IR.Expr as AE (Expr(MemE), Reg(MkReg, regName), W(W16, W32, W64, W8))
 import qualified Anamorph.IR.Stmt as US (Block(bStart, bStmts, bTerm), namesE, succsOf)
-import           Data.List (nub, sort, sortOn, tails)
+import           Data.List (isPrefixOf, nub, sort, sortOn, tails)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import qualified Data.Set as S
@@ -143,6 +144,10 @@ slotName rm c
   | rmStackDown rm = if c < 0 then "local_" ++ hx (negate c) else "stk_" ++ hx c
   | otherwise      = if c >= 0 then "local_" ++ hx c else "stk_m" ++ hx (negate c)
   where hx k = showHex k ""
+
+-- | A name 'slotName' gives.
+isLocal :: String -> Bool
+isLocal n = any (`isPrefixOf` n) ["local_", "stk_"]
 
 -- | What a call's argument on the stack is called: the callee's name for
 -- the slot (stk_m4), but written so that it is no variable's name (the
