@@ -14,11 +14,11 @@ module Anamorph.Isa.Arm.Lift where
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Expr
-open import Anamorph.IR.Simplify using (cnst)
+open import Anamorph.IR.Simplify using (cnst; kOf)
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Build
 open import Anamorph.Isa.Build.Bits
-open import Anamorph.Isa.Writes using (Write; ToReg)
+open import Anamorph.Isa.Writes using (Write; ToReg; ToMem)
 open import Anamorph.Prim using (modI; subI; eqI)
 
 -- ---------------------------------------------------------------------------
@@ -256,6 +256,18 @@ plusE _  e Nothing  = e
 plusE pc e (Just a) = Bin Add e (readR pc a)
 {-# COMPILE AGDA2HS plusE #-}
 
+-- | n bits from bit o, in 32 (signed: of the word shifted, whose low n
+-- they are).
+fieldE : Bool → Integer → Integer → Expr → Expr
+fieldE True  o n e = signB n (Shift Shr e (kOf e o))
+fieldE False o n e = fieldB o n e
+{-# COMPILE AGDA2HS fieldE #-}
+
+addendE : Integer → Maybe Rn → Expr
+addendE _  Nothing  = k32 0
+addendE pc (Just a) = readR pc a
+{-# COMPILE AGDA2HS addendE #-}
+
 -- | The product in 64 bits, and what the pair has added.
 wideE : Bool → Expr → Expr
 wideE True  e = SExt W64 e
@@ -271,7 +283,50 @@ longE False p _  _  = p
 longE True  p lo hi = Bin Add p (joinB W64 32 hi lo)
 {-# COMPILE AGDA2HS longE #-}
 
+-- ---------------------------------------------------------------------------
+-- Loads and stores
+
+baseE : Integer → Rn → Expr
+baseE pc PC = k32 (subI pc (modI pc 4))
+baseE _  n  = RegE (core n)
+{-# COMPILE AGDA2HS baseE #-}
+
+movedE : Integer → Rn → Bool → Op2 → Expr
+movedE pc n True  b = Bin Add (baseE pc n) (shVal (op2E pc b))
+movedE pc n False b = Bin Sub (baseE pc n) (shVal (op2E pc b))
+{-# COMPILE AGDA2HS movedE #-}
+
+addressE : Integer → Addr → Expr
+addressE pc (At n _ _ Post)   = baseE pc n
+addressE pc (At n add b Off)  = movedE pc n add b
+addressE pc (At n add b Pre)  = movedE pc n add b
+{-# COMPILE AGDA2HS addressE #-}
+
+backE : Integer → Addr → List Write
+backE _  (At _ _   _ Off)  = []
+backE pc (At n add b Pre)  = ToReg (core n) (movedE pc n add b) ∷ []
+backE pc (At n add b Post) = ToReg (core n) (movedE pc n add b) ∷ []
+{-# COMPILE AGDA2HS backE #-}
+
+loadE : Size → Bool → Expr → Expr
+loadE SWord _     a = MemE W32 a
+loadE SHalf True  a = SExt W32 (MemE W16 a)
+loadE SHalf False a = ZExt W32 (MemE W16 a)
+loadE SByte True  a = SExt W32 (MemE W8 a)
+loadE SByte False a = ZExt W32 (MemE W8 a)
+{-# COMPILE AGDA2HS loadE #-}
+
+storeE : Size → Expr → Expr
+storeE SWord e = e
+storeE SHalf e = Trunc W16 e
+storeE SByte e = Trunc W8 e
+{-# COMPILE AGDA2HS storeE #-}
+
 writes : Integer → Insn → List Write
+writes pc (Bits sg o n d a b) = putE False d (keptE (plusE pc (fieldE sg o n (shVal (op2E pc b))) a))
+writes pc (Insert o n d a)   = putE False d (keptE (insertB o n (addendE pc a) (readR pc d)))
+writes pc (Ldr sz sg t a)    = ToReg (core t) (loadE sz sg (addressE pc a)) ∷ backE pc a
+writes pc (Str sz t a)       = ToMem (addressE pc a) (storeE sz (readR pc t)) ∷ backE pc a
 writes pc (DataP o sf d n b) = putE sf d (aluE o (readR pc n) (op2E pc b))
 writes pc (Test o n b)       = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b)))
 writes pc (MulA sf d n m a)  = putE sf d (keptE (plusE pc (Bin Mul (readR pc n) (readR pc m)) a))
@@ -290,7 +345,21 @@ guarded g (ToReg r e ∷ ws) = ToReg r (Sel g e (RegE r)) ∷ guarded g ws
 guarded g (w ∷ ws)         = w ∷ guarded g ws
 {-# COMPILE AGDA2HS guarded #-}
 
-lift : Integer → Cond → Insn → List Write
-lift pc CAl i = writes pc i
-lift pc c   i = guarded (condE c) (writes pc i)
+touches : Insn → Bool
+touches (Ldr _ _ _ _) = True
+touches (Str _ _ _)   = True
+touches _             = False
+{-# COMPILE AGDA2HS touches #-}
+
+unless : Bool → List Write → Maybe (List Write)
+unless True  _  = Nothing
+unless False ws = Just ws
+{-# COMPILE AGDA2HS unless #-}
+
+-- | An instruction's writes, under its condition. None for a load or store
+-- under one: where it does not hold, memory is not to be touched (not read
+-- either: the address may be nowhere), so that is a branch round it.
+lift : Integer → Cond → Insn → Maybe (List Write)
+lift pc CAl i = Just (writes pc i)
+lift pc c   i = unless (touches i) (guarded (condE c) (writes pc i))
 {-# COMPILE AGDA2HS lift #-}

@@ -19,7 +19,7 @@ open import Data.List.Base using (List)
 open import Haskell.Prelude using (String; Bool)
 
 module Anamorph.Isa.Arm.Model (mach : Rows) (io : String → Bool) (ioRead : Expr → Bool) (kept save regs : List String)
-  (mi : MachineI) (fn : FnCfg) {cp : _} (F : Floats cp) (Wd : World) where
+  (mi : MachineI) (fn : FnCfg) (F : Floats 7) (Wd : World) where
 
 open import Data.Empty using (⊥; ⊥-elim)
 import Data.Maybe.Base as M
@@ -43,7 +43,7 @@ open import Anamorph.Isa.Arm.A32 using (decode)
 open import Anamorph.Isa.Arm.A32.Sound using (decode-good)
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Arm.Lift
-open import Anamorph.Isa.Arm.Spec hiding (kept)
+open import Anamorph.Isa.Arm.Spec hiding (kept; Apart)
 open import Anamorph.Isa.Part using (PartWrite; part-write-whole)
 open import Anamorph.Isa.Writes using (together)
 open import Anamorph.Isa.Writes.Sound using (Temps)
@@ -164,12 +164,12 @@ flat = record
 open Run cfg F RF Wd
 
 -- | Anamorph.Isa.Arm.Sound's theorem, of ARM's registers.
-arm-ok : ∀ {σ s} → σ ≈ s → ∀ {pc} → pc < 2 ^ 32 → ∀ c i → Good i
-       → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp (lift (+ pc) c i)) τ [] × τ ≈ step pc c i s
+arm-ok : ∀ {σ s} → σ ≈ s → ∀ {pc} → pc < 2 ^ 32 → ∀ c i {ws} → Good i → lift (+ pc) c i ≡ Just ws
+       → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp ws) τ [] × τ ≈ step pc c i s
 arm-ok ag pc< = lift-ok flat ag pc<
 
 -- | From the word: what A32's decoder gives and the lifter makes of it does
 -- what the manual says of it, the pc read as the address and 8.
-a32-ok : ∀ {σ s} → σ ≈ s → ∀ a → a ℕ.+ 8 < 2 ^ 32 → ∀ x {c i} → decode (+ x) ≡ Just (c HT., i)
-       → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp (lift (+ (a ℕ.+ 8)) c i)) τ [] × τ ≈ step (a ℕ.+ 8) c i s
-a32-ok ag a le x {c} {i} e = arm-ok ag le c i (decode-good x e)
+a32-ok : ∀ {σ s} → σ ≈ s → ∀ a → a ℕ.+ 8 < 2 ^ 32 → ∀ x {c i ws} → decode (+ x) ≡ Just (c HT., i) → lift (+ (a ℕ.+ 8)) c i ≡ Just ws
+       → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp ws) τ [] × τ ≈ step (a ℕ.+ 8) c i s
+a32-ok ag a le x {c} {i} e l = arm-ok ag le c i (decode-good x e) l

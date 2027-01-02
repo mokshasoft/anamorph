@@ -15,7 +15,7 @@ open import Anamorph.Isa.Writes.Sound using (Temps)
 open import Anamorph.IR.Expr
 open import Data.Nat.Base as ℕ using (ℕ; suc; zero; _<_; _^_; _≡ᵇ_)
 
-module Anamorph.Isa.Arm.Sound (cfg : LiveCfg) {cp : _} (F : Floats cp) (RF : RegFile cfg) (Wd : World)
+module Anamorph.Isa.Arm.Sound (cfg : LiveCfg) (F : Floats 7) (RF : RegFile cfg) (Wd : World)
   (PW : PartWrite cfg RF) (tmp : ℕ → W → Reg) (T : Temps cfg F RF Wd tmp) where
 
 open import Data.Bool.Base as Bl using (Bool; true; false; if_then_else_)
@@ -35,8 +35,11 @@ import Anamorph.Isa.Arm.Value as V
 import Anamorph.Isa.Build.Has as H
 open import Anamorph.Isa.Op
 open import Anamorph.Isa.State cfg F RF Wd PW using (Place; _reads_; place; gets; In; here; there; Agree)
-open import Anamorph.Isa.Writes using (Write; together)
-open import Anamorph.Word using (bit)
+open import Anamorph.Isa.Writes using (Write; ToReg; ToMem; together)
+open import Anamorph.Isa.Op.Memory using (writeLE)
+import Anamorph.Isa.Op.Laws as L
+open import Anamorph.IR.Typing using (bits)
+open import Anamorph.Word using (bit; mod2)
 open import Anamorph.Word.Slice using (slice)
 
 open Run cfg F RF Wd
@@ -350,6 +353,7 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
     M = mach F σ
     module VM = V M
     open H M using (Has; to; h-sel)
+    open import Anamorph.Isa.Arm.Access F σ (Agree.holds ag) using (sizeW; load-has; store-has) renaming (cells to cellsOf)
 
     flag : ∀ {e b} → Has e W1 (bit b) → Has e W1 (H.bool M b)
     flag {b = b} h = to (sym (asBit M b)) h
@@ -483,14 +487,14 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
                 at (inj₁ k) = core-same2 k _ _
                 at (inj₂ k) = inj₁ (flags-same {q} {s} {s′} refl k)
 
-    writes-ok : ∀ i → Good i → Writes (writes (+ pc) i) (exec pc i s)
-    writes-ok (DataP o sf d n b) (h , g) = toRd-ok sf d h (VM.result-ok R pc< o n b g) (o-alu o (o-rd (+ pc) n) (o-op2 (+ pc) b))
-    writes-ok (MulA sf d n m a) h = toRd-ok sf d h (VM.mulA-ok R pc< n m a) (o-logic (o-plus a) rCS)
+    writes-ok : ∀ i → touches i ≡ false → Good i → Writes (writes (+ pc) i) (exec pc i s)
+    writes-ok (DataP o sf d n b) _ (h , g) = toRd-ok sf d h (VM.result-ok R pc< o n b g) (o-alu o (o-rd (+ pc) n) (o-op2 (+ pc) b))
+    writes-ok (MulA sf d n m a) _ h = toRd-ok sf d h (VM.mulA-ok R pc< n m a) (o-logic (o-plus a) rCS)
       where o-plus : ∀ a → O (plusE (+ pc) (Bin Mul (readR (+ pc) n) (readR (+ pc) m)) a)
             o-plus HM.Nothing  = o-rd (+ pc) n , o-rd (+ pc) m
             o-plus (HM.Just a) = (o-rd (+ pc) n , o-rd (+ pc) m) , o-rd (+ pc) a
-    writes-ok (MulS d n m a) h = toRd-ok false d h (VM.mulS-ok R pc< n m a) (o-logic (o-rd (+ pc) a , (o-rd (+ pc) n , o-rd (+ pc) m)) rCS)
-    writes-ok (Long sg ac sf lo hi n m) h = pair-ok sf lo hi h
+    writes-ok (MulS d n m a) _ h = toRd-ok false d h (VM.mulS-ok R pc< n m a) (o-logic (o-rd (+ pc) a , (o-rd (+ pc) n , o-rd (+ pc) m)) rCS)
+    writes-ok (Long sg ac sf lo hi n m) _ h = pair-ok sf lo hi h
       (VM.long-ok R pc< sg ac (rdH n) (rdH m) (rdH lo) (rdH hi)) (o-long sg ac)
       where
       rdH = VM.readR-ok R pc<
@@ -500,12 +504,25 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
       o-long : ∀ sg ac → O (longE ac (productE sg (readR (+ pc) n) (readR (+ pc) m)) (readR (+ pc) lo) (readR (+ pc) hi))
       o-long sg false = o-prod sg
       o-long sg true  = o-prod sg , ((o-rd (+ pc) hi , tt) , o-rd (+ pc) lo)
-    writes-ok (Maal lo hi n m) h = pair-ok false lo hi h (VM.maal-ok R pc< (rdH n) (rdH m) (rdH lo) (rdH hi))
+    writes-ok (Maal lo hi n m) _ h = pair-ok false lo hi h (VM.maal-ok R pc< (rdH n) (rdH m) (rdH lo) (rdH hi))
       (((o-rd (+ pc) n , o-rd (+ pc) m) , o-rd (+ pc) lo) , o-rd (+ pc) hi)
       where rdH = VM.readR-ok R pc<
-    writes-ok (Top d v) h = toRd-ok false d h (VM.top-ok R pc< d v) (o-logic ((o-rd (+ pc) d , tt) , ((tt , tt) , tt)) rCS)
-    writes-ok (Zeros d m) h = toRd-ok false d h (VM.zeros-ok R pc< m) (o-logic (o-rd (+ pc) m) rCS)
-    writes-ok i@(Test o n b) g = wr fs refl every (λ a → refl)
+    writes-ok (Top d v) _ h = toRd-ok false d h (VM.top-ok R pc< d v) (o-logic ((o-rd (+ pc) d , tt) , ((tt , tt) , tt)) rCS)
+    writes-ok (Bits sg o n d a b) _ (h , g , r) = toRd-ok false d h (VM.field-ok R pc< sg a b r g) (o-logic (o-added a (o-field sg)) rCS)
+      where
+      v = o-val (o-op2 (+ pc) b)
+      o-field : ∀ sg → O (fieldE sg o n (shVal (op2E (+ pc) b)))
+      o-field true  = (((v , tt) , tt) , tt) , tt
+      o-field false = (v , tt) , tt
+      o-added : ∀ a {e} → O e → O (plusE (+ pc) e a)
+      o-added HM.Nothing  oe = oe
+      o-added (HM.Just a) oe = oe , o-rd (+ pc) a
+    writes-ok (Insert o n d a) _ (h , r) = toRd-ok false d h (VM.put-in-ok R pc< d a r) (o-logic ((o-rd (+ pc) d , tt) , ((o-in a , tt) , tt)) rCS)
+      where o-in : ∀ a → O (addendE (+ pc) a)
+            o-in HM.Nothing  = tt
+            o-in (HM.Just a) = o-rd (+ pc) a
+    writes-ok (Zeros d m) _ h = toRd-ok false d h (VM.zeros-ok R pc< m) (o-logic (o-rd (+ pc) m) rCS)
+    writes-ok i@(Test o n b) _ g = wr fs refl every (λ a → refl)
       where
       ok = VM.result-ok R pc< o n b g
       on = o-alu o (o-rd (+ pc) n) (o-op2 (+ pc) b)
@@ -517,6 +534,124 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
               at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q (exec pc i s) ⊎ In q flagRows
               at (inj₁ k) = ofCore (map-in rowR cores k)
               at (inj₂ k) = inj₂ k
+
+    -- | Loads and stores.
+    ba-ok : ∀ n → O (baseE (+ pc) n)
+    ba-ok PC  = tt
+    ba-ok R0  = rowOf R0 (λ ())
+    ba-ok R1  = rowOf R1 (λ ())
+    ba-ok R2  = rowOf R2 (λ ())
+    ba-ok R3  = rowOf R3 (λ ())
+    ba-ok R4  = rowOf R4 (λ ())
+    ba-ok R5  = rowOf R5 (λ ())
+    ba-ok R6  = rowOf R6 (λ ())
+    ba-ok R7  = rowOf R7 (λ ())
+    ba-ok R8  = rowOf R8 (λ ())
+    ba-ok R9  = rowOf R9 (λ ())
+    ba-ok R10 = rowOf R10 (λ ())
+    ba-ok R11 = rowOf R11 (λ ())
+    ba-ok R12 = rowOf R12 (λ ())
+    ba-ok SP  = rowOf SP (λ ())
+    ba-ok LR  = rowOf LR (λ ())
+
+    o-moved : ∀ n add b → O (movedE (+ pc) n add b)
+    o-moved n true  b = ba-ok n , o-val (o-op2 (+ pc) b)
+    o-moved n false b = ba-ok n , o-val (o-op2 (+ pc) b)
+
+    o-address : ∀ a → O (addressE (+ pc) a)
+    o-address (At n add b Off)  = o-moved n add b
+    o-address (At n add b Pre)  = o-moved n add b
+    o-address (At n add b Post) = ba-ok n
+
+    o-load : ∀ sz sg {a} → O a → O (loadE sz sg a)
+    o-load SByte false o = o
+    o-load SByte true  o = o
+    o-load SHalf false o = o
+    o-load SHalf true  o = o
+    o-load SWord sg    o = o
+
+    o-store : ∀ sz {a} → O a → O (storeE sz a)
+    o-store SByte o = o
+    o-store SHalf o = o
+    o-store SWord o = o
+
+    -- | The register loaded and the base written back.
+    load-ok : ∀ sz sg t a → Good (Ldr sz sg t a) → Writes (writes (+ pc) (Ldr sz sg t a)) (exec pc (Ldr sz sg t a) s)
+    load-ok sz sg t a@(At n add b m) (nt , ga , ap) = by m refl
+      where
+      v = loaded sz sg (mem s) (address pc s a)
+      hv : Has (loadE sz sg (addressE (+ pc) a)) W32 v
+      hv = load-has sz sg (VM.addressE-ok R pc< a ga)
+      oval : O (loadE sz sg (addressE (+ pc) a))
+      oval = o-load sz sg (o-address a)
+      w = moved pc s n add b
+      none : Writes (ToReg (core t) (loadE sz sg (addressE (+ pc) a)) ∷ []) (state (setR t v (reg s)) (fl s) (mem s))
+      none = wr (regItem t _ nt (set-same t v (reg s)) hv oval ∷ []) refl every (λ c → refl)
+        where
+        s′ = state (setR t v (reg s)) (fl s) (mem s)
+        every : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (rowR t ∷ [])
+        every q j = at (in-++ (map rowR cores) j)
+          where ofCore : gets q s ≡ gets q s′ ⊎ q ≡ rowR t → gets q s ≡ gets q s′ ⊎ In q (rowR t ∷ [])
+                ofCore (inj₁ e)    = inj₁ e
+                ofCore (inj₂ refl) = inj₂ here
+                at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q s′ ⊎ In q (rowR t ∷ [])
+                at (inj₁ k) = ofCore (core-same k _ _)
+                at (inj₂ k) = inj₁ (flags-same {q} {s} {s′} refl k)
+      both : (n ≡ PC → ⊥) → (n ≡ t → ⊥) → Good2 b
+           → Writes (ToReg (core t) (loadE sz sg (addressE (+ pc) a)) ∷ ToReg (core n) (movedE (+ pc) n add b) ∷ []) (state (setR t v (setR n w (reg s))) (fl s) (mem s))
+      both nn ne gb = wr (regItem t s′ nt (set-same t v (setR n w (reg s))) hv oval ∷ regItem n s′ nn n-at (VM.movedE-ok R pc< n add b gb) (o-moved n add b) ∷ []) refl every (λ c → refl)
+        where
+        s′ = state (setR t v (setR n w (reg s))) (fl s) (mem s)
+        n-at : setR t v (setR n w (reg s)) n ≡ w
+        n-at = at (eqR n t)
+          where at : n ≡ t ⊎ (numR n ≡ᵇ numR t) ≡ false → setR t v (setR n w (reg s)) n ≡ w
+                at (inj₁ q) = ⊥-elim (ne q)
+                at (inj₂ q) = trans (cong (λ c → if c then v else setR n w (reg s) n) q) (set-same n w (reg s))
+        every : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (rowR t ∷ rowR n ∷ [])
+        every q j = at (in-++ (map rowR cores) j)
+          where at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q s′ ⊎ In q (rowR t ∷ rowR n ∷ [])
+                at (inj₁ k) = core-same2 k _ _
+                at (inj₂ k) = inj₁ (flags-same {q} {s} {s′} refl k)
+      by : ∀ k → k ≡ m → Writes (writes (+ pc) (Ldr sz sg t a)) (exec pc (Ldr sz sg t a) s)
+      by Off  refl = none
+      by Pre  refl = both (proj₁ ga) ap (proj₂ ga)
+      by Post refl = both (proj₁ ga) ap (proj₂ ga)
+
+    -- | The base written back, or nothing: after a store.
+    record Backs (a : Addr) (s′ : State) : Set where
+      constructor backs
+      field
+        bItems : List (Item σ s′)
+        bAre   : map writeI bItems ≡ backE (+ pc) a
+        bEvery : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (map Item.to bItems)
+
+    back-ok : ∀ a m′ → GoodA a → Backs a (state (back pc s a) (fl s) m′)
+    back-ok (At n add b m) m′ = by m
+      where
+      w = moved pc s n add b
+      one : (n ≡ PC → ⊥) × Good2 b → ∀ k → backE (+ pc) (At n add b k) ≡ ToReg (core n) (movedE (+ pc) n add b) ∷ []
+          → back pc s (At n add b k) ≡ setR n w (reg s) → Backs (At n add b k) (state (back pc s (At n add b k)) (fl s) m′)
+      one (nn , gb) k e f = subst (λ r → Backs (At n add b k) (state r (fl s) m′)) (sym f)
+        (backs (regItem n s′ nn (set-same n w (reg s)) (VM.movedE-ok R pc< n add b gb) (o-moved n add b) ∷ []) (sym e) every)
+        where
+        s′ = state (setR n w (reg s)) (fl s) m′
+        every : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (rowR n ∷ [])
+        every q j = at (in-++ (map rowR cores) j)
+          where ofCore : gets q s ≡ gets q s′ ⊎ q ≡ rowR n → gets q s ≡ gets q s′ ⊎ In q (rowR n ∷ [])
+                ofCore (inj₁ e)    = inj₁ e
+                ofCore (inj₂ refl) = inj₂ here
+                at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q s′ ⊎ In q (rowR n ∷ [])
+                at (inj₁ k) = ofCore (core-same k _ _)
+                at (inj₂ k) = inj₁ (flags-same {q} {s} {s′} refl k)
+      by : ∀ k → GoodA (At n add b k) → Backs (At n add b k) (state (back pc s (At n add b k)) (fl s) m′)
+      by Off  g = backs [] refl (λ q j → inj₁ (at q (in-++ (map rowR cores) j)))
+        where at : ∀ q → In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q (state (reg s) (fl s) m′)
+              at q (inj₁ k) = ofC (map-in rowR cores k)
+                where ofC : (∃ λ x → q ≡ rowR x) → gets q s ≡ gets q (state (reg s) (fl s) m′)
+                      ofC (x , refl) = refl
+              at q (inj₂ k) = flags-same {q} {s} {state (reg s) (fl s) m′} refl k
+      by Pre  g = one g Pre refl refl
+      by Post g = one g Post refl refl
 
     -- | Under a condition: where it does not hold, each row is written what
     -- it has.
@@ -541,31 +676,75 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
       cells true  a = ce a
       cells false a = refl
 
-    lift-writes : ∀ c i → Good i → Writes (lift (+ pc) c i) (step pc c i s)
-    lift-writes c i g = at c
+    Done : List Write → State → Set
+    Done ws s′ = ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp ws) τ [] × τ ≈ s′
+
+    run : ∀ {ws s′} → Writes ws s′ → Done ws s′
+    run {s′ = s′} (wr is e every cells) = subst (λ ws → Done ws s′) e (flat-ok fl-rows ag is every cells)
+
+    store-ok : ∀ sz t a → GoodA a → Done (writes (+ pc) (Str sz t a)) (exec pc (Str sz t a) s)
+    store-ok sz t a g = by (back-ok a (mem (exec pc (Str sz t a) s)) g)
       where
-      under : ∀ c → Writes (guarded (condE c) (writes (+ pc) i)) (step pc c i s)
-      under c = guard-ok (holds c (fl s)) (VM.condE-ok R pc< c) (o-cond c) (writes-ok i g)
-      at : ∀ c → Writes (lift (+ pc) c i) (step pc c i s)
-      at CEq = under CEq
-      at CNe = under CNe
-      at CCs = under CCs
-      at CCc = under CCc
-      at CMi = under CMi
-      at CPl = under CPl
-      at CVs = under CVs
-      at CVc = under CVc
-      at CHi = under CHi
-      at CLs = under CLs
-      at CGe = under CGe
-      at CLt = under CLt
-      at CGt = under CGt
-      at CLe = under CLe
-      at CAl = writes-ok i g
+      x = address pc s a
+      hx = VM.addressE-ok R pc< a g
+      v = mod2 (8 ℕ.* bytesIn sz) (+ rd pc s t)
+      by : Backs a (exec pc (Str sz t a) s) → Done (writes (+ pc) (Str sz t a)) (exec pc (Str sz t a) s)
+      by (backs is e every) = at (cellsOf sz (H.below M hx))
+        where
+        at : (∃ λ n → (bits (sizeW sz) ≡ suc n ℕ.* 8) × (x ℕ.+ suc n ℕ.≤ 2 ^ 64) × (suc n ≡ bytesIn sz)) → Done (writes (+ pc) (Str sz t a)) (exec pc (Str sz t a) s)
+        at (n , bw , le , k) = subst (λ ws → Done (ToMem (addressE (+ pc) a) (storeE sz (readR (+ pc) t)) ∷ ws) (exec pc (Str sz t a) s)) e
+          (flat-store-ok fl-rows ag n hx (store-has sz (VM.readR-ok R pc< t)) (o-address a) (o-store sz (o-rd (+ pc) t)) bw le is every
+            (λ c → cong (λ j → writeLE 8 j x v (mem s) c) k))
+
+    always : ∀ i → Good i → Done (writes (+ pc) i) (exec pc i s)
+    always (Ldr sz sg t a) g          = run (load-ok sz sg t a g)
+    always (Str sz t a) g             = store-ok sz t a g
+    always i@(DataP _ _ _ _ _) g      = run (writes-ok i refl g)
+    always i@(Test _ _ _) g           = run (writes-ok i refl g)
+    always i@(MulA _ _ _ _ _) g       = run (writes-ok i refl g)
+    always i@(MulS _ _ _ _) g         = run (writes-ok i refl g)
+    always i@(Long _ _ _ _ _ _ _) g   = run (writes-ok i refl g)
+    always i@(Maal _ _ _ _) g         = run (writes-ok i refl g)
+    always i@(Top _ _) g              = run (writes-ok i refl g)
+    always i@(Bits _ _ _ _ _ _) g    = run (writes-ok i refl g)
+    always i@(Insert _ _ _ _) g       = run (writes-ok i refl g)
+    always i@(Zeros _ _) g            = run (writes-ok i refl g)
 
   -- | An instruction's statements run, to a state that agrees with the one
   -- the manual gives.
-  lift-ok : ∀ c i → Good i → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp (lift (+ pc) c i)) τ [] × τ ≈ step pc c i s
-  lift-ok c i g = by (lift-writes c i g)
-    where by : Writes (lift (+ pc) c i) (step pc c i s) → _
-          by (wr is e every cells) = subst (λ ws → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp ws) τ [] × τ ≈ step pc c i s) e (flat-ok fl-rows ag is every cells)
+  lift-ok : ∀ c i {ws} → Good i → lift (+ pc) c i ≡ HM.Just ws
+          → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp ws) τ [] × τ ≈ step pc c i s
+  lift-ok c i {ws} g = at c
+    where
+    under : ∀ c → unless (touches i) (guarded (condE c) (writes (+ pc) i)) ≡ HM.Just ws → Done ws (step pc c i s)
+    under c = by (touches i) refl
+      where by : ∀ b → touches i ≡ b → unless b (guarded (condE c) (writes (+ pc) i)) ≡ HM.Just ws → Done ws (step pc c i s)
+            by false e refl = run (guard-ok (holds c (fl s)) (VM.condE-ok R pc< c) (o-cond c) (writes-ok i e g))
+            by true  e ()
+    at : ∀ c → lift (+ pc) c i ≡ HM.Just ws → Done ws (step pc c i s)
+    at CEq = under CEq
+    at CNe = under CNe
+    at CCs = under CCs
+    at CCc = under CCc
+    at CMi = under CMi
+    at CPl = under CPl
+    at CVs = under CVs
+    at CVc = under CVc
+    at CHi = under CHi
+    at CLs = under CLs
+    at CGe = under CGe
+    at CLt = under CLt
+    at CGt = under CGt
+    at CLe = under CLe
+    at CAl refl = always i g
+
+  -- | What a branch round an instruction needs (a load or a store under a
+  -- condition): the condition's value; where it holds, the writes do what
+  -- the manual says; where not, nothing is to be done.
+  round-ok : ∀ c i → Good i
+           → Has (condE c) W1 (H.bool M (holds c (fl s)))
+           × (holds c (fl s) ≡ true → Done (writes (+ pc) i) (step pc c i s))
+           × (holds c (fl s) ≡ false → σ ≈ step pc c i s)
+  round-ok c i g = VM.condE-ok R pc< c
+    , (λ e → subst (λ b → Done (writes (+ pc) i) (if b then exec pc i s else s)) (sym e) (always i g))
+    , (λ e → subst (λ b → σ ≈ (if b then exec pc i s else s)) (sym e) ag)

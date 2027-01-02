@@ -39,6 +39,22 @@ data Dp : Set where
   OAnd OEor OSub ORsb OAdd OAdc OSbc ORsc OOrr OMov OBic OMvn : Dp
 {-# COMPILE AGDA2HS Dp #-}
 
+-- | How much a load or a store moves.
+data Size : Set where
+  SByte SHalf SWord : Size
+{-# COMPILE AGDA2HS Size #-}
+
+-- | [rn, #o], [rn, #o]! and [rn], #o: whether the sum is the address, and
+-- whether it is written back.
+data Mode : Set where
+  Off Pre Post : Mode
+{-# COMPILE AGDA2HS Mode #-}
+
+-- | The base, whether the offset is added (else subtracted), the offset.
+data Addr : Set where
+  At : Rn → Bool → Op2 → Mode → Addr
+{-# COMPILE AGDA2HS Addr #-}
+
 data Insn : Set where
   -- op{s} rd, rn, op2 (mov and mvn read no rn)
   DataP : Dp → Bool → Rn → Rn → Op2 → Insn
@@ -57,4 +73,12 @@ data Insn : Set where
   Top   : Rn → Integer → Insn
   -- clz rd, rm
   Zeros : Rn → Rn → Insn
+  -- n bits from bit o of the operand, signed or not, and a register added:
+  -- ubfx, sbfx; uxtb, sxth, uxtab... (from bit 0, of a rotated register)
+  Bits : Bool → Integer → Integer → Rn → Maybe Rn → Op2 → Insn
+  -- bfi: n bits at o replaced by a register's low ones; or (bfc) by 0
+  Insert : Integer → Integer → Rn → Maybe Rn → Insn
+  -- ldr, ldrh, ldrb; signed: ldrsh, ldrsb
+  Ldr   : Size → Bool → Rn → Addr → Insn
+  Str   : Size → Rn → Addr → Insn
 {-# COMPILE AGDA2HS Insn #-}

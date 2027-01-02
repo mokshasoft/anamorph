@@ -11,7 +11,8 @@
 -- what the lifter makes of it.
 --
 -- So far: data processing (A8.8), on operands the shifter makes (A8.4),
--- multiplies, movt and clz, with their conditions (A8.3). An instruction
+-- multiplies, movt and clz, bit fields and extensions, loads and stores of one register, with their
+-- conditions (A8.3). An instruction
 -- that writes the pc is a jump, and not among these.
 module Anamorph.Isa.Arm.Spec where
 
@@ -27,7 +28,7 @@ open import Haskell.Prim.Maybe using (Maybe; Just; Nothing)
 
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Op
-open import Anamorph.Isa.Op.Memory using (Mem)
+open import Anamorph.Isa.Op.Memory using (Mem; readLE; writeLE)
 open import Anamorph.Word using (and; or; xor; inv; shl; shr; sar; bit; mod2; signed; clz)
 open import Anamorph.Word.Insert using (insert)
 open import Anamorph.Word.Slice using (slice)
@@ -172,6 +173,10 @@ addend : ℕ → State → Maybe Rn → ℕ
 addend pc s Nothing  = 0
 addend pc s (Just a) = rd pc s a
 
+-- | n bits of x from bit o, as a number or as a signed one in 32 bits.
+field′ : Bool → ℕ → ℕ → ℕ → ℕ
+field′ sg o n x = if sg then mod2 32 (signed n (slice o n x)) else slice o n x
+
 -- | The operands' product, as the manual has it: SInt or UInt of each.
 product : Bool → ℕ → ℕ → ℤ
 product sg x y = if sg then signed 32 x ℤ.* signed 32 y else + x ℤ.* + y
@@ -185,7 +190,48 @@ putPair : Bool → Rn → Rn → ℕ → State → State
 putPair sf lo hi v s = state (setR lo (slice 0 32 v) (setR hi (slice 32 32 v) (reg s)))
   (if sf then flags (isNeg 64 v) (isZero v) (C (fl s)) (V (fl s)) else fl s) (mem s)
 
+-- ---------------------------------------------------------------------------
+-- Loads and stores (A8.8, LDR to STRH), of the bytes from an address up,
+-- lowest first (little-endian; an address that is no multiple of the size is
+-- allowed, as with SCTLR.A 0). Bytes past the end of the address space are
+-- the next ones here; the manual says nothing of them.
+
+-- | The base: of the pc, its word's address (Align(PC, 4)).
+base : ℕ → State → Rn → ℕ
+base pc s PC = pc ∸ pc % 4
+base pc s n  = reg s n
+
+-- | The base with its offset (offset_addr).
+moved : ℕ → State → Rn → Bool → Op2 → ℕ
+moved pc s n true  b = mod2 32 (+ base pc s n ℤ.+ + proj₁ (op2 pc s b))
+moved pc s n false b = mod2 32 (+ base pc s n ℤ.- + proj₁ (op2 pc s b))
+
+address : ℕ → State → Addr → ℕ
+address pc s (At n add b Post) = base pc s n
+address pc s (At n add b _)    = moved pc s n add b
+
+-- | The registers, the base written back.
+back : ℕ → State → Addr → Rn → ℕ
+back pc s (At n add b Off) = reg s
+back pc s (At n add b _)   = setR n (moved pc s n add b) (reg s)
+
+bytesIn : Size → ℕ
+bytesIn SByte = 1
+bytesIn SHalf = 2
+bytesIn SWord = 4
+
+-- | What a load gives: the number in the bytes, or as signed.
+loaded : Size → Bool → Mem → ℕ → ℕ
+loaded sz sg m a = if sg then mod2 32 (signed (8 * bytesIn sz) v) else v
+  where v = mod2 (8 * bytesIn sz) (+ readLE 8 (bytesIn sz) m a)
+
 exec : ℕ → Insn → State → State
+exec pc (Bits sg o n d a b) s =
+  put false d (kept (mod2 32 (+ field′ sg ∣ o ∣ ∣ n ∣ (proj₁ (op2 pc s b)) ℤ.+ + addend pc s a)) (fl s)) s
+exec pc (Insert o n d a) s = put false d (kept (insert ∣ o ∣ ∣ n ∣ (addend pc s a) (rd pc s d)) (fl s)) s
+exec pc (Ldr sz sg t a) s = state (setR t (loaded sz sg (mem s) (address pc s a)) (back pc s a)) (fl s) (mem s)
+exec pc (Str sz t a) s =
+  state (back pc s a) (fl s) (writeLE 8 (bytesIn sz) (address pc s a) (mod2 (8 * bytesIn sz) (+ rd pc s t)) (mem s))
 exec pc (DataP o sf d n b) s = put sf d (result pc s o n b) s
 exec pc (Test o n b)   s = state (reg s) (flagsOf (result pc s o n b)) (mem s)
 exec pc (MulA sf d n m a) s = put sf d (kept (mod2 32 (+ rd pc s n ℤ.* + rd pc s m ℤ.+ + addend pc s a)) (fl s)) s
@@ -208,9 +254,27 @@ Good2 : Op2 → Set
 Good2 (ByImm _ _ n) = ∣ n ∣ ≤ 32 × n ≡ + ∣ n ∣
 Good2 _             = ⊤
 
+-- | Some bits, all of them in the register.
+record Inside (o n : ℤ) : Set where
+  constructor inside
+  field
+    {from count} : ℕ
+    isFrom  : o ≡ + from
+    isCount : n ≡ + suc count
+    fits32  : from + suc count ≤ 32
+
 -- | Two registers for one result are not one.
 Two : Rn → Rn → Set
 Two lo hi = (lo ≡ PC → ⊥) × (hi ≡ PC → ⊥) × (hi ≡ lo → ⊥)
+
+-- | A base written back is not the pc, and not what is loaded.
+GoodA : Addr → Set
+GoodA (At n _ b Off) = Good2 b
+GoodA (At n _ b _)   = (n ≡ PC → ⊥) × Good2 b
+
+Apart : Rn → Addr → Set
+Apart t (At n _ _ Off) = ⊤
+Apart t (At n _ _ _)   = n ≡ t → ⊥
 
 -- | And no result goes to the pc: that is a jump.
 Good : Insn → Set
@@ -222,3 +286,7 @@ Good (Long _ _ _ lo hi _ _) = Two lo hi
 Good (Maal lo hi _ _)  = Two lo hi
 Good (Top d _)         = d ≡ PC → ⊥
 Good (Zeros d _)       = d ≡ PC → ⊥
+Good (Bits _ o n d _ b) = (d ≡ PC → ⊥) × Good2 b × Inside o n
+Good (Insert o n d _)  = (d ≡ PC → ⊥) × Inside o n
+Good (Ldr _ _ t a)     = (t ≡ PC → ⊥) × GoodA a × Apart t a
+Good (Str _ _ a)       = GoodA a

@@ -110,6 +110,7 @@ import           JumpTable (jumpTableTests)
 import           NotesT (notesTests)
 import           Passing (passingTests)
 import           PrintC (printTests)
+import           ProvedA32 (provedA32Tests)
 import           Regs (regTests)
 import           Signatures (signatureTests)
 import           Test.Tasty (adjustOption, defaultMain, testGroup)
@@ -172,6 +173,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , cpuTests
   , armTests
   , a32Tests
+  , provedA32Tests
   , hexagonCpu
   , printTests
   , typedTests

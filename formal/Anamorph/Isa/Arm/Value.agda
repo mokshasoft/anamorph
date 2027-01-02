@@ -29,7 +29,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans
 import Haskell.Prim.Maybe as HM
 
 open import Anamorph.IR.Expr
-open import Anamorph.IR.Simplify using (cnst)
+open import Anamorph.IR.Simplify using (cnst; kOf)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Arm.Lift
@@ -43,6 +43,7 @@ open import Anamorph.Isa.Op
 import Anamorph.Isa.Op.Laws as L
 open import Anamorph.Isa.Op.Bits using (bitOf≡)
 open import Anamorph.Isa.Op.Sum using (lt-t; lt-f)
+open import Anamorph.Prim using (modI)
 import Anamorph.Word as Word
 open Word using (mod2; inv; shl; shr; sar; bit; odd; shiftRℕ)
 open import Anamorph.Word.Bits using (bitAt; bit-ext; mod-bit; mul-bit; xorN-bit; below-bit; below-or)
@@ -401,6 +402,71 @@ module _ {s : State} (R : Reads s) {pc : ℕ} (pc< : pc < 2 ^ 32) where
 
   zeros-ok : ∀ m → ResHas (keptE (Un Clz (readR (+ pc) m))) (kept (Word.clz 32 (rd pc s m)) (fl s))
   zeros-ok m = keptE-ok (h-un (readR-ok m) refl)
+
+  -- -------------------------------------------------------------------------
+  -- Fields
+
+  private
+    signed-field : ∀ w o n x → o < w → signBits w n (shr w x o) ≡ mod2 w (Word.signed n (slice o n x))
+    signed-field w o n x lt = cong (λ b → mod2 w (Word.signed n (mod2 n (+ (B.if b then shiftRℕ x o else 0))))) (lt-t lt)
+
+  fieldE-ok : ∀ sg {e x} o n → o + suc n ≤ 32 → Has e W32 x → Has (fieldE sg (+ o) (+ suc n) e) W32 (field′ sg o (suc n) x)
+  fieldE-ok true {e} {x} o n le h = to (signed-field 32 o (suc n) x lt)
+      (signB-ok (h-sh h (to (mod2-id 32 (less32 (NP.<⇒≤ lt))) (h-kOf (+ o) h))) n (NP.≤-trans (NP.m≤n+m (suc n) o) le))
+    where lt : o < 32
+          lt = NP.<-≤-trans (NP.m<m+n o (s≤s z≤n)) le
+  fieldE-ok false o n le h = fieldB-ok h o (suc n) (NP.<-≤-trans (NP.m<m+n o (s≤s z≤n)) le) (NP.≤-trans (NP.m≤n+m (suc n) o) le)
+
+  field-ok : ∀ sg a b {o n} → Inside o n → Good2 b
+           → ResHas (keptE (plusE (+ pc) (fieldE sg o n (shVal (op2E (+ pc) b))) a))
+                    (kept (mod2 32 (+ field′ sg ∣ o ∣ ∣ n ∣ (proj₁ (op2 pc s b)) ℤ.+ + addend pc s a)) (fl s))
+  field-ok sg a b (inside {o} {n} refl refl le) g = keptE-ok (plusE-ok (+ field′ sg o (suc n) (proj₁ (op2 pc s b))) a (to (sym (mod2-id 32 (below hf))) hf))
+    where hf = fieldE-ok sg o n le (val-ok (op2E-ok b g))
+
+  addendE-ok : ∀ a → Has (addendE (+ pc) a) W32 (addend pc s a)
+  addendE-ok HM.Nothing  = h-cnst W32 (+ 0)
+  addendE-ok (HM.Just a) = readR-ok a
+
+  put-in-ok : ∀ d a {o n} → Inside o n
+            → ResHas (keptE (insertB o n (addendE (+ pc) a) (readR (+ pc) d))) (kept (insert ∣ o ∣ ∣ n ∣ (addend pc s a) (rd pc s d)) (fl s))
+  put-in-ok d a (inside {o} {n} refl refl le) = keptE-ok (insertB-ok (addendE-ok a) (readR-ok d) o (suc n) le)
+
+  -- -------------------------------------------------------------------------
+  -- Addresses
+
+  baseE-ok : ∀ n → Has (baseE (+ pc) n) W32 (base pc s n)
+  baseE-ok PC  = at (modI (+ pc) (+ 4)) (mod2I-ok 2 (+ pc))
+    where
+    open import Anamorph.IR.EvalI.Model using (mod2I-ok)
+    open import Data.Nat.DivMod using (m%n≤m)
+    reach : ∀ r → r ℕ.≤ pc → mod2 32 (+ pc ℤ.- + r) ≡ pc ∸ r
+    reach r le = trans (cong (mod2 32) (minus le)) (mod2-id 32 (NP.≤-<-trans (NP.m∸n≤m pc r) pc<))
+    at : ∀ z → z ≡ + (pc % 4) → Has (k32 (+ pc ℤ.- z)) W32 (pc ∸ pc % 4)
+    at z refl = to (reach (pc % 4) (m%n≤m pc 4)) (h-cnst W32 (+ pc ℤ.- + (pc % 4)))
+  baseE-ok R0  = regs R0 (λ ())
+  baseE-ok R1  = regs R1 (λ ())
+  baseE-ok R2  = regs R2 (λ ())
+  baseE-ok R3  = regs R3 (λ ())
+  baseE-ok R4  = regs R4 (λ ())
+  baseE-ok R5  = regs R5 (λ ())
+  baseE-ok R6  = regs R6 (λ ())
+  baseE-ok R7  = regs R7 (λ ())
+  baseE-ok R8  = regs R8 (λ ())
+  baseE-ok R9  = regs R9 (λ ())
+  baseE-ok R10 = regs R10 (λ ())
+  baseE-ok R11 = regs R11 (λ ())
+  baseE-ok R12 = regs R12 (λ ())
+  baseE-ok SP  = regs SP (λ ())
+  baseE-ok LR  = regs LR (λ ())
+
+  movedE-ok : ∀ n add b → Good2 b → Has (movedE (+ pc) n add b) W32 (moved pc s n add b)
+  movedE-ok n true  b g = h-bin (baseE-ok n) (val-ok (op2E-ok b g)) refl
+  movedE-ok n false b g = h-bin (baseE-ok n) (val-ok (op2E-ok b g)) refl
+
+  addressE-ok : ∀ a → GoodA a → Has (addressE (+ pc) a) W32 (address pc s a)
+  addressE-ok (At n add b Off)  g       = movedE-ok n add b g
+  addressE-ok (At n add b Pre)  (_ , g) = movedE-ok n add b g
+  addressE-ok (At n add b Post) (_ , g) = baseE-ok n
 
   private
     product-ok : ∀ sg {a b x y} → Has a W32 x → Has b W32 y → Has (productE sg a b) W64 (mod2 64 (product sg x y))

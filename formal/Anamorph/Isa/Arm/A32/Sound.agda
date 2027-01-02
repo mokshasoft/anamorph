@@ -10,10 +10,12 @@
 -- class hides another.
 module Anamorph.Isa.Arm.A32.Sound where
 
+import Data.Bool.Base as Bl
 open import Data.Empty using (⊥; ⊥-elim)
 open import Data.Integer.Base using (ℤ; +_)
 open import Data.List.Base using (List; []; _∷_)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _<_; _≤_; z≤n; s≤s)
+import Data.Integer.Properties as ℤP
 import Data.Nat.Properties as NP
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
 open import Data.Unit.Base using (tt)
@@ -27,10 +29,10 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.Isa.Arm.A32
 open import Anamorph.Isa.Arm.Insn
-open import Anamorph.Isa.Arm.Spec using (Good; Good2; Two; numR)
+open import Anamorph.Isa.Arm.Spec using (Good; Good2; GoodA; Apart; Two; numR; inside)
 open import Anamorph.Isa.Table
 import Anamorph.Isa.Table.Sound as T
-open import Anamorph.Prim using (eqI)
+open import Anamorph.Prim using (eqI; leI; addI; subI)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
@@ -191,6 +193,110 @@ private
             where at : Just (Zeros (regOf (+ d)) (regOf (+ m))) ≡ Just i → Good i
                   at refl = not-pc d l (proj₁ (noPc-34 (+ m) (+ m) (+ d) (+ d) _ q))
 
+  access-good : ∀ sz sg l t a {i} → (regOf (+ t) ≡ PC → ⊥) → GoodA a → Apart (regOf (+ t)) a
+              → access sz sg l (regOf (+ t)) a ≡ Just i → Good i
+  access-good sz sg l t a nt g ap = by (eqI l (+ 1)) sg
+    where by : ∀ q z {i} → (if q then Just (Ldr sz sg (regOf (+ t)) a) else (if z then Nothing else Just (Str sz (regOf (+ t)) a))) ≡ Just i → Good i
+          by True  z     refl = nt , g , ap
+          by False False refl = g
+          by False True  ()
+
+  transfer-good : ∀ sz sg b t n l w u p {i} → t < 16 → n < 16 → Good2 b → transfer sz sg b (+ t) (+ n) l w u p ≡ Just i → Good i
+  transfer-good sz sg b t n l w u p lt ln g = by (eqI (+ t) (+ 15)) refl
+    where
+    a : Mode → Addr
+    a m = At (regOf (+ n)) (eqI u (+ 1)) b m
+    k : Mode → Maybe Insn
+    k m = access sz sg l (regOf (+ t)) (a m)
+    written : (regOf (+ t) ≡ PC → ⊥) → ∀ m → GoodA (a m) → Apart (regOf (+ t)) (a m) → ∀ {i} → k m ≡ Just i → Good i
+    written nt m ga ap = access-good sz sg l t (a m) nt ga ap
+    back : (regOf (+ t) ≡ PC → ⊥) → ∀ m → ((regOf (+ n) ≡ PC → ⊥) → GoodA (a m)) → ((regOf (+ n) ≡ regOf (+ t) → ⊥) → Apart (regOf (+ t)) (a m))
+         → ∀ q z {i} → eqI (+ n) (+ 15) ≡ q → eqI (+ n) (+ t) ≡ z → (if q || z then Nothing else k m) ≡ Just i → Good i
+    back nt m ga ap False False e f = written nt m (ga (not-pc n ln e)) (ap (not-one n t ln lt f))
+    back nt m ga ap False True  e f ()
+    back nt m ga ap True  z     e f ()
+    at : (regOf (+ t) ≡ PC → ⊥) → ∀ m {i} → based (+ n) (+ t) m k ≡ Just i → Good i
+    at nt (Just Off)  = written nt Off g tt
+    at nt (Just Pre)  = back nt Pre (λ x → x , g) (λ x → x) _ _ refl refl
+    at nt (Just Post) = back nt Post (λ x → x , g) (λ x → x) _ _ refl refl
+    by : ∀ q {i} → eqI (+ t) (+ 15) ≡ q → (if q then Nothing else based (+ n) (+ t) (modeOf p w) k) ≡ Just i → Good i
+    by False e = at (not-pc t lt e) (modeOf p w)
+
+  offset-out : ∀ m i {j} → offsetReg m i ≡ Just j → i ≡ Just j
+  offset-out m i = by (eqI m (+ 15))
+    where by : ∀ q {j} → (if q then Nothing else i) ≡ Just j → i ≡ Just j
+          by False e = e
+
+  loadI-built : ∀ {vs c i} → T.Fits pLoadI vs → build DLoadI vs ≡ Just (c HT., i) → Good i
+  loadI-built (T.free i _ (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.free b _ (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))) e =
+    transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln tt (cond-out (+ c) _ e)
+
+  loadR-built : ∀ {vs c i} → T.Fits pLoadR vs → build DLoadR vs ≡ Just (c HT., i) → Good i
+  loadR-built (T.free m _ (T.fix (T.free k _ (T.free h lh (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.free b _ (T.free u _ (T.free p _ (T.fix (T.free c _ T.end))))))))))))) e =
+    transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln (shift-good (regOf (+ m)) (shiftOf (+ k)) h lh) (offset-out (+ m) _ (cond-out (+ c) _ e))
+
+  halfI-built : ∀ {vs c i} → T.Fits pHalfI vs → build DHalfI vs ≡ Just (c HT., i) → Good i
+  halfI-built (T.free i _ (T.fix (T.free j _ (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.fix (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))))) e =
+    transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln tt (cond-out (+ c) _ e)
+
+  halfR-built : ∀ {vs c i} → T.Fits pHalfR vs → build DHalfR vs ≡ Just (c HT., i) → Good i
+  halfR-built (T.free m _ (T.fix (T.fix (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.fix (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))))) e =
+    transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln tt (offset-out (+ m) _ (cond-out (+ c) _ e))
+
+  signI-built : ∀ {vs c i} → T.Fits pSignI vs → build DSignI vs ≡ Just (c HT., i) → Good i
+  signI-built (T.free i _ (T.fix (T.free h _ (T.fix (T.free j _ (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.fix (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))))))) e =
+    transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln tt (cond-out (+ c) _ e)
+
+  signR-built : ∀ {vs c i} → T.Fits pSignR vs → build DSignR vs ≡ Just (c HT., i) → Good i
+  signR-built (T.free m _ (T.fix (T.free h _ (T.fix (T.fix (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.fix (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))))))) e =
+    transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln tt (offset-out (+ m) _ (cond-out (+ c) _ e))
+
+  le-of : ∀ m n → leI (+ m) (+ n) ≡ True → m ≤ n
+  le-of m n e = NP.≤ᵇ⇒≤ m n (is e)
+    where is : ∀ {b} → b ≡ True → Bl.T b
+          is refl = tt
+
+  turned-good : ∀ m r → r < 4 → Good2 (turned (+ m) (+ r))
+  turned-good m 0 _ = tt
+  turned-good m 1 _ = NP.m≤m+n 8 24 , refl
+  turned-good m 2 _ = NP.m≤m+n 16 16 , refl
+  turned-good m 3 _ = NP.m≤m+n 24 8 , refl
+  turned-good m (suc (suc (suc (suc r)))) l = ⊥-elim (NP.<⇒≱ l (NP.m≤m+n 4 r))
+
+  field-built : ∀ {vs c i} → T.Fits pField vs → build DField vs ≡ Just (c HT., i) → Good i
+  field-built (T.free m _ (T.fix (T.free o _ (T.free d l (T.free k _ (T.fix (T.free u _ (T.fix (T.free c _ T.end))))))))) e = at (noPc-out (+ m) (+ m) (+ d) (+ d) _ q) (proj₁ (noPc-34 (+ m) (+ m) (+ d) (+ d) _ q))
+    where
+    i₀ = Bits (not (eqI (+ u) (+ 1))) (+ o) (addI (+ k) (+ 1)) (regOf (+ d)) Nothing (Plain (regOf (+ m)))
+    q = cond-out (+ c) _ e
+    by : ∀ b {i} → leI (addI (+ o) (addI (+ k) (+ 1))) (+ 32) ≡ b → (if b then Just i₀ else Nothing) ≡ Just i → eqI (+ d) (+ 15) ≡ False → Good i
+    by True le refl nd = not-pc d l nd , tt
+      , inside refl (cong +_ (NP.+-comm k 1)) (NP.≤-trans (NP.≤-reflexive (cong (o ℕ.+_) (NP.+-comm 1 k))) (le-of (o ℕ.+ (k ℕ.+ 1)) 32 le))
+    at : ∀ {i} → within (+ o) (addI (+ k) (+ 1)) i₀ ≡ Just i → eqI (+ d) (+ 15) ≡ False → Good i
+    at = by _ refl
+
+  insert-built : ∀ {vs c i} → T.Fits pInsert vs → build DInsert vs ≡ Just (c HT., i) → Good i
+  insert-built (T.free n _ (T.fix (T.free o _ (T.free d l (T.free t lt (T.fix (T.free c _ T.end))))))) e = by _ refl (noPc-out (+ d) (+ d) (+ d) (+ d) _ q) (proj₁ (noPc-34 (+ d) (+ d) (+ d) (+ d) _ q))
+    where
+    q = cond-out (+ c) _ e
+    by : ∀ b {i} → leI (+ o) (+ t) ≡ b
+       → (if b then Just (Insert (+ o) (addI (subI (+ t) (+ o)) (+ 1)) (regOf (+ d)) (maybeReg (+ n))) else Nothing) ≡ Just i → eqI (+ d) (+ 15) ≡ False → Good i
+    by True le refl nd = not-pc d l nd , inside refl (count (t ℕ.∸ o) refl) (NP.≤-trans (NP.≤-reflexive ends) lt)
+      where
+      o≤t = le-of o t le
+      count : ∀ j → j ≡ t ℕ.∸ o → addI (subI (+ t) (+ o)) (+ 1) ≡ + suc j
+      count j refl = trans (cong (λ z → addI z (+ 1)) (trans (ℤP.m-n≡m⊖n t o) (ℤP.⊖-≥ o≤t))) (cong +_ (NP.+-comm (t ℕ.∸ o) 1))
+      ends : o ℕ.+ suc (t ℕ.∸ o) ≡ suc t
+      ends = trans (NP.+-suc o (t ℕ.∸ o)) (cong suc (NP.m+[n∸m]≡n o≤t))
+
+  ext-built : ∀ {vs c i} → T.Fits pExt vs → build DExt vs ≡ Just (c HT., i) → Good i
+  ext-built (T.free m _ (T.fix (T.fix (T.free r lr (T.free d l (T.free n _ (T.free h _ (T.fix (T.free u _ (T.fix (T.free c _ T.end))))))))))) e =
+    at (eqI (+ h) (+ 1)) (noPc-out (+ m) (+ m) (+ d) (+ d) _ q) (proj₁ (noPc-34 (+ m) (+ m) (+ d) (+ d) _ q))
+    where
+    q = cond-out (+ c) _ e
+    at : ∀ b {i} → Just (Bits (not (eqI (+ u) (+ 1))) (+ 0) (if b then + 16 else + 8) (regOf (+ d)) (maybeReg (+ n)) (turned (+ m) (+ r))) ≡ Just i → eqI (+ d) (+ 15) ≡ False → Good i
+    at True  refl nd = not-pc d l nd , turned-good m r lr , inside refl refl (NP.m≤m+n 16 16)
+    at False refl nd = not-pc d l nd , turned-good m r lr , inside refl refl (NP.m≤m+n 8 24)
+
 -- ---------------------------------------------------------------------------
 -- The table
 
@@ -219,6 +325,15 @@ decode-good x = by (decodeBy table (+ x)) refl
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))) = mul-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))) = wide-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))) = clz-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))) = loadI-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))) = loadR-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))) = halfI-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))) = halfR-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))) = signI-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))) = signR-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))) = field-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))) = insert-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))))) = ext-built
   by : ∀ m {c i} → decodeBy table (+ x) ≡ m → built m ≡ Just (c HT., i) → Good i
   by Nothing            e ()
   by (Just (f HT., vs)) {i = i} e h = at (T.decode-from table x table-ok e)

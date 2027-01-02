@@ -12,13 +12,13 @@
 -- they are written.
 open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps)
 open import Anamorph.Flow.Sem
-open import Anamorph.Isa.Op.Memory using (Mem)
+open import Anamorph.Isa.Op.Memory using (Mem; writeLE)
 open import Anamorph.Isa.Part using (PartWrite)
 import Anamorph.Isa.State as St
 open import Anamorph.Isa.Writes.Sound using (Temps)
 open import Anamorph.IR.Expr
 open import Data.List.Base using (List; []; _∷_; map; _++_)
-open import Data.Nat.Base as ℕ using (ℕ; _<_; _^_; z≤n)
+open import Data.Nat.Base as ℕ using (ℕ; suc; _+_; _*_; _≤_; _<_; _^_; z≤n)
 
 module Anamorph.Isa.Flat (cfg : LiveCfg) {cp : _} (F : Floats cp) (RF : RegFile cfg) (Wd : World)
   (PW : PartWrite cfg RF) (tmp : ℕ → W → Reg) (T : Temps cfg F RF Wd tmp)
@@ -36,7 +36,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans
 open import Anamorph.IR.Stmt using (namesE)
 open import Anamorph.IR.Typing using (bits; tReg)
 open import Anamorph.Isa.State cfg F RF Wd PW
-open import Anamorph.Isa.Writes using (Write; ToReg; together)
+open import Anamorph.Isa.Writes using (Write; ToReg; ToMem; together)
 open import Anamorph.Isa.Writes.Sound cfg F RF Wd hiding (Temps)
 open import Anamorph.Prim.Names.Laws
 import Anamorph.Isa.Build.Has as H
@@ -224,6 +224,27 @@ module _ (fl : Flat) where
     ends q j = at (all-rows q j)
       where at : gets q s ≡ gets q s′ ⊎ In q (map to is) → Ends tmp T (place q) (gets q s) (map valI is) (gets q s′)
             at (inj₁ e) = subst (λ x → Ends tmp T (place q) x (map valI is) (gets q s′)) (sym e) (stays is q j)
+            at (inj₂ m) = becomes is q m
+
+  -- | The same with a store before them: of n cells' width, at an address
+  -- that does not run over, and memory with those cells written.
+  flat-store-ok : ∀ {σ s s′} → Agree tmp T rows memory σ s → ∀ {a e u w x v} n
+                → H.Has (mach F σ) a u x → H.Has (mach F σ) e w v → Only Row a → Only Row e
+                → bits w ≡ suc n * suc cp → x + suc n ≤ 2 ^ 64
+                → (is : List (Item σ s′)) → (∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (map to is))
+                → (∀ c → writeLE (suc cp) (suc n) x v (memory s) c ≡ memory s′ c)
+                → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp (ToMem a e ∷ map writeI is)) τ [] × Agree tmp T rows memory τ s′
+  flat-store-ok {σ} {s} {s′} ag {a} {e} {w = w} {x} {v} n ha he oa oe bw le is all-rows mm =
+    instr-ok tmp T rows memory named ag (oMem (olds a oa) (olds e oe) ∷ oldAll is)
+      (does (VMem w x v ∷ map valI is) (gMem (H.typed ha) (H.typed he) (H.value ha) (H.value he) ∷ givesAll is)
+        (λ q j → cell (ends q j)) (mem n bw le (noCells is mm)))
+    where
+    olds : ∀ b → Only Row b → OldE tmp T 0 b
+    olds b o = oldE (λ m i → oldRow (only-in b o m i))
+    ends : ∀ q → In q rows → Ends tmp T (place q) (gets q s) (map valI is) (gets q s′)
+    ends q j = at (all-rows q j)
+      where at : gets q s ≡ gets q s′ ⊎ In q (map to is) → Ends tmp T (place q) (gets q s) (map valI is) (gets q s′)
+            at (inj₁ r) = subst (λ y → Ends tmp T (place q) y (map valI is) (gets q s′)) (sym r) (stays is q j)
             at (inj₂ m) = becomes is q m
 
   -- | A row reads its value.

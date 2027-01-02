@@ -57,6 +57,16 @@ data Dp = OAnd
         | OBic
         | OMvn
 
+data Size = SByte
+          | SHalf
+          | SWord
+
+data Mode = Off
+          | Pre
+          | Post
+
+data Addr = At Rn Bool Op2 Mode
+
 data Insn = DataP Dp Bool Rn Rn Op2
           | Test Dp Rn Op2
           | MulA Bool Rn Rn Rn (Maybe Rn)
@@ -65,4 +75,8 @@ data Insn = DataP Dp Bool Rn Rn Op2
           | Maal Rn Rn Rn Rn
           | Top Rn Integer
           | Zeros Rn Rn
+          | Bits Bool Integer Integer Rn (Maybe Rn) Op2
+          | Insert Integer Integer Rn (Maybe Rn)
+          | Ldr Size Bool Rn Addr
+          | Str Size Rn Addr
 

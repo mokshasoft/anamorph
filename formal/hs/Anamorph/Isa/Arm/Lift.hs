@@ -2,22 +2,25 @@ module Anamorph.Isa.Arm.Lift where
 
 import           Anamorph.IR.Expr
   ( BinOp(Add, And, Mul, Or, Sub, Xor)
-  , Expr(Bin, Logic, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, ZExt)
+  , Expr(Bin, Logic, MemE, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, ZExt)
   , LogOp(LAnd, LOr)
   , Reg(MkReg)
   , RelOp(Eq, Le, Lt, Ne, UGt)
   , ShOp(Sar, Shl, Shr)
   , UnOp(Clz)
-  , W(W1, W32, W64)
+  , W(W1, W16, W32, W64, W8)
   )
-import           Anamorph.IR.Simplify (cnst)
+import           Anamorph.IR.Simplify (cnst, kOf)
 import           Anamorph.Isa.Arm.Insn
-  ( Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
+  ( Addr(At)
+  , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(DataP, Long, Maal, MulA, MulS, Test, Top, Zeros)
+  , Insn(Bits, DataP, Insert, Ldr, Long, Maal, MulA, MulS, Str, Test, Top, Zeros)
+  , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
   , ShiftK(Asr, Lsl, Lsr, Ror)
+  , Size(SByte, SHalf, SWord)
   )
 import           Anamorph.Isa.Build
   ( addC
@@ -31,8 +34,8 @@ import           Anamorph.Isa.Build
   , unborrowed
   , zeroB
   )
-import           Anamorph.Isa.Build.Bits (asBit, bitB, insertB, joinB, lowB, rotB)
-import           Anamorph.Isa.Writes (Write(ToReg))
+import           Anamorph.Isa.Build.Bits (asBit, bitB, fieldB, insertB, joinB, lowB, rotB, signB)
+import           Anamorph.Isa.Writes (Write(ToMem, ToReg))
 import           Anamorph.Prim.GHC (modI)
 
 nameR :: Rn -> String
@@ -246,6 +249,14 @@ plusE :: Integer -> Expr -> Maybe Rn -> Expr
 plusE _ e Nothing = e
 plusE pc e (Just a) = Bin Add e (readR pc a)
 
+fieldE :: Bool -> Integer -> Integer -> Expr -> Expr
+fieldE True o n e = signB n (Shift Shr e (kOf e o))
+fieldE False o n e = fieldB o n e
+
+addendE :: Integer -> Maybe Rn -> Expr
+addendE _ Nothing = k32 0
+addendE pc (Just a) = readR pc a
+
 wideE :: Bool -> Expr -> Expr
 wideE True e = SExt W64 e
 wideE False e = ZExt W64 e
@@ -257,7 +268,46 @@ longE :: Bool -> Expr -> Expr -> Expr -> Expr
 longE False p _ _ = p
 longE True p lo hi = Bin Add p (joinB W64 32 hi lo)
 
+baseE :: Integer -> Rn -> Expr
+baseE pc PC = k32 ((-) pc (modI pc 4))
+baseE _ n = RegE (core n)
+
+movedE :: Integer -> Rn -> Bool -> Op2 -> Expr
+movedE pc n True b = Bin Add (baseE pc n) (shVal (op2E pc b))
+movedE pc n False b = Bin Sub (baseE pc n) (shVal (op2E pc b))
+
+addressE :: Integer -> Addr -> Expr
+addressE pc (At n _ _ Post) = baseE pc n
+addressE pc (At n add b Off) = movedE pc n add b
+addressE pc (At n add b Pre) = movedE pc n add b
+
+backE :: Integer -> Addr -> [Write]
+backE _ (At _ _ _ Off) = []
+backE pc (At n add b Pre) = [ToReg (core n) (movedE pc n add b)]
+backE pc (At n add b Post) = [ToReg (core n) (movedE pc n add b)]
+
+loadE :: Size -> Bool -> Expr -> Expr
+loadE SWord _ a = MemE W32 a
+loadE SHalf True a = SExt W32 (MemE W16 a)
+loadE SHalf False a = ZExt W32 (MemE W16 a)
+loadE SByte True a = SExt W32 (MemE W8 a)
+loadE SByte False a = ZExt W32 (MemE W8 a)
+
+storeE :: Size -> Expr -> Expr
+storeE SWord e = e
+storeE SHalf e = Trunc W16 e
+storeE SByte e = Trunc W8 e
+
 writes :: Integer -> Insn -> [Write]
+writes pc (Bits sg o n d a b)
+  = putE False d
+      (keptE (plusE pc (fieldE sg o n (shVal (op2E pc b))) a))
+writes pc (Insert o n d a)
+  = putE False d (keptE (insertB o n (addendE pc a) (readR pc d)))
+writes pc (Ldr sz sg t a)
+  = ToReg (core t) (loadE sz sg (addressE pc a)) : backE pc a
+writes pc (Str sz t a)
+  = ToMem (addressE pc a) (storeE sz (readR pc t)) : backE pc a
 writes pc (DataP o sf d n b)
   = putE sf d (aluE o (readR pc n) (op2E pc b))
 writes pc (Test o n b)
@@ -288,7 +338,16 @@ guarded g (ToReg r e : ws)
   = ToReg r (Sel g e (RegE r)) : guarded g ws
 guarded g (w : ws) = w : guarded g ws
 
-lift :: Integer -> Cond -> Insn -> [Write]
-lift pc CAl i = writes pc i
-lift pc c i = guarded (condE c) (writes pc i)
+touches :: Insn -> Bool
+touches (Ldr _ _ _ _) = True
+touches (Str _ _ _) = True
+touches _ = False
+
+unless :: Bool -> [Write] -> Maybe [Write]
+unless True _ = Nothing
+unless False ws = Just ws
+
+lift :: Integer -> Cond -> Insn -> Maybe [Write]
+lift pc CAl i = Just (writes pc i)
+lift pc c i = unless (touches i) (guarded (condE c) (writes pc i))
 

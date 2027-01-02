@@ -6,18 +6,19 @@
 -- A32's encodings (ARM DDI 0406C, A5), as a table (Anamorph.Isa.Table): of
 -- each class the fields, lowest first, when a word is of it, and the
 -- instruction its fields say. So far: data processing (A5.2.1 to A5.2.3),
--- multiplies, movw, movt and clz.
+-- multiplies, movw, movt and clz, loads and stores of one register (A5.3,
+-- A5.2.8), bit fields and extensions (A5.4).
 --
 -- What is no instruction of these is Nothing: what the manual calls
--- UNPREDICTABLE, a result to the pc (a jump), and the condition 15 (other
--- instructions).
+-- UNPREDICTABLE, a result to the pc (a jump), the pc stored (what it gives
+-- is the implementation's) and the condition 15 (other instructions).
 module Anamorph.Isa.Arm.A32 where
 
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Table
-open import Anamorph.Prim using (addI; mulI; subI; divI; modI; pow2; eqI)
+open import Anamorph.Prim using (addI; mulI; subI; divI; modI; pow2; eqI; leI)
 
 -- ---------------------------------------------------------------------------
 -- Fields
@@ -116,6 +117,61 @@ multiply (MLong sg ac) s     d a m n = twoOf a d (Long sg ac s (regOf a) (regOf 
 {-# COMPILE AGDA2HS multiply #-}
 
 -- ---------------------------------------------------------------------------
+-- Loads and stores of one register
+
+-- | Of P and W. Neither P nor not W: the access of an unprivileged program,
+-- another instruction.
+modeOf : Integer → Integer → Maybe Mode
+modeOf p w = if eqI p 1 then Just (if eqI w 1 then Pre else Off) else (if eqI w 1 then Nothing else Just Post)
+{-# COMPILE AGDA2HS modeOf #-}
+
+-- | Of L; no store is of a signed number.
+access : Size → Bool → Integer → Rn → Addr → Maybe Insn
+access sz sg l t a = if eqI l 1 then Just (Ldr sz sg t a) else (if sg then Nothing else Just (Str sz t a))
+{-# COMPILE AGDA2HS access #-}
+
+-- | A base written back is not the pc, nor the register moved.
+based : Integer → Integer → Maybe Mode → (Mode → Maybe Insn) → Maybe Insn
+based _ _ Nothing    _ = Nothing
+based _ _ (Just Off) k = k Off
+based n t (Just m)   k = if eqI n 15 || eqI n t then Nothing else k m
+{-# COMPILE AGDA2HS based #-}
+
+-- | Of the fields Rt, Rn, L, W, U and P.
+transfer : Size → Bool → Op2 → Integer → Integer → Integer → Integer → Integer → Integer → Maybe Insn
+transfer sz sg b t n l w u p =
+  if eqI t 15 then Nothing else based n t (modeOf p w) (λ m → access sz sg l (regOf t) (At (regOf n) (eqI u 1) b m))
+{-# COMPILE AGDA2HS transfer #-}
+
+-- | An offset in a register, not the pc.
+offsetReg : Integer → Maybe Insn → Maybe Insn
+offsetReg m i = if eqI m 15 then Nothing else i
+{-# COMPILE AGDA2HS offsetReg #-}
+
+-- ---------------------------------------------------------------------------
+-- Bit fields and extensions
+
+-- | A register, or none for 15.
+maybeReg : Integer → Maybe Rn
+maybeReg n = if eqI n 15 then Nothing else Just (regOf n)
+{-# COMPILE AGDA2HS maybeReg #-}
+
+-- | n bits from o, if they are in the register.
+within : Integer → Integer → Insn → Maybe Insn
+within o n i = if leI (addI o n) 32 then Just i else Nothing
+{-# COMPILE AGDA2HS within #-}
+
+-- | bfi, of its last bit: not one before its first.
+bitsTo : Integer → Integer → Integer → Integer → Maybe Insn
+bitsTo l o d n = if leI o l then Just (Insert o (addI (subI l o) 1) (regOf d) (maybeReg n)) else Nothing
+{-# COMPILE AGDA2HS bitsTo #-}
+
+-- | A register rotated to the right by r bytes.
+turned : Integer → Integer → Op2
+turned m r = if eqI r 0 then Plain (regOf m) else ByImm (regOf m) Ror (mulI 8 r)
+{-# COMPILE AGDA2HS turned #-}
+
+-- ---------------------------------------------------------------------------
 -- The table
 
 -- | Data processing's op, with S, in three parts, so that what is left (a
@@ -127,6 +183,10 @@ data Group : Set where
 data Form : Set where
   DImm DShift DByReg : Group → Form
   DMul DWide DClz : Form
+  -- words and bytes; halves; signed: the offset a number, or a register
+  DLoadI DLoadR DHalfI DHalfR DSignI DSignR : Form
+  -- ubfx and sbfx; bfi and bfc; uxtb to sxtah
+  DField DInsert DExt : Form
 {-# COMPILE AGDA2HS Form #-}
 
 -- | From bit 20: S and op.
@@ -154,6 +214,30 @@ pClz  = Free 4 ∷ Fix 4 1 ∷ Fix 4 15 ∷ Free 4 ∷ Fix 4 15 ∷ Fix 8 22 ∷
 {-# COMPILE AGDA2HS pWide #-}
 {-# COMPILE AGDA2HS pClz #-}
 
+-- | Loads and stores: from bit 20 L, W, (B, or whether the offset is a
+-- number), U, P.
+pLoadI pLoadR pHalfI pHalfR pSignI pSignR : Pattern
+pLoadI = Free 12 ∷ Free 4 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Free 1 ∷ Free 1 ∷ Free 1 ∷ Fix 3 2 ∷ Free 4 ∷ []
+pLoadR = Free 4 ∷ Fix 1 0 ∷ Free 2 ∷ Free 5 ∷ Free 4 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Free 1 ∷ Free 1 ∷ Free 1 ∷ Fix 3 3 ∷ Free 4 ∷ []
+pHalfI = Free 4 ∷ Fix 4 11 ∷ Free 4 ∷ Free 4 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Fix 1 1 ∷ Free 1 ∷ Free 1 ∷ Fix 3 0 ∷ Free 4 ∷ []
+pHalfR = Free 4 ∷ Fix 4 11 ∷ Fix 4 0 ∷ Free 4 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Fix 1 0 ∷ Free 1 ∷ Free 1 ∷ Fix 3 0 ∷ Free 4 ∷ []
+pSignI = Free 4 ∷ Fix 1 1 ∷ Free 1 ∷ Fix 2 3 ∷ Free 4 ∷ Free 4 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Fix 1 1 ∷ Free 1 ∷ Free 1 ∷ Fix 3 0 ∷ Free 4 ∷ []
+pSignR = Free 4 ∷ Fix 1 1 ∷ Free 1 ∷ Fix 2 3 ∷ Fix 4 0 ∷ Free 4 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Fix 1 0 ∷ Free 1 ∷ Free 1 ∷ Fix 3 0 ∷ Free 4 ∷ []
+{-# COMPILE AGDA2HS pLoadI #-}
+{-# COMPILE AGDA2HS pLoadR #-}
+{-# COMPILE AGDA2HS pHalfI #-}
+{-# COMPILE AGDA2HS pHalfR #-}
+{-# COMPILE AGDA2HS pSignI #-}
+{-# COMPILE AGDA2HS pSignR #-}
+
+pField pInsert pExt : Pattern
+pField  = Free 4 ∷ Fix 3 5 ∷ Free 5 ∷ Free 4 ∷ Free 5 ∷ Fix 1 1 ∷ Free 1 ∷ Fix 5 15 ∷ Free 4 ∷ []
+pInsert = Free 4 ∷ Fix 3 1 ∷ Free 5 ∷ Free 4 ∷ Free 5 ∷ Fix 7 62 ∷ Free 4 ∷ []
+pExt    = Free 4 ∷ Fix 4 7 ∷ Fix 2 0 ∷ Free 2 ∷ Free 4 ∷ Free 4 ∷ Free 1 ∷ Fix 1 1 ∷ Free 1 ∷ Fix 5 13 ∷ Free 4 ∷ []
+{-# COMPILE AGDA2HS pField #-}
+{-# COMPILE AGDA2HS pInsert #-}
+{-# COMPILE AGDA2HS pExt #-}
+
 anyFields : List Integer → Bool
 anyFields _ = True
 {-# COMPILE AGDA2HS anyFields #-}
@@ -167,7 +251,10 @@ table =
   rowOf (pImm Low) (DImm Low) ∷ rowOf (pImm High) (DImm High) ∷ rowOf (pImm Flag) (DImm Flag)
   ∷ rowOf (pShift Low) (DShift Low) ∷ rowOf (pShift High) (DShift High) ∷ rowOf (pShift Flag) (DShift Flag)
   ∷ rowOf (pByReg Low) (DByReg Low) ∷ rowOf (pByReg High) (DByReg High) ∷ rowOf (pByReg Flag) (DByReg Flag)
-  ∷ rowOf pMul DMul ∷ rowOf pWide DWide ∷ rowOf pClz DClz ∷ []
+  ∷ rowOf pMul DMul ∷ rowOf pWide DWide ∷ rowOf pClz DClz
+  ∷ rowOf pLoadI DLoadI ∷ rowOf pLoadR DLoadR ∷ rowOf pHalfI DHalfI ∷ rowOf pHalfR DHalfR
+  ∷ rowOf pSignI DSignI ∷ rowOf pSignR DSignR ∷ rowOf pField DField ∷ rowOf pInsert DInsert
+  ∷ rowOf pExt DExt ∷ []
 {-# COMPILE AGDA2HS table #-}
 
 -- ---------------------------------------------------------------------------
@@ -203,6 +290,23 @@ build (DByReg g) (m ∷ k ∷ r ∷ d ∷ n ∷ vs) = grouped g (λ o s → noPc
 build DMul  (n ∷ m ∷ a ∷ d ∷ s ∷ o ∷ c ∷ []) = withCond c (noPc n m a d (multiply (mulOf o) (eqI s 1) d a m n))
 build DWide (v ∷ d ∷ u ∷ h ∷ c ∷ [])         = withCond c (wide h d (addI v (mulI 4096 u)))
 build DClz  (m ∷ d ∷ c ∷ [])                 = withCond c (noPc m m d d (Just (Zeros (regOf d) (regOf m))))
+build DLoadI (i ∷ t ∷ n ∷ l ∷ w ∷ b ∷ u ∷ p ∷ c ∷ []) =
+  withCond c (transfer (if eqI b 1 then SByte else SWord) False (Imm i Nothing) t n l w u p)
+build DLoadR (m ∷ k ∷ h ∷ t ∷ n ∷ l ∷ w ∷ b ∷ u ∷ p ∷ c ∷ []) =
+  withCond c (offsetReg m (transfer (if eqI b 1 then SByte else SWord) False (immShift (regOf m) (shiftOf k) h) t n l w u p))
+build DHalfI (i ∷ j ∷ t ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) =
+  withCond c (transfer SHalf False (Imm (addI i (mulI 16 j)) Nothing) t n l w u p)
+build DHalfR (m ∷ t ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) =
+  withCond c (offsetReg m (transfer SHalf False (Plain (regOf m)) t n l w u p))
+build DSignI (i ∷ h ∷ j ∷ t ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) =
+  withCond c (transfer (if eqI h 1 then SHalf else SByte) True (Imm (addI i (mulI 16 j)) Nothing) t n l w u p)
+build DSignR (m ∷ h ∷ t ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) =
+  withCond c (offsetReg m (transfer (if eqI h 1 then SHalf else SByte) True (Plain (regOf m)) t n l w u p))
+build DField (m ∷ o ∷ d ∷ k ∷ u ∷ c ∷ []) =
+  withCond c (noPc m m d d (within o (addI k 1) (Bits (not (eqI u 1)) o (addI k 1) (regOf d) Nothing (Plain (regOf m)))))
+build DInsert (n ∷ o ∷ d ∷ l ∷ c ∷ []) = withCond c (noPc d d d d (bitsTo l o d n))
+build DExt (m ∷ r ∷ d ∷ n ∷ h ∷ u ∷ c ∷ []) =
+  withCond c (noPc m m d d (Just (Bits (not (eqI u 1)) 0 (if eqI h 1 then 16 else 8) (regOf d) (maybeReg n) (turned m r))))
 build _     _                                = Nothing
 {-# COMPILE AGDA2HS build #-}
 
