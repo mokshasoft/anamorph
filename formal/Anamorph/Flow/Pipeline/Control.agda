@@ -57,7 +57,7 @@ module CtrlStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegF
       sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (ctrlH pass g entOf f)
       sim tv f e = at-entry pass tv (g f) (entOf f) (entAt tv f e) (thm tv (g f) (prem tv f e))
 
-      ctrlPass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      ctrlPass : ∀ (G : Good) (B : Back) → Pass G B PP.callsAt PQ.callsAt
       ctrlPass G B = Whole.asPass sim G B
 
   -- a pass's theorem, of any function equal to it

@@ -120,7 +120,7 @@ open import Anamorph.Flow.Sem using (slotRegs; slotVals)
 open import Anamorph.Flow.Sem using (st)
 -- (dup import of Anamorph.Flow.Frame.Slots.Enter removed)
 open import Anamorph.Flow.Frame.Slots.Link.Disj cp dn using (T→≡; out-in-F; ra-nothing; in-in-T; ra-just; any-none; any-F-all; not-F; inSlot-F; off-j; and-Fl)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.EntryMem cp dn using (module SlotsEntryMem)
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (or-T)
 -- (dup import of Anamorph.Flow.Frame.Slots.Enter removed)
 open import Anamorph.Flow.Frame.Slots.Ints cp dn using (apart-ok; inside-ok; regionAt-ok; zback; Inside; in-d; in-at; in-le)
@@ -248,7 +248,7 @@ module SlotsLeave (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     -- (the program's lists of each function's own slots: Frame.hs's own)
     (ownEq  : ∀ tv r → case1 tv ≡ HM.Just r → fiOwn (HT.fst (HT.snd r)) ≡ own (+ tv)) where
 
-    module E1 = SlotsEnt1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2
+    module E1 = SlotsEntryMem cfg F RFof P pd E progP sc frOf closed push pointed own isC2
     open E1.Prem pfresh spNS sigNS scW pushP spW21 using (cb-gen; cb1; module Call)
     module XR = SlotsExt.ExtR cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart ovR clobNV pfresh spNS sigNS scW pushP spW21
 

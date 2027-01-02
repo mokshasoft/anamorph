@@ -345,7 +345,7 @@ module Link2 (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile 
 
     -- as callers see the program: from related callers, the same events,
     -- related after the return
-    callKeeps : CallKeeps (λ n k → done (PP.callsAt n k)) (λ n k → done (PQ.callsAt n k)) (λ n k → cut (PP.callsAt n k)) (λ n k → cut (PQ.callsAt n k)) CallR AfterR
+    callKeeps : CallKeeps PP.callsAt PQ.callsAt CallR AfterR
     callKeeps = record { ck-done = λ n k → proj₁ (calls n k) ; ck-cut = λ n k → proj₂ (calls n k) }
 
 -- A pass that keeps the register files: both programs over them.

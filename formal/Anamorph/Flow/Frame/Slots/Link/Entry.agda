@@ -292,22 +292,22 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
       constructor call1
       field un1 : CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
 
-    module Ent1
+    module FramedCaller
       -- the callee's entry stack pointer, the same
-      (es1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
+      (entry-sp : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
            → PQ.entrySp τ args′ avs′ c ≡ PP.entrySp σ args avs c)
       -- the callee's entry memory, alike but on the callee's stale set
-      (em1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
+      (entry-mem : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
            → ∀ a → Dof (enterG k g (t , c′ , xs) tv σ args avs c) a ≡ False → PQ.enterMem tv τ args′ avs′ c a ≡ PP.enterMem tv σ args avs c a)
       -- the callee's registers: the input's callee's but on slot names,
       -- each slot argument read as passed
-      (rg1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
+      (entry-regs : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
            → (σi : St) → PP.OkAt tv (regs σi) → PP.ArgsIn args avs σi
            → Σ (Name → ℤ) (λ ρ → PP.OkAt tv ρ × ((∀ n → isSlot n ≡ False → ρ n ≡ regs σi n) × (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ)))))
       -- a callee of (1): its arguments read as passed once its regions'
       -- variables are written (a slot argument of a region's name is that
       -- region's bytes)
-      (ai11 : ∀ {k r r′ g t c′ xs tv c σ args avs τ args′ avs′ σi} → case1 k ≡ HM.Just r → case1 tv ≡ HM.Just r′
+      (entry-args : ∀ {k r r′ g t c′ xs tv c σ args avs τ args′ avs′ σi} → case1 k ≡ HM.Just r → case1 tv ≡ HM.Just r′
             → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
             → ∀ (ρ : Name → ℤ) → PP.OkAt tv ρ → (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ))
             → PQ.ArgsIn args′ avs′ (st (putVars tv (HT.fst r′) (baseOf (PP.entrySp σ args avs c)) σi ρ) (PQ.enterMem tv τ args′ avs′ c))) where
@@ -318,11 +318,11 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
 
       ρ1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
          → (σi : St) → PP.OkAt tv (regs σi) → PP.ArgsIn args avs σi → Name → ℤ
-      ρ1 e C σi ok ai = proj₁ (rg1 e C σi ok ai)
+      ρ1 e C σi ok ai = proj₁ (entry-regs e C σi ok ai)
 
       eq1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → (e : case1 k ≡ HM.Just r) → (C : Call1 k r g t c′ xs tv c σ args avs τ args′ avs′)
           → (σi : St) → (ok : PP.OkAt tv (regs σi)) → (ai : PP.ArgsIn args avs σi) → ∀ n → isSlot n ≡ False → ρ1 e C σi ok ai n ≡ regs σi n
-      eq1 e C σi ok ai = proj₁ (proj₂ (proj₂ (rg1 e C σi ok ai)))
+      eq1 e C σi ok ai = proj₁ (proj₂ (proj₂ (entry-regs e C σi ok ai)))
 
       -- to one of (2): the input's callee's registers but on slot names
       ent12 : ∀ {k g t c′ xs tv args avs args′ avs′ c σ τ σi} r → (e : case1 k ≡ HM.Just r)
@@ -330,19 +330,19 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
             → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryAt HM.Nothing tv (enterG k g (t , c′ , xs) tv σ args avs c) σi τi)
       ent12 {k} {g} {t} {c′} {xs} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} r e C (eb , ok , ai , rs , r0 , li , mi , ps) =
         st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c) ,
-        ((λ _ → refl) , proj₁ (proj₂ (rg1 e C σi ok ai)) , proj₂ (proj₂ (proj₂ (rg1 e C σi ok ai))) (PQ.enterMem tv τ args′ avs′ c) ,
-         subst (λ z → PQ.ReadsAs (pSp P) z (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c))) (sym (es1 e C))
+        ((λ _ → refl) , proj₁ (proj₂ (entry-regs e C σi ok ai)) , proj₂ (proj₂ (proj₂ (entry-regs e C σi ok ai))) (PQ.enterMem tv τ args′ avs′ c) ,
+         subst (λ z → PQ.ReadsAs (pSp P) z (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c))) (sym (entry-sp e C))
                (ra-tr (pSp P) _ σi (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c)) (eq1 e C σi ok ai _ spNS) rs) ,
-         subst (λ z → PQ.ReadsAs PQ.sp0R z (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c))) (sym (es1 e C))
+         subst (λ z → PQ.ReadsAs PQ.sp0R z (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c))) (sym (entry-sp e C))
                (ra-tr PQ.sp0R _ σi (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c)) (eq1 e C σi ok ai _ refl) r0) ,
          li-tr (pLink P) (raOf E tv) σi (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c)) (λ l el → eq1 e C σi ok ai _ (lkNS l el)) li ,
          (λ m v i → ra-tr m v σi (st (ρ1 e C σi ok ai) (PQ.enterMem tv τ args′ avs′ c)) (eq1 e C σi ok ai _ (mdNS m v i)) (mi m v i)) ,
-         subst (λ z → pStack P z ≡ True) (sym (es1 e C)) ps) ,
+         subst (λ z → pStack P z ≡ True) (sym (entry-sp e C)) ps) ,
         (StaleE.alike (λ n nn → eq1 e C σi ok ai n nn)
-           (λ a d → trans (em1 e C a d) (sym (eb a)))
+           (λ a d → trans (entry-mem e C a d) (sym (eb a)))
            (hb-at σi (PP.enterMem tv σ args avs c) eb (em-hb tv args avs c σ (SRDef.s-hbσ (proj₂ (sr-of C)))))
            (em-hb tv args′ avs′ c τ (SRDef.s-hbτ (proj₂ (sr-of C))))
-           ok (proj₁ (proj₂ (rg1 e C σi ok ai))) , r0)
+           ok (proj₁ (proj₂ (entry-regs e C σi ok ai))) , r0)
 
       -- to one of (1): its regions' variables written over those
       τ11 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r → (r′ : C1) → Call1 k r g t c′ xs tv c σ args avs τ args′ avs′
@@ -361,11 +361,11 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
             → Σ St (λ τi → PQ.Enter tv τ args′ avs′ c τi × EntryAt (HM.Just r′) tv (enterG k g (t , c′ , xs) tv σ args avs c) σi τi)
       ent11 {k} {g} {t} {c′} {xs} {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} {σi} r r′ e e′ C (eb , ok , ai , rs , r0 , li , mi , ps) =
         τ11 e r′ C σi ok ai ,
-        ((λ _ → refl) , pv-ok tv (HT.fst r′) _ σi (ρ1 e C σi ok ai) (proj₁ (proj₂ (rg1 e C σi ok ai))) ,
-         ai11 e e′ C (eb , ok , ai , rs , r0 , li , mi , ps) (ρ1 e C σi ok ai) (proj₁ (proj₂ (rg1 e C σi ok ai))) (proj₂ (proj₂ (proj₂ (rg1 e C σi ok ai)))) ,
-         subst (λ z → PQ.ReadsAs (pSp P) z (τ11 e r′ C σi ok ai)) (sym (es1 e C))
+        ((λ _ → refl) , pv-ok tv (HT.fst r′) _ σi (ρ1 e C σi ok ai) (proj₁ (proj₂ (entry-regs e C σi ok ai))) ,
+         entry-args e e′ C (eb , ok , ai , rs , r0 , li , mi , ps) (ρ1 e C σi ok ai) (proj₁ (proj₂ (entry-regs e C σi ok ai))) (proj₂ (proj₂ (proj₂ (entry-regs e C σi ok ai)))) ,
+         subst (λ z → PQ.ReadsAs (pSp P) z (τ11 e r′ C σi ok ai)) (sym (entry-sp e C))
                (ra-tr (pSp P) _ σi (τ11 e r′ C σi ok ai) (fv11 e r′ e′ C σi ok ai _ (λ h hi q → pfresh tv r′ e′ h hi (inj₁ (sym q))) spNS) rs) ,
-         subst (λ z → PQ.ReadsAs PQ.sp0R z (τ11 e r′ C σi ok ai)) (sym (es1 e C))
+         subst (λ z → PQ.ReadsAs PQ.sp0R z (τ11 e r′ C σi ok ai)) (sym (entry-sp e C))
                (ra-tr PQ.sp0R _ σi (τ11 e r′ C σi ok ai)
                       (fv11 e r′ e′ C σi ok ai _ (λ h hi q → nsp-of (fBlocks (proj₁ (c1-rok tv r′ e′))) (HT.fst r′) h (proj₂ (proj₂ (c1-rok tv r′ e′))) hi (sym q)) refl) r0) ,
          li-tr (pLink P) (raOf E tv) σi (τ11 e r′ C σi ok ai)
@@ -374,15 +374,15 @@ module SlotsEntry (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
                            (lkNS l el)) li ,
          (λ m v i → ra-tr m v σi (τ11 e r′ C σi ok ai)
                       (fv11 e r′ e′ C σi ok ai _ (λ h hi q → pfresh tv r′ e′ h hi (inj₂ (inj₂ (m , v , i , sym q)))) (mdNS m v i)) (mi m v i)) ,
-         subst (λ z → pStack P z ≡ True) (sym (es1 e C)) ps) ,
+         subst (λ z → pStack P z ≡ True) (sym (entry-sp e C)) ps) ,
         (SRDef.sr
            (λ n nv ns → trans (pv-frame tv r′ e′ (HT.fst r′) (λ h i → i) (baseOf (PP.entrySp σ args avs c)) σi (ρ1 e C σi ok ai) n nv) (eq1 e C σi ok ai n ns))
-           (λ y d → trans (em1 e C y (proj₂ d)) (sym (eb y)))
+           (λ y d → trans (entry-mem e C y (proj₂ d)) (sym (eb y)))
            (λ h hi _ → pv-read tv r′ e′ (λ h′ i′ → gpos-of (fBlocks (proj₁ (c1-rok tv r′ e′))) (HT.fst r′) h′ (proj₂ (proj₂ (c1-rok tv r′ e′))) i′)
                                 (uniq-of (HT.fst r′) (&&-l (regionsApart (HT.fst r′)) _ (proj₂ (proj₂ (c1-rok tv r′ e′)))))
-                                (HT.fst r′) (λ h′ i′ → i′) (baseOf (PP.entrySp σ args avs c)) σi (ρ1 e C σi ok ai) (proj₁ (proj₂ (rg1 e C σi ok ai))) h hi)
+                                (HT.fst r′) (λ h′ i′ → i′) (baseOf (PP.entrySp σ args avs c)) σi (ρ1 e C σi ok ai) (proj₁ (proj₂ (entry-regs e C σi ok ai))) h hi)
            (λ h hi j lt → hb-at σi (PP.enterMem tv σ args avs c) eb (em-hb tv args avs c σ (SRDef.s-hbσ (proj₂ (sr-of C)))) _)
-           ok (pv-ok tv (HT.fst r′) _ σi (ρ1 e C σi ok ai) (proj₁ (proj₂ (rg1 e C σi ok ai))))
+           ok (pv-ok tv (HT.fst r′) _ σi (ρ1 e C σi ok ai) (proj₁ (proj₂ (entry-regs e C σi ok ai))))
            (hb-at σi (PP.enterMem tv σ args avs c) eb (em-hb tv args avs c σ (SRDef.s-hbσ (proj₂ (sr-of C)))))
            (em-hb tv args′ avs′ c τ (SRDef.s-hbτ (proj₂ (sr-of C)))) , r0)
 

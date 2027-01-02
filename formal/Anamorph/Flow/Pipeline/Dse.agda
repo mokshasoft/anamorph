@@ -113,5 +113,5 @@ module DseStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (dseH dseP g okOf cfgOf retsOf f)
       sim tv f e = dse-via dseP ed tv (g f) (okOf f) (cfgOf f) (retsOf f) (retsAt tv f e) (prem tv f e)
 
-      dsePass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      dsePass : ∀ (G : Good) (B : Back) → Pass G B PP.callsAt PQ.callsAt
       dsePass G B = Whole.asPass sim G B

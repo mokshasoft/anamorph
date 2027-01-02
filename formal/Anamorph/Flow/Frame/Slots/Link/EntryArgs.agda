@@ -1,5 +1,5 @@
 -- framePass step 3's link: a callee of (1) called from (1),
--- ai11 of Link/Entry.agda's Ent1. Its regions' variables written from its
+-- entry-args of Link/Entry.agda's FramedCaller. Its regions' variables written from its
 -- entry memory, the call's arguments still read as passed: a slot argument
 -- of a region's name is that region's bytes (regionsLinked: at its offset;
 -- an own slot, so the width passed), every other argument apart from the
@@ -11,7 +11,7 @@ import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
 open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Ai11 (cp : ℕ) (dn : Bool) where
+module Anamorph.Flow.Frame.Slots.Link.EntryArgs (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; iEqChar; iEqList; iIsStringString; IsString; fromString; if_then_else_)
 import Haskell.Prelude as HP
@@ -59,22 +59,22 @@ open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
 open import Anamorph.IR.Simplify.Typing using (eqW-sound)
 open import Anamorph.Flow.Frame.Slots.Enter cp dn using (ps-skip)
 open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.EntryMem cp dn using (module SlotsEntryMem)
 open import Anamorph.Flow.Frame.Slots.Link.Entry cp dn using (module SlotsEntry)
-open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp dn using (module SlotsRg1)
+open import Anamorph.Flow.Frame.Slots.Link.EntryRegs cp dn using (module SlotsEntryRegs)
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (noff-nsp; noff-slot; nslot-noff; sl-map; slot-len)
 open import Anamorph.Flow.Frame.Slots.Link.Disj cp dn using (any-in; any-intro; app-nil; leI-F; o-eq; T→≡; negU)
 open import Anamorph.Flow.Frame.Slots.Expr cp dn using (module SRDef)
 
-module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsEntryArgs (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
   open SlotsDefs cfg F RFof P pd E progP sc frOf closed push pointed own isC2
-  open SlotsEnt1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; ev-cons; ev-app; in-app-l; sl-av; module Prem)
+  open SlotsEntryMem cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; ev-cons; ev-app; in-app-l; sl-av; module Prem)
   open SlotsEntry cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using () renaming (module Prem to EPrem)
-  open SlotsRg1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (pq; ai-eq; ai-app; cg-regs; cg-len; sl-app)
+  open SlotsEntryRegs cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (pq; ai-eq; ai-app; cg-regs; cg-len; sl-app)
 
   -- ---------------------------------------------------------------------------
   -- Lists of arguments: split, and offsets apart
@@ -516,7 +516,7 @@ module SlotsAi11 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
         J.gJ kd hk (ev-app σ (HP.map argVal xs) (HP.map argVal (HP.map mkA (fiStk so t c kd))) (h2S _ (cong (HP.maybe [] (λ k′ → HP.map mkA (fiStk so t c k′))) hk)) h1)
       gM HM.Nothing   hk = gN hk (ev-app σ (HP.map argVal xs) [] (h2S [] (cong (HP.maybe [] (λ k′ → HP.map mkA (fiStk so t c k′))) hk)) h1)
 
-    -- ai11, of a call's CallAt (with the written file's Ok, rg1's)
+    -- entry-args, of a call's CallAt (with the written file's Ok, entry-regs's)
     ai11C : ∀ {k r r′ g t c′ xs tv c σ args avs τ args′ avs′ σi} → case1 k ≡ HM.Just r → case1 tv ≡ HM.Just r′
           → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′ → PP.Enter tv σ args avs c σi
           → ∀ (ρ : Name → ℤ) → PP.OkAt tv ρ → (∀ μ → PQ.ArgsIn args′ avs′ (st ρ μ))

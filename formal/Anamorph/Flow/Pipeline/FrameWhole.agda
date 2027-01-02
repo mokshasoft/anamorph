@@ -48,10 +48,10 @@ open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; scSp; scMachine; scOver)
 open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames)
 open import Anamorph.Flow.Pipeline.FrameModel using (framePassA-model; framePre-model)
-open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; done; cut)
+open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Compose using (Chain; _++C_)
-open import Anamorph.Flow.Sem.Ends using (backOf; Cuts; Dones; Good; Joins)
+open import Anamorph.Flow.Sem.Ends using (backOf; Good; Joins; Program)
 open import Anamorph.Flow.Frame.Slots.Link.Comp cp dn using (module SlotsComp)
 open import Anamorph.Flow.Pipeline.FrameStep3 cp dn using (module FrameStep3)
 open import Anamorph.Flow.Pipeline.FrameMid using (MidIn; module FrameMid)
@@ -113,39 +113,35 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
     -- of Final's premises, for this program).
     module S3 = FrameStep3 cfg F RFof P pd E FS.prog3 sc frOf push ns md p e extra ens ok using (Step3At; step3At)
 
-    -- The calls of a version of the program, done and cut, as the chains
-    -- have them.
-    Ds : List Func → Dones
-    Ds pr n k = done (Prog.callsAt cfg F RFof P E pr n k)
-
-    Ks : List Func → Cuts
-    Ks pr n k = cut (Prog.callsAt cfg F RFof P E pr n k)
+    -- A version of the program.
+    M : List Func → Program
+    M = Prog.callsAt cfg F RFof P E
 
     -- framePass's steps 1 and 2, step 3 where it holds at the call, then
     -- any chain from step 3's output.
-    joined : ∀ G → FS.Prem1 G → ∀ {D : Dones} {K : Cuts} → Chain G (backOf cfg) (Ds FSL.prog4) (Ks FSL.prog4) D K
-           → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0) D K
-    joined G p1 {D} {K} post =
-      join {G} {backOf cfg} {Ds prog0} {Ds FS.prog3} {Ds FSL.prog4} {D} {Ks prog0} {Ks FS.prog3} {Ks FSL.prog4} {K} S3.Step3At (FS.Chain1.chain G p1)
+    joined : ∀ G → FS.Prem1 G → ∀ {N : Program} → Chain G (backOf cfg) (M FSL.prog4) N
+           → Joins G (backOf cfg) S3.Step3At (M prog0) N
+    joined G p1 {N} post =
+      join {G} {backOf cfg} {M prog0} {M FS.prog3} {M FSL.prog4} {N} S3.Step3At (FS.Chain1.chain G p1)
         (λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} q d → proj₁ q {σ′} {ev} d)
         (λ n k {tv} {args} {avs} {c} {σ} {ev} q x → proj₂ q {ev} x)
         post
 
     -- dse twice after step 3 (its input's tail calls and results: the
     -- lifted program's, mapped)
-    post3 : ∀ G → FS.Prem1 G → FSL.Prem3b → Chain G (backOf cfg) (Ds FSL.prog4) (Ks FSL.prog4) (Ds FSL.prog6) (Ks FSL.prog6)
+    post3 : ∀ G → FS.Prem1 G → FSL.Prem3b → Chain G (backOf cfg) (M FSL.prog4) (M FSL.prog6)
     post3 G p1 p3 = FSL.Chain3b.chain3b G (FS.tails3of (Prem1R.tails0 p1)) (λ _ _ _ → refl) p3
 
     -- framePass, the whole of it: from the same caller, its output makes
     -- the same events as the lifted program and ends the same
     -- (j-done), and a run cut inside the call is one of the output's (j-cut).
-    frame-whole : ∀ G → FS.Prem1 G → FSL.Prem3b → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0) (Ds FSL.prog6) (Ks FSL.prog6)
+    frame-whole : ∀ G → FS.Prem1 G → FSL.Prem3b → Joins G (backOf cfg) S3.Step3At (M prog0) (M FSL.prog6)
     frame-whole G p1 p3 = joined G p1 (post3 G p1 p3)
 
     -- framePass and any chain after it, from its output.
-    whole : ∀ G → FS.Prem1 G → FSL.Prem3b → ∀ {D : Dones} {K : Cuts} → Chain G (backOf cfg) (Ds FSL.prog6) (Ks FSL.prog6) D K
-          → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0) D K
-    whole G p1 p3 {D} {K} mid = joined G p1 (post3 G p1 p3 ++C mid)
+    whole : ∀ G → FS.Prem1 G → FSL.Prem3b → ∀ {N : Program} → Chain G (backOf cfg) (M FSL.prog6) N
+          → Joins G (backOf cfg) S3.Step3At (M prog0) N
+    whole G p1 p3 {N} mid = joined G p1 (post3 G p1 p3 ++C mid)
 
     -- framePass and the passes after it (Pipeline/FrameMid.agda, their
     -- input framePass's output, of the same configuration and register
@@ -154,8 +150,8 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
     -- inside the call is one of the last's (j-cut).
     whole-mid : ∀ G → FS.Prem1 G → FSL.Prem3b
               → (mi : MidIn F P) → FrameMid.MidPrem F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6 G
-              → Joins G (backOf cfg) S3.Step3At (Ds prog0) (Ks prog0)
-                      (FrameMid.Dlast F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6) (FrameMid.Klast F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6)
+              → Joins G (backOf cfg) S3.Step3At (M prog0)
+                      (FrameMid.Mlast F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6)
     whole-mid G p1 p3 mi mp = whole G p1 p3 (FrameMid.mid-chain F P E cfg RFof FO spMach spNV ra selfPart mi FSL.prog6 G mp)
 
     -- The last version of framePass is the code's (Frame/Pass.agda's

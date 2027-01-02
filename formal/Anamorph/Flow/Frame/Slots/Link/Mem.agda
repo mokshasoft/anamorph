@@ -6,7 +6,7 @@
 -- framePass's step 3 linked (Link.agda): a load stored back where it was
 -- read writes the bytes it read. The output's call from a function of (1)
 -- gives its callee each slot argument as the input's load of the slot, and
--- the callee's entry stores it at the same address (Ent1's em1).
+-- the callee's entry stores it at the same address (EntryMem's entry-mem).
 -- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC

@@ -39,7 +39,7 @@ open import Anamorph.C.Printed
 open import Anamorph.C.Printed.Sim using (module PrintedSim)
 open import Anamorph.C.Tree using (CTree)
 open import Anamorph.Flow.Target using (LiveCfg)
-open import Anamorph.Flow.Sem.Ends using (Back; Cuts; Dones; Good; Joins; SameEnd)
+open import Anamorph.Flow.Sem.Ends using (Back; Good; Joins; Program; SameEnd)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
@@ -61,14 +61,14 @@ module Whole (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile 
     (ok     : SL.AllChecked)
     (enters : ∀ n tv {σ args avs c σi} → Enter tv σ args avs c σi → Σ CSt (λ τ → Same n tv σi τ))
     (tails  : ∀ n tv a {σ1 σ1′ τ1} → Same n tv σ1 τ1 → TailEnter a σ1 σ1′ → Σ CSt (λ τ1′ → Same n a σ1′ τ1′))
-    {G : Good} {B : Back} {Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set} {D₀ : Dones} {K₀ : Cuts}
-    (passes : Joins G B Q D₀ K₀ (λ n k → done (callsAt n k)) (λ n k → cut (callsAt n k))) where
+    {G : Good} {B : Back} {Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set} {M₀ : Program}
+    (passes : Joins G B Q M₀ callsAt) where
     module J = Joined tails
 
-    structured : Joins G B Q D₀ K₀ (SL.Checked.Dc ok) (SL.Checked.Kc ok)
-    structured = SL.Checked.joins-struct ok {G} {B} {Q} {D₀} {K₀} passes
+    structured : Joins G B Q M₀ (CProg.callsC cfg F RFof P E prog treeOf)
+    structured = SL.Checked.joins-struct ok {G} {B} {Q} {M₀} passes
 
-    printed-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q (suc n) k tv args avs c σ → D₀ (suc n) k tv args avs c σ σ′ ev
+    printed-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q (suc n) k tv args avs c σ → done (M₀ (suc n) k) tv args avs c σ σ′ ev
                  → Σ St (λ ρ′ → ExtDone k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′) ⊎ PDone B n k tv args avs c σ σ′ ev
     printed-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d with Joins.j-done structured (suc n) k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d
     ... | ρ′ , inj₁ x , m = inj₁ (ρ′ , x , m)
@@ -76,7 +76,7 @@ module Whole (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile 
     ...   | τ , r with J.body-printed n {tv} {σi} {τ} r b
     ...     | r′ , pb , e = inj₂ (pdone hf en r pb e l m)
 
-    printed-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q (suc n) k tv args avs c σ → K₀ (suc n) k tv args avs c σ ev
+    printed-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q (suc n) k tv args avs c σ → cut (M₀ (suc n) k) tv args avs c σ ev
                 → PCut n tv args avs c σ ev
     printed-cut n k {tv} {args} {avs} {c} {σ} {ev} g q x with Joins.j-cut structured (suc n) k {tv} {args} {avs} {c} {σ} {ev} g q x
     ... | σi , en , b with enters n tv {σ} {args} {avs} {c} {σi} en

@@ -199,7 +199,7 @@ module SameLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
     -- one pass of the pipeline (Sem.Compose), whatever its callers
-    asPass : ∀ (G : Good) (B : Back) → Pass G B (λ n k → done (PP.callsAt n k)) (λ n k → cut (PP.callsAt n k)) (λ n k → done (PQ.callsAt n k)) (λ n k → cut (PQ.callsAt n k))
+    asPass : ∀ (G : Good) (B : Back) → Pass G B PP.callsAt PQ.callsAt
     asPass G B = record { p-call = CallE ; p-after = AfterE ; p-keeps = callKeeps ; p-end = λ {k} {c} {σ} {σ′} {τ′} → endE {B} {k} {c} {σ} {σ′} {τ′} ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) _ → callE-refl k σ args avs }
 
   -- -------------------------------------------------------------------------

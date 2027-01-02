@@ -579,7 +579,7 @@ module SpLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile
         (λ {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe} → tailR {n} {tv} {f} {σ} {e} {a} {σ1} {σe} {τe}) public
 
       -- one pass of the pipeline (Sem.Compose): its callers' states can be
-      asPass : ∀ (G : Good) (B : Back) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkAt k (regs σ)) → Pass G B _ _ _ _
+      asPass : ∀ (G : Good) (B : Back) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkAt k (regs σ)) → Pass G B PP.callsAt PQ.callsAt
       asPass G B g = record { p-call = CallR ; p-after = AfterR ; p-keeps = callKeeps
                           ; p-end = λ {k} {c} {σ} {σ′} {τ′} → endR {B} {k} {c} {σ} {σ′} {τ′}
                           ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) h → callR-refl k σ args avs (g k σ args avs h) }

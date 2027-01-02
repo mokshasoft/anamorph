@@ -1,6 +1,6 @@
 -- framePass step 3 linked whole: Link.agda's Linked, its
--- four steps given. The entry (Entry.Ent1: es1, em1 of Ent1.agda, rg1 of
--- Rg1.agda, ai11 of Ai11.agda), the return to a caller (Link.LeaveAll), an
+-- four steps given. The entry (Entry.FramedCaller: entry-sp, entry-mem of EntryMem.agda, entry-regs of
+-- EntryRegs.agda, entry-args of EntryArgs.agda), the return to a caller (Link.LeaveAll), an
 -- external call (Ext.ExtR) and a return (Ret.RetP). Its premises: those of
 -- the parts, one list (slotOv of Ret: by slotSelf).
 
@@ -36,9 +36,9 @@ open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
 open import Anamorph.Flow.Frame.Slots.Link.Out cp dn using (rwFrOf; ClosedOut)
 open import Anamorph.Flow.Frame.Slots.Link cp dn using (module SlotsLink)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
-open import Anamorph.Flow.Frame.Slots.Link.Rg1 cp dn using (module SlotsRg1)
-open import Anamorph.Flow.Frame.Slots.Link.Ai11 cp dn using (module SlotsAi11)
+open import Anamorph.Flow.Frame.Slots.Link.EntryMem cp dn using (module SlotsEntryMem)
+open import Anamorph.Flow.Frame.Slots.Link.EntryRegs cp dn using (module SlotsEntryRegs)
+open import Anamorph.Flow.Frame.Slots.Link.EntryArgs cp dn using (module SlotsEntryArgs)
 open import Anamorph.Flow.Frame.Slots.Link.Ext cp dn using (module SlotsExt)
 open import Anamorph.Flow.Frame.Slots.Link.Ret cp dn using (module SlotsRet)
 
@@ -84,14 +84,14 @@ module SlotsWhole (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (
     slotOv : ∀ s n → isSlot s ≡ True → isSlot n ≡ False → n ∉N lcOverlaps cfg s
     slotOv s n hs hn = slotSelf s n hs (λ q → ft (trans (sym hs) (trans (cong isSlot (sym q)) hn)))
 
-    module E1P = SlotsEnt1.Prem cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21
-    module RG  = SlotsRg1.RgP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 sigNS slotSelf
-    module AI  = SlotsAi11.AiP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21 ovV fitsV sigNV lkNS mdNS ownEq
+    module E1P = SlotsEntryMem.Prem cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21
+    module RG  = SlotsEntryRegs.RgP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 sigNS slotSelf
+    module AI  = SlotsEntryArgs.AiP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 pfresh spNS sigNS scW pushP spW21 ovV fitsV sigNV lkNS mdNS ownEq
     module XR  = SlotsExt.ExtR cfg F RFof P pd E progP sc frOf closed push pointed own isC2 selfPart ovR clobNV pfresh spNS sigNS scW pushP spW21
     module RT  = SlotsRet.RetP cfg F RFof P pd E progP sc frOf closed push pointed own isC2 slotOv
 
-    module EN = Ent1 (λ {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C → E1P.es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (Call1.un1 C))
-                     (λ {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C → E1P.em1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (Call1.un1 C))
+    module EN = FramedCaller (λ {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C → E1P.entry-sp {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (Call1.un1 C))
+                     (λ {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C → E1P.entry-mem {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (Call1.un1 C))
                      (λ {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C → RG.rg1C {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (Call1.un1 C))
                      (λ {k} {r} {r′} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} {σi} e e′ C → AI.ai11C {k} {r} {r′} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} {σi} e e′ (Call1.un1 C))
 

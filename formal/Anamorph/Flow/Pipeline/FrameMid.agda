@@ -29,7 +29,7 @@ open import Anamorph.Prim.Names.Member using (_∈N_; In)
 open import Anamorph.Flow.Target using (lcAll; lcClobbers; LiveCfg; Sigs)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
-open import Anamorph.Flow.Sem using (Floats; RegFile; Name; done; cut)
+open import Anamorph.Flow.Sem using (Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Pipeline.Sound using (module MidSound)
 open import Anamorph.Flow.Cases using (casesStep)
@@ -42,7 +42,7 @@ open import Anamorph.Flow.Webs using (WebCfg; webs)
 open import Anamorph.Flow.Sep using (separate)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.Sem.Compose using (Chain)
-open import Anamorph.Flow.Sem.Ends using (backOf; Cuts; Dones; Good)
+open import Anamorph.Flow.Sem.Ends using (backOf; Good; Program)
 
 -- Each pass the one that runs.
 record RunsR
@@ -162,15 +162,12 @@ module FrameMid {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (cfgO : Live
   MidPrem : Good → Set₁
   MidPrem G = Σ FilesPrem (λ fp → Laws.MF.RunPrem fp G)
 
-  -- the last version, and its calls
+  -- the last version, and what its calls do
   progLast : List Func
   progLast = MS.progD8
 
-  Dlast : Dones
-  Dlast n k = done (Prog.callsAt cfgF F RFf P E progLast n k)
+  Mlast : Program
+  Mlast = Prog.callsAt cfgF F RFf P E progLast
 
-  Klast : Cuts
-  Klast n k = cut (Prog.callsAt cfgF F RFf P E progLast n k)
-
-  mid-chain : ∀ G → MidPrem G → Chain G (backOf cfgO) (λ n k → done (Prog.callsAt cfgO F RFo P E progLift n k)) (λ n k → cut (Prog.callsAt cfgO F RFo P E progLift n k)) Dlast Klast
+  mid-chain : ∀ G → MidPrem G → Chain G (backOf cfgO) (Prog.callsAt cfgO F RFo P E progLift) Mlast
   mid-chain G mp = Laws.MF.Run.chain (proj₁ mp) G (proj₂ mp)

@@ -32,7 +32,7 @@ open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelName
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; done; cut)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Compose using (Chain; _++C_)
-open import Anamorph.Flow.Sem.Ends using (backOf; Cuts; Dones; Good; Joins)
+open import Anamorph.Flow.Sem.Ends using (backOf; Good; Joins)
 open import Anamorph.Flow.Pipeline.FrameMid using (MidIn; module MidInR; module FrameMid)
 open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; module Prem1R; join)
 import Data.Integer.Base as ℤC

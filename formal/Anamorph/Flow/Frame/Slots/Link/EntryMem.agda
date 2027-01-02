@@ -5,15 +5,15 @@
 -- (Not --safe: it reads Anamorph.Flow.Frame.Slots, which agda2hs compiles.)
 --
 -- framePass's step 3 linked (Link.agda): the entry from a caller of (1),
--- what Entry's Ent1 leaves to prove: the callee's entry stack pointer
--- (es1), its memory (em1), its registers (rg1, ai11).
+-- what Entry's FramedCaller leaves to prove: the callee's entry stack pointer
+-- (entry-sp), its memory (entry-mem), its registers (entry-regs, entry-args).
 -- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
 open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Ent1 (cp : ℕ) (dn : Bool) where
+module Anamorph.Flow.Frame.Slots.Link.EntryMem (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; if_then_else_)
 import Haskell.Prelude as HP
@@ -116,7 +116,7 @@ open import Anamorph.Flow.Frame.Slots.Link.Args cp using (ra-app; ra-appL; ra-sl
 open import Anamorph.Flow.Frame.Slots.Enter cp dn using (ps-app; ps-skip)
 open import Anamorph.Flow.Sem using (slotRegs; slotVals)
 
-module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsEntryMem (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   -- Frame.hs's choice: the regions and lists of each function it puts
   -- in case 1 (the program's checks passed: callerSlotsOk)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
@@ -361,7 +361,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     f1 = f1g dn refl pd
 
     -- ---------------------------------------------------------------------------
-    -- es1: the callee's entry stack pointer
+    -- entry-sp: the callee's entry stack pointer
 
     dep2 : ∀ tv (xs ys : List Arg) σ (ve ve′ : List ℕ) → NoSpL (HP.map argReg ys)
          → Σ (List ℕ) (λ vb → (ve′ ≡ ve ++ vb) × ((PP.evalR σ (HP.map argVal ys) ≡ just vb) × SameLen (HP.map argVal xs) ve))
@@ -389,10 +389,10 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     es-gen {σ} {τ} args avs args′ avs′ c hs h0 hd =
       cong (λ b → mod2 PP.spW (DB.if pDown P then b ℤ.- + pPush P c else b ℤ.+ + pPush P c)) (cb-gen {σ} {τ} args avs args′ avs′ hs h0 hd)
 
-    es1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
+    entry-sp : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
         → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
         → PQ.entrySp τ args′ avs′ c ≡ PP.entrySp σ args avs c
-    es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (stc , refl , _ , (ds , R) , ve , ve′ , h1 , h2 , ea , eav , ea′ , eav′) =
+    entry-sp {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (stc , refl , _ , (ds , R) , ve , ve′ , h1 , h2 , ea , eav , ea′ , eav′) =
       es-gen {σ} {τ} args avs args′ avs′ c
         (SRDef.s-regs R (regName (pSp P)) (λ g gi q → pfresh k r e g gi (inj₁ (sym q))) spNS)
         (SRDef.s-regs R sp0Name (λ g gi q → nsp-of (fBlocks (proj₁ (c1-rok k r e))) (HT.fst r) g (proj₂ (proj₂ (c1-rok k r e))) gi (sym q)) refl)
@@ -421,7 +421,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
                       (sym (cong₂ depthP ea eav))))
 
     -- ---------------------------------------------------------------------------
-    -- em1: a call's slot arguments, each the input's bytes stored back
+    -- entry-mem: a call's slot arguments, each the input's bytes stored back
 
     cso-of : ∀ k r → case1 k ≡ HM.Just r → ∀ t c xs kd → depthOf xs ≡ HM.Just kd → StatC k (t , c , xs)
            → callSlotsOk push pointed own isC2 (HT.fst (HT.snd r)) t c kd ≡ True
@@ -760,7 +760,7 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
       keyM τ ds R ff vb hev a d hp = keyB τ ds R ff vb hev a d hp (slotAt so (t , c , xs) (cv a)) refl
 
     -- ---------------------------------------------------------------------------
-    -- em1: the callee's entry memory
+    -- entry-mem: the callee's entry memory
 
     pushG : ℕ → Conv → ℕ → St → ℕ → ℤ
     pushG tv c s ν = DB.if 0 ℕ.<ᵇ pPush P c then storeAt cp (ℕ.suc cp ℕ.* pPush P c) (PP.raAt c s) (raOf E tv) (bytes ν) else bytes ν
@@ -858,11 +858,11 @@ module SlotsEnt1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P
     em2 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e (stc , refl , (ff , sa , _) , (ds , R) , ve , ve′ , h1 , h2 , refl , refl , refl , refl) a d hp =
       Em.emM k r e g t c xs tv σ τ ve ve′ stc ff sa ds R h1 h2 (depthOf xs) refl a d hp
 
-    em1 : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
+    entry-mem : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
         → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
         → ∀ a → Dof (enterG k g (t , c′ , xs) tv σ args avs c) a ≡ False → PQ.enterMem tv τ args′ avs′ c a ≡ PP.enterMem tv σ args avs c a
-    em1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C a d =
-      trans (cong (λ s → PP.putSlots s args′ avs′ (pushG tv c s τ) a) (es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C))
+    entry-mem {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C a d =
+      trans (cong (λ s → PP.putSlots s args′ avs′ (pushG tv c s τ) a) (entry-sp {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C))
             (em2 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C a (or-lF (Dof g a) _ d) (or-rF (Dof g a) _ d))
 
     -- ---------------------------------------------------------------------------

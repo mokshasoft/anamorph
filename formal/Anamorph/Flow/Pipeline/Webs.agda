@@ -81,5 +81,5 @@ module WebsStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegF
       sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (websH ps g okOf cfgOf retsOf wcOf f)
       sim tv f e = web-via (psWebs ps) eW tv (g f) (okOf f) (cfgOf f) (retsOf f) (wcOf f) (retsAt tv f e) (prem tv f e)
 
-      websPass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      websPass : ∀ (G : Good) (B : Back) → Pass G B PP.callsAt PQ.callsAt
       websPass G B = Whole.asPass sim G B

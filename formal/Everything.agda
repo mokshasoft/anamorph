@@ -123,14 +123,14 @@ import Anamorph.Flow.Frame.Slots.Enter
 import Anamorph.Flow.Frame.Slots.Link.Args
 import Anamorph.Flow.Frame.Slots.Link.Defs
 import Anamorph.Flow.Frame.Slots.Link.Entry
-import Anamorph.Flow.Frame.Slots.Link.Ent1
+import Anamorph.Flow.Frame.Slots.Link.EntryMem
 import Anamorph.Flow.Frame.Slots.Link.Mem
 import Anamorph.Flow.Frame.Slots.Link.Disj
 import Anamorph.Flow.Frame.Slots.Link.Ext
 import Anamorph.Flow.Frame.Slots.Link.Ret
 import Anamorph.Flow.Frame.Slots.Link.Leave
-import Anamorph.Flow.Frame.Slots.Link.Ai11
-import Anamorph.Flow.Frame.Slots.Link.Rg1
+import Anamorph.Flow.Frame.Slots.Link.EntryArgs
+import Anamorph.Flow.Frame.Slots.Link.EntryRegs
 import Anamorph.Flow.Frame.Slots.Link
 import Anamorph.Flow.Frame.Slots.Link.Whole
 import Anamorph.Flow.Frame.Slots.Link.Comp

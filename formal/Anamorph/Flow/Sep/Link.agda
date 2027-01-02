@@ -864,7 +864,7 @@ module SepLink {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (progP progQ 
 
       -- one pass of the pipeline (Sem.Compose): its callers' states can
       -- be, in the variables' file
-      asPass : ∀ (G : Good) (B : Back) → (∀ c n → B c n ≡ True → PF.clobB c n ≡ True) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkF k (regs σ)) → Pass G B _ _ _ _
+      asPass : ∀ (G : Good) (B : Back) → (∀ c n → B c n ≡ True → PF.clobB c n ≡ True) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs → OkF k (regs σ)) → Pass G B PO.callsAt PF.callsAt
       asPass G B hB g = record { p-call = CallR ; p-after = AfterR ; p-keeps = callKeeps
                           ; p-end = λ {k} {c} {σ} {σ′} {τ′} → endR {B} hB {k} {c} {σ} {σ′} {τ′}
                           ; p-refl = λ k σ (args : List Reg) (avs : List ℕ) h → callR-refl k σ args avs (g k σ args avs h) }

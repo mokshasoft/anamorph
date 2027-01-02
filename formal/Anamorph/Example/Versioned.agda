@@ -46,8 +46,8 @@ open import Anamorph.Prim.Names.Member using (in-here; in-there)
 record Concl (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set) (pr : List Func) : Set where
   constructor concl
   field
-    joins : Joins G (backOf cfg) Q (λ n k → done (Prog.callsAt cfg F RFof Pr E prog0 n k)) (λ n k → cut (Prog.callsAt cfg F RFof Pr E prog0 n k))
-                      (FrameMid.Dlast F Pr E cfg RFof FO refl refl ra selfPart mid pr) (FrameMid.Klast F Pr E cfg RFof FO refl refl ra selfPart mid pr)
+    joins : Joins G (backOf cfg) Q (Prog.callsAt cfg F RFof Pr E prog0)
+                      (FrameMid.Mlast F Pr E cfg RFof FO refl refl ra selfPart mid pr)
 
 At3 : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set
 At3 = FrameWhole.WithOk.S3.Step3At {F} {Pr} {E} cfg RFof FO refl refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg) (λ _ → cfg)

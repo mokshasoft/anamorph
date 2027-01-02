@@ -238,10 +238,10 @@ tails n tv a {σ1′ = σ1′} _ (_ , ok , _) = Pn.cOf n a σ1′ , Pn.same-c n 
 Calls : ℕ → ℕ → World
 Calls = callsAt
 
-none : Joins (λ _ _ _ _ → ⊤) (backOf cfg) (λ _ _ _ _ _ _ _ → ⊤) (λ n m → done (Calls n m)) (λ n m → cut (Calls n m)) (λ n m → done (Calls n m)) (λ n m → cut (Calls n m))
+none : Joins (λ _ _ _ _ → ⊤) (backOf cfg) (λ _ _ _ _ _ _ _ → ⊤) Calls Calls
 none = record { j-done = λ _ _ {σ′ = σ′} _ _ d → σ′ , d , same-end (λ _ → refl) (λ _ _ → refl) ; j-cut = λ _ _ _ _ x → x }
 
-open Th.Of checked enters tails {λ _ _ _ _ → ⊤} {backOf cfg} {λ _ _ _ _ _ _ _ → ⊤} {λ n m → done (Calls n m)} {λ n m → cut (Calls n m)} none public
+open Th.Of checked enters tails {λ _ _ _ _ → ⊤} {backOf cfg} {λ _ _ _ _ _ _ _ → ⊤} {Calls} none public
   using (printed-done; printed-cut)
 
 -- ---------------------------------------------------------------------------

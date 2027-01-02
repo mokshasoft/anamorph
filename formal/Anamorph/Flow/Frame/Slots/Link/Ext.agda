@@ -117,7 +117,7 @@ open import Anamorph.Flow.Sem using (slotRegs; slotVals)
 open import Anamorph.Flow.Sem using (st)
 -- (dup import of Anamorph.Flow.Frame.Slots.Enter removed)
 open import Anamorph.Flow.Frame.Slots.Link.Disj cp dn using (T→≡; out-in-F; ra-nothing; in-in-T; ra-just; any-none; any-F-all; not-F; inSlot-F; off-j; and-Fl)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.EntryMem cp dn using (module SlotsEntryMem)
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (or-T)
 -- (dup import of Anamorph.Flow.Frame.Slots.Enter removed)
 open import Anamorph.Flow.Frame.Slots.Ints cp dn using (apart-ok)
@@ -291,8 +291,8 @@ module SlotsExt (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     (pushP  : ∀ c → push c ≡ + pPush P c)
     (spW21  : 21 ℕ.≤ PP.spW) where
 
-    module E1 = SlotsEnt1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2
-    open E1.Prem pfresh spNS sigNS scW pushP spW21 using (es1; cb1; em1; ra1; es-gen; cb-gen; pushG; module Call)
+    module E1 = SlotsEntryMem cfg F RFof P pd E progP sc frOf closed push pointed own isC2
+    open E1.Prem pfresh spNS sigNS scW pushP spW21 using (entry-sp; cb1; entry-mem; ra1; es-gen; cb-gen; pushG; module Call)
 
     ao-F : ∀ n (ms : List Name) → (∀ m → In m ms → n ∉N lcOverlaps cfg m) → PP.anyOv n ms ≡ False
     ao-F n []       h = refl
@@ -452,9 +452,9 @@ module SlotsExt (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
 
       O = ExtD.out selfPart k c tv args avs args′ avs′ σ τ σ′ D′
             (ra1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
-            (es1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
+            (entry-sp {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
             (cong (mod2 PP.spW) (cb1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C))
-            (em1 {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
+            (entry-mem {k} {r} {g} {t} {c′} {xs} {tv} {c} {σ} {args} {avs} {τ} {args′} {avs′} e C)
             (proj₂ (proj₂ EP)) (SRDef.s-okτ R0) (SRDef.s-hbτ R0) XL
 
       τ′ : St

@@ -1,5 +1,5 @@
 -- framePass step 3's link: the callee's registers at a call
--- of a function of (1), rg1 of Link/Entry.agda's Ent1. The output's
+-- of a function of (1), entry-regs of Link/Entry.agda's FramedCaller. The output's
 -- callee is given the input's registers with each slot argument written:
 -- a slot argument reads as passed (room in its name in the callee's file),
 -- every other name as the input's.
@@ -10,7 +10,7 @@ import Data.Nat.Base as ℕC
 import Data.Integer.Base as ℤC
 open import Data.Bool.Base using (Bool)
 
-module Anamorph.Flow.Frame.Slots.Link.Rg1 (cp : ℕ) (dn : Bool) where
+module Anamorph.Flow.Frame.Slots.Link.EntryRegs (cp : ℕ) (dn : Bool) where
 
 open import Haskell.Prelude using (Bool; True; False; _&&_; _||_; not; any; all; List; []; _∷_; _++_; Integer; String; iFoldableList; iEqChar; iIsStringString; IsString; fromString)
 import Haskell.Prelude as HP
@@ -50,19 +50,19 @@ open import Anamorph.Flow.Prop.EqE using (eqI-ok′)
 open import Haskell.Data.Maybe using (isJust)
 open import Data.Maybe.Base using (Maybe) renaming (map to mapM)
 open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
-open import Anamorph.Flow.Frame.Slots.Link.Ent1 cp dn using (module SlotsEnt1)
+open import Anamorph.Flow.Frame.Slots.Link.EntryMem cp dn using (module SlotsEntryMem)
 import Data.List.Base as L
 import Data.List.Properties as LProps
 open import Anamorph.Flow.Frame.Slots.Link.Args cp using (hl-app; slotRegs-app; slotVals-app; slot-len; sl-map; sr-all; sv-all; map-pv; noff-slot; noff-nsp)
 open import Anamorph.Flow.Frame.Slots.Link.Disj cp dn using (any-intro; T→≡; tf)
 
-module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
+module SlotsEntryRegs (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (pd : pDown P ≡ dn) (E : Env cp) (progP : List Func) (sc : SpCfg)
   (frOf : Func → HM.Maybe (List Region HT.× FrameIO))
   (closed : ∀ tv f → lookupM (+ tv) (Prog.byEntry cfg F RFof P E progP) ≡ HM.Just f → ClosedOut (rwFrOf sc frOf fBlocks) (Prog.byEntry cfg F RFof P E progP) fEntry fBlocks f)
   (push : Conv → Integer) (pointed : List Integer) (own : Integer → List (Integer HT.× W)) (isC2 : Integer → Bool) where
 
   open SlotsDefs cfg F RFof P pd E progP sc frOf closed push pointed own isC2
-  open SlotsEnt1 cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; sl-av; ev-cons; ev-app; nk-of; in-app-l)
+  open SlotsEntryMem cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (mkA; map-app; in-stk; sl-av; ev-cons; ev-app; nk-of; in-app-l)
 
   -- ---------------------------------------------------------------------------
   -- Lists of registers written, read and appended
@@ -399,7 +399,7 @@ module SlotsRg1 (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
       gM (HM.Just kd) hk = J.gJ kd hk (ev-app σ (HP.map argVal xs) (HP.map argVal (HP.map mkA (fiStk so t c kd))) (h2S _ (stkE (HM.Just kd) hk)) h1)
       gM HM.Nothing   hk = gN hk (ev-app σ (HP.map argVal xs) [] (h2S [] (stkE HM.Nothing hk)) h1)
 
-    -- rg1, of a call's CallAt
+    -- entry-regs, of a call's CallAt
     rg1C : ∀ {k r g t c′ xs tv c σ args avs τ args′ avs′} → case1 k ≡ HM.Just r
          → CallAt (HM.Just r) k g (t , c′ , xs) tv c σ args avs τ args′ avs′
          → (σi : St) → PP.OkAt tv (regs σi) → PP.ArgsIn args avs σi

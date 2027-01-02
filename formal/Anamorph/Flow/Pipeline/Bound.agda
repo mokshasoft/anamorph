@@ -102,5 +102,5 @@ module BoundStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → Reg
       sim : ∀ tv f → BaseAt (+ tv) ≡ HM.Just f → FunSim tv (g f) (preH ps g cfgOf entOf keptOf f)
       sim tv f e = pre-via ps eB eP tv (g f) (cfgOf f) (names tv f e) (entOf f) (keptOf f) (entAt tv f e) (facts tv f e)
 
-      prePass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      prePass : ∀ (G : Good) (B : Back) → Pass G B PP.callsAt PQ.callsAt
       prePass G B = Whole.asPass sim G B

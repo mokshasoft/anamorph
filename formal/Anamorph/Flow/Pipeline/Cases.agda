@@ -252,5 +252,5 @@ module CasesStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → Reg
       sim tv f e = driver-at tv (g f) (cfgOf f) (prem tv f e) ps eC eP (okOf f) (retsOf f) (retsAt tv f e) (facts tv f e)
                      (lookOf f) (pickOf f) (entOf f) (entAt tv f e)
 
-      casesPass : ∀ (G : Good) (B : Back) → Pass G B _ _ _ _
+      casesPass : ∀ (G : Good) (B : Back) → Pass G B PP.callsAt PQ.callsAt
       casesPass G B = Whole.asPass sim G B

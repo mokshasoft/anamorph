@@ -18,8 +18,8 @@ open import Data.Nat.Base using (ℕ)
 import Haskell.Prim.Maybe as HM
 
 open import Anamorph.Flow.Target using (isSlot; lcClobbers; LiveCfg)
-open import Anamorph.Flow.Sem using (Event; Name; St; regs)
-open import Anamorph.Flow.Sem.Ends using (Back; backOf; Cuts; Dones; Good; same-end; SameEnd; SameMem)
+open import Anamorph.Flow.Sem using (cut; done; Event; Name; St; regs)
+open import Anamorph.Flow.Sem.Ends using (Back; backOf; Good; Program; same-end; SameEnd; SameMem)
 open import Anamorph.Flow.Sem.Prog using (module Clob)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; trans)
 open import Anamorph.IR.Expr using (Reg)
@@ -89,11 +89,11 @@ CallRel = ℕ → St → List Reg → List ℕ → St → List Reg → List ℕ 
 AfterRel : Set₁
 AfterRel = ℕ → Conv → St → St → St → St → Set
 
-record CallKeeps (D₁ D₂ : Dones) (K₁ K₂ : Cuts) (CR : CallRel) (AR : AfterRel) : Set where
+record CallKeeps (M₁ M₂ : Program) (CR : CallRel) (AR : AfterRel) : Set where
   field
-    ck-done : ∀ n k {tv args avs args′ avs′ c σ τ σ′ ev} → CR k σ args avs τ args′ avs′ → D₁ n k tv args avs c σ σ′ ev
-            → Σ St (λ τ′ → D₂ n k tv args′ avs′ c τ τ′ ev × AR k c σ τ σ′ τ′)
-    ck-cut  : ∀ n k {tv args avs args′ avs′ c σ τ ev} → CR k σ args avs τ args′ avs′ → K₁ n k tv args avs c σ ev → K₂ n k tv args′ avs′ c τ ev
+    ck-done : ∀ n k {tv args avs args′ avs′ c σ τ σ′ ev} → CR k σ args avs τ args′ avs′ → done (M₁ n k) tv args avs c σ σ′ ev
+            → Σ St (λ τ′ → done (M₂ n k) tv args′ avs′ c τ τ′ ev × AR k c σ τ σ′ τ′)
+    ck-cut  : ∀ n k {tv args avs args′ avs′ c σ τ ev} → CR k σ args avs τ args′ avs′ → cut (M₁ n k) tv args avs c σ ev → cut (M₂ n k) tv args′ avs′ c τ ev
 
 -- Related through a middle caller.
 _⨾ᶜ_ : CallRel → CallRel → CallRel
@@ -102,37 +102,37 @@ _⨾ᶜ_ : CallRel → CallRel → CallRel
 _⨾ᵃ_ : AfterRel → AfterRel → AfterRel
 (A ⨾ᵃ B) k c σ ρ σ′ ρ′ = Σ St (λ τ → Σ St (λ τ′ → A k c σ τ σ′ τ′ × B k c τ ρ τ′ ρ′))
 
-ck-fin : ∀ {D₃ : Dones} {A B : AfterRel} n k {tv args avs c σ τ ρ σ′ τ′ ev}
-       → A k c σ τ σ′ τ′ → Σ St (λ ρ′ → D₃ n k tv args avs c ρ ρ′ ev × B k c τ ρ τ′ ρ′)
-       → Σ St (λ ρ′ → D₃ n k tv args avs c ρ ρ′ ev × (A ⨾ᵃ B) k c σ ρ σ′ ρ′)
+ck-fin : ∀ {M₃ : Program} {A B : AfterRel} n k {tv args avs c σ τ ρ σ′ τ′ ev}
+       → A k c σ τ σ′ τ′ → Σ St (λ ρ′ → done (M₃ n k) tv args avs c ρ ρ′ ev × B k c τ ρ τ′ ρ′)
+       → Σ St (λ ρ′ → done (M₃ n k) tv args avs c ρ ρ′ ev × (A ⨾ᵃ B) k c σ ρ σ′ ρ′)
 ck-fin n k {τ = τ} {τ′ = τ′} a (ρ′ , d , b) = ρ′ , d , τ , τ′ , a , b
 
-ck-mid : ∀ {D₂ D₃ : Dones} {K₂ K₃ : Cuts} {CB : CallRel} {A B : AfterRel} → CallKeeps D₂ D₃ K₂ K₃ CB B
+ck-mid : ∀ {M₂ M₃ : Program} {CB : CallRel} {A B : AfterRel} → CallKeeps M₂ M₃ CB B
        → ∀ n k {tv args′ avs′ args″ avs″ c σ τ ρ σ′ ev} → CB k τ args′ avs′ ρ args″ avs″
-       → Σ St (λ τ′ → D₂ n k tv args′ avs′ c τ τ′ ev × A k c σ τ σ′ τ′)
-       → Σ St (λ ρ′ → D₃ n k tv args″ avs″ c ρ ρ′ ev × (A ⨾ᵃ B) k c σ ρ σ′ ρ′)
-ck-mid {D₃ = D₃} {A = A} {B} kb n k b (τ′ , d , a) = ck-fin {D₃} {A} {B} n k a (CallKeeps.ck-done kb n k b d)
+       → Σ St (λ τ′ → done (M₂ n k) tv args′ avs′ c τ τ′ ev × A k c σ τ σ′ τ′)
+       → Σ St (λ ρ′ → done (M₃ n k) tv args″ avs″ c ρ ρ′ ev × (A ⨾ᵃ B) k c σ ρ σ′ ρ′)
+ck-mid {M₃ = M₃} {A = A} {B} kb n k b (τ′ , d , a) = ck-fin {M₃} {A} {B} n k a (CallKeeps.ck-done kb n k b d)
 
 -- Two passes in sequence, as callers see them.
-calls-trans : ∀ {D₁ D₂ D₃ : Dones} {K₁ K₂ K₃ : Cuts} {CA CB : CallRel} {A B : AfterRel}
-            → CallKeeps D₁ D₂ K₁ K₂ CA A → CallKeeps D₂ D₃ K₂ K₃ CB B → CallKeeps D₁ D₃ K₁ K₃ (CA ⨾ᶜ CB) (A ⨾ᵃ B)
-calls-trans {D₃ = D₃} {CB = CB} {A} {B} ka kb = record
-  { ck-done = λ n k (τ , args′ , avs′ , a , b) d → ck-mid {D₃ = D₃} {CB = CB} {A} {B} kb n k b (CallKeeps.ck-done ka n k a d)
+calls-trans : ∀ {M₁ M₂ M₃ : Program} {CA CB : CallRel} {A B : AfterRel}
+            → CallKeeps M₁ M₂ CA A → CallKeeps M₂ M₃ CB B → CallKeeps M₁ M₃ (CA ⨾ᶜ CB) (A ⨾ᵃ B)
+calls-trans {M₃ = M₃} {CB = CB} {A} {B} ka kb = record
+  { ck-done = λ n k (τ , args′ , avs′ , a , b) d → ck-mid {M₃ = M₃} {CB = CB} {A} {B} kb n k b (CallKeeps.ck-done ka n k a d)
   ; ck-cut  = λ n k (τ , args′ , avs′ , a , b) x → CallKeeps.ck-cut kb n k b (CallKeeps.ck-cut ka n k a x) }
 
-ckw-fin : ∀ {D : Dones} {AR AR′ : AfterRel} {n k tv args avs c σ τ σ′ ev}
+ckw-fin : ∀ {M : Program} {AR AR′ : AfterRel} {n k tv args avs c σ τ σ′ ev}
         → (∀ {c σ τ σ′ τ′} → AR k c σ τ σ′ τ′ → AR′ k c σ τ σ′ τ′)
-        → Σ St (λ τ′ → D n k tv args avs c τ τ′ ev × AR k c σ τ σ′ τ′) → Σ St (λ τ′ → D n k tv args avs c τ τ′ ev × AR′ k c σ τ σ′ τ′)
+        → Σ St (λ τ′ → done (M n k) tv args avs c τ τ′ ev × AR k c σ τ σ′ τ′) → Σ St (λ τ′ → done (M n k) tv args avs c τ τ′ ev × AR′ k c σ τ σ′ τ′)
 ckw-fin wa (τ′ , d , a) = τ′ , d , wa a
 
 -- Weaker relations.
-ck-weaken : ∀ {D₁ D₂ : Dones} {K₁ K₂ : Cuts} {CR CR′ : CallRel} {AR AR′ : AfterRel}
+ck-weaken : ∀ {M₁ M₂ : Program} {CR CR′ : CallRel} {AR AR′ : AfterRel}
           → (∀ {k σ args avs τ args′ avs′} → CR′ k σ args avs τ args′ avs′ → CR k σ args avs τ args′ avs′)
           → (∀ {k c σ τ σ′ τ′} → AR k c σ τ σ′ τ′ → AR′ k c σ τ σ′ τ′)
-          → CallKeeps D₁ D₂ K₁ K₂ CR AR → CallKeeps D₁ D₂ K₁ K₂ CR′ AR′
-ck-weaken {D₂ = D₂} {AR = AR} {AR′} wc wa x = record
+          → CallKeeps M₁ M₂ CR AR → CallKeeps M₁ M₂ CR′ AR′
+ck-weaken {M₂ = M₂} {AR = AR} {AR′} wc wa x = record
   { ck-done = λ n k {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} r d →
-      ckw-fin {D₂} {AR} {AR′} {n} {k} (λ {c₁} {σ₁} {τ₁} {σ₁′} {τ₁′} a → wa {k} {c₁} {σ₁} {τ₁} {σ₁′} {τ₁′} a)
+      ckw-fin {M₂} {AR} {AR′} {n} {k} (λ {c₁} {σ₁} {τ₁} {σ₁′} {τ₁′} a → wa {k} {c₁} {σ₁} {τ₁} {σ₁′} {τ₁′} a)
         (CallKeeps.ck-done x n k (wc {k} {σ} {args} {avs} {τ} {args′} {avs′} r) d)
   ; ck-cut  = λ n k {tv} {args} {avs} {args′} {avs′} {c} {σ} {τ} r y →
       CallKeeps.ck-cut x n k (wc {k} {σ} {args} {avs} {τ} {args′} {avs′} r) y }
@@ -173,50 +173,50 @@ EndKept B AR = ∀ {k c σ σ′ τ′} → AR k c σ σ σ′ τ′ → SameEnd
 -- caller as the first program's, the last program makes the same events
 -- and ends the same (SameEnd).
 
-record Pass (G : Good) (B : Back) (D₁ : Dones) (K₁ : Cuts) (D₂ : Dones) (K₂ : Cuts) : Set₁ where
+record Pass (G : Good) (B : Back) (M₁ : Program) (M₂ : Program) : Set₁ where
   field
     p-call  : CallRel
     p-after : AfterRel
-    p-keeps : CallKeeps D₁ D₂ K₁ K₂ p-call p-after
+    p-keeps : CallKeeps M₁ M₂ p-call p-after
     p-end   : EndKept B p-after
     p-refl  : ∀ k σ args avs → G k σ args avs → p-call k σ args avs σ args avs
 
-data Chain (G : Good) (B : Back) : Dones → Cuts → Dones → Cuts → Set₂ where
-  only : ∀ {D₁ K₁ D₂ K₂} → Pass G B D₁ K₁ D₂ K₂ → Chain G B D₁ K₁ D₂ K₂
-  _▸_  : ∀ {D₁ K₁ D₂ K₂ D₃ K₃} → Pass G B D₁ K₁ D₂ K₂ → Chain G B D₂ K₂ D₃ K₃ → Chain G B D₁ K₁ D₃ K₃
+data Chain (G : Good) (B : Back) : Program → Program → Set₂ where
+  only : ∀ {M₁ M₂} → Pass G B M₁ M₂ → Chain G B M₁ M₂
+  _▸_  : ∀ {M₁ M₂ M₃} → Pass G B M₁ M₂ → Chain G B M₂ M₃ → Chain G B M₁ M₃
 
 -- one chain after another
-_++C_ : ∀ {G B D₁ K₁ D₂ K₂ D₃ K₃} → Chain G B D₁ K₁ D₂ K₂ → Chain G B D₂ K₂ D₃ K₃ → Chain G B D₁ K₁ D₃ K₃
+_++C_ : ∀ {G B M₁ M₂ M₃} → Chain G B M₁ M₂ → Chain G B M₂ M₃ → Chain G B M₁ M₃
 only p  ++C c = p ▸ c
 (p ▸ q) ++C c = p ▸ (q ++C c)
 
-pass-fin : ∀ {G B D₁ K₁ D₂ K₂ n k tv args avs c σ σ′ ev} → (p : Pass G B D₁ K₁ D₂ K₂)
-         → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × Pass.p-after p k c σ σ σ′ τ′)
-         → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
+pass-fin : ∀ {G B M₁ M₂ n k tv args avs c σ σ′ ev} → (p : Pass G B M₁ M₂)
+         → Σ St (λ τ′ → done (M₂ n k) tv args avs c σ τ′ ev × Pass.p-after p k c σ σ σ′ τ′)
+         → Σ St (λ τ′ → done (M₂ n k) tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
 pass-fin {k = k} {c = c} {σ} {σ′} p (τ′ , d , a) = τ′ , d , Pass.p-end p {k} {c} {σ} {σ′} {τ′} a
 
-pass-done : ∀ {G B D₁ K₁ D₂ K₂} → (p : Pass G B D₁ K₁ D₂ K₂) → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → D₁ n k tv args avs c σ σ′ ev
-          → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
+pass-done : ∀ {G B M₁ M₂} → (p : Pass G B M₁ M₂) → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → done (M₁ n k) tv args avs c σ σ′ ev
+          → Σ St (λ τ′ → done (M₂ n k) tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
 pass-done p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d =
   pass-fin {n = n} {k} {tv} {args} {avs} {c} {σ} {σ′} {ev} p
     (CallKeeps.ck-done (Pass.p-keeps p) n k {tv} {args} {avs} {args} {avs} {c} {σ} {σ} {σ′} {ev} (Pass.p-refl p k σ args avs g) d)
 
-chain-fin : ∀ {B : Back} {D : Dones} {n k tv args avs c σ σ′ τ′ ev} → SameEnd B c σ′ τ′
-          → Σ St (λ ρ′ → D n k tv args avs c σ ρ′ ev × SameEnd B c τ′ ρ′)
-          → Σ St (λ ρ′ → D n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
+chain-fin : ∀ {B : Back} {M : Program} {n k tv args avs c σ σ′ τ′ ev} → SameEnd B c σ′ τ′
+          → Σ St (λ ρ′ → done (M n k) tv args avs c σ ρ′ ev × SameEnd B c τ′ ρ′)
+          → Σ St (λ ρ′ → done (M n k) tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
 chain-fin m (ρ′ , d , m′) = ρ′ , d , end-trans m m′
 
-chain-done : ∀ {G B D₁ K₁ D₂ K₂} → Chain G B D₁ K₁ D₂ K₂ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → D₁ n k tv args avs c σ σ′ ev
-           → Σ St (λ ρ′ → D₂ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
-chain-mid  : ∀ {G B D₂ K₂ D₃ K₃} → Chain G B D₂ K₂ D₃ K₃ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs
-           → Σ St (λ τ′ → D₂ n k tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
-           → Σ St (λ ρ′ → D₃ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
+chain-done : ∀ {G B M₁ M₂} → Chain G B M₁ M₂ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → done (M₁ n k) tv args avs c σ σ′ ev
+           → Σ St (λ ρ′ → done (M₂ n k) tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
+chain-mid  : ∀ {G B M₂ M₃} → Chain G B M₂ M₃ → ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs
+           → Σ St (λ τ′ → done (M₂ n k) tv args avs c σ τ′ ev × SameEnd B c σ′ τ′)
+           → Σ St (λ ρ′ → done (M₃ n k) tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
 chain-done (only p) n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d = pass-done p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d
 chain-done (p ▸ ps) n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d =
   chain-mid ps n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g (pass-done p n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g d)
-chain-mid {D₃ = D₃} ps n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g (τ′ , d , m) =
-  chain-fin {_} {D₃} {n} {k} {tv} {args} {avs} {c} {σ} {σ′} {τ′} {ev} m (chain-done ps n k {tv} {args} {avs} {c} {σ} {τ′} {ev} g d)
+chain-mid {M₃ = M₃} ps n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g (τ′ , d , m) =
+  chain-fin {_} {M₃} {n} {k} {tv} {args} {avs} {c} {σ} {σ′} {τ′} {ev} m (chain-done ps n k {tv} {args} {avs} {c} {σ} {τ′} {ev} g d)
 
-chain-cut : ∀ {G B D₁ K₁ D₂ K₂} → Chain G B D₁ K₁ D₂ K₂ → ∀ n k {tv args avs c σ ev} → G k σ args avs → K₁ n k tv args avs c σ ev → K₂ n k tv args avs c σ ev
+chain-cut : ∀ {G B M₁ M₂} → Chain G B M₁ M₂ → ∀ n k {tv args avs c σ ev} → G k σ args avs → cut (M₁ n k) tv args avs c σ ev → cut (M₂ n k) tv args avs c σ ev
 chain-cut (only p) n k {args = args} {avs} {σ = σ} g x = CallKeeps.ck-cut (Pass.p-keeps p) n k (Pass.p-refl p k σ args avs g) x
 chain-cut (p ▸ ps) n k {args = args} {avs} {σ = σ} g x = chain-cut ps n k g (CallKeeps.ck-cut (Pass.p-keeps p) n k (Pass.p-refl p k σ args avs g) x)

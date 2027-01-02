@@ -5,8 +5,8 @@
 -- where it pushes its return address. Both are from the callee's entry
 -- stack pointer s, of w bits: the return address at s + j (j below the
 -- push), a slot at s + o + m (o its offset, past the push); the two differ
--- by d, more than 0 and less than 2^w, so they differ modulo 2^w (Ent1's
--- em1).
+-- by d, more than 0 and less than 2^w, so they differ modulo 2^w (EntryMem's
+-- entry-mem).
 -- (cp: the memory cell's bits less one, Flow.Sem's Floats' cellP)
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕC

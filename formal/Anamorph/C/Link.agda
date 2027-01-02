@@ -33,7 +33,7 @@ open import Anamorph.C.Prog using (module CProg)
 open import Anamorph.C.Sem using (module CSemCore)
 open import Anamorph.C.Tree using (CTree)
 open import Anamorph.Flow.Target using (LiveCfg)
-open import Anamorph.Flow.Sem.Ends using (Back; Cuts; Dones; Good; Joins)
+open import Anamorph.Flow.Sem.Ends using (Back; Good; Joins; Program)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph; module GraphCore)
 open import Anamorph.Flow.Sem.Prog
@@ -128,15 +128,9 @@ module StructLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → Reg
                    ; _ _ _ _ _ _ _ (inj₂ (f , hf , σi , en , σe , b , l)) → inj₂ (f , hf , σi , en , σe , body-c (calls-struct n) b , l) }
       ; m-cut  = λ { _ _ _ _ _ _ (σi , en , b) → σi , en , body-c (calls-struct n) b } }
 
-    Dc : Dones
-    Dc n k = done (CC.callsC n k)
-
-    Kc : Cuts
-    Kc n k = cut (CC.callsC n k)
-
     -- The structured C in place of the last version's blocks.
-    joins-struct : ∀ {G : Good} {B : Back} {Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set} {D : Dones} {K : Cuts}
-                 → Joins G B Q D K (λ n k → done (PP.callsAt n k)) (λ n k → cut (PP.callsAt n k)) → Joins G B Q D K Dc Kc
+    joins-struct : ∀ {G : Good} {B : Back} {Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set} {M : Program}
+                 → Joins G B Q M PP.callsAt → Joins G B Q M CC.callsC
     joins-struct j = record
       { j-done = λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d →
           let (ρ , d′ , m) = Joins.j-done j n k {tv} {args} {avs} {c} {σ} {σ′} {ev} g q d

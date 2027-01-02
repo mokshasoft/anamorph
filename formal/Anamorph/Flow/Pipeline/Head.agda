@@ -148,5 +148,5 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
                 → ∀ m → elem m (fRets f) ≡ True → elem m (Prog.bodyRets cfg F RFof P E progP a) ≡ True)
              → ∀ (G : Good) (B : Back) → (∀ c n → B c n ≡ True → Clob.clobB cfg c n ≡ True) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs
                               → Prog.OkAt cfg F RFof P E progP k (regs σ) × (∀ r → In r args → NF (regName r)))
-             → Pass G B _ _ _ _
+             → Pass G B (Prog.callsAt cfg F RFof P E progP) (Prog.callsAt cfg F RFof P E progQ)
     propPass seedsOf pe fns ts G B hB g = Fn.Whole.asPass seedsOf pe fns (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) G B hB g
