@@ -291,3 +291,4 @@ import Anamorph.Isa.Table.Sound
 import Anamorph.Isa.Op.Memory
 import Anamorph.Isa.Memory
 import Anamorph.Isa.State
+import Anamorph.Isa.Part

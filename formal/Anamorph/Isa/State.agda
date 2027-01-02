@@ -10,14 +10,16 @@
 --
 -- What an instruction set has to show of an instruction is then only of
 -- numbers: that its writes have their values (Anamorph.Isa.Build's proofs),
--- and that the last value written to each row's register is what the
--- machine's next state has there (`written`). `instr-ok` makes the run of
+-- and that they take each row from what it has to what the machine's next
+-- state has there (`Ends`, parts of registers and whole ones). `instr-ok` makes the run of
 -- the statements from it, and `steps-ok` the run of instructions one after
 -- another.
-open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps)
+open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps; partsAt)
 open import Anamorph.Flow.Sem
+open import Anamorph.Isa.Part using (PartWrite)
 
-module Anamorph.Isa.State (cfg : LiveCfg) {cp : _} (F : Floats cp) (RF : RegFile cfg) (Wd : World) where
+module Anamorph.Isa.State (cfg : LiveCfg) {cp : _} (F : Floats cp) (RF : RegFile cfg) (Wd : World)
+  (PW : PartWrite cfg RF) where
 
 open import Data.Empty using (⊥; ⊥-elim)
 open import Data.Integer.Base using (ℤ; +_)
@@ -25,8 +27,7 @@ open import Data.List.Base using (List; []; _∷_; _++_)
 open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _+_; _*_; _^_; _<_; _≤_)
 open import Data.Product.Base using (∃; _×_; _,_; proj₁; proj₂)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst)
-open import Haskell.Prim using (Bool; True; False; if_then_else_)
-open import Haskell.Prelude using (_==_; String)
+import Haskell.Prim.Tuple as HT
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt using (Stmt)
@@ -35,8 +36,11 @@ open import Anamorph.Isa.Memory using (SameCells; store-ok)
 open import Anamorph.Isa.Op.Memory using (Mem; set; writeLE)
 open import Anamorph.Isa.Writes
 open import Anamorph.Isa.Writes.Sound cfg F RF Wd
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; eqS-refl)
+import Anamorph.Prim.Names.Maps as Parts
+open import Anamorph.Prim.Names.Laws using (_∉N_)
 open import Anamorph.Word using (mod2)
+open import Anamorph.Word.Insert using (insert)
+open import Anamorph.Word.Slice using (slice)
 
 open RegFile RF
 open Run cfg F RF Wd
@@ -62,30 +66,32 @@ module _ (tmp : ℕ → W → Reg) (T : Temps tmp) where
   -- -------------------------------------------------------------------------
   -- The values written, read back
 
-  -- | The last one written to q, or the one it had.
-  written : List (Val tmp T) → Reg → ℕ → ℕ
-  written []              q x = x
-  written (VReg r v ∷ vs) q x = written vs q (if regName q == regName r then v else x)
-  written (VMem _ _ _ ∷ vs) q x = written vs q x
+  -- | What q reads, through the writes in turn: from x to y. Each write is
+  -- of q itself, of a register that has nothing of q, of a part of q (its
+  -- bits change), or of a register q is a part of (q is its bits there).
+  data Ends (q : Reg) : ℕ → List (Val tmp T) → ℕ → Set where
+    []    : ∀ {x} → Ends q x [] x
+    same  : ∀ {x v vs y} → Fits q → v < 2 ^ bits (regW q) → Ends q v vs y → Ends q x (VReg q v ∷ vs) y
+    other : ∀ {x r v vs y} → regName q ∉N lcOverlaps cfg (regName r) → Ends q x vs y → Ends q x (VReg r v ∷ vs) y
+    part  : ∀ {x r v vs y} o → Parts.In (+ o HT., r) (partsAt cfg q) → Fits q
+          → Ends q (insert o (bits (regW r)) v x) vs y → Ends q x (VReg r v ∷ vs) y
+    whole : ∀ {x r v vs y} o → Parts.In (+ o HT., q) (partsAt cfg r) → Fits r → v < 2 ^ bits (regW r)
+          → Ends q (slice o (bits (regW q)) v) vs y → Ends q x (VReg r v ∷ vs) y
+    cell  : ∀ {x w a v vs y} → Ends q x vs y → Ends q x (VMem w a v ∷ vs) y
 
-  -- | A register written is q, or has nothing of it. (A table whose
-  -- registers overlap, as AL and AX do, reads the whole ones only, and its
-  -- instructions write those.)
-  data Beside (q : Reg) : List (Val tmp T) → Set where
-    []    : Beside q []
-    same  : ∀ {r v vs} → q ≡ r → Fits r → v < 2 ^ bits (regW r) → Beside q vs → Beside q (VReg r v ∷ vs)
-    other : ∀ {r v vs} → (regName q == regName r) ≡ False → regName q ∉N lcOverlaps cfg (regName r) → Beside q vs → Beside q (VReg r v ∷ vs)
-    cell  : ∀ {w a v vs} → Beside q vs → Beside q (VMem w a v ∷ vs)
-
-  view-written : ∀ q vs σ → Ok (regs σ) → Beside q vs → view (applyAll tmp T vs σ) q ≡ written vs q (view σ q)
-  view-written q []              σ ok []                 = refl
-  view-written q (VReg r v ∷ vs) σ ok (same refl f lt b) =
-    trans (view-written q vs (setReg r v σ) (write-ok r v (regs σ) ok) b)
-      (cong (written vs q) (trans (write-read r v (regs σ) ok f lt) (sym (cong (λ t → if t then v else view σ q) (eqS-refl (regName q))))))
-  view-written q (VReg r v ∷ vs) σ ok (other ne n b)     =
-    trans (view-written q vs (setReg r v σ) (write-ok r v (regs σ) ok) b)
-      (cong (written vs q) (trans (cong (mod2 (bits (regW q))) (frame r v (regs σ) (regName q) n)) (sym (cong (λ t → if t then v else view σ q) ne))))
-  view-written q (VMem w a v ∷ vs) σ ok (cell b)         = view-written q vs (st (regs σ) (storeAt cp (bits w) a v (bytes σ))) ok b
+  view-ends : ∀ q vs σ {x y} → Ok (regs σ) → view σ q ≡ x → Ends q x vs y → view (applyAll tmp T vs σ) q ≡ y
+  view-ends q []              σ ok h []             = h
+  view-ends q (VReg r v ∷ vs) σ ok h (same f lt e)  =
+    view-ends q vs (setReg r v σ) (write-ok r v (regs σ) ok) (write-read r v (regs σ) ok f lt) e
+  view-ends q (VReg r v ∷ vs) σ ok h (other n e)    =
+    view-ends q vs (setReg r v σ) (write-ok r v (regs σ) ok) (trans (cong (mod2 (bits (regW q))) (frame r v (regs σ) (regName q) n)) h) e
+  view-ends q (VReg r v ∷ vs) σ ok h (part o i f e) =
+    view-ends q vs (setReg r v σ) (write-ok r v (regs σ) ok) (trans (PW q o r v (regs σ) ok i f) (cong (insert o (bits (regW r)) v) h)) e
+  view-ends q (VReg r v ∷ vs) σ ok h (whole o i f lt e) =
+    view-ends q vs (setReg r v σ) (write-ok r v (regs σ) ok)
+      (trans (part-read (write r v (regs σ)) r o q (write-ok r v (regs σ) ok) i (part-fit r o q i f))
+        (cong (slice o (bits (regW q))) (write-read r v (regs σ) ok f lt))) e
+  view-ends q (VMem w a v ∷ vs) σ ok h (cell e)     = view-ends q vs (st (regs σ) (storeAt cp (bits w) a v (bytes σ))) ok h e
 
   -- | Memory, with the cells written, in turn.
   data Cells (m : Mem) : List (Val tmp T) → Mem → Set where
@@ -119,7 +125,7 @@ module _ (tmp : ℕ → W → Reg) (T : Temps tmp) where
       field
         vals   : List (Val tmp T)
         gives  : GivesAll tmp T σ ws vals
-        reg-ok : ∀ p → In p rows → Beside (place p) vals × written vals (place p) (gets p s) ≡ gets p s′
+        reg-ok : ∀ p → In p rows → Ends (place p) (gets p s) vals (gets p s′)
         mem-ok : Cells (memory s) vals (memory s′)
 
     -- | No row is a temporary.
@@ -134,8 +140,7 @@ module _ (tmp : ℕ → W → Reg) (T : Temps tmp) where
       by : Ran tmp T 0 σ vs (together (lcOverlaps cfg) tmp ws) → _
       by (ran τ x ok r) = τ , x , agree ok
         (λ p i → trans (cong (mod2 (bits (regW (place p)))) (Like.names r (regName (place p)) (named p i)))
-                   (trans (view-written (place p) vs σ (okay ag) (proj₁ (rg p i)))
-                     (trans (cong (written vs (place p)) (reads ag p i)) (proj₂ (rg p i)))))
+                   (view-ends (place p) vs σ (okay ag) (reads ag p i) (rg p i)))
         (λ a → trans (Like.cells r a) (cells-written vs σ (holds ag) mm a))
 
     -- -----------------------------------------------------------------------
