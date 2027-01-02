@@ -61,6 +61,9 @@ library formal
       Anamorph.IR.Simplify
       Anamorph.IR.Stmt
       Anamorph.Isa.Build
+      Anamorph.Isa.Build.Bits
+      Anamorph.Isa.Table
+      Anamorph.Isa.Writes
       Anamorph.C.Tree
       Anamorph.C.Cont
       Anamorph.C.Equal
