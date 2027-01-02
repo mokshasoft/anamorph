@@ -43,7 +43,7 @@ open import Anamorph.Isa.Arm.A32 using (decode)
 open import Anamorph.Isa.Arm.A32.Sound using (decode-good)
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Arm.Lift
-open import Anamorph.Isa.Arm.Spec
+open import Anamorph.Isa.Arm.Spec hiding (kept)
 open import Anamorph.Isa.Part using (PartWrite; part-write-whole)
 open import Anamorph.Isa.Writes using (together)
 open import Anamorph.Isa.Writes.Sound using (Temps)

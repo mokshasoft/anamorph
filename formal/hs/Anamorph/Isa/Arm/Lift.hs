@@ -1,19 +1,20 @@
 module Anamorph.Isa.Arm.Lift where
 
 import           Anamorph.IR.Expr
-  ( BinOp(Add, And, Or, Sub, Xor)
-  , Expr(Bin, Logic, Not, RegE, Rel, Sel, Shift, ZExt)
+  ( BinOp(Add, And, Mul, Or, Sub, Xor)
+  , Expr(Bin, Logic, Not, RegE, Rel, Sel, SExt, Shift, Trunc, Un, ZExt)
   , LogOp(LAnd, LOr)
   , Reg(MkReg)
   , RelOp(Eq, Le, Lt, Ne, UGt)
   , ShOp(Sar, Shl, Shr)
-  , W(W1, W32)
+  , UnOp(Clz)
+  , W(W1, W32, W64)
   )
 import           Anamorph.IR.Simplify (cnst)
 import           Anamorph.Isa.Arm.Insn
   ( Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(DataP, Test)
+  , Insn(DataP, Long, Maal, MulA, MulS, Test, Top, Zeros)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
   , ShiftK(Asr, Lsl, Lsr, Ror)
@@ -30,7 +31,7 @@ import           Anamorph.Isa.Build
   , unborrowed
   , zeroB
   )
-import           Anamorph.Isa.Build.Bits (asBit, bitB, lowB, rotB)
+import           Anamorph.Isa.Build.Bits (asBit, bitB, insertB, joinB, lowB, rotB)
 import           Anamorph.Isa.Writes (Write(ToReg))
 import           Anamorph.Prim.GHC (modI)
 
@@ -225,14 +226,61 @@ flagWrites f
      ToReg ccVS (feVS f), ToReg ccHI (feHI f), ToReg ccLT (feLT f),
      ToReg ccLE (feLE f)]
 
+putE :: Bool -> Rn -> ResE -> [Write]
+putE True d e
+  = flagWrites (reFlags e) ++ [ToReg (core d) (reVal e)]
+putE False d e = [ToReg (core d) (reVal e)]
+
+keptE :: Expr -> ResE
+keptE v = logicE v (RegE ccCS)
+
+pairE :: Bool -> Rn -> Rn -> Expr -> [Write]
+pairE True lo hi e
+  = flagWrites (fromZNCV (zeroB e) (negB e) (RegE ccCS) (RegE ccVS))
+      ++ pairE False lo hi e
+pairE False lo hi e
+  = [ToReg (core lo) (Trunc W32 e),
+     ToReg (core hi) (Trunc W32 (Shift Shr e (k32 32)))]
+
+plusE :: Integer -> Expr -> Maybe Rn -> Expr
+plusE _ e Nothing = e
+plusE pc e (Just a) = Bin Add e (readR pc a)
+
+wideE :: Bool -> Expr -> Expr
+wideE True e = SExt W64 e
+wideE False e = ZExt W64 e
+
+productE :: Bool -> Expr -> Expr -> Expr
+productE sg n m = Bin Mul (wideE sg n) (wideE sg m)
+
+longE :: Bool -> Expr -> Expr -> Expr -> Expr
+longE False p _ _ = p
+longE True p lo hi = Bin Add p (joinB W64 32 hi lo)
+
 writes :: Integer -> Insn -> [Write]
-writes pc (DataP o True d n b)
-  = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b))) ++
-      [ToReg (core d) (reVal (aluE o (readR pc n) (op2E pc b)))]
-writes pc (DataP o False d n b)
-  = [ToReg (core d) (reVal (aluE o (readR pc n) (op2E pc b)))]
+writes pc (DataP o sf d n b)
+  = putE sf d (aluE o (readR pc n) (op2E pc b))
 writes pc (Test o n b)
   = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b)))
+writes pc (MulA sf d n m a)
+  = putE sf d
+      (keptE (plusE pc (Bin Mul (readR pc n) (readR pc m)) a))
+writes pc (MulS d n m a)
+  = putE False d
+      (keptE (Bin Sub (readR pc a) (Bin Mul (readR pc n) (readR pc m))))
+writes pc (Long sg ac sf lo hi n m)
+  = pairE sf lo hi
+      (longE ac (productE sg (readR pc n) (readR pc m)) (readR pc lo)
+         (readR pc hi))
+writes pc (Maal lo hi n m)
+  = pairE False lo hi
+      (Bin Add
+         (Bin Add (productE False (readR pc n) (readR pc m))
+            (ZExt W64 (readR pc lo)))
+         (ZExt W64 (readR pc hi)))
+writes pc (Top d v)
+  = putE False d (keptE (insertB 16 16 (k32 v) (readR pc d)))
+writes pc (Zeros d m) = putE False d (keptE (Un Clz (readR pc m)))
 
 guarded :: Expr -> [Write] -> [Write]
 guarded _ [] = []

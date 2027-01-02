@@ -37,6 +37,7 @@ open import Anamorph.Isa.Op
 open import Anamorph.Isa.State cfg F RF Wd PW using (Place; _reads_; place; gets; In; here; there; Agree)
 open import Anamorph.Isa.Writes using (Write; together)
 open import Anamorph.Word using (bit)
+open import Anamorph.Word.Slice using (slice)
 
 open Run cfg F RF Wd
 
@@ -405,34 +406,105 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
               at (inj₁ refl) = inj₂ refl
               at (inj₂ e)    = inj₁ (cong (λ b → if b then v else reg s n) (sym e))
 
-    writes-ok : ∀ i → Good i → Writes (writes (+ pc) i) (exec pc i s)
-    writes-ok i@(DataP o true d n b) (h , g) = wr (fs ++ r ∷ []) refl every (λ a → refl)
+    -- | A result to rd, with its flags or without.
+    toRd-ok : ∀ sf d {e r} → (d ≡ PC → ⊥) → VM.ResHas R pc< e r → OR e → Writes (putE sf d e) (put sf d r s)
+    toRd-ok true d {e} {r} h ok on = wr (fs ++ w ∷ []) refl every (λ a → refl)
       where
-      ok = VM.result-ok R pc< o n b g
-      on = o-alu o (o-rd (+ pc) n) (o-op2 (+ pc) b)
-      fs = flagItems (exec pc i s) (VM.fl-ok ok) (o-fl on)
-      r  = regItem d (exec pc i s) h (set-same d (val (result pc s o n b)) (reg s)) (VM.res-ok ok) (o-res on)
-      every : ∀ q → In q rows → gets q s ≡ gets q (exec pc i s) ⊎ In q (flagRows ++ rowR d ∷ [])
+      s′ = put true d r s
+      fs = flagItems s′ (VM.fl-ok ok) (o-fl on)
+      w  = regItem d s′ h (set-same d (val r) (reg s)) (VM.res-ok ok) (o-res on)
+      every : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (flagRows ++ rowR d ∷ [])
       every q j = at (in-++ (map rowR cores) j)
-        where ofCore : gets q s ≡ gets q (exec pc i s) ⊎ q ≡ rowR d → gets q s ≡ gets q (exec pc i s) ⊎ In q (flagRows ++ rowR d ∷ [])
+        where ofCore : gets q s ≡ gets q s′ ⊎ q ≡ rowR d → gets q s ≡ gets q s′ ⊎ In q (flagRows ++ rowR d ∷ [])
               ofCore (inj₁ e)    = inj₁ e
               ofCore (inj₂ refl) = inj₂ (in-r flagRows here)
-              at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q (exec pc i s) ⊎ In q (flagRows ++ rowR d ∷ [])
+              at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q s′ ⊎ In q (flagRows ++ rowR d ∷ [])
               at (inj₁ k) = ofCore (core-same k _ _)
               at (inj₂ k) = inj₂ (in-l (rowR d ∷ []) k)
-    writes-ok i@(DataP o false d n b) (h , g) = wr (r ∷ []) refl every (λ a → refl)
+    toRd-ok false d {e} {r} h ok on = wr (w ∷ []) refl every (λ a → refl)
       where
-      ok = VM.result-ok R pc< o n b g
-      on = o-alu o (o-rd (+ pc) n) (o-op2 (+ pc) b)
-      r  = regItem d (exec pc i s) h (set-same d (val (result pc s o n b)) (reg s)) (VM.res-ok ok) (o-res on)
-      every : ∀ q → In q rows → gets q s ≡ gets q (exec pc i s) ⊎ In q (rowR d ∷ [])
+      s′ = put false d r s
+      w  = regItem d s′ h (set-same d (val r) (reg s)) (VM.res-ok ok) (o-res on)
+      every : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (rowR d ∷ [])
       every q j = at (in-++ (map rowR cores) j)
-        where ofCore : gets q s ≡ gets q (exec pc i s) ⊎ q ≡ rowR d → gets q s ≡ gets q (exec pc i s) ⊎ In q (rowR d ∷ [])
+        where ofCore : gets q s ≡ gets q s′ ⊎ q ≡ rowR d → gets q s ≡ gets q s′ ⊎ In q (rowR d ∷ [])
               ofCore (inj₁ e)    = inj₁ e
               ofCore (inj₂ refl) = inj₂ here
-              at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q (exec pc i s) ⊎ In q (rowR d ∷ [])
+              at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q s′ ⊎ In q (rowR d ∷ [])
               at (inj₁ k) = ofCore (core-same k _ _)
-              at (inj₂ k) = inj₁ (flags-same {q} {s} {exec pc i s} refl k)
+              at (inj₂ k) = inj₁ (flags-same {q} {s} {s′} refl k)
+
+    -- a core register, where two are written
+    core-same2 : ∀ {l h v w q} → In q (map rowR cores) → ∀ f m
+               → gets q s ≡ gets q (state (setR l v (setR h w (reg s))) f m) ⊎ In q (rowR l ∷ rowR h ∷ [])
+    core-same2 {l} {h} {v} {w} {q} i f m = by (map-in rowR cores i)
+      where
+      s′ = state (setR l v (setR h w (reg s))) f m
+      by : (∃ λ n → q ≡ rowR n) → gets q s ≡ gets q s′ ⊎ In q (rowR l ∷ rowR h ∷ [])
+      by (n , refl) = at (eqR n l) (eqR n h)
+        where at : n ≡ l ⊎ (numR n ≡ᵇ numR l) ≡ false → n ≡ h ⊎ (numR n ≡ᵇ numR h) ≡ false
+                 → gets (rowR n) s ≡ gets (rowR n) s′ ⊎ In (rowR n) (rowR l ∷ rowR h ∷ [])
+              at (inj₁ refl) _           = inj₂ here
+              at (inj₂ _)    (inj₁ refl) = inj₂ (there here)
+              at (inj₂ a)    (inj₂ b)    = inj₁ (sym (trans (cong (λ c → if c then v else setR h w (reg s) n) a) (cong (λ c → if c then w else reg s n) b)))
+
+    -- | 64 bits to two registers.
+    pair-ok : ∀ sf lo hi {e v} → Two lo hi → Has e W64 v → O e → Writes (pairE sf lo hi e) (putPair sf lo hi v s)
+    pair-ok sf lo hi {e} {v} (nl , nh , ne) he oe = by sf
+      where
+      low : ∀ f → Item σ (state (setR lo (slice 0 32 v) (setR hi (slice 32 32 v) (reg s))) f (mem s))
+      low f = regItem lo _ nl (set-same lo (slice 0 32 v) (setR hi (slice 32 32 v) (reg s))) (VM.low-ok R pc< he) oe
+      hi-at : setR lo (slice 0 32 v) (setR hi (slice 32 32 v) (reg s)) hi ≡ slice 32 32 v
+      hi-at = at (eqR hi lo)
+        where at : hi ≡ lo ⊎ (numR hi ≡ᵇ numR lo) ≡ false → setR lo (slice 0 32 v) (setR hi (slice 32 32 v) (reg s)) hi ≡ slice 32 32 v
+              at (inj₁ q) = ⊥-elim (ne q)
+              at (inj₂ q) = trans (cong (λ c → if c then slice 0 32 v else setR hi (slice 32 32 v) (reg s) hi) q) (set-same hi (slice 32 32 v) (reg s))
+      high : ∀ f → Item σ (state (setR lo (slice 0 32 v) (setR hi (slice 32 32 v) (reg s))) f (mem s))
+      high f = regItem hi _ nh hi-at (VM.high-ok R pc< he) (oe , tt)
+      by : ∀ sf → Writes (pairE sf lo hi e) (putPair sf lo hi v s)
+      by true = wr (fs ++ low _ ∷ high _ ∷ []) refl every (λ a → refl)
+        where
+        s′ = putPair true lo hi v s
+        fs = flagItems s′ (VM.wide-flags R pc< he) (o-zncv (oe , tt) (oe , tt) rCS rVS)
+        every : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (flagRows ++ rowR lo ∷ rowR hi ∷ [])
+        every q j = at (in-++ (map rowR cores) j)
+          where ofCore : gets q s ≡ gets q s′ ⊎ In q (rowR lo ∷ rowR hi ∷ []) → gets q s ≡ gets q s′ ⊎ In q (flagRows ++ rowR lo ∷ rowR hi ∷ [])
+                ofCore (inj₁ e) = inj₁ e
+                ofCore (inj₂ m) = inj₂ (in-r flagRows m)
+                at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q s′ ⊎ In q (flagRows ++ rowR lo ∷ rowR hi ∷ [])
+                at (inj₁ k) = ofCore (core-same2 k _ _)
+                at (inj₂ k) = inj₂ (in-l (rowR lo ∷ rowR hi ∷ []) k)
+      by false = wr (low _ ∷ high _ ∷ []) refl every (λ a → refl)
+        where
+        s′ = putPair false lo hi v s
+        every : ∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (rowR lo ∷ rowR hi ∷ [])
+        every q j = at (in-++ (map rowR cores) j)
+          where at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q s′ ⊎ In q (rowR lo ∷ rowR hi ∷ [])
+                at (inj₁ k) = core-same2 k _ _
+                at (inj₂ k) = inj₁ (flags-same {q} {s} {s′} refl k)
+
+    writes-ok : ∀ i → Good i → Writes (writes (+ pc) i) (exec pc i s)
+    writes-ok (DataP o sf d n b) (h , g) = toRd-ok sf d h (VM.result-ok R pc< o n b g) (o-alu o (o-rd (+ pc) n) (o-op2 (+ pc) b))
+    writes-ok (MulA sf d n m a) h = toRd-ok sf d h (VM.mulA-ok R pc< n m a) (o-logic (o-plus a) rCS)
+      where o-plus : ∀ a → O (plusE (+ pc) (Bin Mul (readR (+ pc) n) (readR (+ pc) m)) a)
+            o-plus HM.Nothing  = o-rd (+ pc) n , o-rd (+ pc) m
+            o-plus (HM.Just a) = (o-rd (+ pc) n , o-rd (+ pc) m) , o-rd (+ pc) a
+    writes-ok (MulS d n m a) h = toRd-ok false d h (VM.mulS-ok R pc< n m a) (o-logic (o-rd (+ pc) a , (o-rd (+ pc) n , o-rd (+ pc) m)) rCS)
+    writes-ok (Long sg ac sf lo hi n m) h = pair-ok sf lo hi h
+      (VM.long-ok R pc< sg ac (rdH n) (rdH m) (rdH lo) (rdH hi)) (o-long sg ac)
+      where
+      rdH = VM.readR-ok R pc<
+      o-prod : ∀ sg → O (productE sg (readR (+ pc) n) (readR (+ pc) m))
+      o-prod true  = o-rd (+ pc) n , o-rd (+ pc) m
+      o-prod false = o-rd (+ pc) n , o-rd (+ pc) m
+      o-long : ∀ sg ac → O (longE ac (productE sg (readR (+ pc) n) (readR (+ pc) m)) (readR (+ pc) lo) (readR (+ pc) hi))
+      o-long sg false = o-prod sg
+      o-long sg true  = o-prod sg , ((o-rd (+ pc) hi , tt) , o-rd (+ pc) lo)
+    writes-ok (Maal lo hi n m) h = pair-ok false lo hi h (VM.maal-ok R pc< (rdH n) (rdH m) (rdH lo) (rdH hi))
+      (((o-rd (+ pc) n , o-rd (+ pc) m) , o-rd (+ pc) lo) , o-rd (+ pc) hi)
+      where rdH = VM.readR-ok R pc<
+    writes-ok (Top d v) h = toRd-ok false d h (VM.top-ok R pc< d v) (o-logic ((o-rd (+ pc) d , tt) , ((tt , tt) , tt)) rCS)
+    writes-ok (Zeros d m) h = toRd-ok false d h (VM.zeros-ok R pc< m) (o-logic (o-rd (+ pc) m) rCS)
     writes-ok i@(Test o n b) g = wr fs refl every (λ a → refl)
       where
       ok = VM.result-ok R pc< o n b g

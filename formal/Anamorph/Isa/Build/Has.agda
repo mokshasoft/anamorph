@@ -100,6 +100,9 @@ h-sel {p = p} hc ha hb = has (tSel (typed hc) (typed ha) (typed hb)) (trans (bin
         by true  e _ = e
         by false _ e = e
 
+h-un : ∀ {o a w x v} → Has a w x → unOp o (bits w) x ≡ just v → Has (Un o a) w v
+h-un {o} {x = x} h op = has (tUn (typed h)) (trans (bind≡ (value h) _) (trans (cong (λ u → unOp o (bits u) x) (widthOf-sound (typed h))) op))
+
 h-zext : ∀ {a v w x} → v <W w → Has a v x → Has (ZExt w a) w x
 h-zext l h = has (tZExt l (typed h)) (value h)
 

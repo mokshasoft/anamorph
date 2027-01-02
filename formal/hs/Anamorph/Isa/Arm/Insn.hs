@@ -59,4 +59,10 @@ data Dp = OAnd
 
 data Insn = DataP Dp Bool Rn Rn Op2
           | Test Dp Rn Op2
+          | MulA Bool Rn Rn Rn (Maybe Rn)
+          | MulS Rn Rn Rn Rn
+          | Long Bool Bool Bool Rn Rn Rn Rn
+          | Maal Rn Rn Rn Rn
+          | Top Rn Integer
+          | Zeros Rn Rn
 
