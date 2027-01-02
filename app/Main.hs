@@ -22,7 +22,7 @@ main = do
     ("lifted" : rest)    -> withArgs rest Decompile.lift   -- (for tests)
     (cmd : rest) | cmd `elem` Notes.commands -> Notes.main cmd rest
     _ -> do
-      hPutStrLn stderr "usage: anamorph (disasm | decompile | init | copy | checksum | show | name | comment | type | struct | file | todo | skip | unclear | orphans | replace) ARGS...\n\
+      hPutStrLn stderr "usage: anamorph (disasm | decompile | init | copy | checksum | show | name | comment | type | struct | file | todo | skip | unclear | orphans | replace | rebuild) ARGS...\n\
                        \  anamorph disasm    <isa> <image.bin> [--base 0xHEX] [--start 0xHEX]\n\
                        \  anamorph decompile <isa> <image.bin> --base 0xHEX [--copy FROM:TO:SIZE] --func 0xHEX [--func ...] [--out DIR]\n\
                        \  anamorph init FILE.anamorph.toml <isa> <image.bin> --base 0xHEX\n\
@@ -40,5 +40,6 @@ main = do
                        \  anamorph skip [--undo] (FUNCTION | GLOBAL | STRUCT | FUNCTION:VARIABLE)...   (not to be on that list)\n\
                        \  anamorph unclear [--undo] (FUNCTION | GLOBAL | STRUCT)...   (looked at and not understood: `todo unclear` lists them)\n\
                        \  anamorph orphans\n\
-                       \  anamorph replace FUNCTION FILE.c --out IMAGE [--free ADDRESS:SIZE] [-- COMPILER FLAGS...]"
+                       \  anamorph replace FUNCTION FILE.c --out IMAGE [--free ADDRESS:SIZE] [-- COMPILER FLAGS...]\n\
+                       \  anamorph rebuild --out DIR --code ADDRESS:SIZE [--keep FUNCTION]... [--image IMAGE] [-- COMPILER FLAGS...]   (the whole image from its C: its sources, and the image they make)"
       exitFailure

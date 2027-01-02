@@ -12,6 +12,7 @@
 --   anamorph type FUNCTION:VARIABLE TYPE    struct NAME *
 --   anamorph struct NAME SIZE OFFSET:TYPE:FIELD...
 --   anamorph orphans                        entries nothing in the image matches
+--   anamorph rebuild --out DIR --code ADDRESS:SIZE ...   the whole image from its C ("Cli.Rebuild")
 --
 -- Several things are named in one go, or none of them if one cannot be.
 -- With --out each function goes to DIR/0xADDR.c and what they need to DIR/image.h.
@@ -32,6 +33,7 @@ import           Cli.Analysis
   , anProgram
   , fronts
   )
+import           Cli.Rebuild (Wanted(Wanted, waCode, waFlags, waImage, waKeep), rebuild)
 import           Cli.Replace (Order(Order, orFlags, orFree), replace)
 import           Control.Monad (foldM, forM_, unless, when)
 import qualified Data.ByteString as BS
@@ -118,7 +120,7 @@ import           System.IO
   )
 
 commands :: [String]
-commands = ["init", "copy", "checksum", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "unclear", "orphans", "replace"]
+commands = ["init", "copy", "checksum", "show", "name", "comment", "type", "struct", "file", "todo", "skip", "unclear", "orphans", "replace", "rebuild"]
 
 main :: String -> [String] -> IO ()
 main "init" [path, isa, image, "--base", b] = do
@@ -218,6 +220,13 @@ main cmd args0 = do
       an <- analysedFor path f [a]
       done <- replace an file (irBase (nfImage f)) (irCopies (nfImage f)) (irChecksums (nfImage f)) notes order
       orDie done >>= mapM_ putStrLn
+    ("rebuild", "--out" : dir : more) -> do
+      wanted <- orDie (rebuilding notes more (Wanted dir (0, 0) [] Nothing []))
+      (_, file) <- located path f
+      an <- analysedFor path f (waKeep wanted)
+      let ref = nfImage f
+      done <- rebuild an file (irBase ref) (irCopies ref) (irChecksums ref) notes wanted
+      orDie done >>= mapM_ putStrLn
     ("checksum", [kind, from, size, at]) -> do
       c <- orDie (Checksum <$> readKind kind <*> (fromInteger <$> number from) <*> (fromInteger <$> number size) <*> (fromInteger <$> number at))
       let ref = nfImage f
@@ -258,6 +267,20 @@ options args o = case args of
   "--free" : v : more | (a, ':' : n) <- break (== ':') v -> do
     free <- (,) <$> (fromInteger <$> number a) <*> (fromInteger <$> number n)
     options more o { orFree = Just free }
+  x : _ -> Left ("unexpected argument: " ++ x)
+
+-- | --code ADDRESS:SIZE [--keep FUNCTION]... [--image FILE] [-- FLAGS...]
+rebuilding :: Notes -> [String] -> Wanted -> Either String Wanted
+rebuilding notes args w = case args of
+  [] -> Right w
+  "--" : flags -> Right w { waFlags = flags }
+  "--code" : v : more | (a, ':' : n) <- break (== ':') v -> do
+    code <- (,) <$> (fromInteger <$> number a) <*> (fromInteger <$> number n)
+    rebuilding notes more w { waCode = code }
+  "--image" : out : more -> rebuilding notes more w { waImage = Just out }
+  "--keep" : what : more -> resolve notes what >>= \t -> case t of
+    Func a -> rebuilding notes more w { waKeep = a : waKeep w }
+    _      -> Left (what ++ " is not a function")
   x : _ -> Left ("unexpected argument: " ++ x)
 
 inPairs :: [String] -> Either String [(String, String)]
