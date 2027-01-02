@@ -594,8 +594,9 @@ a call keeps memory the same (`MemKept`), and relates a caller to itself
 where the caller's state can be and its arguments are machine registers
 (`asPass`). So a chain of passes (`Chain`) gives the end-to-end
 statement: called from the same state as the first program, the last one
-makes the same events (the same calls, in the same order, the same device
-accesses) and leaves the same memory (`chain-done`); a cut run stays a cut
+makes the same events (the same calls, in the same order; accesses to
+devices are no events, so nothing is said of them) and leaves the same
+memory (`chain-done`); a cut run stays a cut
 run (`chain-cut`). Registers are not in that conclusion, because separate
 renames them. What a chain keeps of them is the composition of its
 relations. Nothing is assumed here beyond each pass's own premises.
