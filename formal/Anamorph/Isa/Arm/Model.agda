@@ -8,23 +8,25 @@
 -- and the temporaries, proved of ARM's: the register model with the table's
 -- registers and flags and no views, as the passes' configurations are made
 -- (Anamorph.Flow.Model.Cfg), its register file, and temporaries with names
--- of their own. So `arm-ok` assumes nothing of them: whatever the calls do,
+-- of their own, of any widths for the names that are no registers (Wn), the
+-- temporaries' their own. So `arm-ok` assumes nothing of them: whatever the calls do,
 -- the floats are, and the function is.
 open import Anamorph.Flow.Model using (Rows)
 open import Anamorph.Flow.Model.Cfg using (FnCfg)
 open import Anamorph.Flow.Sem hiding (cut)
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.IR.Expr
+open import Anamorph.Isa.Arm.Names using (Own)
 open import Data.List.Base using (List)
+import Data.Maybe.Base as M
+open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _<_; _^_)
 open import Haskell.Prelude using (String; Bool)
 
 module Anamorph.Isa.Arm.Model (mach : Rows) (io : String → Bool) (ioRead : Expr → Bool) (kept save regs : List String)
-  (mi : MachineI) (fn : FnCfg) (F : Floats 7) (Wd : World) where
+  (mi : MachineI) (fn : FnCfg) (Wn : String → M.Maybe ℕ) (own : Own Wn) (F : Floats 7) (Wd : World) where
 
 open import Data.Empty using (⊥; ⊥-elim)
-import Data.Maybe.Base as M
 open import Data.List.Base using ([]; _∷_; map; _++_)
-open import Data.Nat.Base as ℕ using (ℕ; zero; suc; _<_; _^_)
 open import Data.Product.Base using (∃; _×_; _,_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.Unit.Base using (⊤; tt)
@@ -59,6 +61,7 @@ open import Anamorph.Prim.Names.Laws using (_∉N_; _∈N_; ∈-∷; ¬∈→∉
 -- The table, of these registers
 
 open import Anamorph.Isa.Arm.Regs mach io ioRead kept save regs mi fn public
+open File Wn own public
 
 T : Temps cfg F RF Wd tmp
 T = record { wide = λ k w → refl ; fit = fits-tmp ; alone = apart-tmp }
