@@ -62,6 +62,7 @@ library formal
       Anamorph.IR.Stmt
       Anamorph.Isa.Build
       Anamorph.Isa.Build.Bits
+      Anamorph.Isa.Cut
       Anamorph.Isa.Table
       Anamorph.Isa.Writes
       Anamorph.C.Tree
