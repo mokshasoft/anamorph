@@ -81,4 +81,7 @@ data Insn : Set where
   -- ldr, ldrh, ldrb; signed: ldrsh, ldrsb
   Ldr   : Size → Bool → Rn → Addr → Insn
   Str   : Size → Rn → Addr → Insn
+  -- ldm, stm (pop, push), in all four directions: words from the base and
+  -- an offset up, a register each; and what is added to the base after
+  Ldm Stm : Rn → Integer → Maybe Integer → List Rn → Insn
 {-# COMPILE AGDA2HS Insn #-}

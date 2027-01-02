@@ -15,7 +15,7 @@ import           Anamorph.Isa.Arm.Insn
   ( Addr(At)
   , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(Bits, DataP, Insert, Ldr, Long, Maal, MulA, MulS, Str, Test, Top, Zeros)
+  , Insn(Bits, DataP, Insert, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top, Zeros)
   , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
@@ -298,7 +298,26 @@ storeE SWord e = e
 storeE SHalf e = Trunc W16 e
 storeE SByte e = Trunc W8 e
 
+atE :: Rn -> Integer -> Expr
+atE n o = Bin Add (RegE (core n)) (k32 o)
+
+loadsE :: Rn -> Integer -> [Rn] -> [Write]
+loadsE _ _ [] = []
+loadsE n o (t : ts)
+  = ToReg (core t) (MemE W32 (atE n o)) : loadsE n ((+) o 4) ts
+
+storesE :: Rn -> Integer -> [Rn] -> [Write]
+storesE _ _ [] = []
+storesE n o (t : ts)
+  = ToMem (atE n o) (RegE (core t)) : storesE n ((+) o 4) ts
+
+addedE :: Maybe Integer -> Rn -> [Write]
+addedE Nothing _ = []
+addedE (Just z) n = [ToReg (core n) (atE n z)]
+
 writes :: Integer -> Insn -> [Write]
+writes _ (Ldm n o z ts) = loadsE n o ts ++ addedE z n
+writes _ (Stm n o z ts) = storesE n o ts ++ addedE z n
 writes pc (Bits sg o n d a b)
   = putE False d
       (keptE (plusE pc (fieldE sg o n (shVal (op2E pc b))) a))
@@ -341,6 +360,8 @@ guarded g (w : ws) = w : guarded g ws
 touches :: Insn -> Bool
 touches (Ldr _ _ _ _) = True
 touches (Str _ _ _) = True
+touches (Ldm _ _ _ _) = True
+touches (Stm _ _ _ _) = True
 touches _ = False
 
 unless :: Bool -> [Write] -> Maybe [Write]

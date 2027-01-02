@@ -468,6 +468,9 @@ module _ {s : State} (R : Reads s) {pc : ℕ} (pc< : pc < 2 ^ 32) where
   addressE-ok (At n add b Pre)  (_ , g) = movedE-ok n add b g
   addressE-ok (At n add b Post) (_ , g) = baseE-ok n
 
+  atE-ok : ∀ n o → (n ≡ PC → ⊥) → Has (atE n o) W32 (plus (reg s n) o)
+  atE-ok n o h = h-bin (regs n h) (h-cnst W32 o) (cong just (mod2-+ʳ 32 (+ reg s n) o))
+
   private
     product-ok : ∀ sg {a b x y} → Has a W32 x → Has b W32 y → Has (productE sg a b) W64 (mod2 64 (product sg x y))
     product-ok false ha hb = h-bin (h-zext 32<64 ha) (h-zext 32<64 hb) refl

@@ -44,6 +44,10 @@ private
   signed-in : ∀ w z → mod2 w z ≡ mod2 w (signed w (mod2 w z))
   signed-in w z = trans (sym (mod2-id w (mod2-< w z))) (L.same w (mod2 w z))
 
+-- | A word's.
+word-room : ∀ {x} → x < 2 ^ 32 → x + 4 ≤ 2 ^ 64
+word-room lt = far 3 lt NP.≤-refl
+
 -- | An access's cells: as many as the width has bytes, none past 2^64.
 cells : ∀ k {x} → x < 2 ^ 32 → ∃ λ n → (bits (sizeW k) ≡ suc n * 8) × (x + suc n ≤ 2 ^ 64) × (suc n ≡ bytesIn k)
 cells SByte lt = 0 , refl , far 0 lt (s≤s z≤n) , refl

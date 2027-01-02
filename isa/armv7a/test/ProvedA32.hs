@@ -19,7 +19,7 @@ import           Anamorph.Isa.Arm.Insn
   ( Addr(At)
   , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(Bits, DataP, Insert, Ldr, Long, Maal, MulA, MulS, Str, Test, Top, Zeros)
+  , Insn(Bits, DataP, Insert, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top, Zeros)
   , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
@@ -75,6 +75,7 @@ genWord = do
     , (0x0FA00070, 0x07A00050)  -- ubfx, sbfx
     , (0x0FE00070, 0x07C00010)  -- bfi, bfc
     , (0x0F8003F0, 0x06800070)  -- uxtb and the like
+    , (0x0E400000, 0x08000000)  -- ldm, stm
     ]
   pure ((w .&. complement' off) .|. on)
   where complement' x = 0xFFFFFFFF - x
@@ -82,24 +83,28 @@ genWord = do
 dMnIn :: [M.Mn] -> O.D -> Bool
 dMnIn ms d = O.dMn d `elem` ms
 
-mems, multiplies, fields, known :: [M.Mn]
+mems, several, multiplies, fields, known :: [M.Mn]
+several = [M.Ldm, M.Ldmda, M.Ldmdb, M.Ldmib, M.Pop, M.Stm, M.Stmda, M.Stmdb, M.Stmib, M.Push]
 mems = [M.Ldr, M.Ldrb, M.Ldrh, M.Ldrsb, M.Ldrsh, M.Str, M.Strb, M.Strh]
 multiplies = [M.Mul, M.Mla, M.Mls, M.Umull, M.Umlal, M.Smull, M.Smlal, M.Umaal]
 fields = [M.Ubfx, M.Sbfx, M.Bfi, M.Bfc, M.Uxtb, M.Uxth, M.Uxtab, M.Uxtah, M.Sxtb, M.Sxth, M.Sxtab, M.Sxtah]
-known = mems ++ multiplies ++ fields ++
+known = mems ++ several ++ multiplies ++ fields ++
   [ M.And, M.Eor, M.Sub, M.Rsb, M.Add, M.Adc, M.Sbc, M.Rsc, M.Tst, M.Teq, M.Cmp, M.Cmn, M.Orr, M.Mov
   , M.Bic, M.Mvn, M.Lsl, M.Lsr, M.Asr, M.Ror, M.Rrx, M.Movw, M.Movt, M.Clz ]
 
 -- | What the shipped decoder takes and the proved one is not to: the pc as
 -- a result (a jump) or where the manual calls it UNPREDICTABLE, one
 -- register for both halves of a result, a base written back that is the
--- register moved.
+-- register moved (of several: loaded, or stored and not the lowest), the pc
+-- among several, the registers of another mode.
 leftOut :: Word32 -> O.D -> Bool
 leftOut w d
   | dMnIn mems d = case O.dOps d of
       [O.R t, O.MemI n _ _ m _]  -> t == 15 || writes n t m
       [O.R t, O.MemR n _ i _ _ m] -> t == 15 || i == 15 || writes n t m
       _ -> False
+  | dMnIn several d = at 16 == 15 || testBit w 15 || testBit w 22
+      || (testBit w 21 && testBit w (base w) && (testBit w 20 || w .&. (2 ^ base w - 1) /= 0))
   | dMnIn [M.Bfi, M.Bfc] d = at 12 == 15
   | dMnIn fields d = at 12 == 15 || at 0 == 15
   | dMnIn multiplies d = 15 `elem` map at ([0, 8, 16] ++ [ 12 | O.dMn d /= M.Mul ])
@@ -107,6 +112,7 @@ leftOut w d
   | otherwise = at 12 == 15 || (not (testBit w 25) && testBit w 4 && 15 `elem` map at byReg)
   where
     at k = (w `shiftR` k) .&. 15
+    base x = fromIntegral ((x `shiftR` 16) .&. 15) :: Int
     writes n t m = m /= O.Off && (n == 15 || n == t)
     byReg = if O.dMn d == M.Clz then [0] else [0, 8, 16]
 
@@ -137,6 +143,8 @@ said c i d = O.dCond d == c && case i of
   Insert o n r (Just a) -> is M.Bfi False [reg r, reg a, N o, N n]
   Ldr z sg t a -> is (case z of { SWord -> M.Ldr; SByte -> if sg then M.Ldrsb else M.Ldrb; SHalf -> if sg then M.Ldrsh else M.Ldrh }) False (reg t : addr a)
   Str z t a -> is (case z of { SWord -> M.Str; SByte -> M.Strb; SHalf -> M.Strh }) False (reg t : addr a)
+  Ldm n o z rs -> moved d == Just (True, num n, o, z, map num rs)
+  Stm n o z rs -> moved d == Just (False, num n, o, z, map num rs)
   where
     is mn s ops = O.dMn d == mn && O.dS d == s && map plain (O.dOps d) == ops
     extend sg n added = case (n == 8, sg, added) of
@@ -148,6 +156,21 @@ said c i d = O.dCond d == c && case i of
       (False, True, True)   -> M.Sxtah
       (False, False, False) -> M.Uxth
       (False, False, True)  -> M.Uxtah
+
+-- | Several registers moved: loaded, the base, where the first word is from
+-- it, what it changes by, and the registers.
+moved :: O.D -> Maybe (Bool, Int, Integer, Maybe Integer, [Int])
+moved d = case (O.dMn d, O.dOps d) of
+  (M.Pop, [O.List rs False])  -> Just (True, 13, 0, Just (k rs), rs)
+  (M.Push, [O.List rs False]) -> Just (False, 13, negate (k rs), Just (negate (k rs)), rs)
+  (mn, [O.R n, O.List rs False])     -> go mn n False rs
+  (mn, [O.RBang n, O.List rs False]) -> go mn n True rs
+  _ -> Nothing
+  where
+    k rs = 4 * toInteger (length rs)
+    go mn n wb rs = (\(l, start, by) -> (l, n, start, if wb then Just by else Nothing, rs)) <$> lookup mn
+      [ (m, (l, start, by)) | (l, ms) <- [(True, [M.Ldm, M.Ldmib, M.Ldmda, M.Ldmdb]), (False, [M.Stm, M.Stmib, M.Stmda, M.Stmdb])]
+      , (m, (start, by)) <- zip ms [(0, k rs), (4, k rs), (4 - k rs, negate (k rs)), (negate (k rs), negate (k rs))] ]
 
 -- | An operand, without how it is printed.
 data Arg

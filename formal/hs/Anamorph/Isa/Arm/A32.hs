@@ -4,7 +4,7 @@ import           Anamorph.Isa.Arm.Insn
   ( Addr(At)
   , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(Bits, DataP, Insert, Ldr, Long, Maal, MulA, MulS, Str, Test, Top, Zeros)
+  , Insn(Bits, DataP, Insert, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top, Zeros)
   , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
@@ -153,6 +153,65 @@ turned m r
   = if (==) r 0 then Plain (regOf m) else
       ByImm (regOf m) Ror ((*) 8 r)
 
+lowRegs :: [Rn]
+lowRegs
+  = [R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, SP, LR]
+
+chosen :: [Rn] -> Integer -> [Rn]
+chosen [] _ = []
+chosen (r : rs) x
+  = if (==) (modI x 2) 1 then r : chosen rs (divI x 2) else
+      chosen rs (divI x 2)
+
+bytesOf :: [Rn] -> Integer
+bytesOf [] = 0
+bytesOf (_ : rs) = (+) 4 (bytesOf rs)
+
+numOf :: Rn -> Integer
+numOf R0 = 0
+numOf R1 = 1
+numOf R2 = 2
+numOf R3 = 3
+numOf R4 = 4
+numOf R5 = 5
+numOf R6 = 6
+numOf R7 = 7
+numOf R8 = 8
+numOf R9 = 9
+numOf R10 = 10
+numOf R11 = 11
+numOf R12 = 12
+numOf SP = 13
+numOf LR = 14
+numOf PC = 15
+
+among :: Integer -> [Rn] -> Bool
+among _ [] = False
+among n (r : rs) = (==) (numOf r) n || among n rs
+
+isFirst :: Integer -> [Rn] -> Bool
+isFirst _ [] = False
+isFirst n (r : _) = (==) (numOf r) n
+
+startOf :: Bool -> Bool -> Integer -> Integer
+startOf True p _ = if p then 4 else 0
+startOf False p k = if p then (-) 0 k else (-) 4 k
+
+changeOf :: Bool -> Integer -> Integer
+changeOf u k = if u then k else (-) 0 k
+
+several ::
+        Bool -> Integer -> Bool -> Bool -> Bool -> [Rn] -> Maybe Insn
+several b n w u p rs
+  = if
+      (==) n 15 ||
+        null rs || w && among n rs && (b || not (isFirst n rs))
+      then Nothing else
+      Just
+        ((if b then Ldm else Stm) (regOf n) (startOf u p (bytesOf rs))
+           (if w then Just (changeOf u (bytesOf rs)) else Nothing)
+           rs)
+
 data Group = Low
            | High
            | Flag
@@ -172,6 +231,7 @@ data Form = DImm Group
           | DField
           | DInsert
           | DExt
+          | DSeveral
 
 groupBits :: Group -> Pattern
 groupBits Low = [Free 1, Free 3, Fix 1 0]
@@ -256,6 +316,11 @@ pExt
   = [Free 4, Fix 4 7, Fix 2 0, Free 2, Free 4, Free 4, Free 1,
      Fix 1 1, Free 1, Fix 5 13, Free 4]
 
+pSeveral :: Pattern
+pSeveral
+  = [Free 15, Fix 1 0, Free 4, Free 1, Free 1, Fix 1 0, Free 1,
+     Free 1, Fix 3 4, Free 4]
+
 anyFields :: [Integer] -> Bool
 anyFields _ = True
 
@@ -273,7 +338,7 @@ table
      rowOf pWide DWide, rowOf pClz DClz, rowOf pLoadI DLoadI,
      rowOf pLoadR DLoadR, rowOf pHalfI DHalfI, rowOf pHalfR DHalfR,
      rowOf pSignI DSignI, rowOf pSignR DSignR, rowOf pField DField,
-     rowOf pInsert DInsert, rowOf pExt DExt]
+     rowOf pInsert DInsert, rowOf pExt DExt, rowOf pSeveral DSeveral]
 
 withCond :: Integer -> Maybe Insn -> Maybe (Cond, Insn)
 withCond _ Nothing = Nothing
@@ -383,6 +448,10 @@ build DExt [m, r, d, n, h, u, c]
             (Bits (not ((==) u 1)) 0 (if (==) h 1 then 16 else 8) (regOf d)
                (maybeReg n)
                (turned m r))))
+build DSeveral [x, n, l, w, u, p, c]
+  = withCond c
+      (several ((==) l 1) n ((==) w 1) ((==) u 1) ((==) p 1)
+         (chosen lowRegs x))
 build _ _ = Nothing
 
 built :: Maybe (Form, [Integer]) -> Maybe (Cond, Insn)

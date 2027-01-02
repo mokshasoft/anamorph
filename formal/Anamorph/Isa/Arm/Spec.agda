@@ -19,6 +19,7 @@ module Anamorph.Isa.Arm.Spec where
 open import Data.Bool.Base using (Bool; true; false; if_then_else_; not; _∧_; _∨_)
 open import Data.Empty using (⊥)
 open import Data.Integer.Base as ℤ using (ℤ; +_; ∣_∣)
+open import Data.List.Base using (List; []; _∷_)
 open import Data.Nat.Base using (ℕ; zero; suc; _+_; _*_; _∸_; _^_; _≡ᵇ_; _≤_)
 open import Data.Nat.DivMod using (_%_)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
@@ -225,7 +226,29 @@ loaded : Size → Bool → Mem → ℕ → ℕ
 loaded sz sg m a = if sg then mod2 32 (signed (8 * bytesIn sz) v) else v
   where v = mod2 (8 * bytesIn sz) (+ readLE 8 (bytesIn sz) m a)
 
+-- ---------------------------------------------------------------------------
+-- Several registers (A8.8, LDM to STMIB): each word's address is the one
+-- before and 4, in 32 bits
+
+plus : ℕ → ℤ → ℕ
+plus b o = mod2 32 (+ b ℤ.+ o)
+
+loads : Mem → ℕ → ℤ → List Rn → (Rn → ℕ) → Rn → ℕ
+loads m b o []       r = r
+loads m b o (t ∷ ts) r = setR t (loaded SWord false m (plus b o)) (loads m b (o ℤ.+ + 4) ts r)
+
+stores : (Rn → ℕ) → ℕ → ℤ → List Rn → Mem → Mem
+stores r b o []       m = m
+stores r b o (t ∷ ts) m = stores r b (o ℤ.+ + 4) ts (writeLE 8 4 (plus b o) (r t) m)
+
+-- | The base with something added, or as it was.
+added : Maybe ℤ → Rn → (Rn → ℕ) → Rn → ℕ
+added Nothing  n r = r
+added (Just z) n r = setR n (plus (r n) z) r
+
 exec : ℕ → Insn → State → State
+exec pc (Ldm n o z ts) s = state (loads (mem s) (reg s n) o ts (added z n (reg s))) (fl s) (mem s)
+exec pc (Stm n o z ts) s = state (added z n (reg s)) (fl s) (stores (reg s) (reg s n) o ts (mem s))
 exec pc (Bits sg o n d a b) s =
   put false d (kept (mod2 32 (+ field′ sg ∣ o ∣ ∣ n ∣ (proj₁ (op2 pc s b)) ℤ.+ + addend pc s a)) (fl s)) s
 exec pc (Insert o n d a) s = put false d (kept (insert ∣ o ∣ ∣ n ∣ (addend pc s a) (rd pc s d)) (fl s)) s
@@ -276,6 +299,20 @@ Apart : Rn → Addr → Set
 Apart t (At n _ _ Off) = ⊤
 Apart t (At n _ _ _)   = n ≡ t → ⊥
 
+-- | Registers, none of them the pc, each once.
+Out : Rn → List Rn → Set
+Out t []       = ⊤
+Out t (u ∷ us) = (t ≡ u → ⊥) × Out t us
+
+Once : List Rn → Set
+Once []       = ⊤
+Once (t ∷ ts) = (t ≡ PC → ⊥) × Out t ts × Once ts
+
+-- | A base changed is not loaded.
+Free : Maybe ℤ → Rn → List Rn → Set
+Free Nothing  n ts = ⊤
+Free (Just _) n ts = Out n ts
+
 -- | And no result goes to the pc: that is a jump.
 Good : Insn → Set
 Good (DataP _ _ d _ b) = (d ≡ PC → ⊥) × Good2 b
@@ -290,3 +327,5 @@ Good (Bits _ o n d _ b) = (d ≡ PC → ⊥) × Good2 b × Inside o n
 Good (Insert o n d _)  = (d ≡ PC → ⊥) × Inside o n
 Good (Ldr _ _ t a)     = (t ≡ PC → ⊥) × GoodA a × Apart t a
 Good (Str _ _ a)       = GoodA a
+Good (Ldm n _ z ts)    = (n ≡ PC → ⊥) × Once ts × Free z n ts
+Good (Stm n _ _ ts)    = (n ≡ PC → ⊥) × Once ts

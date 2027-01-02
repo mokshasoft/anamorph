@@ -19,7 +19,7 @@ open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Build
 open import Anamorph.Isa.Build.Bits
 open import Anamorph.Isa.Writes using (Write; ToReg; ToMem)
-open import Anamorph.Prim using (modI; subI; eqI)
+open import Anamorph.Prim using (addI; modI; subI; eqI)
 
 -- ---------------------------------------------------------------------------
 -- Registers
@@ -322,7 +322,29 @@ storeE SHalf e = Trunc W16 e
 storeE SByte e = Trunc W8 e
 {-# COMPILE AGDA2HS storeE #-}
 
+-- ---------------------------------------------------------------------------
+-- Several registers
+
+atE : Rn → Integer → Expr
+atE n o = Bin Add (RegE (core n)) (k32 o)
+{-# COMPILE AGDA2HS atE #-}
+
+loadsE storesE : Rn → Integer → List Rn → List Write
+loadsE _ _ []       = []
+loadsE n o (t ∷ ts) = ToReg (core t) (MemE W32 (atE n o)) ∷ loadsE n (addI o 4) ts
+storesE _ _ []       = []
+storesE n o (t ∷ ts) = ToMem (atE n o) (RegE (core t)) ∷ storesE n (addI o 4) ts
+{-# COMPILE AGDA2HS loadsE #-}
+{-# COMPILE AGDA2HS storesE #-}
+
+addedE : Maybe Integer → Rn → List Write
+addedE Nothing  _ = []
+addedE (Just z) n = ToReg (core n) (atE n z) ∷ []
+{-# COMPILE AGDA2HS addedE #-}
+
 writes : Integer → Insn → List Write
+writes _  (Ldm n o z ts)     = loadsE n o ts ++ addedE z n
+writes _  (Stm n o z ts)     = storesE n o ts ++ addedE z n
 writes pc (Bits sg o n d a b) = putE False d (keptE (plusE pc (fieldE sg o n (shVal (op2E pc b))) a))
 writes pc (Insert o n d a)   = putE False d (keptE (insertB o n (addendE pc a) (readR pc d)))
 writes pc (Ldr sz sg t a)    = ToReg (core t) (loadE sz sg (addressE pc a)) ∷ backE pc a
@@ -348,6 +370,8 @@ guarded g (w ∷ ws)         = w ∷ guarded g ws
 touches : Insn → Bool
 touches (Ldr _ _ _ _) = True
 touches (Str _ _ _)   = True
+touches (Ldm _ _ _ _) = True
+touches (Stm _ _ _ _) = True
 touches _             = False
 {-# COMPILE AGDA2HS touches #-}
 

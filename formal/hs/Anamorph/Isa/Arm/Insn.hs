@@ -79,4 +79,6 @@ data Insn = DataP Dp Bool Rn Rn Op2
           | Insert Integer Integer Rn (Maybe Rn)
           | Ldr Size Bool Rn Addr
           | Str Size Rn Addr
+          | Ldm Rn Integer (Maybe Integer) [Rn]
+          | Stm Rn Integer (Maybe Integer) [Rn]
 

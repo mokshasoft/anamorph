@@ -168,7 +168,35 @@ open Item
 writeI : ∀ {σ s′} → Item σ s′ → Write
 writeI i = ToReg (place (to i)) (from i)
 
+-- | A store: of n cells' width, at an address that does not run over, both
+-- with their values.
+record Put (σ : St) : Set where
+  constructor putting
+  field
+    {atE ofE}   : Expr
+    {atW width} : W
+    {atV ofV}   : ℕ
+    count       : ℕ
+    hasAt       : H.Has (mach F σ) atE atW atV
+    hasOf       : H.Has (mach F σ) ofE width ofV
+    onlyAt      : Only Row atE
+    onlyOf      : Only Row ofE
+    wide        : bits width ≡ suc count * suc cp
+    room        : atV + suc count ≤ 2 ^ 64
+open Put
+
+writeP : ∀ {σ} → Put σ → Write
+writeP p = ToMem (atE p) (ofE p)
+
+-- | Memory after them.
+putAll : ∀ {σ} → List (Put σ) → Mem → Mem
+putAll []       m = m
+putAll (p ∷ ps) m = putAll ps (writeLE (suc cp) (suc (count p)) (atV p) (ofV p) m)
+
 private
+  valP : ∀ {σ} → Put σ → Val tmp T
+  valP p = VMem (width p) (atV p) (ofV p)
+
   valI : ∀ {σ s′} → Item σ s′ → Val tmp T
   valI {s′ = s′} i = VReg (place (to i)) (gets (to i) s′)
 
@@ -226,26 +254,37 @@ module _ (fl : Flat) where
             at (inj₁ e) = subst (λ x → Ends tmp T (place q) x (map valI is) (gets q s′)) (sym e) (stays is q j)
             at (inj₂ m) = becomes is q m
 
-  -- | The same with a store before them: of n cells' width, at an address
-  -- that does not run over, and memory with those cells written.
-  flat-store-ok : ∀ {σ s s′} → Agree tmp T rows memory σ s → ∀ {a e u w x v} n
-                → H.Has (mach F σ) a u x → H.Has (mach F σ) e w v → Only Row a → Only Row e
-                → bits w ≡ suc n * suc cp → x + suc n ≤ 2 ^ 64
-                → (is : List (Item σ s′)) → (∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (map to is))
-                → (∀ c → writeLE (suc cp) (suc n) x v (memory s) c ≡ memory s′ c)
-                → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp (ToMem a e ∷ map writeI is)) τ [] × Agree tmp T rows memory τ s′
-  flat-store-ok {σ} {s} {s′} ag {a} {e} {w = w} {x} {v} n ha he oa oe bw le is all-rows mm =
-    instr-ok tmp T rows memory named ag (oMem (olds a oa) (olds e oe) ∷ oldAll is)
-      (does (VMem w x v ∷ map valI is) (gMem (H.typed ha) (H.typed he) (H.value ha) (H.value he) ∷ givesAll is)
-        (λ q j → cell (ends q j)) (mem n bw le (noCells is mm)))
+  private
+    Goes : St → S → List Write → S → Set
+    Goes σ s ws s′ = ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp ws) τ [] × Agree tmp T rows memory τ s′
+
+  -- | The same with stores before them, one after another, all of values
+  -- of the state before.
+  flat-stores-ok : ∀ {σ s s′} → Agree tmp T rows memory σ s → (ps : List (Put σ)) (is : List (Item σ s′))
+                 → (∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (map to is))
+                 → (∀ c → putAll ps (memory s) c ≡ memory s′ c) → Goes σ s (map writeP ps ++ map writeI is) s′
+  flat-stores-ok {σ} {s} {s′} ag ps is all-rows mm =
+    instr-ok tmp T rows memory named ag (olds ps) (does (map valP ps ++ map valI is) (gives ps) (λ q j → over ps (ends q j)) (cells ps mm))
     where
-    olds : ∀ b → Only Row b → OldE tmp T 0 b
-    olds b o = oldE (λ m i → oldRow (only-in b o m i))
+    oldOf : ∀ b → Only Row b → OldE tmp T 0 b
+    oldOf b o = oldE (λ m i → oldRow (only-in b o m i))
+    olds : ∀ ps → OldWs tmp T 0 (map writeP ps ++ map writeI is)
+    olds []       = oldAll is
+    olds (p ∷ ps) = oMem (oldOf (atE p) (onlyAt p)) (oldOf (ofE p) (onlyOf p)) ∷ olds ps
+    gives : ∀ ps → GivesAll tmp T σ (map writeP ps ++ map writeI is) (map valP ps ++ map valI is)
+    gives []       = givesAll is
+    gives (p ∷ ps) = gMem (H.typed (hasAt p)) (H.typed (hasOf p)) (H.value (hasAt p)) (H.value (hasOf p)) ∷ gives ps
     ends : ∀ q → In q rows → Ends tmp T (place q) (gets q s) (map valI is) (gets q s′)
     ends q j = at (all-rows q j)
       where at : gets q s ≡ gets q s′ ⊎ In q (map to is) → Ends tmp T (place q) (gets q s) (map valI is) (gets q s′)
             at (inj₁ r) = subst (λ y → Ends tmp T (place q) y (map valI is) (gets q s′)) (sym r) (stays is q j)
             at (inj₂ m) = becomes is q m
+    over : ∀ {q x y} (ps : List (Put σ)) → Ends tmp T q x (map valI is) y → Ends tmp T q x (map valP ps ++ map valI is) y
+    over []       e = e
+    over (p ∷ ps) e = cell (over ps e)
+    cells : ∀ ps {m} → (∀ c → putAll ps m c ≡ memory s′ c) → Cells tmp T m (map valP ps ++ map valI is) (memory s′)
+    cells []       h = noCells is h
+    cells (p ∷ ps) h = mem (count p) (wide p) (room p) (cells ps h)
 
   -- | A row reads its value.
   row-has : ∀ {σ s} → Agree tmp T rows memory σ s → ∀ p → In p rows → H.Has (mach F σ) (RegE (place p)) (regW (place p)) (gets p s)

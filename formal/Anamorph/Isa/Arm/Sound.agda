@@ -20,11 +20,13 @@ module Anamorph.Isa.Arm.Sound (cfg : LiveCfg) (F : Floats 7) (RF : RegFile cfg) 
 
 open import Data.Bool.Base as Bl using (Bool; true; false; if_then_else_)
 open import Data.Empty using (⊥; ⊥-elim)
-open import Data.Integer.Base as ℤ using (+_)
+open import Data.Integer.Base as ℤ using (ℤ; +_)
 open import Data.List.Base using (List; []; _∷_; map; _++_)
+open import Data.List.Properties using (map-++)
 open import Data.Product.Base using (∃; _×_; _,_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.Unit.Base using (⊤; tt)
+import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst)
 
@@ -353,7 +355,7 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
     M = mach F σ
     module VM = V M
     open H M using (Has; to; h-sel)
-    open import Anamorph.Isa.Arm.Access F σ (Agree.holds ag) using (sizeW; load-has; store-has) renaming (cells to cellsOf)
+    open import Anamorph.Isa.Arm.Access F σ (Agree.holds ag) using (sizeW; word-room; load-has; store-has) renaming (cells to cellsOf)
 
     flag : ∀ {e b} → Has e W1 (bit b) → Has e W1 (H.bool M b)
     flag {b = b} h = to (sym (asBit M b)) h
@@ -682,6 +684,12 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
     run : ∀ {ws s′} → Writes ws s′ → Done ws s′
     run {s′ = s′} (wr is e every cells) = subst (λ ws → Done ws s′) e (flat-ok fl-rows ag is every cells)
 
+    -- | One register stored is a list of one.
+    flat-store-ok′ : ∀ {s′ a e w x v} n → Has a W32 x → Has e w v → O a → O e → bits w ≡ suc n ℕ.* 8 → x ℕ.+ suc n ℕ.≤ 2 ^ 64
+                   → (is : List (Item σ s′)) → (∀ q → In q rows → gets q s ≡ gets q s′ ⊎ In q (map Item.to is))
+                   → (∀ c → writeLE 8 (suc n) x v (mem s) c ≡ mem s′ c) → Done (ToMem a e ∷ map writeI is) s′
+    flat-store-ok′ n ha he oa oe bw le is every m = flat-stores-ok fl-rows ag (putting n ha he oa oe bw le ∷ []) is every m
+
     store-ok : ∀ sz t a → GoodA a → Done (writes (+ pc) (Str sz t a)) (exec pc (Str sz t a) s)
     store-ok sz t a g = by (back-ok a (mem (exec pc (Str sz t a) s)) g)
       where
@@ -693,12 +701,151 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
         where
         at : (∃ λ n → (bits (sizeW sz) ≡ suc n ℕ.* 8) × (x ℕ.+ suc n ℕ.≤ 2 ^ 64) × (suc n ≡ bytesIn sz)) → Done (writes (+ pc) (Str sz t a)) (exec pc (Str sz t a) s)
         at (n , bw , le , k) = subst (λ ws → Done (ToMem (addressE (+ pc) a) (storeE sz (readR (+ pc) t)) ∷ ws) (exec pc (Str sz t a) s)) e
-          (flat-store-ok fl-rows ag n hx (store-has sz (VM.readR-ok R pc< t)) (o-address a) (o-store sz (o-rd (+ pc) t)) bw le is every
+          (flat-store-ok′ n hx (store-has sz (VM.readR-ok R pc< t)) (o-address a) (o-store sz (o-rd (+ pc) t)) bw le is every
             (λ c → cong (λ j → writeLE 8 j x v (mem s) c) k))
+
+    -- (the lifter's lists are joined by Haskell's)
+    append : ∀ (a b : List Write) → a ++ b ≡ a HP.++ b
+    append []      b = refl
+    append (x ∷ a) b = cong (x ∷_) (append a b)
+
+    -- | Several loaded: a register's value is its word's, as no later one is
+    -- of it.
+    Hold : ℕ → ℤ → List Rn → (Rn → ℕ) → Set
+    Hold b o []       r = ⊤
+    Hold b o (t ∷ ts) r = r t ≡ loaded SWord false (mem s) (plus b o) × Hold b (o ℤ.+ + 4) ts r
+
+    set-other : ∀ {t u} v r → (t ≡ u → ⊥) → setR t v r u ≡ r u
+    set-other {t} {u} v r ne = at (eqR u t)
+      where at : u ≡ t ⊎ (numR u ≡ᵇ numR t) ≡ false → setR t v r u ≡ r u
+            at (inj₁ e) = ⊥-elim (ne (sym e))
+            at (inj₂ e) = cong (λ c → if c then v else r u) e
+
+    hold-set : ∀ {b} t v o us {r} → Out t us → Hold b o us r → Hold b o us (setR t v r)
+    hold-set t v o []       out       h        = tt
+    hold-set t v o (u ∷ us) {r} (ne , out) (h , hs) = trans (set-other v r ne) h , hold-set t v (o ℤ.+ + 4) us out hs
+
+    loads-hold : ∀ b o ts r → Once ts → Hold b o ts (loads (mem s) b o ts r)
+    loads-hold b o []       r g = tt
+    loads-hold b o (t ∷ ts) r (_ , out , g) = set-same t _ (loads (mem s) b (o ℤ.+ + 4) ts r) , hold-set t _ (o ℤ.+ + 4) ts out (loads-hold b (o ℤ.+ + 4) ts r g)
+
+    -- | And every other is as it was.
+    loads-at : ∀ b o ts r x → loads (mem s) b o ts r x ≡ r x ⊎ In (rowR x) (map rowR ts)
+    loads-at b o []       r x = inj₁ refl
+    loads-at b o (t ∷ ts) r x = at (eqR x t) (loads-at b (o ℤ.+ + 4) ts r x)
+      where at : x ≡ t ⊎ (numR x ≡ᵇ numR t) ≡ false → loads (mem s) b (o ℤ.+ + 4) ts r x ≡ r x ⊎ In (rowR x) (map rowR ts)
+               → loads (mem s) b o (t ∷ ts) r x ≡ r x ⊎ In (rowR x) (map rowR (t ∷ ts))
+            at (inj₁ refl) _        = inj₂ here
+            at (inj₂ e)    (inj₁ h) = inj₁ (trans (cong (λ c → if c then loaded SWord false (mem s) (plus b o) else loads (mem s) b (o ℤ.+ + 4) ts r x) e) h)
+            at (inj₂ e)    (inj₂ m) = inj₂ (there m)
+
+    loads-out : ∀ b o ts r x → Out x ts → loads (mem s) b o ts r x ≡ r x
+    loads-out b o []       r x out        = refl
+    loads-out b o (t ∷ ts) r x (ne , out) = trans (set-other _ (loads (mem s) b (o ℤ.+ + 4) ts r) (λ e → ne (sym e))) (loads-out b (o ℤ.+ + 4) ts r x out)
+
+    record Loaded (n : Rn) (o : ℤ) (ts : List Rn) (s′ : State) : Set where
+      constructor loadedAs
+      field
+        lItems : List (Item σ s′)
+        lAre   : map writeI lItems ≡ loadsE n o ts
+        lRows  : map Item.to lItems ≡ map rowR ts
+
+    loads-ok : ∀ n o ts s′ → (n ≡ PC → ⊥) → Once ts → Hold (reg s n) o ts (reg s′) → Loaded n o ts s′
+    loads-ok n o []       s′ nn g h = loadedAs [] refl refl
+    loads-ok n o (t ∷ ts) s′ nn (nt , _ , g) (h , hs) = on (loads-ok n (o ℤ.+ + 4) ts s′ nn g hs)
+      where
+      i = regItem t s′ nt h (load-has SWord false (VM.atE-ok R pc< n o nn)) (rowOf n nn , tt)
+      on : Loaded n (o ℤ.+ + 4) ts s′ → Loaded n o (t ∷ ts) s′
+      on (loadedAs is e r) = loadedAs (i ∷ is) (cong (writeI i ∷_) e) (cong (rowR t ∷_) r)
+
+    -- | The base changed, or not.
+    Changed : HM.Maybe ℤ → Rn → State → Set
+    Changed HM.Nothing  n s′ = ⊤
+    Changed (HM.Just z) n s′ = reg s′ n ≡ plus (reg s n) z
+
+    record Added (z : HM.Maybe ℤ) (n : Rn) (s′ : State) : Set where
+      constructor addedAs
+      field
+        aItems : List (Item σ s′)
+        aAre   : map writeI aItems ≡ addedE z n
+        aEvery : ∀ x → added z n (reg s) x ≡ reg s x ⊎ In (rowR x) (map Item.to aItems)
+
+    added-ok : ∀ z n s′ → (n ≡ PC → ⊥) → Changed z n s′ → Added z n s′
+    added-ok HM.Nothing  n s′ nn h = addedAs [] refl (λ x → inj₁ refl)
+    added-ok (HM.Just z) n s′ nn h =
+      addedAs (regItem n s′ nn h (VM.atE-ok R pc< n z nn) (rowOf n nn , tt) ∷ []) refl (λ x → at x (eqR x n))
+      where at : ∀ x → x ≡ n ⊎ (numR x ≡ᵇ numR n) ≡ false → added (HM.Just z) n (reg s) x ≡ reg s x ⊎ In (rowR x) (rowR n ∷ [])
+            at x (inj₁ refl) = inj₂ here
+            at x (inj₂ e)    = inj₁ (cong (λ c → if c then plus (reg s n) z else reg s x) e)
+
+    -- | Every row, if every core register is as before or written.
+    core-rows : ∀ {r′ m′ ws} → (∀ x → reg s x ≡ r′ x ⊎ In (rowR x) ws) → ∀ q → In q rows → gets q s ≡ gets q (state r′ (fl s) m′) ⊎ In q ws
+    core-rows {r′} {m′} {ws} h q j = at (in-++ (map rowR cores) j)
+      where ofCore : (∃ λ x → q ≡ rowR x) → gets q s ≡ gets q (state r′ (fl s) m′) ⊎ In q ws
+            ofCore (x , refl) = h x
+            at : In q (map rowR cores) ⊎ In q flagRows → gets q s ≡ gets q (state r′ (fl s) m′) ⊎ In q ws
+            at (inj₁ k) = ofCore (map-in rowR cores k)
+            at (inj₂ k) = inj₁ (flags-same {q} {s} {state r′ (fl s) m′} refl k)
+
+    ldm-ok : ∀ n o z ts → Good (Ldm n o z ts) → Writes (writes (+ pc) (Ldm n o z ts)) (exec pc (Ldm n o z ts) s)
+    ldm-ok n o z ts (nn , g , f) = by (loads-ok n o ts s′ nn g (loads-hold (reg s n) o ts r₁ g)) (added-ok z n s′ nn (still z f))
+      where
+      r₁ = added z n (reg s)
+      s′ = exec pc (Ldm n o z ts) s
+      still : ∀ z → Free z n ts → Changed z n (exec pc (Ldm n o z ts) s)
+      still (HM.Just z) f = trans (loads-out (reg s n) o ts (added (HM.Just z) n (reg s)) n f) (set-same n _ (reg s))
+      still HM.Nothing  f = tt
+      by : Loaded n o ts s′ → Added z n s′ → Writes (writes (+ pc) (Ldm n o z ts)) s′
+      by (loadedAs is e r) (addedAs js e′ h) = wr (is ++ js) (trans (trans (map-++ writeI is js) (cong₂ _++_ e e′)) (append (loadsE n o ts) (addedE z n))) (core-rows every) (λ c → refl)
+        where
+        every : ∀ x → reg s x ≡ reg s′ x ⊎ In (rowR x) (map Item.to (is ++ js))
+        every x = at (loads-at (reg s n) o ts r₁ x) (h x)
+          where
+          at : reg s′ x ≡ r₁ x ⊎ In (rowR x) (map rowR ts) → r₁ x ≡ reg s x ⊎ In (rowR x) (map Item.to js) → reg s x ≡ reg s′ x ⊎ In (rowR x) (map Item.to (is ++ js))
+          at (inj₁ a) (inj₁ b) = inj₁ (sym (trans a b))
+          at (inj₁ a) (inj₂ m) = inj₂ (subst (In (rowR x)) (sym (map-++ Item.to is js)) (in-r (map Item.to is) m))
+          at (inj₂ m) _        = inj₂ (subst (In (rowR x)) (sym (map-++ Item.to is js)) (in-l (map Item.to js) (subst (In (rowR x)) (sym r) m)))
+
+    core-has : ∀ t → (t ≡ PC → ⊥) → Has (RegE (core t)) W32 (reg s t)
+    core-has t nt = row-has fl-rows ag (rowR t) (inR t nt)
+
+    -- | Several stored.
+    record Stored (n : Rn) (o : ℤ) (ts : List Rn) : Set where
+      constructor storedAs
+      field
+        sPuts : List (Put σ)
+        sAre  : map writeP sPuts ≡ storesE n o ts
+        sMem  : ∀ m → putAll sPuts m ≡ stores (reg s) (reg s n) o ts m
+
+    stores-ok : ∀ n o ts → (n ≡ PC → ⊥) → Once ts → Stored n o ts
+    stores-ok n o []       nn g = storedAs [] refl (λ m → refl)
+    stores-ok n o (t ∷ ts) nn (nt , _ , g) = on (stores-ok n (o ℤ.+ + 4) ts nn g)
+      where
+      ha = VM.atE-ok R pc< n o nn
+      p : Put σ
+      p = putting 3 ha (core-has t nt) (rowOf n nn , tt) (rowOf t nt) refl (word-room (H.below M ha))
+      on : Stored n (o ℤ.+ + 4) ts → Stored n o (t ∷ ts)
+      on (storedAs ps e h) = storedAs (p ∷ ps) (cong (writeP p ∷_) e) (λ m → h (writeLE 8 4 (plus (reg s n) o) (reg s t) m))
+
+    stm-ok : ∀ n o z ts → Good (Stm n o z ts) → Done (writes (+ pc) (Stm n o z ts)) (exec pc (Stm n o z ts) s)
+    stm-ok n o z ts (nn , g) = by (stores-ok n o ts nn g) (added-ok z n s′ nn (still z))
+      where
+      s′ = exec pc (Stm n o z ts) s
+      still : ∀ z → Changed z n (exec pc (Stm n o z ts) s)
+      still HM.Nothing  = tt
+      still (HM.Just z) = set-same n _ (reg s)
+      by : Stored n o ts → Added z n s′ → Done (writes (+ pc) (Stm n o z ts)) s′
+      by (storedAs ps e h) (addedAs is e′ k) = subst (λ ws → Done ws s′) (trans (cong₂ _++_ e e′) (append (storesE n o ts) (addedE z n)))
+        (flat-stores-ok fl-rows ag ps is (core-rows (λ x → turn (k x))) (λ c → cong (λ m → m c) (h (mem s))))
+        where turn : ∀ {x} → added z n (reg s) x ≡ reg s x ⊎ In (rowR x) (map Item.to is) → reg s x ≡ added z n (reg s) x ⊎ In (rowR x) (map Item.to is)
+              turn (inj₁ q) = inj₁ (sym q)
+              turn (inj₂ m) = inj₂ m
 
     always : ∀ i → Good i → Done (writes (+ pc) i) (exec pc i s)
     always (Ldr sz sg t a) g          = run (load-ok sz sg t a g)
     always (Str sz t a) g             = store-ok sz t a g
+    always (Ldm n o z ts) g           = run (ldm-ok n o z ts g)
+    always (Stm n o z ts) g           = stm-ok n o z ts g
     always i@(DataP _ _ _ _ _) g      = run (writes-ok i refl g)
     always i@(Test _ _ _) g           = run (writes-ok i refl g)
     always i@(MulA _ _ _ _ _) g       = run (writes-ok i refl g)

@@ -29,10 +29,10 @@ import Haskell.Prim.Tuple as HT
 
 open import Anamorph.Isa.Arm.A32
 open import Anamorph.Isa.Arm.Insn
-open import Anamorph.Isa.Arm.Spec using (Good; Good2; GoodA; Apart; Two; numR; inside)
+open import Anamorph.Isa.Arm.Spec using (Good; Good2; GoodA; Apart; Two; numR; inside; Out; Once)
 open import Anamorph.Isa.Table
 import Anamorph.Isa.Table.Sound as T
-open import Anamorph.Prim using (eqI; leI; addI; subI)
+open import Anamorph.Prim using (eqI; leI; addI; subI; modI; divI)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
@@ -297,6 +297,100 @@ private
     at True  refl nd = not-pc d l nd , turned-good m r lr , inside refl refl (NP.m≤m+n 16 16)
     at False refl nd = not-pc d l nd , turned-good m r lr , inside refl refl (NP.m≤m+n 8 24)
 
+  -- the registers chosen: of the list, so each once
+  out-chosen : ∀ t rs x → Out t rs → Out t (chosen rs x)
+  out-chosen t []       x o        = tt
+  out-chosen t (r ∷ rs) x (ne , o) = by (eqI (modI x (+ 2)) (+ 1))
+    where by : ∀ b → Out t (if b then r ∷ chosen rs (divI x (+ 2)) else chosen rs (divI x (+ 2)))
+          by True  = ne , out-chosen t rs _ o
+          by False = out-chosen t rs _ o
+
+  once-chosen : ∀ rs x → Once rs → Once (chosen rs x)
+  once-chosen []       x g            = tt
+  once-chosen (r ∷ rs) x (nr , o , g) = by (eqI (modI x (+ 2)) (+ 1))
+    where by : ∀ b → Once (if b then r ∷ chosen rs (divI x (+ 2)) else chosen rs (divI x (+ 2)))
+          by True  = nr , out-chosen r rs _ o , once-chosen rs _ g
+          by False = once-chosen rs _ g
+
+  -- the list, by their numbers: a computation
+  apartN : ℕ → List Rn → Bl.Bool
+  apartN n []       = Bl.true
+  apartN n (r ∷ rs) = Bl.not (n ℕ.≡ᵇ numR r) Bl.∧ apartN n rs
+
+  onceN : List Rn → Bl.Bool
+  onceN []       = Bl.true
+  onceN (r ∷ rs) = (Bl.not (numR r ℕ.≡ᵇ 15) Bl.∧ apartN (numR r) rs) Bl.∧ onceN rs
+
+  and-both : ∀ {a b} → (a Bl.∧ b) ≡ Bl.true → (a ≡ Bl.true) × (b ≡ Bl.true)
+  and-both {Bl.true} e = refl , e
+
+  not-same : ∀ {t} u → Bl.not (numR t ℕ.≡ᵇ numR u) ≡ Bl.true → t ≡ u → ⊥
+  not-same {t} .t e refl = no (trans (sym (cong Bl.not (same (numR t)))) e)
+    where same : ∀ n → (n ℕ.≡ᵇ n) ≡ Bl.true
+          same zero    = refl
+          same (suc n) = same n
+          no : Bl.false ≡ Bl.true → ⊥
+          no ()
+
+  apart-of : ∀ t rs → apartN (numR t) rs ≡ Bl.true → Out t rs
+  apart-of t []       e = tt
+  apart-of t (r ∷ rs) e = not-same r (proj₁ (and-both e)) , apart-of t rs (proj₂ (and-both {Bl.not (numR t ℕ.≡ᵇ numR r)} e))
+
+  once-of : ∀ rs → onceN rs ≡ Bl.true → Once rs
+  once-of []       e = tt
+  once-of (r ∷ rs) e = not-same PC (proj₁ (and-both here′)) , apart-of r rs (proj₂ (and-both {Bl.not (numR r ℕ.≡ᵇ 15)} here′)) , once-of rs (proj₂ (and-both {Bl.not (numR r ℕ.≡ᵇ 15) Bl.∧ apartN (numR r) rs} e))
+    where here′ = proj₁ (and-both {Bl.not (numR r ℕ.≡ᵇ 15) Bl.∧ apartN (numR r) rs} e)
+
+  numOf-is : ∀ r → numOf r ≡ + numR r
+  numOf-is R0  = refl
+  numOf-is R1  = refl
+  numOf-is R2  = refl
+  numOf-is R3  = refl
+  numOf-is R4  = refl
+  numOf-is R5  = refl
+  numOf-is R6  = refl
+  numOf-is R7  = refl
+  numOf-is R8  = refl
+  numOf-is R9  = refl
+  numOf-is R10 = refl
+  numOf-is R11 = refl
+  numOf-is R12 = refl
+  numOf-is SP  = refl
+  numOf-is LR  = refl
+  numOf-is PC  = refl
+
+  not-among : ∀ n rs → n < 16 → among (+ n) rs ≡ False → Out (regOf (+ n)) rs
+  not-among n []       l e = tt
+  not-among n (r ∷ rs) l e = by (eqI (numOf r) (+ n)) refl e
+    where
+    by : ∀ b → eqI (numOf r) (+ n) ≡ b → (b || among (+ n) rs) ≡ False → (regOf (+ n) ≡ r → ⊥) × Out (regOf (+ n)) rs
+    by False f g = (λ { refl → absurd (trans (sym (trans (cong (λ z → eqI z (+ n)) (trans (numOf-is (regOf (+ n))) (cong +_ (num-of n l)))) (eqI-same n))) f) }) , not-among n rs l g
+      where absurd : True ≡ False → ⊥
+            absurd ()
+
+  several-good : ∀ b n w u p rs {i} → n < 16 → Once rs → several b (+ n) w u p rs ≡ Just i → Good i
+  several-good b n w u p rs l g = by (eqI (+ n) (+ 15)) (B.null rs) b w (among (+ n) rs) refl refl
+    where
+    insn : Bool → Bool → Insn
+    insn b w = (if b then Ldm else Stm) (regOf (+ n)) (startOf u p (bytesOf rs)) (if w then Just (changeOf u (bytesOf rs)) else Nothing) rs
+    by : ∀ q z b w a → eqI (+ n) (+ 15) ≡ q → among (+ n) rs ≡ a → ∀ {i}
+       → (if q || (z || (w && (a && (b || not (isFirst (+ n) rs))))) then Nothing else Just (insn b w)) ≡ Just i → Good i
+    by False False True  True  False e f refl = not-pc n l e , g , not-among n rs l f
+    by False False True  True  True  e f ()
+    by False False True  False a     e f refl = not-pc n l e , g , tt
+    by False False False True  False e f refl = not-pc n l e , g
+    by False False False False a     e f refl = not-pc n l e , g
+    by False False False True  True  e f      = last (isFirst (+ n) rs)
+      where last : ∀ z {i} → (if not z then Nothing else Just (insn False True)) ≡ Just i → Good i
+            last True refl = not-pc n l e , g
+    by False True  b     w     a     e f ()
+    by True  z     b     w     a     e f ()
+
+  several-built : ∀ {vs c i} → T.Fits pSeveral vs → build DSeveral vs ≡ Just (c HT., i) → Good i
+  several-built (T.free x _ (T.fix (T.free n ln (T.free l _ (T.free w _ (T.fix (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))) e =
+    several-good (eqI (+ l) (+ 1)) n (eqI (+ w) (+ 1)) (eqI (+ u) (+ 1)) (eqI (+ p) (+ 1)) (chosen lowRegs (+ x)) ln
+      (once-chosen lowRegs (+ x) (once-of lowRegs refl)) (cond-out (+ c) _ e)
+
 -- ---------------------------------------------------------------------------
 -- The table
 
@@ -334,6 +428,7 @@ decode-good x = by (decodeBy table (+ x)) refl
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))) = field-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))) = insert-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))))) = ext-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))))) = several-built
   by : ∀ m {c i} → decodeBy table (+ x) ≡ m → built m ≡ Just (c HT., i) → Good i
   by Nothing            e ()
   by (Just (f HT., vs)) {i = i} e h = at (T.decode-from table x table-ok e)

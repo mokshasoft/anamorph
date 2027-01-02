@@ -7,7 +7,8 @@
 -- each class the fields, lowest first, when a word is of it, and the
 -- instruction its fields say. So far: data processing (A5.2.1 to A5.2.3),
 -- multiplies, movw, movt and clz, loads and stores of one register (A5.3,
--- A5.2.8), bit fields and extensions (A5.4).
+-- A5.2.8), bit fields and extensions (A5.4),
+-- loads and stores of several registers (A5.5).
 --
 -- What is no instruction of these is Nothing: what the manual calls
 -- UNPREDICTABLE, a result to the pc (a jump), the pc stored (what it gives
@@ -172,6 +173,73 @@ turned m r = if eqI r 0 then Plain (regOf m) else ByImm (regOf m) Ror (mulI 8 r)
 {-# COMPILE AGDA2HS turned #-}
 
 -- ---------------------------------------------------------------------------
+-- Several registers
+
+lowRegs : List Rn
+lowRegs = R0 ∷ R1 ∷ R2 ∷ R3 ∷ R4 ∷ R5 ∷ R6 ∷ R7 ∷ R8 ∷ R9 ∷ R10 ∷ R11 ∷ R12 ∷ SP ∷ LR ∷ []
+{-# COMPILE AGDA2HS lowRegs #-}
+
+-- | Those of the list whose bits are 1, from the lowest.
+chosen : List Rn → Integer → List Rn
+chosen []       _ = []
+chosen (r ∷ rs) x = if eqI (modI x 2) 1 then r ∷ chosen rs (divI x 2) else chosen rs (divI x 2)
+{-# COMPILE AGDA2HS chosen #-}
+
+-- | Four times as many.
+bytesOf : List Rn → Integer
+bytesOf []       = 0
+bytesOf (_ ∷ rs) = addI 4 (bytesOf rs)
+{-# COMPILE AGDA2HS bytesOf #-}
+
+numOf : Rn → Integer
+numOf R0  = 0
+numOf R1  = 1
+numOf R2  = 2
+numOf R3  = 3
+numOf R4  = 4
+numOf R5  = 5
+numOf R6  = 6
+numOf R7  = 7
+numOf R8  = 8
+numOf R9  = 9
+numOf R10 = 10
+numOf R11 = 11
+numOf R12 = 12
+numOf SP  = 13
+numOf LR  = 14
+numOf PC  = 15
+{-# COMPILE AGDA2HS numOf #-}
+
+-- | Is the register numbered n of the list, and is it its first?
+among isFirst : Integer → List Rn → Bool
+among _ []       = False
+among n (r ∷ rs) = eqI (numOf r) n || among n rs
+isFirst _ []      = False
+isFirst n (r ∷ _) = eqI (numOf r) n
+{-# COMPILE AGDA2HS among #-}
+{-# COMPILE AGDA2HS isFirst #-}
+
+-- | Where the first word is, and what the base changes by: of U and P (up;
+-- the base's own word left out), and the bytes moved.
+startOf : Bool → Bool → Integer → Integer
+startOf True  p _ = if p then 4 else 0
+startOf False p k = if p then subI 0 k else subI 4 k
+{-# COMPILE AGDA2HS startOf #-}
+
+changeOf : Bool → Integer → Integer
+changeOf u k = if u then k else subI 0 k
+{-# COMPILE AGDA2HS changeOf #-}
+
+-- | Loaded (or stored), from Rn; w: and it changed; of U and P. A base that
+-- is changed is not loaded, and is stored only as the lowest (as it was;
+-- else what is stored is not said).
+several : Bool → Integer → Bool → Bool → Bool → List Rn → Maybe Insn
+several b n w u p rs =
+  if eqI n 15 || (null rs || (w && (among n rs && (b || not (isFirst n rs))))) then Nothing
+  else Just ((if b then Ldm else Stm) (regOf n) (startOf u p (bytesOf rs)) (if w then Just (changeOf u (bytesOf rs)) else Nothing) rs)
+{-# COMPILE AGDA2HS several #-}
+
+-- ---------------------------------------------------------------------------
 -- The table
 
 -- | Data processing's op, with S, in three parts, so that what is left (a
@@ -187,6 +255,8 @@ data Form : Set where
   DLoadI DLoadR DHalfI DHalfR DSignI DSignR : Form
   -- ubfx and sbfx; bfi and bfc; uxtb to sxtah
   DField DInsert DExt : Form
+  -- ldm and stm, without the pc
+  DSeveral : Form
 {-# COMPILE AGDA2HS Form #-}
 
 -- | From bit 20: S and op.
@@ -238,6 +308,12 @@ pExt    = Free 4 ∷ Fix 4 7 ∷ Fix 2 0 ∷ Free 2 ∷ Free 4 ∷ Free 4 ∷ Fr
 {-# COMPILE AGDA2HS pInsert #-}
 {-# COMPILE AGDA2HS pExt #-}
 
+-- | (The pc loaded is a jump; stored, the implementation's. Bit 22 is for
+-- the registers of another mode.)
+pSeveral : Pattern
+pSeveral = Free 15 ∷ Fix 1 0 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Fix 1 0 ∷ Free 1 ∷ Free 1 ∷ Fix 3 4 ∷ Free 4 ∷ []
+{-# COMPILE AGDA2HS pSeveral #-}
+
 anyFields : List Integer → Bool
 anyFields _ = True
 {-# COMPILE AGDA2HS anyFields #-}
@@ -254,7 +330,7 @@ table =
   ∷ rowOf pMul DMul ∷ rowOf pWide DWide ∷ rowOf pClz DClz
   ∷ rowOf pLoadI DLoadI ∷ rowOf pLoadR DLoadR ∷ rowOf pHalfI DHalfI ∷ rowOf pHalfR DHalfR
   ∷ rowOf pSignI DSignI ∷ rowOf pSignR DSignR ∷ rowOf pField DField ∷ rowOf pInsert DInsert
-  ∷ rowOf pExt DExt ∷ []
+  ∷ rowOf pExt DExt ∷ rowOf pSeveral DSeveral ∷ []
 {-# COMPILE AGDA2HS table #-}
 
 -- ---------------------------------------------------------------------------
@@ -307,6 +383,7 @@ build DField (m ∷ o ∷ d ∷ k ∷ u ∷ c ∷ []) =
 build DInsert (n ∷ o ∷ d ∷ l ∷ c ∷ []) = withCond c (noPc d d d d (bitsTo l o d n))
 build DExt (m ∷ r ∷ d ∷ n ∷ h ∷ u ∷ c ∷ []) =
   withCond c (noPc m m d d (Just (Bits (not (eqI u 1)) 0 (if eqI h 1 then 16 else 8) (regOf d) (maybeReg n) (turned m r))))
+build DSeveral (x ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) = withCond c (several (eqI l 1) n (eqI w 1) (eqI u 1) (eqI p 1) (chosen lowRegs x))
 build _     _                                = Nothing
 {-# COMPILE AGDA2HS build #-}
 
