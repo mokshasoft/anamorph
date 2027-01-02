@@ -576,19 +576,22 @@ setBy s = case s of
 
 -- | Every statement, also those in conditions and loop heads.
 stmtsOf :: PC -> [Stmt]
-stmtsOf c = case c of
-  PStmt s         -> [tsS s]
-  PRetCall s      -> [tsS s]
-  PIf e a b       -> inCond e ++ concatMap stmtsOf a ++ concatMap stmtsOf b
+stmtsOf = map tsS . typedStmts
+
+typedStmts :: PC -> [TStmt]
+typedStmts c = case c of
+  PStmt s         -> [s]
+  PRetCall s      -> [s]
+  PIf e a b       -> inCond e ++ concatMap typedStmts a ++ concatMap typedStmts b
   PIfGoto e _     -> inCond e
   PIfBreak e      -> inCond e
-  PSwitchS _ arms -> concatMap (concatMap stmtsOf . snd) arms
-  PLoop k b       -> loopHead k ++ concatMap stmtsOf b
+  PSwitchS _ arms -> concatMap (concatMap typedStmts . snd) arms
+  PLoop k b       -> loopHead k ++ concatMap typedStmts b
   _               -> []
   where
-    inCond e = [ tsS s | Left s <- condParts e ]
+    inCond e = [ s | Left s <- condParts e ]
     loopHead k = case k of
-      PFor a e b -> tsS a : inCond e ++ [tsS b]
+      PFor a e b -> a : inCond e ++ [b]
       PDoWhile e -> inCond e
       PWhile e   -> inCond e
       PForever   -> []
@@ -605,10 +608,13 @@ passed c = [ (fromInteger g, paramName r) | Call (Const g) _ as _ <- stmtsOf c, 
 paramName :: String -> String
 paramName = map (\c -> if c == '.' then '_' else c)
 
--- | What each call through a pointer passes: the names of its arguments.
-viaPointers :: [PC] -> [[String]]
-viaPointers cs = [ [ paramName p | (p, _) <- as ] | c <- cs, Call t _ as _ <- stmtsOf c, notConst t ]
-  where notConst t = case t of { Const _ -> False; _ -> True }
+-- | What each call through a pointer passes: the names of its arguments, and
+-- the widths they are given (0: not known).
+viaPointers :: [PC] -> [[(String, Int)]]
+viaPointers cs = [ zip (map (paramName . fst) as) (widths typed ++ repeat 0) | c <- cs, TStmt (Call t _ as _) typed <- typedStmts c, notConst t ]
+  where
+    notConst t = case t of { Const _ -> False; _ -> True }
+    widths typed = case typed of { TArgs _ es -> map (fromInteger . wB) es; _ -> [] }
 
 -- | What a function says about its pointers: where each is accessed, and
 -- what it is the same as. A variable is taken for a pointer when the code
@@ -1302,10 +1308,10 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
     -- a value by its own type, which says where it is passed (a pointer in
     -- a register for pointers only).
     argTs | null args = "void"
-          | otherwise = intercalate ", " [ argType r | (r, _) <- args ]
-    argType r
+          | otherwise = intercalate ", " (zipWith (\fe (r, _) -> argType fe r) typedArgs args)
+    argType fe r
       | inPointerReg r = "void *"
-      | otherwise      = stype (resultKind ctx r) (argBits r)
+      | otherwise      = stype (resultKind ctx r) (argBits fe r)
     inPointerReg r = r `elem` rmPointerArgs (cxRm ctx)
     -- the pointer that leads to this address
     pointer e = case (rmCodeBits (cxRm ctx), e) of
@@ -1323,12 +1329,12 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
       | all (`elem` concat (concat (rmArgOrder (cxRm ctx)))) (usualArgs (cxRm ctx)) = passing fe r e
       | otherwise                   = "/*" ++ paramName r ++ "*/ " ++ passing fe r e
     passing fe r e
-      | resultKind ctx r == Floating = kindlyT ctx Floating (argBits r) e fe
-      | Nothing <- typed r, Just f <- codeConst ctx (argBits r) e = codeAddress ctx f
+      | resultKind ctx r == Floating = kindlyT ctx Floating (argBits fe r) e fe
+      | Nothing <- typed r, Just f <- codeConst ctx (argBits fe r) e = codeAddress ctx f
       | indirect, inPointerReg r = case e of
           RegE v | M.member v (cxPointers ctx) -> "(void *)" ++ v
-          _ -> "(void *)(uintptr_t)(" ++ fromMaybe (cValN ctx (argBits r) e) (fe >>= exactText ctx) ++ ")"
-      | otherwise = maybe (value fe (argBits r) e) (\l -> asPointerT ctx l e fe) (typed r)
+          _ -> "(void *)(uintptr_t)(" ++ fromMaybe (cValN ctx (argBits fe r) e) (fe >>= exactText ctx) ++ ")"
+      | otherwise = maybe (value fe (argBits fe r) e) (\l -> asPointerT ctx l e fe) (typed r)
     -- A function pointer has no parameter types to convert to: a 64-bit
     -- expression for a 32-bit register would be passed as 64 bits, on a
     -- 32-bit machine in other registers. (And an int where it has 16 bits
@@ -1340,7 +1346,12 @@ callText ctx (Call t _ args res) = callee t ++ "(" ++ intercalate ", " (zipWith 
       -- (through the cast to the function's type: converted to the parameter's)
       _ | Just v <- fe >>= formal n e -> v
         | otherwise -> cValN ctx n e
-    argBits r = if isStackArg r then 64 else cxBits ctx r
+    -- (through a pointer a stack argument has its own width, which says
+    -- where the next one is; a callee known by name converts it)
+    argBits fe r
+      | not (isStackArg r) = cxBits ctx r
+      | indirect           = maybe 64 (fromInteger . wB) fe
+      | otherwise          = 64
     -- (converted to the parameter's type, as an assignment is: by the formal
     -- printer where it can)
     formal n e fe

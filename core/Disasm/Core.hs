@@ -175,6 +175,8 @@ data Builder = Builder
                                         -- ^ a jump from an address to another, in units
   , bdHint  :: String -> Maybe String   -- ^ what a tool's error means, where it does
                                         --   not say it
+  , bdByLink :: !Bool                   -- ^ it heeds 'blByLink'
+  , bdKeeps :: [String] -> Bool         -- ^ it heeds 'blKeeps', for these registers
   }
 
 data Build = Build
@@ -182,6 +184,16 @@ data Build = Build
   , blFlags   :: ![String]              -- ^ more for the compiler
   , blEntry   :: !String                -- ^ the function
   , blAt      :: !Word64                -- ^ its address, and that of what comes with it after
+  , blByLink  :: ![(String, Word64, Int)]
+                                        -- ^ what of the image is called by the link
+                                        --   register (C28x: FFC), which C has no call for:
+                                        --   the name is to be a function called as C does
+                                        --   that calls it. With each, the units of its
+                                        --   arguments on the stack
+  , blKeeps   :: ![String]              -- ^ caller-save registers a caller knows to be left
+                                        --   alone, which a compiler does not: what comes
+                                        --   first saves them, calls the function and puts
+                                        --   them back (it has no arguments on the stack)
   , blSymbols :: ![(String, Word64, Bool)]
                                         -- ^ what is in the image; with each, whether it is
                                         --   a function
@@ -222,9 +234,8 @@ data Passed = Passed
 -- | Whether the parameters on the stack are where a C compiler puts them
 -- (as GNU C does on x86-64 and ARM): in the order they are declared, the
 -- first at this place, each in the slots of this size after the one before
--- it, one wider than a slot aligned to its size. A function that reads only
--- its second stack argument is not declared so: C would put that one where
--- the first is.
+-- it, one wider than a slot aligned to its size. (Of a function that
+-- does not read its first, that one is declared too: 'cellsOf'.)
 inSlots :: Integer -> Integer -> [Passed] -> Bool
 inSlots first slot ps = go first [ (c, toInteger (paBits p)) | p <- ps, Just c <- [paStack p] ]
   where

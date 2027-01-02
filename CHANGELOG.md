@@ -3,6 +3,24 @@
 One entry for each plan merged into `main`, newest first. Each plan's file in
 `plans/` says in full what it did and what it left.
 
+## Plan 0.11: what use showed
+
+- Calls through a pointer: arguments on the stack are in C's order, each of
+  its own width, and results that only such a call takes are not lost.
+- `anamorph replace` works for A32 and Hexagon too. It takes functions that
+  call a C28x helper by FFC, and (ARM, C28x) functions whose callers keep a
+  caller-save register across the call.
+- Random programs that call through pointers, on every target: they found
+  jump tables that ended in the wrong place, Hexagon packets that store
+  twice to one address, and two silent bugs of the C28x. An unknown jump is
+  marked, where it was printed as a tail call.
+- A function with several results that may be called through a pointer too is
+  printed as assembly: C calls the two in different ways.
+- ARM's division by 0 gives 0 in the C, as the CPU does.
+- A parameter's register used again for another value is a variable of its
+  own. `(x << 25) >> 24` is `(x << 1) & 0xff` (proved).
+- Function by function against an emulator on x86-64 as well.
+
 ## Plan 0.17: what labelling a whole firmware showed
 
 - Commands about a whole image take seconds (`todo`: 50 s before, 3 s now):

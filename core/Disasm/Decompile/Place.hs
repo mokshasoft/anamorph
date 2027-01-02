@@ -4,6 +4,7 @@
 -- room there is, and whether C can take its place at all.
 module Disasm.Decompile.Place
   ( room
+  , Fit(..)
   , replaceable
   , declaredAs
   , defined
@@ -12,7 +13,7 @@ module Disasm.Decompile.Place
 import           Data.Char (isAlphaNum, isSpace)
 import           Data.List (intercalate, isPrefixOf, isSuffixOf, tails)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (listToMaybe)
+import           Data.Maybe (isJust, listToMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -25,6 +26,7 @@ import           Disasm.Core
   )
 import           Disasm.Decompile.Assembly
   ( Joined(Both, Kept)
+  , byLinkCalls
   , conventional
   , instructionsOf
   , joined
@@ -32,13 +34,13 @@ import           Disasm.Decompile.Assembly
 import           Disasm.Decompile.Print (ctype)
 import           Disasm.Decompile.Program
   ( Program(pFuncs, pKept)
-  , Sig(sigHandler)
+  , Sig(sigHandler, sigStack)
   , callersOf
   , sigOf
   )
-import           Disasm.IR (RegModel(rmAddrBits, rmFloatReg, rmPointerArgs, rmRegs))
+import           Disasm.IR (RegModel(rmAddrBits, rmFloatReg, rmPointerArgs, rmRegs, rmStackDown))
 import qualified Disasm.IR.Typed as T
-import           Numeric (showHex)
+import           Numeric (readHex, showHex)
 
 -- | How many units from the entry on are only this function's: its
 -- instructions, one after the other, up to the first gap or the first that
@@ -51,40 +53,61 @@ room isa sem prog img entry = fromIntegral (length (takeWhile (\a -> a `S.member
     own = units entry
     others = S.unions [ units f | f <- S.toList (pFuncs prog), f /= entry ]
 
+-- | What a compiled function needs beside it, to be called as another is.
+data Fit = Fit
+  { ftLinks :: [(Word64, Int)] -- ^ what it calls by the link register, with the
+                               --   units of arguments on the stack ('byLinkCalls')
+  , ftKeeps :: [String]        -- ^ the registers C says a call may change that its
+                               --   callers know it leaves alone
+  } deriving (Eq, Show)
+
 -- | Why a compiled function could not be called as this one is, if so: the
 -- arguments are in registers of their own, or the callers know more about it
 -- than the calling convention says. Given which parameters of a function are
--- declared pointers, and what the function's calls through pointers pass.
-replaceable :: Isa -> Semantics -> Program -> (Word64 -> String -> Bool) -> [[String]] -> Image -> Word64 -> Either String ()
+-- declared pointers, and what the function's calls through pointers pass, and
+-- how wide it is. If it can: what it needs beside it.
+replaceable :: Isa -> Semantics -> Program -> (Word64 -> String -> Bool) -> [[(String, Int)]] -> Image -> Word64 -> Either String Fit
 replaceable isa sem prog isPointer via img entry = case (isaAsm isa, sigOf prog entry) of
   (Nothing, _) -> Left "not for this CPU"
   (_, Nothing) -> Left "no such function"
-  (_, Just s) | sigHandler s -> Right ()
+  -- (nothing calls a handler, but it calls as others do)
+  (Just a, Just s) | sigHandler s -> case maybe id (:) (throughPointers a) (meets a entry) of
+    []     -> Right (Fit (M.toList links) [])
+    w : _  -> Left ("it is called, or calls, in a way C has no words for: " ++ w)
   -- (what it is compiled from has its parameters where C puts them)
   (Just a, Just s) | not (conventional a (semRegs sem) (isPointer entry) s) -> Left "it takes or gives values where C would not put them"
                    | Just why <- throughPointers a -> Left why
-  -- (a caller in code no known function contains: never printed, so the
-  -- check of the callers below does not see it, and its code stays)
-  (Just _, _) | r : _ <- M.findWithDefault [] entry (pKept prog) ->
-    Left ("it is called, or calls, in a way C has no words for: a caller keeps " ++ r ++ " across the call")
-  (Just a, _)  -> case [ (f, why) | f <- entry : callersOf prog entry, why <- meets a f ] of
-    [] -> Right ()
-    fs -> Left ("it is called, or calls, in a way C has no words for: " ++ intercalate "; " [ "with sub_" ++ showHex f "" ++ ", " ++ why | (f, why) <- take 3 fs ])
+  (Just a, Just s) -> case concatMap (meets a) (entry : callersOf prog entry) of
+    [] | r : _ <- keeps a, not (null (sigStack s)) -> Left ("it has arguments on the stack, and a caller keeps " ++ r ++ " across the call")
+       | otherwise -> Right (Fit (M.toList links) (keeps a))
+    fs -> Left ("it is called, or calls, in a way C has no words for: " ++ intercalate "; " (take 3 fs))
   where
     -- what it calls through a pointer gets its arguments by the type the C
     -- gives the pointer: a register for pointers only takes a pointer, and
-    -- of one on the stack nothing says how wide it is
+    -- those on the stack are in the order C counts them in ('laidOut'), but
+    -- where the stack grows up, where no such order is known
     throughPointers a = listToMaybe
       [ why | ns <- via
-            , Just why <- [ if any isStack ns then Just "it calls through a pointer with arguments on the stack"
-                            else if asPassed a [ Passed n (bits n) (n `elem` rmPointerArgs rm) (rmFloatReg rm n) Nothing | n <- ns ] then Nothing
+            , Just why <- [ if any (not . placed) ns then Just "it calls through a pointer with arguments on the stack, and it is not known where C puts them"
+                            else if asPassed a [ Passed n (if isStack n then w else bits n) (n `elem` rmPointerArgs rm) (rmFloatReg rm n) (stackAt n) | (n, w) <- ns ] then Nothing
                             else Just "it calls through a pointer with arguments where C would not put them" ] ]
+    links = M.mapMaybe id (maybe M.empty (\a -> byLinkCalls isa sem a prog isPointer img entry) (isaAsm isa))
+    -- (pKept: of a caller in code no known function contains, which is never
+    -- printed, and its code stays)
+    keeps a = S.toList (S.fromList (M.findWithDefault [] entry (pKept prog)
+                                    ++ concat [ rs | f <- callersOf prog entry, f /= entry, Just (Kept rs) <- [M.lookup entry (ownWay a f)] ]))
     isStack n = M.notMember n (rmRegs rm)
+    placed (n, w) = not (isStack n) || (rmStackDown rm && w > 0 && isJust (stackAt n))
+    stackAt n = case n of { 's' : 't' : 'k' : '_' : at | [(c, "")] <- readHex at -> Just c; _ -> Nothing }
     bits n = maybe 0 T.someBits (M.lookup n (rmRegs rm))
     rm = semRegs sem
     ownWay a f = joined isa sem a prog isPointer img f
-    meets a f = map why (if f == entry then take 1 (M.elems (ownWay a f)) else maybe [] pure (M.lookup entry (ownWay a f)))
-    why j = case j of { Both w -> w; Kept w -> w }
+    -- (a register that the function itself keeps across a call is no matter:
+    -- its new code has it in a variable, and the compiler takes it that a
+    -- call changes what the convention lets it change)
+    meets a f
+      | f == entry = [ "calling sub_" ++ showHex g "" ++ ", " ++ w | (g, Both w) <- M.toList (ownWay a f), g `M.notMember` links ]
+      | otherwise  = [ "called by sub_" ++ showHex f "" ++ ", " ++ w | Just (Both w) <- [M.lookup entry (ownWay a f)] ]
 
 -- | Why C would call one of these functions otherwise than the image's is
 -- called, if so: the C's declaration of it, in this text, against the

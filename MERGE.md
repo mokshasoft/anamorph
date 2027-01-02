@@ -56,6 +56,7 @@ gate finds before `main` sees it.
 | The proofs | `formal/check.sh`: every proof checked, the extracted Haskell compiled with `-Wall -Werror` |
 | The A32 decoder against llvm-objdump | `isa/armv7a/tools/a32_check.py --lib --random 200000`: no text differs, nothing only one side decodes |
 | The Hexagon decoder against llvm-objdump | `isa/hexagon/tools/hexagon_check.py corpus` (the corpus at four levels) and `random --seed 2 --count 25000`: no text differs, nothing only this decoder refuses |
+| How close the C is to the C written | `roundtrip/structure.py --before roundtrip/structure.txt` on what the round trips left: no limit, but read ("Did it get better?") |
 | The flake | `nix flake check` (the three round trips with the flake's pinned, newer gcc and clang) |
 
 `tools/gate.sh OUTDIR NOTES.anamorph.toml...` runs every row but the flake's,
@@ -95,9 +96,49 @@ Read `git diff main..plan-0.N` as a whole, and check:
 - **README and `docs/` describe the code as it now is.**
 - `HANDOFF.md` is untracked working notes and never enters a commit.
 
+### Did it get better?
+
+Tests passing says that nothing known broke, not that the plan was worth it.
+Answer both in the plan's final state, with numbers from before and after.
+"No" is an answer too, but it is said, with the reason.
+
+**1. Did the assurance of the project increase?**
+
+- What is proved that was not? What was proved and is no longer?
+- What is newly trusted? Every item is in `formal/TRUSTED.md`.
+- Which silent errors can no longer happen, or are marked now?
+- Which inputs are tested that were not, and what did they find?
+
+**2. Did the decompiled code come closer to how it was probably written?**
+
+- The share of functions with the structure of their source
+  (`roundtrip/structure.py`, in the gate). Commit its new table as
+  `roundtrip/structure.txt`, so that the next plan compares with it.
+- Gotos, TODOs and functions printed as assembly, in the corpus and in the
+  images.
+- The three functions that changed the most, read beside their source.
+
+Where the two pull apart (a correct form that reads worse), correct comes
+first, and how to have both goes into a plan.
+
 ## Merge
 
-Three commits on `main`, in this order:
+`main` is a straight line of commits: no merge commits on it, ever. Other
+work has probably landed while the plan was in development, so first
+`git fetch`, and if `origin/main` has moved, put the plan on top of it:
+
+- rebase the branch on `origin/main`; or, where its many scratch commits
+  would each conflict, squash it first and rebase the one commit;
+- read what landed: two changes that do not conflict as text may still
+  contradict each other (a cost taken away here and brought back there);
+- run again what the two together can reach: always fast dev mode, the C of
+  the corpus and the images against that of the gate, and `nix flake check`;
+  the full gate again only if the other work is in the generic passes too;
+- plan numbers: the one that lands later gives way.
+
+If `main` moves again before the push, do this again. Never force `main`.
+
+Then three commits on it, in this order:
 
 1. **The plan in its final state** (`plans/0.N-*.md` only), so what was set
    out and what was done can be read once, at that point in history.

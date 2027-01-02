@@ -33,7 +33,7 @@ x86FunctionTests = testGroup "whole x86 functions"
   [ -- movaps xmm2,xmm0; movaps xmm0,xmm1; comiss xmm1,xmm2; ja +4; mulss xmm0,xmm2
     check "a float in a register copied whole is a float"
       [0x0F, 0x28, 0xD0, 0x0F, 0x28, 0xC1, 0x0F, 0x2F, 0xCA, 0x77, 0x04, 0xF3, 0x0F, 0x59, 0xC2]
-      ["float sub_400000(float xmm0, float xmm1)", "xmm2 < xmm1", "xmm0 * xmm2"] ["TODO", "double", "as_"]
+      ["float sub_400000(float xmm0, float xmm1)", "xmm2 < xmm1", "xmm0_2 * xmm2"] ["TODO", "double", "as_"]
     -- movapd xmm1,xmm0; pxor xmm0,xmm0; cvtsi2sd xmm0,edi; mulsd xmm0,xmm1
   , check "a double is one"
       [0x66, 0x0F, 0x28, 0xC8, 0x66, 0x0F, 0xEF, 0xC0, 0xF2, 0x0F, 0x2A, 0xC7, 0xF2, 0x0F, 0x59, 0xC1]
@@ -62,6 +62,12 @@ x86FunctionTests = testGroup "whole x86 functions"
   , check "or where the index does"
       ([0x83, 0xE7, 0x01, 0x90, 0x90, 0x90, 0x90] ++ switched)
       ["rax = 5;", "return 6;"] ["case 2", "for (", "while (", "TODO"]
+    -- jmp [rdi*8+0x400018]; jmp [rsi*8+0x400028]; mov eax,5; ret; nops;
+    -- the first's two entries (the second jump, the mov), the second's two
+  , check "or, where nothing says, where the next table begins"
+      ([0xFF, 0x24, 0xFD, 0x18, 0, 0x40, 0, 0xFF, 0x24, 0xF5, 0x28, 0, 0x40, 0, 0xB8, 5, 0, 0, 0, 0xC3, 0x90, 0x90, 0x90, 0x90]
+       ++ concat [ [t, 0, 0x40, 0, 0, 0, 0, 0] | t <- [0x07, 0x0E, 0x0E, 0x0E] ])
+      ["switch (", "return 5;"] ["case 2", "TODO"]
     -- mov rax,rdi; cqo; idiv rsi; mov rax,rdx
   , check "a remainder alone of 64 bits" [0x48, 0x89, 0xF8, 0x48, 0x99, 0x48, 0xF7, 0xFE, 0x48, 0x89, 0xD0]
       ["(int64_t)rdi % (int64_t)rsi"] ["128", "?"]

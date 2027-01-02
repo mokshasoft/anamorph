@@ -218,6 +218,7 @@ unknown values stay visible, shapes not proven stay `goto`.
 ./build.sh props CPU 300         # one, with a case count
 ./build.sh roundtrip --out DIR --jobs 4
 ./build.sh roundtrip-c28x --jobs 4      # with $C2000_CGT, see below
+./build.sh roundtrip-c28x --jobs 4 --ffc   # the division helpers called as TI's older ABI does (FFC)
 ```
 
 - P1 `simplifyE keeps the value`, P2 `passes keep the meaning`: random
@@ -280,8 +281,12 @@ unknown values stay visible, shapes not proven stay `goto`.
   --dec DIR`): each one runs in an emulator beside its C compiled again, from
   the same random registers and memory; results, memory and the accesses to
   devices are compared. Needs Python's `unicorn` (`nix develop` has it).
+  For x86-64, `--arch x86 --programs DIR2/*.O2` does it with what the round
+  trip left.
   For the C28x, which no emulator runs, `roundtrip/functions_c28x.py` does it
   with the lifted instructions (`anamorph lifted` prints them as C to run).
+  There a callee that runs on (it waits for memory nobody here changes)
+  counts as having returned, in both alike.
 - C28x round trip (`roundtrip/run_c28x.py`): the same programs compiled by
   TI's `cl2000` at its four lowest levels. There is no C28x to run them on,
   so the decompiled C runs on the host, on an array that is the C28x's
@@ -402,9 +407,6 @@ Haskell; run it after a change there and commit `formal/hs` with it.
 
 ## Known gaps
 
-- On a 32-bit target, a call through a pointer with more than one argument
-  on the stack prints C that passes the second and later ones wrong (each
-  typed as 64 bits; plan 0.23, part 1).
 - Operand pretty-printing on the C28x: `loc16`/addressing modes and the full
   22-bit `MOVL` immediate print as raw `name=0xHEX` fields.
 - Names for the remaining ARM flags at loop heads, call results folded into

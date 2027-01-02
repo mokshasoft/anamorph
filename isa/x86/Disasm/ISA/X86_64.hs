@@ -22,7 +22,7 @@ import           Disasm.Core
         ( Assembler, asConstants, asEnd, asEntry, asInsn, asOutside, asPassed, asPrologue, asStyle,
           asUnits )
   , Build(blAt, blEntry, blFlags, blSource, blSymbols)
-  , Builder(Builder, bdHint, bdJump, bdSteps)
+  , Builder(Builder, bdByLink, bdHint, bdJump, bdKeeps, bdSteps)
   , DecodeError(DecodeError)
   , Endian(LittleEndian)
   , Image(imgRead)
@@ -80,6 +80,8 @@ builder = Builder
       let d = toInteger to - toInteger from - 5
       in if abs d >= 2 ^ (31 :: Int) then Nothing else Just (0xE9 : [ fromInteger (d `div` 256 ^ k `mod` 256) | k <- [0 .. 3 :: Int] ])
   , bdHint = const Nothing
+  , bdByLink = False
+  , bdKeeps = null
   }
   where hex n = "0x" ++ showHex n ""
 
@@ -160,8 +162,10 @@ tableLoad img a d = case (dMn d, dOps d) of
 --   * @mov reg,QWORD PTR [idx*8+table]@ directly followed by @jmp reg@
 --     (-O0); found by trying the instruction lengths before the jmp.
 --
--- Entries are read while they point into the image near the jump; the
--- decompiler trims the list with the bounds check that guards the switch.
+-- Entries are read while they point into the image near the jump, and up
+-- to where the code near it has another table; the decompiler trims the
+-- list with the bounds check that guards the switch, if there is one (a
+-- compiler leaves it out where it knows the index's range).
 jumpTable :: Image -> Word64 -> D -> Maybe (Int, [Word64])
 jumpTable img a d = case (dMn d, dOps d) of
   (Jmp, [M m]) | Just (ix, t) <- tableOf m -> Just (ix, entries t)
@@ -183,12 +187,20 @@ jumpTable img a d = case (dMn d, dOps d) of
       where
         go :: Int -> [Word64]
         go i
-          | i >= 512 = []
+          | i >= 512 || (i > 0 && (t + fromIntegral (8 * i)) `elem` others) = []
           | otherwise = case q (t + fromIntegral (8 * i)) of
               Just e | inImage img e
                      , e + 0x10000 > a, e < a + 0x10000 -> e : go (i + 1)
               _ -> []
+        -- the tables after this one that code near the jump reads: the
+        -- address in @jmp [idx*8+table]@ and @mov reg,[idx*8+table]@
+        others = [ u | p <- [a - min a 0x4000 .. a + 0x4000], Just op <- [imgRead img p], op .&. 0xFF `elem` [0xFF, 0x8B]
+                     , Just rm <- [imgRead img (p + 1)], rm .&. 0xC7 == 4, op .&. 0xFF == 0x8B || rm .&. 0xFF == 0x24
+                     , Just sib <- [imgRead img (p + 2)], sib .&. 0xC7 == 0xC5
+                     , Just u <- [le 4 (p + 3)], u > t, u < t + 8 * 512 ]
     -- little-endian 64-bit entry
-    q p = do
-      bs <- mapM (\i -> imgRead img (p + i)) [0 .. 7]
+    q = le 8
+    le :: Word64 -> Word64 -> Maybe Word64
+    le n p = do
+      bs <- mapM (\i -> imgRead img (p + i)) [0 .. n - 1]
       pure (foldr (\b acc -> (acc `shiftL` 8) + (fromIntegral b .&. 0xFF)) 0 bs)

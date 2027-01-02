@@ -11,7 +11,9 @@
 -- @XAR4_3@.
 --
 -- What is no pointer stays together under one name: a sum built up in a
--- register reads better as one variable.
+-- register reads better as one variable. But not with a parameter: what the
+-- function was given keeps the register's name, and another value put there
+-- later has its own, or naming the parameter would name that too.
 --
 -- It runs last, on the finished graph: from here on a name is only what
 -- the C reads and writes, and no pass asks the register model about it.
@@ -46,7 +48,7 @@ import           Disasm.Decompile.CFG
   , mapTTerm
   , ttermExprs
   )
-import           Disasm.IR (RegModel(rmRegs, rmSP), callClobbers)
+import           Disasm.IR (RegModel(rmPointerArgs, rmRegs, rmSP), callClobbers)
 import qualified Disasm.IR as L
 import qualified Disasm.IR.Lower as Lo
 import           Disasm.IR.Typed
@@ -81,23 +83,25 @@ type Reach = M.Map String (S.Set Def)
 -- (1), 'Anamorph.Flow.Rets', the theorem's premise): else as it was.
 splitPointers :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64 -> Bool -> [TBlock] -> ([TBlock], S.Set String)
 splitPointers rm unitBits may callee callRd entry kept bs = (bs', ps')
-  where (bs', ps', _) = splitPointersB rm unitBits may callee callRd entry [] (\wc us -> if kept then W.webs wc us else Nothing) bs
+  where (bs', ps', _) = splitPointersB rm unitBits [] may callee callRd entry [] (\wc us -> if kept then W.webs wc us else Nothing) bs
 
--- | 'splitPointers', with the names given in place of others and theirs:
+-- | 'splitPointers', given the function's parameters, with the names given in place of others and theirs:
 -- a definition gets one only where they list it (Anamorph.Flow.Model's
 -- guardDef), and the width check sees each at its own's width
 -- (formal/Anamorph/Flow/Model/Widths.agda).
-splitPointersB :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64
+splitPointersB :: RegModel -> Int -> [String] -> (String -> Bool) -> (Word64 -> String -> Bool) -> (SomeExpr -> [SomeReg]) -> Word64
                -> [(Integer, [UE.Reg])] -> (W.WebCfg -> [U.Block] -> Maybe [U.Block]) -> [TBlock] -> ([TBlock], S.Set String, [(String, String)])
-splitPointersB rm unitBits may callee callRd entry sigs try bs = case m of
+splitPointersB rm unitBits params may callee callRd entry sigs try bs = case m of
   Just _  -> (bs', ps, bases)
-  Nothing -> (bs', S.map fst ptrs, [])
+  -- (what the check refuses with the parameters' names it may take without)
+  Nothing | not (null params) -> splitPointersB rm unitBits [] may callee callRd entry sigs try bs
+          | otherwise -> (bs', whole, [])
   where
     -- the step, guarded (formal/Anamorph/Flow/Pipeline.agda's websTry);
     -- its blocks, or the blocks as they were (orKeep)
     m   = try cfg (map blockU bs)
     bs' = map blockB (PL.orKeep (map blockU bs) m)
-    (_, ps, _, defName, ptrs, bases) = webs rm unitBits may callee entry bs
+    (_, ps, whole, _, defName, bases) = webs rm unitBits params may callee entry bs
     cfg = W.MkWebCfg
       { W.wcDef    = AM.guardDef bases (\a i v -> defName (fromInteger a) (fromInteger i) v)
       , W.wcClob   = callClobbers rm . convB
@@ -113,22 +117,24 @@ splitPointersB rm unitBits may callee callRd entry sigs try bs = case m of
 -- | The registers a function takes pointers in, as far as it shows itself;
 -- and those it hands on, each with the function and register it goes to.
 pointerParams :: RegModel -> Int -> (String -> Bool) -> Word64 -> [TBlock] -> (S.Set String, [(String, (Word64, String))])
-pointerParams rm unitBits may entry bs = let (_, _, ps, _, _, _) = webs rm unitBits may (\_ _ -> False) entry bs in ps
+pointerParams rm unitBits may entry bs = let (_, _, _, ps, _, _) = webs rm unitBits [] may (\_ _ -> False) entry bs in ps
 
--- (With the name each definition gets, by its block and statement, and the
--- pointers' webs.)
-webs :: RegModel -> Int -> (String -> Bool) -> (Word64 -> String -> Bool) -> Word64 -> [TBlock]
-     -> ([TBlock], S.Set String, (S.Set String, [(String, (Word64, String))]), Word64 -> Int -> String -> String, S.Set (String, Def), [(String, String)])
-webs rm unitBits may callee entry bs0 =
-  ( map renamed bs, S.map (\w@(v, _) -> M.findWithDefault v w nameOf) pointers, (atEntry pointers, handedOn)
-  , \a i v -> if v `S.member` vars then name v (At a i) else v, pointers
+-- (With the variables that are pointers as they were, all their webs, and
+-- the name each definition gets, by its block and statement.)
+webs :: RegModel -> Int -> [String] -> (String -> Bool) -> (Word64 -> String -> Bool) -> Word64 -> [TBlock]
+     -> ([TBlock], S.Set String, S.Set String, (S.Set String, [(String, (Word64, String))]), Word64 -> Int -> String -> String, [(String, String)])
+webs rm unitBits params may callee entry bs0 =
+  ( map renamed bs, S.map (\w@(v, _) -> M.findWithDefault v w nameOf) pointers
+  , S.fromList [ v | (v, ws) <- M.toList joined, all (\w -> (v, S.findMin w) `S.member` pointers) ws ]
+  , (atEntry pointers, handedOn)
+  , \a i v -> if v `S.member` vars then name v (At a i) else v
   , [ (n, v) | ((v, _), n) <- M.toList nameOf, n /= v ] )
   where
     accessed e = [ r | L.MemE a n <- universeE (L.simplifyE e), Just r <- [pointerOf rm unitBits a n] ]
     -- (a saved register restored unchanged is no statement)
     bs = [ b { bStmts = filter (not . toItself) (bStmts b) } | b <- bs0 ]
     toItself s = case s of { Set r (RegE x) -> regName r == regName x; _ -> False }
-    vars = S.filter may (S.fromList [ v | b <- bs, v <- blockNames b ])
+    vars = S.filter (\v -> may v || v `elem` params) (S.fromList [ v | b <- bs, v <- blockNames b ])
     known = S.fromList [ v | b <- bs, v <- blockNames b ]
     reach0 = M.fromSet (const (S.singleton Entry)) vars
     reachAt = fixpoint (M.singleton entry reach0) [entry]
@@ -177,8 +183,11 @@ webs rm unitBits may callee entry bs0 =
                   in S.unions (d : hit) : miss
 
     -- a web is a pointer when memory is accessed at it, and when it is
-    -- handed on to one: a parameter that is a pointer, or a variable
-    pointers = close (S.fromList [ (v, web v d) | (v, ds, True) <- uses, d <- take 1 (S.toList ds) ])
+    -- handed on to one: a parameter that is a pointer, or a variable. And
+    -- what a function gets in a register that only pointers are passed in
+    -- (another value it puts there later may be none)
+    pointers = S.filter (may . fst) $ close (S.fromList ([ (v, web v d) | (v, ds, True) <- uses, d <- take 1 (S.toList ds) ]
+                                  ++ [ (v, web v Entry) | (v, ds, _) <- uses, v `elem` rmPointerArgs rm, Entry `S.member` ds ]))
     close ps | S.null new = ps
              | otherwise  = close (S.union ps new)
       where new = S.fromList [ from | (to, from) <- copies, to `S.member` ps ] S.\\ ps
@@ -193,13 +202,15 @@ webs rm unitBits may callee entry bs0 =
     -- the name of each web: pointers have their own, the rest share one
     nameOf = M.fromList [ ((v, w), n) | (v, ws) <- M.toList joined, (w, n) <- names v (S.toList (S.fromList (map S.findMin ws))) ]
     names v ws
-      | null (filter isPtr ws) = [ (w, v) | w <- ws ]
+      | null (filter isPtr ws) && null given = [ (w, v) | w <- ws ]
       | otherwise = [ (w, n) | (g, n) <- zip groups (v : fresh v), w <- g ]
       where
         isPtr w = (v, w) `S.member` pointers
-        plain = filter (not . isPtr) ws
+        -- (what a parameter was given, which 'Entry' names)
+        given = [ w | w@Entry <- ws, v `elem` params, not (isPtr w) ]
+        plain = filter (\w -> not (isPtr w) && w `notElem` given) ws
         -- (the first in the code first: the value at entry, a parameter)
-        groups = sortOn (take 1) ([ [w] | w <- ws, isPtr w ] ++ [ plain | not (null plain) ])
+        groups = sortOn (take 1) ([ [w] | w <- ws, isPtr w ] ++ [ given | not (null given) ] ++ [ plain | not (null plain) ])
     fresh v = [ n | k <- [2 :: Int ..], let n = v ++ "_" ++ show k, not (n `S.member` known) ]
 
     renamed b = b { bStmts = [ rename r i s | (i, s, r) <- states b ], bTerm = mapTTerm (rename1 (List.foldl' (step (bStart b)) (startOf b) (numbered b))) (bTerm b) }

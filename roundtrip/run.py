@@ -440,7 +440,9 @@ def struct_defs(texts):
 def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
     """Which decompiled functions are wrong on their own: build the program
     with one decompiled function and every other function a trampoline into
-    the original machine code (mapped executable at its address)."""
+    the original machine code (mapped executable at its address). The driver
+    is decompiled with it: the original one calls the original functions."""
+    drive = next(v for v, nm in funcs if nm == 'rt_drive')
     sig_of = {}
     for l in sigs:
         m = re.match(r'^(void|uint\d+_t|float|double|fw_ret) sub_([0-9a-f]+)\((.*)\);$', l)
@@ -450,7 +452,7 @@ def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
     for v, nm in sorted(funcs):
         parts = ['#include <stdint.h>', f'#include "{FWDEC}"', structs, *sigs]
         for w, _n in sorted(funcs):
-            if w == v or w not in sig_of:
+            if w in (v, drive) or w not in sig_of:
                 continue
             ret, params = sig_of[w]
             ps = [] if params.strip() == 'void' else [p.strip() for p in params.split(',')]
@@ -459,7 +461,9 @@ def localise(arch, run, d, funcs, structs, sigs, defs, ref_out):
             types = ', '.join(t for t, _n in split) or 'void'
             call = f'(({ret} (*)({types}))0x{w + arch.thumb:x})({names})'
             parts.append(f'{ret} sub_{w:x}({params}) {{ {"return " if ret != "void" else ""}{call}; }}')
-        parts.append(function(os.path.join(d, 'dec'), v))
+        parts += [function(os.path.join(d, 'dec'), w) for w in sorted({v, drive})]
+        if os.path.exists(os.path.join(d, 'dec', 'stack.c')):
+            parts.append(open(os.path.join(d, 'dec', 'stack.c')).read())
         src = os.path.join(d, f'one_{v:x}.c')
         open(src, 'w').write('\n'.join(parts) + '\n')
         exe = os.path.join(d, f'one_{v:x}.exe')

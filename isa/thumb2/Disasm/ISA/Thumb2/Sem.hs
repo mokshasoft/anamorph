@@ -41,19 +41,25 @@ module Disasm.ISA.Thumb2.Sem
   , flagRegs
   , ccCS
   , shiftByImm
+  , passed
+  , keeping
+  , keepable
   , shiftByReg
   , rrx
   ) where
 
 import           Data.Bits ((.&.), xor)
 import           Data.Char (toUpper)
-import           Data.List (isPrefixOf, nub, stripPrefix)
+import           Data.List (intercalate, isPrefixOf, nub, stripPrefix)
+import           Data.Maybe (isNothing)
 import           Data.Word (Word64)
 import           Disasm.Core
   ( Instruction(insnAddr, insnMnemonic, insnOps, insnRaw, insnUnits)
   , MemMode(Offset, PostIndex, PreIndex)
   , MemOff(ImmOff, NoOff, RegOff)
+  , Passed(paName, paStack)
   , Semantics
+  , inSlots
   , mkSemantics
   , semLift
   )
@@ -103,6 +109,12 @@ import qualified Disasm.ISA.Thumb2.STM32F1 as Chip
 
 semantics :: Semantics
 semantics = mkSemantics liftT regModel
+
+-- | Whether the C compiler passes these where their names say (AAPCS, no
+-- float registers): the first four words in r0 to r3, the rest on the stack.
+passed :: [Passed] -> Bool
+passed ps = rs == take (length rs) ["r0", "r1", "r2", "r3"] && (length rs == length ps || length rs == 4) && inSlots 0 4 ps
+  where rs = [ paName p | p <- ps, isNothing (paStack p) ]
 
 -- | AAPCS: arguments in r0-r3, result in r0(/r1); r4-r11 and sp are
 -- callee-saved; r0-r3, ip (r12), lr and the flags are not.
@@ -302,6 +314,11 @@ condition c = case c of
 negative :: Expr w -> B
 negative e = withKnown (widthOf e) (Rel Lt e (cnst 0))
 
+-- | SDIV: the quotients that C does not define (and the IR gives no value)
+-- are 0 by 0, where the CPU is not told to trap, and the one of 2^32 wrapped.
+quotient :: E -> E -> E
+quotient a b = Sel (isZero b) (k32 0) (Sel (Rel Eq b (k32 0xFFFFFFFF)) (Bin Sub (k32 0) a) (Bin SDiv a b))
+
 isZero :: E -> B
 isZero e = Rel Eq e (k32 0)
 
@@ -477,8 +494,8 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   (Mn.Smull, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Mul (SExt (rE rn)) (SExt (rE rm)))
   (Mn.Umlal, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Add (pair lo hi) (Bin Mul (ZExt (rE rn)) (ZExt (rE rm))))
   (Mn.Smlal, [C.Reg lo, C.Reg hi, C.Reg rn, C.Reg rm]) -> long lo hi (Bin Add (pair lo hi) (Bin Mul (SExt (rE rn)) (SExt (rE rm))))
-  (Mn.Sdiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (Bin SDiv (rE rn) (rE rm))]
-  (Mn.Udiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (Bin UDiv (rE rn) (rE rm))]
+  (Mn.Sdiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (quotient (rE rn) (rE rm))]
+  (Mn.Udiv, [C.Reg rd, C.Reg rn, C.Reg rm]) -> [Set (r32 rd) (Sel (isZero (rE rm)) (k32 0) (Bin UDiv (rE rn) (rE rm)))]
 
   -- compares --------------------------------------------------------------
   (Mn.Cmp, [C.Reg rn, o]) -> compareFlags (rE rn) (val o)
@@ -827,3 +844,24 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
           acc = if isLoad then loads b at' else [ Store a (val (C.Reg x)) | (x, a) <- at' ]
       in if isLoad && "pc" `elem` rs then todo ++ [Ret]
          else acc ++ [Set (r32 b) (if after < 0 then Bin Sub (rE b) (k32 (negate after)) else Bin Add (rE b) (k32 after)) | wb]
+
+-- | The start of a replacement whose callers keep caller-save registers
+-- across the call: it saves them, calls the function and puts them back. And
+-- its name. (r12 holds the flags; lr comes back as it was in any case.)
+keeping :: [String] -> String -> ([String], String)
+keeping [] f = ([], f)
+keeping rs f = (ls, k)
+  where
+    k = "kept_" ++ f
+    flags = any ("cc." `isPrefixOf`) rs
+    saved = [ r | r <- ["r0", "r1", "r2", "r3", "r12"], r `elem` rs || (flags && r == "r12") ] ++ ["lr"]
+    list = "{" ++ intercalate ", " saved ++ "}"
+    pad = odd (length saved)
+    ls = [".section .text." ++ k ++ ",\"ax\",%progbits", ".globl " ++ k, ".type " ++ k ++ ",%function", k ++ ":"]
+         ++ [ "mrs r12, apsr" | flags ] ++ ["push " ++ list] ++ [ "sub sp, sp, #4" | pad ]
+         ++ ["bl " ++ f] ++ [ "add sp, sp, #4" | pad ] ++ ["pop " ++ list] ++ [ "msr apsr_nzcvq, r12" | flags ] ++ ["bx lr"]
+
+-- | Can 'keeping' keep them?
+keepable :: [String] -> Bool
+keepable rs = all (\r -> r `elem` ["r0", "r1", "r2", "r3", "r12", "lr"] || "cc." `isPrefixOf` r) rs
+              && not ("r12" `elem` rs && any ("cc." `isPrefixOf`) rs)

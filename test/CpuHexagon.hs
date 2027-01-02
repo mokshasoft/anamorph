@@ -25,7 +25,7 @@ module CpuHexagon
   ) where
 
 import           Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
-import           Data.List (intercalate, isInfixOf, nub)
+import           Data.List (intercalate, isInfixOf, isPrefixOf, nub)
 import qualified Data.Map.Strict as M
 import           Data.Maybe (isNothing)
 import qualified Data.Set as S
@@ -396,7 +396,7 @@ genCase = do
 genPacket :: Gen ([Word32], Packet)
 genPacket = do
   n <- frequency [(3, pure 1), (4, pure 2), (2, pure 3)]
-  insns <- vectorOf n genInsn
+  insns <- frequency [(5, vectorOf n genInsn), (1, samePlace)]
   dup <- frequency [(4, pure Nothing), (1, Just <$> genDuplex)]
   let ws0 = take 4 (concat insns ++ maybe [] pure dup)
       ws = [ parse k w | (k, w) <- zip [0 ..] ws0 ]
@@ -413,8 +413,27 @@ genPacket = do
       and [ even (fieldOf w (spRuns sp)) | sp <- rSpecs (rowOf (iOp x)), spKind sp `elem` [KReg "DoubleRegs", KReg "CtrRegs64"] ]
     evenPairs _ = True
     fieldOf w runs = sum [ toInteger ((w `shiftR` ib) .&. (1 `shiftL` len - 1)) `shiftL` vb | (ib, len, vb) <- runs ]
-    genInsn = do
-      op <- elements candidates
+    genInsn = genOf candidates
+    -- two accesses at or beside one address, a store among them: which
+    -- comes first is seen only so
+    samePlace = do
+      a <- genOf storesAt
+      b <- genOf accessesAt
+      swapped <- choose (False, True)
+      base <- choose (0, 27 :: Integer)
+      offs <- vectorOf 2 (frequency [(3, pure 0), (1, pure 1)])
+      pure (zipWith (at base) offs (if swapped then [b, a] else [a, b]))
+    accessesAt = [ op | op <- candidates, "($Rs32+#$Ii" `isInfixOf` rAsm (rowOf op), "mem" `isInfixOf` rAsm (rowOf op) ]
+    storesAt = [ op | op <- accessesAt, "mem" `isPrefixOf` dropIf (rAsm (rowOf op)) ]
+    dropIf t = if "if" `isPrefixOf` t then drop 2 (dropWhile (/= ')') t) else t
+    at base off ws = case packetOf [ w .|. 0xC000 | w <- take 1 (reverse ws) ] of
+      Just p | (_, Single x) : _ <- pkWords p ->
+        [ foldl (\acc sp -> field (spRuns sp) (if take 2 (spName sp) == "Rs" then base else off) acc) w
+            [ sp | sp <- rSpecs (rowOf (iOp x)), take 2 (spName sp) `elem` ["Rs", "Ii"] ]
+        | w <- take 1 (reverse ws) ]
+      _ -> ws
+    genOf ops = do
+      op <- elements ops
       let r = rowOf op
       bits <- choose (0, 0xffffffff :: Integer)
       let w = rValue r .|. (fromInteger bits .&. complement (rMask r))
@@ -436,14 +455,17 @@ aimJumps ws = case packetOf ws of
     go p = mapM $ \(k, w) -> case snd (pkWords p !! min k (length (pkWords p) - 1)) of
       Single x | k < length (pkWords p), Just sp <- branchSpec (iOp x), not (iExtended x) -> do
         t <- elements [exitA, exitB]
-        pure (encode (spRuns sp) (toInteger t - toInteger codeBase) w)
+        pure (field (spRuns sp) (toInteger t - toInteger codeBase) w)
       _ -> pure w
     branchSpec op = case [ s | s <- rSpecs (rowOf op), spKind s == KBranch ] of
       s : _ -> Just s
       [] -> Nothing
-    encode runs v w = foldl (\acc (ib, len, vb) ->
-                         let m = (1 `shiftL` len - 1) `shiftL` ib :: Word32
-                         in (acc .&. complement m) .|. ((fromInteger (v `shiftR` vb) `shiftL` ib) .&. m)) w runs
+
+-- | A field of a word, set.
+field :: [(Int, Int, Int)] -> Integer -> Word32 -> Word32
+field runs v w = foldl (\acc (ib, len, vb) ->
+                     let m = (1 `shiftL` len - 1) `shiftL` ib :: Word32
+                     in (acc .&. complement m) .|. ((fromInteger (v `shiftR` vb) `shiftL` ib) .&. m)) w runs
 
 -- | The registers of a memory operand, set so that it points into the data
 -- area (to the target), its index small.
@@ -591,6 +613,8 @@ bits r
   | take 4 r == "tmp1" && take 5 r == "tmp1_" = 1
   | take 5 r == "tmp8_" = 8
   | take 6 r == "tmp64_" = 64
+  -- (the one access of an instruction, "Disasm.IR.Typed.Access")
+  | take 6 r `elem` ["loaded", "stored"], [(n, _)] <- reads (drop 6 r) = n
   | otherwise = 32
 
 -- | A single NaN's bits (the CPU's NaN of a double has them in both halves).
@@ -637,25 +661,9 @@ regInit c r = M.findWithDefault 0 r m
 propCpu :: IO FilePath -> Property
 propCpu getExe = forAllShow (vectorOf 300 genCase) (const "a batch of 300") $ \cs -> ioProperty $ do
   exe <- getExe
-  -- One packet from a given state has one outcome. So what differs must
-  -- differ again in a new machine, run alone.
-  let attempt = do
-        outs <- runOracle exe cs
-        let verdicts = zip cs (zipWith judge cs outs)
-        pure (verdicts, [ (c, why) | (c, Differ why) <- verdicts ])
-  (verdicts, bad) <- attempt
-  -- (alone: qemu keeps some state of a packet that faulted into the next)
-  again <- fmap concat $ mapM (\(c, _) -> do
-             outs <- runOracle exe [c]
-             pure [ (c, why) | Differ why <- [judge c (head outs)] ]) bad
-  let tags = [ tag v | (_, v) <- verdicts ]
-  -- what differed once: whether the packet before it, run with it, makes
-  -- it differ again (some state the machine kept between them)
-  after <- mapM (\(c, why) -> do
-             let prev = [ p | (p, q) <- zip cs (drop 1 cs), cName q == cName c, cWords q == cWords c, cSeed q == cSeed c ]
-             outs <- mapM (\p -> (,) p . last <$> (take 2 <$> runOracle exe [p, c])) (take 1 prev)
-             pure (take 100 why ++ concat [ "\n  after " ++ show p | (p, o) <- outs, Differ _ <- [judge c o] ])) (take 3 bad)
-  pure $ tabulate "outcome" tags $ case again of
-    [] -> tabulate "differed once, not again" after (property True)
-    _ -> counterexample (show (length again) ++ " of " ++ show (length cs) ++ " differ:\n"
-                         ++ unlines [ show c ++ "\n  " ++ why | (c, why) <- take 6 again ]) False
+  outs <- runOracle exe cs
+  let verdicts = zip cs (zipWith judge cs outs)
+      bad = [ (c, why) | (c, Differ why) <- verdicts ]
+  pure $ tabulate "outcome" [ tag v | (_, v) <- verdicts ]
+       $ counterexample (show (length bad) ++ " of " ++ show (length cs) ++ " differ:\n"
+                         ++ unlines [ show c ++ "\n  " ++ why | (c, why) <- take 6 bad ]) (null bad)

@@ -16,6 +16,9 @@ module Disasm.Decompile.Frame
   , isStackArg
   , slotName
   , slotPlain
+  , Cell(..)
+  , cellsOf
+  , laidOut
   , stackArg
   , stackResults
   ) where
@@ -30,7 +33,7 @@ import qualified Anamorph.IR.Expr as AE (Expr(MemE), Reg(MkReg, regName), W(W16,
 import qualified Anamorph.IR.Stmt as US (Block(bStart, bStmts, bTerm), namesE, succsOf)
 import           Data.List (nub, sort, sortOn, tails)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
+import           Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import qualified Data.Set as S
 import           Data.Type.Equality ((:~:)(Refl), testEquality)
 import           Data.Word (Word64)
@@ -52,8 +55,8 @@ import           Disasm.Decompile.Flow
 import           Disasm.IR
   ( Control(Declared)
   , RegModel
-        ( rmArgRegs, rmCallerSave, rmCallPush, rmControl, rmLinkReg, rmRareRets, rmRegs, rmRetRegs,
-          rmSP, rmStackDown, rmVirtual )
+        ( rmAddrBits, rmArgRegs, rmCallerSave, rmCallPush, rmControl, rmLinkReg, rmRareRets,
+          rmRegs, rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , callClobbers
   , callPushes
   , rmOverlaps
@@ -167,6 +170,69 @@ slotPlain b = b { bStmts = map st (bStmts b), bTerm = case bTerm b of { TTRet as
 
 isStackArg :: String -> Bool
 isStackArg = (== "stk.") . take 4
+
+-- | One of the C's parameters on the stack: where it starts, its size in
+-- bits, and the slots it has something of.
+data Cell = Cell
+  { clAt    :: !Integer
+  , clBits  :: !Int
+  , clSlots :: [(Integer, Int)]
+  } deriving (Eq, Show)
+
+-- | The C's parameters on the stack, for the slots a function reads. C
+-- counts its parameters and machine code has them at places, so where the
+-- stack grows down every word from the first to the last read is one: a
+-- word nobody reads too, and one that is read in two parts. (64 bits are
+-- one parameter on a 32-bit machine where C would put one there, and
+-- nothing else reads a part of it; else they are two words, in memory the
+-- same.) Where it grows up no order is known that the compilers keep: each
+-- slot is one.
+cellsOf :: RegModel -> [(Integer, Int)] -> [Cell]
+cellsOf rm slots
+  | rmStackDown rm = go (rmCallPush rm)
+  | otherwise      = [ Cell c n [(c, n)] | (c, n) <- slots ]
+  where
+    word = rmAddrBits rm
+    bytes n = toInteger n `div` 8
+    end = maximum (0 : [ c + bytes n | (c, n) <- slots ])
+    at p n = [ s | s@(c, k) <- slots, c < p + bytes n, p < c + bytes k ]
+    go p
+      | p >= end = []
+      | (p, 64) `elem` slots, p `mod` 8 == 0, length (at p 64) == 1 = Cell p 64 [(p, 64)] : go (p + 8)
+      | otherwise = Cell p word (at p word) : go (p + bytes word)
+
+-- | A call's stack arguments as the C's parameters ('cellsOf'): of the
+-- callee's, or through a pointer of those of all it may be.
+laidOut :: RegModel -> (Integer -> Maybe [(Integer, Int)]) -> Stmt -> Stmt
+laidOut rm slotsAt s = case s of
+  Call t c as rs | rmStackDown rm, stack@(_ : _) <- [ a | a@(Arg r _) <- as, isStackArg (regName r) ] ->
+    let given = [ ((k, bitsW (regW r)), a) | a@(Arg r _) <- stack, Just k <- [M.lookup (regName r) places] ]
+        slots = case t of { Const g | Just own <- slotsAt g -> own; _ -> map fst given }
+        places = M.fromList [ (stackArg (slotName rm k), k) | k <- [0 .. 4096] ]
+    in if length given /= length stack then s
+       else Call t c ([ a | a@(Arg r _) <- as, not (isStackArg (regName r)) ] ++ mapMaybe (passed given) (cellsOf rm slots)) rs
+  _ -> s
+  where
+    passed given (Cell p n slots) = case [ a | (x, a) <- given, [x] == slots, fst x == p ] of
+      [a] -> Just a
+      _   -> do
+        SomeW w <- someW n
+        let parts = pieces S.empty (sortOn (\((c, k), _) -> (negate k, c)) [ g | g@((c, k), _) <- given, c < p + bytes n, p < c + bytes k ])
+            part ((c, _), Arg _ e)
+              | c <= p    = resize w (if c == p then e else Shift Shr e (places8 (p - c)))
+              | otherwise = Shift Shl (resize w e) (places8 (c - p))
+            zero = withKnown w (cnst 0)
+        pure (Arg (Reg (stackArg (slotName rm p)) w) (if null parts then zero else foldr1 (Bin Or) (map part parts)))
+      where
+        -- (not those whose bytes another one has)
+        pieces _ [] = []
+        pieces have (x@((c, k), _) : xs)
+          | mine `S.isSubsetOf` have = pieces have xs
+          | otherwise                = x : pieces (S.union have mine) xs
+          where mine = S.fromList [max c p .. min (c + bytes k) (p + bytes n) - 1]
+    bytes k = toInteger k `div` 8
+    places8 :: Integer -> Expr 'W8
+    places8 k = cnst (8 * k)
 
 -- | What a function does with its caller's stack: offsets from its own entry
 -- stack pointer, and sizes in bits.
@@ -318,7 +384,14 @@ framePassR shared reached onShared raw rets rm unitBits onStack leaves entry bs0
           Nothing -> go m w
           Just b  -> case foldl (\st x -> st >>= \st' -> spStep st' x) (Just (m M.! a)) (bStmts b) of
             Nothing -> Left "stack pointer not a constant offset"
+            Just (o, _) | o /= 0, jumpsOut b -> Left "a jump to an address not known, with the stack frame still there (a jump table?)"
             Just st -> push m w st (succsOf (bTerm b))
+        -- A jump through a register is lifted as a tail call. A function
+        -- gives up its frame before one: with the frame still there, it is
+        -- a jump within the function.
+        jumpsOut b = case (bTerm b, reverse (bStmts b)) of
+          (TTRet _, Call t _ _ _ : _) -> case t of { Const _ -> False; _ -> True }
+          _ -> False
         push m w _ [] = go m w
         push m w st@(o, fr) (x : xs) = case M.lookup x m of
           Nothing -> push (M.insert x st m) (w ++ [x]) st xs

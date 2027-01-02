@@ -84,10 +84,12 @@ import           Disasm.Decompile.CFG
   , ttermExprs
   )
 import           Disasm.IR
-  ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmViews, rmVirtual)
+  ( RegModel(rmArgOrder, rmFloatReg, rmRareArgs, rmRegs, rmSP, rmViews, rmVirtual)
   , atDevice
+  , byLink
   , callClobbers
   , keptNames
+  , linked
   , rmCallerSave
   , rmIO
   , rmOverlaps
@@ -107,7 +109,7 @@ import           Disasm.IR.Typed
   , Reg(regName, regW)
   , SomeExpr(SomeExpr)
   , SomeReg(SomeReg)
-  , Stmt(Call, Set)
+  , Stmt(Call, Set, Store)
   , children
   , cnst
   , eqE
@@ -166,9 +168,9 @@ simplifyStmt s = case s of
 -- the caller wrote and has not read since: the value is for the callee. (A
 -- flag computed from it is no reader: a 64-bit sum takes the carry of its
 -- low half.)
-annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> (Word64 -> [(String, Integer)]) -> [TBlock] -> [TBlock]
-annotateCalls rm params clobbers leaves bs =
-  [ b { bStmts = concat [ ann (rs ++ fs) s : modesAfter s | (rs, (fs, s)) <- zip (leftForCall rm bs b) (floatsSet rm bs b) ] } | b <- bs ]
+annotateCalls :: RegModel -> (Word64 -> Maybe [String]) -> (Word64 -> Maybe [String]) -> (Word64 -> [(String, Integer)]) -> (Word64 -> [String]) -> [TBlock] -> [TBlock]
+annotateCalls rm params clobbers leaves rets bs =
+  [ b { bStmts = concat [ ann (rs ++ fs) s : modesAfter s | (rs, (fs, s)) <- zip (leftForCall rm rets bs b) (floatsSet rm bs b) ] } | b <- bs ]
   where
     ann fs s = case s of
       Call t c _ res ->
@@ -177,7 +179,7 @@ annotateCalls rm params clobbers leaves bs =
               _ -> [ r | r <- usualArgs rm, not (any (\w -> w /= r && r `elem` rmParts rm w) (usualArgs rm)) ] ++ fs
             c' = case (t, c) of
               (Const g, Std _) | Just cs <- clobbers (fromInteger g) ->
-                Std [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ]
+                Std ([ byLink | linked c ] ++ [ someRegOf rm r | r <- rmCallerSave rm, r `notElem` cs ])
               _ -> c
         in Call t c' [ Arg r (RegE r) | n <- rs, SomeReg r <- [someRegOf rm n] ] res
       _ -> s
@@ -187,9 +189,10 @@ annotateCalls rm params clobbers leaves bs =
       _ -> []
 
 -- | For each statement of the block, the rare argument registers written
--- (somewhere on the way there since the last call) and not read since.
-leftForCall :: RegModel -> [TBlock] -> TBlock -> [[String]]
-leftForCall rm bs
+-- (somewhere on the way there since the last call, or by that call: given
+-- what each function returns) and not read since.
+leftForCall :: RegModel -> (Word64 -> [String]) -> [TBlock] -> TBlock -> [[String]]
+leftForCall rm rets bs
   | null rare = \b -> [ [] | _ <- bStmts b ]
   | otherwise = \b -> [ filter (`S.member` k) rare | k <- scanl after (M.findWithDefault S.empty (bStart b) ins) (bStmts b) ]
   where
@@ -200,6 +203,7 @@ leftForCall rm bs
                    [ (t, foldl after (M.findWithDefault S.empty (bStart b) m) (bStmts b)) | b <- bs, t <- succsOf (bTerm b) ]
     after k s = case s of
       Set r _ -> S.union (S.fromList [ x | x <- rare, regName r `elem` rmOverlaps rm x ]) (unread s k)
+      Call (Const g) _ _ _ -> S.fromList [ x | x <- rare, r <- rets (fromInteger g), r `elem` rmOverlaps rm x ]
       Call {} -> S.empty
       _       -> unread s k
     unread s = case s of
@@ -207,6 +211,8 @@ leftForCall rm bs
       -- (a copy of all of it keeps it for later: it is still what was set
       -- for the call, as a 64-bit argument's low half in P)
       Set _ (RegE r) | regName r `elem` rare -> id
+      -- (nor is keeping it in the frame)
+      Store a (RegE r) | regName r `elem` rare, or [ Just (regName x) == rmSP rm | SomeReg x <- regsOf a ] -> id
       _ -> S.filter (\x -> not (any ((`elem` rmOverlaps rm x) . someName) (stmtReads s)))
 
 -- | The block's statements, each with the float argument registers set when

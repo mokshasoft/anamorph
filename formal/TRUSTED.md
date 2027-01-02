@@ -46,7 +46,11 @@ the library; there is none. Each entry says how it is tested.
   the printer of expressions, assignments, stores and tests (`C.PrintE`,
   `C.PrintS`). The lifters, the analyses, the structurer itself, and the
   rest of the printing (calls, returns, floats, declarations) are tested by
-  the round trips and the property tests, not proved.
+  the round trips and the property tests, not proved. Of calls, trusted so:
+  which word of the stack is which of C's parameters (`Frame.hs`'s
+  `cellsOf`, `laidOut`), and which functions may be called through a
+  pointer (`Addressed.hs`): one with several results that is, and is not
+  seen to be, is called wrong with nothing said.
 - **No theorem from the lifted program to the printed C.** The passes'
   (`Flow.Pipeline.FrameWhole`) is of a program, the check's
   (`C.Check.Sound`) and the printer's (`C.PrintS.Run`) of a function, and
@@ -179,6 +183,10 @@ parameter of the module whose theorem needs it.
   result is read from a register the call changes and set in a variable
   over no mode the convention fixes at calls. Of the models' conventions,
   not checked as the code runs (a convention checker would).
+  A C28x helper called by FFC, which has no convention of C's, is given the
+  usual one where its code, and that of what it calls, writes no register
+  that one keeps (`Program.hs`'s `helpersOf`, `asUsual`): computed from the
+  lifted code, not proved. Tested by `run_c28x.py --ffc`.
 - **The configurations agree** (`Links`, `pcMachine pc ≡ lcMachine cfg`): the
   register model's overlaps, parts, splits and registers are the same in the
   propagation's configuration and the liveness's. A virtual register's write

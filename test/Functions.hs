@@ -12,6 +12,7 @@ module Functions
 import           Data.Either (isLeft)
 import           Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as M
+import           Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import           Data.Word (Word16, Word64)
 import           Disasm.Core (Image(Image, imgRead, imgSpans), Isa(isaSem), Semantics(semRegs))
@@ -25,6 +26,7 @@ import           Disasm.Decompile
   , functionsOf
   , prText
   )
+import           Disasm.Decompile.Addressed (addressed)
 import           Disasm.Decompile.Bridge (blockU)
 import           Disasm.Decompile.CFG (BlockOf(Block), TBlock, TTerm(TTIf, TTRet))
 import           Disasm.Decompile.Flow (widthsOneOf)
@@ -225,6 +227,17 @@ functionTests = testGroup "whole functions"
     check "a call through a pointer passes the program's stack arguments" 0
       [[0xB500, 0xB083, 0x9300, 0x4798, 0xB003, 0xBD00]]
       ["))r3)(r0, r1, r2, r3);"] ["sp0"]
+  , -- the address of a function: nowhere; in data; made by movw and movt; by
+    -- adding pc to a literal, forward and back; in a call only
+    testProperty "a function whose address is a value may be called through a pointer" $ once $
+      let used i fs = not (S.null (addressed isa (fromMaybe (error "no semantics") (isaSem isa)) (S.fromList [at3 0, at3 1]) (image fs) (S.fromList [at3 i])))
+      in [ used 1 [[0x4770], [0x4770]]
+         , used 1 [[0x4770], [0x4770], [0x0041, 0x0800]]
+         , used 1 [[0xF240, 0x0341, 0xF6C0, 0x0300, 0x4718], [0x4770]]
+         , used 1 [[0x4B01, 0x447B, 0x4718, 0xBF00, 0x003B, 0x0000], [0x4770]]
+         , used 0 [[0x4770], [0x4B01, 0x447B, 0x4718, 0xBF00, 0xFFBB, 0xFFFF]]
+         , used 1 [[0xB508, 0xF000, 0xF81D, 0xBD08], [0x4770]] ]
+         === [False, True, True, True, True, False]
   , -- push {r4,lr}; ldr r3,=f1|1; blx r3; pop {r4,pc} | movs r0,#1; bx lr | ldr r0,[sp]; bx lr
     check "a call through a register that holds a function has that one's arguments" 0
       [[0xB510, 0x4B01, 0x4798, 0xBD10, 0x0041, 0x0800], [0x2001, 0x4770], [0x9800, 0x4770]]
@@ -235,7 +248,10 @@ functionTests = testGroup "whole functions"
       [[0x4A06, 0x0041, 0x1889, 0x780B, 0x7849, 0x185B, 0x4A04, 0x7811, 0x7111, 0x8811, 0x0A08, 0x18C0, 0x4770, 0xBF00, 0x0101, 0x2000, 0x0200, 0x2000]]
       ["#define rec_20000101 ", "].f1"] ["rec_20000101[0x"]
   , -- b T; B: adds r1,#1; T: cmp r1,r0; blt B; mov r0,r1; bx lr
-    check "a loop entered at its test is a while" 0 [[0xE000, 0x3101, 0x4281, 0xDBFC, 0x4608, 0x4770]]
+    -- lsls r0,#25; lsrs r0,#24; bx lr  and  lsls r0,#1; lsrs r0,#16; bx lr
+    check "two shifts that lose bits are one and a mask" 0 [[0x0640, 0x0E00, 0x4770]] ["(r0 << 1) & 0xff"] [">>"]
+  , check "and where the second is the longer" 0 [[0x0040, 0x0C00, 0x4770]] ["(r0 >> 0xf) & 0xffff"] ["<<"]
+  , check "a loop entered at its test is a while" 0 [[0xE000, 0x3101, 0x4281, 0xDBFC, 0x4608, 0x4770]]
       ["while ("] ["goto", "for (;;)"]
   , -- cmp r0,#2; bne E; L: cmp r1,#9; bge X; adds r1,#1; b L; E: adds r1,#5; X: mov r0,r1; bx lr
     check "an arm that ends in a loop keeps its else" 0
@@ -405,8 +421,8 @@ functionTests = testGroup "whole functions"
           skipped s = either error id (setSkip True s n0)
       in conjoin
         -- (the variables of a function without a name last, and with a skipped one off the list)
-        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "step:r0", "sub_8000080", "sub_8000080:r0"]
-        , names (skipped "sub_8000080") Name Nothing === ["g_20000200", "sample:r0", "step:r0"]
+        [ names n0 Name Nothing === ["g_20000200", "sample:r0", "sample:r0_2", "step:r0", "step:r0_2", "sub_8000080", "sub_8000080:r0"]
+        , names (skipped "sub_8000080") Name Nothing === ["g_20000200", "sample:r0", "sample:r0_2", "step:r0", "step:r0_2"]
         , names n0 File Nothing === ["samples", "sub_8000080"], names n0 File (Just "pid") === []
         , names (moduleNotes []) File Nothing === ["sample", "step", "sub_8000080"]
         , names (skipped "sub_8000080") Comment Nothing === names n0 Comment Nothing `without` "sub_8000080"

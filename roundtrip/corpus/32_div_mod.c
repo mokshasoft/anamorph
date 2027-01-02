@@ -65,3 +65,42 @@ uint32_t t_udiv_var(uint32_t num, uint16_t den, uint8_t den8)
     q2 = (num % den) / den8;
     return q1 + (q2 << 16);
 }
+
+/* what C leaves undefined and ARM's instructions do not: by 0, and the one
+ * quotient that does not fit */
+#ifdef __ARM_FEATURE_IDIV
+static uint32_t udiv(uint32_t a, uint32_t b)
+{
+    uint32_t q;
+    __asm__("udiv %0, %1, %2" : "=r"(q) : "r"(a), "r"(b));
+    return q;
+}
+
+static int32_t sdiv(int32_t a, int32_t b)
+{
+    int32_t q;
+    __asm__("sdiv %0, %1, %2" : "=r"(q) : "r"(a), "r"(b));
+    return q;
+}
+#else
+static uint32_t udiv(uint32_t a, uint32_t b)
+{
+    return b == 0 ? 0 : a / b;
+}
+
+static int32_t sdiv(int32_t a, int32_t b)
+{
+    return b == 0 ? 0 : b == -1 ? (int32_t)(0u - (uint32_t)a) : a / b;
+}
+#endif
+
+int32_t t_div_any(int32_t a, int32_t b)
+{
+    uint32_t q = udiv((uint32_t)a, (uint32_t)b & 3u);
+    int32_t s = sdiv(a, b % 3);
+    /* (a compiler that took b for not 0, having divided by it, would drop
+     * this) */
+    if (b % 3 == 0)
+        s += 77;
+    return (int32_t)((uint32_t)s * 3u + q + (uint32_t)sdiv(INT32_MIN, b % 3));
+}

@@ -6,7 +6,7 @@ function in turn is replaced by its own decompiled C (anamorph replace), and
 the program must do as before. What is refused is counted, with the reason.
 
 Usage (in the flake's shell):
-    replace.py [--arch x86|arm] [--cc gcc,clang] [--opt O0,O2] [--jobs N] [files...]
+    replace.py [--arch x86|arm|a32|hexagon] [--cc gcc,clang] [--opt O0,O2] [--jobs N] [files...]
     replace.py --arch c28x DIRS...     what run_c28x.py left in its --out
 
 Nothing runs a C28x program. There all functions are replaced, in one image,
@@ -191,16 +191,18 @@ def main():
     tool = rt.find_decompiler()
     os.makedirs(a.out, exist_ok=True)
     if a.arch == 'c28x':
+        # (run_c28x.py --ffc leaves out the programs that do not divide)
+        there = [d for d in a.files if os.path.exists(os.path.join(d, 'ref.bin'))]
         with cf.ThreadPoolExecutor(a.jobs) as ex:
-            report([r for rs in ex.map(lambda d: one_c28x(d, a.out, tool), a.files) for r in rs], a.out)
+            report([r for rs in ex.map(lambda d: one_c28x(d, a.out, tool), there) for r in rs], a.out)
     arch = rt.ARCHS[a.arch]
     arch.cflags = [*arch.cflags, '-DRT_SPACE']
     files = a.files or rt.corpus('') + rt.corpus(a.arch)
-    if a.arch == 'arm':
+    if a.arch in ('arm', 'a32'):
         files = [f for f in files if not rt.needs_floats(open(f).read())]
     results = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        futs = [ex.submit(one, arch, f, cc, o, a.out, tool, a.vectors) for f in files for cc in a.cc.split(',') for o in a.opt.split(',')]
+        futs = [ex.submit(one, arch, f, cc, o, a.out, tool, a.vectors) for f in files for cc in a.cc.split(',') if cc in arch.compilers for o in a.opt.split(',')]
         for fu in cf.as_completed(futs):
             results += fu.result()
     report(results, a.out)

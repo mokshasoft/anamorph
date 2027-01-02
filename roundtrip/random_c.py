@@ -3,9 +3,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Random C programs for the round trips (run.py, run_c28x.py).
 
-    random_c.py --out DIR [--seed N] [--count N]
+    random_c.py --out DIR [--seed N] [--count N] [--pointers]
 
 writes DIR/rN.c, DIR/rN+1.c, ... The same seed gives the same program.
+With --pointers a program is made to call through pointers: always a table
+of functions, with up to ten parameters, called often, and given what
+another call returns.
 
 Every program has one meaning whatever the compiler and the size of int
 (16 bits on the C28x), as run_c28x.py compares with the source run on the
@@ -50,8 +53,9 @@ class Func:
 
 
 class Program:
-    def __init__(self, seed):
+    def __init__(self, seed, pointers=False):
         self.r = random.Random(seed)
+        self.via = pointers
         r = self.r
         self.seed = seed
         self.fields = [(self.type(), f'f{i}') for i in range(r.randint(2, 6))]
@@ -172,6 +176,8 @@ class Program:
 
     def call(self, times):
         r = self.r
+        if self.via and self.table and r.random() < 0.6:
+            return self.handed(times)
         able = [f for f in self.funcs if (f.cost + 2) * times + self.cost < BUDGET]
         if not able:
             return None
@@ -198,10 +204,37 @@ class Program:
         t, p = self.place(0)
         return [f'{{ {f.ret} y = {e}; {p} = {"" if t == f.ret else f"({t})"}y; }}']
 
+    def handed(self, times):
+        """A call through the table, one of its arguments what another call
+        returns. (What else the statement reads is no memory: it is open
+        whether that call is made before.)"""
+        r = self.r
+        table = [f for f in self.funcs if f.name in self.table[1]]
+        inner = [f for f in self.funcs if f.ret != 'void' and not any(t.endswith('*') for t in f.params)]
+        f = r.choice(inner)
+        cost = (max(g.cost for g in table) + f.cost + 4) * times
+        if self.cost + cost > BUDGET:
+            return None
+        self.cost += cost
+
+        def own(t):
+            like = [(u, n) for u, n in self.locals]
+            if not like or r.random() < 0.2:
+                return literal(r, t)
+            u, n = r.choice(like)
+            return n if u == t else f'({t}){n}'
+        to = table[0]
+        given = r.randrange(len(to.params))
+        args = [own(t) for t in to.params]
+        call = f'{f.name}({", ".join(own(t) for t in f.params)})'
+        args[given] = call if f.ret == to.params[given] else f'({to.params[given]}){call}'
+        t, p = self.place(0)
+        return [f'{{ {to.ret} y = {self.table[0]}[({own("uint16_t")}) & {len(table) - 1}u]({", ".join(args)}); {p} = {"" if t == to.ret else f"({t})"}y; }}']
+
     def simple(self, times):
         r = self.r
         self.cost += times
-        if r.random() < 0.25:
+        if r.random() < (0.5 if self.via else 0.25):
             c = self.call(times)
             if c:
                 return c
@@ -301,6 +334,8 @@ class Program:
         body = first
         for _ in range(r.randint(2, 6)):
             body += self.stmt(3, 1, False)
+        if self.via and self.table and not static:
+            body += [line for _ in range(2) for line in self.handed(1) or []]
         body.append(self.ret_stmt())
         return Func(name, ret, params, self.cost + 5), [
             f'{"static " if static else ""}{ret} {name}({", ".join(shown) or "void"})', '{',
@@ -327,8 +362,8 @@ class Program:
             f, lines = self.function(f'h{i}', r.choice(['void', self.type(), self.type()]), params, r.random() < 0.5)
             out += self.reading(lines, table)
             self.funcs.append(f)
-        if r.random() < 0.5:
-            ret, params = self.type(), [self.type() for _ in range(r.randint(1, 4))]
+        if self.via or r.random() < 0.5:
+            ret, params = self.type(), [self.type() for _ in range(r.randint(1, 10 if self.via else 4))]
             names = []
             for i in range(r.choice([2, 4])):
                 f, lines = self.function(f'c{i}', ret, params, True)
@@ -357,11 +392,12 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--count', type=int, default=10)
+    ap.add_argument('--pointers', action='store_true', help='calls through pointers, with many arguments')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     for s in range(a.seed, a.seed + a.count):
         with open(os.path.join(a.out, f'r{s}.c'), 'w') as f:
-            f.write(Program(s).text())
+            f.write(Program(s, a.pointers).text())
 
 
 if __name__ == '__main__':

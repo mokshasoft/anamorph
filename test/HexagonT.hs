@@ -6,6 +6,7 @@
 module HexagonT (hexagonTests) where
 
 import           Data.Bits ((.&.), shiftR)
+import           Data.List (isInfixOf)
 import qualified Data.Set as S
 import           Data.Word (Word32, Word64)
 import           Disasm.Core
@@ -16,6 +17,7 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
+import           Disasm.Decompile (decompileFunc)
 import           Disasm.Decompile.CFG (BlockOf(bStart, bTerm), CfgStmt(succsOf), functionBlocks)
 import           Disasm.Decompile.Program (Program(pFuncs), buildProgram)
 import           Disasm.ISA.Hexagon (Pos(posLast, posPacket, posSlot), slot)
@@ -90,6 +92,29 @@ hexagonTests = testGroup "Hexagon decoder"
                         , 0x48a03fc0, 0x48b03fc0, 0x48c03fc0, 0x48003fc0, 0xfffffff0, 0xfffffff4, 0xfffffff8 ]
       in counterexample (unlines (map show bs)) $
            [ succsOf (bTerm b) | b <- bs, bStart b == 4 ] === [[0x18, 0x1c, 0x20]]
+  , testProperty "a loop with two ways through: an end on each goes back to its start" $ once $
+      -- { loop0(0x4,#3) }, 4: { if (p0) jump 0x14 }, { nop; nop }:endloop0,
+      -- { jumpr r31 }, 0x14: { nop; nop }:endloop0, { jumpr r31 }
+      let bs = blocksOf [0x6900c00b, 0x5c00c008, 0x7f008000, 0x7f00c000, 0x529fc000, 0x7f008000, 0x7f00c000, 0x529fc000]
+      in counterexample (unlines (map show bs)) $
+           length [ () | b <- bs, bStart b >= 8, 4 `elem` succsOf (bTerm b) ] === 2
+  , testProperty "a jump by a table whose address is made long before" $ once $
+      -- { r1 = add(pc,##0x44) }, nine nops, { r0 = memw(r1+r0<<#2) },
+      -- { r1 = add(r1,r0) }, { jumpr r1 }, three cases, the table at 0x44
+      let bs = blocksOf ([0x00004001, 0x6a49c201] ++ replicate 9 0x7f00c000 ++
+                         [ 0x3a81e000, 0xf301c001, 0x5281c000, 0x48a03fc0, 0x48b03fc0, 0x48c03fc0, 0xfffffff4, 0xfffffff8, 0xfffffffc ])
+      in counterexample (unlines (map show bs)) $
+           [ succsOf (bTerm b) | b <- bs, bStart b == 0 ] === [[0x38, 0x3c, 0x40]]
+  , testProperty "a table's address made long before, and another in its register: not known" $ once $
+      -- (as above, and after the jump { r1 = add(pc,##0x44) } at 0x38)
+      let bs = blocksOf ([0x00004001, 0x6a49c201] ++ replicate 9 0x7f00c000 ++
+                         [ 0x3a81e000, 0xf301c001, 0x5281c000, 0x00004001, 0x6a49c201, 0x48c03fc0, 0xfffffff4, 0xfffffffc ])
+      in counterexample (unlines (map show bs)) $
+           [ succsOf (bTerm b) | b <- bs, bStart b == 0 ] === [[]]
+  , testProperty "a jump to an address not known, its frame still there, is no tail call" $ once $
+      -- { allocframe(#0) }, { jumpr r4 }; and with { deallocframe } between
+      let says ws = fmap ("stack frame still there" `isInfixOf`) (decompileFunc Hexagon.isa (image ws) 0)
+      in says [0xa09dc000, 0x5284c000] === Right True .&&. says [0xa09dc000, 0x901ec01e, 0x5284c000] === Right False
   , testProperty "a loop's start is no function" $ once $
       -- { loop0(0x4,#3) }, 4: { call 0x14 }, { nop; nop }:endloop0,
       -- { jumpr r31 }, 0x14: { jumpr r31 }: sa0 holds 4, an address of

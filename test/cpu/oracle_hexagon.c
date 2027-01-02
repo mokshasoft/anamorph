@@ -35,6 +35,7 @@
 uint32_t st[34] __attribute__((aligned(8)));   /* r0-r27, p3:0, sa0, lc0, sa1, lc1 */
 uint32_t save[16] __attribute__((aligned(8)));  /* r16-r27, r29, r30:31 */
 uint32_t exitv;
+uint32_t scratch;
 
 void run_packet(void);
 void stub0(void), stub1(void), stub2(void), stub_end(void);
@@ -48,6 +49,10 @@ __asm__(
     "  { memd(r28+#0) = r17:16 }\n  { memd(r28+#8) = r19:18 }\n  { memd(r28+#16) = r21:20 }\n"
     "  { memd(r28+#24) = r23:22 }\n  { memd(r28+#32) = r25:24 }\n  { memd(r28+#40) = r27:26 }\n"
     "  { memw(r28+#48) = r29 }\n  { memd(r28+#56) = r31:30 }\n"
+    /* a conditional store that is done: of one that was not, in the packet
+     * before, qemu keeps a mark by which a later packet's store is not
+     * done either (bugs/qemu/hexagon-cancelled-store) */
+    "  { p0 = cmp.eq(r0,r0) }\n  { r28 = ##scratch }\n  { if (p0) memw(r28+#0) = r0 }\n"
     "  { r28 = ##st }\n"
     "  { r0 = memw(r28+#112) }\n  { p3:0 = r0 }\n"
     "  { r0 = memw(r28+#116) }\n  { sa0 = r0 }\n  { r0 = memw(r28+#120) }\n  { lc0 = r0 }\n"

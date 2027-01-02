@@ -24,7 +24,7 @@ import           Disasm.Decompile
   , functionsOf
   , ready
   )
-import           Disasm.Decompile.Place (replaceable)
+import           Disasm.Decompile.Place (Fit(ftKeeps), replaceable)
 import           Disasm.ISA.C28x (isa)
 import           Disasm.Image (Copy(Copy), withCopies)
 import           Disasm.Notes (noNotes)
@@ -46,13 +46,17 @@ image ws = Image { imgSpans = [(flash, 0x100)], imgRead = word }
 c28xFunctionTests :: TestTree
 c28xFunctionTests = testGroup "whole C28x functions"
     -- mov ph,@al; lcr 0x3d8020; xor al,@ph. There: movb al,#5
-  [ replacing "a function whose caller keeps a register across the call is not replaced by C"
+  [ replacing "a function whose caller keeps a register across the call is replaced with what saves it"
       [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0x20 (Just "keeps PH")
-  , replacing "nor is a function that calls one so" [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0 (Just "keeps PH")
+    -- (the caller itself, compiled, keeps its own)
+  , replacing "the function that keeps one across its call is" [(0, [0x2FA9, 0x767D, 0x8020, 0x70AA]), (0x20, [0x9A05])] 0 Nothing
   , replacing "one whose caller does not is" [(0, [0x767D, 0x8020]), (0x20, [0x9A05])] 0x20 Nothing
     -- mov al,*+xar6[0]: nobody calls it, and C passes no pointer in XAR6
   , replacing "a function that takes a value where C would not put it is not replaced" [(0, [0x92C6])] 0 (Just "where C would not put them")
   , replacing "one that takes it where C puts it is" [(0, [0x92C4])] 0 Nothing
+    -- FFC XAR7 to a helper that returns with LB *XAR7
+  , replacing "a function that calls a helper by the link register is" [(0, [0x00FD, 0x8020]), (0x20, [0x0205, 0x7620])] 0 Nothing
+  , replacing "but not if the helper changes a register that C keeps" [(0, [0x00FD, 0x8020]), (0x20, [0xD105, 0x0205, 0x7620])] 0 (Just "calling sub_3d8020")
   , check "POP RPC takes the return address from the stack, two words down" [0x0007]
       ["RPC = "] ["TODO", "SP?"]
   , check "POP DP:ST1: ST1 is the low word, DP the high" [0x7601]
@@ -218,12 +222,14 @@ c28xFunctionTests = testGroup "whole C28x functions"
   , check "CMPR 1 is AR0 above the current register" (compared 0x5619) ["ACC = 0;"] ["TODO", "if"]
   , check "CMPR 2 is AR0 below it" (compared 0x5618) ["ACC = 1;"] ["TODO", "if"]
     -- mov *++,al,eq
-  , check "a conditional move through *++ stores before the step" [0x77B4, 0x562A, 0x01B9] ["= XAR4;"] ["TODO", "arp", "XAR5"]
+  , check "a conditional move through *++ stores before the step" [0x77B4, 0x562A, 0x01B9] ["= (uint32_t)XAR4;"] ["TODO", "arp", "XAR5"]
     -- movb xar1,#k; movb xar6,#7; nop *ar6%++; movl acc,xar6
   , check "*AR6%++ goes on in the buffer" [0xD109, 0xBE07, 0x77BF, 0x06A6] ["XAR6 = 8;"] ["TODO"]
   , check "and back to its start at the end" [0xD107, 0xBE07, 0x77BF, 0x06A6] ["XAR6 = 0;"] ["TODO"]
   , check "NORM ACC,*++ counts in the current register" [0x0205, 0xD400, 0x77B4, 0xF61F, 0x565A, 0x92A4] ["ACC = 0x5000001c;"] ["TODO"]
     -- to the top 64K
+    -- addb sp,#18; movl p,xar4; movl *-sp[16],p; lcr *xar7; subb sp,#18
+  , check "P set and kept in the frame before a call through a pointer is its argument" [0xFE12, 0xA3A4, 0xA950, 0x3E67, 0xFE92] ["/*P*/"] ["TODO"]
   , check "XCALL" [0x56EF, 0x1234] ["sub_3f1234("] ["TODO"]
   , check "XB *AL" [0x5614] ["0x3f0000"] ["TODO"]
   , check "XRETC returns if the condition holds" [0x0200, 0x5200, 0x56F1, 0x0201] ["ACC = 0;"] ["TODO", "= 1"]
@@ -338,7 +344,8 @@ c28xFunctionTests = testGroup "whole C28x functions"
             (_, ps) <- decompileFrom (ready isa img prog) (frontOfReady isa img (ready isa img prog)) AsC isa img noNotes (functionsOf prog)
             replaceable isa (fromJust (isaSem isa)) prog (declaredPointers ps) [] img (flash + at)
       in counterexample (show got) $ case (refused, got) of
-           (Nothing, Right ()) -> True
+           (Nothing, Right f)  -> null (ftKeeps f)
+           (Just why, Right f) -> not (null (ftKeeps f)) && why `isInfixOf` ("keeps " ++ unwords (ftKeeps f))
            (Just why, Left e)  -> why `isInfixOf` e
            _                   -> False
     textOf parts = either id id (decompileFunc isa (image (laid parts)) flash)

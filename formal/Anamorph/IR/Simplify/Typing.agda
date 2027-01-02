@@ -637,8 +637,18 @@ mutual
   sShrShl-T f (sShrShl-1 _ x _ k n _) (tShift tx _) tn =
     ifT (ltI k 64 && ltI n 64 && leI (addI (bitsBound x) k) (bitsI (widthOf x)))
       (λ _ → ifT (leI n k) (λ _ → shift-t f Shl x (count (subI k n)) tx (count-t (subI k n)))
-                            (shift-t f Shr x (count (subI n k)) tx (count-t (subI n k)))) tn
+                            (shift-t f Shr x (count (subI n k)) tx (count-t (subI n k))))
+      (sShrShlMask-T f x k n tx tn)
   sShrShl-T f (sShrShl-2 _ _ _ _ eq) _ tn = back (_∶ _) eq tn
+
+  sShrShlMask-T : ∀ {w} f x k n {next} → x ∶ w → next ∶ w → sShrShlMask f x k n next ∶ w
+  sShrShlMask-T f x k n tx tn =
+    ifT (ltI k (bitsI (widthOf x)) && ltI n (bitsI (widthOf x)))
+      (λ _ → ifT (leI n k)
+        (λ _ → bin-t f And (shift f Shl x (count (subI k n))) (lowBits x n)
+                 (shift-t f Shl x (count (subI k n)) tx (count-t (subI k n))) (kOf-t (subI (pow2 (subI (bitsI (widthOf x)) n)) (+ 1)) tx))
+        (bin-t f And (shift f Shr x (count (subI n k))) (lowBits x n)
+                 (shift-t f Shr x (count (subI n k)) tx (count-t (subI n k))) (kOf-t (subI (pow2 (subI (bitsI (widthOf x)) n)) (+ 1)) tx))) tn
 
 rel-T : ∀ {w o a b} → rel-V o a b → a ∶ w → b ∶ w → rel o a b ∶ W1
 rel-T (rel-1 a b) ta tb = ifT (eqE a b && stable a) (λ _ → cnst-t W1 1) (tRel ta tb)

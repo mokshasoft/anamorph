@@ -83,3 +83,105 @@ uint32_t t_pointer(uint32_t a, uint32_t b)
     r += narrow[b & 1](b, a, 3, 4, (uint16_t)(a >> 3));
     return r + q[b & 3] + q[a & 3] * 3u;
 }
+
+/* (and with more: words, halves, a gap before 64 bits, and a slot that
+ * nobody reads) */
+NOINLINE uint32_t many(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h, uint32_t i)
+{
+    seen = c;
+    return a ^ (b + c) ^ (d + e * 3u) ^ (f * 5u) ^ (g * 7u) ^ (h * 11u) ^ (i * 13u);
+}
+
+NOINLINE uint32_t mixed(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint16_t g, uint64_t h, uint16_t i)
+{
+    seen = a;
+    return (a + b) ^ (c + d) ^ (e * 3u) ^ (f * 5u) ^ (g * 7u) ^ (uint32_t)(h >> 7) ^ (uint32_t)(h >> 40) ^ (i * 9u);
+}
+
+NOINLINE uint32_t unread(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h, uint32_t i)
+{
+    seen = d;
+    return (a - b) ^ (c - d) ^ (e * 3u) ^ (i * 5u);
+}
+
+/* (a slot of which only the upper half is read) */
+struct halfwords { uint16_t lo, hi; };
+
+NOINLINE uint32_t upper(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, struct halfwords g, uint32_t h)
+{
+    seen = b;
+    return (a ^ b) + (c ^ d) + (e ^ f) + g.hi * 3u + h * 5u;
+}
+
+uint32_t (*const halved[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, struct halfwords, uint32_t) = { upper, upper };
+uint32_t (*const more[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) = { many, unread };
+uint32_t (*const mix[2])(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint16_t, uint64_t, uint16_t) = { mixed, mixed };
+
+uint32_t t_more(uint32_t a, uint32_t b)
+{
+    return more[a & 1](a, b, a + b, a ^ b, a * 3u, b * 5u, a - b, a * b, b + 9u);
+}
+
+uint32_t t_mixed(uint32_t a, uint32_t b)
+{
+    return mix[a & 1](a, b, a + b, a ^ b, a * 3u, b * 5u, (uint16_t)a, ((uint64_t)a << 32) | b, (uint16_t)b) + a;
+}
+
+uint32_t t_halved(uint32_t a, uint32_t b)
+{
+    struct halfwords g = { (uint16_t)a, (uint16_t)(b >> 3) };
+    return halved[b & 1](a, b, a + b, a ^ b, a * 3u, b * 5u, g, a - b) + upper(b, a, 1, 2, 3, 4, g, 5);
+}
+
+/* (a result that only a function called through a pointer is given) */
+NOINLINE uint32_t scaled(uint32_t a)
+{
+    seen = a;
+    return a * 10u;
+}
+
+NOINLINE uint32_t second(uint32_t a, uint32_t b)
+{
+    return (a ^ 0x5au) + b * 3u;
+}
+
+uint32_t (*const pairs[2])(uint32_t, uint32_t) = { second, second };
+
+uint32_t t_handed(uint32_t a, uint32_t b)
+{
+    return pairs[a & 1](b, scaled(a)) + 1;
+}
+
+/* (as its first argument, where the result already is; and of a function
+ * whose argument only its result says it reads) */
+NOINLINE uint32_t pure(uint32_t a)
+{
+    return (a ^ 0x1234u) * 9u;
+}
+
+uint32_t t_straight(uint32_t a, uint32_t b)
+{
+    return pairs[b & 1](pure(a), b) + 1;
+}
+
+NOINLINE uint32_t last(uint32_t a)
+{
+    return pure(a + 3u);
+}
+
+NOINLINE uint64_t wide(uint32_t a, uint32_t b)
+{
+    return ((uint64_t)a * b) ^ 0x123456789abcdefull;
+}
+
+NOINLINE uint32_t folded(uint64_t a, uint32_t b)
+{
+    return (uint32_t)(a >> 32) * 7u + (uint32_t)a + b;
+}
+
+uint32_t (*const folds[2])(uint64_t, uint32_t) = { folded, folded };
+
+uint32_t t_through(uint32_t a, uint32_t b)
+{
+    return pairs[b & 1](last(a), b) ^ folds[a & 1](wide(a, b), b);
+}

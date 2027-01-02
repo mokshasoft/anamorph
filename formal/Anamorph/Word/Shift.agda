@@ -4,8 +4,8 @@
 --
 -- Shifts at w bits as the simplifier's rules use them:
 -- a count of 0, two shifts one way, a shift and a product, a shift
--- through & and |, and a value shifted up and down again where no bit is
--- lost at the top.
+-- through & and |, and a value shifted up and down again, where no bit is
+-- lost at the top and where some are.
 module Anamorph.Word.Shift where
 
 open import Data.Bool.Base using (Bool; true; false; _∧_; _∨_; if_then_else_; T)
@@ -250,3 +250,50 @@ shrShl-gt′ W x k n bb false e lt le kn =
 
 shrShl-gt : ∀ W x k n bb → x < 2 ^ bb → bb + k ≤ W → k < n → shr W (shl W x k) n ≡ shr W x (n ∸ k)
 shrShl-gt W x k n bb lt le kn = shrShl-gt′ W x k n bb (n <ᵇ W) refl lt le kn
+
+-- ---------------------------------------------------------------------------
+-- (x << k) >> n with any x: one shift, and its low W - n bits
+
+<ᵇ-∸ : ∀ n i W → ((n + i) <ᵇ W) ≡ (i <ᵇ (W ∸ n))
+<ᵇ-∸ zero    i W       = refl
+<ᵇ-∸ (suc n) i zero    = refl
+<ᵇ-∸ (suc n) i (suc W) = <ᵇ-∸ n i W
+
+-- (the bit asked for, counted from either end of the difference)
+ifLe : ∀ x i {k n} → n ≤ k →
+       (if (n + i) <ᵇ k then false else bitAt x ((n + i) ∸ k)) ≡ (if i <ᵇ (k ∸ n) then false else bitAt x (i ∸ (k ∸ n)))
+ifLe x i z≤n      = refl
+ifLe x i (s≤s le) = ifLe x i le
+
+ifGt : ∀ x i {k n} → k ≤ n → (if (n + i) <ᵇ k then false else bitAt x ((n + i) ∸ k)) ≡ bitAt x ((n ∸ k) + i)
+ifGt x i z≤n      = refl
+ifGt x i (s≤s le) = ifGt x i le
+
+∧-in : ∀ b c d → (d ≡ true → c ≡ true) → (b ∧ d) ≡ ((b ∧ c) ∧ d)
+∧-in b c true  h = trans (cong (b ∧_) (sym (h refl))) (sym (BP.∧-identityʳ (b ∧ c)))
+∧-in b c false _ = trans (BP.∧-zeroʳ b) (sym (BP.∧-zeroʳ (b ∧ c)))
+
+updown-bit : ∀ W x k n i → n < W →
+             bitAt (shr W (shl W x k) n) i ≡ ((if (n + i) <ᵇ k then false else bitAt x ((n + i) ∸ k)) ∧ (i <ᵇ (W ∸ n)))
+updown-bit W x k n i lt =
+  trans (cong (λ z → bitAt z i) (if-t (<ᵇ-true lt)))
+    (trans (div-bit n (shl W x k) i)
+      (trans (shl-bit W x k (n + i)) (cong ((if (n + i) <ᵇ k then false else bitAt x ((n + i) ∸ k)) ∧_) (<ᵇ-∸ n i W))))
+
+shrShlM-le : ∀ W x k n → n < W → n ≤ k → shr W (shl W x k) n ≡ andN (shl W x (k ∸ n)) (2 ^ (W ∸ n) ∸ 1)
+shrShlM-le W x k n lt le =
+  bit-ext (shr W (shl W x k) n) (andN (shl W x (k ∸ n)) (2 ^ (W ∸ n) ∸ 1)) (λ i →
+    trans (updown-bit W x k n i lt)
+      (trans (cong (_∧ (i <ᵇ (W ∸ n))) (ifLe x i le))
+        (trans (∧-in (if i <ᵇ (k ∸ n) then false else bitAt x (i ∸ (k ∸ n))) (i <ᵇ W) (i <ᵇ (W ∸ n))
+                     (λ e → <ᵇ-true (NP.<-≤-trans (<ᵇ-T i (W ∸ n) e) (NP.m∸n≤m W n))))
+          (sym (trans (andN-bit (shl W x (k ∸ n)) (2 ^ (W ∸ n) ∸ 1) i) (cong₂ _∧_ (shl-bit W x (k ∸ n) i) (ones-bit (W ∸ n) i)))))))
+
+shrShlM-gt : ∀ W x k n → n < W → k < n → shr W (shl W x k) n ≡ andN (shr W x (n ∸ k)) (2 ^ (W ∸ n) ∸ 1)
+shrShlM-gt W x k n lt kn =
+  bit-ext (shr W (shl W x k) n) (andN (shr W x (n ∸ k)) (2 ^ (W ∸ n) ∸ 1)) (λ i →
+    trans (updown-bit W x k n i lt)
+      (trans (cong (_∧ (i <ᵇ (W ∸ n))) (ifGt x i (NP.<⇒≤ kn)))
+        (sym (trans (andN-bit (shr W x (n ∸ k)) (2 ^ (W ∸ n) ∸ 1) i)
+          (cong₂ _∧_ (trans (cong (λ z → bitAt z i) (if-t (<ᵇ-true (NP.≤-<-trans (NP.m∸n≤m n k) lt)))) (div-bit (n ∸ k) x i))
+                     (ones-bit (W ∸ n) i))))))

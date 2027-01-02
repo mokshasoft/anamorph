@@ -13,6 +13,7 @@ module Disasm.Decompile.Assembly
   , conventional
   , Joined(..)
   , joined
+  , byLinkCalls
   , instructionsOf
   ) where
 
@@ -38,7 +39,7 @@ import           Disasm.Core
   , unitAt
   )
 import           Disasm.Decompile.CFG
-  ( BlockOf(bStart)
+  ( BlockOf(bStart, bStmts)
   , CfgStmt(targetOf)
   , TBlock
   , functionBlocks
@@ -49,16 +50,20 @@ import           Disasm.Decompile.Flow
   , annotateCalls
   , liveAfterCalls
   )
-import           Disasm.Decompile.Frame (slotName)
+import           Disasm.Decompile.Frame (Cell(Cell), cellsOf, slotName)
 import           Disasm.Decompile.Program
-  ( Program(pFuncs)
+  ( Program(pFuncs, pHelpers)
   , Sig(sigClobbers, sigLeaves, sigLeft, sigParams, sigRets, sigStack)
+  , asUsual
   , sigOf
   )
 import           Disasm.Decompile.Tables (functionCode)
 import           Disasm.IR
-  ( RegModel(rmCallerSave, rmFloatReg, rmModes, rmModesAtCalls, rmRareRets, rmRegs, rmRetRegs)
+  ( RegModel
+        ( rmCallerSave, rmCallPush, rmFloatReg, rmModes, rmModesAtCalls, rmRareRets, rmRegs,
+          rmRetRegs, rmSP, rmStackDown, rmVirtual )
   , isPair
+  , linked
   , rmOverlaps
   )
 import           Disasm.IR.Typed (someBits)
@@ -134,7 +139,7 @@ after i = insnAddr i + fromIntegral (max 1 (insnUnits i))
 -- two functions in C that is settled by what is printed for both; but if one
 -- is assembly, the other must be too. With each, why.
 joined :: Isa -> Semantics -> Assembler -> Program -> (Word64 -> String -> Bool) -> Image -> Word64 -> M.Map Word64 Joined
-joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
+joined isa sem asm prog isPointer img entry = M.fromListWith (\new old -> case (old, new) of { (Kept a, Kept c) -> Kept (nub (a ++ c)); (Kept _, _) -> new; _ -> old })
   [ (fromInteger g, why) | (T.Call (T.Const g) conv _ res, live) <- liveAfterCalls cfg code
                          , Just why <- [(Both <$> own (fromInteger g) conv [ n | T.Res r _ <- res, let n = T.regName r, M.member n (rmRegs rm) ]) `orElse` (Kept <$> kept g live)] ]
   where
@@ -143,7 +148,7 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
     code = annotated isa sem prog img entry
     sigAt = sigOf prog
     own g conv res = case (conv, sigAt g) of
-      (T.Own _, _) -> Just "its arguments are in registers of its own"
+      _ | linked conv -> Just "it is called, and returns, by a register, not as C does"
       (_, Nothing) -> Nothing
       (_, Just s) | not (conventional asm rm (isPointer g) s) -> Just "it takes or gives values where C would not put them"
                   | not (returned rm (filter (given s) res)) -> Just "the caller reads results C would not give"
@@ -153,8 +158,8 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
     -- knew it is left alone)
     -- (as it was: the callee may not write it, or write only a part of it)
     kept g live = case sigAt (fromInteger g) of
-      Just s | n : _ <- [ n | n <- S.toList live, n `elem` rmCallerSave rm, n `notElem` modes, all (`notElem` concatMap (rmOverlaps rm) (sigRets s)) (rmOverlaps rm n) ] ->
-        Just ("the caller keeps " ++ n ++ " across the call")
+      Just s | ns@(_ : _) <- [ n | n <- S.toList live, n `elem` rmCallerSave rm, n `notElem` modes, all (`notElem` concatMap (rmOverlaps rm) (sigRets s)) (rmOverlaps rm n) ] ->
+        Just ns
       _ -> Nothing
     modes = rmModes rm ++ map fst (rmModesAtCalls rm)
     -- what is read after the call comes from it, or from before it
@@ -167,17 +172,43 @@ joined isa sem asm prog isPointer img entry = M.fromListWith (\_ a -> a)
       , lcResults = \_ live -> [ r | n <- nub (rmRetRegs rm ++ rmRareRets rm ++ rmCallerSave rm), n `S.member` live, Just r <- [M.lookup n (rmRegs rm)] ]
       }
 
+-- | What a function calls by the link register: for each, the units of its
+-- arguments on the stack, if a function called as C does can call it with
+-- just what it was given: it takes and gives its values where C puts them
+-- (on the stack without the return address, which it does not have there),
+-- calls nothing itself, and changes only what C takes a call to change.
+byLinkCalls :: Isa -> Semantics -> Assembler -> Program -> (Word64 -> String -> Bool) -> Image -> Word64 -> M.Map Word64 (Maybe Int)
+byLinkCalls isa sem asm prog isPointer img entry = M.fromListWith (\a b -> min <$> a <*> b)
+  [ (fromInteger g, units (fromInteger g))
+  | b <- functionCode isa sem (pFuncs prog) img entry, T.Call (T.Const g) conv _ _ <- bStmts b, linked conv ]
+  where
+    rm = semRegs sem
+    units g = case sigOf prog g of
+      Just s | not (rmStackDown rm)
+             , conventional asm rm (isPointer g) s { sigStack = [ (c - rmCallPush rm, n) | (c, n) <- sigStack s ] }
+             , and [ lookup m (sigLeaves s) == Just v | (m, v) <- rmModesAtCalls rm, m `elem` sigClobbers s ]
+             , all own (functionCode isa sem (pFuncs prog) img g) -> Just (fromInteger (maximum (0 : [ negate c | (c, _) <- sigStack s ])))
+      _ -> Nothing
+    own b = all fine (bStmts b)
+    fine s = case s of
+      T.Set r _ | n <- T.regName r -> M.notMember n (rmRegs rm) || rmVirtual rm n || n `elem` rmCallerSave rm || Just n == rmSP rm
+      T.Store{} -> True
+      T.Intrinsic{} -> False
+      T.Call{} -> False
+      T.Todo{} -> False
+      _ -> True
+
 -- | A function's code with what each call passes and gives.
 annotated :: Isa -> Semantics -> Program -> Image -> Word64 -> [TBlock]
 annotated isa sem prog img entry =
-  annotateCalls (semRegs sem) (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) (functionCode isa sem (pFuncs prog) img entry)
+  annotateCalls (semRegs sem) (fmap sigParams . sigAt) (fmap sigClobbers . sigAt) (maybe [] sigLeaves . sigAt) (maybe [] sigRets . sigAt) (asUsual (pHelpers prog) (functionCode isa sem (pFuncs prog) img entry))
   where sigAt = sigOf prog
 
 -- | Why two functions are printed in one form.
 data Joined
   = Both String   -- ^ either way: what one does, the other's C cannot say
-  | Kept String   -- ^ the caller keeps a register across the call: if it is
-                  --   assembly, so is the callee (a caller in C keeps its
+  | Kept [String] -- ^ the caller keeps these registers across the call: if it
+                  --   is assembly, so is the callee (a caller in C keeps its
                   --   own variables, whatever the callee does)
   deriving (Eq, Show)
 
@@ -186,7 +217,7 @@ data Joined
 -- are declared pointers.
 conventional :: Assembler -> RegModel -> (String -> Bool) -> Sig -> Bool
 conventional asm rm isPointer s =
-  asPassed asm ([ Passed r (bits r) (isPointer r) (rmFloatReg rm r) Nothing | r <- sigParams s ] ++ [ Passed (slotName rm c) n False False (Just c) | (c, n) <- sigStack s ])
+  asPassed asm ([ Passed r (bits r) (isPointer r) (rmFloatReg rm r) Nothing | r <- sigParams s ] ++ [ Passed (slotName rm c) n False False (Just c) | Cell c n _ <- cellsOf rm (sigStack s) ])
   && null (sigLeft s) && returned rm (sigRets s)
   where bits r = maybe 0 someBits (M.lookup r (rmRegs rm))
 
