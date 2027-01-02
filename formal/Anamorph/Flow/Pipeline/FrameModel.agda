@@ -28,13 +28,12 @@ import Anamorph.Flow.Frame.Pass as FP
 open import Anamorph.Flow.Frame.Same using (module FrameSame)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 open import Anamorph.Flow.Sem.Params using (in-++ˡ; in-++ʳ)
 open import Anamorph.Flow.Control.Targets using (in-map)
 open import Anamorph.Flow.Model using (Rows; rowsOk; splitOf; partsOf; overlapsOf; allRegs; regsOfB; regsOfS; regsOfT; widthsOne; clobbersOf; keptOk; convOwn; convKeeps)
 open import Anamorph.Flow.Model.Conv using (module Kept; module Selves)
 open import Anamorph.Flow.Sem.Prog using (module Clob; SelfPart)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Model.Widths using (in-cm; widthsOf; module CodeFits)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Target using (isSlot; lcClobbers; lcOverlaps; lcParts; lcRegAt; lcSplit; LiveCfg; sigLookup; Sigs)

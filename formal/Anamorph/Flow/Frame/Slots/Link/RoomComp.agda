@@ -36,7 +36,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (leI)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 open import Anamorph.Flow.Target using (isSlot; LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)

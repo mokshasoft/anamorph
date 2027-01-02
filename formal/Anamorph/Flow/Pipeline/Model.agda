@@ -53,8 +53,8 @@ open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.Pipeline.Sound using (module MidReal)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; flatOf; res-regs; progFn; midCfgOf; names-prog; fnSigs; mdRows; mdRegAt; mdMach; mdKept; mdSave; mdRegs; mdMachine; fnAll)
 open import Anamorph.Prim.Names using (memberN; AddrMap)
-open import Anamorph.Prim.Names.Laws using (eqS; _∈N_)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Laws using (eqS)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
 -- Booleans

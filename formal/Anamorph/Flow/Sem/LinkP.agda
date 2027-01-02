@@ -33,7 +33,8 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Prim.Names using (lookupM; fromListM)
-open import Anamorph.Prim.Names.Maps using (keyed; lookup-keyed; fmapM)
+open import Anamorph.Prim.Names.Maps using (lookup-keyed; fmapM)
+open import Anamorph.Prim.Names.Member using (keyed)
 import Haskell.Prim.Tuple as HT
 
 import Haskell.Prim.Maybe as HM

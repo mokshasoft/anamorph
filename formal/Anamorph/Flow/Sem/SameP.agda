@@ -30,11 +30,12 @@ open import Anamorph.IR.Stmt hiding (module Reads)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameMem; eval-same)
+open import Anamorph.Flow.Sem.Laws using (callGv-P; CallP; storeAt-same)
+open import Anamorph.Flow.Sem.Eval using (eval-same)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 
 -- What the code reads, P holds of (of no world).
 module ReadsOf (cfg : LiveCfg) (P : Name → Set) where

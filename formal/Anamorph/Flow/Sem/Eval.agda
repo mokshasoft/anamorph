@@ -8,6 +8,7 @@
 module Anamorph.Flow.Sem.Eval where
 
 open import Data.Bool.Base using (Bool; true; false; if_then_else_)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Word using (mod2; sext; trunc)
 open import Anamorph.IR.Typing using (bits)
 import Data.Nat.Base
@@ -24,14 +25,13 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Eval
 open import Anamorph.IR.Stmt using (namesE)
 open import Anamorph.Flow.Sem
-open import Anamorph.Prim.Names.Laws using (_∈N_; ∈-here; ∈-unionˡ; ∈-unionʳ)
+open import Anamorph.Prim.Names.Laws using (∈-here; ∈-unionˡ; ∈-unionʳ)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 -- Two states agree on a list of names, and on memory.
 SameOn : List Name → St → St → Set
 SameOn ns σ₁ σ₂ = ∀ n → n ∈N ns → regs σ₁ n ≡ regs σ₂ n
 
-SameMem : St → St → Set
-SameMem σ₁ σ₂ = ∀ a → bytes σ₁ a ≡ bytes σ₂ a
 
 >>=-cong : ∀ {A B : Set} (m : Maybe A) {f g : A → Maybe B} → (∀ x → f x ≡ g x) → (m >>= f) ≡ (m >>= g)
 >>=-cong nothing  h = refl

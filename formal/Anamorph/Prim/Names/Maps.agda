@@ -16,14 +16,11 @@ open import Haskell.Data.Maybe using (isJust; fromMaybe)
 open import Relation.Binary.PropositionalEquality using (sym; cong; trans; subst)
 
 open import Anamorph.Prim.Names
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F; &&-T; &&-I; T≢F)
 
 private variable
   A B : Set
-
--- The map of a list, each value under its key.
-keyed : (A → Integer) → (A → B) → List A → AddrMap B
-keyed k f xs = fromListM (map (λ x → (k x , f x)) xs)
 
 -- ---------------------------------------------------------------------------
 -- Through map
@@ -103,10 +100,6 @@ lookup-all P k a xs x h l = all-lookup P a (keyed k id xs) x (all-keyed P k xs h
 
 -- ---------------------------------------------------------------------------
 -- What a key finds is one of the values, as a member
-
-data In {A : Set} (x : A) : List A → Set where
-  in-here  : ∀ {xs} → In x (x ∷ xs)
-  in-there : ∀ {y xs} → In x xs → In x (y ∷ xs)
 
 in-lookup-if : ∀ (a j : Integer) (v : A) (ps : AddrMap A) (x : A) (b : Bool)
              → (lookupM a ps ≡ Just x → In x (map snd ps))

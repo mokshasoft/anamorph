@@ -27,7 +27,7 @@ open import Anamorph.Flow.Sem using (RegFile)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 module Fl = Files cfg cfg [] (λ _ _ → just 32) refl (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl)
   using (listedF; okMixF; touchF; wFrameF)

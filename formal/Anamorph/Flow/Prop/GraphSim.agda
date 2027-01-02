@@ -61,25 +61,13 @@ open import Anamorph.Flow.Live.Dse using (nth-in)
 open import Anamorph.Prim using (ltI)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 open import Anamorph.Prim.Names.NameMaps using (Has; lookup-has; in-filter; in-union)
-import Anamorph.Prim.Names.NameMaps as NM
 open import Haskell.Data.Maybe using (fromMaybe)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-keyed; lookup-in; fmapM; findWithDefault-just; member-just)
+open import Anamorph.Prim.Names.Maps using (lookup-keyed; lookup-in; fmapM; findWithDefault-just; member-just)
 
 -- The two lists' In: one.
-m→n : ∀ {A : Set} {x : A} {xs : List A} → In x xs → NM.In x xs
-m→n in-here      = NM.in-here
-m→n (in-there t) = NM.in-there (m→n t)
-
-n→m : ∀ {A : Set} {x : A} {xs : List A} → NM.In x xs → In x xs
-n→m NM.in-here      = in-here
-n→m (NM.in-there t) = in-there (n→m t)
-
 -- ---------------------------------------------------------------------------
-pp-inv′ : ∀ {A : Set} {y : A} {xs ys : List A} → NM.In y xs ⊎ NM.In y ys → In y xs ⊎ In y ys
-pp-inv′ (inj₁ t) = inj₁ (n→m t)
-pp-inv′ (inj₂ t) = inj₂ (n→m t)
-
 -- Where a jump goes: one of the block's successors.
 
 go-succ : ∀ {cfg cp} {F : Floats cp} {RF Wd σ} (t : Term) {a} → Graph.Go cfg F RF Wd σ t (goTo a) → In a (succsOf t)
@@ -110,28 +98,15 @@ pred-in : ∀ (bs : List Block) (b : Block) (s : Integer) → In b bs → In s (
         → In (bStart b) (nubI [] (findWithDefaultM [] s (predMap bs)))
 pred-in bs b s ib is = pred-in′ s (bStart b) (predMap bs)
   (PM (HP.concatMap (λ b′ → HP.map (λ s′ → HT._,_ s′ (bStart b′ ∷ [])) (succsOf (bTerm b′))) bs) [] s (bStart b)
-      (inj₁ (bStart b ∷ [] , n→m (in-cm-intro (λ b′ → HP.map (λ s′ → HT._,_ s′ (bStart b′ ∷ [])) (succsOf (bTerm b′))) b bs (m→n ib)
-                                (m→n (in-map′ (λ s′ → HT._,_ s′ (bStart b ∷ [])) s (succsOf (bTerm b)) is))) , in-here)))
-
--- Lists, with Maps' In.
-cm-in : ∀ {A B : Set} {y : B} (f : A → List B) (x : A) (xs : List A) → In x xs → In y (f x) → In y (HP.concatMap f xs)
-cm-in f x xs i t = n→m (in-cm-intro f x xs (m→n i) (m→n t))
-
-cm-out′ : ∀ {A B : Set} {y : B} {f : A → List B} {xs : List A} → Σ A (λ x → NM.In x xs × NM.In y (f x)) → Σ A (λ x → In x xs × In y (f x))
-cm-out′ (x , i , t) = x , n→m i , n→m t
-
-cm-out : ∀ {A B : Set} {y : B} (f : A → List B) (xs : List A) → In y (HP.concatMap f xs) → Σ A (λ x → In x xs × In y (f x))
-cm-out f xs t = cm-out′ (in-concatMap f xs (m→n t))
-
-pp-inv : ∀ {A : Set} {y : A} (xs ys : List A) → In y (xs ++ ys) → In y xs ⊎ In y ys
-pp-inv xs ys t = pp-inv′ (FL.in-++-inv xs ys (m→n t))
+      (inj₁ (bStart b ∷ [] , in-cm-intro (λ b′ → HP.map (λ s′ → HT._,_ s′ (bStart b′ ∷ [])) (succsOf (bTerm b′))) b bs ib
+                                (in-map′ (λ s′ → HT._,_ s′ (bStart b ∷ [])) s (succsOf (bTerm b)) is) , in-here)))
 
 in3′ : ∀ {A : Set} {y : A} {xs : List A} (ys zs : List A) → In y xs ⊎ In y (ys ++ zs) → In y xs ⊎ (In y ys ⊎ In y zs)
 in3′ ys zs (inj₁ t) = inj₁ t
-in3′ ys zs (inj₂ t) = inj₂ (pp-inv ys zs t)
+in3′ ys zs (inj₂ t) = inj₂ (FL.in-++-inv ys zs t)
 
 in-++-inv3 : ∀ {A : Set} {y : A} (xs ys zs : List A) → In y (xs ++ ys ++ zs) → In y xs ⊎ (In y ys ⊎ In y zs)
-in-++-inv3 xs ys zs t = in3′ ys zs (pp-inv xs (ys ++ zs) t)
+in-++-inv3 xs ys zs t = in3′ ys zs (FL.in-++-inv xs (ys ++ zs) t)
 
 module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (Wd Wd′ : World)
                 (FK : Copy.FreshOK cfg pc F RF Wd′) (FO : FloatsOK cfg F) (pm : pcMachine pc ≡ lcMachine cfg)
@@ -222,7 +197,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
   clean-out : ∀ (asg : List String) (b : Block) → cleanOut pc asg b ≡ True → OutOK asg (bStmts b)
   clean-out asg b h s i = clean-s asg s (all-in (cleanStmt pc asg) (bStmts b) s (HT.fst (&&-T h)) i)
 
-  clean-term : ∀ (asg : List String) (b : Block) → cleanOut pc asg b ≡ True → ∀ x → NM.In x (termExprs (bTerm b)) → Clean asg x
+  clean-term : ∀ (asg : List String) (b : Block) → cleanOut pc asg b ≡ True → ∀ x → In x (termExprs (bTerm b)) → Clean asg x
   clean-term asg b h x i = clean-e asg x (all-in (cleanE asg) (termExprs (bTerm b)) x (HT.snd (&&-T {all (cleanStmt pc asg) (bStmts b)} h)) i)
 
   -- widthsOK: a flag a block reads, at the register model's width.
@@ -237,29 +212,29 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
 
   flag-a′ : ∀ (b : Block) (r : Reg) (s : Stmt) → In s (bStmts b) → Σ Expr (λ e → In e (stmtExprs s) × In r (regsOf e)) → In r (blockRegs b)
   flag-a′ b r s is (e , ie , t) =
-    in-++l _ _ (cm-in regsOf e (blockExprs b) (in-++l _ _ (cm-in stmtExprs s (bStmts b) is ie)) t)
+    in-++l _ _ (in-cm-intro regsOf e (blockExprs b) (in-++l _ _ (in-cm-intro stmtExprs s (bStmts b) is ie)) t)
 
   flag-a : ∀ (b : Block) (r : Reg) → Σ Stmt (λ s → In s (bStmts b) × In r (HP.concatMap regsOf (stmtExprs s))) → In r (blockRegs b)
-  flag-a b r (s , is , t) = flag-a′ b r s is (cm-out regsOf (stmtExprs s) t)
+  flag-a b r (s , is , t) = flag-a′ b r s is (in-concatMap regsOf (stmtExprs s) t)
 
   flag-b : ∀ (b : Block) (r : Reg) → Σ Expr (λ e → In e (termExprs (bTerm b)) × In r (regsOf e)) → In r (blockRegs b)
-  flag-b b r (e , ie , t) = in-++l _ _ (cm-in regsOf e (blockExprs b) (in-++r (HP.concatMap stmtExprs (bStmts b)) _ ie) t)
+  flag-b b r (e , ie , t) = in-++l _ _ (in-cm-intro regsOf e (blockExprs b) (in-++r (HP.concatMap stmtExprs (bStmts b)) _ ie) t)
 
   flag-reg′ : ∀ (b : Block) (r : Reg)
             → In r (HP.concatMap (λ s → HP.concatMap regsOf (stmtExprs s)) (bStmts b)) ⊎ (In r (HP.concatMap regsOf (termExprs (bTerm b))) ⊎ In r (HP.concatMap setRegs (bStmts b)))
             → In r (blockRegs b)
-  flag-reg′ b r (inj₁ t)        = flag-a b r (cm-out (λ s → HP.concatMap regsOf (stmtExprs s)) (bStmts b) t)
-  flag-reg′ b r (inj₂ (inj₁ t)) = flag-b b r (cm-out regsOf (termExprs (bTerm b)) t)
+  flag-reg′ b r (inj₁ t)        = flag-a b r (in-concatMap (λ s → HP.concatMap regsOf (stmtExprs s)) (bStmts b) t)
+  flag-reg′ b r (inj₂ (inj₁ t)) = flag-b b r (in-concatMap regsOf (termExprs (bTerm b)) t)
   flag-reg′ b r (inj₂ (inj₂ t)) = in-++r (HP.concatMap regsOf (blockExprs b)) _ t
 
-  flag-reg : ∀ (b : Block) (r : Reg) → NM.In r (blockFlags pc b) → In r (blockRegs b)
+  flag-reg : ∀ (b : Block) (r : Reg) → In r (blockFlags pc b) → In r (blockRegs b)
   flag-reg b r t = flag-reg′ b r (in-++-inv3 (HP.concatMap (λ s → HP.concatMap regsOf (stmtExprs s)) (bStmts b))
                      (HP.concatMap regsOf (termExprs (bTerm b))) (HP.concatMap setRegs (bStmts b))
-                     (LP.in-filter (λ r′ → keptFlag pc (regName r′)) r _ (n→m (in-nubName [] _ t))))
+                     (LP.in-filter (λ r′ → keptFlag pc (regName r′)) r _ (in-nubName [] _ t)))
 
   widths-flags : ∀ (bs : List Block) (b : Block) → widthsOK pc bs ≡ True → In b bs → FlagsW b
   widths-flags bs b h ib r t =
-    one-w r (flag-kept b r t) (all-in (oneWidth pc) (blockRegs b) r (all-in (λ b′ → all (oneWidth pc) (blockRegs b′)) bs b h (m→n ib)) (m→n (flag-reg b r t)))
+    one-w r (flag-kept b r t) (all-in (oneWidth pc) (blockRegs b) r (all-in (λ b′ → all (oneWidth pc) (blockRegs b′)) bs b h ib) (flag-reg b r t))
 
   -- -------------------------------------------------------------------------
   -- What a subEnv check gives
@@ -277,14 +252,14 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
   mutual
     agree-all′ : ∀ {σ₁ σ₂} (e x : Env) (xs : List Env) (v : Env) → In v (e ∷ x ∷ xs) → (∀ k b → Has k b v → BindOK k b σ₁ σ₂)
                → ∀ k u → AgreeAt e (agreeAll x xs) k u → BindOK k u σ₁ σ₂
-    agree-all′ e x xs .e in-here      B k u (i , w , lk , q) = B k u (m→n i)
+    agree-all′ e x xs .e in-here      B k u (i , w , lk , q) = B k u i
     agree-all′ e x xs v  (in-there t) B k u (i , w , lk , q) = bind-eq u w q (agree-all x xs v t B k w (lookup-has k (agreeAll x xs) w lk))
 
     agree-all : ∀ {σ₁ σ₂} (e : Env) (es : List Env) (v : Env) → In v (e ∷ es) → (∀ k b → Has k b v → BindOK k b σ₁ σ₂)
               → ∀ k u → Has k u (agreeAll e es) → BindOK k u σ₁ σ₂
     agree-all e []       .e in-here      B k u h = B k u h
     agree-all e []       v  (in-there ()) B k u h
-    agree-all e (x ∷ xs) v  t            B k u h = agree-all′ e x xs v t B k u (agree-in e (agreeAll x xs) k u (n→m h))
+    agree-all e (x ∷ xs) v  t            B k u h = agree-all′ e x xs v t B k u (agree-in e (agreeAll x xs) k u h)
 
   fmapM-just : ∀ {A B : Set} (f : A → B) (m : HM.Maybe A) {y : B} → fmapM f m ≡ HM.Just y → Σ A (λ x → m ≡ HM.Just x × f x ≡ y)
   fmapM-just f HM.Nothing  ()
@@ -375,7 +350,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
         ch-modes  : modesOK pc asg entry bs seeds ≡ True
         ch-clean  : all (cleanOut pc asg) (propagateAll pc entry seeds bs) ≡ True
         ch-nodup  : NoDupK bStart bs
-        ch-stmts  : ∀ b → In b bs → ∀ s → NM.In s (bStmts b) → StmtIn asg s
+        ch-stmts  : ∀ b → In b bs → ∀ s → In s (bStmts b) → StmtIn asg s
         ch-term   : ∀ b → In b bs → TermIn (bTerm b)
     open Checks public
 
@@ -385,7 +360,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
       field
         mc-widths : widthsOK pc bs ≡ True
         mc-modes  : modesOK pc asg entry bs seeds ≡ True
-        mc-stmts  : ∀ b → In b bs → ∀ s → NM.In s (bStmts b) → StmtIn asg s
+        mc-stmts  : ∀ b → In b bs → ∀ s → In s (bStmts b) → StmtIn asg s
         mc-term   : ∀ b → In b bs → TermIn (bTerm b)
     open MChecks public
 
@@ -442,7 +417,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
     mode-block C b ib lk =
       subst (λ m → modeAtOK pc asg bs seeds m ≡ True) lk
         (all-in (λ b′ → modeAtOK pc asg bs seeds (lookupM (bStart b′) (byAddr bs))) bs b
-                (HT.snd (&&-T {maybe True (λ e → subEnv e (modesAtCalls pc)) (lookupM entry seeds)} (mc-modes C))) (m→n ib))
+                (HT.snd (&&-T {maybe True (λ e → subEnv e (modesAtCalls pc)) (lookupM entry seeds)} (mc-modes C))) ib)
 
     mb-succ : ∀ (b : Block) → modeBlockOK pc asg bs seeds b (insAt (bStart b)) ≡ True
             → all (succOK bs seeds (modeOut pc seeds (bStart b) b)) (succsOf (bTerm b)) ≡ True
@@ -484,7 +459,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
     succ-modes C {s = s} b ib lk E x g σ₂′ y ly =
       succ-m s (modeOut pc seeds (bStart b) b) (out-ok b (o-keeps (hyp C b ib lk E x g))) (lookupM s seeds) refl
         (succ-at s (modeOut pc seeds (bStart b) b) y ly
-           (all-in (succOK bs seeds (modeOut pc seeds (bStart b) b)) (succsOf (bTerm b)) s (mb-succ b (mode-block C b ib lk)) (m→n (go-succ (bTerm b) g))))
+           (all-in (succOK bs seeds (modeOut pc seeds (bStart b) b)) (succsOf (bTerm b)) s (mb-succ b (mode-block C b ib lk)) (go-succ (bTerm b) g)))
 
     -- The block after: the modes along a run, from the modes' check alone.
     mnext : MChecks → ∀ {σ₁ σ₁′ σ₂ e s} (b : Block) → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → MEnt (bStart b) σ₁ σ₂
@@ -510,7 +485,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
       end-in : ∀ (qs : List Integer) (es : List Env) → allJust (HP.map (λ q → lookupM q ends) qs) ≡ HM.Just es → In p qs → In (endOf sbp) es
       end-in qs es h t = end-in′ es (allJust-in (λ q → lookupM q ends) qs es p h t)
 
-      agree-u : ∀ k u (e : Env) (es : List Env) → In (endOf sbp) (e ∷ es) → NM.In (HT._,_ k u) (insAt s) ⊎ NM.In (HT._,_ k u) (agreeAll e es)
+      agree-u : ∀ k u (e : Env) (es : List Env) → In (endOf sbp) (e ∷ es) → In (HT._,_ k u) (insAt s) ⊎ In (HT._,_ k u) (agreeAll e es)
               → BindOK k u σ₁ σ₂
       agree-u k u e es i (inj₁ h) = M k u h
       agree-u k u e es i (inj₂ h) = agree-all e es (endOf sbp) i B k u h
@@ -574,7 +549,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
     RetArgs : List Arg → St → List Arg → St → Set
     RetArgs xs σ₁ ys σ₂ =
       Σ (Expr → Expr) (λ g → (ys ≡ HP.map (λ a → MkArg (argReg a) (g (argVal a))) xs)
-                             × (∀ a → NM.In a xs → ∀ {v} → evalS σ₁ (argVal a) ≡ just v → evalS σ₂ (g (argVal a)) ≡ just v))
+                             × (∀ a → In a xs → ∀ {v} → evalS σ₁ (argVal a) ≡ just v → evalS σ₂ (g (argVal a)) ≡ just v))
 
     data PMatch : Final → Final → Set where
       pRet : ∀ {xs ys σ₁ σ₂} → Keeps asg emptyNM σ₁ σ₂ → InvF σ₁ σ₂ → RetArgs xs σ₁ ys σ₂ → PMatch (fRet xs σ₁) (fRet ys σ₂)
@@ -586,22 +561,22 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
     all-out = go-seeds emptyM bs
 
     clean-sb : Checks → ∀ a sb → LA a ≡ HM.Just sb → cleanOut pc asg (outOf sb) ≡ True
-    clean-sb C a sb La = all-in (cleanOut pc asg) bs′ (outOf sb) (subst (λ (z : List Block) → all (cleanOut pc asg) z ≡ True) all-out (ch-clean C)) (m→n (in-map′ outOf sb ALL (sb-in a sb La)))
+    clean-sb C a sb La = all-in (cleanOut pc asg) bs′ (outOf sb) (subst (λ (z : List Block) → all (cleanOut pc asg) z ≡ True) all-out (ch-clean C)) (in-map′ outOf sb ALL (sb-in a sb La))
 
     -- A value returned: the same.
-    ret-in : ∀ (g : Expr → Expr) (xs : List Arg) (a : Arg) → NM.In a xs → NM.In (g (argVal a)) (HP.map argVal (HP.map (λ a′ → MkArg (argReg a′) (g (argVal a′))) xs))
-    ret-in g xs a i = m→n (in-map′ argVal (MkArg (argReg a) (g (argVal a))) _ (in-map′ (λ a′ → MkArg (argReg a′) (g (argVal a′))) a xs (n→m i)))
+    ret-in : ∀ (g : Expr → Expr) (xs : List Arg) (a : Arg) → In a xs → In (g (argVal a)) (HP.map argVal (HP.map (λ a′ → MkArg (argReg a′) (g (argVal a′))) xs))
+    ret-in g xs a i = in-map′ argVal (MkArg (argReg a) (g (argVal a))) _ (in-map′ (λ a′ → MkArg (argReg a′) (g (argVal a′))) a xs i)
 
-    arg-in : ∀ (xs : List Arg) (a : Arg) → NM.In a xs → NM.In (argVal a) (HP.map argVal xs)
-    arg-in xs a i = m→n (in-map′ argVal a xs (n→m i))
+    arg-in : ∀ (xs : List Arg) (a : Arg) → In a xs → In (argVal a) (HP.map argVal xs)
+    arg-in xs a i = in-map′ argVal a xs i
 
     ret-vals : Checks → ∀ {a σ₁′ σ₂′ xs} (sb : SB) → LA a ≡ HM.Just sb → bTerm (HT.snd sb) ≡ TRet xs → (K′ : Keeps asg (endOf sb) σ₁′ σ₂′)
-             → ∀ x → NM.In x xs → ∀ {v} → evalS σ₁′ (argVal x) ≡ just v → evalS σ₂′ (GoM.sf K′ (argVal x)) ≡ just v
+             → ∀ x → In x xs → ∀ {v} → evalS σ₁′ (argVal x) ≡ just v → evalS σ₂′ (GoM.sf K′ (argVal x)) ≡ just v
     ret-vals C {a} {xs = xs} sb La tr K′ x i h =
       GoM.tval K′ (argVal x)
-        (ch-term C (HT.snd sb) (in-bs sb (sb-in a sb La)) (argVal x) (subst (λ t → NM.In (argVal x) (termExprs t)) (sym tr) (arg-in xs x i)))
+        (ch-term C (HT.snd sb) (in-bs sb (sb-in a sb La)) (argVal x) (subst (λ t → In (argVal x) (termExprs t)) (sym tr) (arg-in xs x i)))
         (clean-term asg (outOf sb) (clean-sb C a sb La) (GoM.sf K′ (argVal x))
-           (subst (λ t → NM.In (GoM.sf K′ (argVal x)) (termExprs (mapTerm (GoM.sf K′) t))) (sym tr) (ret-in (GoM.sf K′) xs x i)))
+           (subst (λ t → In (GoM.sf K′ (argVal x)) (termExprs (mapTerm (GoM.sf K′) t))) (sym tr) (ret-in (GoM.sf K′) xs x i)))
         h
 
     -- -----------------------------------------------------------------------

@@ -27,16 +27,17 @@ open import Anamorph.IR.Stmt using (Arg; MkArg; argReg; argVal)
 open import Anamorph.IR.EvalI using (bitsI; mod2I)
 open import Anamorph.IR.EvalI.Model using (mod2I-okW)
 open import Anamorph.Word using (mod2)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 open import Anamorph.Flow.FixCall
 open import Anamorph.Flow.Target
-open import Anamorph.Flow.Sem using (valOf; TgtVal; sigAt; callGv; callVals-cong; Name; ParamAt; slotRegs; slotVals; callRegs; callVals; paramVal)
+open import Anamorph.Flow.Sem using (valOf; TgtVal; sigAt; callGv; Name; slotRegs; slotVals; callRegs; callVals; paramVal)
+open import Anamorph.Flow.Sem.Laws using (callVals-cong; ParamAt)
 open import Anamorph.Prim.Names.Laws using (eqS)
 import Data.List.Properties as LP
 import Haskell.Prim.Maybe as DM
 open import Relation.Binary.PropositionalEquality using (cong₂)
 open import Anamorph.Flow.Live using (paramsRd)
-open import Anamorph.Prim.Names.Laws using (_∈N_; ∈-here; ∈-there)
+open import Anamorph.Prim.Names.Laws using (∈-here; ∈-there)
 open import Anamorph.Flow.Sem.Ret using (SameLen; sl-nil; sl-cons)
 
 T≢F : True ≡ False → ⊥

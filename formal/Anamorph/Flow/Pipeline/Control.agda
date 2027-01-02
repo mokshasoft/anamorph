@@ -25,10 +25,11 @@ open import Anamorph.Flow.Target using (lcAll; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 module CtrlStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (FO : FloatsOK cfg F)
                  (progP progQ : List Func)

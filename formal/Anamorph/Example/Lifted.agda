@@ -32,7 +32,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
 open import Anamorph.Prim.Names.Laws using (∈-here)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 k : Integer → Expr
 k = Const W32

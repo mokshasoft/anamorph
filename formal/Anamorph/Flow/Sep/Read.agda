@@ -41,9 +41,8 @@ open import Anamorph.Flow.Live.PartOf using (partRest-t; module Value)
 open import Anamorph.Flow.Prop using (substWith; regsOf)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; val; subst-t; module Values; ∈R-++ˡ; ∈R-++ʳ)
 open import Anamorph.Prim.Names.Laws using (if-T; if-F; T≢F) renaming (bool to boolV)
-open import Anamorph.Word using (mod2)
-open import Anamorph.Word.Slice using (slice)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Word using (mod2; slice)
+open import Anamorph.Prim.Names.Member using (In)
 open import Anamorph.Flow.Fold.Steps using (orF)
 
 -- ---------------------------------------------------------------------------

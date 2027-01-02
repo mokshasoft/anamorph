@@ -39,13 +39,14 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Graph using (Next; goTo; goRet; goEnd; Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Prop.GraphSim using (go-succ)
 open import Anamorph.Flow.Prop.Seeds using (lookup-key; pairs-keyed; lookup-at; pair-inj)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F; eqS; eqS-refl; &&-T; T≢F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-keyed; lookup-keyed-just; fmapM)
+open import Anamorph.Prim.Names.Maps using (lookup-keyed; lookup-keyed-just; fmapM)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 open import Anamorph.Flow.Webs
 open import Anamorph.Flow.Webs.Facts
 open import Anamorph.Flow.Webs.Sim

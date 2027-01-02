@@ -47,7 +47,7 @@ open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Control
 open import Anamorph.Prim.Names using (AddrMap; lookupM; fromListM; memberM; insertM; emptyM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.Live.Parts using (all-In)
 open import Anamorph.Flow.Prop.Seeds using (in-map′; in-map-inv′; NoDupK; nd-nil; nd-cons; UniqK; nodup-uniq; lookup-uniq; PredAt)
@@ -59,7 +59,7 @@ open import Anamorph.Flow.Live using (predMap)
 open import Anamorph.Prim.Names using (findWithDefaultM)
 open import Data.List.Properties using (++-identityʳ)
 open import Anamorph.Prim.Names.Laws using (||-T; &&-T)
-open import Anamorph.Prim.Names.Maps using (lookup-keyed-just; lookup-keyed; fmapM; keyed; findWithDefault-just)
+open import Anamorph.Prim.Names.Maps using (lookup-keyed-just; lookup-keyed; fmapM; findWithDefault-just)
 open import Haskell.Law.Eq.Def using (equality; eqReflexivity)
 open import Haskell.Law.Eq.Instances using (iLawfulEqInteger; iLawfulEqList; iLawfulEqMaybe)
 

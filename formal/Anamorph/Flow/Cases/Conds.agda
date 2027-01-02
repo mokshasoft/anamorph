@@ -38,7 +38,7 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.IR.EvalI using (bitsI; mod2I; signedI; boolI; nonzeroI)
 open import Anamorph.IR.EvalI.Model using (mod2I-okW; signedI-okW; bitsI-ok)
 open import Anamorph.Prim using (eqI; ltI; leI; addI; subI; pow2)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Word using (mod2; signed)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<; signed-small; signed-big)
 open import Anamorph.Flow.Cases

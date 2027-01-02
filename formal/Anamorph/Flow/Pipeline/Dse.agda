@@ -30,11 +30,11 @@ open import Anamorph.Flow.Rets.Sound using (module RetsSound)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 -- A pass, or the blocks as they are: of a function's theorem.
 choose-sim : ∀ (Q : List Block → Set) b (pass : List Block → List Block) bs → (b ≡ True → Q (pass bs)) → Q bs → Q (choose b pass bs)

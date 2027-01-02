@@ -32,8 +32,9 @@ open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Prim.Names using (lookupM; fromListM)
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; &&-T)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; fmapM; lookup-keyed; lookup-keyed-just)
+open import Anamorph.Prim.Names.Laws using (&&-T)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there; keyed)
+open import Anamorph.Prim.Names.Maps using (fmapM; lookup-keyed; lookup-keyed-just)
 open import Anamorph.Flow.Target using (byAddr; lcAll; lcOverlaps; lcRegAt; LiveCfg; sameReg)
 open import Anamorph.Flow.Live.Dse using (map-map)
 open import Anamorph.Flow.FixCall.Sound using (sameReg-sound)
@@ -44,7 +45,8 @@ open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Ret using (writes-or; retR-len; runs-ret)
 open import Anamorph.Flow.Sem.Same using (module SameW)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 import Anamorph.Flow.Sem.Link as SL
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 

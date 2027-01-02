@@ -39,13 +39,14 @@ open import Anamorph.Flow.Target using (lcMachine; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem; eval-same)
+open import Anamorph.Flow.Sem.Eval using (SameOn; eval-same)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Prop using (Env; Bind; MkBind; bReg; bVal; lookupE; lookupAt; substWith; regsOf)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; val; module Values)
 open import Anamorph.Flow.Prop.Rel using (regs-in)
 open import Anamorph.Prim.Names
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; not-T; not-I; T≢F; if-T; if-F; bool)
-open import Anamorph.Prim.Names.NameMaps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Laws using (not-T; not-I; T≢F; if-T; if-F; bool)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
 open import Anamorph.Prim.Names.NameMaps using (lookup-in; in-insert; in-filter; in-filter-pass)
 open import Anamorph.Flow.Cases
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)

@@ -16,6 +16,7 @@ open import Haskell.Law.Eq.Instances
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 
 open import Anamorph.Prim.Names
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_)
 
 -- ---------------------------------------------------------------------------
 -- Booleans
@@ -65,14 +66,6 @@ bool False = inj₂ refl
 
 -- ---------------------------------------------------------------------------
 -- Names
-
-infix 4 _∈N_ _∉N_
-
-_∈N_ : String → NameSet → Set
-x ∈N s = memberN x s ≡ True
-
-_∉N_ : String → NameSet → Set
-x ∉N s = memberN x s ≡ False
 
 eqS : (x y : String) → (x == y) ≡ True → x ≡ y
 eqS x y h = equality x y h

@@ -33,7 +33,8 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (memberN)
-open import Anamorph.Prim.Names.Laws using (_∈N_; ∈-here; ∈-there; ∈-unionˡ)
+open import Anamorph.Prim.Names.Laws using (∈-here; ∈-there; ∈-unionˡ)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 cA : LiveCfg
 cA = liveCfgOf model (progFn base [] fnCfg)

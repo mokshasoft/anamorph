@@ -23,7 +23,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Sem
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (In)
 
 import Haskell.Prim.Maybe as HM
 

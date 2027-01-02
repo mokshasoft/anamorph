@@ -36,7 +36,15 @@ import Anamorph.IR.Range
 import Anamorph.Prim.Names
 import Anamorph.IR.Stmt
 import Anamorph.Flow.Live
+import Anamorph.Prim.Names.Member
 import Anamorph.Flow.Target
+import Anamorph.Flow.Sem.Laws
+import Anamorph.Flow.Sem.Prog.Laws
+import Anamorph.Flow.Sem.Ends
+import Anamorph.C.Prog
+import Anamorph.C.Steps.Sim
+import Anamorph.C.Printed.Sim
+import Anamorph.Spec
 import Anamorph.Fuel
 import Anamorph.Flow.Prop
 import Anamorph.Flow.Prop.Subst

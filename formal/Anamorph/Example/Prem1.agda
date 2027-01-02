@@ -28,14 +28,15 @@ open import Anamorph.Flow.Pipeline.Dse using (module DseStage)
 open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; Prem1R)
 open import Anamorph.Flow.Sem using (St; RegFile; regs)
 open import Anamorph.Flow.Sem.CfgTr using (names-refl)
-open import Anamorph.Flow.Sem.Compose using (Good)
+open import Anamorph.Flow.Sem.Ends using (Good)
 open import Anamorph.Flow.Sem.FactsB
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (memberN; lookupM)
 open import Anamorph.Prim.Names.Laws using (eqS; ∈-here; ∈-unionˡ)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-in)
+open import Anamorph.Prim.Names.Maps using (lookup-in)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 open import Anamorph.Word using (mod2)
 
 open FrameSound F Pr E True cfg RFof FO refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg)

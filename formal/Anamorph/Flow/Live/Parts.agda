@@ -41,12 +41,13 @@ open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.PartOf using (partOf-t; used-of; UsedFacts; used-facts; module Value)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim using (addI; leI)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Word.Slice using (slice)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
+open import Anamorph.Word using (slice)
 
 import Anamorph.IR.Simplify.Value as SV
 import Anamorph.IR.Simplify.Value.Base as VB

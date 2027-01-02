@@ -41,7 +41,7 @@ open import Anamorph.Flow.Sep.Step using (module Merges; in-mapH; in-mapH-inv)
 open import Anamorph.Flow.Sep.Stmt using (module SepStmts; module StmtOKs)
 open import Anamorph.Flow.Sep.End using (module Ends)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Live.Dse using (map-map)
@@ -55,7 +55,8 @@ open import Anamorph.Prim.Names.NameMaps using (lookup-union)
 open import Anamorph.Prim using (eqI)
 open import Anamorph.Fuel using (Done; More)
 open import Anamorph.Flow.Control using (fuelL)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-keyed; lookup-keyed-just; fmapM)
+open import Anamorph.Prim.Names.Maps using (lookup-keyed; lookup-keyed-just; fmapM)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 
 -- ---------------------------------------------------------------------------
 -- With no views, separating changes nothing

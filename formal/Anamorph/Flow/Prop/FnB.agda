@@ -25,8 +25,7 @@ open import Anamorph.Flow.Prop
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-import Anamorph.Prim.Names.NameMaps as NM
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
 -- The names propagation makes, by their last letter
@@ -112,17 +111,13 @@ fnB pq bs = onceB bs && all (blockB pq (assigned pq bs)) bs
 -- ---------------------------------------------------------------------------
 -- Where it passes, the premise holds
 
-all-nm : ∀ {A : Set} (p : A → Bool) (xs : List A) {x} → all p xs ≡ True → NM.In x xs → p x ≡ True
-all-nm p (y ∷ ys) h NM.in-here      = &&-l (p y) _ h
-all-nm p (y ∷ ys) h (NM.in-there i) = all-nm p ys (&&-r (p y) _ h) i
+all-nm : ∀ {A : Set} (p : A → Bool) (xs : List A) {x} → all p xs ≡ True → In x xs → p x ≡ True
+all-nm p (y ∷ ys) h in-here      = &&-l (p y) _ h
+all-nm p (y ∷ ys) h (in-there i) = all-nm p ys (&&-r (p y) _ h) i
 
 in-map : ∀ {A B : Set} (f : A → B) (xs : List A) {y} → In y (map f xs) → Σ A (λ x → In x xs × (y ≡ f x))
 in-map f (x ∷ xs) in-here      = x , in-here , refl
 in-map f (x ∷ xs) (in-there i) = proj₁ (in-map f xs i) , in-there (proj₁ (proj₂ (in-map f xs i))) , proj₂ (proj₂ (in-map f xs i))
-
-nm-map : ∀ {A B : Set} (f : A → B) (xs : List A) {y} → NM.In y (map f xs) → Σ A (λ x → In x xs × (y ≡ f x))
-nm-map f (x ∷ xs) NM.in-here      = x , in-here , refl
-nm-map f (x ∷ xs) (NM.in-there i) = proj₁ (nm-map f xs i) , in-there (proj₁ (proj₂ (nm-map f xs i))) , proj₂ (proj₂ (nm-map f xs i))
 
 -- the names an expression reads, of its registers
 AllN : (String → Bool) → List String → Set

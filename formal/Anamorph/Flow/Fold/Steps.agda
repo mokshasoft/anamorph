@@ -38,7 +38,9 @@ open import Anamorph.Flow.Live.Sets using (Killed; killedBy)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; all-∈)
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem)
+open import Anamorph.Flow.Sem.Laws using (callGv-same; storeAt-same)
+open import Anamorph.Flow.Sem.Eval using (SameOn)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Prop using (hasMem; regsOf; mapStmtE; lengthI)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; ∈R-++ˡ; ∈R-++ʳ)
 open import Anamorph.Flow.Prop.Block using (all-∈R)
@@ -47,7 +49,7 @@ open import Anamorph.Flow.Fold.Sub using (module Sub)
 open import Anamorph.Flow.Fold.NoMem using (module NoMem)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
 -- Lists of names

@@ -199,3 +199,7 @@ ule x y = x <ᵇ suc y
 slt sle : ℕ → ℕ → ℕ → Bool
 slt w x y = signed w x ℤ.<ᵇ signed w y
 sle w x y = signed w x ℤ.≤ᵇ signed w y
+
+-- | w bits of v from bit o.
+slice : ℕ → ℕ → ℕ → ℕ
+slice o w v = mod2 w (+ shiftRℕ v o)

@@ -36,17 +36,17 @@ open import Anamorph.Flow.Prop.FnB using (fnB; nfB)
 open import Anamorph.Flow.Prop.FnOk using (fn-ok)
 open import Anamorph.Flow.Prop.Rel using (module Rels)
 open import Anamorph.Flow.Sem using (RegFile; regs)
-open import Anamorph.Flow.Sem.Compose using (Good)
+open import Anamorph.Flow.Sem.Ends using (Good)
 open import Anamorph.Flow.Sem.FactsB using (all-name; blocksB-ok)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.TailsB using (tailsB-ok)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
 open import Anamorph.IR.Stmt
-import Anamorph.Prim.Names.NameMaps as NM
+open import Anamorph.Prim.Names.Member using (In)
 
 G : Good
-G k σ args avs = RegFile.Ok RF (regs σ) × (∀ r → NM.In r args → Rels.Fresh cfg pc F RF (regName r) → HPr.⊥)
+G k σ args avs = RegFile.Ok RF (regs σ) × (∀ r → In r args → Rels.Fresh cfg pc F RF (regName r) → HPr.⊥)
 
 midPrem : FrameMid.MidPrem F Pr E cfg RFof FO refl refl ra selfPart mid framed G
 midPrem = files framed , record

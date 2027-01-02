@@ -37,7 +37,6 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; tra
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
-import Anamorph.Prim.Names.NameMaps as NM
 open import Haskell.Law.Eq.Def using (equality; equality')
 open import Haskell.Law.Eq.Instances using (iLawfulEqInteger; iLawfulEqList; iLawfulEqChar)
 open import Data.Integer.Base using (+_)
@@ -61,12 +60,14 @@ open import Anamorph.Flow.Live.Back
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; module PartsOK)
 open import Anamorph.Flow.Live.Dse
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Prop using (Env; hasMem)
 open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Prim.Names
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; not-T; T≢F; if-T; if-F; bool)
+open import Anamorph.Prim.Names.Laws using (not-T; T≢F; if-T; if-F; bool)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there; keyed)
 open import Anamorph.Prim.Names.Maps
 open import Anamorph.Flow.Cases
 open import Anamorph.Flow.Cases.Points using (WF)
@@ -111,11 +112,6 @@ all-in P (x ∷ xs) h a (in-there i) = all-in P xs (b-&&-r (P x) (all P xs) h) a
 ||-F-r : ∀ (a b : Bool) → (a || b) ≡ False → b ≡ False
 ||-F-r False b e = e
 ||-F-r True  b ()
-
--- The two lists' memberships (NameMaps's, Maps's) are one.
-nm-in : ∀ {A : Set} {a : A} {xs : List A} → NM.In a xs → In a xs
-nm-in NM.in-here      = in-here
-nm-in (NM.in-there i) = in-there (nm-in i)
 
 -- Of no name of xs is P so; so of none of them.
 mutual
@@ -394,7 +390,7 @@ module CasesSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) 
         (all-in (deadAt cfg byO stO (caseTargets cs)) (assignsOf (bStmts b))
            (subst (λ m → maybe True (λ b → all (deadAt cfg byO stO (caseTargets cs)) (assignsOf (bStmts b))) m ≡ True) hb
                   (all-in (innerDead cfg byB byO stO (caseTargets cs)) (innerKids T) deadT z i))
-           r (nm-in ir))
+           r ir)
 
     -- -----------------------------------------------------------------------
     -- A visit of the root: its end in both runs, x's value, where it goes

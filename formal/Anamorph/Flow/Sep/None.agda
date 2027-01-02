@@ -37,7 +37,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; eqW-sound)
 open import Anamorph.IR.Stmt hiding (module Reads)
 open import Anamorph.IR.Typing using (_∶_)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 module NoViews (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (FO : FloatsOK cfg F)
   (wframe : ∀ r v ρ n → (n ≡ regName r → ⊥) → RegFile.write RF r v ρ n ≡ ρ n)

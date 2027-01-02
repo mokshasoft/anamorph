@@ -18,7 +18,7 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; tra
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F; eqS; eqS-refl; T≢F)
 open import Anamorph.Prim.Names.NameMaps using (lookup-insert)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Flow.Sep
 
 -- ---------------------------------------------------------------------------

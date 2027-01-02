@@ -35,8 +35,8 @@ open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; eqW-sound)
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.Prim.Names using (memberN)
-open import Anamorph.Prim.Names.Laws using (_∈N_; ∈-here)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Laws using (∈-here)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 killB : LiveCfg → String → List String → Bool
 killB cfg n []       = False

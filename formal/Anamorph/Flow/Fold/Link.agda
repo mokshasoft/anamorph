@@ -33,11 +33,10 @@ open import Anamorph.Flow.Sem.Worlds using (module ProgWorlds)
 open import Anamorph.Flow.Fold using (FoldCfg; fcLive; foldTemps)
 open import Anamorph.Flow.Fold.Graph using (module FoldGraph; module FoldTemps)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
-open import Anamorph.Prim.Names.Maps using (In)
 
 module FoldLink (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile (fcLive fc)) (P : Proto) (E : Env cp) (FO : FloatsOK (fcLive fc) F)
   (progP progQ : List Func)

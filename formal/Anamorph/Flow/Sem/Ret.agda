@@ -27,7 +27,8 @@ open import Anamorph.Flow.Sem.Graph using (Final; fRet; Next; goRet; goTo; goEnd
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Prim.Names.Laws using (bool)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; lookup-in)
+open import Anamorph.Prim.Names.Maps using (lookup-in)
+open import Anamorph.Prim.Names.Member using (In)
 
 import Haskell.Prim.Maybe as HM
 

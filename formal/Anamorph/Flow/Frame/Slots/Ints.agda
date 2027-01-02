@@ -32,7 +32,7 @@ open import Anamorph.IR.Expr using (W; W1; W8; W16; W32; W64)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Prim using (leI; ltI; addI; subI; modI; divI; eqI)
 open import Anamorph.IR.EvalI using (bitsI)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn using (Region; rgOff; rgW; rgName; bytesOf; rgEnd; inside; apart; regionAt)
 
 -- ---------------------------------------------------------------------------

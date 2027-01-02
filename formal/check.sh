@@ -88,6 +88,10 @@ if found=$(cd "$here" && grep -rnE "$escapes" --include='*.agda' --include='*.ag
   echo "$found"; echo "formal: an escape from the proofs (above) FAILED"; exit 1
 fi
 
+# What is claimed is read without the proofs: Anamorph.Spec reaches the
+# modules of the meaning alone.
+python3 -I "$here/scripts/spec_reach.py" || { echo "formal: what Anamorph.Spec reaches FAILED"; exit 1; }
+
 for r in "${roots[@]}"; do
   read -r lib file <<< "$r"
   # Agda keeps each module it finished, so a run of the proofs out of heap

@@ -32,9 +32,8 @@ open import Anamorph.Flow.Sep.Read using (module Reads)
 open import Anamorph.Flow.Sep.Step using (module Merges; ne-F; in-mapH)
 open import Anamorph.Flow.Sem
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; T≢F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Word using (mod2)
-open import Anamorph.Word.Slice using (slice)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
+open import Anamorph.Word using (mod2; slice)
 open import Anamorph.Word.Bits using (bitAt)
 
 module Assigns (sc : SepCfg) {cp : ℕ} (F : Floats cp) (SW : SepWorld sc F) where

@@ -14,7 +14,7 @@ open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Target using (lcAll; LiveCfg)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog

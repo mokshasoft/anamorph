@@ -19,7 +19,7 @@ import Haskell.Prim.Maybe as HM
 
 open import Anamorph.Flow.Target using (isSlot; lcClobbers; LiveCfg)
 open import Anamorph.Flow.Sem using (Event; Name; St; regs)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Ends using (Back; backOf; Cuts; Dones; Good; same-end; SameEnd; SameMem)
 open import Anamorph.Flow.Sem.Prog using (module Clob)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; trans)
 open import Anamorph.IR.Expr using (Reg)
@@ -83,12 +83,6 @@ keeps-weaken {RQ = RQ} {Res′ = Res′} we wr k n tv e p = kw-fin {RQ} {Res′ 
 -- arguments related, the same events, and after the return, states
 -- related. The whole program's meaning to what calls it.
 
-Dones : Set₁
-Dones = ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → St → List Event → Set
-
-Cuts : Set₁
-Cuts = ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → List Event → Set
-
 CallRel : Set₁
 CallRel = ℕ → St → List Reg → List ℕ → St → List Reg → List ℕ → Set
 
@@ -150,15 +144,6 @@ ck-weaken {D₂ = D₂} {AR = AR} {AR′} wc wa x = record
 -- call into the program makes the same events, leaves the same memory and
 -- returns the same. (What a call keeps is the caller's own in both.)
 
--- the registers a call gives back, by its convention
-Back : Set
-Back = Conv → Name → Bool
-
--- a configuration's: each register the call clobbers, but no stack slot's
--- own variable (framePass's: no register of the machine)
-backOf : LiveCfg → Back
-backOf cfg c n = elem n (lcClobbers cfg c) && not (isSlot n)
-
 -- each is one the call clobbers, by a configuration that clobbers alike
 back-clob : ∀ cfg cfg′ → (∀ c → lcClobbers cfg c ≡ lcClobbers cfg′ c) → ∀ c n → backOf cfg c n ≡ True → Clob.clobB cfg′ c n ≡ True
 back-clob cfg cfg′ e c n h = or-l (subst (λ (ns : List Name) → elem n ns ≡ True) (e c) (&&-l (elem n (lcClobbers cfg c)) _ h))
@@ -171,12 +156,6 @@ back-slot cfg c n h = not-t (isSlot n) (&&-r (elem n (lcClobbers cfg c)) _ h)
   where
     not-t : ∀ b → not b ≡ True → b ≡ False
     not-t False _ = refl
-
-record SameEnd (B : Back) (c : Conv) (σ τ : St) : Set where
-  constructor same-end
-  field
-    e-mem  : SameMem σ τ
-    e-regs : ∀ n → B c n ≡ True → regs σ n ≡ regs τ n
 
 end-trans : ∀ {B c σ τ ρ} → SameEnd B c σ τ → SameEnd B c τ ρ → SameEnd B c σ ρ
 end-trans a b = same-end (λ x → trans (SameEnd.e-mem a x) (SameEnd.e-mem b x))
@@ -193,9 +172,6 @@ EndKept B AR = ∀ {k c σ σ′ τ′} → AR k c σ σ σ′ τ′ → SameEnd
 -- be, of the caller's file, arguments machine registers). From the same
 -- caller as the first program's, the last program makes the same events
 -- and ends the same (SameEnd).
-
-Good : Set₁
-Good = ℕ → St → List Reg → List ℕ → Set
 
 record Pass (G : Good) (B : Back) (D₁ : Dones) (K₁ : Cuts) (D₂ : Dones) (K₂ : Cuts) : Set₁ where
   field

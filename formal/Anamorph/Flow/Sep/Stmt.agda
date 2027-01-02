@@ -42,6 +42,7 @@ open import Anamorph.Flow.Sep.Assign using (module Assigns)
 open import Anamorph.Flow.Sep.Call using (module Calls)
 open import Anamorph.Flow.Sep.Sync using (module Syncs; delsR-in)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Laws using (ParamAt; storeAt-same)
 open import Anamorph.Flow.Target using (lcSigs; LiveCfg)
 open import Anamorph.Flow.FixCall using (paramRegsRd)
 open import Anamorph.Flow.Sem.Params using (params-same-at)
@@ -49,7 +50,7 @@ open import Anamorph.Flow.Prop using (substWith; regsOf; mapStmtE)
 open import Anamorph.Flow.Prop.Block using (foldl-same)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; subst-t)
 open import Anamorph.Prim.Names.Laws using (if-T; if-F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 rin : ∀ {q rs} → q ∈R rs → In q rs
 rin here      = in-here

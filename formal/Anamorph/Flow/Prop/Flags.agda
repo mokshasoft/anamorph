@@ -27,6 +27,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop renaming (subst to substE)
 open import Anamorph.Flow.Prop.Subst
@@ -39,6 +40,7 @@ open import Anamorph.Fuel using (Done; Fuel; More)
 open import Haskell.Data.Maybe using (fromMaybe)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names.NameMaps
 
 private variable

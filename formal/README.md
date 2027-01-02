@@ -1,26 +1,29 @@
 # The proofs: where things are
 
-Read in this order: what a program means, what the passes do, that they
+Read in this order: what is claimed (`Spec`), what a program means, what the passes do, that they
 keep the meaning. What is assumed is `TRUSTED.md`.
 
 ## What a program means
 
 | What | Module |
 |---|---|
+| The claim: the lifted program's calls are its printed C's | `Spec` |
+| The target: registers, convention, signatures | `Flow.Target` |
+| Two calls that end the same | `Flow.Sem.Ends` |
 | Words, and the integer primitives the code runs on | `Word`, `Prim` |
 | The IR: expressions, statements, their types | `IR.Expr`, `IR.Stmt`, `IR.Typing` |
 | An expression's value | `IR.Eval` (`IR.EvalI`: the same on integers, as it runs) |
 | A statement's and a block's run, the register file's laws | `Flow.Sem` |
 | A function's run, over its blocks | `Flow.Sem.Graph` |
 | A program's run: calls, the calling convention, the stack | `Flow.Sem.Prog` |
-| The structured C: its tree, positions and run | `C.Tree`, `C.Cont`, `C.Sem` |
+| The structured C: its tree, positions and run, of a function and of a program | `C.Tree`, `C.Cont`, `C.Sem`, `C.Prog` |
 | The printed C: its syntax, integers, places and statements | `C.Syntax`, `C.Stmt`, `C.Int`, `C.Place`, `C.Exec` |
+| The printed C's run, of a function and of a program | `C.Steps`, `C.Printed` |
 
-These are the definitions a theorem's statement is read by. They are not in
-a directory of their own, and `Flow.Sem` takes some it shares with the
-passes from the passes' modules: the configuration of a register model
-(`LiveCfg` and its fields, `Flow.Live`) and a call's parameters and
-signatures (`Flow.FixCall`).
+These are the definitions a theorem's statement is read by, and `Spec`
+reaches no others: `scripts/spec_reach.py` names them, and `check.sh` fails
+where a pass or a proof comes among them. Their facts are beside them
+(`Flow.Sem.Laws`, `Flow.Sem.Prog.Laws`, `Prim.Names.Laws`, `Word.Laws`).
 
 ## What runs
 
@@ -47,9 +50,9 @@ input's undefined behaviour may become anything.
   structured C does, where a proved printer printed it.
 
 - `Whole`: these joined, from a call into the lifted program to the printed
-  C of its last version, returned (`printed-done`) or cut (`printed-cut`).
-  By `C.Link` (the check, of a whole program), `C.Steps` and `C.Printed`
-  (the printed C of a whole program) and `C.PrintLink` (the proved printer).
+  C of its last version, returned or cut (`right`, which is `Spec`'s claim).
+  By `C.Link` (the check, of a whole program), `C.Steps.Sim` and
+  `C.Printed.Sim` (the printed C of a whole program) and `C.PrintLink` (the proved printer).
 
 What `Whole` asks that no proof gives is named in `C.Whole`'s header: how
 calls, returns and the other trusted texts are printed. `Example` applies

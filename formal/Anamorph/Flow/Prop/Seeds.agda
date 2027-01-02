@@ -26,7 +26,8 @@ open import Anamorph.Flow.Target using (byAddr)
 open import Anamorph.Flow.Prop renaming (subst to substE)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F; T≢F; ||-T)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; in-rev; lookup-in)
+open import Anamorph.Prim.Names.Maps using (in-rev; lookup-in)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 
 private variable
   A B : Set

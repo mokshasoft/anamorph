@@ -30,10 +30,9 @@ import Haskell.Prelude as HP
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; CEnv; var; module Sem)
-open import Anamorph.Word using (mod2; signed; modulus; andN; tdiv; tmod; sdivOf; isMin; bitLen; bitLenF)
+open import Anamorph.Word using (andN; bitLen; bitLenF; isMin; mod2; modulus; sdivOf; signed; slice; tdiv; tmod)
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
-open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T; half-<)

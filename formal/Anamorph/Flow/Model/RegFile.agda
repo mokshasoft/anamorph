@@ -34,13 +34,13 @@ import Haskell.Prelude as HP
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Typing using (bits)
-open import Anamorph.Word using (mod2)
+open import Anamorph.Word using (mod2; slice)
 open import Anamorph.Word.Laws using (mod2-<)
 import Anamorph.Word.Laws as LawsM
 open import Anamorph.Word.Arith using (mod2-mod2)
 open import Data.Nat.DivMod using (m<n⇒m%n≡m)
 open import Data.Nat.Properties using (m^n≢0) renaming (≤-refl to nle-refl)
-open import Anamorph.Word.Slice using (slice; slice-<; slice-bit; lt-at)
+open import Anamorph.Word.Slice using (slice-<; slice-bit; lt-at)
 open import Anamorph.IR.EvalI using (bitsI)
 open import Anamorph.IR.EvalI.Model using (bitsI-ok)
 open import Haskell.Data.Maybe using (mapMaybe; isJust)
@@ -49,9 +49,9 @@ open import Anamorph.Word.Insert hiding (if-T; if-F)
 open import Anamorph.Flow.Target using (lcOverlaps; lcParts; lcRegAt; lcSplit; LiveCfg; partsAt)
 open import Anamorph.Flow.Model
 open import Anamorph.Flow.Sem using (RegFile)
-open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool; if-T; if-F; ||-T; ∈-here; ∈-there; ∈-∷; ∉→¬∈; _∈N_; _∉N_)
+open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool; if-T; if-F; ||-T; ∈-here; ∈-there; ∈-∷; ∉→¬∈)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
 open import Anamorph.Prim.Names using (memberN)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Haskell.Prim.List using () renaming (_++_ to _⧺_)
 
 -- ---------------------------------------------------------------------------

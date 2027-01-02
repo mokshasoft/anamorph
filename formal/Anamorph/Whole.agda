@@ -22,8 +22,7 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 open import Anamorph.Flow.Target using (lcAll; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
@@ -32,15 +31,17 @@ open import Anamorph.Flow.Frame.Slots.Types using (Region; FrameIO)
 open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelNames)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; done; cut)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; _++C_)
+open import Anamorph.Flow.Sem.Compose using (Chain; _++C_)
+open import Anamorph.Flow.Sem.Ends using (backOf; Cuts; Dones; Good; Joins)
 open import Anamorph.Flow.Pipeline.FrameMid using (MidIn; module MidInR; module FrameMid)
-open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; module Prem1R; Joins; join)
+open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; module Prem1R; join)
 import Data.Integer.Base as ℤC
 open import Anamorph.C.Check using (Tab)
-open import Anamorph.C.Link using (module CProg)
+open import Anamorph.C.Prog using (module CProg)
 open import Anamorph.C.Printed using (FunP)
 open import Anamorph.C.Tree using (CTree)
 open import Anamorph.C.Whole using (module Whole)
+open import Anamorph.Spec using (module Claim)
 open import Anamorph.Flow.Pipeline.FrameWhole cp dn using (module FrameWhole)
 open import Anamorph.Fuel using (Fuel)
 
@@ -76,5 +77,10 @@ module Lifted {F : Floats cp} {P : Proto} {E : Env cp}
       module Wh = Whole cfgF F RFf P E prog treeOf tabOf nn fp
 
       module Of (checked : Wh.SL.AllChecked) enters tails where
-        open Wh.Of checked enters tails (FW.WithOk.whole-mid ok G p1 p3 mi mp) public
-          using (printed-done; printed-cut)
+        module W′ = Wh.Of checked enters tails (FW.WithOk.whole-mid ok G p1 p3 mi mp)
+
+        -- what Anamorph.Spec claims, of the lifted program and this C
+        right : Claim.Holds F P E cfg RFof prog0 cfgF RFf prog treeOf fp G (backOf cfg) (FW.WithOk.S3.Step3At ok)
+        right = record
+          { right-done = λ n k {tv} {args} {avs} {c} {σ} {σ′} {ev} → W′.printed-done n k {tv} {args} {avs} {c} {σ} {σ′} {ev}
+          ; right-cut  = λ n k {tv} {args} {avs} {c} {σ} {ev} → W′.printed-cut n k {tv} {args} {avs} {c} {σ} {ev} }

@@ -65,16 +65,18 @@ open import Anamorph.Flow.Live
 open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Laws using (callVals-cong; storeAt-same)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Prop using (substWith; regsOf; mapStmtE)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; val; Wd; Ty; width-subst; subst-t; module Values)
 open import Anamorph.Flow.Cases.Env using (module CEnv)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Cases.Sound.Base using (hj-inj; b-&&-l; b-&&-r; in-++l; in-++r; ||-F-l; ||-F-r) renaming (all-in to allB-in)
-open import Anamorph.Prim.Names.Laws using (not-T; _∉N_; _∈N_)
+open import Anamorph.Prim.Names.Laws using (not-T)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
 open import Anamorph.Prim.Names
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; in-rev; lookup-in; lookup-keyed; lookup-keyed-just; fmapM)
+open import Anamorph.Prim.Names.Maps using (in-rev; lookup-in; lookup-keyed; lookup-keyed-just; fmapM)
 import Anamorph.Prim.Names.NameMaps as NM
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Bound.Sound using (keys-trim)
@@ -257,9 +259,9 @@ key-of2 bs a b (i , hi , e) =
 key-of : ∀ (bs : List Block) a b → lookupM a (byAddr bs) ≡ HM.Just b → bStart b ≡ a
 key-of bs a b h = key-of2 bs a b (lookup-pair a (byAddr bs) b h)
 
-allN-in : ∀ {A : Set} (P : A → Bool) (xs : List A) x → all P xs ≡ True → NM.In x xs → P x ≡ True
-allN-in P (y ∷ xs) x h NM.in-here      = b-&&-l (P y) (all P xs) h
-allN-in P (y ∷ xs) x h (NM.in-there i) = allN-in P xs x (b-&&-r (P y) (all P xs) h) i
+allN-in : ∀ {A : Set} (P : A → Bool) (xs : List A) x → all P xs ≡ True → In x xs → P x ≡ True
+allN-in P (y ∷ xs) x h in-here      = b-&&-l (P y) (all P xs) h
+allN-in P (y ∷ xs) x h (in-there i) = allN-in P xs x (b-&&-r (P y) (all P xs) h) i
 
 -- Of the frame pointers a block starts with, each is one before it.
 sub-fr : ∀ small big n k → subFr small big ≡ True → lookupNM n small ≡ HM.Just k → lookupNM n big ≡ HM.Just k

@@ -32,7 +32,8 @@ open import Anamorph.Flow.Prop.FnB
 open import Anamorph.Flow.Prop.Link using (module PropLink)
 open import Anamorph.Flow.Prop.Rel using (module Rels)
 open import Anamorph.Flow.Prop.Seeds using (NoDupK; nd-nil; nd-cons; rev-out)
-open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; callRegs; slotRegs; CallP)
+open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; callRegs; slotRegs)
+open import Anamorph.Flow.Sem.Laws using (CallP)
 open import Anamorph.Flow.Sem.FactsB using (all-in; all-name; not-F; or-two; T≠F)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameP using (module ReadsOf)
@@ -41,9 +42,8 @@ open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; eqW-sound)
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; lookup-in)
-import Anamorph.Prim.Names.NameMaps as NM
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
+open import Anamorph.Prim.Names.Maps using (lookup-in)
 
 once-ok : ∀ (bs : List Block) → onceB bs ≡ True → NoDupK bStart bs
 once-ok []       h = nd-nil
@@ -169,16 +169,16 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
         h4 = &&-r (nfB (regName r)) _ h3
     stmt-ty asg (Store a e)  h = typed a (&&-l (tyB a) _ h) , typed e (&&-r (tyB a) _ h)
     stmt-ty asg (Call t c args rs) h =
-      typed t (&&-l (tyB t) _ h) , (λ e i → arg e (nm-map argVal args i)) , over , (λ r i → areg r (nm-map argReg args i)) , from , fixed
+      typed t (&&-l (tyB t) _ h) , (λ e i → arg e (in-map argVal args i)) , over , (λ r i → areg r (in-map argReg args i)) , from , fixed
       where
         ha = &&-l (argsB args) _ (&&-r (tyB t) _ h)
         hr = &&-r (argsB args) _ (&&-r (tyB t) _ h)
         ch = changedOf pq c rs
         ov : Res → List String
         ov x = pcOverlaps pq (regName (resVar x))
-        r1 : ∀ x → NM.In x rs → resB pq ch x ≡ True
+        r1 : ∀ x → In x rs → resB pq ch x ≡ True
         r1 x i = all-nm (resB pq ch) rs hr i
-        r2 : ∀ x → NM.In x rs → _
+        r2 : ∀ x → In x rs → _
         r2 x i = &&-r (elem (regName (resReg x)) ch) _ (r1 x i)
         arg : ∀ e → Σ Arg (λ a → In a args × (e ≡ argVal a)) → T.TypedW e
         arg .(argVal a) (a , j , refl) = typed (argVal a) (&&-l (tyB (argVal a)) _ (all-in (λ a → tyB (argVal a) && nfB (regName (argReg a))) args ha j))
@@ -190,9 +190,9 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
             hn = all-name (λ n → not (pcVirtual pq n) && nfB n) (ov x) n
                    (&&-l (all (λ n → not (pcVirtual pq n) && nfB n) (ov x)) _
                      (&&-r (all (λ nv → not (elem (HT.fst nv) (ov x))) (pcModesAtCalls pq)) _ (r2 x i))) m
-        from : ∀ x → NM.In x rs → elem (regName (resReg x)) ch ≡ True
+        from : ∀ x → In x rs → elem (regName (resReg x)) ch ≡ True
         from x i = &&-l (elem (regName (resReg x)) ch) _ (r1 x i)
-        fixed : ∀ x → NM.In x rs → ∀ nv → NM.In nv (pcModesAtCalls pq) → elem (HT.fst nv) (ov x) ≡ False
+        fixed : ∀ x → In x rs → ∀ nv → In nv (pcModesAtCalls pq) → elem (HT.fst nv) (ov x) ≡ False
         fixed x i nv j = not-F (all-nm (λ nv → not (elem (HT.fst nv) (ov x))) (pcModesAtCalls pq) (&&-l (all (λ nv → not (elem (HT.fst nv) (ov x))) (pcModesAtCalls pq)) _ (r2 x i)) j)
     stmt-ty asg Ret           h = tt
     stmt-ty asg (Goto _)      h = tt

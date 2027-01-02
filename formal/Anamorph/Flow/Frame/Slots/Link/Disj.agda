@@ -37,7 +37,7 @@ open import Data.Product.Base using (Σ; _×_; _,_)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 import Data.Bool.Base as DB
 open import Anamorph.Prim using (leI; ltI; addI)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn using (Region; inside; regionAt; rgOff; rgEnd; rgW; bytesOf; apart)
 open import Anamorph.Flow.Frame.Slots.Ints cp dn using (bytes-nat; le-ok; lt-ok; apart-ok)
 

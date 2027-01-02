@@ -30,7 +30,8 @@ open import Anamorph.Flow.Sem.TailsB using (tailsB)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (keyed; lookup-in)
+open import Anamorph.Prim.Names.Maps using (lookup-in)
+open import Anamorph.Prim.Names.Member using (keyed)
 
 -- (the passes and configurations read out of `mid`, as the theorem reads
 -- them: the versions are then the same terms, compared without running)

@@ -30,8 +30,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; subst
 
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Laws using (_∉N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∉N_; In)
 open import Anamorph.Flow.Target using (isSlot; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph

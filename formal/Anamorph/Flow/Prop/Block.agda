@@ -34,6 +34,7 @@ open import Anamorph.Flow.Prop.Subst
 open import Anamorph.Flow.Prop.Flags using (setsOf; in-++-inv; in-++ˡ; in-++ʰʳ)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names.NameMaps
 
 -- ---------------------------------------------------------------------------

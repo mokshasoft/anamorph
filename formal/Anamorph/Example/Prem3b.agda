@@ -27,7 +27,8 @@ open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; lookup-in)
+open import Anamorph.Prim.Names.Maps using (lookup-in)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 module FSL = FrameWhole.WithOk.FSL {F} {Pr} {E} cfg RFof FO refl refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg) (λ _ → cfg)
   frOf push names model fnCfg refl [] refl taken

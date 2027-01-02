@@ -30,6 +30,8 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Laws using (module RunL)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Prop renaming (subst to substE)
@@ -47,6 +49,7 @@ import Data.List.Base
 open import Anamorph.Prim using (subI)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names.NameMaps
 
 -- A register read: its name is mentioned.

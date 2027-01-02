@@ -25,7 +25,7 @@ open import Anamorph.IR.Typing using (bits; _∶_)
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; eqW-sound)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Arith using (mod2-mod2)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
 open import Haskell.Data.Maybe using (isNothing)
 open import Data.Integer.Base using () renaming (+_ to ℤ+_)
 
@@ -36,6 +36,8 @@ open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Sets
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Laws using (storeAt-same)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws

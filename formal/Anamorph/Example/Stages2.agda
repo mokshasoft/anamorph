@@ -39,8 +39,8 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; eqW-sound)
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits; _∶_)
-open import Anamorph.Prim.Names.Laws using (_∈N_; eqS)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Laws using (eqS)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 
 open ModelRF cfg [] (λ _ → just 32) using (ok-range)
 

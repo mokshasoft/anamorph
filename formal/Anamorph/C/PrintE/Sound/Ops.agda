@@ -31,7 +31,7 @@ open import Anamorph.C.Syntax using (CTy; Ty; COp; CAdd; CSub; CMul; CAnd; COr; 
 open import Anamorph.C.Int using (fits; num; conv; result; common; prom; CEnv)
 open import Anamorph.C.IntLaws using (lt-T; le-T; ft)
 open import Anamorph.Prim using (leI; modI; pow2)
-open import Anamorph.Word using (mod2; andN; orN; xorN; inv)
+open import Anamorph.Word using (andN; inv; mod2; orN; slice; xorN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-<)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.Word.Ring using (core; minus-solve)
@@ -57,7 +57,6 @@ open import Anamorph.C.PrintE.Sound.Unary using (module UM)
 open import Anamorph.Word using (trunc)
 open import Anamorph.Word.Arith using (mod2-mod2)
 open import Anamorph.C.PrintE.Sound.Base using (commonSame)
-open import Anamorph.Word.Slice using (slice)
 
 -- ---------------------------------------------------------------------------
 -- Numbers

@@ -40,7 +40,7 @@ open import Anamorph.Flow.Live.PartOf using (eqI-sound)
 open import Anamorph.Prim using (eqI)
 open import Anamorph.Flow.Sem.Tails using (TargetIn; TargetsIn; tgt-trans; tgt-refl)
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
 -- Each block mapped

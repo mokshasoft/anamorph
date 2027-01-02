@@ -51,7 +51,8 @@ open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Live.Back using (module Back)
 open import Anamorph.Flow.Live.Dse using (module Dse; ∈-unions-map)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem)
+open import Anamorph.Flow.Sem.Eval using (SameOn)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Sem.Same using (module SameW)
 open import Anamorph.Flow.Prop using (hasMem; mapStmtE)
@@ -61,7 +62,8 @@ open import Anamorph.Flow.Fold.Steps
 open import Anamorph.Flow.Fold.Block
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-keyed-just; lookup-keyed; lookup-in; fmapM)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there; keyed)
+open import Anamorph.Prim.Names.Maps using (lookup-keyed-just; lookup-keyed; lookup-in; fmapM)
 import Data.Integer.Base
 
 module FoldGraph (fc : FoldCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile (fcLive fc)) (Wd : World) (FO : FloatsOK (fcLive fc) F) where

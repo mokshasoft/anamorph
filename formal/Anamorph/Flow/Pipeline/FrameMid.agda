@@ -25,7 +25,7 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 open import Anamorph.Flow.Target using (lcAll; lcClobbers; LiveCfg; Sigs)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
@@ -41,8 +41,8 @@ open import Anamorph.Flow.Bound using (boundStep)
 open import Anamorph.Flow.Webs using (WebCfg; webs)
 open import Anamorph.Flow.Sep using (separate)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
-open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; backOf)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Flow.Sem.Compose using (Chain)
+open import Anamorph.Flow.Sem.Ends using (backOf; Cuts; Dones; Good)
 
 -- Each pass the one that runs.
 record RunsR

@@ -34,8 +34,7 @@ open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 open UsedFacts using (u-ss)
 
 module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (prog : List Func)

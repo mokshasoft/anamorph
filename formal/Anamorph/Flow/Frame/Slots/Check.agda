@@ -26,7 +26,7 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans
 open import Anamorph.IR.Stmt using (Block)
 open import Anamorph.Prim using (ltI)
 open import Anamorph.Prim.Names.Laws using (neqS)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Flow.Frame.Sp using (SpCfg; sp0Name)
 open import Anamorph.Flow.Frame.Slots (ℤC.+_ (ℕC.suc cp)) dn
 open import Anamorph.Flow.Frame.Slots.Ints cp dn

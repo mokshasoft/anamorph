@@ -28,12 +28,14 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Laws using (mod2-<)
 open import Anamorph.Flow.Target using (lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop renaming (subst to substE)
 open import Anamorph.Flow.Prop.Subst
 open import Anamorph.Flow.Prop.Rel
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (_∈N_)
 open import Anamorph.Prim.Names.NameMaps
 
 -- A register named: its name is one of the names read.

@@ -53,7 +53,7 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim using (leI)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Word using (mod2)
 
 sp0 : Reg

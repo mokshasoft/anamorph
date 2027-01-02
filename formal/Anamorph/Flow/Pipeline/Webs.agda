@@ -25,12 +25,13 @@ open import Anamorph.Flow.Pipeline.Dse using (and-r)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Rets.Sound using (module RetsSound)
 open import Anamorph.Flow.Sem using (Floats; RegFile; module RegFile; Name)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Flow.Webs using (WebCfg; webs)
 open import Anamorph.Flow.Webs.Link using (module WebsLink)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 -- A step tried under a guard: its blocks where it gave them, else the blocks.
 try-sim : ∀ (Q : List Block → Set) b (m : HM.Maybe (List Block)) bs → Q bs → (b ≡ True → ∀ us → m ≡ HM.Just us → Q us)

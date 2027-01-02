@@ -37,12 +37,13 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2--ˡ)
 open import Anamorph.Flow.Target using (lcClobbers; lcOverlaps; lcParts; LiveCfg)
-open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; Event; ECall; storeAt; storeAt-same)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem using (World; done; cut; St; st; regs; bytes; Floats; RegFile; module RegFile; Name; Event; ECall; storeAt)
+open import Anamorph.Flow.Sem.Laws using (storeAt-same)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Flow.Sem.Prog.Laws using (module ProgWrites; putSlots-cong)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT

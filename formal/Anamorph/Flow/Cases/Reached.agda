@@ -23,7 +23,7 @@ open import Anamorph.Flow.Pipeline.Cases using (ReachFrom; r0; rs)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM; memberM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 module Reached (cfg : LiveCfg) (P : Stmt → Set)
   (parts : ∀ r e L ss → P (Assign r e) → usedParts cfg r e L ≡ HM.Just ss → ∀ s → In s ss → P s)

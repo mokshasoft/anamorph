@@ -23,7 +23,7 @@ open import Anamorph.IR.Simplify.Typing using (eqW-sound)
 open import Anamorph.Flow.Model
 open import Anamorph.Flow.Prop using (flagVar; retName; flagReg; wasReg; retReg; regsOf)
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool; if-T; if-F; T≢F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names.Laws using (&&-T; ||-T)
 import Haskell.Prim.Tuple as HT
 open import Anamorph.IR.Typing using (bits)

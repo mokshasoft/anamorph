@@ -32,8 +32,7 @@ open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcMachine; lcOverlaps
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In)
 
 -- A function's runs over one register file are its runs over another,
 -- where the two write alike and a call's results are set alike.

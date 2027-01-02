@@ -26,8 +26,8 @@ open import Anamorph.Flow.Sem.FactsB using (all-in; blocksB-ok)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Laws using (_∈N_; ∈-here)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Laws using (∈-here)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 -- a call changes r0, which it gives
 givesS : Stmt → Bool

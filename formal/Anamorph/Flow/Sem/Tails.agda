@@ -29,7 +29,8 @@ open import Anamorph.Flow.Sem.Graph using (Final; fOut; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Prop.GraphSim using (go-succ; found-in)
 open import Anamorph.Prim.Names using (lookupM; fromListM)
-open import Anamorph.Prim.Names.Maps using (In; keyed; lookup-keyed; fmapM)
+open import Anamorph.Prim.Names.Maps using (lookup-keyed; fmapM)
+open import Anamorph.Prim.Names.Member using (In; keyed)
 
 -- A target a block's end names.
 TargetIn : List Block → Integer → Set

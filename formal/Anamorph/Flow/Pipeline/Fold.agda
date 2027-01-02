@@ -31,14 +31,15 @@ open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Rets.Sound using (module RetsSound)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name; regs)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 open import Anamorph.Flow.Sem.Graph using (Final; fRet; fEnd; fOut; fCut; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Ret using (eval-world)
 open import Anamorph.Flow.Sem.Same using (module SameW)
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Flow.Sem.Worlds using (module ProgWorldsA)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 module FoldStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (FO : FloatsOK cfg F)
                  (progP progQ : List Func)

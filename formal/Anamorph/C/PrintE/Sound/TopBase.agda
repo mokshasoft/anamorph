@@ -33,7 +33,7 @@ open import Anamorph.C.PrintE.Sound.Base using (commonSame; promote-eq; promote-
 open import Anamorph.IR.Expr using (Expr; Const; RegE; Reg; MkReg; regName; regW; W; W1; W8; W16; W32; W64; _<W_; BinOp; Add; Sub; Mul; And; Or; Xor; UDiv; UMod; SDiv; SMod; UMulHi; SMulHi; Fp; Bin; widthOf; RelOp; Eq; Ne; Lt; Gt; Le; Ge; ULt; UGt; ULe; UGe; FpIs; Rel; MemE; Shift; Un; Unk; Logic; LAnd; LOr; Not; ZExt; SExt; Trunc; Sel; ShOp; Shl; Shr; Sar; UnOp; Neg; Inv; Popcnt; Ctz; Clz; Sat32; FpTo)
 open import Anamorph.IR.Typing using (bits; _∶_; tConst; tReg; tMem; tBin; tShift; tRel; tLogic; tNot; tUn; tZExt; tSExt; tTrunc; tSel; tUnk)
 open import Anamorph.IR.Eval using (Machine) renaming (module Meaning to IMeaning)
-open import Anamorph.Word using (mod2; modulus; andN; orN; xorN; sext; trunc; neg; inv; shl; shr; sar; shiftRℕ; shiftRℤ; signed)
+open import Anamorph.Word using (andN; inv; mod2; modulus; neg; orN; sar; sext; shiftRℕ; shiftRℤ; shl; shr; signed; slice; trunc; xorN)
 import Data.Integer.Properties as ℤP
 import Data.Nat.Properties as ℕP
 open import Data.Nat.Properties using (^-monoʳ-≤; <-≤-trans; ≤-<-trans; m^n≢0)
@@ -42,7 +42,7 @@ open import Data.Nat.DivMod using (m/n≤m; m%n≤m; _%_)
 open import Data.Nat.Base using (_/_)
 open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.Word.BitLaws using (andN-<ˡ; andN-<ʳ; mod2-andN; orN-<; xorN-<)
-open import Anamorph.Word.Slice using (slice; and-slice; or-slice; xor-slice)
+open import Anamorph.Word.Slice using (and-slice; or-slice; xor-slice)
 open import Anamorph.IR.Range using (bind-just; map-just; widthOf-sound; <W-bits)
 open import Data.Nat.Properties using (≤ᵇ⇒≤; <⇒<ᵇ; <ᵇ⇒<; <⇒≱; ≤-trans; <⇒≤)
 open import Data.Empty using (⊥; ⊥-elim)

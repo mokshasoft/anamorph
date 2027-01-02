@@ -24,7 +24,8 @@ open import Anamorph.Flow.Sem.Tails using (TargetIn; module TailsOf)
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; keyed; lookup-in)
+open import Anamorph.Prim.Names.Maps using (lookup-in)
+open import Anamorph.Prim.Names.Member using (In; keyed)
 
 module _ (cfg : LiveCfg) (prog : List Func) where
   -- what the code at an address returns: a function's results, or, of code

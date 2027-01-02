@@ -34,7 +34,6 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; tra
 import Haskell.Prelude as HP
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
-import Anamorph.Prim.Names.NameMaps as NM
 open import Haskell.Law.Eq.Def using (equality; equality')
 open import Haskell.Law.Eq.Instances using (iLawfulEqInteger; iLawfulEqList; iLawfulEqChar)
 open import Data.Integer.Base using (+_)
@@ -64,7 +63,8 @@ open import Anamorph.Flow.Sem.Same using (module SameW)
 open import Anamorph.Flow.Prop using (Env; hasMem)
 open import Anamorph.Flow.Control using (fuelL)
 open import Anamorph.Prim.Names
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; not-T; T≢F; if-T; if-F; bool)
+open import Anamorph.Prim.Names.Laws using (not-T; T≢F; if-T; if-F; bool)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
 open import Anamorph.Prim.Names.Maps
 open import Anamorph.Flow.Cases
 open import Anamorph.Flow.Cases.Points using (WF)

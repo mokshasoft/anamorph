@@ -22,7 +22,7 @@ open import Data.Nat.Base using (ℕ)
 open import Anamorph.Flow.Rets
 open import Anamorph.Flow.Live.Parts using (all-In)
 open import Anamorph.Flow.Webs.Graph using (all-elem)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 module RetsSound (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (progP progQ : List Func)
                  (spMach : regName (pSp P) ∈N lcAll cfg) (spNV : pVirtual P (regName (pSp P)) ≡ False) where

@@ -35,8 +35,8 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (bits)
-open import Anamorph.Prim.Names.Laws using (_∈N_; eqS)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Laws using (eqS)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 
 NF : String → Set
 NF n = Rels.Fresh cfg pc F (RFof 0) n → HPr.⊥

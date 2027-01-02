@@ -25,7 +25,7 @@ open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r; eqW-sound)
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.Prim using (eqI)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (In)
 
 condB : Term → Bool
 condB (TIf c _ _) = typedE c && eqW (widthOf c) W1

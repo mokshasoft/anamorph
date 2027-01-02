@@ -38,9 +38,10 @@ open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Target using (byAddr; lcAll; lcClobbers; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Name; done)
-open import Anamorph.Flow.Sem.Eval using (SameMem)
-open import Anamorph.Flow.Sem.Compose using (Back; EndKept; Good; Pass; same-end)
+open import Anamorph.Flow.Sem.Ends using (Back; Good; same-end; SameMem)
+open import Anamorph.Flow.Sem.Compose using (EndKept; Pass)
 open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Flow.Sem.Prog.Laws using (module LeaveSame; module ProgOk)
 open import Anamorph.Flow.Sem.Link
 open import Anamorph.Flow.Sem.CallDep using (module CallDep)
 open import Anamorph.Flow.Sem.CallSpecs using (or-l)
@@ -49,14 +50,13 @@ open import Anamorph.Flow.Prop using (PropCfg; pcRegAt; keptFlag)
 open import Anamorph.Flow.Prop.Rel using (module Rels)
 open import Anamorph.Flow.Prop.Entry using (module EntryCopies)
 open import Anamorph.Prim.Names using (lookupM; memberN)
-open import Anamorph.Prim.Names.Laws using (_∈N_; &&-T; if-T; if-F)
+open import Anamorph.Prim.Names.Laws using (&&-T; if-T; if-F)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 open import Anamorph.Flow.Prop using (propagateModes; propagateChecked; modesReal; pcModes)
-open import Anamorph.Flow.Prop.GraphSim using (m→n; n→m)
 open import Anamorph.Flow.Sem.Graph using (module Graph; Final; fRet; fEnd; fOut; fCut)
 open import Anamorph.Flow.Sem.SameP using (module SameP; module ReadsOf)
 open import Relation.Binary.PropositionalEquality using (cong₂; subst₂)
 open import Anamorph.Flow.Prop using (notElem) renaming (Env to PEnv)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 import Anamorph.Prim.Names.NameMaps as NM
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (World; sigAt)
@@ -123,7 +123,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
   sp0NF = not-shaped sp0Name refl
 
   ArgsNF : List Reg → Set
-  ArgsNF gs = ∀ r → NM.In r gs → Fresh (regName r) → ⊥
+  ArgsNF gs = ∀ r → In r gs → Fresh (regName r) → ⊥
 
   -- The copies hold the flags.
   InvP : St → St → Set
@@ -178,7 +178,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
   args-nf []       _        σ τ an h q        = tt
   args-nf (g ∷ gs) []       σ τ an h q        = tt
   args-nf (g ∷ gs) (v ∷ vs) σ τ an h (q , qs) =
-    arg-b (regName g == "@sp") g v σ τ (an g NM.in-here) h q , args-nf gs vs σ τ (λ r i → an r (NM.in-there i)) h qs
+    arg-b (regName g == "@sp") g v σ τ (an g in-here) h q , args-nf gs vs σ τ (λ r i → an r (in-there i)) h qs
 
   link-nf : ∀ tv (m : HM.Maybe Reg) σ τ → pLink P ≡ m → (∀ n → NF n → regs τ n ≡ regs σ n)
           → HM.maybe ⊤ (λ l → P₀.ReadsAs l (raOf E tv) σ) m → HM.maybe ⊤ (λ l → P₀.ReadsAs l (raOf E tv) τ) m
@@ -290,32 +290,32 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     open AssignW public
 
     ResW : List Res → Set
-    ResW rs = ∀ r → NM.In r rs → ∀ n → elem n (pcOverlaps pq (regName (resVar r))) ≡ True → (pcVirtual pq n ≡ False) × (Fresh n → ⊥)
+    ResW rs = ∀ r → In r rs → ∀ n → elem n (pcOverlaps pq (regName (resVar r))) ≡ True → (pcVirtual pq n ≡ False) × (Fresh n → ⊥)
 
     ArgsW : List Reg → Set
-    ArgsW gs = ∀ r → NM.In r gs → Fresh (regName r) → ⊥
+    ArgsW gs = ∀ r → In r gs → Fresh (regName r) → ⊥
 
     -- A call's results: each read from a register the call changes, set
     -- in a variable over no mode the model fixes at calls.
     ResAW : Conv → List Res → Set
-    ResAW c rs = (∀ x → NM.In x rs → elem (regName (resReg x)) (changedOf pq c rs) ≡ True)
-               × (∀ x → NM.In x rs → ∀ nv → NM.In nv (pcModesAtCalls pq) → elem (HT.fst nv) (pcOverlaps pq (regName (resVar x))) ≡ False)
+    ResAW c rs = (∀ x → In x rs → elem (regName (resReg x)) (changedOf pq c rs) ≡ True)
+               × (∀ x → In x rs → ∀ nv → In nv (pcModesAtCalls pq) → elem (HT.fst nv) (pcOverlaps pq (regName (resVar x))) ≡ False)
 
     StmtW : List String → Stmt → Set
     StmtW asg (Assign r e)       = AssignW asg r e
     StmtW asg (Store a e)        = TypedW a × TypedW e
-    StmtW asg (Call t c args rs) = TypedW t × ((∀ e → NM.In e (map argVal args) → TypedW e) × (ResW rs × (ArgsW (map argReg args) × ResAW c rs)))
+    StmtW asg (Call t c args rs) = TypedW t × ((∀ e → In e (map argVal args) → TypedW e) × (ResW rs × (ArgsW (map argReg args) × ResAW c rs)))
     StmtW asg _                  = ⊤
 
     TermW : Term → Set
-    TermW t = ∀ e → NM.In e (termExprs t) → TypedW e
+    TermW t = ∀ e → In e (termExprs t) → TypedW e
 
     -- The checks of a function's code that are not computed (typing, and
     -- that no name propagation makes is the program's).
     record FnTy (bs : List Block) : Set where
       field
         ft-nodup : NoDupK bStart bs
-        ft-stmts : ∀ b → In b bs → ∀ s → NM.In s (bStmts b) → StmtW (assigned pq bs) s
+        ft-stmts : ∀ b → In b bs → ∀ s → In s (bStmts b) → StmtW (assigned pq bs) s
         ft-term  : ∀ b → In b bs → TermW (bTerm b)
     open FnTy public
 
@@ -344,7 +344,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     -- propagation's names
     (sigsNV : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → (pcVirtual pq (regName p) ≡ False) × (Fresh (regName p) → ⊥))
     -- a mode the model sets at calls: one the convention fixes
-    (modesAt : ∀ n v r → NM.In (n HT., v) (pcModesAtCalls pq) → pcRegAt pq n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P))
+    (modesAt : ∀ n v r → In (n HT., v) (pcModesAtCalls pq) → pcRegAt pq n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P))
     -- its kept flags are propagation's, its registers the same
     (kept : ∀ k → keptFlag pq k ≡ True → keptFlag pc k ≡ True)
     (rat  : ∀ k → pcRegAt pq k ≡ pcRegAt pc k)
@@ -378,10 +378,10 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     open Typing pq FO pm
 
     -- What a call may change: what its convention clobbers, or its results.
-    ov-eq : ∀ x m → NM.In m (pcOverlaps pq x) → m ∈N lcOverlaps cfg x
+    ov-eq : ∀ x m → In m (pcOverlaps pq x) → m ∈N lcOverlaps cfg x
     ov-eq x m i = subst (λ (l : List Name) → elem m l ≡ True) (l-overlaps LKq x) (in-elem m (pcOverlaps pq x) i)
 
-    chg-in : ∀ c (rs : List Res) x → NM.In x (callChanges pq c rs) → NM.In x (pcClobbers pq c) ⊎ NM.In x (HP.map (λ r → regName (resVar r)) rs)
+    chg-in : ∀ c (rs : List Res) x → In x (callChanges pq c rs) → In x (pcClobbers pq c) ⊎ In x (HP.map (λ r → regName (resVar r)) rs)
     chg-in c rs x i = in-++-inv (pcClobbers pq c) (HP.map (λ r → regName (resVar r)) rs) i
 
     -- a name a clobbered register overlaps: wholly clobbered (a virtual
@@ -391,21 +391,21 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     cin-b c x m σ₁ σ₂ rsame xi ov True  e = inj₁ (virtClob c x m xi ov e)
     cin-b c x m σ₁ σ₂ rsame xi ov False e = inj₂ (rsame m e (clobNF c x m xi ov))
 
-    clob-in : ∀ c x m σ₁ σ₂ → S.RealSame σ₁ σ₂ → NM.In x (pcClobbers pq c) → m ∈N lcOverlaps cfg x → P₀.clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
+    clob-in : ∀ c x m σ₁ σ₂ → S.RealSame σ₁ σ₂ → In x (pcClobbers pq c) → m ∈N lcOverlaps cfg x → P₀.clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
     clob-in c x m σ₁ σ₂ rsame i ov =
       cin-b c x m σ₁ σ₂ rsame (subst (λ (l : List Name) → elem x l ≡ True) (clobEq c) (in-elem x (pcClobbers pq c) i)) ov (pcVirtual pq m) refl
 
-    res-same : ∀ (rs : List Res) m x σ₁ σ₂ → S.ResOK rs → S.RealSame σ₁ σ₂ → NM.In m (pcOverlaps pq x)
-             → Σ Res (λ r → NM.In r rs × x ≡ regName (resVar r)) → regs σ₁ m ≡ regs σ₂ m
+    res-same : ∀ (rs : List Res) m x σ₁ σ₂ → S.ResOK rs → S.RealSame σ₁ σ₂ → In m (pcOverlaps pq x)
+             → Σ Res (λ r → In r rs × x ≡ regName (resVar r)) → regs σ₁ m ≡ regs σ₂ m
     res-same rs m .(regName (resVar r)) σ₁ σ₂ RO rsame om (r , ir , refl) =
       rsame m (proj₁ (RO r ir m (in-elem m _ om))) (proj₂ (RO r ir m (in-elem m _ om)))
 
-    chg-or2 : ∀ c rs m σ₁ σ₂ → S.ResOK rs → S.RealSame σ₁ σ₂ → (x : Name) → NM.In m (pcOverlaps pq x)
-            → NM.In x (pcClobbers pq c) ⊎ NM.In x (HP.map (λ r → regName (resVar r)) rs) → P₀.clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
+    chg-or2 : ∀ c rs m σ₁ σ₂ → S.ResOK rs → S.RealSame σ₁ σ₂ → (x : Name) → In m (pcOverlaps pq x)
+            → In x (pcClobbers pq c) ⊎ In x (HP.map (λ r → regName (resVar r)) rs) → P₀.clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
     chg-or2 c rs m σ₁ σ₂ RO rsame x om (inj₁ ic) = clob-in c x m σ₁ σ₂ rsame ic (ov-eq x m om)
     chg-or2 c rs m σ₁ σ₂ RO rsame x om (inj₂ ir) = inj₂ (res-same rs m x σ₁ σ₂ RO rsame om (in-map-inv (λ r → regName (resVar r)) x rs ir))
 
-    chg-or1 : ∀ c rs m σ₁ σ₂ → S.ResOK rs → S.RealSame σ₁ σ₂ → Σ Name (λ x → NM.In x (callChanges pq c rs) × NM.In m (pcOverlaps pq x))
+    chg-or1 : ∀ c rs m σ₁ σ₂ → S.ResOK rs → S.RealSame σ₁ σ₂ → Σ Name (λ x → In x (callChanges pq c rs) × In m (pcOverlaps pq x))
             → P₀.clobB c m ≡ True ⊎ regs σ₁ m ≡ regs σ₂ m
     chg-or1 c rs m σ₁ σ₂ RO rsame (x , ix , om) = chg-or2 c rs m σ₁ σ₂ RO rsame x om (chg-in c rs x ix)
 
@@ -415,19 +415,19 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
 
     -- What a clobbered register's write reaches, a call may change.
     mutual
-      anyOv-wit : ∀ m xs → P₀.anyOv m xs ≡ True → Σ Name (λ x → NM.In x xs × m ∈N lcOverlaps cfg x)
+      anyOv-wit : ∀ m xs → P₀.anyOv m xs ≡ True → Σ Name (λ x → In x xs × m ∈N lcOverlaps cfg x)
       anyOv-wit m []       ()
       anyOv-wit m (x ∷ xs) h = aw2 m x xs (memberN m (lcOverlaps cfg x)) refl h
 
       aw2 : ∀ m x xs (b : Bool) → memberN m (lcOverlaps cfg x) ≡ b → (b || P₀.anyOv m xs) ≡ True
-          → Σ Name (λ y → NM.In y (x ∷ xs) × m ∈N lcOverlaps cfg y)
-      aw2 m x xs True  e h = x , NM.in-here , e
-      aw2 m x xs False e h = proj₁ (anyOv-wit m xs h) , NM.in-there (proj₁ (proj₂ (anyOv-wit m xs h))) , proj₂ (proj₂ (anyOv-wit m xs h))
+          → Σ Name (λ y → In y (x ∷ xs) × m ∈N lcOverlaps cfg y)
+      aw2 m x xs True  e h = x , in-here , e
+      aw2 m x xs False e h = proj₁ (anyOv-wit m xs h) , in-there (proj₁ (proj₂ (anyOv-wit m xs h))) , proj₂ (proj₂ (anyOv-wit m xs h))
 
-    touch-chg2 : ∀ c rs m → Σ Name (λ x → NM.In x (lcClobbers cfg c) × m ∈N lcOverlaps cfg x) → elem m (changedOf pq c rs) ≡ True
+    touch-chg2 : ∀ c rs m → Σ Name (λ x → In x (lcClobbers cfg c) × m ∈N lcOverlaps cfg x) → elem m (changedOf pq c rs) ≡ True
     touch-chg2 c rs m (x , ix , o) =
       in-elem m _ (in-cm-intro (pcOverlaps pq) x (callChanges pq c rs)
-        (in-++ˡ x (pcClobbers pq c) (HP.map (λ r → regName (resVar r)) rs) (subst (λ (l : List Name) → NM.In x l) (sym (clobEq c)) ix))
+        (in-++ˡ x (pcClobbers pq c) (HP.map (λ r → regName (resVar r)) rs) (subst (λ (l : List Name) → In x l) (sym (clobEq c)) ix))
         (elem-in m (pcOverlaps pq x) (subst (λ (l : List Name) → elem m l ≡ True) (sym (l-overlaps LKq x)) o)))
 
     touch-chg : ∀ c rs m → P₀.touchB c m ≡ True → elem m (changedOf pq c rs) ≡ True
@@ -438,16 +438,16 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     not-touch c rs m False e h = e
 
     -- No name propagation makes: a call changes none.
-    fresh-res : ∀ (rs : List Res) n x → S.ResOK rs → Fresh n → NM.In n (pcOverlaps pq x) → Σ Res (λ r → NM.In r rs × x ≡ regName (resVar r)) → ⊥
+    fresh-res : ∀ (rs : List Res) n x → S.ResOK rs → Fresh n → In n (pcOverlaps pq x) → Σ Res (λ r → In r rs × x ≡ regName (resVar r)) → ⊥
     fresh-res rs n .(regName (resVar r)) RO fr om (r , ir , refl) = proj₂ (RO r ir n (in-elem n _ om)) fr
 
-    fresh-or2 : ∀ c rs n → S.ResOK rs → Fresh n → (x : Name) → NM.In n (pcOverlaps pq x)
-              → NM.In x (pcClobbers pq c) ⊎ NM.In x (HP.map (λ r → regName (resVar r)) rs) → ⊥
+    fresh-or2 : ∀ c rs n → S.ResOK rs → Fresh n → (x : Name) → In n (pcOverlaps pq x)
+              → In x (pcClobbers pq c) ⊎ In x (HP.map (λ r → regName (resVar r)) rs) → ⊥
     fresh-or2 c rs n RO fr x om (inj₁ ic) =
       clobNF c x n (subst (λ (l : List Name) → elem x l ≡ True) (clobEq c) (in-elem x (pcClobbers pq c) ic)) (ov-eq x n om) fr
     fresh-or2 c rs n RO fr x om (inj₂ ir) = fresh-res rs n x RO fr om (in-map-inv (λ r → regName (resVar r)) x rs ir)
 
-    fresh-or : ∀ c rs n → S.ResOK rs → Fresh n → Σ Name (λ x → NM.In x (callChanges pq c rs) × NM.In n (pcOverlaps pq x)) → ⊥
+    fresh-or : ∀ c rs n → S.ResOK rs → Fresh n → Σ Name (λ x → In x (callChanges pq c rs) × In n (pcOverlaps pq x)) → ⊥
     fresh-or c rs n RO fr (x , ix , om) = fresh-or2 c rs n RO fr x om (chg-in c rs x ix)
 
     fresh-b : ∀ c rs n → S.ResOK rs → Fresh n → (b : Bool) → elem n (changedOf pq c rs) ≡ b → elem n (changedOf pq c rs) ≡ False
@@ -468,7 +468,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     cnst-ev : ∀ σ w v → Rq.ev σ (cnst w v) ≡ just (mod2 (bits w) v)
     cnst-ev σ w v = cong just (trans (cong (mod2 (bits w)) (mod2I-okW w v)) (mod2-mod2 (bits w) v))
 
-    mode-at : ∀ n v r {tv gs avs c σ σ′ e} → NM.In (n HT., v) (pcModesAtCalls pq) → pcRegAt pq n ≡ HM.Just r
+    mode-at : ∀ n v r {tv gs avs c σ σ′ e} → In (n HT., v) (pcModesAtCalls pq) → pcRegAt pq n ≡ HM.Just r
             → elem n (pcClobbers pq c) ≡ True → done Wd tv gs avs c σ σ′ e → Rq.ev σ′ (RegE r) ≡ Rq.ev σ′ (cnst (regW r) v)
     mode-at n v r {c = c} {σ′ = σ′} i eq cl d =
       trans (cong just (modesP k d r _ (modesAt n v r i eq)
@@ -531,7 +531,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     inv-at : ∀ {σ τ} → EntryP t σ τ → ∀ k q → keptFlag pq k ≡ True → pcRegAt pq k ≡ HM.Just q → InVar σ τ k q
     inv-at (_ , _ , _ , _ , I , _) k q kf rq = I k q (kept k kf) (trans (sym (rat k)) rq)
 
-    bind-eq : ∀ {k b σ τ} n v r → pcRegAt pq n ≡ HM.Just r → NM.In (n HT., v) (pcModesAtCalls pq) → P₀.ModesIn σ
+    bind-eq : ∀ {k b σ τ} n v r → pcRegAt pq n ≡ HM.Just r → In (n HT., v) (pcModesAtCalls pq) → P₀.ModesIn σ
             → (k HT., b) ≡ (regName r HT., MkBind r (cnst (regW r) v)) → Rq.BindOK k b σ τ
     bind-eq {σ = σ} {τ} n v r eq i mi refl = record
       { b-key = refl
@@ -542,13 +542,13 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       ; b-val = trans (cnst-ev (Rq.hyb σ τ) (regW r) v) (sym (cong just (mi r _ (modesAt n v r i eq))))
       ; b-fit = Copy.reg-fit FK0 n r eq }
 
-    bind-from : ∀ {k b σ τ} n v (m : HM.Maybe Reg) → pcRegAt pq n ≡ m → NM.In (n HT., v) (pcModesAtCalls pq) → P₀.ModesIn σ
-              → NM.In (k HT., b) (HP.maybe [] (λ r → (regName r HT., MkBind r (cnst (regW r) v)) ∷ []) m) → Rq.BindOK k b σ τ
+    bind-from : ∀ {k b σ τ} n v (m : HM.Maybe Reg) → pcRegAt pq n ≡ m → In (n HT., v) (pcModesAtCalls pq) → P₀.ModesIn σ
+              → In (k HT., b) (HP.maybe [] (λ r → (regName r HT., MkBind r (cnst (regW r) v)) ∷ []) m) → Rq.BindOK k b σ τ
     bind-from n v HM.Nothing  eq i mi ()
     bind-from n v (HM.Just r) eq i mi j = bind-eq n v r eq i mi (one-in j)
 
-    bind-nv : ∀ {k b σ τ} → P₀.ModesIn σ → Σ (String HT.× Integer) (λ nv → NM.In nv (pcModesAtCalls pq)
-                × NM.In (k HT., b) (HP.maybe [] (λ r → (regName r HT., MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) (pcRegAt pq (HT.fst nv))))
+    bind-nv : ∀ {k b σ τ} → P₀.ModesIn σ → Σ (String HT.× Integer) (λ nv → In nv (pcModesAtCalls pq)
+                × In (k HT., b) (HP.maybe [] (λ r → (regName r HT., MkBind r (cnst (regW r) (HT.snd nv))) ∷ []) (pcRegAt pq (HT.fst nv))))
             → Rq.BindOK k b σ τ
     bind-nv mi ((n HT., v) , i , j) = bind-from n v (pcRegAt pq n) refl i mi j
 
@@ -567,7 +567,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     cons-inv (just v) nothing   vs ()
 
     RetVals : St → St → (Expr → Expr) → List Arg → Set
-    RetVals σ₁ σ₂ g xs = ∀ a → NM.In a xs → ∀ {v} → Rq.ev σ₁ (argVal a) ≡ just v → Rq.ev σ₂ (g (argVal a)) ≡ just v
+    RetVals σ₁ σ₂ g xs = ∀ a → In a xs → ∀ {v} → Rq.ev σ₁ (argVal a) ≡ just v → Rq.ev σ₂ (g (argVal a)) ≡ just v
 
     mutual
       ret-vals : ∀ σ₁ σ₂ (g : Expr → Expr) (xs : List Arg) → RetVals σ₁ σ₂ g xs
@@ -579,8 +579,8 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
                 → Σ ℕ (λ v → Σ (List ℕ) (λ ws → (Rq.ev σ₁ (argVal x) ≡ just v) × ((evalR σ₁ (map argVal xs) ≡ just ws) × (vs ≡ v ∷ ws))))
                 → evalR σ₂ (map argVal (map (λ a → MkArg (argReg a) (g (argVal a))) (x ∷ xs))) ≡ just vs
       ret-vals2 σ₁ σ₂ g x xs hv .(v ∷ ws) (v , ws , e1 , e2 , refl) =
-        cong₂ (λ p q → p >>= λ v′ → q >>= λ ws′ → just (v′ ∷ ws′)) (hv x NM.in-here e1)
-              (ret-vals σ₁ σ₂ g xs (λ a i → hv a (NM.in-there i)) ws e2)
+        cong₂ (λ p q → p >>= λ v′ → q >>= λ ws′ → just (v′ ∷ ws′)) (hv x in-here e1)
+              (ret-vals σ₁ σ₂ g xs (λ a i → hv a (in-there i)) ws e2)
 
     ret-regs-eq : ∀ (g : Expr → Expr) (xs : List Arg) → map argReg xs ≡ map argReg (map (λ a → MkArg (argReg a) (g (argVal a))) xs)
     ret-regs-eq g []       = refl
@@ -625,7 +625,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     call-sm : ∀ {σ τ gs avs} → (∀ r → In r gs → NF (regName r)) → Sm σ τ → CallP t σ gs avs τ gs avs
     call-sm pr q =
       agree (cong (mod2 P₀.spW) (s-regs q _ spNF)) (cong (mod2 P₀.spW) (s-regs q sp0Name sp0NF)) (s-mem q) ,
-      s-ok₂ q , (λ r i → pr r (n→m i)) , refl , refl
+      s-ok₂ q , pr , refl , refl
 
     sm-of : ∀ {tv gs avs c σ τ σ′ ev} → Sm σ τ → Σ St (λ τ′ → done (Q₀.callsAt k t) tv gs avs c τ τ′ ev × Dep t c σ τ σ′ τ′)
           → Σ St (λ τ′ → done (Q₀.callsAt k t) tv gs avs c τ τ′ ev × Sm σ′ τ′)
@@ -684,7 +684,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     (spNVq  : pcVirtual pc (regName (pSp P)) ≡ False)
     (sp0NVq : pcVirtual pc sp0Name ≡ False)
     (sigsNV : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → (pcVirtual pc (regName p) ≡ False) × NF (regName p))
-    (modesAt : ∀ n v r → NM.In (n HT., v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P))
+    (modesAt : ∀ n v r → In (n HT., v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P))
     -- a register some interface has is real
     (pvirt : ∀ n → pVirtual P n ≡ False → pcVirtual pc n ≡ False) where
 

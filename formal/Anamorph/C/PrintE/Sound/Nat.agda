@@ -18,14 +18,13 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; trans; con
 
 open import Anamorph.C.Syntax using (CTy; Ty; COp; CE; EBin) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; cast; common; result; CEnv; module Sem)
-open import Anamorph.Word using (mod2)
+open import Anamorph.Word using (mod2; slice)
 open import Anamorph.Word.Laws using (mod2-<)
 open import Anamorph.Word.Arith using (mod2-mod2)
 open import Anamorph.C.IntLaws using (result-fits)
 open import Anamorph.C.PrintE using (P; MkP; pe; pt; pneg; pw; commonTy; natP)
 open import Anamorph.C.PrintE.Sound using (Bound; module Meaning)
 open import Anamorph.C.PrintE.Sound.Base using (Shape; common-sh; num-conv-sh; cty2; cut2; bitCut; T-true)
-open import Anamorph.Word.Slice using (slice)
 open import Data.Nat.Properties using (<⇒<ᵇ)
 
 -- (an operation's result that fits its shaped type: defined, converted)

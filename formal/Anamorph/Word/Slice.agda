@@ -20,14 +20,10 @@ open import Data.Nat.Properties as NP
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst)
 
-open import Anamorph.Word using (andN; orN; xorN; and; or; xor; inv; mod2; modulus; shiftRℕ; odd)
+open import Anamorph.Word using (slice; andN; orN; xorN; and; or; xor; inv; mod2; modulus; shiftRℕ; odd)
 open import Anamorph.Word.Bits
 open import Anamorph.Word.Laws using (mod2-<)
 open import Anamorph.Word.Residue using (negRes; negRes-%ℕ)
-
--- | w bits of v from bit o.
-slice : ℕ → ℕ → ℕ → ℕ
-slice o w v = mod2 w (+ shiftRℕ v o)
 
 slice-bit : ∀ o w v i → bitAt (slice o w v) i ≡ (bitAt v (o + i) ∧ (i <ᵇ w))
 slice-bit o w v i = trans (mod-bit w (shiftRℕ v o) i) (cong (_∧ (i <ᵇ w)) (div-bit o v i))

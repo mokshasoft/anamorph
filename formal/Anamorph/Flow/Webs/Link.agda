@@ -39,8 +39,7 @@ open import Anamorph.Flow.Webs using (WebCfg; wcRegs; wcClob; wcCallRd; wcEntry;
 open import Anamorph.Flow.Webs.Sim using (module WebsSim; AtW)
 open import Anamorph.Flow.Webs.Graph using (module WebsGraph)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT

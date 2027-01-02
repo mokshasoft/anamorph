@@ -22,9 +22,11 @@ open import Anamorph.Flow.Live
 open import Anamorph.Flow.Target
 open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 module _ (cfg : LiveCfg) (RF : RegFile cfg) where
   open RegFile RF

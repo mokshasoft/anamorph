@@ -31,9 +31,8 @@ open import Anamorph.Flow.Sep.Held
 open import Anamorph.Flow.Sep.Step using (module Merges)
 open import Anamorph.Flow.Sem
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; T≢F; if-T; if-F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Word using (mod2)
-open import Anamorph.Word.Slice using (slice)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
+open import Anamorph.Word using (mod2; slice)
 open import Anamorph.Word.Bits using (bitAt)
 
 -- What a call leaves a part's holder, from what it clobbers of the whole

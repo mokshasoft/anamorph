@@ -50,8 +50,9 @@ open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 open import Anamorph.Flow.Fold.NoMem using (module NoMem)
 open import Anamorph.Prim.Names using (lookupM; fromListM; memberN)
 open import Anamorph.Flow.Frame.Sp using (sp0Name)
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; &&-T; ||-F; ∈-∷)
-open import Anamorph.Prim.Names.Maps using (keyed; fmapM; lookup-keyed)
+open import Anamorph.Prim.Names.Laws using (&&-T; ||-F; ∈-∷)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; keyed)
+open import Anamorph.Prim.Names.Maps using (fmapM; lookup-keyed)
 open import Anamorph.Flow.Frame.MemDse
 
 -- ---------------------------------------------------------------------------

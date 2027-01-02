@@ -46,6 +46,8 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Target using (byAddr; lcMachine; lcOverlaps; lcSigs; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Laws using (callGv-same; module RunL; storeAt-same)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Prop renaming (subst to substE)
@@ -61,6 +63,7 @@ open import Anamorph.Flow.Prop.BlockSim
 open import Anamorph.Flow.Prop.GraphSim
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names.NameMaps
 import Anamorph.Prim.Names.Maps as MP
 
@@ -422,7 +425,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
     -- The call substituted, run from the state of the pass.
     call-emit : ∀ {σ σ′ τ0 e0 e} (s0 : State) (S : SimS σ τ0 e0 s0) (t : Expr) (c : Conv) (args : List Arg) (rs : List Res) {tv avs}
               → O.evalS (s-τ S) (substE pc (snd s0) t) ≡ just tv → O.evalAll (s-τ S) (HP.map argVal (HP.map (SubM.sArg (s-env S)) args)) ≡ just avs
-              → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σ′ e → ResAfter c rs → (∀ y → MP.In y rs → Fits (resVar y))
+              → done Wd tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c σ σ′ e → ResAfter c rs → (∀ y → In y rs → Fits (resVar y))
               → Σ St (λ τ′ → done Wd′ tv (callGs cfg tv args avs) (callGv cfg (regs σ) tv args avs) c (s-τ S) τ′ e × Same σ′ τ′)
               → SimS (afterCall rs σ′) τ0 (e0 ++ˡ e) (selStep pc s0 (Call t c args rs))
     call-emit {σ} {e = e} s0 S t c args rs {tv} {avs} ht′ ha′ d RA fr (τ′ , d₂ , Sm) =
@@ -589,7 +592,7 @@ module Select (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
                    (b-val (m-modes E b lk k c (in-filter (λ kv → isConstB (HT.snd kv)) (HT._,_ k c) (findWithDefaultM emptyNM (bStart b) seeds) h))))
 
     -- A block's statements, run.
-    block-steps : MChecks → ∀ {σ σ′ σ₂ τ e} (b : Block) → MP.In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → MEnt (bStart b) σ σ₂
+    block-steps : MChecks → ∀ {σ σ′ σ₂ τ e} (b : Block) → In b bs → lookupM (bStart b) (byAddr bs) ≡ HM.Just b → MEnt (bStart b) σ σ₂
                 → Same σ τ → Exec σ (bStmts b) σ′ e → SimS σ′ τ e (foldl (selStep pc) (HT._,_ [] (env0 b)) (bStmts b))
     block-steps C {τ = τ} b ib lk E S x = steps (HT._,_ [] (env0 b)) (bStmts b) (sims τ xNil S (sok0 b lk E)) (mc-stmts C b ib) x
 
@@ -684,12 +687,8 @@ module Select (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
     same-stmt (Comment _) _ = tt
     same-stmt (Todo _ _) _ = tt
 
-    mp-nm : ∀ {x : Stmt} {xs : List Stmt} → MP.In x xs → In x xs
-    mp-nm MP.in-here      = in-here
-    mp-nm (MP.in-there i) = in-there (mp-nm i)
-
-    same-stmts : ∀ {asg ss} → (∀ s → In s ss → StmtIn asg s) → ∀ s → MP.In s ss → SS.SameS s
-    same-stmts SI s i = same-stmt s (SI s (mp-nm i))
+    same-stmts : ∀ {asg ss} → (∀ s → In s ss → StmtIn asg s) → ∀ s → In s ss → SS.SameS s
+    same-stmts SI s i = same-stmt s (SI s i)
 
     -- A return: its arguments, the same.
     arg-id : ∀ (xs : List Arg) → xs ≡ HP.map (λ a → MkArg (argReg a) (argVal a)) xs

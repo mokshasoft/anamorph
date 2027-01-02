@@ -31,15 +31,14 @@ open import Anamorph.Example.Ran using (file-ok; ran; σ₀)
 open import Anamorph.Example.Run using (G)
 open import Anamorph.Example.Step3 using (step3)
 open import Anamorph.Example.Versions using (framed-is)
-open import Anamorph.Flow.Pipeline.Frame using (Joins)
+open import Anamorph.Flow.Sem.Ends using (backOf; Joins; SameEnd)
 open import Anamorph.Flow.Pipeline.FrameMid using (module FrameMid; module MidInR)
 open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)
 open import Anamorph.Flow.Sem using (Event; RegFile; St; World; cut; done; regs)
-open import Anamorph.Flow.Sem.Compose using (SameEnd; backOf)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-import Anamorph.Prim.Names.NameMaps as NM
+open import Anamorph.Prim.Names.Member using (in-here; in-there)
 
 -- The theorem's conclusion: of a program pr the passes after framePass are
 -- given. (A record, so that two are compared by their programs' names: a
@@ -76,7 +75,7 @@ record At (σ : St) : Set where
     isSp    : regs σ "sp" ≡ + 65536
 
 caller : ∀ {a σ} → At σ → G 0 σ (r0 ∷ []) (a ∷ [])
-caller s = At.isRegs s , λ { ._ NM.in-here h → nf "r0" refl h ; _ (NM.in-there ()) _ }
+caller s = At.isRegs s , λ { ._ in-here h → nf "r0" refl h ; _ (in-there ()) _ }
 
 -- ---------------------------------------------------------------------------
 -- The conclusion

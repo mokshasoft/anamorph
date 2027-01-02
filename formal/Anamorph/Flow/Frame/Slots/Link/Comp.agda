@@ -37,7 +37,7 @@ open import Data.Empty using (⊥; ⊥-elim)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there; keyed)
 open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem using (Floats; RegFile)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)

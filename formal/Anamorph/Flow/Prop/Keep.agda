@@ -37,6 +37,7 @@ open import Anamorph.Flow.Prop.EqE
 open import Anamorph.Flow.Prop.Emit using (Suf; copyFlag-suf; foldl-suf)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names.NameMaps
 
 -- A key of a list of pairs, or not.

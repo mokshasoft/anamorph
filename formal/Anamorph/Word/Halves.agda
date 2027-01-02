@@ -12,8 +12,7 @@ open import Data.Nat.Properties using (m^n≢0; m*n≢0; ^-distribˡ-+-*; *-comm
 open import Data.Integer.Base using (+_)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst)
 
-open import Anamorph.Word using (mod2; modulus; shiftRℕ)
-open import Anamorph.Word.Slice using (slice)
+open import Anamorph.Word using (mod2; modulus; shiftRℕ; slice)
 
 -- Shifting by nothing, and by two amounts one after the other.
 shift-0 : ∀ x → shiftRℕ x 0 ≡ x

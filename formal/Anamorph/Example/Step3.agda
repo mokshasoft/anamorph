@@ -41,7 +41,8 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; lookup-in)
+open import Anamorph.Prim.Names.Maps using (lookup-in)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 open D3 using (C1; case1; module PP)
 

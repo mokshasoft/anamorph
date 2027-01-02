@@ -58,13 +58,14 @@ open import Anamorph.Flow.Target
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Prop using (Env; substWith)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; val; module Values)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws using (not-T; T≢F; if-T; if-F; bool)
 open import Anamorph.Prim.Names.Maps
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Flow.Cases using (typedE; substR; knownAll; setsR; inRange)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
 open import Anamorph.Flow.Cases.Conds using (in-elem; inRange-T)

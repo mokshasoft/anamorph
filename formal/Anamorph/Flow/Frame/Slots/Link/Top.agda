@@ -36,8 +36,8 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Prim.Names.Laws using (_∉N_; eqS-refl)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
+open import Anamorph.Prim.Names.Laws using (eqS-refl)
 open import Anamorph.Flow.Target using (isSlot; lcAll; lcClobbers; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; St; regs; done; cut; callGs; callGv; mach; module Run)
 open import Anamorph.Flow.Sem.Graph using (module Graph)
@@ -52,7 +52,6 @@ open import Anamorph.Flow.Sem.LinkMono using (module LinkMono)
 open import Anamorph.Flow.Frame.Slots.Link cp dn using (module SlotsLink)
 open import Anamorph.Flow.Frame.Slots.Link.Whole cp dn using (module SlotsWhole)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
 open import Anamorph.Flow.Frame.Slots.Link.Lift cp dn using (module LiftA; module LiftP)
 open import Anamorph.Flow.Frame.Slots.Link.Clean cp dn using (module SlotsClean)
 

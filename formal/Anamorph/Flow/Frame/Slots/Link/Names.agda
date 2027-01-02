@@ -34,8 +34,8 @@ open import Data.Empty using (⊥; ⊥-elim)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM; memberN)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; eqS; eqS-refl; ∈-here; ||-T)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
+open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; ∈-here; ||-T)
 open import Anamorph.Flow.Target using (isSlot; lcClobbers; lcOverlaps; lcParts; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt)
 open import Anamorph.Flow.Sem.Prog hiding (depthOf)

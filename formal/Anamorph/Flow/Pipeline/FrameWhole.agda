@@ -40,8 +40,7 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 open import Anamorph.Flow.Target using (lcAll; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
@@ -51,11 +50,12 @@ open import Anamorph.Flow.Model.Cfg using (ModelCfg; FnCfg; liveCfgOf; modelName
 open import Anamorph.Flow.Pipeline.FrameModel using (framePassA-model; framePre-model)
 open import Anamorph.Flow.Sem using (Floats; RegFile; sigAt; done; cut)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; Dones; Cuts; Chain; backOf; _++C_)
+open import Anamorph.Flow.Sem.Compose using (Chain; _++C_)
+open import Anamorph.Flow.Sem.Ends using (backOf; Cuts; Dones; Good; Joins)
 open import Anamorph.Flow.Frame.Slots.Link.Comp cp dn using (module SlotsComp)
 open import Anamorph.Flow.Pipeline.FrameStep3 cp dn using (module FrameStep3)
 open import Anamorph.Flow.Pipeline.FrameMid using (MidIn; module FrameMid)
-open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; module Prem1R; Joins; join)
+open import Anamorph.Flow.Pipeline.Frame using (module FrameSound; module Prem1R; join)
 import Anamorph.Flow.Frame.Pass as FP
 open import Anamorph.Flow.Frame.Rets using (retsAnn)
 open import Relation.Binary.PropositionalEquality using (cong)

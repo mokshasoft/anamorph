@@ -20,7 +20,7 @@ open import Data.Product.Base using (Σ; _×_; _,_)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; cong; cong₂; sym; trans; subst)
 
 open import Anamorph.IR.Expr
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names.Laws using (eqS)
 open import Anamorph.Flow.Target using (isSlot; nameOff; offOf; params; sameReg)
 open import Anamorph.Flow.Sem using (slotRegs; slotVals; callRegs; callVals; paramVal)

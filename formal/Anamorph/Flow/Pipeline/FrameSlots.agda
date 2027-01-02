@@ -30,8 +30,7 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (keyed)
+open import Anamorph.Prim.Names.Member using (_∈N_; keyed)
 open import Anamorph.Flow.Live using (dse)
 open import Anamorph.Flow.Target using (lcAll; lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Frame.MemDse using (memDseB; memBlock)
@@ -53,7 +52,8 @@ open import Anamorph.Flow.Frame.Slots.Link.Defs cp dn using (module SlotsDefs)
 import Anamorph.Flow.Frame.Pass as FP
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Good; Pass; Chain; backOf; only; _▸_)
+open import Anamorph.Flow.Sem.Compose using (Pass; Chain; only; _▸_)
+open import Anamorph.Flow.Sem.Ends using (backOf; Good)
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 
 -- Step 3 makes no target.

@@ -18,6 +18,7 @@ open import Anamorph.Flow.Live
 open import Anamorph.Flow.Target
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_)
 
 -- ---------------------------------------------------------------------------
 -- Deleting a list of names

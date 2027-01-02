@@ -37,7 +37,7 @@ open import Anamorph.Flow.Prop.Block using (foldl-same)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Prim.Names.Laws using (eqS; T≢F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
 -- Booleans and holders

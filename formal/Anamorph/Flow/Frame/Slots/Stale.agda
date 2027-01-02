@@ -31,7 +31,7 @@ open import Anamorph.IR.Eval using (module Meaning)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2; trunc)
 import Anamorph.Word
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (In)
 open import Anamorph.Flow.Sem using (St; regs; bytes; mach; Floats; Name)
 open import Anamorph.Flow.Frame.Slots.Expr cp dn using (ld-eq; accIdx; bind-cong)
 
@@ -117,7 +117,8 @@ module StaleE (F : Floats cp) (Ok : (Name → ℤ) → Set) (g : ℕ → Bool) w
     ev-eq (Unk w t)     A = refl
 
 open import Anamorph.IR.Stmt
-open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; module Run; module RunCore; callGs; callGv; callVals-cong; sigAt; Event)
+open import Anamorph.Flow.Sem using (World; done; cut; RegFile; module RegFile; module Run; module RunCore; callGs; callGv; sigAt; Event)
+open import Anamorph.Flow.Sem.Laws using (callVals-cong)
 import Haskell.Prim.Maybe as HMb
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Frame.Slots.Store cp dn using (puts-at; puts-miss; store-hb)

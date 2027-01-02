@@ -36,10 +36,12 @@ open import Anamorph.Flow.Sem hiding (done)
 import Anamorph.Flow.Sem as FS
 open import Anamorph.Flow.Sem.Same using (module SameW)
 import Data.Product.Base as P
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there; keyed)
 open import Anamorph.Prim.Names.Maps
 
 import Haskell.Prim.Maybe as HM

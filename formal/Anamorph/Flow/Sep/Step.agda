@@ -37,10 +37,9 @@ open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Prop.Block using (foldl-same)
 open import Anamorph.Flow.Prop using (regsOf)
 open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; T≢F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Word using (mod2)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
+open import Anamorph.Word using (mod2; slice)
 open import Anamorph.Word.Laws using (mod2-<)
-open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Bits using (bitAt)
 
 -- ---------------------------------------------------------------------------

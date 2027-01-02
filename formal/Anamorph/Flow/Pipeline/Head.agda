@@ -27,7 +27,8 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Target using (lcAll; lcClobbers; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Sem using (Floats; RegFile; module RegFile; regs; sigAt)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 open import Anamorph.Flow.Sem.Graph using (module Graph; fOut)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.Tails using (TargetIn; TargetsIn; tgt-refl)
@@ -44,9 +45,7 @@ open import Anamorph.Flow.Prop.Copy using (module Copy)
 open import Anamorph.Flow.Prop.Assign using (Links)
 open import Anamorph.Flow.Prop.Link using (module PropLink)
 open import Anamorph.Prim.Names using (lookupM; AddrMap; unionNM; fromListNM; findWithDefaultM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-import Anamorph.Prim.Names.NameMaps as NM
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 
 -- ---------------------------------------------------------------------------
 -- Propagation of a function, and its targets.
@@ -132,7 +131,7 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
       spNVq    : pcVirtual pc (regName (pSp P)) ≡ False
       sp0NVq   : pcVirtual pc sp0Name ≡ False
       sigsNV   : ∀ tv ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps) → (pcVirtual pc (regName p) ≡ False) × NF (regName p)
-      modesAt  : ∀ n v r → NM.In (n HT., v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P)
+      modesAt  : ∀ n v r → In (n HT., v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r → In (r HT., mod2 (bits (regW r)) v) (pModes P)
       pvirt    : ∀ n → pVirtual P n ≡ False → pcVirtual pc n ≡ False
 
   module PropStage (pp : PropPrem) where
@@ -149,6 +148,6 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
                 → Graph.Runs cfg F (RFof tv) (Prog.callsAt cfg F RFof P E progP n tv) (fBlocks f) (fEntry f) σ e (fOut (+ a) σ1)
                 → ∀ m → elem m (fRets f) ≡ True → elem m (Prog.bodyRets cfg F RFof P E progP a) ≡ True)
              → ∀ (G : Good) (B : Back) → (∀ c n → B c n ≡ True → Clob.clobB cfg c n ≡ True) → (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs
-                              → Prog.OkAt cfg F RFof P E progP k (regs σ) × (∀ r → NM.In r args → NF (regName r)))
+                              → Prog.OkAt cfg F RFof P E progP k (regs σ) × (∀ r → In r args → NF (regName r)))
              → Pass G B _ _ _ _
     propPass seedsOf pe fns ts G B hB g = Fn.Whole.asPass seedsOf pe fns (λ {n} {tv} {f} {σ} {e} {a} {σ1} → ts {n} {tv} {f} {σ} {e} {a} {σ1}) G B hB g

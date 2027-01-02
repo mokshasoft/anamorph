@@ -23,10 +23,10 @@ open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Nullary using (Dec; yes; no)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst)
 
-open import Anamorph.Word using (mod2; shiftRℕ)
+open import Anamorph.Word using (mod2; shiftRℕ; slice)
 open import Anamorph.Word.Laws using (mod2-id)
 open import Anamorph.Word.Bits using (bitAt; bit-ext; below-bit; div-bit; mod-bit)
-open import Anamorph.Word.Slice using (slice; slice-bit)
+open import Anamorph.Word.Slice using (slice-bit)
 open import Anamorph.Word.Insert using (insert; ins-lo; ins-mid; ins-hi; ltb-t; ltb-f)
 open import Anamorph.Flow.Frame.Slots.Bytes cp
 

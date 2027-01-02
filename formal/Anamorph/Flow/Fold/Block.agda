@@ -38,7 +38,8 @@ open import Anamorph.Flow.Live.Agree using (Agree; agree; ok₁; ok₂) renaming
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameOn; SameMem)
+open import Anamorph.Flow.Sem.Eval using (SameOn)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Prop using (mapStmtE; mapTerm; lengthI)
 open import Anamorph.Flow.Fold
@@ -46,7 +47,7 @@ open import Anamorph.Flow.Fold.Steps
 open import Anamorph.Flow.Fold.Sub using (module Sub)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 import Data.Integer.Base
 
 -- ---------------------------------------------------------------------------

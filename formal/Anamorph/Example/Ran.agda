@@ -27,9 +27,10 @@ open import Anamorph.Flow.Frame.Slots.Store 7 True using (store-hb)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Graph
 open import Anamorph.Flow.Sem.Prog
+open import Anamorph.Flow.Sem.Prog.Laws using (module ProgOk)
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Word using (mod2)
 

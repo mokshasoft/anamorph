@@ -17,7 +17,7 @@ open import Relation.Binary.PropositionalEquality using (sym; cong; trans; subst
 
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 tf-absurd : ∀ {A : Set} → True ≡ False → A
 tf-absurd ()

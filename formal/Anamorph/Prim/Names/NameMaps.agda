@@ -15,6 +15,7 @@ open import Haskell.Law.Eq.Instances
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (sym; cong; cong₂; trans; subst)
 
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws using (bool; if-T; if-F; eqS; eqS-refl)
 
@@ -113,10 +114,6 @@ lookup-insert k i v ((j , w) ∷ m) = ins-cases k i j v w m (compare i j) refl (
 -- The pairs of a map. Facts about every binding of an environment are kept
 -- of its pairs: a lookup finds one, and every operation's pairs come from
 -- those it was given (so no map need hold each name once).
-
-data In {B : Set} (x : B) : List B → Set where
-  in-here  : ∀ {xs} → In x (x ∷ xs)
-  in-there : ∀ {y xs} → In x xs → In x (y ∷ xs)
 
 Nothing≢Just : ∀ {B : Set} {x : A} {y : B} → Nothing ≡ Just x → In y []
 Nothing≢Just ()

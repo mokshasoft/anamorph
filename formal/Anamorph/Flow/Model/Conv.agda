@@ -20,7 +20,8 @@ open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Data.Maybe.Base using () renaming (nothing to dnothing)
 open import Anamorph.Flow.Sem.Prog using (module Clob; SelfPart)
 open import Anamorph.Prim.Names using (memberN)
-open import Anamorph.Prim.Names.Laws using (eqS; ∈-here; _∈N_)
+open import Anamorph.Prim.Names.Laws using (eqS; ∈-here)
+open import Anamorph.Prim.Names.Member using (_∈N_)
 
 -- (the Booleans)
 or-F₁ : ∀ {a b : Bool} → (a || b) ≡ False → a ≡ False

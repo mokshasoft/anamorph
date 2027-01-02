@@ -30,7 +30,7 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.C.Check using (Tab; checkStruct)
 open import Anamorph.C.Cont
 open import Anamorph.C.Exec using (CSt; cst)
-open import Anamorph.C.Link using (module CProg)
+open import Anamorph.C.Prog using (module CProg)
 open import Anamorph.C.PrintE using (P; PCfg; prE; wBits)
 open import Anamorph.C.PrintE.Sound.Base using (wBits-ok)
 open import Anamorph.C.PrintLink using (module PrintLink)
@@ -45,8 +45,7 @@ open import Anamorph.C.Whole using (module Whole)
 open import Anamorph.Example.Machine
 open import Anamorph.Flow.Cases using (typedE)
 open import Anamorph.Flow.Cases.Typed using (typedE-ok)
-open import Anamorph.Flow.Pipeline.Frame using (Joins)
-open import Anamorph.Flow.Sem.Compose using (backOf; same-end)
+open import Anamorph.Flow.Sem.Ends using (backOf; Joins; same-end)
 open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr

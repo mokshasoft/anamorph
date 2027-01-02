@@ -31,14 +31,13 @@ import Haskell.Prim.Maybe as HM
 
 open import Anamorph.C.Syntax using (CTy; Ty) renaming (bits to tbits)
 open import Anamorph.C.Int using (fits; num; conv; prom; cast; common; result; CEnv; var; load; addr; module Sem; shvOf)
-open import Anamorph.Word using (mod2; signed; modulus; andN; trunc; sext; inv; shiftRℕ; shiftRℤ; tdiv; tmod; sdivOf; sdiv; smod; bitLen; sat32; umulhi; smulhi)
+open import Anamorph.Word using (andN; bitLen; inv; mod2; modulus; sat32; sdiv; sdivOf; sext; shiftRℕ; shiftRℤ; signed; slice; smod; smulhi; tdiv; tmod; trunc; umulhi)
 open import Data.Nat.Base using (_/_)
 open import Data.Nat.Properties using (m^n≢0; m^n>0)
 import Data.Nat.Properties as ℕP
 open import Anamorph.Word.BitLaws using (mod2-andN)
 open import Anamorph.Word.Laws using (mod2-id; mod2-signed; signed-small; mod2-<; mod2-mod2ℤ)
 open import Anamorph.C.PrintE.Sound.Arith using (n<2^n)
-open import Anamorph.Word.Slice using (slice)
 open import Anamorph.Word.Halves using (shift-0)
 open import Anamorph.Word.Arith using (mod2-mod2; mod2-+ˡ; mod2-+ʳ; mod2--ˡ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
 open import Anamorph.C.IntLaws using (num-conv; ∧-l; ∧-r; lt-T; le-T)

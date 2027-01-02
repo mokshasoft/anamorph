@@ -31,8 +31,8 @@ open import Anamorph.Flow.Target using (lcOverlaps; LiveCfg)
 open import Anamorph.Flow.Sem using (St; st; regs; bytes; Floats; RegFile; module RegFile; Name)
 open import Anamorph.Flow.Prop using (PropCfg; pcRegAt; keptFlag; flagVar)
 open import Anamorph.Flow.Prop.Rel using (module Rels)
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_; eqS; eqS-refl; bool)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Laws using (eqS; eqS-refl; bool)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; in-here; in-there)
 open import Anamorph.Prim.Names using (memberN)
 
 T≢F′ : True ≡ False → ⊥

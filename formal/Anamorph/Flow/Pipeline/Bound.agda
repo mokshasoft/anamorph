@@ -30,13 +30,13 @@ open import Anamorph.Flow.Pipeline using (Passes; psBound; psPrune; preWith)
 open import Anamorph.Flow.Sem using (Floats; RegFile; regs)
 open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 open import Anamorph.Flow.Sem.Graph using (module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Prim.Names using (AddrMap)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 module BoundStage (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg) (P : Proto) (E : Env cp) (FO : FloatsOK cfg F)
                   (progP progQ : List Func)

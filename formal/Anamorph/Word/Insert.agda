@@ -14,9 +14,9 @@ open import Data.Product.Base using (Σ; ∃; _,_; _×_)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans; cong; cong₂; subst)
 
-open import Anamorph.Word using (orN; mod2; shiftRℕ)
+open import Anamorph.Word using (mod2; orN; shiftRℕ; slice)
 open import Anamorph.Word.Bits
-open import Anamorph.Word.Slice using (slice; slice-bit)
+open import Anamorph.Word.Slice using (slice-bit)
 
 insert : ℕ → ℕ → ℕ → ℕ → ℕ
 insert o w v x = orN (mod2 o (+ x)) (orN (mod2 w (+ v) * 2 ^ o) (shiftRℕ x (o + w) * 2 ^ (o + w)))

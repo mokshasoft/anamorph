@@ -45,8 +45,8 @@ open import Anamorph.Flow.Live
 open import Anamorph.Flow.Target
 open import Anamorph.Flow.Sem
 open import Anamorph.Prim using (eqI; divI; pow2)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
-open import Anamorph.Word using (mod2; modulus; shiftRℕ; and; or; xor; inv; shr)
+open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
+open import Anamorph.Word using (and; inv; mod2; modulus; or; shiftRℕ; shr; slice; xor)
 open import Anamorph.Word.Arith using (mod2-mod2)
 open import Anamorph.Word.Laws using (mod2-id)
 open import Anamorph.Word.Slice

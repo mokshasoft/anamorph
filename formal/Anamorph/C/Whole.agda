@@ -33,13 +33,14 @@ import Haskell.Prim.Maybe as HM
 
 open import Anamorph.C.Check using (Tab)
 open import Anamorph.C.Exec using (CSt)
-open import Anamorph.C.Link using (module CProg; module StructLink)
+open import Anamorph.C.Link using (module StructLink)
+open import Anamorph.C.Prog using (module CProg)
 open import Anamorph.C.Printed
+open import Anamorph.C.Printed.Sim using (module PrintedSim)
 open import Anamorph.C.Tree using (CTree)
 open import Anamorph.Flow.Target using (LiveCfg)
-open import Anamorph.Flow.Pipeline.Frame using (Joins)
+open import Anamorph.Flow.Sem.Ends using (Back; Cuts; Dones; Good; Joins; SameEnd)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Dones; Cuts; SameEnd)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.Fuel using (Fuel)
@@ -52,37 +53,9 @@ module Whole (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile 
   (prog : List Func) (treeOf : Func → List CTree) (tabOf : Func → Tab) (nn : Fuel)
   (fp : ∀ n tv → FunP cfg F (RFof tv) (CProg.callsC cfg F RFof P E prog treeOf n tv)) where
   open Prog cfg F RFof P E prog using (byEntry; Enter; Leave; ExtDone; TailEnter; callerBase; callsAt)
-  open PrintedProg cfg F RFof P E prog treeOf fp using (Same; PBody; EndR; module Joined)
+  open PrintedProg cfg F RFof P E prog treeOf fp using (PCut; pcut; PDone; pdone; Same)
+  open PrintedSim cfg F RFof P E prog treeOf fp using (module Joined)
   module SL = StructLink cfg F RFof P E prog treeOf tabOf nn
-
-  -- A call that returned, of the printed C: the function's run from a state
-  -- related to where the call enters it, and after it memory as the
-  -- caller finds it (σ′).
-  record PDone (B : Back) (n k tv : ℕ) (args : List Reg) (avs : List ℕ) (c : Conv) (σ σ′ : St) (ev : List Event) : Set where
-    constructor pdone
-    field
-      {fn}       : Func
-      {σi σe ρ′} : St
-      {τ}        : CSt
-      {end}      : PEnd
-      here   : lookupM (+ tv) byEntry ≡ HM.Just fn
-      enter  : Enter tv σ args avs c σi
-      start  : Same n tv σi τ
-      run    : PBody n tv τ ev end
-      ends   : EndR n (HM.Just σe) end
-      leave  : Leave k c (fRets fn) (callerBase σ args avs) σ σe ρ′
-      same   : SameEnd B c σ′ ρ′
-
-  record PCut (n tv : ℕ) (args : List Reg) (avs : List ℕ) (c : Conv) (σ : St) (ev : List Event) : Set where
-    constructor pcut
-    field
-      {σi}  : St
-      {τ}   : CSt
-      {end} : PEnd
-      enter : Enter tv σ args avs c σi
-      start : Same n tv σi τ
-      run   : PBody n tv τ ev end
-      ends  : EndR n HM.Nothing end
 
   module Of
     (ok     : SL.AllChecked)

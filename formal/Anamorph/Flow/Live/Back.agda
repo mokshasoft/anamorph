@@ -26,10 +26,11 @@ open import Anamorph.Flow.Live.Sets
 open import Anamorph.Flow.Live.Agree
 open import Anamorph.Flow.Live.Step
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (In)
 import Haskell.Prim.Maybe as HM
 open import Anamorph.IR.Typing using (_∶_)
 open import Anamorph.IR.Eval using (Machine)

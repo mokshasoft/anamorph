@@ -55,21 +55,20 @@ open import Anamorph.Flow.Prop.Seeds using (NoDupK)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Sem using (St; done; cut; regs; Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.CfgTr using (Names)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass; Chain; SameEnd; back-clob; backOf; only; _▸_; chain-done; chain-cut)
+open import Anamorph.Flow.Sem.Compose using (Pass; Chain; back-clob; only; _▸_; chain-done; chain-cut)
+open import Anamorph.Flow.Sem.Ends using (Back; backOf; Good; SameEnd)
 open import Anamorph.Flow.Sem.Graph using (fOut; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
 open import Anamorph.Flow.Sep using (SepCfg; separate)
 open import Anamorph.Flow.Sep.Link using (module SepLink)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In; keyed)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; keyed)
 open import Anamorph.Flow.Pipeline.Versions using (module Versions) public
 open import Anamorph.Flow.Pipeline.Tails using (module VersionsT; module TailsCfg)
 open import Anamorph.Flow.Pipeline.Head using (propOf; prop-tgt; PropPrem; module PropStage)
 open import Anamorph.Flow.Prop using (PropCfg) renaming (Env to PEnv)
 open import Anamorph.Flow.Prop.Rel using (module Rels)
-import Anamorph.Prim.Names.NameMaps as NM
 import Haskell.Prim as HPr
 open import Anamorph.Flow.FixCall.Link using (fixF; fix-tgt; module FixLink)
 open import Anamorph.Flow.Sem.Tails using (module TailsOf)
@@ -209,7 +208,7 @@ module MidSound (ps : Passes)
       (PropPrem cfgO F RFo P E progLift progPre pc selfPartO spMachO spNV FOo)
       (λ pp → PropStage.FnsOK cfgO F RFo P E progLift progPre pc selfPartO spMachO spNV FOo pp)
       (∀ k σ (args : List Reg) (avs : List ℕ) → G k σ args avs
-        → Prog.OkAt cfgO F RFo P E progLift k (regs σ) × (∀ r → NM.In r args → Rels.Fresh cfgO pc F (RFo 0) (regName r) → HPr.⊥))
+        → Prog.OkAt cfgO F RFo P E progLift k (regs σ) × (∀ r → In r args → Rels.Fresh cfgO pc F (RFo 0) (regName r) → HPr.⊥))
       -- the call rule's signatures, fixCall's
       (lcSigs cfgO ≡ sigs)
       -- each pass's premises, of each function, where its guard lets it run

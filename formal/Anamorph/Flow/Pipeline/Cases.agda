@@ -41,12 +41,12 @@ open import Anamorph.Flow.Rets.Sound using (module RetsSound)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name; regs)
 open import Anamorph.Flow.Sem.CallSpecs using (module CallSpecOf)
 open import Anamorph.Flow.Sem.CfgTr using (Names; module CfgTr)
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass)
+open import Anamorph.Flow.Sem.Compose using (Pass)
+open import Anamorph.Flow.Sem.Ends using (Back; Good)
 open import Anamorph.Flow.Sem.Graph using (Final; module Graph)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.SameLink
-open import Anamorph.Prim.Names.Laws using (_∈N_)
-open import Anamorph.Prim.Names.Maps using (In)
+open import Anamorph.Prim.Names.Member using (_∈N_; In)
 
 match-trans : ∀ {c f₁ f₂ f₃} → Match c f₁ f₂ → Match c f₂ f₃ → Match c f₁ f₃
 match-trans (mRet s₁ m₁) (mRet s₂ m₂) = mRet (λ n u → trans (s₁ n u) (s₂ n u)) (λ a → trans (m₁ a) (m₂ a))

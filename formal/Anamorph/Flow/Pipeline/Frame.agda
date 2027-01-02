@@ -28,8 +28,7 @@ import Haskell.Prim.Maybe as HM
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names using (AddrMap; lookupM)
-open import Anamorph.Prim.Names.Laws using (_∈N_; _∉N_)
-open import Anamorph.Prim.Names.Maps using (In; keyed)
+open import Anamorph.Prim.Names.Member using (_∈N_; _∉N_; In; keyed)
 open import Anamorph.Flow.Live using (dse)
 open import Anamorph.Flow.Target using (lcAll; lcMachine; lcOverlaps; lcSigs; LiveCfg; params)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
@@ -48,7 +47,8 @@ open import Anamorph.Flow.Frame.Sp using (SpCfg; SpAt; scSp; scMachine; scOver; 
 open import Anamorph.Flow.Frame.Sp.Link using (module SpLink)
 open import Anamorph.Flow.Sem using (Floats; RegFile; St; regs; sigAt; Name)
 open import Anamorph.Flow.Sem.Prog
-open import Anamorph.Flow.Sem.Compose using (Back; Good; Pass; Chain; SameEnd; backOf; only; _▸_; Dones; Cuts; chain-done; chain-mid; chain-fin; chain-cut)
+open import Anamorph.Flow.Sem.Ends using (Back; backOf; Cuts; Dones; Good; Joins; SameEnd)
+open import Anamorph.Flow.Sem.Compose using (Pass; Chain; only; _▸_; chain-done; chain-mid; chain-fin; chain-cut)
 open import Anamorph.Flow.Sem.SameLink using (module SameLink)
 open import Anamorph.Flow.Sem.Tails using (TargetsIn; tgt-refl; tgt-trans; module TailsOf)
 open import Anamorph.Flow.Control.Targets using (SubT)
@@ -116,16 +116,7 @@ module Join {G : Good} {B : Back} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ 
   join-cut : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q n k tv args avs c σ → K₁ n k tv args avs c σ ev → K₄ n k tv args avs c σ ev
   join-cut n k g q x = chain-cut c2 n k g (s3cut n k q (chain-cut c1 n k g x))
 
--- Join's two theorems, as one value: of the first version's calls and the
--- last's, from a caller of G where Q holds of the call. (A theorem of the
--- whole program is given as this record, not as an application of Join: a
--- module's application copies its definitions with all its arguments.)
-record Joins (G : Good) (B : Back) (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set) (D₁ : Dones) (K₁ : Cuts) (D₄ : Dones) (K₄ : Cuts) : Set where
-  field
-    j-done : ∀ n k {tv args avs c σ σ′ ev} → G k σ args avs → Q n k tv args avs c σ → D₁ n k tv args avs c σ σ′ ev
-           → Σ St (λ ρ′ → D₄ n k tv args avs c σ ρ′ ev × SameEnd B c σ′ ρ′)
-    j-cut  : ∀ n k {tv args avs c σ ev} → G k σ args avs → Q n k tv args avs c σ → K₁ n k tv args avs c σ ev → K₄ n k tv args avs c σ ev
-
+-- Join's two theorems, as one value (Sem.Ends' Joins).
 join : ∀ {G : Good} {B : Back} {D₁ D₂ D₃ D₄ : Dones} {K₁ K₂ K₃ K₄ : Cuts}
      → (Q : ℕ → ℕ → ℕ → List Reg → List ℕ → Conv → St → Set)
      → Chain G B D₁ K₁ D₂ K₂

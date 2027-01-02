@@ -33,11 +33,13 @@ open import Anamorph.IR.Stmt using (namesE)
 open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop
 open import Anamorph.Flow.Prop.Subst
 open import Anamorph.Prim.Names
 open import Anamorph.Prim.Names.Laws
+open import Anamorph.Prim.Names.Member using (_∈N_)
 open import Anamorph.Prim.Names.NameMaps using (Has; lookup-has)
 
 -- ---------------------------------------------------------------------------

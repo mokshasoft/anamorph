@@ -32,7 +32,7 @@ open import Anamorph.Word using (mod2)
 open import Anamorph.Flow.Target using (lcMachine; LiveCfg)
 open import Anamorph.Flow.Live.Parts using (FloatsOK; fl; fa)
 open import Anamorph.Flow.Sem
-open import Anamorph.Flow.Sem.Eval using (SameMem)
+open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Prop using (substWith; regsOf; hasMem)
 open import Anamorph.Flow.Prop.Subst using (_∈R_; here; there; val; subst-t; module Values)
 open import Anamorph.Flow.Fold

@@ -30,10 +30,10 @@ open import Anamorph.Flow.Sem.Prog
 open import Anamorph.Flow.Sem.CallDep
 open import Anamorph.Flow.Live.Step using (module Steps)
 open import Anamorph.Prim.Names using (lookupM)
-open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
+open import Anamorph.Prim.Names.Member using (_∈N_; In; in-here; in-there)
 open import Anamorph.IR.Typing using (_∶_)
 open import Data.Unit.Base using (⊤)
-open import Anamorph.Prim.Names.Laws using (_∈N_; bool; eqS)
+open import Anamorph.Prim.Names.Laws using (bool; eqS)
 
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
