@@ -309,11 +309,14 @@ test-suite props
       isa/aarch64/test
   main-is:          Props.hs
   other-modules:
+      A64Planted
+      A64Words
       CasesT
       ChecksumT
       Chips
       Cpu
       CpuA32
+      CpuA64
       CpuArm
       CpuHexagon
       Found
