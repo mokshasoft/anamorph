@@ -16,7 +16,7 @@ import           Disasm.ISA.X86_64 (isa)
 import           Disasm.Notes (noNotes)
 import           Kept (keptSame)
 import           Test.Tasty (TestTree, testGroup)
-import           Test.Tasty.QuickCheck ((.&&.), conjoin, counterexample, once, testProperty)
+import           Test.Tasty.QuickCheck ((.&&.), conjoin, counterexample, expectFailure, once, testProperty)
 
 base :: Word64
 base = 0x400000
@@ -80,11 +80,24 @@ x86FunctionTests = testGroup "whole x86 functions"
       [0xC5, 0xF4, 0x58, 0x47, 0x78, 0xB8, 7, 0, 0, 0] ["TODO: (0f58)", "return 7;"] ["if (", "goto"]
     -- fld dword [rdi]; mov eax,7
   , check "and one of the x87" [0xD9, 0x07, 0xB8, 7, 0, 0, 0] ["TODO: (x87 d9)", "return 7;"] ["if ("]
+    -- call two; add rax,rcx; ret; two: lea rax,[rdi+rdi*2]; lea rcx,[rdi+7]
+    -- (wrong today: rcx is 0 after the call, and nothing says so; plan 0.23,
+    -- part 1. Once it is right this fails, and `wrongToday` is to go)
+  , wrongToday "a second value returned where the convention has none is a result"
+      ([0xE8, 4, 0, 0, 0, 0x48, 0x01, 0xC8, 0xC3] ++ two)
+      ["sub_400009(rdi)", ".r[1]"] ["rcx = 0", "TODO"]
+    -- call two; mov cl,5; movzx ecx,cl; add rax,rcx; ret; two: as above
+  , check "what a call leaves in bits that reach nothing is none"
+      ([0xE8, 9, 0, 0, 0, 0xB1, 5, 0x0F, 0xB6, 0xC9, 0x48, 0x01, 0xC8, 0xC3] ++ two)
+      ["rax = sub_40000e(rdi);"] ["fw_ret", ".r[", "TODO"]
   ]
   where
+    two = [0x48, 0x8D, 0x04, 0x7F, 0x48, 0x8D, 0x4F, 0x07, 0xC3]
     switched = take 0x39 ([0xFF, 0x24, 0xFD, 0x40, 0x00, 0x40, 0x00, 0xB8, 5, 0, 0, 0, 0xC3, 0xB8, 6, 0, 0, 0, 0xC3] ++ repeat 0xC3)
                ++ concat [ [a, 0x00, 0x40, 0, 0, 0, 0, 0] | a <- [0x0E, 0x14, 0x00] ]
-    check what bs has hasNot = testProperty what $ once $
+    check what bs has hasNot = testProperty what (once (holds bs has hasNot))
+    wrongToday what bs has hasNot = testProperty what (expectFailure (once (holds bs has hasNot)))
+    holds bs has hasNot =
       let text = either id id (decompileFunc isa (image bs) base)
           says s = s `isInfixOf` text
       in counterexample text (conjoin [ counterexample ("not there: " ++ s) (says s) | s <- has ]
