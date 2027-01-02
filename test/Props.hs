@@ -18,6 +18,7 @@ import           Cpu (cpuTests)
 import           CpuA32 (cpuA32Tests)
 import           CpuArm (cpuArmTests)
 import           CpuHexagon (cpuHexagonTests)
+import           CpuRiscv (cpuRiscvTests)
 import           Data.Bits (shiftL)
 import           Data.List (intercalate, isInfixOf)
 import qualified Data.Map.Strict as M
@@ -146,6 +147,7 @@ main = do
     [ cpuArmTests
     , cpuA32Tests
     , cpuHexagonTests
+    , cpuRiscvTests
     ]
   defaultMain (testGroup "properties" (coreTests ++ cpus ++ partTests))
 

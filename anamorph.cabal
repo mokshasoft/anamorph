@@ -315,6 +315,7 @@ test-suite props
       CpuA32
       CpuArm
       CpuHexagon
+      CpuRiscv
       Found
       Functions
       FunctionsC28x

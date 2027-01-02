@@ -1,0 +1,161 @@
+# The encodings of RV32 and RV64, IMAC with Zicsr, Zifencei and the privileged
+# instructions, for the tests only: copied by hand from the tables of the manual
+# (The RISC-V Instruction Set Manual, v20260120: volume I, "RV32/64G Instruction
+# Set Listings" and the listings of "C"; volume II for mret, sret, wfi and
+# sfence.vma), in its notation. Not made from the decoder's table, nor the
+# decoder's from it: the two are to be compared.
+#
+# name  widths  extension  bits from the highest  ; conditions
+#
+# A part imm[4:1|11] holds these bits of the immediate, the highest first.
+# rd, rs1, rs2: 5 bits; rd', rs1', rs2': 3 bits, x8 to x15.
+# base: rs1 that is the address of an access; to: rs1 that is where a jump leads.
+# sp: a condition that says x2 is the base. Extension F: known, so as not to be
+# taken for undefined, but not tested. Of two rows that match, the first is meant.
+lui         32,64 I        imm[31:12] rd 0110111
+auipc       32,64 I        imm[31:12] rd 0010111
+jal         32,64 I        imm[20|10:1|11|19:12] rd 1101111
+jalr        32,64 I        imm[11:0] to 000 rd 1100111
+beq         32,64 I        imm[12|10:5] rs2 rs1 000 imm[4:1|11] 1100011
+bne         32,64 I        imm[12|10:5] rs2 rs1 001 imm[4:1|11] 1100011
+blt         32,64 I        imm[12|10:5] rs2 rs1 100 imm[4:1|11] 1100011
+bge         32,64 I        imm[12|10:5] rs2 rs1 101 imm[4:1|11] 1100011
+bltu        32,64 I        imm[12|10:5] rs2 rs1 110 imm[4:1|11] 1100011
+bgeu        32,64 I        imm[12|10:5] rs2 rs1 111 imm[4:1|11] 1100011
+lb          32,64 I        imm[11:0] base 000 rd 0000011
+lh          32,64 I        imm[11:0] base 001 rd 0000011
+lw          32,64 I        imm[11:0] base 010 rd 0000011
+lbu         32,64 I        imm[11:0] base 100 rd 0000011
+lhu         32,64 I        imm[11:0] base 101 rd 0000011
+lwu         64    I        imm[11:0] base 110 rd 0000011
+ld          64    I        imm[11:0] base 011 rd 0000011
+sb          32,64 I        imm[11:5] rs2 base 000 imm[4:0] 0100011
+sh          32,64 I        imm[11:5] rs2 base 001 imm[4:0] 0100011
+sw          32,64 I        imm[11:5] rs2 base 010 imm[4:0] 0100011
+sd          64    I        imm[11:5] rs2 base 011 imm[4:0] 0100011
+addi        32,64 I        imm[11:0] rs1 000 rd 0010011
+slti        32,64 I        imm[11:0] rs1 010 rd 0010011
+sltiu       32,64 I        imm[11:0] rs1 011 rd 0010011
+xori        32,64 I        imm[11:0] rs1 100 rd 0010011
+ori         32,64 I        imm[11:0] rs1 110 rd 0010011
+andi        32,64 I        imm[11:0] rs1 111 rd 0010011
+slli        32    I        0000000 shamt[4:0] rs1 001 rd 0010011
+slli        64    I        000000 shamt[5:0] rs1 001 rd 0010011
+srli        32    I        0000000 shamt[4:0] rs1 101 rd 0010011
+srli        64    I        000000 shamt[5:0] rs1 101 rd 0010011
+srai        32    I        0100000 shamt[4:0] rs1 101 rd 0010011
+srai        64    I        010000 shamt[5:0] rs1 101 rd 0010011
+add         32,64 I        0000000 rs2 rs1 000 rd 0110011
+sub         32,64 I        0100000 rs2 rs1 000 rd 0110011
+sll         32,64 I        0000000 rs2 rs1 001 rd 0110011
+slt         32,64 I        0000000 rs2 rs1 010 rd 0110011
+sltu        32,64 I        0000000 rs2 rs1 011 rd 0110011
+xor         32,64 I        0000000 rs2 rs1 100 rd 0110011
+srl         32,64 I        0000000 rs2 rs1 101 rd 0110011
+sra         32,64 I        0100000 rs2 rs1 101 rd 0110011
+or          32,64 I        0000000 rs2 rs1 110 rd 0110011
+and         32,64 I        0000000 rs2 rs1 111 rd 0110011
+fence.tso   32,64 I        1000 0011 0011 00000 000 00000 0001111
+fence       32,64 I        0000 pred[3:0] succ[3:0] 00000 000 00000 0001111
+ecall       32,64 I        000000000000 00000 000 00000 1110011
+ebreak      32,64 I        000000000001 00000 000 00000 1110011
+addiw       64    I        imm[11:0] rs1 000 rd 0011011
+slliw       64    I        0000000 shamt[4:0] rs1 001 rd 0011011
+srliw       64    I        0000000 shamt[4:0] rs1 101 rd 0011011
+sraiw       64    I        0100000 shamt[4:0] rs1 101 rd 0011011
+addw        64    I        0000000 rs2 rs1 000 rd 0111011
+subw        64    I        0100000 rs2 rs1 000 rd 0111011
+sllw        64    I        0000000 rs2 rs1 001 rd 0111011
+srlw        64    I        0000000 rs2 rs1 101 rd 0111011
+sraw        64    I        0100000 rs2 rs1 101 rd 0111011
+fence.i     32,64 Zifencei 000000000000 00000 001 00000 0001111
+csrrw       32,64 Zicsr    csr[11:0] rs1 001 rd 1110011
+csrrs       32,64 Zicsr    csr[11:0] rs1 010 rd 1110011
+csrrc       32,64 Zicsr    csr[11:0] rs1 011 rd 1110011
+csrrwi      32,64 Zicsr    csr[11:0] uimm[4:0] 101 rd 1110011
+csrrsi      32,64 Zicsr    csr[11:0] uimm[4:0] 110 rd 1110011
+csrrci      32,64 Zicsr    csr[11:0] uimm[4:0] 111 rd 1110011
+mul         32,64 M        0000001 rs2 rs1 000 rd 0110011
+mulh        32,64 M        0000001 rs2 rs1 001 rd 0110011
+mulhsu      32,64 M        0000001 rs2 rs1 010 rd 0110011
+mulhu       32,64 M        0000001 rs2 rs1 011 rd 0110011
+div         32,64 M        0000001 rs2 rs1 100 rd 0110011
+divu        32,64 M        0000001 rs2 rs1 101 rd 0110011
+rem         32,64 M        0000001 rs2 rs1 110 rd 0110011
+remu        32,64 M        0000001 rs2 rs1 111 rd 0110011
+mulw        64    M        0000001 rs2 rs1 000 rd 0111011
+divw        64    M        0000001 rs2 rs1 100 rd 0111011
+divuw       64    M        0000001 rs2 rs1 101 rd 0111011
+remw        64    M        0000001 rs2 rs1 110 rd 0111011
+remuw       64    M        0000001 rs2 rs1 111 rd 0111011
+lr.w        32,64 A        00010 aq[0] rl[0] 00000 base 010 rd 0101111
+sc.w        32,64 A        00011 aq[0] rl[0] rs2 base 010 rd 0101111
+amoswap.w   32,64 A        00001 aq[0] rl[0] rs2 base 010 rd 0101111
+amoadd.w    32,64 A        00000 aq[0] rl[0] rs2 base 010 rd 0101111
+amoxor.w    32,64 A        00100 aq[0] rl[0] rs2 base 010 rd 0101111
+amoand.w    32,64 A        01100 aq[0] rl[0] rs2 base 010 rd 0101111
+amoor.w     32,64 A        01000 aq[0] rl[0] rs2 base 010 rd 0101111
+amomin.w    32,64 A        10000 aq[0] rl[0] rs2 base 010 rd 0101111
+amomax.w    32,64 A        10100 aq[0] rl[0] rs2 base 010 rd 0101111
+amominu.w   32,64 A        11000 aq[0] rl[0] rs2 base 010 rd 0101111
+amomaxu.w   32,64 A        11100 aq[0] rl[0] rs2 base 010 rd 0101111
+lr.d        64    A        00010 aq[0] rl[0] 00000 base 011 rd 0101111
+sc.d        64    A        00011 aq[0] rl[0] rs2 base 011 rd 0101111
+amoswap.d   64    A        00001 aq[0] rl[0] rs2 base 011 rd 0101111
+amoadd.d    64    A        00000 aq[0] rl[0] rs2 base 011 rd 0101111
+amoxor.d    64    A        00100 aq[0] rl[0] rs2 base 011 rd 0101111
+amoand.d    64    A        01100 aq[0] rl[0] rs2 base 011 rd 0101111
+amoor.d     64    A        01000 aq[0] rl[0] rs2 base 011 rd 0101111
+amomin.d    64    A        10000 aq[0] rl[0] rs2 base 011 rd 0101111
+amomax.d    64    A        10100 aq[0] rl[0] rs2 base 011 rd 0101111
+amominu.d   64    A        11000 aq[0] rl[0] rs2 base 011 rd 0101111
+amomaxu.d   64    A        11100 aq[0] rl[0] rs2 base 011 rd 0101111
+mret        32,64 Priv     0011000 00010 00000 000 00000 1110011
+sret        32,64 Priv     0001000 00010 00000 000 00000 1110011
+wfi         32,64 Priv     0001000 00101 00000 000 00000 1110011
+sfence.vma  32,64 Priv     0001001 rs2 rs1 000 00000 1110011
+c.addi4spn  32,64 C        000 imm[5:4|9:6|2|3] rd' 00 ; imm!=0
+c.fld       32,64 F        001 imm[5:3] rs1' imm[7:6] rd' 00
+c.lw        32,64 C        010 imm[5:3] base' imm[2|6] rd' 00
+c.flw       32    F        011 imm[5:3] rs1' imm[2|6] rd' 00
+c.ld        64    C        011 imm[5:3] base' imm[7:6] rd' 00
+c.fsd       32,64 F        101 imm[5:3] rs1' imm[7:6] rs2' 00
+c.sw        32,64 C        110 imm[5:3] base' imm[2|6] rs2' 00
+c.fsw       32    F        111 imm[5:3] rs1' imm[2|6] rs2' 00
+c.sd        64    C        111 imm[5:3] base' imm[7:6] rs2' 00
+c.nop       32,64 C        000 imm[5] 00000 imm[4:0] 01
+c.addi      32,64 C        000 imm[5] rd imm[4:0] 01
+c.jal       32    C        001 imm[11|4|9:8|10|6|7|3:1|5] 01
+c.addiw     64    C        001 imm[5] rd imm[4:0] 01 ; rd!=0
+c.li        32,64 C        010 imm[5] rd imm[4:0] 01
+c.addi16sp  32,64 C        011 imm[9] 00010 imm[4|6|8:7|5] 01 ; imm!=0
+c.lui       32,64 C        011 imm[17] rd imm[16:12] 01 ; imm!=0 rd!=2
+c.srli      32    C        100 0 00 rd' shamt[4:0] 01
+c.srli      64    C        100 shamt[5] 00 rd' shamt[4:0] 01
+c.srai      32    C        100 0 01 rd' shamt[4:0] 01
+c.srai      64    C        100 shamt[5] 01 rd' shamt[4:0] 01
+c.andi      32,64 C        100 imm[5] 10 rd' imm[4:0] 01
+c.sub       32,64 C        100 0 11 rd' 00 rs2' 01
+c.xor       32,64 C        100 0 11 rd' 01 rs2' 01
+c.or        32,64 C        100 0 11 rd' 10 rs2' 01
+c.and       32,64 C        100 0 11 rd' 11 rs2' 01
+c.subw      64    C        100 1 11 rd' 00 rs2' 01
+c.addw      64    C        100 1 11 rd' 01 rs2' 01
+c.j         32,64 C        101 imm[11|4|9:8|10|6|7|3:1|5] 01
+c.beqz      32,64 C        110 imm[8|4:3] rs1' imm[7:6|2:1|5] 01
+c.bnez      32,64 C        111 imm[8|4:3] rs1' imm[7:6|2:1|5] 01
+c.slli      32    C        000 0 rd shamt[4:0] 10
+c.slli      64    C        000 shamt[5] rd shamt[4:0] 10
+c.fldsp     32,64 F        001 imm[5] rd imm[4:3|8:6] 10
+c.lwsp      32,64 C        010 imm[5] rd imm[4:2|7:6] 10 ; rd!=0 sp
+c.flwsp     32    F        011 imm[5] rd imm[4:2|7:6] 10
+c.ldsp      64    C        011 imm[5] rd imm[4:3|8:6] 10 ; rd!=0 sp
+c.jr        32,64 C        100 0 to 00000 10 ; to!=0
+c.mv        32,64 C        100 0 rd rs2 10 ; rs2!=0
+c.ebreak    32,64 C        100 1 00000 00000 10
+c.jalr      32,64 C        100 1 to 00000 10 ; to!=0
+c.add       32,64 C        100 1 rd rs2 10 ; rs2!=0
+c.fsdsp     32,64 F        101 imm[5:3|8:6] rs2 10
+c.swsp      32,64 C        110 imm[5:2|7:6] rs2 10 ; sp
+c.fswsp     32    F        111 imm[5:2|7:6] rs2 10
+c.sdsp      64    C        111 imm[5:3|8:6] rs2 10 ; sp
