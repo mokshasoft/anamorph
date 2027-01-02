@@ -26,7 +26,7 @@
  * (or its like) and without a stack protector.
  *
  * The data area: DATALEN bytes at DATA, each a function of the seed and its
- * offset (fill); nothing is mapped around it.
+ * offset (fill); nothing is mapped around it. The seed is below SEEDS.
  */
 #define _GNU_SOURCE
 #include <signal.h>
@@ -48,6 +48,7 @@
 #define CODE ((uint8_t *)0xa0000000)
 #endif
 #define DATALEN 8192
+#define SEEDS 64
 #define CODELEN 4096
 
 typedef unsigned long reg;
@@ -93,6 +94,18 @@ static uint8_t fill(uint32_t seed, uint32_t i)
     return (uint8_t)((i * 2654435761u + seed * 40503u) >> 11);
 }
 
+/* (made once for each seed: most of the time was spent here) */
+static const reg *filled(uint32_t seed)
+{
+    static reg areas[SEEDS][DATALEN / sizeof(reg)];
+    static char made[SEEDS];
+    if (!made[seed]) {
+        for (uint32_t i = 0; i < DATALEN; i++) ((uint8_t *)areas[seed])[i] = fill(seed, i);
+        made[seed] = 1;
+    }
+    return areas[seed];
+}
+
 static int map_at(uint8_t *at, size_t len)
 {
     return mmap(at, len, PROT_READ | PROT_WRITE | PROT_EXEC,
@@ -133,8 +146,10 @@ int main(void)
             reg v = (reg)strtoull(p, NULL, 16);
             if (i < 32) regs[i] = before[i] = v; else if (i == 32) fcsr = (uint32_t)v; else seed = (uint32_t)v;
         }
-        if (missing) { printf("bad line\n"); return 1; }
-        for (uint32_t k = 0; k < DATALEN; k++) DATA[k] = fill(seed, k);
+        if (missing || seed >= SEEDS) { printf("bad line\n"); return 1; }
+        const reg *area = filled(seed);
+        reg *data = (reg *)DATA;
+        for (unsigned k = 0; k < DATALEN / sizeof(reg); k++) data[k] = area[k];
         alarm(5);
         __asm__ volatile(
             ".option push\n.option norvc\n"
@@ -153,8 +168,11 @@ int main(void)
             if (regs[i] != before[i]) printf("%s%x=%lx", changes++ ? "," : "", i, regs[i]);
         printf("%s ", changes ? "" : "-");
         changes = 0;
-        for (uint32_t k = 0; k < DATALEN; k++)
-            if (DATA[k] != fill(seed, k)) printf("%s%x=%x", changes++ ? "," : "", k, DATA[k]);
+        for (unsigned k = 0; k < DATALEN / sizeof(reg); k++)
+            for (unsigned b = 0; data[k] != area[k] && b < sizeof(reg); b++) {
+                uint8_t was = (uint8_t)(area[k] >> 8 * b), is = (uint8_t)(data[k] >> 8 * b);
+                if (was != is) printf("%s%x=%x", changes++ ? "," : "", (unsigned)(k * sizeof(reg) + b), is);
+            }
         printf("%s\n", changes ? "" : "-");
         for (int i = 0; i < n; i += 2) { CODE[i] = 0x02; CODE[i + 1] = 0x90; }
     }
