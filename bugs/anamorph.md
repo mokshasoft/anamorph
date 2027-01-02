@@ -10,30 +10,30 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-284 root causes. A row with two finders counts for the first, which found
+285 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 65, lift 67, pass 54, print 43, test 36, simp 6, build 9,
+By place: conv 65, lift 68, pass 54, print 43, test 36, simp 6, build 9,
 struct 4.
 
-By what found them: trip 71, random 48, cpu 22, prop 31, replace 27, read
+By what found them: trip 71, random 48, cpu 22, prop 32, replace 27, read
 23, proof 24, survey 11, use 13, image 10, type 3, objdump 1.
 
-By kind: assume 78, missing 60, width 44, extent 30, name 20, order 14,
+By kind: assume 79, missing 60, width 44, extent 30, name 20, order 14,
 unknown 11, twice 9, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2, 0.27 8; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2, 0.27 9; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 88, all 98, Thumb-2 41, x86 39, Hexagon 31, ARMv7-A 10.
+By architecture: C28x 88, all 98, Thumb-2 42, x86 39, Hexagon 31, ARMv7-A 10.
 
 Place and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| lift | 19 | 14 | 18 | 6 | 1 | 5 | 1 |  |  | 2 | 1 |  | 67 |
+| lift | 19 | 14 | 18 | 7 | 1 | 5 | 1 |  |  | 2 | 1 |  | 68 |
 | conv | 18 | 12 |  | 2 | 4 | 4 | 6 | 6 | 6 |  |  | 7 | 65 |
 | pass | 16 | 11 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 54 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
@@ -41,14 +41,14 @@ Place and what found them:
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 10 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 36 |
-| all | 71 | 48 | 22 | 31 | 27 | 23 | 11 | 13 | 10 | 3 | 1 | 24 | 284 |
+| all | 71 | 48 | 22 | 32 | 27 | 23 | 11 | 13 | 10 | 3 | 1 | 24 | 285 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 20 | 14 | 1 | 7 | 5 | 6 | 1 | 3 | 2 |  |  | 1 | 60 |
-| assume | 14 | 10 | 9 | 5 | 10 | 9 | 2 | 2 | 3 |  |  | 14 | 78 |
+| assume | 14 | 10 | 9 | 6 | 10 | 9 | 2 | 2 | 3 |  |  | 14 | 79 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
 | extent | 10 | 8 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 30 |
 | name | 6 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 20 |
@@ -57,7 +57,7 @@ Kind and what found them:
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 2 |  |  | 2 |  |  |  | 1 |  |  | 2 | 9 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 71 | 48 | 22 | 31 | 27 | 23 | 11 | 13 | 10 | 3 | 1 | 24 | 284 |
+| all | 71 | 48 | 22 | 32 | 27 | 23 | 11 | 13 | 10 | 3 | 1 | 24 | 285 |
 
 What they say:
 
@@ -141,6 +141,7 @@ What they say:
 | lift | Thumb-2 | random | assume | 0.8 | ADDW from pc at an address that is no multiple of 4 |
 | lift | Thumb-2 | random | missing | 0.8 | missing: LDR pc from a table of addresses |
 | lift | Thumb-2 | prop | missing | 0.27 | `cpsid if` and `cpsie if` name two masks, and only the `f` was lifted: the interrupts were not disabled or enabled in the C, with nothing said; a `cps` that names none was lifted as `i`. The lifter asked whether there is an `f`; it goes through the letters now (the same class as `fs:`, found by its detector) |
+| lift | Thumb-2 | prop | assume | 0.27 | `mrs` and `msr` took any name the decoder prints for a register's: one that is not in the register file was a variable nothing sets. `mrs r0, ipsr` gave 0 (is this an interrupt?), and the flags `msr apsr_nzcvq, r0` writes were dropped, all with nothing said. Random units met it once in 11564 (the law that a lifter's registers are in the file); the test goes through all 256 numbers now. `ipsr` is read, the flags are written, the rest says that it is not lifted |
 | lift | C28x | random | missing | 0.8 | repeated SUBCUL with a remainder in ACC (64-bit division) was unknown |
 | lift | Hexagon | cpu | width | 0.10 | halves added (`add(Rt.L,Rs.H)`) were not sign-extended |
 | lift | Hexagon | cpu | width | 0.10 | `cmpb.eq` against a constant is unsigned, `cmph.eq` signed, and an extended constant is compared whole |

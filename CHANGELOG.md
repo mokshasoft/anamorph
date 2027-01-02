@@ -13,6 +13,9 @@ before their plan. Each plan's file in
   (Thumb-2), and the interrupts `LRETE` lets in again (C28x). A32 no longer
   decodes a load of a byte or a halfword into the pc. A test looks for the
   class on every architecture.
+- Thumb-2: `mrs r0, ipsr` reads the number of the exception that runs, where
+  it gave 0, and `msr apsr_nzcvq` sets the flags. The other system registers
+  C has no name for are marked as not lifted.
 - A function called by name with its result unused, and through a pointer
   with it used, no longer loses the result.
 - A function that only a pointer reaches is found where its address is made

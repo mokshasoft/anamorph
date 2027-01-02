@@ -23,6 +23,7 @@ import           Data.Word (Word16, Word64)
 import           Disasm.Core
   ( AddressUnit(ByteAddressed, WordAddressed)
   , Image(Image, imgRead, imgSpans)
+  , Instruction(insnMnemonic)
   , Isa(isaName, isaSem, isaUnit)
   , Semantics
   , semLift
@@ -41,6 +42,7 @@ import           Disasm.IR
   )
 import qualified Disasm.IR.Typed as T
 import           Disasm.IR.Typed.Access (isAccessReg)
+import qualified Disasm.ISA.Thumb2 as Thumb2
 import           Disasm.Registry (registry)
 import           Test.Tasty (TestTree, testGroup)
 import           Test.Tasty.QuickCheck
@@ -56,7 +58,8 @@ import           Test.Tasty.QuickCheck
 
 regTests :: TestTree
 regTests = testGroup "register files"
-  (concat [ [ testProperty (isaName isa ++ " register file closed") (once (propClosed rm))
+  (testProperty "Thumb2 every system register an mrs or msr can name is in the file, or not lifted" (once systemRegisters)
+   : concat [ [ testProperty (isaName isa ++ " register file closed") (once (propClosed rm))
             , testProperty (isaName isa ++ " lifter registers have the file's widths") (propWidths isa sem)
             , testProperty (isaName isa ++ " a register parts do not make up has one part, its low bits") (once (propLow rm))
             , testProperty (isaName isa ++ " register model rows well formed (the proved register file's)")
@@ -98,6 +101,22 @@ propLow rm =
       bad = [ (n, ps) | n <- M.keys (rmRegs rm), null (rmSplit rm n), let ps = drop 1 (rmParts rm n)
                       , length ps > 1 || any (\p -> width p >= width n) ps ]
   in counterexample (show bad) (null bad)
+
+-- | All 256 numbers and 4 masks of MRS and MSR, which random units seldom
+-- meet: the decoder has a name for each, and a name the file has not was
+-- once a variable that nothing sets (@mrs r0, ipsr@ gave 0).
+systemRegisters :: Property
+systemRegisters =
+  [ (T.someName r, insnMnemonic insn)
+  | sysm <- [0 .. 255], mask <- [0 .. 3]
+  , ws <- [ [0xF380, 0x8000 + mask * 0x400 + sysm], [0xF3EF, 0x8000 + sysm] ]
+  , Right insn <- [unitAt Thumb2.isa (image (concat [ [w `mod` 256, w `div` 256] | w <- ws ])) 0x1000]
+  , Just sem <- [isaSem Thumb2.isa], s <- semLift sem insn, r <- T.stmtRegs s
+  , M.notMember (T.someName r) (rmRegs (semRegs sem)) ] === []
+  where
+    image :: [Word16] -> Image
+    image us = Image { imgSpans = [(0x1000, 4)]
+                     , imgRead = \a -> if a >= 0x1000 && a < 0x1004 then Just (us !! fromIntegral (a - 0x1000)) else Nothing }
 
 -- | Random units at a fixed address, decoded and lifted: every register
 -- the statements name is in the file, at the file's width. (But for the

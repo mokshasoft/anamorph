@@ -142,6 +142,7 @@ genHalfwords = frequency
   , (3, two 0xFB80 0x007F 0x0000 0xFFFF)            -- long multiply, divide
   , (2, two 0xF800 0x01FF 0x0000 0xFFFF)            -- load/store
   , (2, two 0xE840 0x01BF 0x0000 0xFFFF)            -- load/store dual
+  , (1, two 0xF380 0x000F 0x8800 0x0000)            -- msr apsr_nzcvq
   , (1, two 0xE880 0x003F 0x0000 0x1FFF), (1, two 0xE900 0x003F 0x0000 0x1FFF) ]   -- ldm/stm
   where
     one b m = (\x -> [b .|. (x .&. m)]) <$> arbitrary
@@ -210,7 +211,7 @@ usable ws = case ws of
     known = multiple ++ stores ++
       [ Mn.Adc, Mn.Add, Mn.Addw, Mn.And, Mn.Asr, Mn.Bfc, Mn.Bfi, Mn.Bic, Mn.Clz, Mn.Cmn, Mn.Cmp, Mn.Eor
       , Mn.Ldr, Mn.Ldrb, Mn.Ldrd, Mn.Ldrh, Mn.Ldrsb, Mn.Ldrsh, Mn.Lsl, Mn.Lsr, Mn.Mla, Mn.Mls, Mn.Mov
-      , Mn.Movt, Mn.Movw, Mn.Mul, Mn.Mvn, Mn.Orn, Mn.Orr, Mn.Rbit, Mn.Rev, Mn.Rev16, Mn.Revsh, Mn.Ror
+      , Mn.Movt, Mn.Movw, Mn.Msr, Mn.Mul, Mn.Mvn, Mn.Orn, Mn.Orr, Mn.Rbit, Mn.Rev, Mn.Rev16, Mn.Revsh, Mn.Ror
       , Mn.Rrx, Mn.Rsb, Mn.Sbc, Mn.Sbfx, Mn.Sdiv, Mn.Smlal, Mn.Smull, Mn.Ssat, Mn.Sub, Mn.Subw, Mn.Sxtb
       , Mn.Sxth, Mn.Teq, Mn.Tst, Mn.Ubfx, Mn.Udiv, Mn.Umlal, Mn.Umull, Mn.Usat, Mn.Uxtb, Mn.Uxth ]
 

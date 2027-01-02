@@ -50,7 +50,7 @@ module Disasm.ISA.Thumb2.Sem
 
 import           Data.Bits ((.&.), xor)
 import           Data.Char (toUpper)
-import           Data.List (intercalate, isPrefixOf, nub, stripPrefix)
+import           Data.List (intercalate, isInfixOf, isPrefixOf, nub, stripPrefix)
 import           Data.Maybe (isNothing)
 import           Data.Word (Word64)
 import           Disasm.Core
@@ -125,15 +125,20 @@ cmsis =
   ++ [ "static inline void " ++ f ++ "(void) { __asm volatile (\"" ++ i ++ "\" ::: \"memory\"); }"
      | (f, i) <- [ ("__disable_irq", "cpsid i"), ("__enable_irq", "cpsie i"), ("__disable_fault_irq", "cpsid f"), ("__enable_fault_irq", "cpsie f")
                  , ("__DSB", "dsb"), ("__DMB", "dmb"), ("__ISB", "isb"), ("__WFI", "wfi"), ("__WFE", "wfe"), ("__SEV", "sev") ] ]
-  ++ concat [ [ "static inline uint32_t __get_" ++ map toUpper r ++ "(void) { uint32_t v; __asm volatile (\"mrs %0, " ++ r ++ "\" : \"=r\" (v)); return v; }"
-              , "static inline void __set_" ++ map toUpper r ++ "(uint32_t v) { __asm volatile (\"msr " ++ r ++ ", %0\" :: \"r\" (v) : \"memory\"); }" ]
-            | r <- controls ]
+  ++ [ "static inline uint32_t __get_" ++ map toUpper r ++ "(void) { uint32_t v; __asm volatile (\"mrs %0, " ++ r ++ "\" : \"=r\" (v)); return v; }"
+     | r <- controls ++ readOnly ]
+  ++ [ "static inline void __set_" ++ map toUpper r ++ "(uint32_t v) { __asm volatile (\"msr " ++ r ++ ", %0\" :: \"r\" (v) : \"memory\"); }"
+     | r <- controls ]
   ++ [ "#define __BKPT(n) __asm volatile (\"bkpt \" #n)", "#endif"
      , "#define __svc(n) __asm volatile (\"svc \" #n ::: \"r0\", \"r1\", \"r2\", \"r3\", \"memory\")" ]
 
 -- | Registers of the CPU that only MRS and MSR reach.
 controls :: [String]
 controls = ["primask", "faultmask", "basepri", "basepri_max", "control", "msp", "psp"]
+
+-- | Those that only MRS does: the number of the exception that runs.
+readOnly :: [String]
+readOnly = ["ipsr"]
 
 regModel :: RegModel
 regModel = RegModel
@@ -150,13 +155,13 @@ regModel = RegModel
   , rmRareRets   = ["r2", "r3"]           -- the remainder, from __aeabi_ldivmod
   , rmArgOrder = [map (: []) ["r0", "r1", "r2", "r3"]]
   , rmRegs       = regFile (map (SomeReg . r32) (map Decode.regName [0 .. 15]
-                            ++ ["primask", "faultmask", "basepri", "basepri_max", "control", "msp", "psp"])
+                            ++ controls ++ readOnly)
                             ++ SomeReg tmp : SomeReg rrxValue : map SomeReg flagRegs)
   , rmSP         = Just "sp"
   , rmStackDown  = True
   , rmLinkReg    = Just "lr"
   , rmCallPush   = 0
-  , rmControl    = \r -> if r `elem` controls then Just (Accessors ("__get_" ++ map toUpper r ++ "()") ("__set_" ++ map toUpper r)) else Nothing
+  , rmControl    = \r -> if r `elem` controls ++ readOnly then Just (Accessors ("__get_" ++ map toUpper r ++ "()") ("__set_" ++ map toUpper r)) else Nothing
   , rmDeclares   = \used -> cmsis ++ Chip.declares used
   , rmDevice     = Chip.device
     -- (the CPU saves what a call may change: handlers are C functions)
@@ -571,8 +576,16 @@ lift at lit cases d flagsOk = rotated ++ case (dMn d, dOps d) of
   -- unknown value is hidden in the output but stops propagation.
   (Mn.Cpsid, ops) -> concat [ [Intrinsic ("__disable_" ++ n ++ "()"), Set r (Unk "1?")] | (r, n) <- masks ops ]
   (Mn.Cpsie, ops) -> concat [ [Intrinsic ("__enable_" ++ n ++ "()"), Set r (Unk "0?")] | (r, n) <- masks ops ]
-  (Mn.Mrs, [C.Reg rd, C.Raw sr]) -> [Set (r32 rd) (rE sr)]
-  (Mn.Msr, [C.Raw sr, C.Reg rn]) -> [Set (r32 sr) (rE rn)]
+  -- (a name that is not in the register file would be a variable nothing
+  -- sets: the decoder prints others, and numbers that name no register)
+  (Mn.Mrs, [C.Reg rd, C.Raw sr])
+    | sr `elem` controls ++ readOnly -> [Set (r32 rd) (rE sr)]
+    | otherwise -> [Todo (Mn.mnText Mn.Mrs ++ " " ++ sr) (opReads (dOps d)), Set (r32 rd) (Unk sr)]
+  (Mn.Msr, [C.Raw sr, C.Reg rn])
+    | sr `elem` controls -> [Set (r32 sr) (rE rn)]
+    -- (N, Z, C and V from bits 31 to 28; the sticky Q flag is not modelled)
+    | sr == "apsr_nzcvq" -> [Set ccCS (bitOf (rE rn) 29), Set ccVS (bitOf (rE rn) 28)] ++ flagsOf (bitOf (rE rn) 30) (bitOf (rE rn) 31)
+    | otherwise -> Todo (Mn.mnText Mn.Msr ++ " " ++ sr) (opReads (dOps d)) : [ Set f (Unk sr) | "psr" `isInfixOf` sr, f <- flagRegs ]
   (Mn.Dsb, _) -> [Intrinsic "__DSB()"]
   (Mn.Dmb, _) -> [Intrinsic "__DMB()"]
   (Mn.Isb, _) -> [Intrinsic "__ISB()"]
