@@ -231,8 +231,14 @@ library isa-aarch64
   default-language: Haskell2010
   exposed-modules:
       Disasm.ISA.AArch64
+      Disasm.ISA.AArch64.Insn
+      Disasm.ISA.AArch64.Sem
+      Disasm.ISA.AArch64.SysReg
+      Disasm.ISA.AArch64.Table
+      Disasm.ISA.AArch64.Text
   build-depends:
       base      >=4.14 && <5
+    , array
     , containers
     , core
     , formal
@@ -300,6 +306,7 @@ test-suite props
   hs-source-dirs:
       test
       isa/armv7a/test
+      isa/aarch64/test
   main-is:          Props.hs
   other-modules:
       CasesT
@@ -322,6 +329,7 @@ test-suite props
       PrintC
       Regs
       Signatures
+      TableA64
       Told
       Trees
       Typed
@@ -335,6 +343,7 @@ test-suite props
     , core
     , directory
     , formal
+    , isa-aarch64
     , isa-armv7a
     , isa-c28x
     , isa-hexagon

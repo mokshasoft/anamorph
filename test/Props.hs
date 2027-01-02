@@ -109,6 +109,7 @@ import           Passing (passingTests)
 import           PrintC (printTests)
 import           Regs (regTests)
 import           Signatures (signatureTests)
+import           TableA64 (tableA64Tests)
 import           Test.Tasty (TestTree, adjustOption, defaultMain, testGroup)
 import           Test.Tasty.QuickCheck
   ( Arbitrary(arbitrary, shrink)
@@ -186,6 +187,7 @@ partTests =
   [ printTests
   , typedTests
   , regTests
+  , tableA64Tests
   , toldTests
   , signatureTests
   , jumpTableTests
