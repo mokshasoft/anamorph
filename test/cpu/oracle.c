@@ -9,7 +9,7 @@
  *
  * The instruction runs from an executable page, followed by a jump back.
  * It must not use rsp or change control flow; memory operands must point
- * into the data area. A trapping instruction (divide error) reports FAULT.
+ * into the data area. The base of gs is GSBASE. A trapping instruction (divide error) reports FAULT.
  */
 #define _GNU_SOURCE
 #include <setjmp.h>
@@ -19,9 +19,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <asm/prctl.h>
 
 #define DATA ((uint8_t *)0x10000000)
 #define DATALEN 256
+#define GSBASE 0x30000000ul
 
 struct state { uint64_t r[16]; uint64_t flags; uint64_t x[32]; };
 
@@ -118,6 +122,10 @@ int main(void) {
     code = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mmap(DATA, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != DATA) {
         perror("mmap data");
+        return 1;
+    }
+    if (syscall(SYS_arch_prctl, ARCH_SET_GS, GSBASE)) {
+        perror("gs");
         return 1;
     }
     struct sigaction sa;

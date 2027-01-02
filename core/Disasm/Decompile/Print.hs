@@ -928,7 +928,7 @@ emitStmt ctx s = case s of
 -- address are printed as before ('emitStmt'), and so is what the formal
 -- printer refuses.
 emitSet :: Ctx -> Stmt -> Maybe FE.Expr -> FE.Expr -> [String]
-emitSet ctx s ma fe = map (csText (strip . cText ctx) (peText (toInteger (rmIntBits (cxRm ctx))))) (setCS ctx s ma fe)
+emitSet ctx s ma fe = map (csText (strip . cText ctx) (peText (cText ctx))) (setCS ctx s ma fe)
 
 -- | As 'emitSet', the statements ("Anamorph.C.Stmt").
 setCS :: Ctx -> Stmt -> Maybe FE.Expr -> FE.Expr -> [CS]
@@ -996,7 +996,7 @@ setCS ctx s ma fe = case s of
     typedS st = st <$ case st of
       SSet _ ce -> () <$ typed ce
       SSetter _ _ ce -> () <$ typed ce
-      SSetP _ p -> () <$ units ctx (peText ib p)
+      SSetP _ p -> () <$ units ctx (peText (cText ctx) p)
       SStore pl ce -> () <$ (typed pl >> typed ce)
       _ -> Nothing
 

@@ -133,6 +133,7 @@ import           Test.Tasty.QuickCheck
   , testProperty
   , vectorOf
   )
+import           Told (toldTests)
 import           Trees (treeTests)
 import           Typed (typedTests)
 
@@ -171,6 +172,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , printTests
   , typedTests
   , regTests
+  , toldTests
   , signatureTests
   , jumpTableTests
   , functionTests

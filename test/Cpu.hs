@@ -2,8 +2,11 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- | P4: the x86-64 lifter against the real CPU.
 --
--- Random instructions (from encoding templates: register and [reg+disp8]
--- operands, all prefixes and REX bits) run on this machine through a small
+-- Random instructions (from encoding templates: register, [reg+disp8] and
+-- [reg+reg*scale+disp8] operands, the prefixes 66, F2, F3, REX and all
+-- segments but fs, whose base the oracle's C library needs: the lifter has
+-- one rule for both, and roundtrip/corpus/x86/02_segments.c runs it. Not made:
+-- other displacements, rip-relative, 67, lock) run on this machine through a small
 -- C oracle (test/cpu/oracle.c) and through the lifted IR in the reference
 -- interpreter, from the same registers, flags and data memory. Registers,
 -- the flag conditions the lifter defines, and memory must agree.
@@ -16,7 +19,7 @@ module Cpu
   , hexBytes
   ) where
 
-import           Data.Bits ((.&.), (.|.), testBit)
+import           Data.Bits ((.|.), testBit)
 import           Data.Char (intToDigit)
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
@@ -36,10 +39,12 @@ import           Disasm.IR.Eval (Cfg(Cfg, cfgBits, cfgClobber, cfgResults), eval
 import qualified Disasm.IR.Typed as T
 import           Disasm.IR.Typed.Access (extraLoads)
 import           Disasm.ISA.X86_64.Decode
-  ( D(dLen, dMn, dOps)
-  , MemX(mBase, mIdx, mRip)
+  ( Base(GS)
+  , D(dLen, dMn, dOps)
+  , MemX(mBase, mIdx, mRip, mSeg)
   , Mn(Other)
   , Op(M, R)
+  , Seg(Based)
   , decode
   , formatD
   , mnText
@@ -100,6 +105,11 @@ regs16 = map (regName 64) [0 .. 15]
 
 dataBase :: Integer
 dataBase = 0x10000000
+
+-- | The base of gs in the oracle (GSBASE there): above the data, so that
+-- an address is only right if the sum wraps.
+gsBase :: Integer
+gsBase = 0x30000000
 
 -- ---------------------------------------------------------------------------
 -- Random instructions
@@ -167,34 +177,40 @@ genCase = do
   Tpl opc rf imm regOnly <- elements templates
   p66 <- frequency [(4, pure False), (1, pure True)]
   rex <- frequency [(3, pure Nothing), (2, Just <$> elements [0x40 .. 0x4F])]
+  seg <- frequency [(5, pure []), (2, pure [0x65]), (1, (: []) <$> elements [0x26, 0x2E, 0x36, 0x3E])]
   let -- F3 must come before REX; REX right before the opcode
       (pre, op) = case opc of
         (x : rest) | x `elem` [0x66, 0xF2, 0xF3] -> ([x], rest)
         _             -> ([], opc)
-      rexB = maybe [] (\r -> [r .&. 0xFD]) rex   -- no REX.X: no index register
+      rexB = maybe [] (: []) rex
       osz16 = p66 && maybe True (\r -> not (testBit r 3)) rex
   modrm <- if imm == -2 then pure [] else do
     reg <- maybe (choose (0, 7)) pure rf
     mem <- if regOnly then pure False else frequency [(7, pure False), (3, pure True)]
     if mem
       then do rm <- elements [0, 1, 2, 3, 5, 6, 7]; d <- choose (0, 64 :: Int)
-              pure [fromIntegral (0x40 + reg * 8 + rm), fromIntegral d]
+              sib <- frequency [(2, pure Nothing), (1, Just . fromIntegral <$> choose (0, 255 :: Int))]
+              pure $ case sib of
+                Nothing -> [fromIntegral (0x40 + reg * 8 + rm), fromIntegral d]
+                Just s  -> [fromIntegral (0x44 + reg * 8), s, fromIntegral d]
       else do rm <- choose (0, 7); pure [fromIntegral (0xC0 + reg * 8 + rm)]
   immB <- vectorOf (case imm of { -1 -> if osz16 then 2 else 4; n | n > 0 -> n; _ -> 0 }) arbitrary
-  let bytes = [ 0x66 | p66 ] ++ pre ++ rexB ++ op ++ modrm ++ immB
+  let bytes = seg ++ [ 0x66 | p66 ] ++ pre ++ rexB ++ op ++ modrm ++ immB
   rs <- vectorOf 16 genReg
   fl <- elements [0, 1, 0x40, 0x41, 0x80, 0x800, 0x880, 0x8C1, 0x4, 0x845] >>= \f -> (f .|.) <$> elements [0, 1]
   xs <- vectorOf 32 genHalf
   -- (aligned as the packed instructions need it, most of the time)
   mem <- concat <$> vectorOf 32 (bytesOf <$> genHalf)
   off <- frequency [(3, (16 *) <$> choose (0, 4)), (1, choose (0, 64))]
-  -- a memory operand's base register points into the data area
+  -- a memory operand's base register is such that the address is in the data area
   let rs' = case decodeBytes bytes of
-        Just d | (b : _) <- [ b | M m <- dOps d, Just b <- [mBase m] ] ->
-          [ if i == b then dataBase + off else v | (i, v) <- zip [0 ..] rs ]
+        Just d | ((b, before) : _) <- [ (b, segBase (mSeg m) + maybe 0 (\(i, sc) -> rs !! i * toInteger sc) (mIdx m)) | M m <- dOps d, Just b <- [mBase m] ] ->
+          [ if i == b then (dataBase + off - before) `mod` 2 ^ (64 :: Int) else v | (i, v) <- zip [0 ..] rs ]
         _ -> rs
   pure (Case bytes rs' fl xs mem)
-  where bytesOf v = [ fromInteger (v `div` 256 ^ i) | i <- [0 .. 7 :: Int] ]
+  where
+    bytesOf v = [ fromInteger (v `div` 256 ^ i) | i <- [0 .. 7 :: Int] ]
+    segBase s = case s of { Based GS -> gsBase; _ -> 0 }
 
 -- | Half an xmm register: floats, what is special among them, and any bits.
 genHalf :: Gen Integer
@@ -220,7 +236,8 @@ genReg = frequency
   , (1, (\x -> 2 ^ (64 :: Int) - x) <$> choose (1, 300)) ]
 
 -- | Usable: decodes to exactly these bytes, to an instruction the decoder
--- knows (another could do anything), and never names rsp.
+-- knows (another could do anything), and never names rsp. (A base that is
+-- the index too cannot be given the address.)
 usable :: Case -> Bool
 usable c = case decodeBytes (cBytes c) of
   Just d | Other _ <- dMn d -> False
@@ -228,7 +245,7 @@ usable c = case decodeBytes (cBytes c) of
   Nothing -> False
   where okOp o = case o of
           R 4 _ -> False
-          M m   -> mBase m /= Just 4 && mIdx m == Nothing && mRip m == Nothing
+          M m   -> mBase m `notElem` [Nothing, Just 4] && fmap fst (mIdx m) /= mBase m && mRip m == Nothing
           _     -> True
 
 -- ---------------------------------------------------------------------------
@@ -255,7 +272,7 @@ judge c out = case words out of
                            , insnOps = [], insnRaw = map fromIntegral (cBytes c), insnComment = Nothing }
         ss = liftInsn insn
         st0 = initSt (\r -> M.findWithDefault 0 r initRegs) memInit
-        initRegs = M.fromList (zip regs16 (cRegs c) ++ flagConds (cFlags c) ++ concat [ (r, v) : slices r v | (r, v) <- zip xmmHalves (cXmm c) ])
+        initRegs = M.fromList (("gs_base", gsBase) : zip regs16 (cRegs c) ++ flagConds (cFlags c) ++ concat [ (r, v) : slices r v | (r, v) <- zip xmmHalves (cXmm c) ])
         memInit a = let i = a - dataBase in if i >= 0 && i < 256 then fromIntegral (cMem c !! fromInteger i) else 0
     in case [ t | Todo t _ <- ss ] of
          (t : _) -> Skip ("todo " ++ takeWhile (/= ' ') t)
