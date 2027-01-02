@@ -11,24 +11,26 @@
 -- what the lifter makes of it.
 --
 -- So far: data processing (A8.8), on operands the shifter makes (A8.4),
--- with its condition (A8.3). An instruction that writes the pc is a jump,
--- and not among these.
+-- multiplies, movt and clz, with their conditions (A8.3). An instruction
+-- that writes the pc is a jump, and not among these.
 module Anamorph.Isa.Arm.Spec where
 
 open import Data.Bool.Base using (Bool; true; false; if_then_else_; not; _∧_; _∨_)
 open import Data.Empty using (⊥)
-open import Data.Integer.Base using (+_; ∣_∣)
+open import Data.Integer.Base as ℤ using (ℤ; +_; ∣_∣)
 open import Data.Nat.Base using (ℕ; zero; suc; _+_; _*_; _∸_; _^_; _≡ᵇ_; _≤_)
 open import Data.Nat.DivMod using (_%_)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
 open import Data.Unit.Base using (⊤)
 open import Relation.Binary.PropositionalEquality using (_≡_)
-open import Haskell.Prim.Maybe using (Just; Nothing)
+open import Haskell.Prim.Maybe using (Maybe; Just; Nothing)
 
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Op
 open import Anamorph.Isa.Op.Memory using (Mem)
-open import Anamorph.Word using (and; or; xor; inv; shl; shr; sar; bit; mod2)
+open import Anamorph.Word using (and; or; xor; inv; shl; shr; sar; bit; mod2; signed; clz)
+open import Anamorph.Word.Insert using (insert)
+open import Anamorph.Word.Slice using (slice)
 
 -- ---------------------------------------------------------------------------
 -- The state
@@ -155,10 +157,44 @@ flagsOf r = flags (isNeg 32 (val r)) (isZero (val r)) (cy r) (ov r)
 result : ℕ → State → Dp → Rn → Op2 → Res
 result pc s o n b = alu o (rd pc s n) (proj₁ (op2 pc s b)) (proj₂ (op2 pc s b)) (fl s)
 
+-- | A result to rd, its flags kept if S says so.
+put : Bool → Rn → Res → State → State
+put sf d r s = state (setR d (val r) (reg s)) (if sf then flagsOf r else fl s) (mem s)
+
+-- ---------------------------------------------------------------------------
+-- Multiplies, movt and clz (A8.8)
+
+-- | A result whose flags are N and Z alone (ARMv6 on).
+kept : ℕ → Flags → Res
+kept v f = logic v (C f) f
+
+addend : ℕ → State → Maybe Rn → ℕ
+addend pc s Nothing  = 0
+addend pc s (Just a) = rd pc s a
+
+-- | The operands' product, as the manual has it: SInt or UInt of each.
+product : Bool → ℕ → ℕ → ℤ
+product sg x y = if sg then signed 32 x ℤ.* signed 32 y else + x ℤ.* + y
+
+-- | What an accumulating one adds: the pair high:low, signed alike.
+accumulated : Bool → Bool → ℕ → ℕ → ℤ
+accumulated sg ac lo hi = if ac then (if sg then signed 64 (join 32 hi lo) else + join 32 hi lo) else + 0
+
+-- | 64 bits to two registers.
+putPair : Bool → Rn → Rn → ℕ → State → State
+putPair sf lo hi v s = state (setR lo (slice 0 32 v) (setR hi (slice 32 32 v) (reg s)))
+  (if sf then flags (isNeg 64 v) (isZero v) (C (fl s)) (V (fl s)) else fl s) (mem s)
+
 exec : ℕ → Insn → State → State
-exec pc (DataP o sf d n b) s = state (setR d (val r) (reg s)) (if sf then flagsOf r else fl s) (mem s)
-  where r = result pc s o n b
+exec pc (DataP o sf d n b) s = put sf d (result pc s o n b) s
 exec pc (Test o n b)   s = state (reg s) (flagsOf (result pc s o n b)) (mem s)
+exec pc (MulA sf d n m a) s = put sf d (kept (mod2 32 (+ rd pc s n ℤ.* + rd pc s m ℤ.+ + addend pc s a)) (fl s)) s
+exec pc (MulS d n m a) s = put false d (kept (mod2 32 (+ rd pc s a ℤ.- + rd pc s n ℤ.* + rd pc s m)) (fl s)) s
+exec pc (Long sg ac sf lo hi n m) s =
+  putPair sf lo hi (mod2 64 (product sg (rd pc s n) (rd pc s m) ℤ.+ accumulated sg ac (rd pc s lo) (rd pc s hi))) s
+exec pc (Maal lo hi n m) s = putPair false lo hi (mod2 64 (+ rd pc s n ℤ.* + rd pc s m ℤ.+ + rd pc s lo ℤ.+ + rd pc s hi)) s
+exec pc (Top d v) s = put false d (kept (insert 16 16 (mod2 32 v) (rd pc s d)) (fl s)) s
+exec pc (Zeros d m) s = put false d (kept (clz 32 (rd pc s m)) (fl s)) s
 
 -- | An instruction with its condition: nothing, where it does not hold.
 step : ℕ → Cond → Insn → State → State
@@ -172,7 +208,17 @@ Good2 : Op2 → Set
 Good2 (ByImm _ _ n) = ∣ n ∣ ≤ 32 × n ≡ + ∣ n ∣
 Good2 _             = ⊤
 
+-- | Two registers for one result are not one.
+Two : Rn → Rn → Set
+Two lo hi = (lo ≡ PC → ⊥) × (hi ≡ PC → ⊥) × (hi ≡ lo → ⊥)
+
 -- | And no result goes to the pc: that is a jump.
 Good : Insn → Set
 Good (DataP _ _ d _ b) = (d ≡ PC → ⊥) × Good2 b
 Good (Test _ _ b)      = Good2 b
+Good (MulA _ d _ _ _)  = d ≡ PC → ⊥
+Good (MulS d _ _ _)    = d ≡ PC → ⊥
+Good (Long _ _ _ lo hi _ _) = Two lo hi
+Good (Maal lo hi _ _)  = Two lo hi
+Good (Top d _)         = d ≡ PC → ⊥
+Good (Zeros d _)       = d ≡ PC → ⊥

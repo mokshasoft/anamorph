@@ -47,9 +47,11 @@ import Anamorph.Word as Word
 open Word using (mod2; inv; shl; shr; sar; bit; odd; shiftRℕ)
 open import Anamorph.Word.Bits using (bitAt; bit-ext; mod-bit; mul-bit; xorN-bit; below-bit; below-or)
 open import Anamorph.Word.BitLaws using (ones-bit)
-open import Anamorph.Word.Halves using (shift-0)
+open import Anamorph.Word.Arith using (mod2-+ˡ; mod2-+ʳ; mod2--ʳ; mod2-*ˡ; mod2-*ʳ)
+open import Anamorph.Word.Halves using (shift-0; slice-0)
+open import Anamorph.Word.Insert using (insert)
 open import Anamorph.Word.Laws using (mod2-<; mod2-id; mod2-signed)
-open import Anamorph.Word.Slice using (inv-bit; inv-eq)
+open import Anamorph.Word.Slice using (inv-bit; inv-eq; slice)
 
 -- ---------------------------------------------------------------------------
 -- Counts and constants
@@ -373,6 +375,66 @@ module _ {s : State} (R : Reads s) {pc : ℕ} (pc< : pc < 2 ^ 32) where
   -- | What an instruction computes.
   result-ok : ∀ o n b → Good2 b → ResHas (aluE o (readR (+ pc) n) (op2E (+ pc) b)) (result pc s o n b)
   result-ok o n b g = aluE-ok o (readR-ok n) (op2E-ok b g)
+
+  -- -------------------------------------------------------------------------
+  -- Multiplies, movt and clz
+
+  keptE-ok : ∀ {e v} → Has e W32 v → ResHas (keptE e) (kept v (fl s))
+  keptE-ok h = logicE-ok h cs
+
+  private
+    plusE-ok : ∀ {e} z a → Has e W32 (mod2 32 z) → Has (plusE (+ pc) e a) W32 (mod2 32 (z ℤ.+ + addend pc s a))
+    plusE-ok z HM.Nothing  h = to (cong (mod2 32) (sym (ℤP.+-identityʳ z))) h
+    plusE-ok z (HM.Just a) h = h-bin h (readR-ok a) (cong just (mod2-+ˡ 32 z (+ rd pc s a)))
+
+  mulA-ok : ∀ n m a → ResHas (keptE (plusE (+ pc) (Bin Mul (readR (+ pc) n) (readR (+ pc) m)) a))
+                             (kept (mod2 32 (+ rd pc s n ℤ.* + rd pc s m ℤ.+ + addend pc s a)) (fl s))
+  mulA-ok n m a = keptE-ok (plusE-ok (+ rd pc s n ℤ.* + rd pc s m) a (h-bin (readR-ok n) (readR-ok m) refl))
+
+  mulS-ok : ∀ n m a → ResHas (keptE (Bin Sub (readR (+ pc) a) (Bin Mul (readR (+ pc) n) (readR (+ pc) m))))
+                             (kept (mod2 32 (+ rd pc s a ℤ.- + rd pc s n ℤ.* + rd pc s m)) (fl s))
+  mulS-ok n m a = keptE-ok (h-bin (readR-ok a) (h-bin {o = Mul} (readR-ok n) (readR-ok m) refl)
+    (cong just (mod2--ʳ 32 (+ rd pc s a) (+ rd pc s n ℤ.* + rd pc s m))))
+
+  top-ok : ∀ d v → ResHas (keptE (insertB (+ 16) (+ 16) (k32 v) (readR (+ pc) d))) (kept (insert 16 16 (mod2 32 v) (rd pc s d)) (fl s))
+  top-ok d v = keptE-ok (insertB-ok (h-cnst W32 v) (readR-ok d) 16 16 NP.≤-refl)
+
+  zeros-ok : ∀ m → ResHas (keptE (Un Clz (readR (+ pc) m))) (kept (Word.clz 32 (rd pc s m)) (fl s))
+  zeros-ok m = keptE-ok (h-un (readR-ok m) refl)
+
+  private
+    product-ok : ∀ sg {a b x y} → Has a W32 x → Has b W32 y → Has (productE sg a b) W64 (mod2 64 (product sg x y))
+    product-ok false ha hb = h-bin (h-zext 32<64 ha) (h-zext 32<64 hb) refl
+    product-ok true {x = x} {y} ha hb = h-bin (h-sext 32<64 ha) (h-sext 32<64 hb)
+      (cong just (trans (mod2-*ˡ 64 (Word.signed 32 x) (+ mod2 64 (Word.signed 32 y))) (mod2-*ʳ 64 (Word.signed 32 x) (Word.signed 32 y))))
+
+    -- the pair, as a number of either kind
+    pair-mod : ∀ sg z j → mod2 64 (z ℤ.+ + j) ≡ mod2 64 (z ℤ.+ (B.if sg then Word.signed 64 j else + j))
+    pair-mod false z j = refl
+    pair-mod true  z j = trans (sym (mod2-+ʳ 64 z (+ j))) (trans (cong (λ v → mod2 64 (z ℤ.+ + v)) (L.same 64 j)) (mod2-+ʳ 64 z (Word.signed 64 j)))
+
+  long-ok : ∀ sg ac {a b l h x y u v} → Has a W32 x → Has b W32 y → Has l W32 u → Has h W32 v
+          → Has (longE ac (productE sg a b) l h) W64 (mod2 64 (product sg x y ℤ.+ accumulated sg ac u v))
+  long-ok sg false {x = x} {y} ha hb hl hh = to (cong (mod2 64) (sym (ℤP.+-identityʳ (product sg x y)))) (product-ok sg ha hb)
+  long-ok sg true {x = x} {y} {u} {v} ha hb hl hh =
+    h-bin (product-ok sg ha hb) (joinB-ok 32<64 32<64 NP.≤-refl hh hl)
+      (cong just (trans (mod2-+ˡ 64 (product sg x y) (+ join 32 v u)) (pair-mod sg (product sg x y) (join 32 v u))))
+
+  maal-ok : ∀ {a b l h x y u v} → Has a W32 x → Has b W32 y → Has l W32 u → Has h W32 v
+          → Has (Bin Add (Bin Add (productE false a b) (ZExt W64 l)) (ZExt W64 h)) W64 (mod2 64 (+ x ℤ.* + y ℤ.+ + u ℤ.+ + v))
+  maal-ok {x = x} {y} {u} {v} ha hb hl hh =
+    h-bin (h-bin (product-ok false ha hb) (h-zext 32<64 hl) (cong just (mod2-+ˡ 64 (+ x ℤ.* + y) (+ u)))) (h-zext 32<64 hh)
+      (cong just (mod2-+ˡ 64 (+ x ℤ.* + y ℤ.+ + u) (+ v)))
+
+  -- | The two halves of 64 bits, and their flags.
+  low-ok : ∀ {e v} → Has e W64 v → Has (Trunc W32 e) W32 (slice 0 32 v)
+  low-ok {v = v} h = to (sym (slice-0 32 v)) (h-trunc 32<64 h)
+
+  high-ok : ∀ {e v} → Has e W64 v → Has (Trunc W32 (Shift Shr e (k32 (+ 32)))) W32 (slice 32 32 v)
+  high-ok h = h-trunc 32<64 (h-sh h (count (+ 32) refl NP.≤-refl))
+
+  wide-flags : ∀ {e v} → Has e W64 v → FlHas (fromZNCV (zeroB e) (negB e) (RegE ccCS) (RegE ccVS)) (flags (isNeg 64 v) (isZero v) (C (fl s)) (V (fl s)))
+  wide-flags h = fromZNCV-ok _ (zeroB-ok h) (negB-ok h) cs vs
 
   -- -------------------------------------------------------------------------
   -- Conditions

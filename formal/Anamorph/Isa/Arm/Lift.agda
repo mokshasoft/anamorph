@@ -234,10 +234,53 @@ flagWrites f =
   ∷ ToReg ccHI (feHI f) ∷ ToReg ccLT (feLT f) ∷ ToReg ccLE (feLE f) ∷ []
 {-# COMPILE AGDA2HS flagWrites #-}
 
+-- | A result to rd, with its flags or without.
+putE : Bool → Rn → ResE → List Write
+putE True  d e = flagWrites (reFlags e) ++ ToReg (core d) (reVal e) ∷ []
+putE False d e = ToReg (core d) (reVal e) ∷ []
+{-# COMPILE AGDA2HS putE #-}
+
+-- | One that leaves the carry and the overflow.
+keptE : Expr → ResE
+keptE v = logicE v (RegE ccCS)
+{-# COMPILE AGDA2HS keptE #-}
+
+-- | 64 bits to two registers.
+pairE : Bool → Rn → Rn → Expr → List Write
+pairE True  lo hi e = flagWrites (fromZNCV (zeroB e) (negB e) (RegE ccCS) (RegE ccVS)) ++ pairE False lo hi e
+pairE False lo hi e = ToReg (core lo) (Trunc W32 e) ∷ ToReg (core hi) (Trunc W32 (Shift Shr e (k32 32))) ∷ []
+{-# COMPILE AGDA2HS pairE #-}
+
+plusE : Integer → Expr → Maybe Rn → Expr
+plusE _  e Nothing  = e
+plusE pc e (Just a) = Bin Add e (readR pc a)
+{-# COMPILE AGDA2HS plusE #-}
+
+-- | The product in 64 bits, and what the pair has added.
+wideE : Bool → Expr → Expr
+wideE True  e = SExt W64 e
+wideE False e = ZExt W64 e
+{-# COMPILE AGDA2HS wideE #-}
+
+productE : Bool → Expr → Expr → Expr
+productE sg n m = Bin Mul (wideE sg n) (wideE sg m)
+{-# COMPILE AGDA2HS productE #-}
+
+longE : Bool → Expr → Expr → Expr → Expr
+longE False p _  _  = p
+longE True  p lo hi = Bin Add p (joinB W64 32 hi lo)
+{-# COMPILE AGDA2HS longE #-}
+
 writes : Integer → Insn → List Write
-writes pc (DataP o True  d n b) = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b))) ++ ToReg (core d) (reVal (aluE o (readR pc n) (op2E pc b))) ∷ []
-writes pc (DataP o False d n b) = ToReg (core d) (reVal (aluE o (readR pc n) (op2E pc b))) ∷ []
-writes pc (Test o n b)          = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b)))
+writes pc (DataP o sf d n b) = putE sf d (aluE o (readR pc n) (op2E pc b))
+writes pc (Test o n b)       = flagWrites (reFlags (aluE o (readR pc n) (op2E pc b)))
+writes pc (MulA sf d n m a)  = putE sf d (keptE (plusE pc (Bin Mul (readR pc n) (readR pc m)) a))
+writes pc (MulS d n m a)     = putE False d (keptE (Bin Sub (readR pc a) (Bin Mul (readR pc n) (readR pc m))))
+writes pc (Long sg ac sf lo hi n m) = pairE sf lo hi (longE ac (productE sg (readR pc n) (readR pc m)) (readR pc lo) (readR pc hi))
+writes pc (Maal lo hi n m)   = pairE False lo hi
+  (Bin Add (Bin Add (productE False (readR pc n) (readR pc m)) (ZExt W64 (readR pc lo))) (ZExt W64 (readR pc hi)))
+writes pc (Top d v)          = putE False d (keptE (insertB 16 16 (k32 v) (readR pc d)))
+writes pc (Zeros d m)        = putE False d (keptE (Un Clz (readR pc m)))
 {-# COMPILE AGDA2HS writes #-}
 
 -- | Under a condition: what does not hold writes back what was there.

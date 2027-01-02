@@ -31,6 +31,7 @@ open import Anamorph.IR.EvalI.Model using (mod2I-ok; divI-pow2)
 open import Anamorph.Isa.Op.Parts using (comb-lo; comb-hi)
 open import Anamorph.Isa.Table
 open import Anamorph.Prim
+open import Anamorph.Prim.Names.Maps using (In; in-here; in-there)
 open import Anamorph.Word using (mod2; andN; shiftRℕ)
 open import Anamorph.Word.Bits using (bitAt; bit-ext; below-or; below-bit; andN-bit)
 open import Anamorph.Word.BitLaws using (andN-comm; andN-assoc; andN-<ˡ; andN-ones; andN-0)
@@ -264,3 +265,81 @@ module _ {A : Set} where
       at : ∀ b {o vs} → ok us ≡ b → orRow (if b then Just (o′ HT., us) else Nothing) (decodeBy rs (+ x)) ≡ Just (o HT., vs) → Of (MkRow p ok o′ ∷ rs) x o vs
       at True  k refl = of p ok here e k
       at False k h    = next-row (trans (cong (named ok o′) e) (cong (λ b → if b then Just (o′ HT., us) else Nothing) k)) (decode-of rs x h)
+
+-- ---------------------------------------------------------------------------
+-- A whole table, by a computation: every pattern's fixed numbers fit, and no
+-- word is of two rows. Then each row's words are decoded as that row's,
+-- whatever the order, and what is decoded is a row's.
+
+goodP : Pattern → Bool
+goodP []                         = True
+goodP (Fix (+ n) (+ v) ∷ ps)     = (v ℕ.<ᵇ 2 ^ n) && goodP ps
+goodP (Free (+ n) ∷ ps)          = goodP ps
+goodP _                          = False
+
+private
+  andˡ : ∀ {a b} → (a && b) ≡ True → a ≡ True
+  andˡ {True} h = refl
+
+  andʳ : ∀ {a b} → (a && b) ≡ True → b ≡ True
+  andʳ {True} h = h
+
+good-of : ∀ p → goodP p ≡ True → Good p
+good-of []                            h = end
+good-of (Fix (+ n) (+ v) ∷ ps)        h = fix n v (NP.<ᵇ⇒< v (2 ^ n) (subst T (sym (andˡ {v ℕ.<ᵇ 2 ^ n} h)) _)) (good-of ps (andʳ {v ℕ.<ᵇ 2 ^ n} h))
+good-of (Fix (+ n) ℤ.-[1+ v ] ∷ ps)   ()
+good-of (Fix ℤ.-[1+ n ] v ∷ ps)       ()
+good-of (Free (+ n) ∷ ps)             h = free n (good-of ps h)
+good-of (Free ℤ.-[1+ n ] ∷ ps)        ()
+
+module _ {A : Set} where
+  clashAll : Pattern → List (Row A) → Bool
+  clashAll q []                 = True
+  clashAll q (MkRow p _ _ ∷ rs) = clash p q && clashAll q rs
+
+  tableOk : List (Row A) → Bool
+  tableOk []                 = True
+  tableOk (MkRow p _ _ ∷ rs) = goodP p && (clashAll p rs && tableOk rs)
+
+  row-good : ∀ rs {p ok o} → tableOk rs ≡ True → In (MkRow p ok o) rs → Good p
+  row-good (MkRow p _ _ ∷ rs) h in-here      = good-of p (andˡ {goodP p} h)
+  row-good (MkRow p _ _ ∷ rs) h (in-there i) = row-good rs (andʳ {clashAll p rs} (andʳ {goodP p} h)) i
+
+  private
+    clash-in : ∀ q rs {p ok} {o : A} → clashAll q rs ≡ True → In (MkRow p ok o) rs → clash p q ≡ True
+    clash-in q (MkRow p _ _ ∷ rs) h in-here      = andˡ {clash p q} h
+    clash-in q (MkRow p _ _ ∷ rs) h (in-there i) = clash-in q rs (andʳ {clash p q} h) i
+
+    at-row : ∀ rs {p ok o vs} → tableOk rs ≡ True → In (MkRow p ok o) rs → Fits p vs → At (MkRow p ok o) (fill p vs) rs
+    at-row (MkRow q k u ∷ rs) h in-here f = here {rs = rs}
+    at-row (MkRow q k u ∷ rs) {p} {ok} {o} {vs} h (in-there i) f =
+      later {s = MkRow q k u} {rs = rs}
+        (clash-row {A} {p = p} {q} {k} {u} {vs} (row-good rs (andʳ {clashAll q rs} (andʳ {goodP q} h)) i) (good-of q (andˡ {goodP q} h))
+          (clash-in q rs (andˡ {clashAll q rs} (andʳ {goodP q} h)) i) f)
+        (at-row rs (andʳ {clashAll q rs} (andʳ {goodP q} h)) i f)
+
+    at-in : ∀ {r : Row A} {x rs} → At r x rs → In r rs
+    at-in here        = in-here
+    at-in (later _ a) = in-there (at-in a)
+
+  -- | Every row's every word is decoded as it.
+  decode-row : ∀ rs {p ok o vs} → tableOk rs ≡ True → In (MkRow p ok o) rs → Fits p vs → ok vs ≡ True
+             → decodeBy rs (fill p vs) ≡ Just (o HT., vs)
+  decode-row rs {p} {ok} {o} {vs} h i f k = decode-fill {A} {p} {ok} {o} {vs} {rs} (row-good rs h i) f k (at-row rs h i f)
+
+  -- | What is decoded: some row's, with values that fit its fields, and its
+  -- encoder gives the word back.
+  record From (rs : List (Row A)) (x : ℕ) (o : A) (vs : List ℤ) : Set where
+    constructor from
+    field
+      {pat}  : Pattern
+      {cond} : List ℤ → Bool
+      row    : In (MkRow pat cond o) rs
+      fields : Fits pat vs
+      back   : fill pat vs ≡ + x
+
+  decode-from : ∀ rs x {o vs} → tableOk rs ≡ True → decodeBy rs (+ x) ≡ Just (o HT., vs) → From rs x o vs
+  decode-from rs x {o} {vs} h e = by (decode-of rs x e)
+    where by : Of rs x o vs → From rs x o vs
+          by (of p c a r _) = from (at-in a) (fits (match-came g x r)) (fill-match g x r)
+            where g = row-good rs h (at-in a)

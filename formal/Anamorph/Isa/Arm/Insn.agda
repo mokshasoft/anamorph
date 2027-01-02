@@ -44,4 +44,17 @@ data Insn : Set where
   DataP : Dp → Bool → Rn → Rn → Op2 → Insn
   -- tst, teq, cmp, cmn: and, eor, sub, add, for the flags alone
   Test  : Dp → Rn → Op2 → Insn
+  -- mul{s} rd, rn, rm; mla with what is added
+  MulA  : Bool → Rn → Rn → Rn → Maybe Rn → Insn
+  -- mls rd, rn, rm, ra: ra less the product
+  MulS  : Rn → Rn → Rn → Rn → Insn
+  -- umull, smull (signed), umlal, smlal (to what the pair has): signed,
+  -- added, flags, low, high, rn, rm
+  Long  : Bool → Bool → Bool → Rn → Rn → Rn → Rn → Insn
+  -- umaal low, high, rn, rm: both added
+  Maal  : Rn → Rn → Rn → Rn → Insn
+  -- movt rd, #v: the high half
+  Top   : Rn → Integer → Insn
+  -- clz rd, rm
+  Zeros : Rn → Rn → Insn
 {-# COMPILE AGDA2HS Insn #-}
