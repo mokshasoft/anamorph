@@ -14,29 +14,42 @@
 -- pc or touch sp and lr (the oracle runs one and comes back): what jumps,
 -- interworking among it, is checked by the statements it lifts to.
 --
+-- The proved lifter ("Anamorph.Isa.Arm.Lift", extracted from formal/) is run
+-- the same way, on the words the proved decoder takes. It is proved to do
+-- what its specification says ("Anamorph.Isa.Arm.Spec"), which nothing
+-- checks but reading it beside the manual: a mistake there is one of the
+-- lifter's too, and the CPU finds it here.
+--
 -- Needs arm-none-eabi-gcc (with newlib) and qemu-arm, which `nix develop`
 -- has. Without them the properties are not run, and their name says so.
 module CpuA32
   ( cpuA32Tests
   ) where
 
+import qualified Anamorph.IR.Expr as AE
+import qualified Anamorph.IR.Stmt as AS
+import qualified Anamorph.Isa.Arm.A32 as AA
+import qualified Anamorph.Isa.Arm.Lift as AL
+import           Anamorph.Isa.Writes (together)
 import           Control.Monad (foldM)
 import           Cpu (hexBytes)
 import           CpuArm (dataBase, flagConds, genReg, regs13)
 import           Data.Bits ((.&.), (.|.), rotateR, shiftL, shiftR, testBit)
 import           Data.List (intercalate)
 import qualified Data.Map.Strict as M
-import           Data.Maybe (isNothing)
+import           Data.Maybe (isJust, isNothing)
 import           Data.Word (Word32, Word64, Word8)
 import           Disasm.Core
   ( Image(Image, imgRead, imgSpans)
   , Instruction(insnMnemonic, insnOps)
   , Isa(isaDecode)
   )
+import           Disasm.Decompile.Bridge (stmtB)
 import           Disasm.IR
   ( BinOp(Add, And)
   , Expr(Bin, Const, MemE, RegE, Sel, Un)
   , Stmt(Call, IfGoto, Ret, Set, Store, Switch, Todo)
+  , UnOp(Not)
   )
 import           Disasm.IR.Eval
   ( Cfg(Cfg, cfgBits, cfgClobber, cfgResults)
@@ -45,6 +58,7 @@ import           Disasm.IR.Eval
   , execStmt
   , initSt
   )
+import           Disasm.IR.Lower (lowerStmt)
 import           Disasm.ISA.ARMv7A (isa)
 import           Disasm.ISA.ARMv7A.Decode
   ( D(dMn, dOps)
@@ -91,8 +105,10 @@ cpuA32Tests = do
     then testGroup "A32 lifter" [jumps, testProperty "A32 lifter: NOT RUN (no arm-none-eabi-gcc or qemu-arm on PATH)" (once True)]
     else withResource buildOracle removeFile $ \getExe -> testGroup "A32 lifter"
       [ jumps
-      , adjustOption (max (QuickCheckTests 10)) $ testProperty "A32 lifter: named cases match the CPU" (propCpu getExe genNamed)
-      , adjustOption (max (QuickCheckTests 40)) $ testProperty "A32 lifter matches the CPU" (propCpu getExe genRandom) ]
+      , adjustOption (max (QuickCheckTests 10)) $ testProperty "A32 lifter: named cases match the CPU" (propCpu getExe shipped genNamed)
+      , adjustOption (max (QuickCheckTests 40)) $ testProperty "A32 lifter matches the CPU" (propCpu getExe shipped genRandom)
+      , adjustOption (max (QuickCheckTests 40)) $ testProperty "the proved A32 lifter matches the CPU" (propCpu getExe proved (genProved False genWord))
+      , adjustOption (max (QuickCheckTests 10)) $ testProperty "the proved A32 lifter: named cases match the CPU" (propCpu getExe proved (genProved True (elements named))) ]
 
 buildOracle :: IO FilePath
 buildOracle = do
@@ -184,6 +200,11 @@ genWord = do
 genRandom, genNamed :: Gen Case
 genRandom = genWord `suchThatMap` usable False >>= genState
 genNamed = elements named `suchThatMap` usable True >>= genState
+
+-- | What the proved decoder takes of these (and the pc read, or not: see
+-- 'usable').
+genProved :: Bool -> Gen Word32 -> Gen Case
+genProved pcOk ws = ws `suchThatMap` (\w -> if isJust (AA.decode (toInteger w)) then usable pcOk w else Nothing) >>= genState
 
 -- | Registers, flags and memory for an instruction: an address it uses
 -- points into the data area, at a word.
@@ -285,15 +306,37 @@ usable pcOk w = case decode codeAt w of
 
 data Verdict = Same | Differ String | Skip String
 
-judge :: Case -> String -> Verdict
-judge c out = case words out of
-  ("OK" : rest) | length rest == 15, Just insn <- insnOf c ->
+-- | A lifter: the statements of a case's instruction.
+type Lifter = Case -> Maybe [Stmt]
+
+shipped, proved :: Lifter
+shipped c = liftInsn <$> insnOf c
+proved c = do
+  (cond, i) <- AA.decode (toInteger (cWord c))
+  let stmts = map (lowerStmt . stmtB) . together (: []) tmp
+  pure $ case AL.lift pc cond i of
+    Just ws -> stmts ws
+    -- a load or a store under a condition: a branch round it
+    Nothing -> IfGoto (Un Not (condOf (AL.condE cond))) (codeAt + 4) : stmts (AL.writes pc i)
+  where
+    pc = toInteger codeAt + 8
+    -- (each its own, and its name says its width: 'cfgA32')
+    tmp k w = AE.MkReg ("tmp" ++ show (widthIn w) ++ "." ++ show k) w
+    widthIn w = case w of { AE.W1 -> 1; AE.W8 -> 8; AE.W16 -> 16; AE.W32 -> 32; AE.W64 -> 64 :: Int }
+    condOf e = case lowerStmt (stmtB (AS.Assign (AE.MkReg "c" AE.W1) e)) of { Set _ e' -> e'; _ -> error "condOf" }
+
+judge :: Lifter -> Case -> String -> Verdict
+judge by c out = case words out of
+  ("OK" : rest) | length rest == 15, Just stmts <- by c ->
     let vals = map hexI (take 14 rest)
         memOut = rest !! 14
-        ss = map wrapped (liftInsn insn)
+        ss = map wrapped stmts
         st0 = initSt (\r -> M.findWithDefault 0 r regs0) mem0
         regs0 = M.fromList (zip regs13 (cRegs c) ++ flagConds (cFlags c))
-        mem0 a = let i = a - dataBase in if i >= 0 && i < 256 then fromIntegral (cMem c !! fromInteger i) else 0
+        -- (the code is memory too: a load from beside the pc reads it)
+        mem0 a = let i = a - dataBase; j = a - toInteger codeAt
+                 in if i >= 0 && i < 256 then fromIntegral (cMem c !! fromInteger i)
+                    else if j >= 0 && j < 8 then fromIntegral ((le (cWord c) ++ le jumpBack) !! fromInteger j) else 0
     in case [ t | Todo t _ <- ss ] of
          t : _ -> Differ ("not lifted: " ++ t)
          [] -> case run st0 ss of
@@ -323,6 +366,7 @@ judge c out = case words out of
 cfgA32 :: Cfg
 cfgA32 = Cfg { cfgBits = bits, cfgResults = [], cfgClobber = const [] }
   where bits r | r == "tmp" = 64
+               | (n, '.' : _) <- break (== '.') (drop 3 r), take 3 r == "tmp" = read n
                | take 3 r == "cc." = 1
                | otherwise = 32
 
@@ -343,15 +387,15 @@ wrapped s = case s of
       Sel c a b -> Sel (ex c) (ex a) (ex b)
       _ -> e
 
-propCpu :: IO FilePath -> Gen Case -> Property
-propCpu getExe gen = forAllShow (vectorOf 300 gen) (const "a batch of 300") $ \cs -> ioProperty $ do
+propCpu :: IO FilePath -> Lifter -> Gen Case -> Property
+propCpu getExe by gen = forAllShow (vectorOf 300 gen) (const "a batch of 300") $ \cs -> ioProperty $ do
   exe <- getExe
   let line c = unwords ([hexBytes (le (cWord c))] ++ map (`showHex` "") (cRegs c) ++ [showHex (cFlags c) "", hexBytes (cMem c)])
   -- (as in "CpuArm": what differs must differ again in a new machine)
   let attempt = do
         (code, out, err) <- readProcessWithExitCode "qemu-arm" ["-cpu", "cortex-a15", exe] (unlines (map line cs))
         let ended = if code == ExitSuccess then "nothing" else "nothing (" ++ show code ++ ", here or before: " ++ take 200 err ++ ")"
-            verdicts = zip cs (zipWith judge cs (lines out ++ repeat ended))
+            verdicts = zip cs (zipWith (judge by) cs (lines out ++ repeat ended))
         pure (verdicts, [ (c, why) | (c, Differ why) <- verdicts ])
   (verdicts, bad) <- attempt
   again <- if null bad then pure [] else snd <$> attempt
