@@ -391,9 +391,9 @@ Haskell; run it after a change there and commit `formal/hs` with it.
   subset that clang and Cerberus were run against
   (`tools/cint-agrees.py`, `cstmt-agrees.py`, `cctl-agrees.py`).
 - **Not proved:** that these three join into one theorem, from the lifted
-  program to the printed C; calls as printed, any run that reaches a value
-  the manual leaves unspecified, and some frames that use a frame pointer
-  (plan 0.23); the lifters and decoders (plan 0.18); notes and `replace`
+  program to the printed C; calls as printed (plan 0.23); any run that
+  reaches a value the manual leaves unspecified, and some frames that use a
+  frame pointer (plan 0.26); the lifters and decoders (plan 0.18); notes and `replace`
   (plan 0.22).
 - **`formal/README.md`** says where the meaning, the code and the proofs
   are. **`formal/TRUSTED.md`** lists every premise and what tests it. A postulate

@@ -920,7 +920,7 @@ has no step, and a run that reaches it does not exist for the theorems. Of
 the first 405 x86 functions of the corpus, 50 (12%) had no run at all
 (2026-12-24): of those the theorems hold, and say nothing. The machine does
 go on there, with some value. Tested only, by the round trips; giving `Unk`
-a meaning is plan 0.23's.
+a meaning is plan 0.26's.
 
 What a call does is a relation, the `World`: which end states and events a
 call may give (`done`), and which events it may give before it is cut

@@ -47,11 +47,11 @@ One entry for each plan merged into `main`, newest first. Each plan's file in
   `--no-object-bounds` drops the premise that a pointer stays in its object.
   Put back into an image (`replace`), a function has a frame of its own.
 - Decompiling takes two to four and a half times the CPU time it did (plan
-  0.23).
+  0.26).
 - What the proofs trust is `formal/TRUSTED.md`. Not proved: one theorem
   from the lifted program to the printed C (each part has its own), the
-  printed calls, runs that reach an unspecified value, some frame-pointer
-  frames (plan 0.23), the lifters (0.18).
+  printed calls (plan 0.23), runs that reach an unspecified value, some
+  frame-pointer frames (0.26), the lifters (0.18).
 
 ## Plan 0.9 (2026-12-18): from the C back to an image
 
