@@ -345,6 +345,8 @@ addedE (Just z) n = ToReg (core n) (atE n z) ∷ []
 writes : Integer → Insn → List Write
 writes _  (Jump _)           = []
 writes _  Back               = []
+writes pc (Link _)           = putE False LR (keptE (k32 (subI pc 4)))
+writes _  (Leave n o z ts)   = loadsE n o ts ++ addedE z n
 writes _  (Ldm n o z ts)     = loadsE n o ts ++ addedE z n
 writes _  (Stm n o z ts)     = storesE n o ts ++ addedE z n
 writes pc (Bits sg o n d a b) = putE False d (keptE (plusE pc (fieldE sg o n (shVal (op2E pc b))) a))
@@ -376,6 +378,8 @@ touches (Str _ _ _)   = True
 touches (Ldm _ _ _ _) = True
 touches (Jump _)      = True
 touches Back          = True
+touches (Link _)      = True
+touches (Leave _ _ _ _) = True
 touches (Stm _ _ _ _) = True
 touches _             = False
 {-# COMPILE AGDA2HS touches #-}
@@ -386,6 +390,8 @@ jumps (Jump _) = True
 jumps _        = False
 leaves (Jump _) = True
 leaves Back     = True
+leaves (Link _) = True
+leaves (Leave _ _ _ _) = True
 leaves _        = False
 {-# COMPILE AGDA2HS jumps #-}
 {-# COMPILE AGDA2HS leaves #-}
@@ -395,8 +401,8 @@ unless True  _  = Nothing
 unless False ws = Just ws
 {-# COMPILE AGDA2HS unless #-}
 
--- | An instruction's writes, under its condition. None for a jump or a
--- return, and for a
+-- | An instruction's writes, under its condition. None for a jump, a
+-- return or a call, and for a
 -- load or store
 -- under one (Anamorph.Isa.Arm.Pieces has those): where it does not hold, memory is not to be touched (not read
 -- either: the address may be nowhere), so that is a branch round it.

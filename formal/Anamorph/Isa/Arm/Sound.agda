@@ -855,6 +855,8 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
     always i@(Top _ _) g              = run (writes-ok i refl g)
     always i@(Bits _ _ _ _ _ _) g    = run (writes-ok i refl g)
     always i@(Insert _ _ _ _) g       = run (writes-ok i refl g)
+    always (Leave n o z ts) g         = run (ldm-ok n o z ts g)
+    always (Link o) g                 = run (toRd-ok false LR (λ ()) (VM.link-ok R pc<) (o-logic tt rCS))
     always Back g                     = flat-ok fl-rows ag [] (λ q j → inj₁ refl) (λ c → refl)
     always (Jump o) g                 = flat-ok fl-rows ag [] (λ q j → inj₁ refl) (λ c → refl)
     always i@(Zeros _ _) g            = run (writes-ok i refl g)

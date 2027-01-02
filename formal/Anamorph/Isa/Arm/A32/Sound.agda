@@ -229,7 +229,13 @@ private
 
   loadI-built : ∀ {vs c i} → T.Fits pLoadI vs → build DLoadI vs ≡ Just (c HT., i) → Good i
   loadI-built (T.free i _ (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.free b _ (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))) e =
-    transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln tt (cond-out (+ c) _ e)
+    by (eqI (+ t) (+ 15)) (cond-out (+ c) _ e)
+    where
+    by : ∀ q {j} → (if q then popped (+ i) (+ n) (+ l) (+ w) (+ b) (+ u) (+ p) else transfer (if eqI (+ b) (+ 1) then SByte else SWord) False (Imm (+ i) Nothing) (+ t) (+ n) (+ l) (+ w) (+ u) (+ p)) ≡ Just j → Good j
+    by True  q = at (eqI (+ n) (+ 13) && (eqI (+ i) (+ 4) && (eqI (+ l) (+ 1) && (eqI (+ w) (+ 0) && (eqI (+ b) (+ 0) && (eqI (+ u) (+ 1) && eqI (+ p) (+ 0))))))) q
+      where at : ∀ z {j} → (if z then Just (Leave SP (+ 0) (Just (+ 4)) []) else Nothing) ≡ Just j → Good j
+            at True refl = (λ ()) , tt , tt
+    by False q = transfer-good _ _ _ t n (+ l) (+ w) (+ u) (+ p) lt ln tt q
 
   loadR-built : ∀ {vs c i} → T.Fits pLoadR vs → build DLoadR vs ≡ Just (c HT., i) → Good i
   loadR-built (T.free m _ (T.fix (T.free k _ (T.free h lh (T.free t lt (T.free n ln (T.free l _ (T.free w _ (T.free b _ (T.free u _ (T.free p _ (T.fix (T.free c _ T.end))))))))))))) e =
@@ -396,10 +402,30 @@ private
     where by : ∀ {i} → Just (Jump (jumpBy (+ x))) ≡ Just i → Good i
           by refl = tt
 
+  link-built : ∀ {vs c i} → T.Fits pLink vs → build DLink vs ≡ Just (c HT., i) → Good i
+  link-built (T.free x _ (T.fix (T.free c _ T.end))) e = by (cond-out (+ c) _ e)
+    where by : ∀ {i} → Just (Link (jumpBy (+ x))) ≡ Just i → Good i
+          by refl = tt
+
   back-built : ∀ {vs c i} → T.Fits pBack vs → build DBack vs ≡ Just (c HT., i) → Good i
   back-built (T.fix (T.fix (T.fix (T.fix (T.free c _ T.end))))) e = by (cond-out (+ c) _ e)
     where by : ∀ {i} → Just Back ≡ Just i → Good i
           by refl = tt
+
+  leaving-good : ∀ n w u p rs {i} → n < 16 → Once rs → leaving (+ n) w u p rs ≡ Just i → Good i
+  leaving-good n w u p rs l g = by (eqI (+ n) (+ 15)) w (among (+ n) rs) refl refl
+    where
+    k = addI (+ 4) (bytesOf rs)
+    by : ∀ q w a → eqI (+ n) (+ 15) ≡ q → among (+ n) rs ≡ a → ∀ {i}
+       → (if q || (w && a) then Nothing else Just (Leave (regOf (+ n)) (startOf u p k) (if w then Just (changeOf u k) else Nothing) rs)) ≡ Just i → Good i
+    by False True  False e f refl = not-pc n l e , g , not-among n rs l f
+    by False False a     e f refl = not-pc n l e , g , tt
+    by False True  True  e f ()
+    by True  w     a     e f ()
+
+  leave-built : ∀ {vs c i} → T.Fits pLeave vs → build DLeave vs ≡ Just (c HT., i) → Good i
+  leave-built (T.free x _ (T.fix (T.free n ln (T.fix (T.free w _ (T.fix (T.free u _ (T.free p _ (T.fix (T.free c _ T.end)))))))))) e =
+    leaving-good n (eqI (+ w) (+ 1)) (eqI (+ u) (+ 1)) (eqI (+ p) (+ 1)) (chosen lowRegs (+ x)) ln (once-chosen lowRegs (+ x) (once-of lowRegs refl)) (cond-out (+ c) _ e)
 
 -- ---------------------------------------------------------------------------
 -- The table
@@ -441,6 +467,8 @@ decode-good x = by (decodeBy table (+ x)) refl
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))))) = several-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))))))) = jump-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))))))) = back-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))))))))) = leave-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))))))))) = link-built
   by : ∀ m {c i} → decodeBy table (+ x) ≡ m → built m ≡ Just (c HT., i) → Good i
   by Nothing            e ()
   by (Just (f HT., vs)) {i = i} e h = at (T.decode-from table x table-ok e)

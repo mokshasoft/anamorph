@@ -43,7 +43,7 @@ open import Anamorph.Isa.Op
 import Anamorph.Isa.Op.Laws as L
 open import Anamorph.Isa.Op.Bits using (bitOf≡)
 open import Anamorph.Isa.Op.Sum using (lt-t; lt-f)
-open import Anamorph.Prim using (modI)
+open import Anamorph.Prim using (modI; subI)
 import Anamorph.Word as Word
 open Word using (mod2; inv; shl; shr; sar; bit; odd; shiftRℕ)
 open import Anamorph.Word.Bits using (bitAt; bit-ext; mod-bit; mul-bit; xorN-bit; below-bit; below-or)
@@ -399,6 +399,9 @@ module _ {s : State} (R : Reads s) {pc : ℕ} (pc< : pc < 2 ^ 32) where
 
   top-ok : ∀ d v → ResHas (keptE (insertB (+ 16) (+ 16) (k32 v) (readR (+ pc) d))) (kept (insert 16 16 (mod2 32 v) (rd pc s d)) (fl s))
   top-ok d v = keptE-ok (insertB-ok (h-cnst W32 v) (readR-ok d) 16 16 NP.≤-refl)
+
+  link-ok : ResHas (keptE (k32 (subI (+ pc) (+ 4)))) (kept (plus pc (ℤ.- + 4)) (fl s))
+  link-ok = keptE-ok (h-cnst W32 (subI (+ pc) (+ 4)))
 
   zeros-ok : ∀ m → ResHas (keptE (Un Clz (readR (+ pc) m))) (kept (Word.clz 32 (rd pc s m)) (fl s))
   zeros-ok m = keptE-ok (h-un (readR-ok m) refl)

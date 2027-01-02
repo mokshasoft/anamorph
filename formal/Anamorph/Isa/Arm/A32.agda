@@ -8,7 +8,7 @@
 -- instruction its fields say. So far: data processing (A5.2.1 to A5.2.3),
 -- multiplies, movw, movt and clz, loads and stores of one register (A5.3,
 -- A5.2.8), bit fields and extensions (A5.4),
--- loads and stores of several registers (A5.5), b (A8.8.18) and bx lr
+-- loads and stores of several registers (A5.5), b, bl (A8.8.18, 25) and bx lr
 -- (A8.8.27).
 --
 -- What is no instruction of these is Nothing: what the manual calls
@@ -240,6 +240,20 @@ several b n w u p rs =
   else Just ((if b then Ldm else Stm) (regOf n) (startOf u p (bytesOf rs)) (if w then Just (changeOf u (bytesOf rs)) else Nothing) rs)
 {-# COMPILE AGDA2HS several #-}
 
+-- | The pc loaded after these, from Rn; w, U and P as above.
+leaving : Integer → Bool → Bool → Bool → List Rn → Maybe Insn
+leaving n w u p rs =
+  if eqI n 15 || (w && among n rs) then Nothing
+  else Just (Leave (regOf n) (startOf u p (addI 4 (bytesOf rs))) (if w then Just (changeOf u (addI 4 (bytesOf rs))) else Nothing) rs)
+{-# COMPILE AGDA2HS leaving #-}
+
+-- | The pc alone, popped: ldr pc, [sp], #4. Another load of the pc is not
+-- decoded.
+popped : Integer → Integer → Integer → Integer → Integer → Integer → Integer → Maybe Insn
+popped i n l w b u p =
+  if eqI n 13 && (eqI i 4 && (eqI l 1 && (eqI w 0 && (eqI b 0 && (eqI u 1 && eqI p 0))))) then Just (Leave SP 0 (Just 4) []) else Nothing
+{-# COMPILE AGDA2HS popped #-}
+
 -- ---------------------------------------------------------------------------
 -- The table
 
@@ -258,8 +272,8 @@ data Form : Set where
   DField DInsert DExt : Form
   -- ldm and stm, without the pc
   DSeveral : Form
-  -- b; bx lr
-  DJump DBack : Form
+  -- b; bx lr; a load of several with the pc; bl
+  DJump DBack DLeave DLink : Form
 {-# COMPILE AGDA2HS Form #-}
 
 -- | From bit 20: S and op.
@@ -317,12 +331,17 @@ pSeveral : Pattern
 pSeveral = Free 15 ∷ Fix 1 0 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Fix 1 0 ∷ Free 1 ∷ Free 1 ∷ Fix 3 4 ∷ Free 4 ∷ []
 {-# COMPILE AGDA2HS pSeveral #-}
 
--- | b and its offset, in words; bx lr.
-pJump pBack : Pattern
+-- | b, and bl, and the offset, in words; bx lr; several and the pc, from bit 21 W, U
+-- and P.
+pJump pBack pLeave pLink : Pattern
 pJump = Free 24 ∷ Fix 4 10 ∷ Free 4 ∷ []
+pLink = Free 24 ∷ Fix 4 11 ∷ Free 4 ∷ []
 pBack = Fix 4 14 ∷ Fix 4 1 ∷ Fix 12 4095 ∷ Fix 8 18 ∷ Free 4 ∷ []
+pLeave = Free 15 ∷ Fix 1 1 ∷ Free 4 ∷ Fix 1 1 ∷ Free 1 ∷ Fix 1 0 ∷ Free 1 ∷ Free 1 ∷ Fix 3 4 ∷ Free 4 ∷ []
 {-# COMPILE AGDA2HS pJump #-}
+{-# COMPILE AGDA2HS pLink #-}
 {-# COMPILE AGDA2HS pBack #-}
+{-# COMPILE AGDA2HS pLeave #-}
 
 anyFields : List Integer → Bool
 anyFields _ = True
@@ -340,7 +359,8 @@ table =
   ∷ rowOf pMul DMul ∷ rowOf pWide DWide ∷ rowOf pClz DClz
   ∷ rowOf pLoadI DLoadI ∷ rowOf pLoadR DLoadR ∷ rowOf pHalfI DHalfI ∷ rowOf pHalfR DHalfR
   ∷ rowOf pSignI DSignI ∷ rowOf pSignR DSignR ∷ rowOf pField DField ∷ rowOf pInsert DInsert
-  ∷ rowOf pExt DExt ∷ rowOf pSeveral DSeveral ∷ rowOf pJump DJump ∷ rowOf pBack DBack ∷ []
+  ∷ rowOf pExt DExt ∷ rowOf pSeveral DSeveral ∷ rowOf pJump DJump ∷ rowOf pBack DBack
+  ∷ rowOf pLeave DLeave ∷ rowOf pLink DLink ∷ []
 {-# COMPILE AGDA2HS table #-}
 
 -- ---------------------------------------------------------------------------
@@ -369,7 +389,7 @@ wide : Integer → Integer → Integer → Maybe Insn
 wide h d v = if eqI d 15 then Nothing else Just (if eqI h 1 then Top (regOf d) v else DataP OMov False (regOf d) R0 (Imm v Nothing))
 {-# COMPILE AGDA2HS wide #-}
 
--- | The offset of a b, from its 24 bits: signed, in words.
+-- | The offset of a b or a bl, from its 24 bits: signed, in words.
 jumpBy : Integer → Integer
 jumpBy x = mulI 4 (if leI 8388608 x then subI x 16777216 else x)
 {-# COMPILE AGDA2HS jumpBy #-}
@@ -382,7 +402,7 @@ build DMul  (n ∷ m ∷ a ∷ d ∷ s ∷ o ∷ c ∷ []) = withCond c (noPc n 
 build DWide (v ∷ d ∷ u ∷ h ∷ c ∷ [])         = withCond c (wide h d (addI v (mulI 4096 u)))
 build DClz  (m ∷ d ∷ c ∷ [])                 = withCond c (noPc m m d d (Just (Zeros (regOf d) (regOf m))))
 build DLoadI (i ∷ t ∷ n ∷ l ∷ w ∷ b ∷ u ∷ p ∷ c ∷ []) =
-  withCond c (transfer (if eqI b 1 then SByte else SWord) False (Imm i Nothing) t n l w u p)
+  withCond c (if eqI t 15 then popped i n l w b u p else transfer (if eqI b 1 then SByte else SWord) False (Imm i Nothing) t n l w u p)
 build DLoadR (m ∷ k ∷ h ∷ t ∷ n ∷ l ∷ w ∷ b ∷ u ∷ p ∷ c ∷ []) =
   withCond c (offsetReg m (transfer (if eqI b 1 then SByte else SWord) False (immShift (regOf m) (shiftOf k) h) t n l w u p))
 build DHalfI (i ∷ j ∷ t ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) =
@@ -400,7 +420,9 @@ build DExt (m ∷ r ∷ d ∷ n ∷ h ∷ u ∷ c ∷ []) =
   withCond c (noPc m m d d (Just (Bits (not (eqI u 1)) 0 (if eqI h 1 then 16 else 8) (regOf d) (maybeReg n) (turned m r))))
 build DSeveral (x ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) = withCond c (several (eqI l 1) n (eqI w 1) (eqI u 1) (eqI p 1) (chosen lowRegs x))
 build DJump (x ∷ c ∷ [])                     = withCond c (Just (Jump (jumpBy x)))
+build DLink (x ∷ c ∷ [])                     = withCond c (Just (Link (jumpBy x)))
 build DBack (c ∷ [])                         = withCond c (Just Back)
+build DLeave (x ∷ n ∷ w ∷ u ∷ p ∷ c ∷ [])   = withCond c (leaving n (eqI w 1) (eqI u 1) (eqI p 1) (chosen lowRegs x))
 build _     _                                = Nothing
 {-# COMPILE AGDA2HS build #-}
 

@@ -5,8 +5,8 @@ import           Anamorph.Isa.Arm.Insn
   , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
   , Insn
-        ( Back, Bits, DataP, Insert, Jump, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top,
-          Zeros )
+        ( Back, Bits, DataP, Insert, Jump, Ldm, Ldr, Leave, Link, Long, Maal, MulA, MulS, Stm, Str,
+          Test, Top, Zeros )
   , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
@@ -214,6 +214,25 @@ several b n w u p rs
            (if w then Just (changeOf u (bytesOf rs)) else Nothing)
            rs)
 
+leaving :: Integer -> Bool -> Bool -> Bool -> [Rn] -> Maybe Insn
+leaving n w u p rs
+  = if (==) n 15 || w && among n rs then Nothing else
+      Just
+        (Leave (regOf n) (startOf u p ((+) 4 (bytesOf rs)))
+           (if w then Just (changeOf u ((+) 4 (bytesOf rs))) else Nothing)
+           rs)
+
+popped ::
+       Integer ->
+         Integer ->
+           Integer -> Integer -> Integer -> Integer -> Integer -> Maybe Insn
+popped i n l w b u p
+  = if
+      (==) n 13 &&
+        (==) i 4 &&
+          (==) l 1 && (==) w 0 && (==) b 0 && (==) u 1 && (==) p 0
+      then Just (Leave SP 0 (Just 4) []) else Nothing
+
 data Group = Low
            | High
            | Flag
@@ -236,6 +255,8 @@ data Form = DImm Group
           | DSeveral
           | DJump
           | DBack
+          | DLeave
+          | DLink
 
 groupBits :: Group -> Pattern
 groupBits Low = [Free 1, Free 3, Fix 1 0]
@@ -331,6 +352,14 @@ pJump = [Free 24, Fix 4 10, Free 4]
 pBack :: Pattern
 pBack = [Fix 4 14, Fix 4 1, Fix 12 4095, Fix 8 18, Free 4]
 
+pLeave :: Pattern
+pLeave
+  = [Free 15, Fix 1 1, Free 4, Fix 1 1, Free 1, Fix 1 0, Free 1,
+     Free 1, Fix 3 4, Free 4]
+
+pLink :: Pattern
+pLink = [Free 24, Fix 4 11, Free 4]
+
 anyFields :: [Integer] -> Bool
 anyFields _ = True
 
@@ -349,7 +378,8 @@ table
      rowOf pLoadR DLoadR, rowOf pHalfI DHalfI, rowOf pHalfR DHalfR,
      rowOf pSignI DSignI, rowOf pSignR DSignR, rowOf pField DField,
      rowOf pInsert DInsert, rowOf pExt DExt, rowOf pSeveral DSeveral,
-     rowOf pJump DJump, rowOf pBack DBack]
+     rowOf pJump DJump, rowOf pBack DBack, rowOf pLeave DLeave,
+     rowOf pLink DLink]
 
 withCond :: Integer -> Maybe Insn -> Maybe (Cond, Insn)
 withCond _ Nothing = Nothing
@@ -402,13 +432,14 @@ build DClz [m, d, c]
   = withCond c (noPc m m d d (Just (Zeros (regOf d) (regOf m))))
 build DLoadI [i, t, n, l, w, b, u, p, c]
   = withCond c
-      (transfer (if (==) b 1 then SByte else SWord) False (Imm i Nothing)
-         t
-         n
-         l
-         w
-         u
-         p)
+      (if (==) t 15 then popped i n l w b u p else
+         transfer (if (==) b 1 then SByte else SWord) False (Imm i Nothing)
+           t
+           n
+           l
+           w
+           u
+           p)
 build DLoadR [m, k, h, t, n, l, w, b, u, p, c]
   = withCond c
       (offsetReg m
@@ -467,7 +498,11 @@ build DSeveral [x, n, l, w, u, p, c]
       (several ((==) l 1) n ((==) w 1) ((==) u 1) ((==) p 1)
          (chosen lowRegs x))
 build DJump [x, c] = withCond c (Just (Jump (jumpBy x)))
+build DLink [x, c] = withCond c (Just (Link (jumpBy x)))
 build DBack [c] = withCond c (Just Back)
+build DLeave [x, n, w, u, p, c]
+  = withCond c
+      (leaving n ((==) w 1) ((==) u 1) ((==) p 1) (chosen lowRegs x))
 build _ _ = Nothing
 
 built :: Maybe (Form, [Integer]) -> Maybe (Cond, Insn)

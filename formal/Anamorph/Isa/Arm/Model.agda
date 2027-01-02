@@ -184,7 +184,7 @@ open import Anamorph.Flow.Sem.Graph
 open Graph cfg F RF Wd using (Runs)
 open import Anamorph.Isa.Block cfg F RF Wd using (back)
 open import Anamorph.Isa.Arm.Run cfg F RF Wd PW tmp T public
-  using (Word; word; num; cond; insn; adr; pcOf; StepA; Walk; Heads; Listed; piecesAll; arm-returns)
+  using (Word; word; num; cond; insn; adr; pcOf; StepA; Walk; Heads; Listed; piecesAll; arm-returns; Callees; Agreed)
 
 -- | Its words decoded, each with its number (a fourth of its address);
 -- nothing if one is no instruction of those decoded.
@@ -231,11 +231,12 @@ private
 
 -- | From the words of a function to its blocks: what ARM does with them
 -- from the entry until it returns, the blocks do that are cut from what the
--- decoder and the lifter make of them, and return in the same state.
-a32-returns : ∀ {lo} xs {ws} → Rising lo xs → decoded xs ≡ Just ws → ∀ hole entry {home σ s s′} → σ ≈ s
-            → Walk ws home (Heads ws entry) entry s (back s′)
-            → ∃ λ e → ∃ λ rs → ∃ λ τ → Runs (cut hole entry (piecesAll ws)) entry σ e (fRet rs τ) × τ ≈ s′
-a32-returns xs {ws} r d = arm-returns ws (list (from xs r d)) flat
+-- decoder and the lifter make of them, and return in the same state; if the
+-- world has the calls do (cv: each target's convention) what the callees do.
+a32-returns : ∀ {cv C} → Agreed cv C → ∀ {lo} xs {ws} → Rising lo xs → decoded xs ≡ Just ws → ∀ hole entry {home σ s e s′} → σ ≈ s
+            → Walk cv C ws home (Heads cv C ws entry) entry s e (back s′)
+            → ∃ λ rs → ∃ λ τ → Runs (cut hole entry (piecesAll cv ws)) entry σ e (fRet rs τ) × τ ≈ s′
+a32-returns {cv} {C} W xs {ws} r d = arm-returns cv C ws W (list (from xs r d)) flat
 
 private
   -- there are such runs: cmp r0, #0; bxeq lr; mov r0, #1; b to the
@@ -246,7 +247,7 @@ private
   small-is : ∃ λ i → ∃ λ j → decoded small ≡ Just (word 4 CAl i ∷ word 5 CEq Back ∷ word 6 CAl j ∷ word 7 CAl (Jump (HP.negate (+ 16))) ∷ [])
   small-is = _ , _ , refl
 
-  small-runs : ∀ {ws} → decoded small ≡ Just ws → ∀ s → reg s R0 ≡ 0 → ∃ λ s′ → Walk ws (reg s LR) (Heads ws (+ 16)) (+ 16) s (back s′)
-  small-runs refl (state r f m) z = _ , Walk.go (StepA.stepA Ix.in-here (λ ())) (Walk.left (Ix.in-there Ix.in-here) refl (cong isZero z) refl)
+  small-runs : ∀ cv C {ws} → decoded small ≡ Just ws → ∀ s → reg s R0 ≡ 0 → ∃ λ s′ → Walk cv C ws (reg s LR) (Heads cv C ws (+ 16)) (+ 16) s [] (back s′)
+  small-runs cv C refl (state r f m) z = _ , Walk.go (StepA.stepA Ix.in-here (λ { (inj₁ ()) ; (inj₂ (_ , ())) })) (Walk.left (Ix.in-there Ix.in-here) refl (cong isZero z) refl)
     where isZero : ℕ → _
           isZero v = holds CEq (fl (step 24 CAl (proj₁ small-is) (state (λ { R0 → v ; x → r x }) f m)))

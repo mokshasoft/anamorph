@@ -19,7 +19,7 @@ module Anamorph.Isa.Arm.Spec where
 open import Data.Bool.Base using (Bool; true; false; if_then_else_; not; _∧_; _∨_)
 open import Data.Empty using (⊥)
 open import Data.Integer.Base as ℤ using (ℤ; +_; ∣_∣)
-open import Data.List.Base using (List; []; _∷_)
+open import Data.List.Base using (List; []; _∷_; length)
 open import Data.Nat.Base using (ℕ; zero; suc; _+_; _*_; _∸_; _^_; _≡ᵇ_; _≤_)
 open import Data.Nat.DivMod using (_%_)
 open import Data.Product.Base using (_×_; _,_; proj₁; proj₂)
@@ -249,6 +249,9 @@ added (Just z) n r = setR n (plus (r n) z) r
 exec : ℕ → Insn → State → State
 exec pc (Jump _) s = s
 exec pc Back s     = s
+-- (the call's own part: lr at the next instruction; then the callee runs)
+exec pc (Link _) s = put false LR (kept (plus pc (ℤ.- + 4)) (fl s)) s
+exec pc (Leave n o z ts) s = state (loads (mem s) (reg s n) o ts (added z n (reg s))) (fl s) (mem s)
 exec pc (Ldm n o z ts) s = state (loads (mem s) (reg s n) o ts (added z n (reg s))) (fl s) (mem s)
 exec pc (Stm n o z ts) s = state (added z n (reg s)) (fl s) (stores (reg s) (reg s n) o ts (mem s))
 exec pc (Bits sg o n d a b) s =
@@ -271,8 +274,14 @@ exec pc (Zeros d m) s = put false d (kept (clz 32 (rd pc s m)) (fl s)) s
 step : ℕ → Cond → Insn → State → State
 step pc c i s = if holds c (fl s) then exec pc i s else s
 
--- | Where it goes: the next, at nx, or where a jump says (A8.8, B). (Where a
--- return goes, lr, is for who runs it: Anamorph.Isa.Arm.Run.)
+-- | The address a return goes to: lr, or what it loads, from above the
+-- registers of its list.
+lands : Insn → State → ℕ
+lands (Leave n o _ ts) s = loaded SWord false (mem s) (plus (reg s n) (o ℤ.+ + (4 * length ts)))
+lands _                s = reg s LR
+
+-- | Where it goes: the next, at nx, or where a jump says (A8.8, B). (A
+-- return, `lands`, is for who runs it: Anamorph.Isa.Arm.Run.)
 goes : ℕ → ℕ → Cond → Insn → State → ℕ
 goes pc nx c (Jump o) s = if holds c (fl s) then plus pc o else nx
 goes pc nx c _        s = nx
@@ -337,5 +346,7 @@ Good (Ldr _ _ t a)     = (t ≡ PC → ⊥) × GoodA a × Apart t a
 Good (Str _ _ a)       = GoodA a
 Good (Jump _)          = ⊤
 Good Back              = ⊤
+Good (Link _)          = ⊤
+Good (Leave n _ z ts)  = (n ≡ PC → ⊥) × Once ts × Free z n ts
 Good (Ldm n _ z ts)    = (n ≡ PC → ⊥) × Once ts × Free z n ts
 Good (Stm n _ _ ts)    = (n ≡ PC → ⊥) × Once ts

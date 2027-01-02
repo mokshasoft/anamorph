@@ -86,6 +86,10 @@ data Insn : Set where
   Ldm Stm : Rn → Integer → Maybe Integer → List Rn → Insn
   -- b: to the pc and an offset
   Jump  : Integer → Insn
-  -- bx lr
+  -- bx lr; and the return that loads the pc, after (above) the registers of
+  -- a load of several
   Back  : Insn
+  Leave : Rn → Integer → Maybe Integer → List Rn → Insn
+  -- bl: a call, of the pc and an offset
+  Link  : Integer → Insn
 {-# COMPILE AGDA2HS Insn #-}
