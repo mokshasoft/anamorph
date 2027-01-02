@@ -303,3 +303,4 @@ import Anamorph.Isa.Flat
 import Anamorph.Isa.Arm.Sound
 import Anamorph.Isa.Arm.A32
 import Anamorph.Isa.Arm.A32.Sound
+import Anamorph.Isa.Arm.Model
