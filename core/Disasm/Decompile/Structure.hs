@@ -384,6 +384,11 @@ gotoCounts = M.fromListWith (+) . map (\t -> (t, 1)) . concatMap go
 --    when T is empty;
 --  * @for (;;) { if (c) break; ... }@ becomes @while (!c) { ... }@;
 --  * @v = init; while (c) { ...; v = step; }@ becomes a @for@ loop;
+--  * @do { A; L: B } while (c); X; goto L;@ (a loop in a loop) becomes
+--    @for (;;) { A; while (B, !c) { X } }@;
+--  * @if (a) { A; goto L; } else { B } C; L:@ becomes
+--    @if (a) { A } else { B; C } L:@, either way round, also where A ends
+--    with @if (c) goto L; return x;@;
 --  * @if (a) { if (b) { X } }@ becomes @if (a && b) { X }@;
 --  * a test that jumps to the else, or away, after a statement joins the
 --    condition: @if (a) { s; if (b) goto L; B } else { L: X }@ becomes
@@ -413,6 +418,14 @@ sugar seen cs0 = iterate pass cs0 !! 3
           = goList (CLoop Forever (post ++ pre) : rest)
           where isLabelL (CLabel x) = x == l
                 isLabelL _          = False
+        goList (CLoop (DoWhile c) body : rest)
+          | (more, CGoto l : rest') <- break isGoto rest
+          , (pre, CLabel l' : post) <- break (isLabelOf l) body, l' == l, M.lookup l used == Just 1
+          , not (any loose body), not (any loose more)
+          = goList (CLoop Forever (pre ++ [CLoop Forever (post ++ [CIfBreak c] ++ more)]) : rest')
+        goList (CIf e a b : rest)
+          | Just (a', l) <- jumping a, falls b, Just (mid, after) <- upTo l rest = goList (CIf e a' (b ++ mid) : after)
+          | Just (b', l) <- jumping b, falls a, Just (mid, after) <- upTo l rest = goList (CIf e (a ++ mid) b' : after)
         goList (CStmt s@(Set v _) : CLoop (While c) body : rest)
           | regName v `elem` condNames c
           , not (null body), CStmt u@(Set v' e) <- last body, regName v' == regName v, regName v `elem` names e
@@ -428,6 +441,22 @@ sugar seen cs0 = iterate pass cs0 !! 3
         goList (x : rest) = go x : goList rest
         goList [] = []
         returnedAs (Res m v) (Arg r' e) = case e of { RegE r'' -> regName m == regName r' && regName v == regName r''; _ -> False }
+
+        isGoto c = case c of { CGoto _ -> True; _ -> False }
+        isLabelOf l c = case c of { CLabel x -> x == l; _ -> False }
+        falls cs = null cs || not (stops (last cs))
+        -- a branch that ends by going to l, or by leaving the function where
+        -- it does not
+        jumping cs = case break jumps cs of
+          (a, [CGoto l])                                                      -> Just (a, l)
+          (a, CIfGoto c l : out@(_ : _)) | stops (last out), all isPlain (init out) -> Just (a ++ [CIf (negC c) out []], l)
+          _ -> Nothing
+        jumps c = case c of { CGoto _ -> True; CIfGoto _ _ -> True; _ -> False }
+        -- what is between here and the label, if nothing else goes there
+        upTo l cs = case break isUsed cs of
+          (mid@(_ : _), after@(CLabel x : _)) | x == l -> Just (mid, after)
+          _ -> Nothing
+        isUsed c = case c of { CLabel x -> M.member x used; _ -> False }
 
         loopOf body pre = CLoop Forever (map go body ++ map go pre)
 
@@ -527,24 +556,30 @@ tails cs0 = go cs0
     leaves (c : rest) | stops c   = Just [c]
                       | otherwise = (c :) <$> leaves rest
     leaves [] = Nothing
-    stops c = case c of
-      CRet _        -> True
-      CRetCall _    -> True
-      CRetVal {}    -> True
-      CGoto _       -> True
-      CBreak        -> True
-      CContinue     -> True
-      CIf _ a b     -> ends a && ends b
-      _             -> False
-    ends cs = not (null cs) && stops (last cs)
-    -- (a break or a continue means another loop where the jump is)
-    loose c = case c of
-      CBreak          -> True
-      CIfBreak _      -> True
-      CContinue       -> True
-      CIf _ a b       -> any loose a || any loose b
-      CSwitchS _ arms -> any (any again . snd) arms
-      _               -> False
+
+-- | Control does not go on after this.
+stops :: C -> Bool
+stops c = case c of
+  CRet _        -> True
+  CRetCall _    -> True
+  CRetVal {}    -> True
+  CGoto _       -> True
+  CBreak        -> True
+  CContinue     -> True
+  CIf _ a b     -> ends a && ends b
+  _             -> False
+  where ends cs = not (null cs) && stops (last cs)
+
+-- | Has a break or a continue of the loop around it: elsewhere, another one.
+loose :: C -> Bool
+loose c = case c of
+  CBreak          -> True
+  CIfBreak _      -> True
+  CContinue       -> True
+  CIf _ a b       -> any loose a || any loose b
+  CSwitchS _ arms -> any (any again . snd) arms
+  _               -> False
+  where
     again c = case c of
       CContinue       -> True
       CIf _ a b       -> any again a || any again b
