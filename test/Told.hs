@@ -111,6 +111,10 @@ excused isa nothing a b = case isa of
        -- hints, and the no-operation with a 16-bit operand
     || on (flat . without ["notrack ", "repz ", "repnz ", "rep "])
     || all (`elem` ["nop", "pause", "xchg ax,ax"]) [a, b]
+       -- one comparison of floats; which NaNs raise an exception is not modelled
+    || on (replace "ucomis" "comis")
+       -- all bits moved or combined, whatever numbers they are
+    || on (\t -> if any (`isPrefixOf` t) ["movap", "movup", "andp", "andnp", "orp", "xorp"] then replace "pd " "ps " t else t)
   "Thumb2" ->
        -- the instructions after it have its conditions; hints
        all (\t -> "it" `isPrefixOf` t || mnemonic t `elem` hints) [a, b]
@@ -127,7 +131,11 @@ excused isa nothing a b = case isa of
     || any (`isPrefixOf` a) ["pld", "pli"]
        -- 0, rotated, up or down
     || "#0" `isInfixOf` a && on (takeWhile (/= '#'))
-    || on (replace ", #-0x0]" "]" . atEnd ", #-0" ", #0")
+    || on (replace ", #-0x0]" "]" . replace ", #-0]" "]" . atEnd ", #-0" ", #0")
+       -- one register at the address, which stays: up or down from it
+    || all single [a, b] && on (replace "stmda" "stm" . replace "ldmda" "ldm")
+       -- a register less itself, whichever is taken from which
+    || all itself [a, b] && on (replace "rsc" "sbc" . replace "rsb" "sub")
   "C28x" ->
     nothing ||
        -- the instruction after it is repeated (read with it, 'repeated'); the
@@ -144,12 +152,14 @@ excused isa nothing a b = case isa of
     || any (`isInfixOf` a) ["L=0xa8 ", "L=0xaa ", "L=0xad "]
        -- program and data memory are one: a word copied to itself
     || all ((`elem` ["PREAD", "PWRITE"]) . mnemonic) [a, b]
+       -- a flag set to a condition, of which two are always true
+    || "TESTTF " `isPrefixOf` a && on (replace "CNDF=0xf" "CNDF=0xe")
        -- a far and a near branch to one target
     || all ((`elem` ["BF", "XB"]) . mnemonic) [a, b]
   -- an extender is part of the next instruction, and last in a packet it is
   -- of none; a packet that writes a register twice is none; which way a jump
   -- goes is a hint
-  "Hexagon" -> all (isPrefixOf "immext(" . dropWhile isSpace . last . pieces) [a, b] || any twice [a, b] || on (replace "jump:nt" "jump:t")
+  "Hexagon" -> all (isPrefixOf "immext(" . dropWhile isSpace . last . pieces) [a, b] || any twice [a, b] || on (replace "jump:nt" "jump:t") || on (map joined . pieces)
   _ -> False
   where
     on f = f a == f b
@@ -161,8 +171,19 @@ excused isa nothing a b = case isa of
     hints = ["nop", "yield", "wfe", "wfi", "sev"]
     -- ldrt is ldr, strbthi is strbhi
     unprivileged t = let (m, r) = break isSpace t in (if any (`isPrefixOf` m) ["ldr", "str"] then filter (/= 't') m else m) ++ r
-    twice t = let ws = mapMaybe written (pieces t) in length (nub ws) < length ws
-    written p = case words p of { r : "=" : _ | 'r' : ds <- r, all isDigit ds -> Just r; _ -> Nothing }
+    twice t = let ws = mapMaybe written (pieces t) ++ concatMap moved (pieces t)
+              in length (nub ws) < length ws || any (`elem` ws) (mapMaybe onlyIf (pieces t))
+    onlyIf p = case words p of { "if" : _ : r : "=" : _ -> Just r; _ -> Nothing }
+    -- "r8 = or(r8,x)" is "r8 |= x"
+    joined p = case words p of
+      [r, "=", e] | Just x <- stripPrefix ("or(" ++ r ++ ",") e -> unwords [r, "|=", take (length x - 1) x]
+      ws          -> unwords ws
+    -- (the address register of an access that moves it: memh(r18++#2))
+    moved p = [ r | (r, '+' : '+' : _) <- map (break (== '+')) (words (map (\c -> if c == '(' then ' ' else c) p)), 'r' : _ : _ <- [r] ]
+    single t = '!' `notElem` t && case break (== '{') t of { (_, '{' : l) -> all (`notElem` l) ",-"; _ -> False }
+    -- rn and rm one register, not shifted: "rsc lr, r0, r0"
+    itself t = case words (filter (/= ',') t) of { [_, _, n, m] -> n == m; _ -> False }
+    written p = case words p of { r : o : _ | 'r' : ds <- r, all isDigit ds, o `elem` ["=", "|=", "&=", "^=", "+=", "-="] -> Just r; _ -> Nothing }
     pieces t = case break (== ';') (filter (`notElem` "{}") t) of
       (p, _ : r) -> p : pieces r
       (p, [])    -> [p]
