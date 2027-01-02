@@ -16,8 +16,8 @@ import           Disasm.Core
   , Image(imgRead)
   , Instruction(Instruction, insnAddr, insnComment, insnMnemonic, insnOps, insnRaw, insnUnits)
   , Isa
-        ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName, isaPacket,
-          isaSem, isaUnit )
+        ( Isa, isaAlign, isaAsm, isaBuild, isaDecode, isaEndian, isaEntries, isaFormat, isaName,
+          isaPacket, isaSem, isaUnit )
   )
 import           Numeric (showHex)
 
