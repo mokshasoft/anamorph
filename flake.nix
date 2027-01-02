@@ -45,7 +45,10 @@
         # isa/hexagon/tools/hexagon_check.py).
         # hexagon-clang builds static Linux programs for Hexagon with lld.
         testTools = [ pkgs.clang pkgs.gcc armClang pkgs.gcc-arm-embedded pkgs.qemu-user pkgs.llvmPackages.llvm
-                      pkgs.llvmPackages.lld hexagonClang ];
+                      pkgs.llvmPackages.lld hexagonClang ] ++ cross;
+
+        # <arch>-gcc and <arch>-clang, for those nixpkgs has a Linux port of.
+        cross = import ./nix/cross.nix { inherit (pkgs) lib; inherit pkgs; };
 
         # clang without nixpkgs' wrapper, which adds flags for the host.
         armClang = pkgs.writeShellScriptBin "arm-clang" ''
@@ -133,6 +136,7 @@
         packages = {
           default = anamorph;
           inherit anamorph c2000-cgt hexagon-sysroot;
+          cross-tools = pkgs.symlinkJoin { name = "anamorph-cross-tools"; paths = cross ++ [ pkgs.qemu-user ]; };
         };
 
         apps.default = {

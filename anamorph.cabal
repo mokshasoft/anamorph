@@ -145,6 +145,7 @@ library isa-x86
   hs-source-dirs:   isa/x86
   default-language: Haskell2010
   exposed-modules:
+      Disasm.ISA.X86_32
       Disasm.ISA.X86_64
       Disasm.ISA.X86_64.Decode
       Disasm.ISA.X86_64.Operands
@@ -224,6 +225,30 @@ library isa-hexagon
     , containers
     , core
 
+library isa-aarch64
+  import:           warnings
+  hs-source-dirs:   isa/aarch64
+  default-language: Haskell2010
+  exposed-modules:
+      Disasm.ISA.AArch64
+  build-depends:
+      base      >=4.14 && <5
+    , containers
+    , core
+    , formal
+
+library isa-riscv
+  import:           warnings
+  hs-source-dirs:   isa/riscv
+  default-language: Haskell2010
+  exposed-modules:
+      Disasm.ISA.RiscV
+  build-depends:
+      base      >=4.14 && <5
+    , containers
+    , core
+    , formal
+
 library
   import:           warnings
   hs-source-dirs:   src
@@ -245,6 +270,8 @@ library
     , isa-c28x
     , isa-armv7a
     , isa-hexagon
+    , isa-aarch64
+    , isa-riscv
 
 executable anamorph
   import:           warnings
@@ -270,9 +297,32 @@ executable anamorph
 test-suite props
   import:           warnings
   type:             exitcode-stdio-1.0
-  hs-source-dirs:   test isa/armv7a/test
+  hs-source-dirs:
+      test
+      isa/armv7a/test
   main-is:          Props.hs
-  other-modules:    CasesT, ChecksumT, Chips, Cpu, CpuA32, CpuArm, CpuHexagon, Functions, FunctionsC28x, FunctionsX86, HexagonT, ImageT, JumpTable, Kept, NotesT, Passing, PrintC, Regs, Signatures, Trees, Typed
+  other-modules:
+      CasesT
+      ChecksumT
+      Chips
+      Cpu
+      CpuA32
+      CpuArm
+      CpuHexagon
+      Functions
+      FunctionsC28x
+      FunctionsX86
+      HexagonT
+      ImageT
+      JumpTable
+      Kept
+      NotesT
+      Passing
+      PrintC
+      Regs
+      Signatures
+      Trees
+      Typed
   default-language: Haskell2010
   ghc-options:      -threaded -rtsopts
   build-depends:

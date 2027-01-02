@@ -108,7 +108,7 @@ import           Passing (passingTests)
 import           PrintC (printTests)
 import           Regs (regTests)
 import           Signatures (signatureTests)
-import           Test.Tasty (adjustOption, defaultMain, testGroup)
+import           Test.Tasty (TestTree, adjustOption, defaultMain, testGroup)
 import           Test.Tasty.QuickCheck
   ( Arbitrary(arbitrary, shrink)
   , Discard(Discard)
@@ -137,7 +137,18 @@ import           Trees (treeTests)
 import           Typed (typedTests)
 
 main :: IO ()
-main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests >>= \hexagonCpu -> defaultMain $ testGroup "properties"
+main = do
+  -- (each looks for its tools first, and says itself if it was not run)
+  cpus <- sequence
+    [ cpuArmTests
+    , cpuA32Tests
+    , cpuHexagonTests
+    ]
+  defaultMain (testGroup "properties" (coreTests ++ cpus ++ partTests))
+
+-- | The passes, on random programs, and the x86 lifter.
+coreTests :: [TestTree]
+coreTests =
   [ adjustOption (max (QuickCheckTests 20000)) (testProperty "simplifyE keeps the value" propSimplify)
   , testProperty "memory of 16-bit cells: a word's store is one cell" propCells
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "passes keep the meaning" propPasses)
@@ -165,10 +176,12 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "separate: a parameter the call does not annotate read as the machine has it" propSepMissingParam
   , adjustOption (max (QuickCheckTests 5000)) (testProperty "propagation: flags copied and saved" (forAll genFlagProg propPasses))
   , cpuTests
-  , armTests
-  , a32Tests
-  , hexagonCpu
-  , printTests
+  ]
+
+-- | The other parts', each in a module of its own.
+partTests :: [TestTree]
+partTests =
+  [ printTests
   , typedTests
   , regTests
   , signatureTests

@@ -72,6 +72,10 @@ class X86:
     # -fstack-usage does not count; the stack metric allows it)
     red_zone = 128
     link_dec = ['-no-pie', '-Wl,-Ttext-segment=0x20000000']
+    # (whether `cc` links the reference too, whatever compiled it: where a
+    # compiler has no linker or C library of its own)
+    link_with_cc = False
+    floats = True                  # its floats are lifted: the programs that need them run
     run = run_irq = []
     code = staticmethod(lambda v: v)
     thumb = False
@@ -95,6 +99,8 @@ class Arm:
     link_dec = ['--specs=nano.specs', '--specs=rdimon.specs', '-Wl,--section-start=.init=0x30000000',
                 '-Wl,-Ttext=0x30001000', '-Wl,-Tdata=0x38000000']
     helpers = ['-lgcc']            # those the program calls, right after it
+    link_with_cc = True
+    floats = False                 # (the Cortex-M3 has no FPU; A32's VFP is not lifted yet)
     run = ['qemu-arm', '-cpu', 'cortex-m3']
     # (else a signal comes only between two of qemu's blocks)
     run_irq = [*run, '-one-insn-per-tb']
@@ -138,6 +144,8 @@ class Hexagon:
     # functions are in libc.a; lld takes from it here what the program
     # calls, and what the harness calls only where the harness asks.
     more_helpers = ['-lc']
+    link_with_cc = False
+    floats = True
     run = ['qemu-hexagon']
     # (a packet at a time: else a signal is only taken where a translated
     # block ends, the same place in a loop every time)
@@ -164,7 +172,67 @@ class Hexagon:
     cc_bad_packet = (['llvm-objdump', '-d'], '<unknown>', ['-mno-packets'])
 
 
-ARCHS = {'x86': X86, 'arm': Arm, 'a32': A32, 'hexagon': Hexagon}
+class Cross:
+    """The architectures of nix/cross.nix: Linux, static, under qemu-user.
+    GCC links everything, whatever compiled it, so both compilers' programs
+    are laid out the same."""
+    helpers = None                 # libgcc
+    link_with_cc = True
+    floats = False                 # (until they are lifted)
+    link_ref = []
+    link_dec = ['-Wl,-Ttext-segment=0x40000000']
+    cflags = ['-std=c11', '-fno-stack-protector', '-fno-asynchronous-unwind-tables', '-w']
+    code = staticmethod(lambda v: v)
+    thumb = False
+    blank = 'ff'
+
+
+def cross(name, qemu=None):
+    """The compilers and the emulator of one of them."""
+    run = [f'qemu-{qemu or name}']
+    return {'compilers': {'gcc': [f'{name}-gcc'], 'clang': [f'{name}-clang']}, 'cc': [f'{name}-gcc'],
+            # (else a signal comes only between two of qemu's blocks)
+            'run': run, 'run_irq': [*run, '-one-insn-per-tb']}
+
+
+class AArch64(Cross):
+    isa = 'AArch64'
+    locals().update(cross('aarch64'))
+    # (no SIMD registers: compilers copy and clear with them)
+    cflags = [*Cross.cflags, '-mgeneral-regs-only']
+    # (from the original entries a `b` has to reach: 128 MB)
+    link_dec = ['-Wl,-Ttext-segment=0x04000000']
+
+
+class RV32(Cross):
+    isa = 'RV32'
+    locals().update(cross('riscv32'))
+    # (the linker turns accesses near gp into ones relative to it, whose
+    # value is the image's: not covered yet)
+    link_ref = ['-Wl,--no-relax-gp']
+
+
+class RV64(RV32):
+    isa = 'RV64'
+    locals().update(cross('riscv64'))
+
+
+class X8632(Cross):
+    isa = 'X86_32'
+    locals().update(cross('i686', 'i386'))
+    cflags = [*Cross.cflags, '-mgeneral-regs-only', '-fcf-protection=none']
+
+
+ARCHS = {
+    'a32': A32,
+    'aarch64': AArch64,
+    'arm': Arm,
+    'hexagon': Hexagon,
+    'rv32': RV32,
+    'rv64': RV64,
+    'x86': X86,
+    'x86-32': X8632,
+}
 PROTO = re.compile(r'^(u?int(?:8|16|32)_t|void)\s+(t_\w+)\s*\(([^)]*)\)', re.M)
 
 
@@ -268,7 +336,7 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
         for v, size, typ, bind, fname, nm in syms(os.path.join(d, f + '.o')):
             if typ in (1, 2):
                 names.setdefault(f, set()).add((nm, typ, bind))
-    linker = arch.cc if issubclass(arch, Arm) else arch.compilers[cc]
+    linker = arch.cc if arch.link_with_cc else arch.compilers[cc]
     # (the helpers before the harness: the decompiler gets the code before it)
     helpers = (arch.helpers if arch.helpers is not None else libgcc(arch.cc)) + getattr(arch, 'more_helpers', [])
     link = [*linker, '-O1', *(['-fno-reorder-functions'] if 'gcc' in linker[0] else []), *arch.link_ref, 'prog.o', 'driver.o', 'rt.o', *helpers, 'harness.c', '-o', 'ref']
@@ -320,6 +388,10 @@ def one(arch, src, cc, opt, out, decompiler, nvec, assembly=False):
     rc, ref_out, e = sh([*run, os.path.join(d, 'ref')], cwd=d)
     if rc:
         return fail('ref-run', e or ref_out[-200:])
+
+    if decompiler is None:         # (--reference)
+        res['status'] = 'ok'
+        return res
 
     # 2. decompile
     # The harness (and on ARM the libraries) is in the image too, after the
@@ -543,16 +615,16 @@ def main():
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--vectors', type=int, default=400)
     ap.add_argument('--assembly', action='store_true', help='functions printed as assembly, not C')
+    ap.add_argument('--reference', action='store_true', help='only build and run the original programs: is the toolchain right?')
     ap.add_argument('files', nargs='*')
     a = ap.parse_args()
     # (each once: a program has one directory, run_c28x.py)
     files = list(dict.fromkeys(a.files)) or corpus('') + corpus(a.arch)
     # (only clang has a Hexagon target)
     ccs = [c for c in a.cc.split(',') if c in ARCHS[a.arch].compilers]
-    # (the Cortex-M3 has no FPU; A32's VFP is not lifted yet)
-    if a.arch in ('arm', 'a32'):
+    if not ARCHS[a.arch].floats:
         files = [f for f in files if not needs_floats(open(f).read())]
-    decompiler = find_decompiler()
+    decompiler = None if a.reference else find_decompiler()
     os.makedirs(a.out, exist_ok=True)
     jobs = [(f, cc, o) for f in files for cc in ccs for o in a.opt.split(',')]
     results = []

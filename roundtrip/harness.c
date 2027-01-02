@@ -200,8 +200,7 @@ static void patch_entries(void)
         uint32_t w[2] = { 0x4000 | ((off >> 6) & 0x3fff) | (((off >> 20) & 0xfff) << 16),
                           0x5800c000 | ((off & 0x3f) << 1) };
         memcpy((void *)e[i].at, w, 8);
-        continue;
-#endif
+#elif defined __x86_64__ || defined __i386__
         if (next - e[i].at < 5) continue;
         int64_t rel = (int64_t)e[i].to - (int64_t)(e[i].at + 5);
         if (rel != (int32_t)rel) { fprintf(stderr, "entry %lx out of jmp range\n", (unsigned long)e[i].at); exit(2); }
@@ -209,6 +208,26 @@ static void patch_entries(void)
         int32_t r = (int32_t)rel;
         p[0] = 0xE9;
         memcpy(p + 1, &r, 4);
+#elif defined __aarch64__
+        /* b: 128 MB either way (run.py links the decompiled program near) */
+        int64_t rel = (int64_t)e[i].to - (int64_t)e[i].at;
+        if (rel < -0x8000000 || rel >= 0x8000000) { fprintf(stderr, "entry %lx out of b range\n", (unsigned long)e[i].at); exit(2); }
+        uint32_t w = 0x14000000 | ((uint32_t)(rel >> 2) & 0x3ffffff);
+        memcpy((void *)e[i].at, &w, 4);
+        __builtin___clear_cache((char *)e[i].at, (char *)e[i].at + 4);
+#elif defined __riscv
+        /* auipc t1, high; jr low(t1): jal reaches only 1 MB. (t1 is no
+           argument, and a call may change it.) */
+        if (next - e[i].at < 8) continue;
+        int64_t rel = (int64_t)e[i].to - (int64_t)e[i].at;
+        if (rel < -0x7ffff000 || rel > 0x7ffff000) { fprintf(stderr, "entry %lx out of auipc range\n", (unsigned long)e[i].at); exit(2); }
+        uint32_t off = (uint32_t)rel;
+        uint32_t w[2] = { ((off + 0x800) & 0xfffff000) | 0x317, (off & 0xfff) << 20 | 0x30067 };
+        memcpy((void *)e[i].at, w, 8);
+        __builtin___clear_cache((char *)e[i].at, (char *)e[i].at + 8);
+#else
+#error "no jump from an original entry to its decompiled function for this CPU"
+#endif
     }
 }
 #endif

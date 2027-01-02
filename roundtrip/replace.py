@@ -198,7 +198,7 @@ def main():
     arch = rt.ARCHS[a.arch]
     arch.cflags = [*arch.cflags, '-DRT_SPACE']
     files = a.files or rt.corpus('') + rt.corpus(a.arch)
-    if a.arch in ('arm', 'a32'):
+    if not arch.floats:
         files = [f for f in files if not rt.needs_floats(open(f).read())]
     results = []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
