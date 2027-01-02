@@ -174,7 +174,16 @@ unknown values stay visible, shapes not proven stay `goto`.
    - jumps to a shared return become `return`; a jump to where control
      goes anyway (the end of an enclosing if, loop or switch arm) goes
      away, and so does a branch on a constant;
-   - `return f(...)`.
+   - guard clauses: where a branch leaves the function, what follows is not
+     in an else; a `case` returns itself where the code after the switch only
+     returns;
+   - code that one jump goes to, and that leaves the function, stands where
+     the jump is;
+   - `return f(...)`, `return e;`; a branch whose sides only set 1 or 0 is a
+     value, `return a && b;` (`Flow.Control`, proved).
+
+   What comes out is checked against the blocks (`C.Check`, proved); a tree
+   that fails is printed as its blocks.
 10. **Pointers** (`Webs`, `Pointers`): a register that holds one pointer
     after another becomes a variable for each (`XAR4`, `XAR4_2`). What the
     functions printed together do with a pointer, through assignments,
@@ -198,7 +207,8 @@ unknown values stay visible, shapes not proven stay `goto`.
       that provably computes the same value, else one operand is widened
       (`uint32_t` when only the low 32 bits are kept, e.g. an assignment
       to a 32-bit variable, otherwise `uint64_t`). A shift whose count may
-      reach the width prints as `shl64`/`shr64`/`sar64`. The output
+      reach the width prints as `fw_shl`/`fw_shr`/`fw_sar`, ARM's division
+      (0 by 0) as `fw_udiv`/`fw_sdiv`. The output
       includes `include/fwdec.h`, which defines these, `sext_if`, and
       `fw_ret`: what a function returning several registers returns
       (x86-64 `rax:rdx`; but a 64-bit integer in two registers, as the
