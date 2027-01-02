@@ -317,10 +317,19 @@ structureIf rets end c t _ bs
     -- Code that jumps to the shared return j, and j is after what the other
     -- way does: an else, or a guard clause that returns. A clause if the
     -- other way returns there early as well; or if others do and some of
-    -- this goes on with the rest (if none do, it is the test of an &&).
+    -- this goes on with the rest (if none do, it is the test of an &&); or
+    -- if all it does is give the result, and the rest does more. (Not where
+    -- the return does something first: that would be there twice.)
     clause j thenBs elseBs = case M.lookup j rets of
-      Just (_, _, n) -> any ((j `elem`) . jumpsOf . bTerm) elseBs || (n > 1 && t `elem` concatMap (succsOf . bTerm) thenBs)
-      Nothing        -> False
+      Just (ss, _, n) | sets ss -> any ((j `elem`) . jumpsOf . bTerm) elseBs || (n > 1 && t `elem` concatMap (succsOf . bTerm) thenBs)
+                          || short thenBs elseBs
+      _ -> False
+    -- it only gives the result, and there is more to the rest
+    short th el = case th of
+      [b] -> sets (bStmts b) && size el > size th
+      _   -> False
+    sets = all (\s -> case s of { Set _ _ -> True; _ -> False })
+    size bs' = sum (map (length . bStmts) bs') + length bs'
     -- (j may be where this run ends; if that only returns, a then-body that
     -- returns and no else reads better)
     elseSkip thenBs afterBs = case reverse thenBs of
