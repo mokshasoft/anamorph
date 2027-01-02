@@ -22,6 +22,7 @@
 module Disasm.ISA.X86_64.Sem
   ( semantics
   , liftInsn
+  , liftIn
   , liftT
   , regModel
   ) where
@@ -72,6 +73,7 @@ import           Disasm.IR.Typed
   , std
   , widen64
   , widthOf
+  , withKnown
   )
 import           Disasm.ISA.X86_64.Decode
   ( Base(FS, GS)
@@ -79,7 +81,7 @@ import           Disasm.ISA.X86_64.Decode
   , MemX(mBase, mIdx)
   , Op(I, M, One, R, RH, S, T)
   , condName
-  , decode
+  , decodeIn
   , formatD
   )
 import qualified Disasm.ISA.X86_64.Decode as X
@@ -91,6 +93,7 @@ import qualified Disasm.ISA.X86_64.Decode as X
           Setcc, Shl, Shld, Shr, Shrd, Sse, Stc, Std, Stos, Sub, Syscall, Test, Tzcnt, Ud2, Xchg,
           Xor )
   )
+import           Disasm.ISA.X86_64.Mode (Arch(arMode, arW), long)
 import           Disasm.ISA.X86_64.Operands
   ( asW
   , baseReg
@@ -104,37 +107,25 @@ import           Disasm.ISA.X86_64.Operands
   , ccS
   , double
   , flagRegs
+  , gp
   , isZero
   , k_
   , lo
   , lo8
   , n8
-  , offsetOf
-  , opRegs
-  , r64
-  , rax
-  , rbp
-  , rcx
-  , rd
-  , rdi
-  , rdx
   , res
-  , rsi
-  , rsp
   , single
   , sized
   , sizeOf
   , sseTemps
-  , swIdx
   , tmp
   , tmp2
   , unkF
-  , wr
-  , wrv
   , xmmHigh
   , xmmLow
   , xmmSingles
   )
+import qualified Disasm.ISA.X86_64.Operands as O (offsetOf, opRegs, rd, swIdx, wr, wrv)
 import           Disasm.ISA.X86_64.Sse (liftSse)
 import           Numeric (showHex)
 
@@ -165,7 +156,7 @@ regModel = RegModel
   , rmRetRegs    = ["rax", "rdx", regName (xmmLow 0)]
   , rmRareRets   = []
   , rmArgOrder   = [map (: []) integers, floats]
-  , rmRegs       = regFile ([ SomeReg (r64 n) | n <- [0 .. 15] ] ++ map SomeReg [baseReg FS, baseReg GS, tmp, tmp2, res, swIdx]
+  , rmRegs       = regFile ([ SomeReg (gp long n) | n <- [0 .. 15] ] ++ map SomeReg [baseReg long FS, baseReg long GS, tmp, tmp2, res, O.swIdx long]
                             ++ map SomeReg flagRegs ++ sseTemps
                             ++ concat [ map SomeReg [xmmLow n, xmmHigh n] ++ map SomeReg (xmmSingles n) | n <- [0 .. 15] ])
   , rmSP         = Just "rsp"
@@ -188,7 +179,7 @@ regModel = RegModel
   , rmPointerArgs = []
   }
   where
-    bases = [ (regName (baseReg FS), "rdfsbase"), (regName (baseReg GS), "rdgsbase") ]
+    bases = [ (regName (baseReg long FS), "rdfsbase"), (regName (baseReg long GS), "rdgsbase") ]
     integers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
     floats = [ [regName (xmmLow n)] ++ map regName (take 1 (xmmSingles n)) | n <- [0 .. 7] ]
 
@@ -197,10 +188,14 @@ liftInsn :: Instruction -> [L.Stmt]
 liftInsn = map lowerStmt . semLift semantics
 
 liftT :: Instruction -> [Stmt]
-liftT insn = case decode (insnAddr insn) (\i -> fromIntegral <$> nth i (insnRaw insn)) of
+liftT = liftIn long
+
+-- | An instruction of the given mode.
+liftIn :: Arch n -> Instruction -> [Stmt]
+liftIn ar insn = case decodeIn (arMode ar) (insnAddr insn) (\i -> fromIntegral <$> nth i (insnRaw insn)) of
   Nothing -> [Todo (insnMnemonic insn) ReadsAny]
-  Just d | dMn d `elem` [X.Movs, X.Stos] -> stringOp (insnAddr insn) d
-  Just d  -> lift d cases index swidx
+  Just d | dMn d `elem` [X.Movs, X.Stos] -> stringOp ar (insnAddr insn) d
+  Just d  -> withKnown (arW ar) $ lift ar d cases index swidx
   where
     nth i xs = if i < length xs then Just (xs !! i) else Nothing
     cases = [ fromInteger v | Field "case" v <- insnOps insn ] :: [Word64]
@@ -286,19 +281,20 @@ cond c = case c of
 -- is what it lifts to: a loop on its own address. The step after the
 -- test lies at a synthetic address inside the instruction (see
 -- 'Disasm.Decompile.CFG.liftFunction').
-stringOp :: Word64 -> D -> [Stmt]
-stringOp a d = case (dMn d, dOps d) of
+stringOp :: forall n. Arch n -> Word64 -> D -> [Stmt]
+stringOp ar a d = case (dMn d, dOps d) of
   (X.Movs, S kw : _) -> loop (sized (kwBits kw) movs)
   (X.Stos, [_, R _ n]) -> loop (sized n stos)
   _ -> [Todo (show (dMn d)) ReadsAny]
   where
+    (rax, rcx, rsi, rdi) = (gp ar 0, gp ar 1, gp ar 6, gp ar 7)
     loop step
       | "rep" `elem` dPfx d =
-          [ IfGoto (isZero (RegE rcx)) (a + fromIntegral (dLen d)) ]
-          ++ step ++ [ Set rcx (Bin Sub (RegE rcx) (k_ 1)), Goto a ]
+          [ IfGoto (withKnown (arW ar) (isZero (RegE rcx))) (a + fromIntegral (dLen d)) ]
+          ++ step ++ [ withKnown (arW ar) (Set rcx (Bin Sub (RegE rcx) (k_ 1))), Goto a ]
       | otherwise = step
-    adv :: SW w -> Reg 'W64 -> Stmt
-    adv w r = Set r (Bin Add (RegE r) (cnst (toInteger (bitsW w `div` 8))))
+    adv :: SW w -> Reg n -> Stmt
+    adv w r = withKnown (arW ar) (Set r (Bin Add (RegE r) (cnst (toInteger (bitsW w `div` 8)))))
     movs :: KnownW w => SW w -> [Stmt]
     movs w = [ Set tmp (widen64 (MemE (RegE rsi) `asW` w)), Store (RegE rdi) (lo w (RegE tmp)), adv w rsi, adv w rdi ]
     stos :: KnownW w => SW w -> [Stmt]
@@ -317,16 +313,16 @@ stringOp a d = case (dMn d, dOps d) of
 -- as a TODO that says what it reads. Within an alternative, 'shape' is the
 -- fallback for operand forms the decoder never produces.
 
-lift :: D -> [Word64] -> Maybe Integer -> Maybe Integer -> [Stmt]
-lift d cases index swidx = case dMn d of
-  X.Mov -> two (\dst src -> [ Set swIdx (RegE (r64 (fromInteger ix))) | Just ix <- [swidx] ]
+lift :: forall n. KnownW n => Arch n -> D -> [Word64] -> Maybe Integer -> Maybe Integer -> [Stmt]
+lift ar d cases index swidx = case dMn d of
+  X.Mov -> two (\dst src -> [ Set swIdx (RegE (gp ar (fromInteger ix))) | Just ix <- [swidx] ]
                             ++ sized (sizeOf dst) (\w -> wr dst (rd w src)))
   X.Movabs -> two (\dst src -> sized (sizeOf dst) (\w -> wr dst (rd w src)))
   X.Movzx  -> two (\dst src -> sized (sizeOf src) (\ws -> sized (sizeOf dst) (\w -> wr dst (lo w (rd ws src)))))
   X.Movsx  -> two (\dst src -> sized (sizeOf src) (\ws -> sized (sizeOf dst) (\w -> wr dst (sresize w (rd ws src)))))
   X.Movsxd -> two (\dst src -> sized (sizeOf dst) (\w -> wr dst (sresize w (rd SW32 src))))
   X.Lea    -> case ops of { [dst, M m] -> wr dst (offsetOf m); _ -> shape }
-  X.Cdqe   -> [Set rax (sresize SW64 (lo SW32 (RegE rax)))]
+  X.Cdqe   -> [Set rax (sresize (arW ar) (lo SW32 (RegE rax)))]
   X.Cwde   -> wr (R 0 32) (sresize SW32 (lo SW16 (RegE rax)))
   X.Cbw    -> wr (R 0 16) (sresize SW16 (lo8 (RegE rax)))
   X.Cdq    -> wr (R 2 32) (Shift Sar (lo SW32 (RegE rax)) (n8 31))
@@ -392,8 +388,8 @@ lift d cases index swidx = case dMn d of
             [ Set tmp (Bin Mul (SExt (lo SW32 (RegE rax))) (SExt (rd SW32 b))) ]
             ++ wr (R 0 32) (lo SW32 (RegE tmp)) ++ wr (R 2 32) (lo SW32 (Shift Shr (RegE tmp) (n8 32))) ++ unkF flagRegs
         | sizeOf b == 64 ->
-            [ Set tmp (rd SW64 b), Set rdx (Bin SMulHi (RegE rax) (RegE tmp))
-            , Set rax (Bin Mul (RegE rax) (RegE tmp)) ] ++ unkF flagRegs
+            [ Set tmp (rd SW64 b), Set rdx (Bin SMulHi (RegE rax) whole)
+            , Set rax (Bin Mul (RegE rax) whole) ] ++ unkF flagRegs
     -- AX = AL * src8; DX:AX = AX * src16 (signed)
         | sizeOf b == 8 ->
             wr (R 0 16) (Bin Mul (SExt (lo8 (RegE rax))) (SExt (rd SW8 b)) `asW` SW16) ++ unkF flagRegs
@@ -406,8 +402,8 @@ lift d cases index swidx = case dMn d of
             [ Set tmp (Bin Mul (ZExt (lo SW32 (RegE rax))) (ZExt (rd SW32 b))) ]
             ++ wr (R 0 32) (lo SW32 (RegE tmp)) ++ wr (R 2 32) (lo SW32 (Shift Shr (RegE tmp) (n8 32))) ++ unkF flagRegs
         | sizeOf b == 64 ->
-            [ Set tmp (rd SW64 b), Set rdx (Bin UMulHi (RegE rax) (RegE tmp))
-            , Set rax (Bin Mul (RegE rax) (RegE tmp)) ] ++ unkF flagRegs
+            [ Set tmp (rd SW64 b), Set rdx (Bin UMulHi (RegE rax) whole)
+            , Set rax (Bin Mul (RegE rax) whole) ] ++ unkF flagRegs
         | sizeOf b == 8 ->
             wr (R 0 16) (Bin Mul (ZExt (lo8 (RegE rax))) (ZExt (rd SW8 b)) `asW` SW16) ++ unkF flagRegs
         | sizeOf b == 16 ->
@@ -499,22 +495,22 @@ lift d cases index swidx = case dMn d of
          , Set ccO (k_ 0), Set ccP (k_ 0) ]))
 
   -- string operations (rep movs / stos) -----------------------------------------
-  X.Movs -> stringOp 0 d   -- (lifted by liftT, which knows the address)
-  X.Stos -> stringOp 0 d
+  X.Movs -> stringOp ar 0 d   -- (lifted by liftIn, which knows the address)
+  X.Stos -> stringOp ar 0 d
 
   -- stack ---------------------------------------------------------------------
   -- a register push/pop is a plain save/restore (the frame pass hides
   -- those of callee-saved registers)
   X.Push -> case ops of
-    [R n 64] | n /= 4 -> [ Set rsp (Bin Sub (RegE rsp) (k_ 8)), Store (RegE rsp) (RegE (r64 n)) ]
-    [a] -> sized (sizeOf a) (\w -> [ Set tmp (widen64 (rd w a)), Set rsp (Bin Sub (RegE rsp) (k_ 8)), Store (RegE rsp) (RegE tmp) ])
+    [R n s] | s == bitsW (arW ar), n /= 4 -> [ Set rsp (Bin Sub (RegE rsp) (k_ slot)), Store (RegE rsp) (RegE (gp ar n)) ]
+    [a] -> sized (sizeOf a) (\w -> [ Set tmp (widen64 (rd w a)), Set rsp (Bin Sub (RegE rsp) (k_ slot)), Store (RegE rsp) whole ])
     _ -> shape
   X.Pop -> case ops of
-    [R n 64] | n /= 4 -> [ Set (r64 n) (MemE (RegE rsp)), Set rsp (Bin Add (RegE rsp) (k_ 8)) ]
-    [a] -> [ Set tmp (MemE (RegE rsp)), Set rsp (Bin Add (RegE rsp) (k_ 8)) ]
+    [R n s] | s == bitsW (arW ar), n /= 4 -> [ Set (gp ar n) (MemE (RegE rsp)), Set rsp (Bin Add (RegE rsp) (k_ slot)) ]
+    [a] -> [ Set tmp (widen64 (MemE (RegE rsp) `asW` arW ar)), Set rsp (Bin Add (RegE rsp) (k_ slot)) ]
            ++ sized (sizeOf a) (\w -> wr a (lo w (RegE tmp)))
     _ -> shape
-  X.Leave -> [ Set rsp (RegE rbp), Set rbp (MemE (RegE rsp)), Set rsp (Bin Add (RegE rsp) (k_ 8)) ]
+  X.Leave -> [ Set rsp (RegE rbp), Set rbp (MemE (RegE rsp)), Set rsp (Bin Add (RegE rsp) (k_ slot)) ]
   -- xchg r32,r32 with itself still zero-extends (0x90, the real no-op, is Nop)
   X.Xchg -> two (\a b -> sized (sizeOf a) (\w ->
       if a == b then (case a of { R _ 32 -> wr a (rd w a); _ -> [] })
@@ -531,7 +527,7 @@ lift d cases index swidx = case dMn d of
   X.Jmp -> case ops of
     [T t] -> [Goto t]
     [_] | not (null cases), Just ix <- index ->
-      [Switch (if ix < 0 then RegE swIdx else RegE (r64 (fromInteger ix))) cases]
+      [Switch (if ix < 0 then RegE swIdx else RegE (gp ar (fromInteger ix))) cases]
     [a] -> sized (sizeOf a) (\w -> [Call (rd w a) std [] [], Ret])
     _   -> shape
 
@@ -549,22 +545,38 @@ lift d cases index swidx = case dMn d of
   X.Hlt -> trap
   X.Syscall -> [Todo (formatD d) ReadsAny]
   X.Cpuid -> [Todo (formatD d) ReadsAny]
-  X.Sse o -> maybe shape id (liftSse o ops)
+  X.Sse o -> maybe shape id (liftSse ar o ops)
   X.Other _ -> [Todo (formatD d) ReadsAny]
   where
     ops = dOps d
+    -- the registers and operands of this mode
+    (rax, rdx, rsp, rbp) = (gp ar 0, gp ar 2, gp ar 4, gp ar 5)
+    rcx = gp ar 1
+    swIdx = O.swIdx ar
+    offsetOf = O.offsetOf ar
+    opRegs = O.opRegs ar
+    rd :: SW w -> Op -> Expr w
+    rd = O.rd ar
+    wr :: Op -> Expr w -> [Stmt]
+    wr = O.wr ar
+    wrv :: SW w -> Op -> Expr w -> ([Stmt], Expr w)
+    wrv = O.wrv ar
+    -- what a place on the stack takes, in bytes
+    slot = toInteger (bitsW (arW ar) `div` 8)
     one f = case ops of { [a] -> f a; _ -> shape }
     two f = case ops of { [a, b] -> f a b; _ -> shape }
     trap = [Intrinsic "__builtin_trap()", Ret]
     -- not lifted: reads its register operands and the given implicit ones
     todo implicit = [Todo (formatD d) (ReadsRegs (nubList (concatMap opRegs ops ++ implicit)))]
     shape = todo []
+    -- tmp as a register of the CPU's: the operand of a 64-bit division
+    whole = lo (arW ar) (RegE tmp)
     -- rdx:rax by 64 bits, when @fits@: rdx only extends rax. (Both results
     -- are computed before either register is written: after that the
     -- condition could not be seen to hold.)
     divided fits quotient remainder b =
-      let result op = Sel fits (Bin op (RegE rax) (RegE tmp)) (Unk "128-bit division") in
-      [ Set tmp (rd SW64 b), Set tmp2 (result remainder), Set rax (result quotient), Set rdx (RegE tmp2) ]
+      let result op = Sel fits (Bin op (RegE rax) whole) (Unk "128-bit division") in
+      [ Set tmp (rd SW64 b), Set tmp2 (widen64 (result remainder)), Set rax (result quotient), Set rdx (lo (arW ar) (RegE tmp2)) ]
     logic op a b = sized (sizeOf a) (\w -> let (ws, v) = wrv w a (Bin op (rd w a) (rd w b)) in ws ++ logicF v)
     isReg o = case o of { R _ _ -> True; RH _ -> True; _ -> False }
     isImm o = case o of { I _ _ -> True; _ -> False }
@@ -704,7 +716,7 @@ lift d cases index swidx = case dMn d of
     -- is left alone, so a 32-bit destination is not zero-extended then
     keepIfZero :: KnownW w => SW w -> Op -> Expr w -> [Stmt]
     keepIfZero w a e = case a of
-      R n 32 -> [Set (r64 n) (Sel (isZero (RegE tmp)) (RegE (r64 n)) (widen64 e))]
+      R n 32 -> [Set (gp ar n) (Sel (isZero (RegE tmp)) (RegE (gp ar n)) (lo (arW ar) e))]
       _      -> wr a (Sel (isZero (RegE tmp)) (rd w a) e)
     -- bt-family flags, bit index in tmp: CF = the bit; ZF unchanged; OF, SF undefined
     btF :: SW w -> Op -> [Stmt]

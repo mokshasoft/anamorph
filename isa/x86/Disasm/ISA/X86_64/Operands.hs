@@ -1,18 +1,20 @@
 -- Copyright (C) 2026 Jonas Claeson
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 {-# LANGUAGE DataKinds, GADTs, RankNTypes, ScopedTypeVariables, TypeApplications #-}
--- | The x86-64 registers, and reading and writing an instruction's
--- operands: what the integer and the SSE part of the lifter share.
+-- | The x86 registers, and reading and writing an instruction's operands:
+-- what the integer and the SSE part of the lifter share. What depends on
+-- the mode takes it ('Arch'): the general registers and addresses have its
+-- width.
 module Disasm.ISA.X86_64.Operands
   ( -- * Registers
-    r64, rax, rcx, rdx, rsp, rbp, rsi, rdi
-  , tmp, tmp2, res, swIdx
+    gp, swIdx, baseReg
+  , tmp, tmp2, res
   , ccE, ccB, ccBE, ccS, ccL, ccLE, ccO, ccP, flagRegs
   , xmmLow, xmmHigh, xmmSingles, single, double, sseTemps
     -- * Values
-  , sized, k_, n8, lo, lo8, asW, ones, full
+  , sized, k_, n8, lo, lo8, asW, ones
     -- * Operands
-  , sizeOf, addrOf, offsetOf, baseReg, rd, wr, wrv, opRegs
+  , sizeOf, addrOf, offsetOf, rd, wr, wrv, opRegs
   , unkF, isZero
   ) where
 
@@ -27,8 +29,9 @@ import           Disasm.IR.Typed
   , SomeReg(SomeReg)
   , SomeW(SomeW)
   , Stmt(Set, Store, Todo)
-  , SW(SW16, SW32, SW64, SW8)
+  , SW(SW16, SW32, SW8)
   , W(W1, W32, W64, W8)
+  , bitsW
   , cnst
   , reg
   , resize
@@ -38,31 +41,31 @@ import           Disasm.IR.Typed
   )
 import           Disasm.ISA.X86_64.Decode
   ( Base(FS, GS)
-  , MemX(mBase, mDisp, mIdx, mRip, mSeg, mSize)
+  , MemX(MemX, mBase, mIdx, mSeg, mSize)
   , Op(I, M, One, R, RH, V)
   , Seg(Based, Flat)
   , regName
   )
+import           Disasm.ISA.X86_64.Mode (Arch(arW))
 
 -- ---------------------------------------------------------------------------
 -- registers
 
-r64 :: Int -> Reg 'W64
-r64 n = Reg (regName 64 n) SW64
+-- | A general register, whole, by its number: rax or eax is 0, then rcx,
+-- rdx, rbx, rsp, rbp, rsi, rdi.
+gp :: Arch n -> Int -> Reg n
+gp ar n = Reg (regName (bitsW (arW ar)) n) (arW ar)
 
-rax, rcx, rdx, rsp, rbp, rsi, rdi, tmp, tmp2, res, swIdx :: Reg 'W64
-rax = r64 0
-rcx = r64 1
-rdx = r64 2
-rsp = r64 4
-rbp = r64 5
-rsi = r64 6
-rdi = r64 7
+-- | The index of a jump table, kept where its register is overwritten.
+swIdx :: Arch n -> Reg n
+swIdx ar = Reg "sw.idx" (arW ar)
+
+-- | 64 bits in every mode: a product or a dividend of two registers of 32.
+tmp, tmp2, res :: Reg 'W64
 tmp = reg "tmp"
 tmp2 = reg "tmp2"
 -- | the value a read-modify-write instruction stores to memory (see 'wrv')
 res = reg "res"
-swIdx = reg "sw.idx"
 
 ccE, ccB, ccBE, ccS, ccL, ccLE, ccO, ccP :: Reg 'W1
 ccE = reg "cc.e"
@@ -130,9 +133,6 @@ asW e _ = e
 ones :: Int -> Integer
 ones s = 2 ^ s - 1
 
-full :: Integer
-full = ones 64
-
 sizeOf :: Op -> Int
 sizeOf o = case o of
   R _ s -> s
@@ -144,57 +144,63 @@ sizeOf o = case o of
 
 -- | Where an access through the operand goes: the segment's base and the
 -- offset in it.
-addrOf :: MemX -> Expr 'W64
-addrOf m = case mSeg m of
-  Flat _  -> offsetOf m
-  Based b -> Bin Add (RegE (baseReg b)) (offsetOf m)
+addrOf :: Arch n -> MemX -> Expr n
+addrOf ar m = case mSeg m of
+  Flat _  -> offsetOf ar m
+  Based b -> Bin Add (RegE (baseReg ar b)) (offsetOf ar m)
 
 -- | The base of fs or gs, which no instruction lifted here changes.
-baseReg :: Base -> Reg 'W64
-baseReg b = case b of
-  FS -> Reg "fs_base" SW64
-  GS -> Reg "gs_base" SW64
+baseReg :: Arch n -> Base -> Reg n
+baseReg ar b = case b of
+  FS -> Reg "fs_base" (arW ar)
+  GS -> Reg "gs_base" (arW ar)
 
 -- | The offset alone: what lea computes, whatever the segment.
-offsetOf :: MemX -> Expr 'W64
-offsetOf m = case mRip m of
-  Just a -> cnst (toInteger a)
-  Nothing -> case parts of
-    [] -> cnst (maybe 0 id (mDisp m))
-    (p : ps) ->
-      let base = foldl (Bin Add) p ps
-      in case mDisp m of
-           Just k | k > 0 -> Bin Add base (cnst k)
-                  | k < 0 -> Bin Sub base (cnst (negate k))
-           _ -> base
+offsetOf :: Arch n -> MemX -> Expr n
+offsetOf ar (MemX _ base idx dsp rip _ wide) = case someW wide of
+  Just (SomeW w) -> withKnown w (resize (arW ar) (offsetAt w))
+  Nothing -> withKnown (arW ar) (Unk ("address of " ++ show wide ++ " bits"))
   where
-    parts = [ RegE (r64 b) | Just b <- [mBase m] ]
-            ++ [ if sc == 1 then RegE (r64 i) else Bin Mul (RegE (r64 i)) (cnst (toInteger sc)) | Just (i, sc) <- [mIdx m] ]
+    -- (the sum wraps at the address's own width)
+    offsetAt :: KnownW w => SW w -> Expr w
+    offsetAt w = case rip of
+      Just a -> cnst (toInteger a)
+      Nothing -> case [ part b 1 | Just b <- [base] ] ++ [ part i sc | Just (i, sc) <- [idx] ] of
+        [] -> cnst (maybe 0 id dsp)
+        p : ps ->
+          let s = foldl (Bin Add) p ps
+          in case dsp of
+               Just k | k > 0 -> Bin Add s (cnst k)
+                      | k < 0 -> Bin Sub s (cnst (negate k))
+               _ -> s
+      where
+        part n sc = let r = lo w (RegE (gp ar n)) in if sc == 1 then r else Bin Mul r (cnst (toInteger sc))
 
 -- | Read an operand at width w.
-rd :: SW w -> Op -> Expr w
-rd w o = withKnown w $ case o of
-  R n _ -> lo w (RegE (r64 n))
-  RH n  -> lo w (lo8 (Shift Shr (RegE (r64 n)) (n8 8)))
-  M m   -> MemE (addrOf m)
+rd :: Arch n -> SW w -> Op -> Expr w
+rd ar w o = withKnown w $ case o of
+  R n _ -> lo w (RegE (gp ar n))
+  RH n  -> lo w (lo8 (Shift Shr (RegE (gp ar n)) (n8 8)))
+  M m   -> MemE (addrOf ar m)
   I v s -> cnst (v `mod` 2 ^ s)
   One   -> cnst 1
   _     -> Unk "operand?"
 
--- | Write an operand: a 32-bit register write zero-extends, 8/16-bit ones
--- merge into the register.
-wr :: Op -> Expr w -> [Stmt]
-wr o e = case o of
-  R n 64 -> [Set (r64 n) (lo SW64 e)]
-  R n 32 -> [Set (r64 n) (widen64 (lo SW32 e))]
-  R n 16 -> merge (r64 n) 0 (widen64 (lo SW16 e)) 16
-  R n _  -> merge (r64 n) 0 (widen64 (lo8 e)) 8
-  RH n   -> merge (r64 n) 8 (widen64 (lo8 e)) 8
-  M m    -> [Store (addrOf m) e]
+-- | Write an operand: a whole register; 32 bits of a wider one, which
+-- clears the others; 8 or 16 bits, which merge into it.
+wr :: Arch n -> Op -> Expr w -> [Stmt]
+wr ar o e = case o of
+  R n s | s == bitsW (arW ar) -> [Set (gp ar n) (lo (arW ar) e)]
+  R n 32 -> [Set (gp ar n) (lo (arW ar) (lo SW32 e))]
+  R n 16 -> merge n 0 (lo (arW ar) (lo SW16 e)) 16
+  R n _  -> merge n 0 (lo (arW ar) (lo8 e)) 8
+  RH n   -> merge n 8 (lo (arW ar) (lo8 e)) 8
+  M m    -> [Store (addrOf ar m) e]
   _      -> [Todo "write?" ReadsAny]
   where
-    merge r sh v s = [Set r (Bin Or (Bin And (RegE r) (cnst (full - ones s * 2 ^ sh)))
-                                    (if sh == 0 then v else Shift Shl v (n8 sh)))]
+    merge n sh v s = withKnown (arW ar)
+      [Set (gp ar n) (Bin Or (Bin And (RegE (gp ar n)) (cnst (ones (bitsW (arW ar)) - ones s * 2 ^ sh)))
+                             (if sh == 0 then v else Shift Shl v (n8 sh)))]
 
 -- | Write an operand, and give back the value written, for what the
 -- instruction computes from its result (the flags). The CPU computes the
@@ -204,19 +210,20 @@ wr o e = case o of
 -- device register, another access, and one dead-code removal must keep)
 -- is never needed. ("Disasm.Core" would repair such a read for any ISA;
 -- here it is not written in the first place.)
-wrv :: SW w -> Op -> Expr w -> ([Stmt], Expr w)
-wrv w o e = case o of
-  M m -> ([Set res (widen64 e), Store (addrOf m) (lo w (RegE res))], lo w (RegE res))
-  _   -> (wr o e, rd w o)
+wrv :: Arch n -> SW w -> Op -> Expr w -> ([Stmt], Expr w)
+wrv ar w o e = case o of
+  M m -> ([Set res (widen64 e), Store (addrOf ar m) (lo w (RegE res))], lo w (RegE res))
+  _   -> (wr ar o e, rd ar w o)
 
 -- | Registers an operand reads (a memory operand: its address registers).
-opRegs :: Op -> [SomeReg]
-opRegs o = case o of
-  R n _ -> [SomeReg (r64 n)]
-  RH n  -> [SomeReg (r64 n)]
+opRegs :: Arch n -> Op -> [SomeReg]
+opRegs ar o = case o of
+  R n _ -> [whole n]
+  RH n  -> [whole n]
   V n   -> [SomeReg (xmmLow n), SomeReg (xmmHigh n)]
-  M m   -> [ SomeReg (baseReg b) | Based b <- [mSeg m] ] ++ [ SomeReg (r64 b) | Just b <- [mBase m] ] ++ [ SomeReg (r64 i) | Just (i, _) <- [mIdx m] ]
+  M m   -> [ SomeReg (baseReg ar b) | Based b <- [mSeg m] ] ++ [ whole b | Just b <- [mBase m] ] ++ [ whole i | Just (i, _) <- [mIdx m] ]
   _     -> []
+  where whole n = SomeReg (gp ar n)
 
 -- ---------------------------------------------------------------------------
 -- flags

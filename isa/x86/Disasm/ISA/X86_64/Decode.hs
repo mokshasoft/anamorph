@@ -25,6 +25,7 @@ module Disasm.ISA.X86_64.Decode
   , Seg(..)
   , Base(..)
   , decode
+  , decodeIn
   , formatD
   , regName
   , condName
@@ -35,11 +36,13 @@ import           Data.Char (toLower)
 import           Data.Int (Int16, Int32, Int8)
 import           Data.List (intercalate)
 import           Data.Word (Word64, Word8)
+import           Disasm.ISA.X86_64.Mode (Mode(Long), native)
 import           Numeric (showHex)
 
 -- | A memory operand: size in bits (0 = none printed, as for @lea@),
 -- base and index register numbers (0-15), scale, displacement (Nothing
--- when not encoded), rip-relative target, segment override.
+-- when not encoded), rip-relative target, segment override, and the width
+-- the address is computed at.
 data MemX = MemX
   { mSize  :: !Int
   , mBase  :: !(Maybe Int)
@@ -47,6 +50,7 @@ data MemX = MemX
   , mDisp  :: !(Maybe Integer)
   , mRip   :: !(Maybe Word64)      -- ^ absolute address when rip-relative
   , mSeg   :: !Seg
+  , mWide  :: !Int
   } deriving (Eq, Show)
 
 -- | The segment of a memory operand. In 64-bit mode cs, ds, es and ss start
@@ -161,10 +165,16 @@ data Pfx = Pfx
 noPfx :: Pfx
 noPfx = Pfx False False False (Flat Nothing) Nothing Nothing
 
--- | Decode the instruction at @addr@; @byteAt i@ is the byte at @addr + i@.
+-- | 'decodeIn' 64-bit mode.
 decode :: Word64 -> (Int -> Maybe Word8) -> Maybe D
-decode addr byteAt = fixRip <$> prefixes 0 noPfx
+decode = decodeIn Long
+
+-- | Decode the instruction at @addr@; @byteAt i@ is the byte at @addr + i@.
+decodeIn :: Mode -> Word64 -> (Int -> Maybe Word8) -> Maybe D
+decodeIn mode addr byteAt = fixRip <$> prefixes 0 noPfx
   where
+    -- the size of what the stack and an indirect jump take, whatever REX says
+    whole = native mode
     fixRip d = d { dOps = map (rip (dLen d)) (dOps d) }
     rip n (M m) | Just _ <- mRip m, Just k <- mDisp m = M m { mRip = Just (fromInteger (toInteger addr + toInteger n + k)) }
     rip _ o = o
@@ -235,7 +245,7 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
             else if md == 2 || noBase then do { d <- s32 j; pure (Just d, j + 4) }
             else pure (Nothing, j)
           let mem s = M MemX { mSize = s, mBase = base, mIdx = idx, mDisp = disp
-                             , mRip = if ripRel then Just 0 else Nothing, mSeg = pSeg p }
+                             , mRip = if ripRel then Just 0 else Nothing, mSeg = pSeg p, mWide = whole }
           pure (rg, mem, md, k)
 
     u8 j = toInteger <$> byteAt j
@@ -256,8 +266,9 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
     alu = [Add, Or, Adc, Sbb, And, Sub, Xor, Cmp]
     shifts = [Rol, Ror, Rcl, Rcr, Shl, Shr, Sal, Sar]
 
-    rel8 i = do { d <- s8 i; pure (T (fromInteger (toInteger addr + toInteger (i + 1) + d))) }
-    rel32 i = do { d <- s32 i; pure (T (fromInteger (toInteger addr + toInteger (i + 4) + d))) }
+    target n d = T (fromInteger ((toInteger addr + toInteger n + d) `mod` 2 ^ whole))
+    rel8 i = do { d <- s8 i; pure (target (i + 1) d) }
+    rel32 i = do { d <- s32 i; pure (target (i + 4) d) }
 
     -- one-byte opcodes ----------------------------------------------------
     one i p op
@@ -271,11 +282,11 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
             3 -> do { (r, rm, _, j) <- modrm i p; mk p mn [reg p s r, rm s] j }
             4 -> do { v <- s8 i; mk p mn [R 0 8, I v 8] (i + 1) }
             _ -> do { (v, n) <- immz p i; mk p mn [R 0 s, I v s] (i + n) }
-      | op >= 0x50 && op <= 0x57 = mk p Push [R (fromIntegral op - 0x50 + rexB p) (if p66 p then 16 else 64)] i
-      | op >= 0x58 && op <= 0x5F = mk p Pop [R (fromIntegral op - 0x58 + rexB p) (if p66 p then 16 else 64)] i
+      | op >= 0x50 && op <= 0x57 = mk p Push [R (fromIntegral op - 0x50 + rexB p) (if p66 p then 16 else whole)] i
+      | op >= 0x58 && op <= 0x5F = mk p Pop [R (fromIntegral op - 0x58 + rexB p) (if p66 p then 16 else whole)] i
       | op == 0x63 = do { (r, rm, _, j) <- modrm i p; mk p Movsxd [reg p (osz p) r, rm 32] j }
-      | op == 0x68 = do { v <- s32 i; mk p Push [I v 64] (i + 4) }
-      | op == 0x6A = do { v <- s8 i; mk p Push [I v 64] (i + 1) }
+      | op == 0x68 = do { v <- s32 i; mk p Push [I v whole] (i + 4) }
+      | op == 0x6A = do { v <- s8 i; mk p Push [I v whole] (i + 1) }
       | op == 0x69 = do { (r, rm, _, j) <- modrm i p; (v, n) <- immz p j; mk p Imul [reg p (osz p) r, rm (osz p), I v (osz p)] (j + n) }
       | op == 0x6B = do { (r, rm, _, j) <- modrm i p; v <- s8 j; mk p Imul [reg p (osz p) r, rm (osz p), I v (osz p)] (j + 1) }
       | op >= 0x70 && op <= 0x7F = do { t <- rel8 i; mk p (Jcc (fromIntegral op - 0x70)) [t] (i + 1) }
@@ -291,7 +302,7 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
       | op == 0x8A = do { (r, rm, _, j) <- modrm i p; mk p Mov [reg p 8 r, rm 8] j }
       | op == 0x8B = do { (r, rm, _, j) <- modrm i p; mk p Mov [reg p (osz p) r, rm (osz p)] j }
       | op == 0x8D = do { (r, rm, md, j) <- modrm i p; if md == 3 then Nothing else mk p Lea [reg p (osz p) r, rm 0] j }
-      | op == 0x8F = do { (r, rm, _, j) <- modrm i p; if r .&. 7 /= 0 then Nothing else mk p Pop [rm 64] j }
+      | op == 0x8F = do { (r, rm, _, j) <- modrm i p; if r .&. 7 /= 0 then Nothing else mk p Pop [rm whole] j }
       | op == 0x90 = if pF3 p then mk p Pause [] i
                      else if rexB p /= 0 then mk p Xchg [R 8 (osz p), R 0 (osz p)] i
                      else if p66 p then mk p Xchg [R 0 16, R 0 16] i
@@ -306,11 +317,13 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
       | op `elem` [0xA4, 0xA5, 0xAA, 0xAB] =
           let s = if even op then 8 else osz p
               kw = sizeKw s
+              dst = "es:[" ++ regName whole 7 ++ "]"
+              src = "ds:[" ++ regName whole 6 ++ "]"
           in case op of
-               0xA4 -> mk p Movs [S "BYTE PTR es:[rdi]", S "BYTE PTR ds:[rsi]"] i
-               0xA5 -> mk p Movs [S (kw ++ "es:[rdi]"), S (kw ++ "ds:[rsi]")] i
-               0xAA -> mk p Stos [S "BYTE PTR es:[rdi]", R 0 8] i
-               _    -> mk p Stos [S (kw ++ "es:[rdi]"), R 0 s] i
+               0xA4 -> mk p Movs [S (kw ++ dst), S (kw ++ src)] i
+               0xA5 -> mk p Movs [S (kw ++ dst), S (kw ++ src)] i
+               0xAA -> mk p Stos [S (kw ++ dst), R 0 8] i
+               _    -> mk p Stos [S (kw ++ dst), R 0 s] i
       | op >= 0xB0 && op <= 0xB7 = do { v <- s8 i; mk p Mov [reg p 8 (fromIntegral op - 0xB0 + rexB p), I v 8] (i + 1) }
       | op >= 0xB8 && op <= 0xBF =
           let r = fromIntegral op - 0xB8 + rexB p in
@@ -346,9 +359,9 @@ decode addr byteAt = fixRip <$> prefixes 0 noPfx
           case r .&. 7 of
             0 -> mk p Inc [rm (osz p)] j
             1 -> mk p Dec [rm (osz p)] j
-            2 -> mk p Call [rm 64] j
-            4 -> mk p Jmp [rm 64] j
-            6 -> mk p Push [rm 64] j
+            2 -> mk p Call [rm whole] j
+            4 -> mk p Jmp [rm whole] j
+            6 -> mk p Push [rm whole] j
             _ -> Nothing
       | op == 0xF8 = mk p Clc [] i
       | op == 0xF9 = mk p Stc [] i
@@ -597,12 +610,12 @@ formatD d = unwords (dPfx d ++ [mnText (dMn d)]) ++ (if null (dOps d) then "" el
       M m   -> sizeKw (mSize m) ++ maybe "" (++ ":") (segText (mSeg m)) ++ inner m
     inner m = case (mBase m, mIdx m, mRip m) of
       (_, _, Just _)          -> "[rip" ++ disp (mDisp m) ++ "]"
-      (Nothing, Nothing, _)   -> (if mSeg m == Flat Nothing then "ds:" else "") ++ maybe "0x0" hex32 (mDisp m)
+      (Nothing, Nothing, _)   -> (if mSeg m == Flat Nothing then "ds:" else "") ++ maybe "0x0" (absolute (mWide m)) (mDisp m)
       (b, ix, _) ->
-        "[" ++ intercalate "+" ([regName 64 r | Just r <- [b]] ++ [regName 64 r ++ "*" ++ show sc | Just (r, sc) <- [ix]])
+        "[" ++ intercalate "+" ([regName (mWide m) r | Just r <- [b]] ++ [regName (mWide m) r ++ "*" ++ show sc | Just (r, sc) <- [ix]])
         ++ disp (mDisp m) ++ "]"
     segText s = case s of { Flat t -> t; Based FS -> Just "fs"; Based GS -> Just "gs" }
     disp Nothing = ""
     disp (Just k) | k < 0     = "-" ++ hex (negate k)
                   | otherwise = "+" ++ hex k
-    hex32 k = hex (k `mod` (2 ^ (64 :: Int)))
+    absolute w k = hex (k `mod` 2 ^ w)

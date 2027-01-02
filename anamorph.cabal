@@ -148,9 +148,11 @@ library isa-x86
       Disasm.ISA.X86_32
       Disasm.ISA.X86_64
       Disasm.ISA.X86_64.Decode
+      Disasm.ISA.X86_64.Mode
       Disasm.ISA.X86_64.Operands
       Disasm.ISA.X86_64.Sem
       Disasm.ISA.X86_64.Sse
+      Disasm.ISA.X86_64.Tables
   build-depends:
       base      >=4.14 && <5
     , bytestring
