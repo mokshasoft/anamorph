@@ -119,7 +119,7 @@ square between them is filled and the paths are the same; where they do not
 (a read of a device register that changes what the next read gives) there is
 a hole, and the order is behaviour. This is what directed homotopy is used
 for in the theory of concurrent programs, and the question is the same for
-interrupts. Nothing here answers it yet (plan 0.23, 9).
+interrupts. Nothing here answers it yet (plan 0.28).
 
 **What of this is in the proofs.** Only whether one program refines another
 is ever asked, not in how many ways. So any two paths with the same ends
