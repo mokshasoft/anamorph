@@ -35,6 +35,8 @@ open import Anamorph.Flow.Pipeline.Sound using (module MidSound)
 open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.Flow.Fold using (foldTemps)
+open import Anamorph.Flow.Bits.Live using (trimBits)
+open import Anamorph.Flow.Bits.Step using (Flat)
 open import Anamorph.Flow.Live using (dse)
 open import Anamorph.Flow.Pipeline
 open import Anamorph.Flow.Bound using (boundStep)
@@ -55,7 +57,8 @@ record RunsR
   (T-eCases : Set)
   (T-ePrune : Set)
   (T-eWebs : Set)
-  (T-eBound : Set) : Set where
+  (T-eBound : Set)
+  (T-eTrim : Set) : Set where
   field
     eDse : T-eDse
     eSep : T-eSep
@@ -67,6 +70,7 @@ record RunsR
     ePrune : T-ePrune
     eWebs : T-eWebs
     eBound : T-eBound
+    eTrim : T-eTrim
 
 Runs : Passes → Set
 Runs ps = RunsR
@@ -80,6 +84,7 @@ Runs ps = RunsR
   (psPrune ps ≡ pruneUnreachable)
   (psWebs ps ≡ webs)
   (psBound ps ≡ boundStep)
+  (psTrim ps ≡ trimBits)
 
 -- The passes, the configuration and files of the register model after
 -- separation, and what each pass is given.
@@ -117,7 +122,8 @@ record FilesR
   (T-touchF : Set)
   (T-clobFitF : Set)
   (T-wFrameF : Set)
-  (T-listed8 : Set) : Set where
+  (T-listed8 : Set)
+  (T-flatF : Set) : Set where
   field
     okOF : T-okOF
     okMixF : T-okMixF
@@ -128,6 +134,7 @@ record FilesR
     clobFitF : T-clobFitF
     wFrameF : T-wFrameF
     listed8 : T-listed8
+    flatF : T-flatF
 
 module FrameMid {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (cfgO : LiveCfg) (RFo : ℕ → RegFile cfgO) (FOo : FloatsOK cfgO F)
   (spMachO : regName (pSp P) ∈N lcAll cfgO) (spNV : pVirtual P (regName (pSp P)) ≡ False)
@@ -138,7 +145,7 @@ module FrameMid {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (cfgO : Live
   open MidInR mi
   open RunsR runs
 
-  module MS = MidSound ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound F P E cfgO cfgF RFo RFf FOo FOf
+  module MS = MidSound ps eDse eSep eFold eConst eThread eConds eCases ePrune eWebs eBound eTrim F P E cfgO cfgF RFo RFf FOo FOf
                 mcAt L lookAt pickAt wcAt bcAt kAt progLift pc seedsOf sigs spMachO spMachF spNV raO raF selfPartO selfPartF
                 using (progC; progD8; module Files)
 
@@ -154,10 +161,11 @@ module FrameMid {cp : ℕ} (F : Floats cp) (P : Proto) (E : Env cp) (cfgO : Live
     (∀ k c m → In m (lcClobbers cfgF c) → RegFile.Fits (RFf k) (Prog.clobReg cfgF F RFf P E MS.progC m))
     (∀ k r v ρ n → (n ≡ regName r → ⊥) → RegFile.write (RFf k) r v ρ n ≡ ρ n)
     (∀ c n → Prog.touchB cfgF F RFf P E MS.progD8 c n ≡ True → elem n (lcClobbers cfgF c) ≡ True)
+    (∀ k → Flat cfgF (RFf k))
 
   module Laws (fp : FilesPrem) where
     open FilesR fp
-    module MF = MS.Files okOF okMixF allSub clobOF listedF touchF clobFitF wFrameF listed8 using (RunPrem; module Run)
+    module MF = MS.Files okOF okMixF allSub clobOF listedF touchF clobFitF wFrameF listed8 flatF using (RunPrem; module Run)
 
   MidPrem : Good → Set₁
   MidPrem G = Σ FilesPrem (λ fp → Laws.MF.RunPrem fp G)

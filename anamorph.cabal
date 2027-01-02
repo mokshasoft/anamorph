@@ -35,6 +35,8 @@ library formal
   default-language: Haskell2010
   exposed-modules:
       Anamorph.Flow.Control
+      Anamorph.Flow.Bits
+      Anamorph.Flow.Bits.Live
       Anamorph.Flow.Bound
       Anamorph.Flow.Frame.MemDse
       Anamorph.Flow.Frame.Pass

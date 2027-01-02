@@ -39,6 +39,8 @@ open import Anamorph.IR.Simplify.Value.Laws using (FloatLaws)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Model using (Rows; overlapsOf; partsOf; splitOf; rowsOk; keepOne; without; apart; meets; clobbersOf; convOwn; convKeeps)
+open import Anamorph.Flow.Bits.Flat using (module FlatFile)
+open import Anamorph.Flow.Bits.Step using () renaming (Flat to FlatRF)
 open import Anamorph.Flow.Model.RegFile using (module ModelRF)
 open import Anamorph.Flow.Model.Conv using (module Selves; module Flat; flat-of)
 open import Anamorph.Flow.Sem using (RegFile; module RegFile; Name; Floats; mach)
@@ -114,6 +116,10 @@ module Files (cfgO cfgF : LiveCfg) (rowsO : Rows) (Wof : ℕ → String → Mayb
 
   RFf : ℕ → RegFile cfgF
   RFf k = ModelRF.Proved.regFile cfgF [] (Wof k) refl splitF partsF ovF
+
+  -- a name of the flat file overlaps itself alone
+  flatF : ∀ k → FlatRF cfgF (RFf k)
+  flatF k = FlatFile.flat cfgF (Wof k) refl splitF partsF ovF
 
   selfPartO : SelfPart cfgO
   selfPartO = Selves.self-part cfgO rowsO partsO
@@ -238,7 +244,7 @@ module MidModel (P : Proto)
              (machS : ∀ m → In m save → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q))
              (machR : ∀ m → In m regs → Σ Reg (λ q → lcRegAt cfgF m ≡ HM.Just q)) =
     M.Files okOF okMixF allSub (ClobOf.clobOF mrows kept save regs clobO clobF machS machR) listedF touchF
-            (ClobOf.clobFitF mrows kept save regs clobO clobF machS machR) wFrameF touchF
+            (ClobOf.clobFitF mrows kept save regs clobO clobF machS machR) wFrameF touchF flatF
 
 -- ---------------------------------------------------------------------------
 -- The two configurations of the model (Model.Cfg, as the code makes them:

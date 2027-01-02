@@ -605,11 +605,12 @@ frontOf isa sem img prog entry =
       -- formal/Anamorph/Flow/Rets.agda, proved in Rets/Sound.agda): the
       -- pipeline runs each where its input passes the check, else the blocks
       -- stay as they are (casesFromTests, at each of its steps).
-      -- casesFromTests's driver and dse after it: proved too (Pipeline.agda's
+      -- casesFromTests's driver, what is needed of no bit taken out, and dse
+      -- after it: proved too (Pipeline.agda's
       -- tailVersions), the analysis's choices of switches an input
       (bsD6, bsD) = case map (map blockB) (PL.tailVersions (casesLook cfg) casesPick (rowsOkA cfg) (liveCfgA cfg) rets (toInteger entry) (map blockU bsD5)) of
-        [a, b] -> (a, b)
-        _ -> error "tailVersions: two versions"
+        [a, _, b] -> (a, b)
+        _ -> error "tailVersions: three versions"
       callRd = websCallRd rm (M.toList locals)
       -- a register or frame slot can be two variables; a CPU control
       -- register and the frame's address are themselves

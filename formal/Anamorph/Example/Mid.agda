@@ -19,6 +19,7 @@ open import Anamorph.Flow.Bound using (boundStep)
 open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.Flow.Fold using (foldTemps)
+open import Anamorph.Flow.Bits.Live using (trimBits)
 open import Anamorph.Flow.Live using (dse)
 open import Anamorph.Flow.Target using (lcClobbers; LiveCfg)
 open import Anamorph.Flow.Model.Cfg using (liveCfgOf; midCfgOf; progFn)
@@ -38,12 +39,12 @@ base = "r0" ∷ "r1" ∷ "sp" ∷ "sp0" ∷ []
 -- running them; what runs them says so, `unfolding passes`)
 opaque
   passes : Passes
-  passes = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep
+  passes = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep trimBits
 
 opaque
   unfolding passes
   passes-run : Runs passes
-  passes-run = record { eDse = refl ; eSep = refl ; eFold = refl ; eConst = refl ; eThread = refl ; eConds = refl ; eCases = refl ; ePrune = refl ; eWebs = refl ; eBound = refl }
+  passes-run = record { eDse = refl ; eSep = refl ; eFold = refl ; eConst = refl ; eThread = refl ; eConds = refl ; eCases = refl ; ePrune = refl ; eWebs = refl ; eBound = refl ; eTrim = refl }
 
 -- no register has parts: no views
 sepAt : Integer → SepCfg

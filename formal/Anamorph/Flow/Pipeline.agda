@@ -16,6 +16,7 @@ module Anamorph.Flow.Pipeline where
 open import Haskell.Prelude hiding (Eq)
 
 open import Anamorph.IR.Stmt
+open import Anamorph.Flow.Bits.Live using (trimBits)
 open import Anamorph.Flow.Live using (dse)
 open import Anamorph.Flow.Target using (LiveCfg)
 open import Anamorph.Flow.Rets using (retsKept)
@@ -75,11 +76,12 @@ record Passes : Set where
     psPrune  : Integer → List Block → List Block
     psWebs   : WebCfg → List Block → Maybe (List Block)
     psBound  : LiveCfg → Integer → AddrMap (List Integer) → List Block → List Block
+    psTrim   : LiveCfg → List Block → List Block
 open Passes public
 {-# COMPILE AGDA2HS Passes #-}
 
 realPasses : Passes
-realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep
+realPasses = MkPasses dse separate foldTemps constBranches threadJumps foldConds casesStep pruneUnreachable webs boundStep trimBits
 {-# COMPILE AGDA2HS realPasses #-}
 
 midFromWith : Passes → MidCfg → List String → Integer → List Block → List (List Block)
@@ -161,13 +163,16 @@ casesFrom : {l : Set} → Passes → (List Block → l) → (l → Integer → M
 casesFrom ps look pick ok cfg rets entry bs = casesLoop ps look pick ok cfg rets entry (map bStart bs) bs (look bs)
 {-# COMPILE AGDA2HS casesFrom #-}
 
--- The versions after foldConds: casesFromTests's, then dse's, in the
--- variables' configuration of separation's blocks (Decompile.hs's bsD6, bsD).
+-- The versions after foldConds: casesFromTests's, what is needed of no bit
+-- taken out of it (trimBits), then dse's, which drops what that left
+-- unread; in the variables' configuration of separation's blocks
+-- (Decompile.hs's bsD6, bsD).
 tailVersionsWith : {l : Set} → Passes → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer
                  → List Block → List (List Block)
 tailVersionsWith ps look pick ok lf rets entry bsD5 =
   let bsD6 = casesFrom ps look pick ok lf rets entry bsD5
-  in bsD6 ∷ kept ok lf rets (psDse ps lf) bsD6 ∷ []
+      bsT  = kept ok lf rets (psTrim ps lf) bsD6
+  in bsD6 ∷ bsT ∷ kept ok lf rets (psDse ps lf) bsT ∷ []
 {-# COMPILE AGDA2HS tailVersionsWith #-}
 
 tailVersions : {l : Set} → (List Block → l) → (l → Integer → Maybe (Expr × Cases)) → Bool → LiveCfg → List String → Integer

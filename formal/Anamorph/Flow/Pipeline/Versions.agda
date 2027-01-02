@@ -75,8 +75,12 @@ module Versions (ps : Passes) (mcAt : Integer → MidCfg)
   vD6 f = MkFunc (fEntry f) (casesFrom ps (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (fEntry f)
                               (fBlocks (vD5 f))) (fRets f)
 
+  -- what is needed of no bit taken out
+  vT : Func → Func
+  vT f = MkFunc (fEntry f) (kept (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psTrim ps (lfOf f)) (fBlocks (vD6 f))) (fRets f)
+
   vD7 : Func → Func
-  vD7 f = MkFunc (fEntry f) (kept (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psDse ps (lfOf f)) (fBlocks (vD6 f))) (fRets f)
+  vD7 f = MkFunc (fEntry f) (kept (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psDse ps (lfOf f)) (fBlocks (vT f))) (fRets f)
 
   wcOf : Func → WebCfg
   wcOf f = wcAt (fEntry f) (fBlocks (vD7 f))
@@ -90,6 +94,6 @@ module Versions (ps : Passes) (mcAt : Integer → MidCfg)
   versions-eq f = refl
 
   tail-eq : ∀ f → tailVersionsWith ps (lookAt (fEntry f)) (pickAt (fEntry f)) (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (fEntry f) (fBlocks (vD5 f))
-          ≡ fBlocks (vD6 f) ∷ fBlocks (vD7 f) ∷ []
+          ≡ fBlocks (vD6 f) ∷ fBlocks (vT f) ∷ fBlocks (vD7 f) ∷ []
   tail-eq f = refl
 

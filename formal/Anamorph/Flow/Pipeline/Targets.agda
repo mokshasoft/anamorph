@@ -21,6 +21,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Fuel using (Done; Fuel; More)
 open import Anamorph.IR.Simplify.Typing using (if-elim)
 open import Anamorph.IR.Cases using (uniq-in)
+open import Anamorph.Flow.Bits.Live using (liveBits; trimBits; validBits) renaming (trimBlock to trimBits1)
 open import Anamorph.Flow.Live using (anyLive; dse; dseFrom; dseWith; liveness; validLive; startsOf)
 open import Anamorph.Flow.Target using (byAddr; LiveCfg)
 open import Anamorph.Flow.Bound using (boundStep; trimBlock; trimTerm; trimCases; trimArms; keepArm)
@@ -70,6 +71,14 @@ dse-tgt : ∀ entry (cfg : LiveCfg) bs → TargetsIn entry bs (dse cfg bs)
 dse-tgt entry cfg bs =
   if-elim (λ l → TargetsIn entry bs l) (validLive cfg bs (liveness cfg bs))
     (λ _ → map-blk entry bs (dseWith cfg (liveness cfg bs)) (λ b x j → j)) (λ _ → tgt-refl entry bs)
+
+-- ---------------------------------------------------------------------------
+-- trimBits
+
+trim-tgt : ∀ entry (cfg : LiveCfg) bs → TargetsIn entry bs (trimBits cfg bs)
+trim-tgt entry cfg bs =
+  if-elim (λ l → TargetsIn entry bs l) (validBits cfg bs (liveBits cfg bs))
+    (λ _ → map-blk entry bs (trimBits1 cfg (liveBits cfg bs)) (λ b x j → j)) (λ _ → tgt-refl entry bs)
 
 -- ---------------------------------------------------------------------------
 -- bound

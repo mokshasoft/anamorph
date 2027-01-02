@@ -1,5 +1,6 @@
 module Anamorph.Flow.Pipeline where
 
+import           Anamorph.Flow.Bits.Live (trimBits)
 import           Anamorph.Flow.Bound (boundStep)
 import           Anamorph.Flow.Cases (casesStep)
 import           Anamorph.Flow.Control (constBranches, foldConds, pruneUnreachable, threadJumps)
@@ -38,7 +39,8 @@ data Passes = MkPasses{psDse :: LiveCfg -> [Block] -> [Block],
                        psPrune :: Integer -> [Block] -> [Block],
                        psWebs :: WebCfg -> [Block] -> Maybe [Block],
                        psBound ::
-                       LiveCfg -> Integer -> AddrMap [Integer] -> [Block] -> [Block]}
+                       LiveCfg -> Integer -> AddrMap [Integer] -> [Block] -> [Block],
+                       psTrim :: LiveCfg -> [Block] -> [Block]}
 
 realPasses :: Passes
 realPasses
@@ -48,6 +50,7 @@ realPasses
       pruneUnreachable
       webs
       boundStep
+      trimBits
 
 midFromWith ::
             Passes -> MidCfg -> [String] -> Integer -> [Block] -> [[Block]]
@@ -171,8 +174,11 @@ tailVersionsWith ::
                        Bool -> LiveCfg -> [String] -> Integer -> [Block] -> [[Block]]
 tailVersionsWith ps look pick ok lf rets entry bsD5
   = [casesFrom ps look pick ok lf rets entry bsD5,
+     kept ok lf rets (psTrim ps lf)
+       (casesFrom ps look pick ok lf rets entry bsD5),
      kept ok lf rets (psDse ps lf)
-       (casesFrom ps look pick ok lf rets entry bsD5)]
+       (kept ok lf rets (psTrim ps lf)
+          (casesFrom ps look pick ok lf rets entry bsD5))]
 
 tailVersions ::
              ([Block] -> l) ->

@@ -166,6 +166,7 @@ import Anamorph.Flow.FixCall.Link
 import Anamorph.Flow.Sem.Params
 import Anamorph.Flow.Pipeline.Tails
 import Anamorph.Flow.Pipeline.Targets
+import Anamorph.Flow.Pipeline.Trim
 import Anamorph.Flow.Pipeline.Versions
 import Anamorph.Flow.Pipeline.Webs
 import Anamorph.Flow.Frame.Sp.Sound

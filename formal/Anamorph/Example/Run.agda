@@ -71,5 +71,6 @@ midPrem = files framed , record
   ; prem5     = λ tv f e → nodupB-ok (fBlocks (vD4 f)) (ofOnce (+ tv) f e) , condsB-ok (fBlocks (vD4 f)) (ofConds (+ tv) f e)
   ; prem6     = λ tv f e → casesA _ _ tv (vD5 f)
   ; facts6    = λ tv f e → casesFacts progR _ tv (vD5 f) (ofCases (+ tv) f e) (ofGives (+ tv) f e)
-  ; premD7    = λ tv f e _ → dseA _ _ tv (vD6 f) (ofDse7 (+ tv) f e)
+  ; premT     = λ tv f e _ → dseA _ _ tv (vD6 f) (ofTrim (+ tv) f e)
+  ; premD7    = λ tv f e _ → dseA _ _ tv (vT f) (ofDse7 (+ tv) f e)
   ; premD8    = λ tv f e _ → (λ _ → refl) , webA _ _ tv (vD7 f) (ofWebs (+ tv) f e) }

@@ -26,6 +26,7 @@ open import Anamorph.Flow.Cases using (casesStep)
 open import Anamorph.Flow.Control using (constBranches; threadJumps; foldConds; pruneUnreachable)
 open import Anamorph.Flow.Control.Targets using (const-tgt; thread-tgt; conds-tgt)
 open import Anamorph.Flow.Fold using (FoldCfg; foldTemps)
+open import Anamorph.Flow.Bits.Live using (trimBits)
 open import Anamorph.Flow.Live using (dse)
 open import Anamorph.Flow.Target using (lcClobbers; LiveCfg)
 open import Anamorph.Flow.Bound using (boundStep)
@@ -33,7 +34,7 @@ open import Anamorph.Flow.Sep using (SepCfg; separate)
 open import Anamorph.Flow.Webs using (WebCfg; webs)
 open import Anamorph.Flow.Rets using (retsKept)
 open import Anamorph.Flow.Pipeline
-open import Anamorph.Flow.Pipeline.Targets using (kept-tgt; dse-tgt; pre-tgt; sep-tgt; fold-tgt; webs-tgt; orKeep-tgt; module CasesT)
+open import Anamorph.Flow.Pipeline.Targets using (kept-tgt; dse-tgt; pre-tgt; sep-tgt; fold-tgt; webs-tgt; orKeep-tgt; trim-tgt; module CasesT)
 open import Anamorph.Flow.Pipeline.Versions using (module Versions)
 open import Anamorph.Flow.Sem using (Floats; RegFile; Name)
 open import Anamorph.Flow.Sem.Graph using (fOut; module Graph)
@@ -50,6 +51,9 @@ pre-via .pruneUnreachable .boundStep refl refl lf e k bs = pre-tgt lf e k bs
 
 dse-via : ∀ (D : LiveCfg → List Block → List Block) → D ≡ dse → ∀ e lf bs → TargetsIn e bs (D lf bs)
 dse-via .dse refl e lf bs = dse-tgt e lf bs
+
+trim-via : ∀ (T : LiveCfg → List Block → List Block) → T ≡ trimBits → ∀ e lf bs → TargetsIn e bs (T lf bs)
+trim-via .trimBits refl e lf bs = trim-tgt e lf bs
 
 sep-via : ∀ (S : SepCfg → List Block → List Block) → S ≡ separate → ∀ e sc bs → TargetsIn e bs (S sc bs)
 sep-via .separate refl e sc bs = sep-tgt e sc bs
@@ -69,7 +73,7 @@ webs-via .webs refl e wc bs us h = webs-tgt e wc bs us h
 module VersionsT (ps : Passes)
   (eDse : psDse ps ≡ dse) (eSep : psSep ps ≡ separate) (eFold : psFold ps ≡ foldTemps)
   (eConst : psConst ps ≡ constBranches) (eThread : psThread ps ≡ threadJumps) (eConds : psConds ps ≡ foldConds)
-  (eCases : psCases ps ≡ casesStep) (ePrune : psPrune ps ≡ pruneUnreachable) (eWebs : psWebs ps ≡ webs) (eBound : psBound ps ≡ boundStep)
+  (eCases : psCases ps ≡ casesStep) (ePrune : psPrune ps ≡ pruneUnreachable) (eWebs : psWebs ps ≡ webs) (eBound : psBound ps ≡ boundStep) (eTrim : psTrim ps ≡ trimBits)
   (mcAt : Integer → MidCfg) (L : Integer → Set) (lookAt : ∀ e → List Block → L e) (pickAt : ∀ e → L e → Integer → HM.Maybe (Expr HT.× Cases))
   (wcAt : Integer → List Block → WebCfg) (bcAt : Integer → List Block → LiveCfg) (kAt : Integer → List Block → AddrMap (List Integer)) where
   open Versions ps mcAt L lookAt pickAt wcAt bcAt kAt
@@ -106,9 +110,13 @@ module VersionsT (ps : Passes)
   sD6 f = CasesT.driver-tgt ps eCases ePrune (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (fEntry f) (fBlocks (vD5 f))
             (lookAt (fEntry f)) (pickAt (fEntry f))
 
-  sD7 : ∀ f → TargetsIn (fEntry f) (fBlocks (vD6 f)) (fBlocks (vD7 f))
-  sD7 f = kept-tgt (fEntry f) (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psDse ps (lfOf f)) (fBlocks (vD6 f))
-            (dse-via (psDse ps) eDse (fEntry f) (lfOf f) (fBlocks (vD6 f)))
+  sT : ∀ f → TargetsIn (fEntry f) (fBlocks (vD6 f)) (fBlocks (vT f))
+  sT f = kept-tgt (fEntry f) (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psTrim ps (lfOf f)) (fBlocks (vD6 f))
+           (trim-via (psTrim ps) eTrim (fEntry f) (lfOf f) (fBlocks (vD6 f)))
+
+  sD7 : ∀ f → TargetsIn (fEntry f) (fBlocks (vT f)) (fBlocks (vD7 f))
+  sD7 f = kept-tgt (fEntry f) (mcRowsOkF (mOf f)) (lfOf f) (fRets f) (psDse ps (lfOf f)) (fBlocks (vT f))
+            (dse-via (psDse ps) eDse (fEntry f) (lfOf f) (fBlocks (vT f)))
 
   sD8 : ∀ f → TargetsIn (fEntry f) (fBlocks (vD7 f)) (fBlocks (vD8 f))
   sD8 f = orKeep-tgt (fEntry f) (fBlocks (vD7 f)) (mcRowsOkF (mOf f) && retsKept (lfOf f) (fRets f) (fBlocks (vD7 f)))
@@ -134,8 +142,10 @@ module VersionsT (ps : Passes)
   aD5 f = tgt-trans (aD4 f) (sD5 f)
   aD6 : ∀ f → TargetsIn (fEntry f) (fBlocks f) (fBlocks (vD6 f))
   aD6 f = tgt-trans (aD5 f) (sD6 f)
+  aT : ∀ f → TargetsIn (fEntry f) (fBlocks f) (fBlocks (vT f))
+  aT f = tgt-trans (aD6 f) (sT f)
   aD7 : ∀ f → TargetsIn (fEntry f) (fBlocks f) (fBlocks (vD7 f))
-  aD7 f = tgt-trans (aD6 f) (sD7 f)
+  aD7 f = tgt-trans (aT f) (sD7 f)
 
 -- ---------------------------------------------------------------------------
 -- A program's TailsOK, of another file whose call clobbers the same

@@ -30,7 +30,7 @@ open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
 
 module Fl = Files cfg cfg [] (λ _ _ → just 32) refl (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl) (λ _ → refl)
-  using (listedF; okMixF; touchF; wFrameF)
+  using (flatF; listedF; okMixF; touchF; wFrameF)
 
 clob-fit : ∀ (k : ℕ) c m → In m (lcClobbers cfg c) → RegFile.Fits RF (Clob.clobReg cfg m)
 clob-fit _ c m i = fits-ok (Clob.clobReg cfg m) (saved (in-clob [] (mdKept model) ("r0" ∷ "r1" ∷ []) ("r0" ∷ "r1" ∷ "sp" ∷ []) (convOwn c) (convKeeps c) m i))
@@ -52,4 +52,5 @@ files prog = record
   ; touchF   = Fl.touchF
   ; clobFitF = clob-fit
   ; wFrameF  = Fl.wFrameF
-  ; listed8  = Fl.touchF }
+  ; listed8  = Fl.touchF
+  ; flatF    = Fl.flatF }
