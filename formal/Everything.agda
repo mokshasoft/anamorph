@@ -270,3 +270,11 @@ import Anamorph.Word.Insert
 import Anamorph.IR.EvalI.Closed
 import Anamorph.Flow.Live.PartOf
 import Anamorph.Flow.Live.Parts
+import Anamorph.Isa.Op
+import Anamorph.Isa.Op.Sum
+import Anamorph.Isa.Op.Laws
+import Anamorph.Isa.Op.Bits
+import Anamorph.Isa.Op.Wide
+import Anamorph.Isa.Build
+import Anamorph.Isa.Build.Has
+import Anamorph.Isa.Build.Flags

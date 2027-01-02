@@ -60,6 +60,7 @@ library formal
       Anamorph.IR.Expr
       Anamorph.IR.Simplify
       Anamorph.IR.Stmt
+      Anamorph.Isa.Build
       Anamorph.C.Tree
       Anamorph.C.Cont
       Anamorph.C.Equal
