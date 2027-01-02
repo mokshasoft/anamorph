@@ -16,6 +16,7 @@ import           Chips (chipTests)
 import           Control.Monad (foldM)
 import           Cpu (cpuTests)
 import           CpuA32 (cpuA32Tests)
+import           CpuA64 (cpuA64Tests)
 import           CpuArm (cpuArmTests)
 import           CpuHexagon (cpuHexagonTests)
 import           Data.Bits (shiftL)
@@ -144,6 +145,7 @@ main = do
   cpus <- sequence
     [ cpuArmTests
     , cpuA32Tests
+    , cpuA64Tests
     , cpuHexagonTests
     ]
   defaultMain (testGroup "properties" (coreTests ++ cpus ++ partTests))
