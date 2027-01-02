@@ -124,11 +124,6 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegF
   not-shaped : ∀ n → freshShaped n ≡ False → Fresh n → ⊥
   not-shaped n f h = T≢F′ (trans (sym (fresh-shaped n h)) f)
 
-  -- A register's copies are not where a flag is copied after a call: what
-  -- is asked of the names of the code's registers.
-  NoRet : String → Set
-  NoRet n = ∀ b → (flagVar n ≡ retName b → ⊥) × (flagVar n ++ "_was" ≡ retName b → ⊥)
-
   -- The second state, with the virtual registers of the first.
   hyb : St → St → St
   hyb σ₁ σ₂ = st (λ n → if pcVirtual pc n then regs σ₁ n else regs σ₂ n) (bytes σ₂)
@@ -148,7 +143,6 @@ module Rels (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegF
     field
       b-key : regName (bReg b) ≡ k
       b-nf  : Fresh k → ⊥
-      b-nr  : NoRet k
       b-ty  : bVal b ∶ regW (bReg b)
       b-w   : FlagW k (bReg b)
       b-val : ev (hyb σ₁ σ₂) (bVal b) ≡ ev σ₁ (RegE (bReg b))

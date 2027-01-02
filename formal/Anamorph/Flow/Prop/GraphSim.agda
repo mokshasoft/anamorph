@@ -133,7 +133,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
   bind-eq′ : ∀ {k σ₁ σ₂} (u v : Bind) → regName (bReg u) ≡ regName (bReg v) → regW (bReg u) ≡ regW (bReg v)
            → eqE (bVal u) (bVal v) ≡ True → BindOK k v σ₁ σ₂ → BindOK k u σ₁ σ₂
   bind-eq′ {k} {σ₁} {σ₂} u v n w e B =
-    bind-ok (trans n (b-key B)) (b-nf B) (b-nr B) (eqE-ty (bVal u) (bVal v) e (subst (λ x → bVal v ∶ x) (sym w) (b-ty B)))
+    bind-ok (trans n (b-key B)) (b-nf B) (eqE-ty (bVal u) (bVal v) e (subst (λ x → bVal v ∶ x) (sym w) (b-ty B)))
             (λ q kf pq → trans w (b-w B q kf pq))
             (trans (bind-v {σ₁} {σ₂} u v e) (trans (b-val B) (reg-ev σ₁ (bReg v) (bReg u) (sym n) (sym w))))
             (fits-same (bReg u) (bReg v) n w (b-fit B))
@@ -154,7 +154,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
   bind-eqr′ : ∀ {k σ₁ σ₂} (u v : Bind) → regName (bReg u) ≡ regName (bReg v) → regW (bReg u) ≡ regW (bReg v)
             → eqE (bVal u) (bVal v) ≡ True → BindOK k u σ₁ σ₂ → BindOK k v σ₁ σ₂
   bind-eqr′ {k} {σ₁} {σ₂} u v n w e B =
-    bind-ok (trans (sym n) (b-key B)) (b-nf B) (b-nr B) (subst (λ x → bVal v ∶ x) w (eqE-tyr (bVal u) (bVal v) e (b-ty B)))
+    bind-ok (trans (sym n) (b-key B)) (b-nf B) (subst (λ x → bVal v ∶ x) w (eqE-tyr (bVal u) (bVal v) e (b-ty B)))
             (λ q kf pq → trans (sym w) (b-w B q kf pq))
             (trans (sym (bind-v {σ₁} {σ₂} u v e)) (trans (b-val B) (reg-ev σ₁ (bReg u) (bReg v) n w)))
             (fits-same (bReg v) (bReg u) (sym n) (sym w) (b-fit B))
@@ -170,7 +170,7 @@ module GraphSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
 
   const-bind : ∀ {k σ₁ σ₂ σ₂′} (b : Bind) → isConstB b ≡ True → BindOK k b σ₁ σ₂ → BindOK k b σ₁ σ₂′
   const-bind {k} {σ₁} {σ₂} {σ₂′} b c B =
-    bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B) (trans (const-ev (hyb σ₁ σ₂′) (hyb σ₁ σ₂) (bVal b) c) (b-val B)) (b-fit B)
+    bind-ok (b-key B) (b-nf B) (b-ty B) (b-w B) (trans (const-ev (hyb σ₁ σ₂′) (hyb σ₁ σ₂) (bVal b) c) (b-val B)) (b-fit B)
 
   -- -------------------------------------------------------------------------
   -- The relation, for other bindings that hold

@@ -175,7 +175,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
     keeps (λ a → trans (mem a) (r-mem K a)) ok (r-ok₂ K)
           (λ n v nf → trans (eq n) (r-real K n v nf))
           (λ n v na → trans (eq n) (r-unas K n v na))
-          (λ k b h → bind-ok (b-key (r-bind K k b h)) (b-nf (r-bind K k b h)) (b-nr (r-bind K k b h)) (b-ty (r-bind K k b h)) (b-w (r-bind K k b h))
+          (λ k b h → bind-ok (b-key (r-bind K k b h)) (b-nf (r-bind K k b h)) (b-ty (r-bind K k b h)) (b-w (r-bind K k b h))
              (trans (eval-same F (hyb σ₁′ σ₂) (hyb σ₁ σ₂) (λ a → refl) (bVal b) (λ n t → hyb-pt σ₁ σ₁′ σ₂ eq n))
                     (trans (b-val (r-bind K k b h)) (cong (λ z → just (mod2 (bits (regW (bReg b))) z)) (sym (eq (regName (bReg b))))))) (b-fit (r-bind K k b h)))
           (λ k q kf pq n → flag-σ₁ σ₁ σ₁′ σ₂ k q eq (r-flag K k q kf pq n))
@@ -188,7 +188,6 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
       a-ty    : e ∶ regW r
       a-input : Input e
       a-nf    : Fresh (regName r) → HP.⊥
-      a-nr    : NoRet (regName r)
       a-asg   : pcVirtual pc (regName r) ≡ True → elem (regName r) asg ≡ True
       a-w     : FlagW (regName r) r
   open InAssign public
@@ -288,7 +287,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
     old-bind′ : ∀ (σ₂′ : St) → (∀ n → n ∉N ov → regs σ₂′ n ≡ regs σ₂ n) → SameMem σ₂′ σ₂
               → ∀ k b → Has k b env1 → BindOK k b σ₁ σ₂ → BindOK k b σ₁′ σ₂′
     old-bind′ σ₂′ fr mem k b hb B =
-      bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
+      bind-ok (b-key B) (b-nf B) (b-ty B) (b-w B)
         (trans (eval-same F (hyb σ₁′ σ₂′) (hyb σ₁ σ₂) mem (bVal b)
                   (λ n t → hyb-frame σ₂′ fr n (inv-names k b hb n t) (bool (pcVirtual pc n))))
                (trans (b-val B)
@@ -312,7 +311,7 @@ module Assign (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
     new-bind : ∀ (σ₂′ : St) → (∀ n → n ∉N ov → regs σ₂′ n ≡ regs σ₂ n) → SameMem σ₂′ σ₂ → okBind pc r e′ ≡ True
              → BindOK (regName r) (MkBind r e′) σ₁′ σ₂′
     new-bind σ₂′ fr mem okb =
-      bind-ok refl (a-nf A) (a-nr A) ty′ (a-w A)
+      bind-ok refl (a-nf A) ty′ (a-w A)
         (trans (trans (eval-same F (hyb σ₁′ σ₂′) (hyb σ₁ σ₂) mem e′
                          (λ n t → hyb-frame σ₂′ fr n (ok-names okb n t) (bool (pcVirtual pc n))))
                       he′)

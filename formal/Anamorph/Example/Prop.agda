@@ -111,14 +111,14 @@ reg-fits = at-reg (λ _ r → RegFile.Fits RF r) refl refl refl
 
 fresh : ∀ Wd → Copy.FreshOK cfg pc F RF Wd
 fresh Wd = record
-  { fresh-virtual = λ _ _ → refl ; fresh-own = λ n m _ h → one n m h ; flag-inj = λ _ _ () ; flag-was = λ a b _ → flag-was a b ; flag-ret = λ a b _ → flag-ret a b
+  { fresh-virtual = λ _ _ → refl ; fresh-own = λ n m _ h → one n m h ; flag-inj = λ _ _ ()
   ; touched-flag = λ _ _ () ; touched-fresh = λ m n _ h → two-same m n h ; kept-name = refl
   ; fresh-fit = λ { (MkReg n w) f _ → same-fit n (flagVar n ++ "_was") w f , same-fit n (flagVar n) w f , same-fit n (retName n) w f }
   ; reg-fit = reg-fits }
 
 fresh′ : ∀ Wd → Copy.FreshOK cfg (modesReal pc) F RF Wd
 fresh′ Wd = record
-  { fresh-virtual = λ _ _ → refl ; fresh-own = λ n m _ h → one n m h ; flag-inj = λ _ _ () ; flag-was = λ a b _ → flag-was a b ; flag-ret = λ a b _ → flag-ret a b
+  { fresh-virtual = λ _ _ → refl ; fresh-own = λ n m _ h → one n m h ; flag-inj = λ _ _ ()
   ; touched-flag = λ _ _ () ; touched-fresh = λ m n _ h → two-same m n h ; kept-name = refl
   ; fresh-fit = λ { (MkReg n w) f _ → same-fit n (flagVar n ++ "_was") w f , same-fit n (flagVar n) w f , same-fit n (retName n) w f }
   ; reg-fit = reg-fits }
@@ -132,7 +132,6 @@ propPrem progP progQ = record
   ; pm = refl ; LK = links ; LK′ = links′ ; FK0 = λ _ → fresh _ ; FK0′ = λ _ → fresh′ _
   ; n-reg = at-reg (λ n r → regName r ≡ n) refl refl refl
   ; n-rnf = at-reg (λ n _ → NF n) (nf "r0" refl) (nf "r1" refl) (nf "sp" refl)
-  ; n-rnr = λ n _ _ → no-ret n
   ; clobEq = λ _ → refl
   ; clobNF = λ c x m h i → subst NF (sym (one m x i)) (clob-nf c x h)
   ; virtClob = λ _ _ _ _ _ () ; spNVq = refl ; sp0NVq = refl ; sigsNV = λ _ _ _ ()

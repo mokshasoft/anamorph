@@ -197,10 +197,10 @@ parameter of the module whose theorem needs it.
   `RegModel` in `Propagate.hs`.
 - **Names.** The names propagation makes (a flag's variable `cc_b`, the
   `_was` and copy names) are not the code's, are virtual, overlap nothing
-  but themselves, and differ from each other (`FreshOK`). The register
-  model's registers have their own name and are not such names (`c-reg`,
-  `c-rnf`, `c-rnr`, and the same three as `n-reg`, `n-rnf`, `n-rnr` for
-  `withSplits`). Tested by the names the register models use (no `_was`, no
+  but themselves (`FreshOK`). That the three kinds differ from each other is
+  proved (`Flow.Prop.Apart`). The register model's registers have their own
+  name and are not such names (`c-reg`, `c-rnf`, and the same two as `n-reg`,
+  `n-rnf` for `withSplits`). Tested by the names the register models use (no `_was`, no
   `cc_`).
 
 ## The function: premises of propagation's theorem

@@ -159,7 +159,6 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
       { aw-ty = subst (e ∶_) (eqW-sound (widthOf e) (regW r) (&&-r (typedE e) _ h1)) (typedE-ok e (&&-l (typedE e) _ h1))
       ; aw-input = λ q i → nf (regName q) (all-R (λ r → nfB (regName r)) (regsOf e) (&&-l (inB e) _ h2) q i)
       ; aw-nf = nf (regName r) (&&-l (nfB (regName r)) _ h3)
-      ; aw-nr = λ b → no-ret (regName r) b
       ; aw-asg = virt-in (pcVirtual pq (regName r)) _ (&&-l (not (pcVirtual pq (regName r)) || elem (regName r) asg) _ h4)
       ; aw-w = λ q _ e → wid (pcRegAt pq (regName r)) r (&&-r (not (pcVirtual pq (regName r)) || elem (regName r) asg) _ h4) q e }
       where

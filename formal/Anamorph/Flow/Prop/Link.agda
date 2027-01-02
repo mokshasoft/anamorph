@@ -268,7 +268,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
   -- (its records are made again in each: Calls.checks).
 
   module Typing (pq : PropCfg) (FO : FloatsOK cfg F) (pm : pcMachine pq ≡ lcMachine cfg) where
-    open Rels cfg pq F RF₀ using (NoRet; FlagW)
+    open Rels cfg pq F RF₀ using (FlagW)
     open PropValues cfg pq F RF₀ FO pm using (Input)
 
     record TypedW (e : Expr) : Set where
@@ -284,7 +284,6 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
         aw-ty    : e ∶ regW r
         aw-input : Input e
         aw-nf    : Fresh (regName r) → ⊥
-        aw-nr    : NoRet (regName r)
         aw-asg   : pcVirtual pq (regName r) ≡ True → elem (regName r) asg ≡ True
         aw-w     : FlagW (regName r) r
     open AssignW public
@@ -330,7 +329,6 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     (FK0 : Copy.FreshOK cfg pq F (RFof t) (P₀.callsAt 0 t))
     (n-reg : ∀ n r → pcRegAt pq n ≡ HM.Just r → regName r ≡ n)
     (n-rnf : ∀ n r → pcRegAt pq n ≡ HM.Just r → Fresh n → ⊥)
-    (n-rnr : ∀ n r → pcRegAt pq n ≡ HM.Just r → Rels.NoRet cfg pq F (RFof t) n)
     -- the convention's clobbers, as the model has them
     (clobEq  : ∀ c → pcClobbers pq c ≡ lcClobbers cfg c)
     (clobNF  : ∀ c x m → elem x (lcClobbers cfg c) ≡ True → m ∈N lcOverlaps cfg x → Fresh m → ⊥)
@@ -364,8 +362,6 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       { fresh-virtual = Copy.fresh-virtual FK0
       ; fresh-own     = Copy.fresh-own FK0
       ; flag-inj      = Copy.flag-inj FK0
-      ; flag-was      = Copy.flag-was FK0
-      ; flag-ret      = Copy.flag-ret FK0
       ; touched-flag  = Copy.touched-flag FK0
       ; touched-fresh = Copy.touched-fresh FK0
       ; kept-name     = Copy.kept-name FK0
@@ -373,8 +369,8 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       ; reg-fit       = Copy.reg-fit FK0 }
 
     module Rq = Rels cfg pq F (RFof t)
-    module S = Stmts cfg pq F (RFof t) Wd Wd′ FK FO pm (Splits.splits-ok cfg pq F (RFof t) LKq n-reg n-rnf n-rnr (Copy.reg-fit FK)) LKq
-    module T = PT.Theorem cfg pq F (RFof t) Wd Wd′ FK FO pm LKq n-reg n-rnf n-rnr
+    module S = Stmts cfg pq F (RFof t) Wd Wd′ FK FO pm (Splits.splits-ok cfg pq F (RFof t) LKq n-reg n-rnf (Copy.reg-fit FK)) LKq
+    module T = PT.Theorem cfg pq F (RFof t) Wd Wd′ FK FO pm LKq n-reg n-rnf
     open Typing pq FO pm
 
     -- What a call may change: what its convention clobbers, or its results.
@@ -486,7 +482,6 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
       ; c-cut   = λ AN sm rsame ok₂ k′ → CC (call-p AN sm rsame ok₂) k′
       ; c-reg   = n-reg
       ; c-rnf   = n-rnf
-      ; c-rnr   = n-rnr
       ; c-mode  = mode-at
       ; c-fresh = λ c rs n RO fr → fresh-b c rs n RO fr (elem n (changedOf pq c rs)) refl
       ; c-sigs  = sigsNV }
@@ -498,7 +493,7 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     typed-at t = record { t-w = tw-w t ; t-ty = tw-ty t ; t-input = tw-input t }
 
     stmt-at : ∀ asg s → StmtW asg s → S.StmtIn asg s
-    stmt-at asg (Assign r e) a = record { a-ty = aw-ty a ; a-input = aw-input a ; a-nf = aw-nf a ; a-nr = aw-nr a ; a-asg = aw-asg a ; a-w = aw-w a }
+    stmt-at asg (Assign r e) a = record { a-ty = aw-ty a ; a-input = aw-input a ; a-nf = aw-nf a ; a-asg = aw-asg a ; a-w = aw-w a }
     stmt-at asg (Store a e) (ta , te) = typed-at ta , typed-at te
     stmt-at asg (Call t c args rs) (tt′ , ta , ro , an , ra) =
       typed-at tt′ , (λ e i → typed-at (ta e i)) , ro , an , record { ra-ch = proj₁ ra ; ra-modes = proj₂ ra }
@@ -536,7 +531,6 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     bind-eq {σ = σ} {τ} n v r eq i mi refl = record
       { b-key = refl
       ; b-nf  = λ fr → n-rnf n r eq (subst Fresh (n-reg n r eq) fr)
-      ; b-nr  = subst (Rq.NoRet) (sym (n-reg n r eq)) (n-rnr n r eq)
       ; b-ty  = cnst-t (regW r) v
       ; b-w   = λ q _ rq → cong regW (hjust-inj (trans (sym (trans (cong (pcRegAt pq) (n-reg n r eq)) eq)) rq))
       ; b-val = trans (cnst-ev (Rq.hyb σ τ) (regW r) v) (sym (cong just (mi r _ (modesAt n v r i eq))))
@@ -677,7 +671,6 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     (FK0 : ∀ t → Copy.FreshOK cfg pc F (RFof t) (P₀.callsAt 0 t)) (FK0′ : ∀ t → Copy.FreshOK cfg (modesReal pc) F (RFof t) (P₀.callsAt 0 t))
     (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
     (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Fresh n → ⊥)
-    (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF₀ n)
     (clobEq  : ∀ c → pcClobbers pc c ≡ lcClobbers cfg c)
     (clobNF  : ∀ c x m → elem x (lcClobbers cfg c) ≡ True → m ∈N lcOverlaps cfg x → Fresh m → ⊥)
     (virtClob : ∀ c x m → elem x (lcClobbers cfg c) ≡ True → m ∈N lcOverlaps cfg x → pcVirtual pc m ≡ True → P₀.clobB c m ≡ True)
@@ -703,10 +696,10 @@ module PropLink (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFi
     -- (Calls' functions applied, not Calls: an application of it would
     -- copy every module it applies.)
     sim₁ = λ k t (CS : CallsSim k t) (CC : CallsCut k t) →
-      Calls.sim-all pc FO pm LK t (FK0 t) n-reg n-rnf n-rnr clobEq clobNF virtClob spNVq sp0NVq sigsNV modesAt
+      Calls.sim-all pc FO pm LK t (FK0 t) n-reg n-rnf clobEq clobNF virtClob spNVq sp0NVq sigsNV modesAt
                     (λ k′ h → h) (λ k′ → refl) k CS CC
     sim₂ = λ k t (CS : CallsSim k t) (CC : CallsCut k t) →
-      Calls.sim-all pc′ FO pm LK′ t (FK0′ t) n-reg n-rnf n-rnr clobEq clobNF (λ c x m xi o v → virtClob c x m xi o (virtT′ m v)) (virt′ _ spNVq) (virt′ _ sp0NVq)
+      Calls.sim-all pc′ FO pm LK′ t (FK0′ t) n-reg n-rnf clobEq clobNF (λ c x m xi o v → virtClob c x m xi o (virtT′ m v)) (virt′ _ spNVq) (virt′ _ sp0NVq)
                     (λ tv ps p e i → virt′ (regName p) (proj₁ (sigsNV tv ps p e i)) , proj₂ (sigsNV tv ps p e i)) modesAt
                     kept′ (λ k′ → refl) k CS CC
 

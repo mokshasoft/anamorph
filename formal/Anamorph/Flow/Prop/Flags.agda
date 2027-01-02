@@ -30,6 +30,7 @@ open import Anamorph.Flow.Sem
 open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop renaming (subst to substE)
+open import Anamorph.Flow.Prop.Apart using (flag-ret; flag-was; was-ret)
 open import Anamorph.Flow.Prop.Subst
 open import Anamorph.Flow.Prop.Rel
 open import Anamorph.Flow.Prop.Copy
@@ -425,7 +426,7 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
            (λ k kf c → copy-w′ x r (snd sa) k kf xk cp c)
 
     writeVar-step : ∀ (x r : Reg) (e : Expr) (sa : State) → Fresh (regName x) → regW x ≡ regW r → (Fresh (regName r) → HP.⊥)
-                  → NoRet (regName r) → (∀ k → regName x ≡ retName k → HP.⊥)
+                  → (∀ k → regName x ≡ retName k → HP.⊥)
                   → (∀ {asg σ₁ σ₂} → Keeps asg (snd sa) σ₁ σ₂ → ev (hyb σ₁ σ₂) e ≡ ev σ₁ (RegE r))
                   → (∀ {asg σ₁ σ₂} → Keeps asg (snd sa) σ₁ σ₂ → FlagW (regName r) r)
                   → (∀ j → keptFlag pc j ≡ True → flagVar j ≡ regName x → j ≡ regName r)
@@ -434,9 +435,9 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
                   → (∀ {asg σ₁ σ₂} → Keeps asg (snd sa) σ₁ σ₂ → pcVirtual pc (regName r) ≡ True → lookupNM (regName r) (snd sa) ≡ HM.Nothing → HP.⊥)
                   → (∀ {asg σ₁ σ₂} → Keeps asg (snd sa) σ₁ σ₂ → Fits x × Fits r)
                   → Step sa (writeVar pc x r e sa)
-    writeVar-step x r e sa fx wx nr nr′ nret hv rw xk cp rk ft K O =
+    writeVar-step x r e sa fx wx nr nret hv rw xk cp rk ft K O =
       writeVar-grew x r e sa (WV.D-nil x r e sa K O) fx xk (cp K) (WV.dn x r e sa K O) (rk K)
-        (WriteVar.ok FK K x r e fx wx (hyb-same K e (WV.ce x r e sa K O nret)) (hv K) nr nr′
+        (WriteVar.ok FK K x r e fx wx (hyb-same K e (WV.ce x r e sa K O nret)) (hv K) nr
            (var-in (rw K) xk (WV.dn x r e sa K O)) (proj₁ (ft K)) (proj₂ (ft K)))
 
   -- -------------------------------------------------------------------------
@@ -465,11 +466,10 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
       sub-step (sym (if-T u))
         (writeVar-step FK (wasReg (bReg b)) (bReg b) (bVal b) sa (regName (bReg b) , inj₂ (inj₁ refl)) refl
            (subst (λ z → Fresh z → HP.⊥) (sym (b-key (r-look K j b eq))) (b-nf (r-look K j b eq)))
-           (subst NoRet (sym (b-key (r-look K j b eq))) (b-nr (r-look K j b eq)))
-           (λ k → proj₂ (subst NoRet (sym (b-key (r-look K j b eq))) (b-nr (r-look K j b eq)) k))
+           (was-ret (regName (bReg b)))
            (λ K′ → b-val (r-look K′ j b eq))
            (λ K′ → subst (λ z → FlagW z (bReg b)) (sym (b-key (r-look K′ j b eq))) (b-w (r-look K′ j b eq)))
-           (λ k kf e → magic (flag-was FK k (regName (bReg b)) kf e))
+           (λ k kf e → magic (flag-was k (regName (bReg b)) e))
            (λ K′ kf c → magic (not-copy sa j b eq u (b-key (r-look K′ j b eq)) c))
            (λ K′ v n → nothing-just′ (trans (sym n) (trans (cong (λ z → lookupNM z (snd sa)) (b-key (r-look K′ j b eq))) eq)))
            (λ K′ → proj₁ (fresh-fit FK (bReg b) (b-fit (r-look K′ j b eq))
@@ -485,14 +485,14 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
     save-step sa j = saveAt-step sa j (lookupNM j (snd sa)) refl
 
     -- The copy, once the flags before it are done: what the flag is bound to now.
-    copyDone-step : ∀ (b : Bind) (sa : State) → (Fresh (regName (bReg b)) → HP.⊥) → NoRet (regName (bReg b))
+    copyDone-step : ∀ (b : Bind) (sa : State) → (Fresh (regName (bReg b)) → HP.⊥)
                   → FlagW (regName (bReg b)) (bReg b)
                   → (pcVirtual pc (regName (bReg b)) ≡ True → lookupNM (regName (bReg b)) (snd sa) ≡ HM.Nothing → HP.⊥)
                   → Fits (bReg b)
                   → Step sa (copyDone pc (flagReg (bReg b)) b sa)
-    copyDone-step b sa nr nr′ rw bd fb =
+    copyDone-step b sa nr rw bd fb =
       writeVar-step FK (flagReg (bReg b)) (bReg b) (fromMaybe (RegE (bReg b)) (lookupE (bReg b) (snd sa))) sa
-        (regName (bReg b) , inj₁ refl) refl nr nr′ (λ k → proj₁ (nr′ k))
+        (regName (bReg b) , inj₁ refl) refl nr (flag-ret (regName (bReg b)))
         (λ K → p-v (pt K (bReg b) nr)) (λ K → rw)
         (λ k kf e → flag-inj FK k (regName (bReg b)) kf e) (λ K kf c → refl) (λ K → bd)
         (λ K → proj₁ (proj₂ (fresh-fit FK (bReg b) fb nr)) , fb)
@@ -520,26 +520,25 @@ module Flags (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
       copyIf-step f busy sa k b eq (inj₁ c) {asg} {σ₁} {σ₂} K O =
         sub-step (sym (if-T c))
           (copied f busy sa k b (subst (λ z → Fresh z → HP.⊥) (sym (b-key (r-look K k b eq))) (b-nf (r-look K k b eq)))
-                                (subst NoRet (sym (b-key (r-look K k b eq))) (b-nr (r-look K k b eq)))
                                 (subst (λ z → FlagW z (bReg b)) (sym (b-key (r-look K k b eq))) (b-w (r-look K k b eq)))
                                 (trans (cong (λ z → lookupNM z (snd sa)) (b-key (r-look K k b eq))) eq) (b-fit (r-look K k b eq)))
           K O
 
       -- The flags that read its variable first, then the copy.
       copied : ∀ (f : Fuel) (busy : List String) (sa : State) (k : String) (b : Bind) → (Fresh (regName (bReg b)) → HP.⊥)
-             → NoRet (regName (bReg b)) → FlagW (regName (bReg b)) (bReg b) → lookupNM (regName (bReg b)) (snd sa) ≡ HM.Just b → Fits (bReg b)
+             → FlagW (regName (bReg b)) (bReg b) → lookupNM (regName (bReg b)) (snd sa) ≡ HM.Just b → Fits (bReg b)
              → Step sa (copyDone pc (flagReg (bReg b)) b (foldl (before pc f busy k) sa (depsOf k (flagReg (bReg b)) (snd sa))))
-      copied f busy sa k b nr nr′ rw eqk fb {asg} K O =
-        copied-c b sa (foldl (before pc f busy k) sa (depsOf k (flagReg (bReg b)) (snd sa))) nr nr′ rw eqk fb
+      copied f busy sa k b nr rw eqk fb {asg} K O =
+        copied-c b sa (foldl (before pc f busy k) sa (depsOf k (flagReg (bReg b)) (snd sa))) nr rw eqk fb
           (befores-step f busy k sa (depsOf k (flagReg (bReg b)) (snd sa)) K
              (out-suf {asg} (copyDone-suf pc (flagReg (bReg b)) b (foldl (before pc f busy k) sa (depsOf k (flagReg (bReg b)) (snd sa)))) O))
           O
 
-      copied-c : ∀ (b : Bind) (sa sb : State) → (Fresh (regName (bReg b)) → HP.⊥) → NoRet (regName (bReg b)) → FlagW (regName (bReg b)) (bReg b)
+      copied-c : ∀ (b : Bind) (sa sb : State) → (Fresh (regName (bReg b)) → HP.⊥) → FlagW (regName (bReg b)) (bReg b)
                → lookupNM (regName (bReg b)) (snd sa) ≡ HM.Just b → Fits (bReg b) → ∀ {asg σ₁ σ₂} → (g : Grew asg σ₁ σ₂ sa sb)
                → OutOK asg (fst (copyDone pc (flagReg (bReg b)) b sb)) → Grew asg σ₁ σ₂ sa (copyDone pc (flagReg (bReg b)) b sb)
-      copied-c b sa sb nr nr′ rw eqk fb g O =
-        step-trans′ g (copyDone-step b sb nr nr′ rw (bound-after g (regName (bReg b)) b eqk) fb (kept g) O)
+      copied-c b sa sb nr rw eqk fb g O =
+        step-trans′ g (copyDone-step b sb nr rw (bound-after g (regName (bReg b)) b eqk) fb (kept g) O)
 
       before-step : ∀ (f : Fuel) (busy : List String) (k : String) (sa : State) (j : String) → Step sa (before pc f busy k sa j)
       before-step f busy k sa j = beforeIf-step f busy k sa j (bool (elem j busy))

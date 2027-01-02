@@ -39,6 +39,7 @@ open import Anamorph.Flow.Sem.Laws using (callVals-cong; module RunL; storeAt-sa
 open import Anamorph.Flow.Sem.Ends using (SameMem)
 open import Anamorph.Flow.Sem.Eval
 open import Anamorph.Flow.Prop renaming (subst to substE)
+open import Anamorph.Flow.Prop.Apart using (flag-ret)
 open import Anamorph.Flow.Prop.Subst
 open import Anamorph.Flow.Prop.Rel
 open import Anamorph.Flow.Prop.Copy
@@ -203,7 +204,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
   open Run cfg F RF Wd
   module O = Run cfg F RF Wd′
   open Flags cfg pc F RF Wd′
-  open Copy cfg pc F RF Wd′ using (module WriteVar; reg-fit; fresh-fit; other; VarOK; kept-virtual; var-in; kept-name; flag-ret)
+  open Copy cfg pc F RF Wd′ using (module WriteVar; reg-fit; fresh-fit; other; VarOK; kept-virtual; var-in; kept-name)
   open PropValues cfg pc F RF FO pm
   open Assign cfg pc F RF Wd′ FK FO pm SP LK
   open Keep cfg pc F RF Wd′ FK FO pm
@@ -257,7 +258,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
 
     nomem-bind′ : ∀ k b → Has k b (noMem (snd st1)) → BindOK k b σ₁ σ₂ → BindOK k b (stored σ₁ e x v) σ₂′
     nomem-bind′ k b hb B =
-      bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
+      bind-ok (b-key B) (b-nf B) (b-ty B) (b-w B)
         (trans (NoMem.eval-nomem F (hyb (stored σ₁ e x v) σ₂′) (hyb σ₁ σ₂) (λ n → refl) (bVal b)
                   (not-T (in-filter-pass nomem-q (HT._,_ k b) (snd st1) hb)))
                (b-val B)) (b-fit B)
@@ -368,7 +369,6 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
       c-reg  : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n
       -- the model's registers: not names propagation makes
       c-rnf  : ∀ n r → pcRegAt pc n ≡ HM.Just r → Fresh n → HP.⊥
-      c-rnr  : ∀ n r → pcRegAt pc n ≡ HM.Just r → NoRet n
       c-mode : ∀ n v r {tv gs avs c σ σ′ e} → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r
              → elem n (pcClobbers pc c) ≡ True → done Wd tv gs avs c σ σ′ e → ev σ′ (RegE r) ≡ ev σ′ (cnst (regW r) v)
       -- a call changes no name propagation makes
@@ -538,7 +538,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
 
     surv-ok′ : ∀ k b → survive ch k b ≡ True → BindOK k b σ₁ σ₂ → BindOK k b σ₁′ σ₂′
     surv-ok′ k b s B =
-      bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
+      bind-ok (b-key B) (b-nf B) (b-ty B) (b-w B)
         (trans (NoMem.eval-nomem F (hyb σ₁′ σ₂′) (st (regs (hyb σ₁′ σ₂′)) (bytes (hyb σ₁ σ₂))) (λ n → refl) (bVal b)
                   (not-T (HT.fst (&&-T (HT.snd (&&-T {not (elem k ch)} s))))))
           (trans (eval-same F (st (regs (hyb σ₁′ σ₂′)) (bytes (hyb σ₁ σ₂))) (hyb σ₁ σ₂) (λ a → refl) (bVal b)
@@ -558,7 +558,7 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
     mode-one : ∀ k b n v r → In (HT._,_ n v) (pcModesAtCalls pc) → pcRegAt pc n ≡ HM.Just r → elem k (pcClobbers pc c) ≡ True
              → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (cnst (regW r) v)) → BindOK k b σ₁′ σ₂′
     mode-one .(regName r) .(MkBind r (cnst (regW r) v)) n v r i eq cl refl =
-      bind-ok refl (λ f → c-rnf CO n r eq (subst Fresh (c-reg CO n r eq) f)) (subst NoRet (sym (c-reg CO n r eq)) (c-rnr CO n r eq)) (cnst-t (regW r) v)
+      bind-ok refl (λ f → c-rnf CO n r eq (subst Fresh (c-reg CO n r eq) f)) (cnst-t (regW r) v)
         (λ q kf pq → cong regW (hjust-inj (trans (sym (subst (λ z → pcRegAt pc z ≡ HM.Just r) (sym (c-reg CO n r eq)) eq)) pq)))
         (sym (trans (cong (λ z → just (mod2 (bits (regW r)) z)) (modeA n v r i eq)) (c-mode CO n v r i eq (subst (λ z → elem z (pcClobbers pc c) ≡ True) (c-reg CO n r eq) cl) d₁)))
         (reg-fit FK n r eq)
@@ -654,7 +654,6 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
     field
       ri-ch : elem (regName r) ch ≡ True
       ri-nf : Fresh (regName r) → HP.⊥
-      ri-nr : NoRet (regName r)
       ri-at : pcRegAt pc (regName r) ≡ HM.Just r
       ri-kf : keptFlag pc (regName r) ≡ True
   open RetIn public
@@ -721,9 +720,9 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
            (cong (λ z → just (mod2 (bits (regW r)) z))
                  (trans (hyb-at σc (regName r) (S (regName r) (ri-ch I) (ri-nf I)) (bool (pcVirtual pc (regName r))))
                         (sym (S (regName r) (ri-ch I) (ri-nf I)))))
-           (ri-nf I) (ri-nr I)
+           (ri-nf I)
            (var-in (λ q kf pq → cong regW (hjust-inj (trans (sym (ri-at I)) pq)))
-                   (λ j kf e → magic (flag-ret FK j (regName r) kf e))
+                   (λ j kf e → magic (flag-ret j (regName r) e))
                    (WV.dn FK (retReg r) r (RegE r) sa K O))
            (proj₂ (proj₂ (fresh-fit FK r (reg-fit FK (regName r) r (ri-at I)) (ri-nf I)))) (reg-fit FK (regName r) r (ri-at I)))
 
@@ -777,7 +776,6 @@ module Stmts (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
   ret-in′ CO ch r (k , i , kf , eq) =
     ret-in-c (subst (λ z → elem z ch ≡ True) (sym (c-reg CO k r eq)) (in-elem k ch i))
              (λ f → c-rnf CO k r eq (subst Fresh (c-reg CO k r eq) f))
-             (subst NoRet (sym (c-reg CO k r eq)) (c-rnr CO k r eq))
              (subst (λ z → pcRegAt pc z ≡ HM.Just r) (sym (c-reg CO k r eq)) eq)
              (subst (λ z → keptFlag pc z ≡ True) (sym (c-reg CO k r eq)) kf)
 

@@ -124,7 +124,6 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
       FK0′     : ∀ t → Copy.FreshOK cfg (modesReal pc) F (RFof t) (Prog.callsAt cfg F RFof P E progP 0 t)
       n-reg    : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n
       n-rnf    : ∀ n r → pcRegAt pc n ≡ HM.Just r → NF n
-      n-rnr    : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F (RFof 0) n
       clobEq   : ∀ c → pcClobbers pc c ≡ lcClobbers cfg c
       clobNF   : ∀ c x m → elem x (lcClobbers cfg c) ≡ True → m ∈N lcOverlaps cfg x → NF m
       virtClob : ∀ c x m → elem x (lcClobbers cfg c) ≡ True → m ∈N lcOverlaps cfg x → pcVirtual pc m ≡ True → Prog.clobB cfg F RFof P E progP c m ≡ True
@@ -137,7 +136,7 @@ module _ (cfg : LiveCfg) {cp : ℕ} (F : Floats cp) (RFof : ℕ → RegFile cfg)
   module PropStage (pp : PropPrem) where
     open PropPrem pp
     module L = PropLink cfg F RFof P E progP progQ pc selfPart flags flagsAll freshOwn flagInj flagFit spNF linkNF modesNF allNF spAll spNV
-    module Fn = L.Fun FO pm LK LK′ FK0 FK0′ n-reg n-rnf n-rnr clobEq clobNF virtClob spNVq sp0NVq sigsNV modesAt pvirt
+    module Fn = L.Fun FO pm LK LK′ FK0 FK0′ n-reg n-rnf clobEq clobNF virtClob spNVq sp0NVq sigsNV modesAt pvirt
 
     -- each function's code checked, its returns real registers
     FnsOK : Set

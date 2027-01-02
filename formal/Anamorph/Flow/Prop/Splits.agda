@@ -123,7 +123,6 @@ look-in h (HT._,_ k v ∷ xs) e = look-c h k v xs (look-in h xs) (h == k) refl e
 module Splits (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegFile cfg) (LK : Links cfg pc)
               (n-reg : ∀ n r → pcRegAt pc n ≡ HM.Just r → regName r ≡ n)
               (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg pc F RF n → HP.⊥)
-              (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n)
               (n-fit : ∀ n r → pcRegAt pc n ≡ HM.Just r → RegFile.Fits RF r) where
   open RegFile RF renaming (halves to halves-law)
   open Rels cfg pc F RF
@@ -141,7 +140,7 @@ module Splits (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Re
             → mod2 (bits (regW r)) c ≡ mod2 (bits (regW r)) (regs σ₁ n)
             → ∀ k b → In (HT._,_ k b) (HT._,_ n (MkBind r (cnst (regW r) c)) ∷ []) → BindOK k b σ₁ σ₂
   const-one {σ₁} {σ₂} n c r e V .n .(MkBind r (cnst (regW r) c)) in-here =
-    bind-ok (n-reg n r e) (n-rnf n r e) (n-rnr n r e) (cnst-t (regW r) c)
+    bind-ok (n-reg n r e) (n-rnf n r e) (cnst-t (regW r) c)
             (λ q kf pq → cong regW (hjust-inj (trans (sym e) pq))) (const-val {σ₁} {σ₂} n c r (n-reg n r e) V) (n-fit n r e)
   const-one n c r e V k b (in-there ())
 

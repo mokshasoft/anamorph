@@ -129,7 +129,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
   out-bind : ∀ {σ₁ σa σb : St} (S : List String) (k : String) (b : Bind) → (∀ n → (In n S → HP.⊥) → regs σb n ≡ regs σa n)
            → SameMem σb σa → outQ S (HT._,_ k b) ≡ True → BindOK k b σ₁ σa → BindOK k b σ₁ σb
   out-bind {σ₁} {σa} {σb} S k b fr mem q B =
-    bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
+    bind-ok (b-key B) (b-nf B) (b-ty B) (b-w B)
       (trans (eval-same F (hyb σ₁ σb) (hyb σ₁ σa) mem (bVal b)
                 (λ n t → hyb-fr′ σ₁ σa σb n (fr n (unread S k b n q (regs-in (bVal b) n t))) (bool (pcVirtual pc n))))
              (b-val B)) (b-fit B)
@@ -179,7 +179,7 @@ module BlockSim (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : 
             → Σ Reg (λ q → pcRegAt pc (regName r) ≡ HM.Just q × regW r ≡ regW q)
             → BindOK (regName r) (MkBind r (RegE (flagReg r))) σ₁ σ₂
   flag-bind CO {σ₁} {σ₂} I r kf (q , pq , w) =
-    bind-ok refl (c-rnf CO (regName r) q pq) (c-rnr CO (regName r) q pq) tReg
+    bind-ok refl (c-rnf CO (regName r) q pq) tReg
       (λ q′ kf′ pq′ → trans w (cong regW (hjust-inj (trans (sym pq) pq′))))
       (cong just (trans (cong (mod2 (bits (regW r))) (if-F (fresh-virtual FK (flagVar (regName r)) (regName r , inj₁ refl))))
                         (subst (λ x → mod2 (bits x) (regs σ₂ (flagVar (regName r))) ≡ mod2 (bits x) (regs σ₁ (regName r)))

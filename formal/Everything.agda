@@ -37,6 +37,7 @@ import Anamorph.Prim.Names
 import Anamorph.IR.Stmt
 import Anamorph.Flow.Live
 import Anamorph.Prim.Names.Member
+import Anamorph.Flow.Prop.Apart
 import Anamorph.Flow.Target
 import Anamorph.Flow.Sem.Laws
 import Anamorph.Flow.Sem.Prog.Laws

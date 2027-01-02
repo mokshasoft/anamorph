@@ -40,24 +40,22 @@ module Modes (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : Reg
              -- the model as it is
              (FK : Copy.FreshOK cfg pc F RF Wd′) (LK : Links cfg pc)
              (n-rnf : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg pc F RF n → HP.⊥)
-             (n-rnr : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg pc F RF n)
              -- the model with its modes real registers
              (FK′ : Copy.FreshOK cfg (modesReal pc) F RF Wd′) (LK′ : Links cfg (modesReal pc))
-             (n-rnf′ : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg (modesReal pc) F RF n → HP.⊥)
-             (n-rnr′ : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.NoRet cfg (modesReal pc) F RF n) where
+             (n-rnf′ : ∀ n r → pcRegAt pc n ≡ HM.Just r → Rels.Fresh cfg (modesReal pc) F RF n → HP.⊥) where
 
   private
     pc′ : PropCfg
     pc′ = modesReal pc
 
-  module T  = Theorem cfg pc F RF Wd Wd′ FK FO pm LK n-reg n-rnf n-rnr
-  module T′ = Theorem cfg pc′ F RF Wd Wd′ FK′ FO pm LK′ n-reg n-rnf′ n-rnr′
+  module T  = Theorem cfg pc F RF Wd Wd′ FK FO pm LK n-reg n-rnf
+  module T′ = Theorem cfg pc′ F RF Wd Wd′ FK′ FO pm LK′ n-reg n-rnf′
   module R  = Rels cfg pc F RF
   module R′ = Rels cfg pc′ F RF
-  module B  = BlockSim cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr (Copy.reg-fit FK)) LK
-  module B′ = BlockSim cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′ (Copy.reg-fit FK′)) LK′
-  module S  = Stmts cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf n-rnr (Copy.reg-fit FK)) LK
-  module S′ = Stmts cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ n-rnr′ (Copy.reg-fit FK′)) LK′
+  module B  = BlockSim cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf (Copy.reg-fit FK)) LK
+  module B′ = BlockSim cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ (Copy.reg-fit FK′)) LK′
+  module S  = Stmts cfg pc F RF Wd Wd′ FK FO pm (Splits.splits-ok cfg pc F RF LK n-reg n-rnf (Copy.reg-fit FK)) LK
+  module S′ = Stmts cfg pc′ F RF Wd Wd′ FK′ FO pm (Splits.splits-ok cfg pc′ F RF LK′ n-reg n-rnf′ (Copy.reg-fit FK′)) LK′
   open Graph cfg F RF Wd using (Runs)
   module OG = Graph cfg F RF Wd′
 

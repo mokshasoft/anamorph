@@ -7,9 +7,7 @@
 -- statements typed, each assignment to a register of its model's width,
 -- and no name in it one propagation makes), by a check that runs: where
 -- `fnB` passes the blocks in both of propagation's configurations, the
--- premise holds (`fnB-ok`). The premises about the names propagation
--- makes that hold of every configuration are proved here too (`no-ret`,
--- `flag-was`, `flag-ret`): what it makes ends in `_`, `_was` or `_ret`.
+-- premise holds (`fnB-ok`).
 module Anamorph.Flow.Prop.FnB where
 
 open import Haskell.Prelude hiding (Eq; _>>=_; foldr; Maybe; Just; Nothing; _,_; _×_; _×_×_; _,_,_; _<_; _+_; _-_; ⊥; ⊤; tt)
@@ -26,46 +24,6 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Simplify.Typing using (&&-l; &&-r)
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names.Member using (In; in-here; in-there)
-
--- ---------------------------------------------------------------------------
--- The names propagation makes, by their last letter
-
-lastC : Char → String → Char
-lastC d []       = d
-lastC d (c ∷ cs) = lastC c cs
-
-last-++ : ∀ d xs c cs → lastC d (xs ++ (c ∷ cs)) ≡ lastC c cs
-last-++ d []       c cs = refl
-last-++ d (x ∷ xs) c cs = last-++ x xs c cs
-
-flag-last : ∀ n → lastC ' ' (flagVar n) ≡ '_'
-flag-last n = last-++ ' ' (map (λ c → if c == '.' then '_' else c) n) '_' []
-
-was-last : ∀ n → lastC ' ' (flagVar n ++ "_was") ≡ 's'
-was-last n = last-++ ' ' (flagVar n) '_' ('w' ∷ 'a' ∷ 's' ∷ [])
-
-ret-last : ∀ n → lastC ' ' (retName n) ≡ 't'
-ret-last n = last-++ ' ' (flagVar n) '_' ('r' ∷ 'e' ∷ 't' ∷ [])
-
-_≢ᶜ_ : Char → Char → Set
-a ≢ᶜ b = a ≡ b → HPr.⊥
-
-apart : ∀ {a b : Char} {x y : String} → lastC ' ' x ≡ a → lastC ' ' y ≡ b → a ≢ᶜ b → x ≡ y → HPr.⊥
-apart p q n e = n (trans (sym p) (trans (cong (lastC ' ') e) q))
-
-flag-was : ∀ a b → flagVar a ≡ flagVar b ++ "_was" → HPr.⊥
-flag-was a b = apart (flag-last a) (was-last b) (λ ())
-
-flag-ret : ∀ a b → flagVar a ≡ retName b → HPr.⊥
-flag-ret a b = apart (flag-last a) (ret-last b) (λ ())
-
-was-ret : ∀ a b → flagVar a ++ "_was" ≡ retName b → HPr.⊥
-was-ret a b = apart (was-last a) (ret-last b) (λ ())
-
--- a register's copies are not where a flag is copied after a call (Rel's
--- NoRet), of every name
-no-ret : ∀ n b → (flagVar n ≡ retName b → HPr.⊥) × (flagVar n ++ "_was" ≡ retName b → HPr.⊥)
-no-ret n b = flag-ret n b , was-ret n b
 
 -- ---------------------------------------------------------------------------
 -- The check

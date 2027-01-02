@@ -54,11 +54,9 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegF
     field
       fresh-virtual : ∀ n → Fresh n → pcVirtual pc n ≡ False
       fresh-own     : ∀ n m → Fresh m → n ∈N lcOverlaps cfg m → n ≡ m
-      -- a flag's variable is its own: no other name's, nor where a value
-      -- is saved or a flag copied after a call
+      -- a flag's variable is its own: no other name's (nor where a value is
+      -- saved or a flag copied after a call: Prop.Apart)
       flag-inj      : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ flagVar b → a ≡ b
-      flag-was      : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ flagVar b ++ "_was" → ⊥
-      flag-ret      : ∀ a b → keptFlag pc a ≡ True → flagVar a ≡ retName b → ⊥
       -- a write changes a flag, or a fresh name, only if it is the one written
       touched-flag  : ∀ k n → keptFlag pc k ≡ True → elem k (touched pc n) ≡ True → k ≡ n
       touched-fresh : ∀ m n → Fresh m → elem m (touched pc n) ≡ True → m ≡ n
@@ -144,7 +142,7 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegF
     module WriteVar {P : String → Set} {asg : List String} {env : Env} {σ₁ σ₂ : St} (K : Keeps′ P asg env σ₁ σ₂) (x r : Reg) (e : Expr)
              (fx : Fresh (regName x)) (wx : regW x ≡ regW r) (se : ev σ₂ e ≡ ev (hyb σ₁ σ₂) e)
              (hv : ev (hyb σ₁ σ₂) e ≡ ev σ₁ (RegE r))
-             (nr : Fresh (regName r) → ⊥) (nr′ : NoRet (regName r)) (VI : VarIn env x r) (fit : Fits x) (fr : Fits r) where
+             (nr : Fresh (regName r) → ⊥) (VI : VarIn env x r) (fit : Fits x) (fr : Fits r) where
       open VarIn VI
 
       v : ℕ
@@ -167,11 +165,11 @@ module Copy (cfg : LiveCfg) (pc : PropCfg) {cp : ℕ} (F : Floats cp) (RF : RegF
                                  (write-read x v (regs σ₂) (r-ok₂ K) fit lt))
 
       new-bind : ∀ k b → HT._,_ k b ≡ HT._,_ (regName r) (MkBind r (RegE x)) → BindOK k b σ₁ σ₂′
-      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr nr′ (subst (RegE x ∶_) wx tReg) rw new-val fr
+      new-bind .(regName r) .(MkBind r (RegE x)) refl = bind-ok refl nr (subst (RegE x ∶_) wx tReg) rw new-val fr
 
       old-bind′ : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂ → BindOK k b σ₁ σ₂′
       old-bind′ k b h B =
-        bind-ok (b-key B) (b-nf B) (b-nr B) (b-ty B) (b-w B)
+        bind-ok (b-key B) (b-nf B) (b-ty B) (b-w B)
                 (trans (keeps-value x v σ₁ σ₂ (bVal b) fx (not-T (in-filter-pass q (HT._,_ k b) env h))) (b-val B)) (b-fit B)
 
       old-bind : ∀ k b → Has k b (fenv x env) → BindOK k b σ₁ σ₂′
