@@ -19,7 +19,7 @@ module Told
 
 import           Data.Bits (complementBit)
 import           Data.Char (isDigit, isSpace)
-import           Data.List (isInfixOf, isPrefixOf, nub, stripPrefix)
+import           Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, stripPrefix)
 import           Data.Maybe (mapMaybe)
 import           Data.Word (Word16, Word64)
 import           Disasm.Core
@@ -34,6 +34,7 @@ import           Disasm.Core
   )
 import qualified Disasm.IR.Typed as T
 import           Disasm.Registry (registry)
+import           Numeric (readHex)
 import           Test.Tasty (TestTree, adjustOption, testGroup)
 import           Test.Tasty.QuickCheck
   ( Gen
@@ -150,9 +151,25 @@ excused isa nothing a b = case isa of
   -- of none; a packet that writes a register twice is none; which way a jump
   -- goes is a hint
   "Hexagon" -> all (isPrefixOf "immext(" . dropWhile isSpace . last . pieces) [a, b] || any twice [a, b] || on (replace "jump:nt" "jump:t")
+  _ | isa `elem` ["RV32", "RV64"] ->
+       -- a result in x0, and the other hints
+       nothing
+       -- 0 and the register that is always 0
+    || on (\t -> (filter (/= 'i') (mnemonic t), replace ", zero" ", 0x0" (operands t)))
+       -- the lowest bit of where a jump leads to is cleared
+    || all ("jalr" `isPrefixOf`) [a, b] && all ("(zero)" `isSuffixOf`) [a, b] && on (\t -> (takeWhile (/= ',') t, (`div` 2) <$> offset t))
+       -- a write of a control register that is only read: illegal,
+       -- whatever it was to write
+    || all ("csrr" `isPrefixOf`) [a, b] && all (readOnly . takeWhile (/= ',') . drop 2 . dropWhile (/= ',')) [a, b]
   _ -> False
   where
     on f = f a == f b
+    offset :: String -> Maybe Integer
+    offset t = case readHex (drop 1 (dropWhile (/= 'x') t)) of { [(n, _)] -> Just (if '-' `elem` t then negate n else n); _ -> Nothing }
+    -- (their numbers are 0xc00 and up)
+    readOnly t = any (`isPrefixOf` t) ["0xc", "0xd", "0xe", "0xf", "hpmcounter"]
+      || t `elem` [ "cycle", "time", "instret", "cycleh", "timeh", "instreth", "vl", "vtype", "vlenb", "hgeip", "vstopi", "scountovf", "stopi"
+                  , "mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr", "mtopi" ]
     flat = without ["cs:", "ds:", "es:", "ss:"]
     based = without ["fs:", "gs:"]
     by32 t = drop (length t - 3) t `elem` ["x20", "x40", "x60", "x80", "xa0", "xc0", "xe0"]

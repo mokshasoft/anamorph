@@ -243,6 +243,11 @@ library isa-riscv
   default-language: Haskell2010
   exposed-modules:
       Disasm.ISA.RiscV
+      Disasm.ISA.RiscV.Insn
+      Disasm.ISA.RiscV.Lift
+      Disasm.ISA.RiscV.Rows
+      Disasm.ISA.RiscV.Sem
+      Disasm.ISA.RiscV.Table
   build-depends:
       base      >=4.14 && <5
     , containers
@@ -300,6 +305,7 @@ test-suite props
   hs-source-dirs:
       test
       isa/armv7a/test
+      isa/riscv/test
   main-is:          Props.hs
   other-modules:
       CasesT
@@ -321,6 +327,7 @@ test-suite props
       Passing
       PrintC
       Regs
+      RiscvT
       Signatures
       Told
       Trees
@@ -338,6 +345,7 @@ test-suite props
     , isa-armv7a
     , isa-c28x
     , isa-hexagon
+    , isa-riscv
     , isa-thumb2
     , isa-x86
     , mtl

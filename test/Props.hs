@@ -108,6 +108,7 @@ import           NotesT (notesTests)
 import           Passing (passingTests)
 import           PrintC (printTests)
 import           Regs (regTests)
+import           RiscvT (riscvTests)
 import           Signatures (signatureTests)
 import           Test.Tasty (TestTree, adjustOption, defaultMain, testGroup)
 import           Test.Tasty.QuickCheck
@@ -186,6 +187,7 @@ partTests =
   [ printTests
   , typedTests
   , regTests
+  , riscvTests
   , toldTests
   , signatureTests
   , jumpTableTests
