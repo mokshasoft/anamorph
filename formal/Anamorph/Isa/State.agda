@@ -33,7 +33,9 @@ open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt using (Stmt)
 open import Anamorph.IR.Typing using (bits)
 open import Anamorph.Isa.Memory using (SameCells; store-ok)
-open import Anamorph.Isa.Op.Memory using (Mem; set; writeLE)
+open import Anamorph.Isa.Op.Memory using (Mem; set; writeLE; writeLE-cells)
+import Anamorph.Isa.Op.Memory as OM
+open import Anamorph.Isa.Place
 open import Anamorph.Isa.Writes
 open import Anamorph.Isa.Writes.Sound cfg F RF Wd
 import Anamorph.Prim.Names.Maps as Parts
@@ -48,18 +50,6 @@ open Run cfg F RF Wd
 -- | What a register reads.
 view : St → Reg → ℕ
 view σ r = mod2 (bits (regW r)) (regs σ (regName r))
-
--- | A register or flag of the machine: its IR register, and its value.
-record Place (S : Set) : Set where
-  constructor _reads_
-  field
-    place : Reg
-    gets  : S → ℕ
-open Place public
-
-data In {A : Set} (x : A) : List A → Set where
-  here  : ∀ {xs} → In x (x ∷ xs)
-  there : ∀ {y xs} → In x xs → In x (y ∷ xs)
 
 module _ (tmp : ℕ → W → Reg) (T : Temps tmp) where
 
@@ -106,6 +96,12 @@ module _ (tmp : ℕ → W → Reg) (T : Temps tmp) where
   cells-written (VMem w a v ∷ vs) σ {m} h (mem n e le c) = cells-written vs (st (regs σ) (storeAt cp (bits w) a v (bytes σ)))
     (λ x → trans (cong (λ k → storeAt cp k a v (bytes σ) x) e) (store-ok cp m (bytes σ) h n a v le x)) c
 
+  -- cells written, memory still holds cells
+  cells-full : ∀ {m m′} vs → OM.Cells (suc cp) m → Cells m vs m′ → OM.Cells (suc cp) m′
+  cells-full []                h ([] e)         a = subst (_< 2 ^ suc cp) (e a) (h a)
+  cells-full (VReg r v ∷ vs)   h (reg c)          = cells-full vs h c
+  cells-full (VMem w a v ∷ vs) h (mem n e le c)   = cells-full vs (writeLE-cells (suc cp) (suc n) a v _ h) c
+
   -- -------------------------------------------------------------------------
   -- The two states
 
@@ -117,6 +113,7 @@ module _ (tmp : ℕ → W → Reg) (T : Temps tmp) where
         okay  : Ok (regs σ)
         reads : ∀ p → In p rows → view σ (place p) ≡ gets p s
         holds : SameCells (memory s) (bytes σ)
+        full  : OM.Cells (suc cp) (memory s)
     open Agree public
 
     -- | What an instruction's writes have to be, from s to s′.
@@ -142,6 +139,7 @@ module _ (tmp : ℕ → W → Reg) (T : Temps tmp) where
         (λ p i → trans (cong (mod2 (bits (regW (place p)))) (Like.names r (regName (place p)) (named p i)))
                    (view-ends (place p) vs σ (okay ag) (reads ag p i) (rg p i)))
         (λ a → trans (Like.cells r a) (cells-written vs σ (holds ag) mm a))
+        (cells-full vs (full ag) mm)
 
     -- -----------------------------------------------------------------------
     -- One after another

@@ -33,10 +33,12 @@ open import Relation.Binary.PropositionalEquality using (_≡_; refl; sym; trans
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Arm.Lift
 open import Anamorph.Isa.Arm.Spec
+open import Anamorph.Isa.Arm.Table
 import Anamorph.Isa.Arm.Value as V
 import Anamorph.Isa.Build.Has as H
 open import Anamorph.Isa.Op
-open import Anamorph.Isa.State cfg F RF Wd PW using (Place; _reads_; place; gets; In; here; there; Agree)
+open import Anamorph.Isa.Place
+open import Anamorph.Isa.State cfg F RF Wd PW using (Agree)
 open import Anamorph.Isa.Writes using (Write; ToReg; ToMem; together)
 open import Anamorph.Isa.Op.Memory using (writeLE)
 import Anamorph.Isa.Op.Laws as L
@@ -45,28 +47,6 @@ open import Anamorph.Word using (bit; mod2)
 open import Anamorph.Word.Slice using (slice)
 
 open Run cfg F RF Wd
-
--- ---------------------------------------------------------------------------
--- The table
-
-rowR : Rn → Place State
-rowR n = _reads_ (core n) (λ s → reg s n)
-
-rowEQ rowCS rowMI rowVS rowHI rowLT rowLE : Place State
-rowEQ = _reads_ (ccEQ) (λ s → bit (Z (fl s)))
-rowCS = _reads_ (ccCS) (λ s → bit (C (fl s)))
-rowMI = _reads_ (ccMI) (λ s → bit (N (fl s)))
-rowVS = _reads_ (ccVS) (λ s → bit (V (fl s)))
-rowHI = _reads_ (ccHI) (λ s → bit (higherC (fl s)))
-rowLT = _reads_ (ccLT) (λ s → bit (less (fl s)))
-rowLE = _reads_ (ccLE) (λ s → bit (lessEq (fl s)))
-
-cores : List Rn
-cores = R0 ∷ R1 ∷ R2 ∷ R3 ∷ R4 ∷ R5 ∷ R6 ∷ R7 ∷ R8 ∷ R9 ∷ R10 ∷ R11 ∷ R12 ∷ SP ∷ LR ∷ []
-
-flagRows rows : List (Place State)
-flagRows = rowEQ ∷ rowCS ∷ rowMI ∷ rowVS ∷ rowHI ∷ rowLT ∷ rowLE ∷ []
-rows = map rowR cores ++ flagRows
 
 open import Anamorph.Isa.Flat cfg F RF Wd PW tmp T rows mem
 

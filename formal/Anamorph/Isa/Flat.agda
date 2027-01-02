@@ -14,7 +14,7 @@ open import Anamorph.Flow.Live using (LiveCfg; lcOverlaps)
 open import Anamorph.Flow.Sem
 open import Anamorph.Isa.Op.Memory using (Mem; writeLE)
 open import Anamorph.Isa.Part using (PartWrite)
-import Anamorph.Isa.State as St
+open import Anamorph.Isa.Place
 open import Anamorph.Isa.Writes.Sound using (Temps)
 open import Anamorph.IR.Expr
 open import Data.List.Base using (List; []; _∷_; map; _++_)
@@ -22,7 +22,7 @@ open import Data.Nat.Base as ℕ using (ℕ; suc; _+_; _*_; _≤_; _<_; _^_; z�
 
 module Anamorph.Isa.Flat (cfg : LiveCfg) {cp : _} (F : Floats cp) (RF : RegFile cfg) (Wd : World)
   (PW : PartWrite cfg RF) (tmp : ℕ → W → Reg) (T : Temps cfg F RF Wd tmp)
-  {S : Set} (rows : List (St.Place cfg F RF Wd PW S)) (memory : S → Mem) where
+  {S : Set} (rows : List (Place S)) (memory : S → Mem) where
 
 open import Data.Maybe.Base using (just)
 open import Data.Product.Base using (∃; _×_; _,_; proj₁; proj₂)

@@ -44,6 +44,9 @@ open import Anamorph.Isa.Arm.A32 using (decode)
 open import Anamorph.Isa.Arm.A32.Sound using (decode-good)
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Arm.Lift
+open import Anamorph.Isa.Arm.Table
+open import Anamorph.Isa.Arm.Words public
+open import Anamorph.Isa.Arm.Machine using (Word; word; num; cond; insn; adr; pcOf; StepA; Walk; Listed; Callees; home)
 open import Anamorph.Isa.Arm.Spec hiding (kept; Apart; back)
 open import Anamorph.Isa.Cut using (cut)
 open import Anamorph.Isa.Part using (PartWrite; part-write-whole)
@@ -53,81 +56,14 @@ import Anamorph.Prim.Names.Maps as Ix
 open import Anamorph.Prim.Names.Laws using (_∉N_; _∈N_; ∈-∷; ¬∈→∉)
 
 -- ---------------------------------------------------------------------------
--- The registers, and the temporaries
+-- The table, of these registers
 
-armRegs : List Reg
-armRegs = map core (R0 ∷ R1 ∷ R2 ∷ R3 ∷ R4 ∷ R5 ∷ R6 ∷ R7 ∷ R8 ∷ R9 ∷ R10 ∷ R11 ∷ R12 ∷ SP ∷ LR ∷ [])
-  ++ (ccEQ ∷ ccCS ∷ ccMI ∷ ccVS ∷ ccHI ∷ ccLT ∷ ccLE ∷ [])
-
-regIn : List Reg → String → Maybe Reg
-regIn []       n = Nothing
-regIn (r ∷ rs) n = if n == regName r then Just r else regIn rs n
-
-letter : W → Char
-letter W1  = 'b'
-letter W8  = 'c'
-letter W16 = 'h'
-letter W32 = 'w'
-letter W64 = 'd'
-
-marks : ℕ → String
-marks zero    = []
-marks (suc k) = '\'' ∷ marks k
-
--- | tmpw, tmpw', tmpw'', ...
-tmp : ℕ → W → Reg
-tmp k w = MkReg ('t' ∷ 'm' ∷ 'p' ∷ letter w ∷ marks k) w
-
--- | A name's width, for those that are no machine registers.
-widths : String → M.Maybe ℕ
-widths ('t' ∷ 'm' ∷ 'p' ∷ 'b' ∷ _) = M.just 1
-widths ('t' ∷ 'm' ∷ 'p' ∷ 'c' ∷ _) = M.just 8
-widths ('t' ∷ 'm' ∷ 'p' ∷ 'h' ∷ _) = M.just 16
-widths ('t' ∷ 'm' ∷ 'p' ∷ 'w' ∷ _) = M.just 32
-widths ('t' ∷ 'm' ∷ 'p' ∷ 'd' ∷ _) = M.just 64
-widths _                           = M.nothing
-
-model : ModelCfg
-model = MkModelCfg [] mach (regIn armRegs) io ioRead kept save regs mi
-
-cfg : LiveCfg
-cfg = liveCfgOf model fn
-
-RF : RegFile cfg
-RF = ModelRF.Proved.regFile cfg [] widths refl (λ n → refl) (λ n → refl) (λ n → refl)
-
-PW : PartWrite cfg RF
-PW = part-write-whole cfg [] widths refl (λ n → refl) (λ n → refl) (λ n → refl)
-
-private
-  marks-inj : ∀ j k → marks j ≡ marks k → j ≡ k
-  marks-inj zero    zero    e = refl
-  marks-inj (suc j) (suc k) e = cong suc (marks-inj j k (cong tail e))
-    where tail : String → String
-          tail []       = []
-          tail (_ ∷ cs) = cs
-
-  after4 : String → String
-  after4 (_ ∷ _ ∷ _ ∷ _ ∷ cs) = cs
-  after4 cs                   = cs
-
-  apart : ∀ j u k w → (j ≡ k → ⊥) → regName (tmp j u) ∉N (regName (tmp k w) ∷ [])
-  apart j u k w ne = ¬∈→∉ (regName (tmp j u)) (regName (tmp k w) ∷ []) (λ i → by (∈-∷ (regName (tmp j u)) (regName (tmp k w)) [] i))
-    where by : regName (tmp j u) ≡ regName (tmp k w) ⊎ regName (tmp j u) ∈N [] → HP.⊥
-          by (inj₁ e) = ⊥-elim (ne (marks-inj j k (cong after4 e)))
-          by (inj₂ ())
-
-  fits : ∀ k w → RegFile.Fits RF (tmp k w)
-  fits k W1  = refl
-  fits k W8  = refl
-  fits k W16 = refl
-  fits k W32 = refl
-  fits k W64 = refl
+open import Anamorph.Isa.Arm.Regs mach io ioRead kept save regs mi fn public
 
 T : Temps cfg F RF Wd tmp
-T = record { wide = λ k w → refl ; fit = fits ; alone = apart }
+T = record { wide = λ k w → refl ; fit = fits-tmp ; alone = apart-tmp }
 
-open import Anamorph.Isa.State cfg F RF Wd PW using (Place; place; In; here; there)
+open import Anamorph.Isa.Place
 open import Anamorph.Isa.Arm.Sound cfg F RF Wd PW tmp T
 open import Anamorph.Isa.Flat cfg F RF Wd PW tmp T rows mem using (Flat; nameP)
 open import Anamorph.Isa.Writes.Sound cfg F RF Wd using (old)
@@ -182,61 +118,18 @@ a32-ok ag a le x {c} {i} e l = arm-ok ag le c i (decode-good x e) l
 
 open import Anamorph.Flow.Sem.Graph
 open Graph cfg F RF Wd using (Runs)
-open import Anamorph.Isa.Block cfg F RF Wd using (back)
 open import Anamorph.Isa.Arm.Run cfg F RF Wd PW tmp T public
-  using (Word; word; num; cond; insn; adr; pcOf; StepA; Walk; Heads; Listed; piecesAll; arm-returns; Callees; Agreed)
-
--- | Its words decoded, each with its number (a fourth of its address);
--- nothing if one is no instruction of those decoded.
-decoded : List (ℕ × ℕ) → Maybe (List Word)
-decoded []             = Just []
-decoded ((n , x) ∷ xs) = one (decode (+ x)) (decoded xs)
-  module Decoded where
-  one : Maybe (Cond HT.× Insn) → Maybe (List Word) → Maybe (List Word)
-  one (Just (c HT., i)) (Just ws) = Just (word n c i ∷ ws)
-  one _                 _         = Nothing
-
--- | In the order of their addresses, from lo up and in the lower 2^32.
-Rising : ℕ → List (ℕ × ℕ) → Set
-Rising lo []             = ⊤
-Rising lo ((n , _) ∷ xs) = lo ℕ.≤ n × n ℕ.* 4 ℕ.+ 8 < 2 ^ 32 × Rising (suc n) xs
-
-private
-  record From (lo : ℕ) (ws : List Word) : Set where
-    field
-      above : ∀ {w} → Ix.In w ws → lo ℕ.≤ num w
-      list  : Listed ws
-  open From
-
-  from : ∀ {lo} xs {ws} → Rising lo xs → decoded xs ≡ Just ws → From lo ws
-  from []             r                refl = record { above = λ () ; list = record { once = λ () ; low = λ () ; good = λ () } }
-  from {lo} ((n , x) ∷ xs) (l , h , r) e = by (decode (+ x)) (decoded xs) refl refl e
-    where
-    by : ∀ d ds {ws} → decode (+ x) ≡ d → decoded xs ≡ ds → Decoded.one n x xs d ds ≡ Just ws → From lo ws
-    by Nothing           _         _ _  ()
-    by (Just _)          Nothing   _ _  ()
-    by (Just (c HT., i)) (Just ws) d ds refl = record
-      { above = λ { Ix.in-here → l ; (Ix.in-there j) → NP.≤-trans l (NP.≤-trans (NP.n≤1+n n) (above rest j)) }
-      ; list  = record
-        { once = once′
-        ; low  = λ { Ix.in-here → h ; (Ix.in-there j) → Listed.low (list rest) j }
-        ; good = λ { Ix.in-here → decode-good x d ; (Ix.in-there j) → Listed.good (list rest) j } } }
-      where
-      rest = from xs r ds
-      once′ : ∀ {v w} → Ix.In v (word n c i ∷ ws) → Ix.In w (word n c i ∷ ws) → num v ≡ num w → v ≡ w
-      once′ Ix.in-here      Ix.in-here      q = refl
-      once′ Ix.in-here      (Ix.in-there k) q = ⊥-elim (NP.<-irrefl q (above rest k))
-      once′ (Ix.in-there j) Ix.in-here      q = ⊥-elim (NP.<-irrefl (sym q) (above rest j))
-      once′ (Ix.in-there j) (Ix.in-there k) q = Listed.once (list rest) j k q
+  using (arm-returns; Agreed)
+open import Anamorph.Isa.Arm.Blocks (lcOverlaps cfg) tmp public using (Heads; piecesAll)
 
 -- | From the words of a function to its blocks: what ARM does with them
 -- from the entry until it returns, the blocks do that are cut from what the
 -- decoder and the lifter make of them, and return in the same state; if the
 -- world has the calls do (cv: each target's convention) what the callees do.
-a32-returns : ∀ {cv C} → Agreed cv C → ∀ {lo} xs {ws} → Rising lo xs → decoded xs ≡ Just ws → ∀ hole entry {home σ s e s′} → σ ≈ s
-            → Walk cv C ws home (Heads cv C ws entry) entry s e (back s′)
-            → ∃ λ rs → ∃ λ τ → Runs (cut hole entry (piecesAll cv ws)) entry σ e (fRet rs τ) × τ ≈ s′
-a32-returns {cv} {C} W xs {ws} r d = arm-returns cv C ws W (list (from xs r d)) flat
+a32-returns : ∀ {cv C} → Agreed cv C → ∀ {lo} xs {ws} → Rising lo xs → decoded xs ≡ Just ws → ∀ hole entry {ra σ s e s′} → σ ≈ s
+            → Walk C ws ra (Heads cv ws entry) entry s e (home s′)
+            → ∃ λ τ → Runs (cut hole entry (piecesAll cv ws)) entry σ e (fRet [] τ) × τ ≈ s′
+a32-returns {cv} {C} W xs {ws} r d = arm-returns cv C ws W (listed-of xs r d) flat
 
 private
   -- there are such runs: cmp r0, #0; bxeq lr; mov r0, #1; b to the
@@ -247,7 +140,7 @@ private
   small-is : ∃ λ i → ∃ λ j → decoded small ≡ Just (word 4 CAl i ∷ word 5 CEq Back ∷ word 6 CAl j ∷ word 7 CAl (Jump (HP.negate (+ 16))) ∷ [])
   small-is = _ , _ , refl
 
-  small-runs : ∀ cv C {ws} → decoded small ≡ Just ws → ∀ s → reg s R0 ≡ 0 → ∃ λ s′ → Walk cv C ws (reg s LR) (Heads cv C ws (+ 16)) (+ 16) s [] (back s′)
+  small-runs : ∀ cv C {ws} → decoded small ≡ Just ws → ∀ s → reg s R0 ≡ 0 → ∃ λ s′ → Walk C ws (reg s LR) (Heads cv ws (+ 16)) (+ 16) s [] (home s′)
   small-runs cv C refl (state r f m) z = _ , Walk.go (StepA.stepA Ix.in-here (λ { (inj₁ ()) ; (inj₂ (_ , ())) })) (Walk.left (Ix.in-there Ix.in-here) refl (cong isZero z) refl)
     where isZero : ℕ → _
           isZero v = holds CEq (fl (step 24 CAl (proj₁ small-is) (state (λ { R0 → v ; x → r x }) f m)))

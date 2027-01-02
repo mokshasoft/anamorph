@@ -73,7 +73,8 @@ module _ {S : Set} (M : Machine S) where
     -- | The block's end goes where the step does.
     data Meets : Next → Out → Set where
       mTo   : ∀ {a} → Meets (goTo a) (to a)
-      mBack : ∀ {xs} → Meets (goRet xs) ret
+      -- (what it returns is for the passes to say)
+      mBack : Meets (goRet []) ret
 
     -- | A piece that goes on to the next of its block.
     record Falls (a : ℤ) (ss : List Stmt) (a′ : ℤ) : Set where
@@ -101,7 +102,7 @@ module _ {S : Set} (M : Machine S) where
         none  : (∀ {s e o s′} → step M a s e o s′ → ⊥) → (∀ {s e} → halt M a s e → ⊥) → At a
 
       data Same : Final → End S → Set where
-        sRet : ∀ {xs σ s} → A σ s → Same (fRet xs σ) (back s)
+        sRet : ∀ {σ s} → A σ s → Same (fRet [] σ) (back s)
         sCut : Same fCut cutE
 
       -- | A run of the blocks that is the machine's.
@@ -140,8 +141,8 @@ module _ {S : Set} (M : Machine S) where
         inside {σ₀ = σ₀} {e₀ = e₀} lk eq x (last l hs) hd ag (mRet {e = e} {s′ = s′} go₁) = by (Ends.runs l ag go₁)
           where
           by : (∃ λ τ → ∃ λ nx → Exec _ _ τ e × Go τ _ nx × Meets nx ret × A τ s′) → Like _ σ₀ (e₀ ++ e) (back s′)
-          by (τ , goRet xs , y , g , mBack , ag′) = like-e (++-identityʳ (e₀ ++ e))
-            (fRet xs τ , rBlock lk (subst (λ z → Exec σ₀ z τ (e₀ ++ e)) (sym eq) (exec-++ x y)) g tRet , sRet ag′)
+          by (τ , _ , y , g , mBack , ag′) = like-e (++-identityʳ (e₀ ++ e))
+            (fRet [] τ , rBlock lk (subst (λ z → Exec σ₀ z τ (e₀ ++ e)) (sym eq) (exec-++ x y)) g tRet , sRet ag′)
         inside lk eq x (next f n c) hd ag (mRet go₁) = ⊥-elim (no (proj₁ (Falls.runs f ag go₁)))
           where
           no : ∀ {a} → ret ≡ to a → ⊥

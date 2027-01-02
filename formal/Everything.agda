@@ -290,6 +290,7 @@ import Anamorph.Isa.Table
 import Anamorph.Isa.Table.Sound
 import Anamorph.Isa.Op.Memory
 import Anamorph.Isa.Memory
+import Anamorph.Isa.Place
 import Anamorph.Isa.State
 import Anamorph.Isa.Part
 import Anamorph.Isa.Block
@@ -302,9 +303,16 @@ import Anamorph.Isa.Arm.Value
 import Anamorph.Isa.Flat
 import Anamorph.Isa.Build.Load
 import Anamorph.Isa.Arm.Access
+import Anamorph.Isa.Arm.Table
+import Anamorph.Isa.Arm.Regs
 import Anamorph.Isa.Arm.Sound
 import Anamorph.Isa.Arm.A32
 import Anamorph.Isa.Arm.A32.Sound
 import Anamorph.Isa.Arm.Pieces
+import Anamorph.Isa.Arm.Machine
+import Anamorph.Isa.Arm.Blocks
 import Anamorph.Isa.Arm.Run
+import Anamorph.Isa.Arm.Prog
+import Anamorph.Isa.Arm.Words
 import Anamorph.Isa.Arm.Model
+import Anamorph.Isa.Arm.Whole

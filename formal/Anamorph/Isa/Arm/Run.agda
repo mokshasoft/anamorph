@@ -9,14 +9,12 @@
 -- state (`arm-returns`), with the same events: for a function of the
 -- instructions proved so far, whatever its branches, and wherever they go.
 --
--- What a call does is the callee's (`Callees`), and the blocks' calls are to
--- do the same (`Agreed`).
+-- ARM's runs are Anamorph.Isa.Arm.Machine's (`Walk`). What a call does is
+-- the callee's there (`Callees`), and the blocks' calls are to do the same
+-- (`Agreed`).
 --
--- Where a run ends. A `bx lr`, or a pop or an ldm with the pc, returns when
--- what it goes to is what lr was at the entry (`home`); a run that comes to
--- one with another address goes there, and nothing is claimed of it. Of a
--- run that is cut before it returns (at a hole, in a call) the blocks have
--- one cut too, with the same events; nothing is said of its state.
+-- Of a run that is cut before it returns (at a hole, in a call) the blocks
+-- have one cut too, with the same events; nothing is said of its state.
 --
 -- An instruction is at a multiple of four, and what a branch round it
 -- leaves for later at one more, where no instruction is. The machine of
@@ -52,7 +50,10 @@ open import Anamorph.IR.EvalI.Model using (mod2I-ok)
 open import Anamorph.IR.Stmt using (Stmt; Call; Conv; TGoto; TIf; TRet)
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Arm.Lift
+open import Anamorph.Isa.Arm.Machine hiding (End; home; lost)
+import Anamorph.Isa.Arm.Machine as Mc
 open import Anamorph.Isa.Arm.Pieces
+open import Anamorph.Isa.Arm.Table
 open import Anamorph.Isa.Arm.Sound cfg F RF Wd PW tmp T
 open import Anamorph.Isa.Arm.Spec hiding (Out; back)
 open import Anamorph.Isa.Block cfg F RF Wd hiding (step)
@@ -69,42 +70,7 @@ open Graph cfg F RF Wd
 open RunL cfg F RF using (exec-++; exec-cut-++)
 
 -- ---------------------------------------------------------------------------
--- The function's instructions, by the number of their word
-
-record Word : Set where
-  constructor word
-  field
-    num  : ℕ
-    cond : Cond
-    insn : Insn
-open Word public
-
--- | Where it is, what it reads of the pc, and the next one's.
-adr pcOf nxOf : Word → ℕ
-adr w  = num w ℕ.* 4
-pcOf w = num w ℕ.* 4 ℕ.+ 8
-nxOf w = num w ℕ.* 4 ℕ.+ 4
-
--- | One instruction at each address, all in the lower 2^32, and proved.
-record Listed (ws : List Word) : Set where
-  field
-    once  : ∀ {v w} → In v ws → In w ws → num v ≡ num w → v ≡ w
-    low   : ∀ {w} → In w ws → pcOf w < 2 ^ 32
-    good  : ∀ {w} → In w ws → Good (insn w)
-open Listed
-
--- | What the machine's callees do, entered at an address in a state (lr
--- where they are to return to): how they return, and how they are cut.
-record Callees : Set₁ where
-  field
-    Done : ℕ → State → List Event → State → Set
-    Cut  : ℕ → State → List Event → Set
-open Callees public
-
--- | Is it a return? A call?
-Returns Calls : Insn → Set
-Returns i = atEnd i ≡ HM.Just (TRet [])
-Calls i   = ∃ λ o → i ≡ Link o
+-- The callees, and the pieces
 
 -- | The world of the blocks' calls does what the callees do, from a state
 -- that agrees to one that does.
@@ -114,23 +80,18 @@ record Agreed (cv : ℤ → Conv) (C : Callees) : Set where
             → ∃ λ σ′ → done Wd t (callGs cfg t [] []) (callGv cfg (regs σ) t [] []) (cv (+ t)) σ σ′ e × σ′ ≈ s′
     cut-in  : ∀ {σ s t e} → σ ≈ s → Cut C t s e → World.cut Wd t (callGs cfg t [] []) (callGv cfg (regs σ) t [] []) (cv (+ t)) σ e
 open Agreed
+open Listed
+
+-- | The end of a run, as Anamorph.Isa.Block has it.
+endOf : Mc.End → End State
+endOf (Mc.home s) = back s
+endOf Mc.lost     = cutE
 
 module _ (cv : ℤ → Conv) where
 
- piecesOf : Word → List Piece
- piecesOf w = pieces cv (lcOverlaps cfg) tmp (+ adr w) (+ pcOf w) (+ nxOf w) (cond w) (insn w)
-
- piecesAll : List Word → List Piece
- piecesAll []       = []
- piecesAll (w ∷ ws) = piecesOf w HP.++ piecesAll ws
+ open import Anamorph.Isa.Arm.Blocks (lcOverlaps cfg) tmp cv
 
  module _ (C : Callees) (ws : List Word) where
-
-  -- | ARM's steps, at an address: all but the returns and the calls that are
-  -- taken.
-  data StepA : ℤ → State → ℤ → State → Set where
-    stepA : ∀ {w s} → In w ws → (Returns (insn w) ⊎ Calls (insn w) → holds (cond w) (fl s) ≡ false)
-          → StepA (+ adr w) s (+ goes (pcOf w) (nxOf w) (cond w) (insn w) s) (step (pcOf w) (cond w) (insn w) s)
 
   -- | The same, an instruction that is not all writes in two: whether it is
   -- done, and then, one address on, what it does.
@@ -155,18 +116,6 @@ module _ (cv : ℤ → Conv) where
   module _ (Hd : ℤ → Set) where
     arm : Machine State
     arm = record { step = Step ; halt = Stop ; Head = Hd }
-
-  -- | Runs of the instructions, with what their calls do, until they return
-  -- to home, or are cut, at a head or in a call.
-  data Walk (home : ℕ) (Hd : ℤ → Set) : ℤ → State → List Event → End State → Set where
-    stop : ∀ {a s} → Hd a → Walk home Hd a s [] cutE
-    left : ∀ {w s} → In w ws → Returns (insn w) → holds (cond w) (fl s) ≡ true → lands (insn w) s ≡ home
-         → Walk home Hd (+ adr w) s [] (back (exec (pcOf w) (insn w) s))
-    go   : ∀ {a s a′ s′ e end} → StepA a s a′ s′ → Walk home Hd a′ s′ e end → Walk home Hd a s e end
-    call : ∀ {w s o e s′ e′ end} → In w ws → insn w ≡ Link o → holds (cond w) (fl s) ≡ true
-         → Done C (plus (pcOf w) o) (exec (pcOf w) (insn w) s) e s′ → Walk home Hd (+ nxOf w) s′ e′ end → Walk home Hd (+ adr w) s (e ++ e′) end
-    lost : ∀ {w s o e} → In w ws → insn w ≡ Link o → holds (cond w) (fl s) ≡ true
-         → Cut C (plus (pcOf w) o) (exec (pcOf w) (insn w) s) e → Walk home Hd (+ adr w) s e cutE
 
   -- -------------------------------------------------------------------------
   -- ARM's steps are the machine's
@@ -330,24 +279,24 @@ module _ (cv : ℤ → Conv) where
          → Step (+ adr w) s [] (to (+ (if b then suc (adr w) else nxOf w))) s
     test {w} {s} i l n h = subst (λ b → Step (+ adr w) s [] (to (+ (if b then suc (adr w) else nxOf w))) s) h (asked refl i l n)
 
-  to-steps : ∀ {home Hd a s e end} → Walk home Hd a s e end → MRuns (arm Hd) a s e end
+  to-steps : ∀ {ra Hd a s e end} → Walk C ws ra Hd a s e end → MRuns (arm Hd) a s e (endOf end)
   to-steps (stop h) = mCut h
   to-steps (left {w} {s} i k h _) = mStep (test i (proj₁ q) (proj₂ q) h) (mRet (homes refl i k))
     where q = lift-back (+ pcOf w) (cond w) (insn w) k
   to-steps (call {w} {s} i k h d r) = mStep (test i (proj₁ q) (proj₂ q) h) (mStep (calls refl i k d) (to-steps r))
     where q = lift-link (+ pcOf w) (cond w) k
-  to-steps (lost {w} {s} i k h d) = mStep (test i (proj₁ q) (proj₂ q) h) (mHalt (inside refl i k d))
+  to-steps (gone {w} {s} i k h d) = mStep (test i (proj₁ q) (proj₂ q) h) (mHalt (inside refl i k d))
     where q = lift-link (+ pcOf w) (cond w) k
   to-steps {Hd = Hd} {e = e} {end = end} (go {s = s} (stepA {w} i nb) r) = case (jump-of (insn w)) (to-steps r)
     where
-    Goal = MRuns (arm Hd) (+ adr w) s e end
+    Goal = MRuns (arm Hd) (+ adr w) s e (endOf end)
     then′ = + goes (pcOf w) (nxOf w) (cond w) (insn w) s
     after = step (pcOf w) (cond w) (insn w) s
-    plainly : jumps (insn w) ≡ false → ∀ x → lift (+ pcOf w) (cond w) (insn w) ≡ x → MRuns (arm Hd) (+ nxOf w) after e end → Goal
+    plainly : jumps (insn w) ≡ false → ∀ x → lift (+ pcOf w) (cond w) (insn w) ≡ x → MRuns (arm Hd) (+ nxOf w) after e (endOf end) → Goal
     plainly n (HM.Just ss) l r = mStep (whole refl i l) r
     plainly n HM.Nothing   l r = by (holds (cond w) (fl s)) refl r
       where
-      by : ∀ b → holds (cond w) (fl s) ≡ b → MRuns (arm Hd) (+ nxOf w) (if b then exec (pcOf w) (insn w) s else s) e end → Goal
+      by : ∀ b → holds (cond w) (fl s) ≡ b → MRuns (arm Hd) (+ nxOf w) (if b then exec (pcOf w) (insn w) s else s) e (endOf end) → Goal
       by true  h r = ends (back-of (insn w)) (call-of (insn w))
         where
         no : true ≡ false → ⊥
@@ -357,11 +306,11 @@ module _ (cv : ℤ → Conv) where
         ends (inj₂ q) (inj₁ k) = ⊥-elim (no (trans (sym h) (nb (inj₂ k))))
         ends (inj₂ q) (inj₂ k) = mStep (test i l n h) (mStep (does refl i l n q k) r)
       by false h r = mStep (test i l n h) r
-    case : (∃ λ o → insn w ≡ Jump o) ⊎ jumps (insn w) ≡ false → MRuns (arm Hd) then′ after e end → Goal
+    case : (∃ λ o → insn w ≡ Jump o) ⊎ jumps (insn w) ≡ false → MRuns (arm Hd) then′ after e (endOf end) → Goal
     case (inj₁ (o , q)) r = mStep (jump refl i q)
-      (subst (λ x → MRuns (arm Hd) (+ goes (pcOf w) (nxOf w) (cond w) x s) s e end) q
-        (subst (λ y → MRuns (arm Hd) then′ y e end) (trans (cong (λ x → step (pcOf w) (cond w) x s) q) (step-jump (pcOf w) (cond w) o s)) r))
-    case (inj₂ n) r = plainly n _ refl (subst (λ x → MRuns (arm Hd) (+ x) after e end) (next-plain (pcOf w) (nxOf w) (cond w) (insn w) s n) r)
+      (subst (λ x → MRuns (arm Hd) (+ goes (pcOf w) (nxOf w) (cond w) x s) s e (endOf end)) q
+        (subst (λ y → MRuns (arm Hd) then′ y e (endOf end)) (trans (cong (λ x → step (pcOf w) (cond w) x s) q) (step-jump (pcOf w) (cond w) o s)) r))
+    case (inj₂ n) r = plainly n _ refl (subst (λ x → MRuns (arm Hd) (+ x) after e (endOf end)) (next-plain (pcOf w) (nxOf w) (cond w) (insn w) s n) r)
 
   -- -------------------------------------------------------------------------
   -- Each piece is right
@@ -760,26 +709,22 @@ module _ (cv : ℤ → Conv) where
       where at : ∀ w → In w ws → ∀ {a} → a ≡ + suc (adr w) → (∃ λ p → In p (piecesOf w) × pcAt p ≡ + suc (adr w)) → Here a
             at w i refl (p , j , q) = p , to-word ws i j , q
 
-  -- | Where the blocks begin: at the entry, and where the pieces' ends go.
-  Heads : ℤ → ℤ → Set
-  Heads entry a = memberM a (setOf (entry ∷ headsOf (piecesAll ws))) ≡ HP.True
-
   -- | What the instructions do from the entry until they return, the
   -- function's blocks do, whatever it has for holes.
-  arm-run : Agreed cv C → Listed ws → Flat → ∀ hole entry {home σ s e end} → σ ≈ s → Walk home (Heads entry) entry s e end
-          → Like (arm (Heads entry)) _≈_ (cut hole entry (piecesAll ws)) entry σ e end
+  arm-run : Agreed cv C → Listed ws → Flat → ∀ hole entry {ra σ s e end} → σ ≈ s → Walk C ws ra (Heads ws entry) entry s e end
+          → Like (arm (Heads ws entry)) _≈_ (cut hole entry (piecesAll ws)) entry σ e (endOf end)
   arm-run W L f hole entry ag r =
-    cut-ok M _≈_ hole entry (piecesAll ws) (λ h → h) (λ h → h) (λ j → each (of-word W L f (Heads entry) ws j)) (stepped W L f (Heads entry)) (halted W L f (Heads entry)) ag (to-steps r)
+    cut-ok M _≈_ hole entry (piecesAll ws) (λ h → h) (λ h → h) (λ j → each (of-word W L f (Heads ws entry) ws j)) (stepped W L f (Heads ws entry)) (halted W L f (Heads ws entry)) ag (to-steps r)
     where
-    M = arm (Heads entry)
+    M = arm (Heads ws entry)
     each : ∀ {p} → (∃ λ w → In w ws × In p (piecesOf w)) → RightP M _≈_ p
-    each (w , i , j) = right W L f (Heads entry) w i j
+    each (w , i , j) = right W L f (Heads ws entry) w i j
 
   -- | The same of a run that returns: so do the blocks, in the same state.
-  arm-returns : Agreed cv C → Listed ws → Flat → ∀ hole entry {home σ s e s′} → σ ≈ s → Walk home (Heads entry) entry s e (back s′)
-              → ∃ λ xs → ∃ λ τ → Runs (cut hole entry (piecesAll ws)) entry σ e (fRet xs τ) × τ ≈ s′
+  arm-returns : Agreed cv C → Listed ws → Flat → ∀ hole entry {ra σ s e s′} → σ ≈ s → Walk C ws ra (Heads ws entry) entry s e (Mc.home s′)
+              → ∃ λ τ → Runs (cut hole entry (piecesAll ws)) entry σ e (fRet [] τ) × τ ≈ s′
   arm-returns W L f hole entry ag r = case (arm-run W L f hole entry ag r)
     where
-    case : ∀ {σ e s′} → Like (arm (Heads entry)) _≈_ (cut hole entry (piecesAll ws)) entry σ e (back s′)
-         → ∃ λ xs → ∃ λ τ → Runs (cut hole entry (piecesAll ws)) entry σ e (fRet xs τ) × τ ≈ s′
-    case (_ , r , sRet a) = _ , _ , r , a
+    case : ∀ {σ e s′} → Like (arm (Heads ws entry)) _≈_ (cut hole entry (piecesAll ws)) entry σ e (back s′)
+         → ∃ λ τ → Runs (cut hole entry (piecesAll ws)) entry σ e (fRet [] τ) × τ ≈ s′
+    case (_ , r , sRet a) = _ , r , a
