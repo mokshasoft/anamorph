@@ -72,6 +72,7 @@ import           Disasm.Core
   , semRegs
   , unitAt
   )
+import           Disasm.Decompile.Addressed (constantsIn)
 import           Disasm.Decompile.Bridge (blockU, convB, regU)
 import           Disasm.Decompile.CFG
   ( BlockOf(bStart, bStmts, bTerm)
@@ -799,10 +800,13 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     firstResult f = maybe (take 1 (rmRetRegs rm)) pure (M.lookup f leavesFloat)
     framed = M.mapWithKey (\f _ -> frBlocks (framedAt f)) blocksOf
     -- the functions with callers that no direct call shows: their address is a
-    -- constant in the code, or a word of the image (a table of handlers)
+    -- constant in the code, or a word of the image (a table of handlers).
+    -- (Anywhere in a statement, for x86 stores one without a register; and
+    -- once propagated, for where an instruction is too short for an address,
+    -- two make it, and none has it: ARM's movw and movt.)
     pointedTo = S.fromList (ptrs ++ [ f | v <- constants ++ stored, Just f <- [M.lookup v byPointer] ])
     byPointer = M.fromList [ (toInteger f .|. rmCodeBits rm, f) | f <- S.toList funcs ]
-    constants = [ v | bs <- M.elems blocksOf, b <- bs, Set _ (Const v) <- bStmts b ]
+    constants = [ v | (f, bs) <- M.toList blocksOf, b <- bs ++ propagateAll rm f M.empty bs, v <- concatMap constantsIn (bStmts b) ]
     stored    = [ sum [ toInteger u * 2 ^ (unitBits * i) | (i, u) <- zip [0 ..] us' ]
                 | a <- everyUnits img pointer, Just us' <- [mapM (imgRead img) [a .. a + pointer - 1]] ]
     pointer   = fromInteger (unitsIn unitBits (rmAddrBits rm)) :: Word64
