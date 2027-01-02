@@ -67,6 +67,29 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     using (AfterR; Alike; ArgsFresh; C1; CallD; CallK; CallR; module Disc; EntryR; ExtP; FrameDisc; FrameFits; G; NegC; NoWrapS; RoomAt; module PP; module PQ; ProtoNm; RetFR; RetR; Site; SlotAcc; StatC; TgtIn; baseOf; case1; enterG; progQ; tailG; Dof; flo; s0g; module Premised)
   module SC = SlotsClean cfg F RFof P pd E progP sc frOf closed push pointed own isC2 using (module LiftD; slotsIn)
 
+  -- The trusted premise of a function's run: the discipline, and of
+  -- one of (1) the frame in the address space and each call's slots'
+  -- accesses and discipline.
+  CaseC : ∀ n tv → G
+        → (Site → ∀ {t args avs c σ σ′ ev} → done (PP.callsAt n tv) t args avs c σ σ′ ev → Set)
+        → (Site → ∀ {t args avs c σ ev} → cut (PP.callsAt n tv) t args avs c σ ev → Set)
+        → (m : HM.Maybe C1) → case1 tv ≡ m
+        → ∀ {bs a σ e fin} → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) bs a σ e fin → Set
+  CaseC n tv g DW DK HM.Nothing  _ {bs} run =
+    StaleP.BlocksP.AvR cfg F (RFof tv) (PP.callsAt n tv) (Dof g) (λ t c xs dn → DW (t , c , xs) dn) (λ t c xs k → DK (t , c , xs) k) bs run
+  CaseC n tv g DW DK (HM.Just r) e {bs} run =
+    FrameFits (s0g g) (HT.fst r) × FrameDisc (s0g g) (flo g) (HT.fst r)
+    × RunAcc.BlocksA.AccR cfg F (RFof tv) (PP.callsAt n tv) sc (HT.fst r) (HT.fst (HT.snd r)) (s0g g) (baseOf (s0g g)) (Dof g)
+        (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} dn → DW (t , c , xs) dn × (SlotAcc r (s0g g) (t , c , xs) σ × (CallK tv g (t , c , xs) t′ σ gs vs c × NoWrapS r (t , c , xs) σ gs vs c)))
+        (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} k → DK (t , c , xs) k × (SlotAcc r (s0g g) (t , c , xs) σ × (CallK tv g (t , c , xs) t′ σ gs vs c × NoWrapS r (t , c , xs) σ gs vs c)))
+        bs run
+
+  RunC : ∀ n tv → G
+       → (Site → ∀ {t args avs c σ σ′ ev} → done (PP.callsAt n tv) t args avs c σ σ′ ev → Set)
+       → (Site → ∀ {t args avs c σ ev} → cut (PP.callsAt n tv) t args avs c σ ev → Set)
+       → ∀ {bs a σ e fin} → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) bs a σ e fin → Set
+  RunC n tv g DW DK {bs} run = Disc.DBlocks.DR n tv g DW bs run × CaseC n tv g DW DK (case1 tv) refl run
+
   module T
     (ovR   : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g x → In g (HT.fst r) → (regName x ≡ rgName g → ⊥) → rgName g ∉N lcOverlaps cfg (regName x))
     (ovV   : ∀ tv r → case1 tv ≡ HM.Just r → ∀ g m → In g (HT.fst r) → (m ≡ rgName g → ⊥) → m ∉N lcOverlaps cfg (rgName g))
@@ -130,29 +153,6 @@ module SlotsTop (cfg : LiveCfg) (F : Floats cp) (RFof : ℕ → RegFile cfg) (P 
     module WH = SlotsWhole.Whole cfg F RFof P pd E progP sc frOf closed push pointed own isC2
                  ovR ovV fitsV sigNV sigNS pfresh spNS lkNS mdNS retNV selfPart slotNC clobNV scW pushP spW21 ownEq slotSelf virtNS tails
                  using (prog-sim; outside; outsideCut)
-
-    -- The trusted premise of a function's run: the discipline, and of
-    -- one of (1) the frame in the address space and each call's slots'
-    -- accesses and discipline.
-    CaseC : ∀ n tv → G
-          → (Site → ∀ {t args avs c σ σ′ ev} → done (PP.callsAt n tv) t args avs c σ σ′ ev → Set)
-          → (Site → ∀ {t args avs c σ ev} → cut (PP.callsAt n tv) t args avs c σ ev → Set)
-          → (m : HM.Maybe C1) → case1 tv ≡ m
-          → ∀ {bs a σ e fin} → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) bs a σ e fin → Set
-    CaseC n tv g DW DK HM.Nothing  _ {bs} run =
-      StaleP.BlocksP.AvR cfg F (RFof tv) (PP.callsAt n tv) (Dof g) (λ t c xs dn → DW (t , c , xs) dn) (λ t c xs k → DK (t , c , xs) k) bs run
-    CaseC n tv g DW DK (HM.Just r) e {bs} run =
-      FrameFits (s0g g) (HT.fst r) × FrameDisc (s0g g) (flo g) (HT.fst r)
-      × RunAcc.BlocksA.AccR cfg F (RFof tv) (PP.callsAt n tv) sc (HT.fst r) (HT.fst (HT.snd r)) (s0g g) (baseOf (s0g g)) (Dof g)
-          (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} dn → DW (t , c , xs) dn × (SlotAcc r (s0g g) (t , c , xs) σ × (CallK tv g (t , c , xs) t′ σ gs vs c × NoWrapS r (t , c , xs) σ gs vs c)))
-          (λ t c xs {tv = t′} {gs′ = gs} {avs = vs} {σ = σ} k → DK (t , c , xs) k × (SlotAcc r (s0g g) (t , c , xs) σ × (CallK tv g (t , c , xs) t′ σ gs vs c × NoWrapS r (t , c , xs) σ gs vs c)))
-          bs run
-
-    RunC : ∀ n tv → G
-         → (Site → ∀ {t args avs c σ σ′ ev} → done (PP.callsAt n tv) t args avs c σ σ′ ev → Set)
-         → (Site → ∀ {t args avs c σ ev} → cut (PP.callsAt n tv) t args avs c σ ev → Set)
-         → ∀ {bs a σ e fin} → Graph.Runs cfg F (RFof tv) (PP.callsAt n tv) bs a σ e fin → Set
-    RunC n tv g DW DK {bs} run = Disc.DBlocks.DR n tv g DW bs run × CaseC n tv g DW DK (case1 tv) refl run
 
     convC : ∀ n tv g f → lookupM (+ tv) PP.byEntry ≡ HM.Just f
           → (DW₁ DW₂ : Site → ∀ {t args avs c σ σ′ ev} → done (PP.callsAt n tv) t args avs c σ σ′ ev → Set)

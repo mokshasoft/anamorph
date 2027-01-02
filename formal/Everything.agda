@@ -298,6 +298,8 @@ import Anamorph.Example.Stages3
 import Anamorph.Example.Checks
 import Anamorph.Example.Run
 import Anamorph.Example.Passed
+import Anamorph.Example.Stack
+import Anamorph.Example.StackCalls
 import Anamorph.Example.Versions
 import Anamorph.Flow.Prop.FnB
 import Anamorph.Flow.Prop.FnOk
