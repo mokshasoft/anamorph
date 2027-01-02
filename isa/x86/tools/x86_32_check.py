@@ -190,6 +190,8 @@ def parse(text, llvm=False):
     if op[:-1] in STRINGS and op[-1] in 'bwd' and 'mm' not in rest:
         op = op[:-1]
     string = op in STRINGS and 'mm' not in rest
+    if re.match(r'j|call$|loop', op) and re.fullmatch(r'[0-9a-f]+', rest):
+        rest = '0x' + rest         # (a target: GNU writes it so where it has a symbol)
     ops = [operand(t, string) for t in split_operands(rest)]
     if far and len(ops) == 2:
         ops = [('text', f'{ops[0][1]:#x}:{ops[1][1]:#x}')]
@@ -223,14 +225,22 @@ def width(ops, narrow):
     return 16 if narrow else 32
 
 
-def agree(ref, mine):
+def near16(b):
+    """A relative jump with 66: the CPU keeps 16 bits of the target (the
+    manual: EIP AND 0000FFFFH), the references write all of it."""
+    op = bytes.fromhex(opcode(b))
+    return 0x66 in b[:len(b) - len(b.lstrip(bytes(LEGACY)))] and (
+        op[0] in (*range(0x70, 0x80), *range(0xE0, 0xE4), 0xE8, 0xE9, 0xEB) or op[0] == 0x0F and len(op) == 2 and op[1] in range(0x80, 0x90))
+
+
+def agree(ref, mine, short=False):
     """Does a text say what the reference does? (A size only where the
-    reference gives it.)"""
+    reference gives it; a number's low 16 bits only with `short`.)"""
     if ref is None or mine is None:
         return ref is mine
     if ref[:2] != mine[:2] or len(ref[2]) != len(mine[2]):
         return False
-    w = min(width(ref[2], ref[3]), width(mine[2], mine[3]))
+    w = 16 if short else min(width(ref[2], ref[3]), width(mine[2], mine[3]))
     for r, m in zip(ref[2], mine[2]):
         if r[0] != m[0]:
             return False
@@ -378,8 +388,8 @@ class Tally:
                 else:
                     self.note('not known yet, but its length', key, ex)
             else:
-                op = parse(ot)
-                ok = [on == n and p is not None and agree(p, op) for n, p in ((ln, lp), (gn, gp))]
+                op, short = parse(ot), near16(data[a:a + 15])
+                ok = [on == n and p is not None and agree(p, op, short) for n, p in ((ln, lp), (gn, gp))]
                 if all(ok) or refs_agree and any(ok):
                     self.n['the same'] += 1
                 elif any(ok):
