@@ -293,7 +293,13 @@ import Anamorph.Word.Slice
 import Anamorph.Word.Insert
 import Anamorph.Word.Mask
 import Anamorph.Flow.Bits
+import Anamorph.Flow.Bits.Asks
+import Anamorph.Flow.Bits.Flat
+import Anamorph.Flow.Bits.Live
+import Anamorph.Flow.Bits.Run
 import Anamorph.Flow.Bits.Sound
+import Anamorph.Flow.Bits.Step
+import Anamorph.Flow.Bits.Trim
 import Anamorph.IR.EvalI.Closed
 import Anamorph.Flow.Live.PartOf
 import Anamorph.Flow.Live.Parts

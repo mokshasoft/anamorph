@@ -158,6 +158,10 @@ deleteNM k m = filter (λ kv → not (fst kv == k)) m
 fromListNM : {a : Set} → List (String × a) → NameMap a
 fromListNM kvs = foldl (λ m kv → insertNM (fst kv) (snd kv) m) [] kvs
 
+-- Data.Map's fromSet of one value: each name of the set has it.
+fromSetNM : {a : Set} → a → NameSet → NameMap a
+fromSetNM v s = foldr (λ n m → insertNM n v m) [] s
+
 toListNM : {a : Set} → NameMap a → List (String × a)
 toListNM m = m
 

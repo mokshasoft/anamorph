@@ -38,6 +38,7 @@ module Anamorph.Prim.Containers
   , insertNM
   , deleteNM
   , fromListNM
+  , fromSetNM
   , toListNM
   , keysNM
   , sizeNM
@@ -150,6 +151,10 @@ deleteNM = M.delete
 
 fromListNM :: [(String, a)] -> NameMap a
 fromListNM = M.fromList
+
+-- | Each name of the set, with the one value.
+fromSetNM :: a -> NameSet -> NameMap a
+fromSetNM v = M.fromSet (const v)
 
 toListNM :: NameMap a -> [(String, a)]
 toListNM = M.toList
