@@ -1,7 +1,24 @@
 # Changelog
 
-One entry for each plan merged into `main`, newest first. Each plan's file in
+One entry for each plan merged into `main`, newest first, and for fixes merged
+before their plan. Each plan's file in
 `plans/` says in full what it did and what it left.
+
+## Silent errors, found while reading for plan 0.27
+
+- x86-64: `fs:` and `gs:` count in an address. `mov rax, fs:0x28` was printed
+  as a read of address 0x28.
+- Also dropped in silence, and not any more: the bytes `ret n` takes off the
+  stack (x86-64), one of the two masks of `cpsie if` and `cpsid if`
+  (Thumb-2), and the interrupts `LRETE` lets in again (C28x). A32 no longer
+  decodes a load of a byte or a halfword into the pc. A test looks for the
+  class on every architecture.
+- A function called by name with its result unused, and through a pointer
+  with it used, no longer loses the result.
+- A function that only a pointer reaches is found where its address is made
+  by two instructions, or stored without a register.
+- A register read by an accessor is printed by it where a pointer is read
+  through it too.
 
 ## Plan 0.11: what use showed
 
