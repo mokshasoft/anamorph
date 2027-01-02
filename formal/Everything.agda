@@ -288,3 +288,6 @@ import Anamorph.Isa.Writes
 import Anamorph.Isa.Writes.Sound
 import Anamorph.Isa.Table
 import Anamorph.Isa.Table.Sound
+import Anamorph.Isa.Op.Memory
+import Anamorph.Isa.Memory
+import Anamorph.Isa.State
