@@ -10,24 +10,24 @@ Bugs of other tools are not here: each has a folder (`README.md`).
 
 ## Summary
 
-276 root causes. A row with two finders counts for the first, which found
+277 root causes. A row with two finders counts for the first, which found
 it first; a row counts for each architecture it names. Counts only from the
 table below (`README.md` says how to make them again).
 
-By place: conv 63, lift 62, pass 54, print 42, test 36, simp 6, build 9,
+By place: conv 63, lift 62, pass 55, print 42, test 36, simp 6, build 9,
 struct 4.
 
 By what found them: trip 70, random 48, cpu 22, prop 27, replace 27, read
-20, proof 24, survey 11, use 13, image 10, type 3, objdump 1.
+20, proof 25, survey 11, use 13, image 10, type 3, objdump 1.
 
-By kind: assume 76, missing 55, width 44, extent 30, name 19, order 14,
+By kind: assume 77, missing 55, width 44, extent 30, name 19, order 14,
 unknown 11, twice 9, cost 8, undefined 10.
 
 By plan: 0.1 33, 0.2 14, 0.3 8, 0.4 11, 0.6 1, 0.7 20, 0.8 33, 0.9 17,
-0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2; not known 5. Plans 0.5 and 0.15 found
+0.10 33, 0.11 25, 0.12 2, 0.13 16, 0.16 56, 0.17 2, 0.18 1; not known 5. Plans 0.5 and 0.15 found
 none.
 
-By architecture: C28x 87, all 95, Thumb-2 40, x86 37, Hexagon 31, ARMv7-A 9.
+By architecture: C28x 87, all 96, Thumb-2 40, x86 37, Hexagon 31, ARMv7-A 9.
 
 Place and what found them:
 
@@ -35,20 +35,20 @@ Place and what found them:
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | lift | 19 | 14 | 18 | 2 | 1 | 4 | 1 |  |  | 2 | 1 |  | 62 |
 | conv | 18 | 12 |  | 2 | 4 | 2 | 6 | 6 | 6 |  |  | 7 | 63 |
-| pass | 16 | 11 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 12 | 54 |
+| pass | 16 | 11 |  | 4 | 1 | 3 | 4 | 2 |  | 1 |  | 13 | 55 |
 | struct |  |  |  | 3 |  |  |  | 1 |  |  |  |  | 4 |
 | print | 7 | 4 |  | 12 | 3 | 7 |  | 3 | 3 |  |  | 3 | 42 |
 | simp |  |  | 1 | 2 |  | 1 |  |  |  |  |  | 2 | 6 |
 | build |  | 1 |  |  | 7 |  |  | 1 |  |  |  |  | 9 |
 | test | 10 | 6 | 3 | 2 | 11 | 3 |  |  | 1 |  |  |  | 36 |
-| all | 70 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 10 | 3 | 1 | 24 | 276 |
+| all | 70 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 10 | 3 | 1 | 25 | 277 |
 
 Kind and what found them:
 
 | | trip | random | cpu | prop | replace | read | survey | use | image | type | objdump | proof | all |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | missing | 20 | 14 | 1 | 4 | 5 | 4 | 1 | 3 | 2 |  |  | 1 | 55 |
-| assume | 14 | 10 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 14 | 76 |
+| assume | 14 | 10 | 9 | 4 | 10 | 8 | 2 | 2 | 3 |  |  | 15 | 77 |
 | width | 9 | 5 | 7 | 11 | 2 | 3 |  | 2 |  | 2 | 1 | 2 | 44 |
 | extent | 10 | 8 | 1 | 1 |  | 1 | 3 | 4 | 2 |  |  |  | 30 |
 | name | 5 | 1 |  | 3 | 2 | 2 | 2 | 2 |  | 1 |  | 1 | 19 |
@@ -57,13 +57,13 @@ Kind and what found them:
 | undefined | 2 | 3 |  | 2 |  | 1 |  |  |  |  |  | 2 | 10 |
 | twice | 2 | 2 |  |  | 2 |  |  |  | 1 |  |  | 2 | 9 |
 | cost | 3 |  | 1 | 1 | 3 |  |  |  |  |  |  |  | 8 |
-| all | 70 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 10 | 3 | 1 | 24 | 276 |
+| all | 70 | 48 | 22 | 27 | 27 | 20 | 11 | 13 | 10 | 3 | 1 | 25 | 277 |
 
 What they say:
 
 - The lifters have 62, just behind what crosses a call (63):
   Hexagon's lifter alone added 14. With the passes, the printer and the
-  rest, 178 of the 276 are in the generic part (all but `lift` and
+  rest, 179 of the 277 are in the generic part (all but `lift` and
   `test`).
 - What runs code finds bugs: the three kinds of round trip (trip, random,
   replace) found 145. Each new one found many at once: x86-64 in 0.1, ARM
@@ -91,8 +91,8 @@ What they say:
   the core is close to general, and the first random programs on
   Hexagon (plan 0.11) found five more in its lifter and loops, one in the
   core.
-- The proofs (`proof`, 24) found bugs in code every round trip passed: 12 in
-  the passes, 7 in what crosses a call. 14 are a wrong assumption.
+- The proofs (`proof`, 25) found bugs in code every round trip passed: 13 in
+  the passes, 7 in what crosses a call. 15 are a wrong assumption.
 - The test programs and the harness are 36: a round trip is code too, and
   wrong in the same ways (a width, a name, an unspecified order), and in
   assuming where an interrupt can come (three of plan 0.10's eight).
@@ -312,6 +312,7 @@ What they say:
 | pass | all | proof, trip | assume | 0.16 | a frame whose address escapes was printed as a C array of its own (`frame[...]`), right only if no pointer into it ever left it, which the binary does not promise: a function's stack arguments were the slots it read at `sp0 + c`, but `va_arg` reads them through a pointer, so a variadic callee's were too few and its caller dropped the stores of the rest (x86 8 builds of 8). Found planning the convention's check (item 5: a pointer made of sp0 may reach anything), the round trip of a variadic program written for it (`61_varargs_sum`) failed. The stack where a frame's address escapes, or a callee's does, is now one C array laid out as the machine's (`stack.c`, `stack_sp` told at each call, plan 0.16 item 5) |
 | pass | all | random | width | 0.16 | framePass's temporary for a write that covers several slot variables (`local_18_w`) had one name at every width the slot was written at: a frame written there at 64 bits and at 32 had one name of two widths, which the typed IR forbids (the proofs take one width per name) and an interpreter that wraps at a name's width read wrong. No round trip output had such a temporary (later passes fold it). Found by a random interpreter test of framePass written before proving its step 3 (`propFrame`). The temporary's name now says its width (`local_18_w32`) |
 | pass | all | proof | missing | 0.16 | framePass's step 3a (the slots as variables, `Slots.agda`) rewrote a store's value but not its address: a store through a pointer read from a slot that is a variable (`*(uint64_t *)local = v`, the slot's load inside the address) still read the slot's memory, which holds what it held before the variable was written. Found writing step 3a's proof (the store's address is an expression of the run like any other). No round trip output had one: lifted code loads a pointer into a register first. `propFrame` now stores through a pointer a slot holds, and fails without the fix. The address is rewritten too |
+| pass | all | proof | assume | 0.18 | lifted code printed as not lifted: where code jumps into the middle of an instruction (`je 1f; lock; 1: cmpxchg`), two instructions run on to one address, and `toBlocks` took only the addresses jumps name as where blocks begin, assuming that an instruction that runs on is before the next in the list. The other one's fall went to a hole. Nothing wrong was said, but code was lost. Found by writing down what the proof of the cutting needs: a head with no block has no instruction (`Isa/Block`, `At`'s `none`). Every address gone to is a head now, as in the proved `Isa/Cut`, and a property compares the two; the type does not hold it, as the blocks of the typed IR are not those the proof is of |
 | pass | all | random | missing | 0.16 | framePass took the accesses of a store from its value only: a slot read inside the store's address (a pointer the slot holds, `*(uint64_t *)frame[2] = v`) was no read, so the slot looked written and never read, and a register stored there at entry was taken for a save the convention keeps and its store dropped. Found by `propFrame` once it stored through a pointer a slot holds (the case step 3a's proof raised). No round trip output had one (lifted code loads the pointer into a register first). The address's loads are accesses too |
 | conv | Thumb-2, C28x | image, replace | unknown | 0.13 | the guess that a function whose callers are not all known returns a pair (r0:r1, ACC:P) took one way to its return that leaves one as enough, and was taken as a read at its return: callees that leave no pair were taken to return the second register alone, printed as their C value (shown when plan 0.13 section 1 made functions of code pointers in data) |
 | conv | Thumb-2 | image | assume | 0.13 | a register compared just before the return, the flag tested by the branch to it, was taken for the high half of a result left for the caller: the flags were skipped as readers, tested or not |

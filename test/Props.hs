@@ -10,6 +10,9 @@
 {-# LANGUAGE DataKinds, GADTs #-}
 module Main (main) where
 
+import qualified Anamorph.IR.Expr as AE
+import qualified Anamorph.IR.Stmt as AS
+import qualified Anamorph.Isa.Cut as AC
 import           CasesT (casesTests)
 import           ChecksumT (checksumTests)
 import           Chips (chipTests)
@@ -19,7 +22,7 @@ import           CpuA32 (cpuA32Tests)
 import           CpuArm (cpuArmTests)
 import           CpuHexagon (cpuHexagonTests)
 import           Data.Bits (shiftL)
-import           Data.List (intercalate, isInfixOf)
+import           Data.List (intercalate, isInfixOf, sort)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.Word (Word64)
@@ -35,6 +38,7 @@ import           Disasm.Decompile.CFG
   , linkReturns
   , lowerBlock
   , mapTTerm
+  , succsOf
   , tableCases
   , toBlocks
   )
@@ -149,6 +153,7 @@ main = cpuArmTests >>= \armTests -> cpuA32Tests >>= \a32Tests -> cpuHexagonTests
   , testProperty "framePass: a slot a call passes is not read from its variable after the call" (once propFrameDeadSlot)
   , testProperty "propagation stays small (doubling chain)" propChain
   , adjustOption (max (QuickCheckTests 3000))  (testProperty "function graphs are closed" propClosed)
+  , adjustOption (max (QuickCheckTests 3000))  (testProperty "functions are cut as the proved cut" propCutProved)
   , testProperty "function graphs are closed: link register returns" propLinkReturn
   , testProperty "propagation: modes the calling convention fixes" propModes
   , testProperty "propagation: flags that read each other" (propPasses flagSwap)
@@ -483,23 +488,52 @@ stages bs1 =
      , split )
 
 -- | The CFG builder's graphs are closed (every successor is a block) on
--- any lifted code: gaps that did not decode, branches into the middle of
--- an instruction, targets outside what was lifted.
+-- any lifted code.
 propClosed :: Property
 propClosed = forAll genLifted $ \insns ->
   let bs = toBlocks 0 insns
   in counterexample (unlines (map show bs)) (checkFunction bs === Right ())
+
+-- | The CFG builder cuts as the proved one does (Anamorph.Isa.Cut, of which
+-- formal/ proves that the blocks run as the instructions do): the same
+-- blocks, of the same instructions, going to the same addresses, and a hole
+-- at the same addresses, so none where there is code. (Of one instruction at
+-- least: no code is no function here, and a hole there.) Each instruction
+-- writes its own number, to be told by.
+propCutProved :: Property
+propCutProved = forAll genLifted $ \insns ->
+  let marked = [ (a, n, Set "r0" (Const i) : filter isTerm ss) | (i, (a, n, ss)) <- zip [0 ..] insns ]
+      ours   = [ (toInteger (bStart b), [ i | Set _ (Const i) <- bStmts b ], map toInteger (succsOf (bTerm b))) | b <- toBlocks 0 marked ]
+      proved = [ (AS.bStart b, [ i | AS.Assign _ (AE.Const _ i) <- AS.bStmts b ], AS.succsOf (AS.bTerm b))
+               | b <- AC.cut (const []) 0 (map piece marked) ]
+  in sort ours === sort proved
   where
-    genLifted = do
-      n <- choose (1, 30 :: Int)
-      let step (a, acc) _ = do
-            len <- choose (1, 4)
-            ss <- genStmts
-            skip <- frequency [(6, pure 0), (1, choose (1, 3)), (1, pure (negate (len - 1)))]
-            let next = a + len
-            pure (max (a + 1) (next + skip), (a, next, ss) : acc)
-      (_, rev) <- foldM step (0 :: Word64, []) [1 .. n]
-      pure (reverse rev)
+    isTerm s = case s of { Set _ _ -> False; _ -> True }
+    w64 = AE.W64
+    piece (a, n, ss) = AC.MkPiece (toInteger a) (toInteger n)
+      [ AS.Assign (AE.MkReg "r0" w64) (AE.Const w64 i) | Set _ (Const i) <- ss ]
+      (case filter isTerm ss of
+         Goto t : _     -> Just (AS.TGoto (toInteger t))
+         IfGoto _ t : _ -> Just (AS.TIf (AE.Const AE.W1 1) (toInteger t) (toInteger n))
+         Switch _ ts : _ -> Just (AS.TSwitch (AE.Const w64 0) (AS.MkCases [ ([toInteger k], toInteger t) | (k, t) <- zip [0 :: Int ..] ts ] Nothing))
+         Ret : _        -> Just (AS.TRet [])
+         _              -> Nothing)
+
+-- | Lifted code as it comes: gaps that did not decode, branches into the
+-- middle of an instruction, instructions that overlap, targets outside what
+-- was lifted.
+genLifted :: Gen [(Word64, Word64, [Stmt])]
+genLifted = do
+  n <- choose (1, 30 :: Int)
+  let step (a, acc) _ = do
+        len <- choose (1, 4)
+        ss <- genStmts
+        skip <- frequency [(6, pure 0), (1, choose (1, 3)), (1, pure (negate (len - 1)))]
+        let next = a + len
+        pure (max (a + 1) (next + skip), (a, next, ss) : acc)
+  (_, rev) <- foldM step (0 :: Word64, []) [1 .. n]
+  pure (reverse rev)
+  where
     tgt = choose (0, 130)
     genStmts = frequency
       [ (5, pure [Set "r0" (Const 1)])

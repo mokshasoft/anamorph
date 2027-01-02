@@ -466,20 +466,33 @@ liftInsns isa liftInsn funcs img entry =
       _ -> [s]
 
 -- | Cut lifted instructions (address, fall-through address, statements)
--- into blocks. The result is closed ('checkFunction'): an instruction
+-- into blocks, as the proved "Anamorph.Isa.Cut" does (the property tests
+-- compare the two). The result is closed ('checkFunction'): an instruction
 -- runs into the next one only when that one is its fall-through, and a
 -- jump or fall-through to code that was not lifted goes to a block that
 -- says so ('holeAt').
+--
+-- A block begins at each head: the entry, and every address an instruction
+-- goes to other than by running into the next of the list. The last is not
+-- only what jumps name: where code jumps into the middle of an instruction
+-- (past a lock prefix), two instructions run on to one address and only one
+-- is before it in the list. Were that address no head, the other would end
+-- in a hole though the code is there.
+--
+-- Of no instructions there are no blocks, not a hole at the entry (which the
+-- proved one makes): an address with no code is no function, and who asks
+-- what it takes or returns is told nothing ("Disasm.Decompile.Program").
 toBlocks :: CfgStmt s => Word64 -> [(Word64, Word64, [s])] -> [BlockOf s]
+toBlocks _ [] = []
 toBlocks entry insns = blocks ++ holes
   where
-    allTgts  = S.fromList (concatMap (\(_, _, ss) -> concatMap targetOf ss) insns)
-    afterTerm = S.fromList [ n | (_, n, ss) <- insns, any isTermS ss ]
-    leaders  = S.insert entry (S.union allTgts afterTerm)
-    blocks   = build leaders insns
+    heads    = S.fromList (entry : concat (zipWith goesTo insns (drop 1 (map (\(a, _, _) -> Just a) insns) ++ [Nothing])))
+    goesTo (_, n, ss) after = case filter isTermS ss of
+      t : _ -> succsOf (mkTerm t (Just n))
+      []    -> [ n | after /= Just n ]
+    blocks   = build heads insns
     starts   = S.fromList (map bStart blocks)
-    holes    = [ Block t (holeAt t) endT
-               | t <- S.toAscList (S.fromList (concatMap (succsOf . bTerm) blocks)), t `S.notMember` starts ]
+    holes    = [ Block t (holeAt t) endT | t <- S.toAscList (heads `S.difference` starts) ]
 
 build :: CfgStmt s => S.Set Word64 -> [(Word64, Word64, [s])] -> [BlockOf s]
 build leaders = goList
