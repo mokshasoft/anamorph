@@ -24,8 +24,9 @@ import           Data.Word (Word16, Word64)
 import           Disasm.Checksum
   ( Checksum(ckAt, ckFrom, ckKind, ckSize)
   , checksumOf
+  , keptIn
   , kindName
-  , rewrite
+  , rewriteAll
   , stored
   )
 import           Disasm.Core
@@ -196,8 +197,11 @@ replace an file base copies sums notes o = do
             is <- checksumOf layout c bytes
             if was == is then Right () else Left ("the image keeps 0x" ++ hex was ++ " at 0x" ++ hex (ckAt c) ++ ", and the " ++ kindName (ckKind c)
                                                   ++ " of 0x" ++ hex (ckFrom c) ++ " to 0x" ++ hex (ckFrom c + ckSize c - 1) ++ " is 0x" ++ hex is ++ ": the note is wrong")
-          sums' new = foldl (\r c -> r >>= rewrite layout c) (Right new) sums
-      case mapM_ right sums >> mapM place parts >>= foldr (\p r -> r >>= patch isa p) (Right bytes) >>= sums' of
+          -- (new code over one would be changed by it, and run)
+          clear (a, us) = case [ c | c <- sums, keptIn layout c a (size us) ] of
+            c : _ -> Left ("the checksum at 0x" ++ hex (ckAt c) ++ " is where the new code goes")
+            []    -> Right (a, us)
+      case mapM_ right sums >> mapM (\p -> place p >>= clear) parts >>= foldr (\p r -> r >>= patch isa p) (Right bytes) >>= rewriteAll layout sums of
         Left e -> pure (Left e)
         Right new -> do
           BS.writeFile (orOut o) new

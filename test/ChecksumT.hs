@@ -12,6 +12,7 @@ import           Disasm.Checksum
   , SumKind(Crc32, Sum16, Sum32)
   , checksumOf
   , rewrite
+  , rewriteAll
   , stored
   )
 import           Disasm.Core
@@ -25,10 +26,12 @@ import           Test.Tasty.QuickCheck
   , (.&&.)
   , (===)
   , (==>)
+  , conjoin
   , counterexample
   , elements
   , forAll
   , once
+  , shuffle
   , testProperty
   , vector
   )
@@ -57,6 +60,17 @@ checksumTests = testGroup "checksums"
              Right f' -> stored l c f' === checksumOf l c f' .&&. BS.take before f' === BS.take before bs
   , testProperty "one kept in what it sums is refused" $ once $
       isLeft (rewrite (0, ByteAddressed, LittleEndian) (Checksum Crc32 0 8 4) (BS.replicate 8 0))
+    -- (each is kept after what it sums, and the next sums it too)
+  , testProperty "all made right are right, in any order of the notes" $ \(Layout l) -> forAll (vector (2 * 40)) $ \ws ->
+      let at n = base l + n
+          cs = [ Checksum Sum16 (at 0) 8 (at 8), Checksum Sum32 (at 0) 16 (at 16), Checksum Crc32 (at 0) 32 (at 32) ]
+      in forAll (shuffle cs) $ \order -> case rewriteAll l order (BS.pack ws) of
+           Left e  -> counterexample e False
+           Right f -> conjoin [ stored l c f === checksumOf l c f | c <- cs ]
+  , testProperty "two that sum each other are refused, and two in one place" $ once $
+      let l = (0, ByteAddressed, LittleEndian)
+          both a b = isLeft (rewriteAll l [a, b] (BS.replicate 32 0))
+      in both (Checksum Sum16 0 8 12) (Checksum Sum16 8 8 2) .&&. both (Checksum Sum16 0 8 12) (Checksum Sum32 0 8 12)
   , testProperty "one outside the image is refused" $ once $
       isLeft (rewrite (0, ByteAddressed, LittleEndian) (Checksum Sum16 0 4 8) (BS.replicate 8 0))
   ]

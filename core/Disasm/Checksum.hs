@@ -15,6 +15,8 @@ module Disasm.Checksum
   , checksumOf
   , stored
   , rewrite
+  , rewriteAll
+  , keptIn
   ) where
 
 import           Data.Bits ((.&.), complement, shiftL, shiftR, xor)
@@ -75,6 +77,25 @@ rewrite l c file
       _ <- bytes l (ckAt c) (units l (width c)) file
       let new = encode l (width c) v
       pure (BS.concat [BS.take off file, new, BS.drop (off + BS.length new) file])
+
+-- | The file with all of them made right. One that is kept in what another
+-- sums is made before that one, whatever order they come in; an error if
+-- there is no such order, or two are kept in the same place. Each is right
+-- at the end: formal/Anamorph/Image/Checksum/Sound.agda.
+rewriteAll :: Layout -> [Checksum] -> BS.ByteString -> Either String BS.ByteString
+rewriteAll l cs file = inOrder (L.nub cs) >>= foldl (\f c -> f >>= rewrite l c) (Right file)
+  where
+    inOrder [] = Right []
+    inOrder rest = case [ c | c <- rest, and [ not (sums c d) | d <- rest, d /= c ] ] of
+      c : _ | d : _ <- [ d | d <- rest, d /= c, keptIn l d (ckAt c) (units l (width c)) ] ->
+                Left ("the checksums at " ++ hex (ckAt c) ++ " and " ++ hex (ckAt d) ++ " are kept in the same place")
+            | otherwise -> (c :) <$> inOrder (L.delete c rest)
+      []    -> Left ("the checksums at " ++ L.intercalate ", " (map (hex . ckAt) rest) ++ " are each in what another sums")
+    sums c d = keptIn l d (ckFrom c) (ckSize c)
+
+-- | Is some of a checksum's place in these units: from an address, so many?
+keptIn :: Layout -> Checksum -> Word64 -> Word64 -> Bool
+keptIn l c a n = ckAt c < a + n && a < ckAt c + units l (width c)
 
 -- | How many bytes the result has.
 width :: Checksum -> Int

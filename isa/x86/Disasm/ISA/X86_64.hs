@@ -72,8 +72,11 @@ builder = Builder
       -- it would start where its constants' alignment allows, after the entry)
       ( [ ("at.ld", "SECTIONS { .text " ++ hex (blAt b) ++ " : { *(.text." ++ blEntry b ++ ") *(.text*) *(.rodata*) } .data : { *(.data*) *(.bss*) *(COMMON) }\n"
                     ++ "/DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) } }\n" ++ concat [ "PROVIDE(" ++ n ++ " = " ++ hex a ++ ");\n" | (n, a, _) <- blSymbols b ]) ]
+      -- (the square roots are instructions; no other name is the compiler's:
+      -- with -fbuiltin a function of the image that a person called abs or
+      -- memcpy would be)
       , [ ["gcc", "-Os", "-std=gnu11", "-ffreestanding", "-fno-pie", "-ffunction-sections", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"
-          , "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fbuiltin", "-fno-math-errno"] ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
+          , "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-Dsqrt=__builtin_sqrt", "-Dsqrtf=__builtin_sqrtf", "-fno-math-errno"] ++ blFlags b ++ ["-c", blSource b, "-o", "new.o"]
         , ["ld", "-n", "-T", "at.ld", "-e", blEntry b, "new.o", "-o", "out"] ] )
     -- jmp rel32
   , bdJump = \from to ->
