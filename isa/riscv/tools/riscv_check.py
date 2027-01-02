@@ -56,15 +56,17 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 TABLE = os.path.join(ROOT, 'isa', 'riscv', 'test', 'encodings.txt')
-BASE = '+m,+a,+c,+zicsr,+zifencei'
-MORE = BASE + ',+f,+d,+zba,+zbb,+zbs,+zicond,+zcb'
+INTEGER = '+m,+a,+c,+zicsr,+zifencei'
+# (what an object says of itself is added to what is asked for: taken away again)
+BASE = INTEGER + ',-zcf,-zcd,-d,-f,-zba,-zbb,-zbs,-zicond,-zcb'
+MORE = INTEGER + ',+f,+d,+zba,+zbb,+zbs,+zicond,+zcb'
 MARCH = {32: (('rv32imac_zicsr_zifencei', 'ilp32'), ('rv32gc', 'ilp32d')),
          64: (('rv64imac_zicsr_zifencei', 'lp64'), ('rv64gc', 'lp64d'))}
 CFLAGS = ['-std=gnu11', '-ffreestanding', '-fno-asynchronous-unwind-tables', '-w']
 # debug mode, the hypervisor, and supervisor extensions of their own
 OTHER = re.compile(r'^(dret|mnret|sctrclr|hfence\.|hlv|hsv|hinval\.|sinval\.|sfence\.(w|inval)|wrs\.|pause|cbo\.|prefetch\.)')
 
-LLVM = re.compile(r'^\s*([0-9a-f]+):\s+([0-9a-f]{8}|[0-9a-f]{4}|[0-9a-f]{2})\s+(.*?)\s*$')
+LLVM = re.compile(r'^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2})+)\s+(.*?)\s*$')
 OURS = re.compile(r'^([0-9a-f]{8,}):\s+((?:[0-9a-f]{4} )*[0-9a-f]{4})\s+(.*?)\s*$')
 
 
@@ -187,9 +189,12 @@ class Tally:
     def add(self, where, data, base, more, ours, at=None):
         """Compare at the addresses given (default: each llvm shows)."""
         for a in sorted(more if at is None else at):
+            if a not in more:                             # (bytes of an encoding of 80 bits and more)
+                self.apart['no instruction of llvm starts there'] += 1
+                continue
             n, lt = more[a]
             in_base = base.get(a, (0, None))[1] is not None
-            w = int.from_bytes(data[a:a + n], 'little')
+            w = int.from_bytes(data[a:a + min(n, 4)], 'little')
             if a not in ours:
                 self.wrong('no instruction of ours starts here', where, a, w, lt, '-')
                 continue
@@ -254,7 +259,7 @@ class Tally:
             for where, a, w, lt, ot in v[:nex]:
                 print(f'              {w:08x}  llvm: {lt:<36} ours: {ot}   ({where} {a:x})')
         for l in lacks:
-            print(f'    TOO LITTLE: {l}')
+            print(f'    FAILED: {l}')
         sys.stdout.flush()
         return self.nbad() + len(lacks)
 
@@ -338,8 +343,19 @@ def random_words(rows, n, seed):
             ws.append(of(r) ^ 1 << rnd.choice(fixed))
         else:
             ws.append(rnd.getrandbits(32) | 3)
-    # (a word with five low bits set is the start of a longer one: every fourth stays)
-    return [w if w & 0x1F != 0x1F or i % 4 == 0 else w ^ 4 for i, w in enumerate(ws)]
+    # (the start of an encoding of 80 bits and more: llvm goes on from it byte
+    # by byte and is out of step for long. 'check_long' has those)
+    return [w if w & 0x7F != 0x7F else w ^ 4 for w in ws]
+
+
+def check_long(exe, width, seed):
+    """Words that begin an encoding of 80 bits and more (erased flash among
+    them): how many we take for an instruction."""
+    rnd = random.Random(seed)
+    ws = [0xFFFFFFFF] + [rnd.getrandbits(32) | 0x7F for _ in range(255)]
+    with tempfile.TemporaryDirectory() as tmp:
+        ours = our_listing(exe, width, b''.join(w.to_bytes(4, 'little') + b'\1\0\1\0' for w in ws), tmp)
+    return sum(1 for i in range(len(ws)) if ours.get(8 * i, (0, '-'))[1] is not None)
 
 
 def words_object(width, words, path):
@@ -385,7 +401,9 @@ def check_random(exe, width, n, seed, out, jobs):
 def compile_one(exe, width, src, cc, opt, arch, out):
     march, mabi = arch
     obj = os.path.join(out, f'{os.path.basename(src)[:-2]}.{cc}.{opt}.{march}.o')
-    sh([f'riscv{width}-{cc}', f'-march={march}', f'-mabi={mabi}', f'-{opt}', *CFLAGS,
+    # (glibc has its headers for RV32 with the double-float ABI only; clang looks there)
+    headers = ['-U__riscv_float_abi_soft', '-D__riscv_float_abi_double'] if cc == 'clang' and mabi == 'ilp32' else []
+    sh([f'riscv{width}-{cc}', f'-march={march}', f'-mabi={mabi}', f'-{opt}', *CFLAGS, *headers,
         '-I', os.path.join(ROOT, 'include'), '-c', src, '-o', obj])
     return check_objects(exe, [(obj, os.path.basename(obj))], width)
 
@@ -469,7 +487,7 @@ def self_test():
             # and only these: each 16-bit word is in the table if llvm decodes it
             halves = [w for w in range(1, 65536) if w & 3 != 3]
             o = words_object(width, [(2, w) for w in halves], os.path.join(out, 'halves'))
-            listing = parse_llvm(sh(['llvm-objdump', '-d', '-M', 'no-aliases', f'--mattr={BASE},+f,+d', o]))[0]['.text']
+            listing = parse_llvm(sh(['llvm-objdump', '-d', '-M', 'no-aliases', f'--mattr={INTEGER},+f,+d', o]))[0]['.text']
             def value(r, f, w):
                 return sum(1 << b for i, b in r.fields[f] if w >> i & 1)
             def holds(r, w):
@@ -523,7 +541,11 @@ def main():
                 bad += t.report(f'RV{width}, all 16-bit words', a.v, lacks)
             if a.random:
                 t, rows = check_random(exe, width, a.random, a.seed, out, a.jobs)
-                bad += t.report(f'RV{width}, random (seed {a.seed})', a.v, t.lacking(0.5, rows, 20 if a.random >= 20000 else 1))
+                lacks = t.lacking(0.5, rows, 20 if a.random >= 20000 else 1)
+                long = check_long(exe, width, a.seed)
+                if long:
+                    lacks.append(f'{long} of 256 words that begin an encoding of 80 bits and more are decoded')
+                bad += t.report(f'RV{width}, random (seed {a.seed})', a.v, lacks)
             if a.corpus or a.files:
                 todo = [(f, cc, o, m) for f in files for cc in a.cc.split(',') for o in a.opt.split(',') for m in MARCH[width]]
                 t = merged(a.jobs, lambda j: compile_one(exe, width, *j, out), todo)
