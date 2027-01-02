@@ -302,6 +302,7 @@ import Anamorph.Example.Stack
 import Anamorph.Example.StackCalls
 import Anamorph.Example.Frames
 import Anamorph.Example.Step3
+import Anamorph.Example.Ran
 import Anamorph.Example.Versions
 import Anamorph.Example.Versioned
 import Anamorph.Flow.Prop.FnB

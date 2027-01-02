@@ -16,7 +16,7 @@ open import Data.Empty using (⊥)
 open import Data.Integer.Base using (+_)
 open import Data.Nat.Base using (ℕ; suc)
 open import Data.Product.Base using (Σ; _,_; _×_)
-open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst)
+open import Relation.Binary.PropositionalEquality using (_≡_; refl; subst; sym; trans)
 import Haskell.Prelude as HPr
 
 open import Anamorph.Example.Last using (last-is)
@@ -27,6 +27,7 @@ open import Anamorph.Example.Passed using (passed)
 open import Anamorph.Example.Prem3b using (module FSL)
 open import Anamorph.Example.Programs using (framed; last)
 open import Anamorph.Example.Prop using (nf)
+open import Anamorph.Example.Ran using (file-ok; ran; σ₀)
 open import Anamorph.Example.Run using (G)
 open import Anamorph.Example.Step3 using (step3)
 open import Anamorph.Example.Versions using (framed-is)
@@ -105,3 +106,15 @@ last-sum n {a} {σ} {σ′} {e} s d = let (τ , r , end) = last-run n {a} {σ} {
 -- and one cut inside it, one of its
 last-cut : ∀ n {a σ e} → At σ → cut (Prog.callsAt cfg F RFof Pr E prog0 (suc n) 0) 16 (r0 ∷ []) (a ∷ []) (Std []) σ e → Cut last σ n a e
 last-cut n {a} {σ} {e} s x = subst (λ pl → Cut pl σ n a e) last-is (framed-cut n {a} {σ} {e} s x)
+
+-- ---------------------------------------------------------------------------
+-- So of the run of `main` with 1 (Example.Ran): the last version's returns
+-- 2 as well
+
+at₀ : At σ₀
+at₀ = record { isBytes = λ _ → refl ; isRegs = file-ok 1 0 65536 0 refl refl refl refl ; isSp = refl }
+
+last-two : ∀ n → Σ St (λ τ → Run last σ₀ (suc n) τ 1 [] × (regs τ "r0" ≡ + 2))
+last-two n = let (σ′ , d , two) = ran n
+                 (τ , r , same) = last-sum (suc n) {1} {σ₀} {σ′} {[]} at₀ d
+             in τ , r , trans (sym same) two
