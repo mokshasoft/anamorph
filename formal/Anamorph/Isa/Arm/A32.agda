@@ -8,7 +8,8 @@
 -- instruction its fields say. So far: data processing (A5.2.1 to A5.2.3),
 -- multiplies, movw, movt and clz, loads and stores of one register (A5.3,
 -- A5.2.8), bit fields and extensions (A5.4),
--- loads and stores of several registers (A5.5).
+-- loads and stores of several registers (A5.5), b (A8.8.18) and bx lr
+-- (A8.8.27).
 --
 -- What is no instruction of these is Nothing: what the manual calls
 -- UNPREDICTABLE, a result to the pc (a jump), the pc stored (what it gives
@@ -257,6 +258,8 @@ data Form : Set where
   DField DInsert DExt : Form
   -- ldm and stm, without the pc
   DSeveral : Form
+  -- b; bx lr
+  DJump DBack : Form
 {-# COMPILE AGDA2HS Form #-}
 
 -- | From bit 20: S and op.
@@ -314,6 +317,13 @@ pSeveral : Pattern
 pSeveral = Free 15 ∷ Fix 1 0 ∷ Free 4 ∷ Free 1 ∷ Free 1 ∷ Fix 1 0 ∷ Free 1 ∷ Free 1 ∷ Fix 3 4 ∷ Free 4 ∷ []
 {-# COMPILE AGDA2HS pSeveral #-}
 
+-- | b and its offset, in words; bx lr.
+pJump pBack : Pattern
+pJump = Free 24 ∷ Fix 4 10 ∷ Free 4 ∷ []
+pBack = Fix 4 14 ∷ Fix 4 1 ∷ Fix 12 4095 ∷ Fix 8 18 ∷ Free 4 ∷ []
+{-# COMPILE AGDA2HS pJump #-}
+{-# COMPILE AGDA2HS pBack #-}
+
 anyFields : List Integer → Bool
 anyFields _ = True
 {-# COMPILE AGDA2HS anyFields #-}
@@ -330,7 +340,7 @@ table =
   ∷ rowOf pMul DMul ∷ rowOf pWide DWide ∷ rowOf pClz DClz
   ∷ rowOf pLoadI DLoadI ∷ rowOf pLoadR DLoadR ∷ rowOf pHalfI DHalfI ∷ rowOf pHalfR DHalfR
   ∷ rowOf pSignI DSignI ∷ rowOf pSignR DSignR ∷ rowOf pField DField ∷ rowOf pInsert DInsert
-  ∷ rowOf pExt DExt ∷ rowOf pSeveral DSeveral ∷ []
+  ∷ rowOf pExt DExt ∷ rowOf pSeveral DSeveral ∷ rowOf pJump DJump ∷ rowOf pBack DBack ∷ []
 {-# COMPILE AGDA2HS table #-}
 
 -- ---------------------------------------------------------------------------
@@ -359,6 +369,11 @@ wide : Integer → Integer → Integer → Maybe Insn
 wide h d v = if eqI d 15 then Nothing else Just (if eqI h 1 then Top (regOf d) v else DataP OMov False (regOf d) R0 (Imm v Nothing))
 {-# COMPILE AGDA2HS wide #-}
 
+-- | The offset of a b, from its 24 bits: signed, in words.
+jumpBy : Integer → Integer
+jumpBy x = mulI 4 (if leI 8388608 x then subI x 16777216 else x)
+{-# COMPILE AGDA2HS jumpBy #-}
+
 build : Form → List Integer → Maybe (Cond × Insn)
 build (DImm g)   (i ∷ r ∷ d ∷ n ∷ vs)     = grouped g (λ o s → dataOf o s n d (expandImm r i)) vs
 build (DShift g) (m ∷ k ∷ h ∷ d ∷ n ∷ vs) = grouped g (λ o s → dataOf o s n d (immShift (regOf m) (shiftOf k) h)) vs
@@ -384,6 +399,8 @@ build DInsert (n ∷ o ∷ d ∷ l ∷ c ∷ []) = withCond c (noPc d d d d (bit
 build DExt (m ∷ r ∷ d ∷ n ∷ h ∷ u ∷ c ∷ []) =
   withCond c (noPc m m d d (Just (Bits (not (eqI u 1)) 0 (if eqI h 1 then 16 else 8) (regOf d) (maybeReg n) (turned m r))))
 build DSeveral (x ∷ n ∷ l ∷ w ∷ u ∷ p ∷ c ∷ []) = withCond c (several (eqI l 1) n (eqI w 1) (eqI u 1) (eqI p 1) (chosen lowRegs x))
+build DJump (x ∷ c ∷ [])                     = withCond c (Just (Jump (jumpBy x)))
+build DBack (c ∷ [])                         = withCond c (Just Back)
 build _     _                                = Nothing
 {-# COMPILE AGDA2HS build #-}
 

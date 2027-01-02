@@ -63,6 +63,7 @@ library formal
       Anamorph.Isa.Arm.A32
       Anamorph.Isa.Arm.Insn
       Anamorph.Isa.Arm.Lift
+      Anamorph.Isa.Arm.Pieces
       Anamorph.Isa.Build
       Anamorph.Isa.Build.Bits
       Anamorph.Isa.Cut

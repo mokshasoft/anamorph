@@ -391,6 +391,16 @@ private
     several-good (eqI (+ l) (+ 1)) n (eqI (+ w) (+ 1)) (eqI (+ u) (+ 1)) (eqI (+ p) (+ 1)) (chosen lowRegs (+ x)) ln
       (once-chosen lowRegs (+ x) (once-of lowRegs refl)) (cond-out (+ c) _ e)
 
+  jump-built : ∀ {vs c i} → T.Fits pJump vs → build DJump vs ≡ Just (c HT., i) → Good i
+  jump-built (T.free x _ (T.fix (T.free c _ T.end))) e = by (cond-out (+ c) _ e)
+    where by : ∀ {i} → Just (Jump (jumpBy (+ x))) ≡ Just i → Good i
+          by refl = tt
+
+  back-built : ∀ {vs c i} → T.Fits pBack vs → build DBack vs ≡ Just (c HT., i) → Good i
+  back-built (T.fix (T.fix (T.fix (T.fix (T.free c _ T.end))))) e = by (cond-out (+ c) _ e)
+    where by : ∀ {i} → Just Back ≡ Just i → Good i
+          by refl = tt
+
 -- ---------------------------------------------------------------------------
 -- The table
 
@@ -429,6 +439,8 @@ decode-good x = by (decodeBy table (+ x)) refl
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))) = insert-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))))) = ext-built
   row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))))) = several-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here)))))))))))))))))))))) = jump-built
+  row-built (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there (in-there in-here))))))))))))))))))))))) = back-built
   by : ∀ m {c i} → decodeBy table (+ x) ≡ m → built m ≡ Just (c HT., i) → Good i
   by Nothing            e ()
   by (Just (f HT., vs)) {i = i} e h = at (T.decode-from table x table-ok e)

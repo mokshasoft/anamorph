@@ -19,7 +19,9 @@ import           Anamorph.Isa.Arm.Insn
   ( Addr(At)
   , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(Bits, DataP, Insert, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top, Zeros)
+  , Insn
+        ( Back, Bits, DataP, Insert, Jump, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top,
+          Zeros )
   , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
@@ -76,6 +78,8 @@ genWord = do
     , (0x0FE00070, 0x07C00010)  -- bfi, bfc
     , (0x0F8003F0, 0x06800070)  -- uxtb and the like
     , (0x0E400000, 0x08000000)  -- ldm, stm
+    , (0x0F000000, 0x0A000000)  -- b
+    , (0x0FFFFFFF, 0x012FFF1E)  -- bx lr
     ]
   pure ((w .&. complement' off) .|. on)
   where complement' x = 0xFFFFFFFF - x
@@ -90,19 +94,21 @@ multiplies = [M.Mul, M.Mla, M.Mls, M.Umull, M.Umlal, M.Smull, M.Smlal, M.Umaal]
 fields = [M.Ubfx, M.Sbfx, M.Bfi, M.Bfc, M.Uxtb, M.Uxth, M.Uxtab, M.Uxtah, M.Sxtb, M.Sxth, M.Sxtab, M.Sxtah]
 known = mems ++ several ++ multiplies ++ fields ++
   [ M.And, M.Eor, M.Sub, M.Rsb, M.Add, M.Adc, M.Sbc, M.Rsc, M.Tst, M.Teq, M.Cmp, M.Cmn, M.Orr, M.Mov
-  , M.Bic, M.Mvn, M.Lsl, M.Lsr, M.Asr, M.Ror, M.Rrx, M.Movw, M.Movt, M.Clz ]
+  , M.Bic, M.Mvn, M.Lsl, M.Lsr, M.Asr, M.Ror, M.Rrx, M.Movw, M.Movt, M.Clz, M.B, M.Bx ]
 
 -- | What the shipped decoder takes and the proved one is not to: the pc as
 -- a result (a jump) or where the manual calls it UNPREDICTABLE, one
 -- register for both halves of a result, a base written back that is the
 -- register moved (of several: loaded, or stored and not the lowest), the pc
--- among several, the registers of another mode.
+-- among several, the registers of another mode; a bx that is no return.
 leftOut :: Word32 -> O.D -> Bool
 leftOut w d
   | dMnIn mems d = case O.dOps d of
       [O.R t, O.MemI n _ _ m _]  -> t == 15 || writes n t m
       [O.R t, O.MemR n _ i _ _ m] -> t == 15 || i == 15 || writes n t m
       _ -> False
+  | O.dMn d == M.B = False
+  | O.dMn d == M.Bx = O.dOps d /= [O.R 14]
   | dMnIn several d = at 16 == 15 || testBit w 15 || testBit w 22
       || (testBit w 21 && testBit w (base w) && (testBit w 20 || w .&. (2 ^ base w - 1) /= 0))
   | dMnIn [M.Bfi, M.Bfc] d = at 12 == 15
@@ -143,6 +149,10 @@ said c i d = O.dCond d == c && case i of
   Insert o n r (Just a) -> is M.Bfi False [reg r, reg a, N o, N n]
   Ldr z sg t a -> is (case z of { SWord -> M.Ldr; SByte -> if sg then M.Ldrsb else M.Ldrb; SHalf -> if sg then M.Ldrsh else M.Ldrh }) False (reg t : addr a)
   Str z t a -> is (case z of { SWord -> M.Str; SByte -> M.Strb; SHalf -> M.Strh }) False (reg t : addr a)
+  Jump o -> case O.dOps d of
+    [O.Target t] -> O.dMn d == M.B && toInteger t == (8 + o) `mod` 2 ^ (32 :: Int)
+    _ -> False
+  Back -> O.dMn d == M.Bx && O.dOps d == [O.R 14]
   Ldm n o z rs -> moved d == Just (True, num n, o, z, map num rs)
   Stm n o z rs -> moved d == Just (False, num n, o, z, map num rs)
   where

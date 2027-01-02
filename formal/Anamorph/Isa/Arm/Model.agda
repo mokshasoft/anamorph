@@ -12,7 +12,7 @@
 -- the floats are, and the function is.
 open import Anamorph.Flow.Model using (Rows)
 open import Anamorph.Flow.Model.Cfg using (FnCfg)
-open import Anamorph.Flow.Sem
+open import Anamorph.Flow.Sem hiding (cut)
 open import Anamorph.IR.EvalI using (MachineI)
 open import Anamorph.IR.Expr
 open import Data.List.Base using (List)
@@ -29,6 +29,7 @@ open import Data.Product.Base using (∃; _×_; _,_; proj₁; proj₂)
 open import Data.Sum.Base using (_⊎_; inj₁; inj₂)
 open import Data.Unit.Base using (⊤; tt)
 open import Haskell.Prelude using (True; False; Maybe; Just; Nothing; if_then_else_; _==_; Char)
+import Data.Nat.Properties as NP
 import Haskell.Prelude as HP
 import Haskell.Prim.Tuple as HT
 open import Data.Integer.Base using (+_)
@@ -43,10 +44,12 @@ open import Anamorph.Isa.Arm.A32 using (decode)
 open import Anamorph.Isa.Arm.A32.Sound using (decode-good)
 open import Anamorph.Isa.Arm.Insn
 open import Anamorph.Isa.Arm.Lift
-open import Anamorph.Isa.Arm.Spec hiding (kept; Apart)
+open import Anamorph.Isa.Arm.Spec hiding (kept; Apart; back)
+open import Anamorph.Isa.Cut using (cut)
 open import Anamorph.Isa.Part using (PartWrite; part-write-whole)
 open import Anamorph.Isa.Writes using (together)
 open import Anamorph.Isa.Writes.Sound using (Temps)
+import Anamorph.Prim.Names.Maps as Ix
 open import Anamorph.Prim.Names.Laws using (_∉N_; _∈N_; ∈-∷; ¬∈→∉)
 
 -- ---------------------------------------------------------------------------
@@ -173,3 +176,77 @@ arm-ok ag pc< = lift-ok flat ag pc<
 a32-ok : ∀ {σ s} → σ ≈ s → ∀ a → a ℕ.+ 8 < 2 ^ 32 → ∀ x {c i ws} → decode (+ x) ≡ Just (c HT., i) → lift (+ (a ℕ.+ 8)) c i ≡ Just ws
        → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp ws) τ [] × τ ≈ step (a ℕ.+ 8) c i s
 a32-ok ag a le x {c} {i} e l = arm-ok ag le c i (decode-good x e) l
+
+-- ---------------------------------------------------------------------------
+-- A function, from its words
+
+open import Anamorph.Flow.Sem.Graph
+open Graph cfg F RF Wd using (Runs)
+open import Anamorph.Isa.Block cfg F RF Wd using (back)
+open import Anamorph.Isa.Arm.Run cfg F RF Wd PW tmp T public
+  using (Word; word; num; cond; insn; adr; pcOf; StepA; Walk; Heads; Listed; piecesAll; arm-returns)
+
+-- | Its words decoded, each with its number (a fourth of its address);
+-- nothing if one is no instruction of those decoded.
+decoded : List (ℕ × ℕ) → Maybe (List Word)
+decoded []             = Just []
+decoded ((n , x) ∷ xs) = one (decode (+ x)) (decoded xs)
+  module Decoded where
+  one : Maybe (Cond HT.× Insn) → Maybe (List Word) → Maybe (List Word)
+  one (Just (c HT., i)) (Just ws) = Just (word n c i ∷ ws)
+  one _                 _         = Nothing
+
+-- | In the order of their addresses, from lo up and in the lower 2^32.
+Rising : ℕ → List (ℕ × ℕ) → Set
+Rising lo []             = ⊤
+Rising lo ((n , _) ∷ xs) = lo ℕ.≤ n × n ℕ.* 4 ℕ.+ 8 < 2 ^ 32 × Rising (suc n) xs
+
+private
+  record From (lo : ℕ) (ws : List Word) : Set where
+    field
+      above : ∀ {w} → Ix.In w ws → lo ℕ.≤ num w
+      list  : Listed ws
+  open From
+
+  from : ∀ {lo} xs {ws} → Rising lo xs → decoded xs ≡ Just ws → From lo ws
+  from []             r                refl = record { above = λ () ; list = record { once = λ () ; low = λ () ; good = λ () } }
+  from {lo} ((n , x) ∷ xs) (l , h , r) e = by (decode (+ x)) (decoded xs) refl refl e
+    where
+    by : ∀ d ds {ws} → decode (+ x) ≡ d → decoded xs ≡ ds → Decoded.one n x xs d ds ≡ Just ws → From lo ws
+    by Nothing           _         _ _  ()
+    by (Just _)          Nothing   _ _  ()
+    by (Just (c HT., i)) (Just ws) d ds refl = record
+      { above = λ { Ix.in-here → l ; (Ix.in-there j) → NP.≤-trans l (NP.≤-trans (NP.n≤1+n n) (above rest j)) }
+      ; list  = record
+        { once = once′
+        ; low  = λ { Ix.in-here → h ; (Ix.in-there j) → Listed.low (list rest) j }
+        ; good = λ { Ix.in-here → decode-good x d ; (Ix.in-there j) → Listed.good (list rest) j } } }
+      where
+      rest = from xs r ds
+      once′ : ∀ {v w} → Ix.In v (word n c i ∷ ws) → Ix.In w (word n c i ∷ ws) → num v ≡ num w → v ≡ w
+      once′ Ix.in-here      Ix.in-here      q = refl
+      once′ Ix.in-here      (Ix.in-there k) q = ⊥-elim (NP.<-irrefl q (above rest k))
+      once′ (Ix.in-there j) Ix.in-here      q = ⊥-elim (NP.<-irrefl (sym q) (above rest j))
+      once′ (Ix.in-there j) (Ix.in-there k) q = Listed.once (list rest) j k q
+
+-- | From the words of a function to its blocks: what ARM does with them
+-- from the entry until it returns, the blocks do that are cut from what the
+-- decoder and the lifter make of them, and return in the same state.
+a32-returns : ∀ {lo} xs {ws} → Rising lo xs → decoded xs ≡ Just ws → ∀ hole entry {home σ s s′} → σ ≈ s
+            → Walk ws home (Heads ws entry) entry s (back s′)
+            → ∃ λ e → ∃ λ rs → ∃ λ τ → Runs (cut hole entry (piecesAll ws)) entry σ e (fRet rs τ) × τ ≈ s′
+a32-returns xs {ws} r d = arm-returns ws (list (from xs r d)) flat
+
+private
+  -- there are such runs: cmp r0, #0; bxeq lr; mov r0, #1; b to the
+  -- bxeq; with r0 zero it returns at once
+  small : List (ℕ × ℕ)
+  small = (4 , 0xE3500000) ∷ (5 , 0x012FFF1E) ∷ (6 , 0xE3A00001) ∷ (7 , 0xEAFFFFFC) ∷ []
+
+  small-is : ∃ λ i → ∃ λ j → decoded small ≡ Just (word 4 CAl i ∷ word 5 CEq Back ∷ word 6 CAl j ∷ word 7 CAl (Jump (HP.negate (+ 16))) ∷ [])
+  small-is = _ , _ , refl
+
+  small-runs : ∀ {ws} → decoded small ≡ Just ws → ∀ s → reg s R0 ≡ 0 → ∃ λ s′ → Walk ws (reg s LR) (Heads ws (+ 16)) (+ 16) s (back s′)
+  small-runs refl (state r f m) z = _ , Walk.go (StepA.stepA Ix.in-here (λ ())) (Walk.left (Ix.in-there Ix.in-here) refl (cong isZero z) refl)
+    where isZero : ℕ → _
+          isZero v = holds CEq (fl (step 24 CAl (proj₁ small-is) (state (λ { R0 → v ; x → r x }) f m)))

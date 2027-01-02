@@ -855,6 +855,8 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
     always i@(Top _ _) g              = run (writes-ok i refl g)
     always i@(Bits _ _ _ _ _ _) g    = run (writes-ok i refl g)
     always i@(Insert _ _ _ _) g       = run (writes-ok i refl g)
+    always Back g                     = flat-ok fl-rows ag [] (λ q j → inj₁ refl) (λ c → refl)
+    always (Jump o) g                 = flat-ok fl-rows ag [] (λ q j → inj₁ refl) (λ c → refl)
     always i@(Zeros _ _) g            = run (writes-ok i refl g)
 
   -- | An instruction's statements run, to a state that agrees with the one
@@ -883,7 +885,10 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
     at CLt = under CLt
     at CGt = under CGt
     at CLe = under CLe
-    at CAl refl = always i g
+    at CAl = by (leaves i)
+      where by : ∀ b → unless b (writes (+ pc) i) ≡ HM.Just ws → Done ws (exec pc i s)
+            by false refl = always i g
+            by true  ()
 
   -- | What a branch round an instruction needs (a load or a store under a
   -- condition): the condition's value; where it holds, the writes do what
@@ -895,3 +900,7 @@ module _ (fl-rows : Flat) {σ : St} {s : State} (ag : σ ≈ s) {pc : ℕ} (pc< 
   round-ok c i g = VM.condE-ok R pc< c
     , (λ e → subst (λ b → Done (writes (+ pc) i) (if b then exec pc i s else s)) (sym e) (always i g))
     , (λ e → subst (λ b → σ ≈ (if b then exec pc i s else s)) (sym e) ag)
+
+  -- | Its writes do what it does, whatever its condition.
+  exec-ok : ∀ i → Good i → ∃ λ τ → Exec σ (together (lcOverlaps cfg) tmp (writes (+ pc) i)) τ [] × τ ≈ exec pc i s
+  exec-ok = always

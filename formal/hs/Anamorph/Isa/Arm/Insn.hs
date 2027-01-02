@@ -81,4 +81,6 @@ data Insn = DataP Dp Bool Rn Rn Op2
           | Str Size Rn Addr
           | Ldm Rn Integer (Maybe Integer) [Rn]
           | Stm Rn Integer (Maybe Integer) [Rn]
+          | Jump Integer
+          | Back
 

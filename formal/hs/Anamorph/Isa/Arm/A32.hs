@@ -4,7 +4,9 @@ import           Anamorph.Isa.Arm.Insn
   ( Addr(At)
   , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(Bits, DataP, Insert, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top, Zeros)
+  , Insn
+        ( Back, Bits, DataP, Insert, Jump, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top,
+          Zeros )
   , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
@@ -232,6 +234,8 @@ data Form = DImm Group
           | DInsert
           | DExt
           | DSeveral
+          | DJump
+          | DBack
 
 groupBits :: Group -> Pattern
 groupBits Low = [Free 1, Free 3, Fix 1 0]
@@ -321,6 +325,12 @@ pSeveral
   = [Free 15, Fix 1 0, Free 4, Free 1, Free 1, Fix 1 0, Free 1,
      Free 1, Fix 3 4, Free 4]
 
+pJump :: Pattern
+pJump = [Free 24, Fix 4 10, Free 4]
+
+pBack :: Pattern
+pBack = [Fix 4 14, Fix 4 1, Fix 12 4095, Fix 8 18, Free 4]
+
 anyFields :: [Integer] -> Bool
 anyFields _ = True
 
@@ -338,7 +348,8 @@ table
      rowOf pWide DWide, rowOf pClz DClz, rowOf pLoadI DLoadI,
      rowOf pLoadR DLoadR, rowOf pHalfI DHalfI, rowOf pHalfR DHalfR,
      rowOf pSignI DSignI, rowOf pSignR DSignR, rowOf pField DField,
-     rowOf pInsert DInsert, rowOf pExt DExt, rowOf pSeveral DSeveral]
+     rowOf pInsert DInsert, rowOf pExt DExt, rowOf pSeveral DSeveral,
+     rowOf pJump DJump, rowOf pBack DBack]
 
 withCond :: Integer -> Maybe Insn -> Maybe (Cond, Insn)
 withCond _ Nothing = Nothing
@@ -366,6 +377,9 @@ wide h d v
       Just
         (if (==) h 1 then Top (regOf d) v else
            DataP OMov False (regOf d) R0 (Imm v Nothing))
+
+jumpBy :: Integer -> Integer
+jumpBy x = (*) 4 (if (<=) 8388608 x then (-) x 16777216 else x)
 
 build :: Form -> [Integer] -> Maybe (Cond, Insn)
 build (DImm g) (i : (r : (d : (n : vs))))
@@ -452,6 +466,8 @@ build DSeveral [x, n, l, w, u, p, c]
   = withCond c
       (several ((==) l 1) n ((==) w 1) ((==) u 1) ((==) p 1)
          (chosen lowRegs x))
+build DJump [x, c] = withCond c (Just (Jump (jumpBy x)))
+build DBack [c] = withCond c (Just Back)
 build _ _ = Nothing
 
 built :: Maybe (Form, [Integer]) -> Maybe (Cond, Insn)

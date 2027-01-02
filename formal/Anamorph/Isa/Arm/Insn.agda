@@ -84,4 +84,8 @@ data Insn : Set where
   -- ldm, stm (pop, push), in all four directions: words from the base and
   -- an offset up, a register each; and what is added to the base after
   Ldm Stm : Rn → Integer → Maybe Integer → List Rn → Insn
+  -- b: to the pc and an offset
+  Jump  : Integer → Insn
+  -- bx lr
+  Back  : Insn
 {-# COMPILE AGDA2HS Insn #-}

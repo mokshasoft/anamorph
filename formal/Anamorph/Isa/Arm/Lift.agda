@@ -343,6 +343,8 @@ addedE (Just z) n = ToReg (core n) (atE n z) ∷ []
 {-# COMPILE AGDA2HS addedE #-}
 
 writes : Integer → Insn → List Write
+writes _  (Jump _)           = []
+writes _  Back               = []
 writes _  (Ldm n o z ts)     = loadsE n o ts ++ addedE z n
 writes _  (Stm n o z ts)     = storesE n o ts ++ addedE z n
 writes pc (Bits sg o n d a b) = putE False d (keptE (plusE pc (fieldE sg o n (shVal (op2E pc b))) a))
@@ -367,23 +369,38 @@ guarded g (ToReg r e ∷ ws) = ToReg r (Sel g e (RegE r)) ∷ guarded g ws
 guarded g (w ∷ ws)         = w ∷ guarded g ws
 {-# COMPILE AGDA2HS guarded #-}
 
+-- | Is it none of those that are only writes of registers?
 touches : Insn → Bool
 touches (Ldr _ _ _ _) = True
 touches (Str _ _ _)   = True
 touches (Ldm _ _ _ _) = True
+touches (Jump _)      = True
+touches Back          = True
 touches (Stm _ _ _ _) = True
 touches _             = False
 {-# COMPILE AGDA2HS touches #-}
+
+-- | Does it write the pc?
+jumps leaves : Insn → Bool
+jumps (Jump _) = True
+jumps _        = False
+leaves (Jump _) = True
+leaves Back     = True
+leaves _        = False
+{-# COMPILE AGDA2HS jumps #-}
+{-# COMPILE AGDA2HS leaves #-}
 
 unless : Bool → List Write → Maybe (List Write)
 unless True  _  = Nothing
 unless False ws = Just ws
 {-# COMPILE AGDA2HS unless #-}
 
--- | An instruction's writes, under its condition. None for a load or store
--- under one: where it does not hold, memory is not to be touched (not read
+-- | An instruction's writes, under its condition. None for a jump or a
+-- return, and for a
+-- load or store
+-- under one (Anamorph.Isa.Arm.Pieces has those): where it does not hold, memory is not to be touched (not read
 -- either: the address may be nowhere), so that is a branch round it.
 lift : Integer → Cond → Insn → Maybe (List Write)
-lift pc CAl i = Just (writes pc i)
+lift pc CAl i = unless (leaves i) (writes pc i)
 lift pc c   i = unless (touches i) (guarded (condE c) (writes pc i))
 {-# COMPILE AGDA2HS lift #-}

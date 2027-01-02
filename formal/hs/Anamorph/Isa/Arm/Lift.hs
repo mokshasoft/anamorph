@@ -15,7 +15,9 @@ import           Anamorph.Isa.Arm.Insn
   ( Addr(At)
   , Cond(CAl, CCc, CCs, CEq, CGe, CGt, CHi, CLe, CLs, CLt, CMi, CNe, CPl, CVc, CVs)
   , Dp(OAdc, OAdd, OAnd, OBic, OEor, OMov, OMvn, OOrr, ORsb, ORsc, OSbc, OSub)
-  , Insn(Bits, DataP, Insert, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top, Zeros)
+  , Insn
+        ( Back, Bits, DataP, Insert, Jump, Ldm, Ldr, Long, Maal, MulA, MulS, Stm, Str, Test, Top,
+          Zeros )
   , Mode(Off, Post, Pre)
   , Op2(ByImm, ByReg, Imm, Plain, Rrx)
   , Rn(LR, PC, R0, R1, R10, R11, R12, R2, R3, R4, R5, R6, R7, R8, R9, SP)
@@ -316,6 +318,8 @@ addedE Nothing _ = []
 addedE (Just z) n = [ToReg (core n) (atE n z)]
 
 writes :: Integer -> Insn -> [Write]
+writes _ (Jump _) = []
+writes _ Back = []
 writes _ (Ldm n o z ts) = loadsE n o ts ++ addedE z n
 writes _ (Stm n o z ts) = storesE n o ts ++ addedE z n
 writes pc (Bits sg o n d a b)
@@ -361,14 +365,25 @@ touches :: Insn -> Bool
 touches (Ldr _ _ _ _) = True
 touches (Str _ _ _) = True
 touches (Ldm _ _ _ _) = True
+touches (Jump _) = True
+touches Back = True
 touches (Stm _ _ _ _) = True
 touches _ = False
+
+jumps :: Insn -> Bool
+jumps (Jump _) = True
+jumps _ = False
+
+leaves :: Insn -> Bool
+leaves (Jump _) = True
+leaves Back = True
+leaves _ = False
 
 unless :: Bool -> [Write] -> Maybe [Write]
 unless True _ = Nothing
 unless False ws = Just ws
 
 lift :: Integer -> Cond -> Insn -> Maybe [Write]
-lift pc CAl i = Just (writes pc i)
+lift pc CAl i = unless (leaves i) (writes pc i)
 lift pc c i = unless (touches i) (guarded (condE c) (writes pc i))
 

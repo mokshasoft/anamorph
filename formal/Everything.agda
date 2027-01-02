@@ -305,4 +305,6 @@ import Anamorph.Isa.Arm.Access
 import Anamorph.Isa.Arm.Sound
 import Anamorph.Isa.Arm.A32
 import Anamorph.Isa.Arm.A32.Sound
+import Anamorph.Isa.Arm.Pieces
+import Anamorph.Isa.Arm.Run
 import Anamorph.Isa.Arm.Model
