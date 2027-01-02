@@ -319,8 +319,8 @@ vectors =
   , v "dup element" "0q001110000iiiii000001GGGGGFFFFF", v "dup general" "0q001110000iiiii000011nnnnnFFFFF"
   , v "ins general" "01001110000iiiii000111nnnnnFFFFF", v "ins element" "01101110000iiiii0zzzz1GGGGGFFFFF"
   , v "smov" "0q001110000iiiii001011GGGGGddddd", v "umov" "0q001110000iiiii001111GGGGGddddd"
-  , v "scalar three same" "01k11110zz1HHHHHooooo1GGGGGFFFFF", v "scalar three different" "01k11110zz1HHHHHoooo00GGGGGFFFFF"
-  , v "scalar two misc" "01k11110zz10000ooooo10GGGGGFFFFF", v "scalar pairwise" "01k11110zz11000ooooo10GGGGGFFFFF"
+  , v "scalar three same" "01k11110zz1HHHHHooooo1GGGGGFFFFF", v "scalar three different" "01011110zz1HHHHH1oo100GGGGGFFFFF"
+  , v "scalar two misc" "01k11110zz10000ooooo10GGGGGFFFFF", v "scalar pairwise" "01k11110zz11000o11oo10GGGGGFFFFF"
   , v "scalar shift" "01k111110iiiiiiiooooo1GGGGGFFFFF", v "scalar by element" "01k11111zzkHHHHHooook0GGGGGFFFFF"
   , at (v "ld1 multiple" "0q00110001000000oooozzNNNNNFFFFF"), at (v "st1 multiple" "0q00110000000000oooozzNNNNNFFFFF")
   , at (v "ld1 multiple post" "0q001100110mmmmm0111zzNNNNNFFFFF"), at (v "st1 multiple post" "0q001100100mmmmm0111zzNNNNNFFFFF") ]

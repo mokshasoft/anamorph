@@ -524,7 +524,7 @@ propBack getExe = forAllShow (concat <$> mapM some rows) (const "each row") $ \c
   m <- maybe (pure M.empty) (\plug -> judged exe plug cs) (plugOf holes)
   pure (conjoin ([ counterexample (unlines (take 5 (tWrong t))) (null (tWrong t)) | (r, t) <- M.elems m, rKind r /= Vector ]
                  ++ [ counterexample (rName r ++ ": too few") (maybe 0 (sum . M.elems . tNot . snd) (M.lookup (rName r) m) >= (if rKind r == Vector then 1 else 12)) | r <- rows ]))
-  where some r = mapMaybe id <$> vectorOf (if rKind r == Vector then 100 else 12) (wordWith [] r >>= maybe (pure Nothing) (\w -> Just <$> genState r w []))
+  where some r = mapMaybe id <$> vectorOf (if rKind r == Vector then 200 else 12) (wordWith [] r >>= maybe (pure Nothing) (\w -> Just <$> genState r w []))
 
 -- | The cases of a row: each register number in each slot, all slots one
 -- register, each constant at its ends, operands at their edges.
@@ -743,7 +743,8 @@ propPlanted getExe = forAllShow (mapM (\w -> (,) w <$> casesOf w) referenceWords
   (asked, fair) <- misses reference
   refused <- maybe (pure (0, [])) (\plug -> refusedAndRead exe plug near) (plugOf holes)
   pure $ conjoin $
-    [ counterexample ("the reference is wrong: " ++ unlines (take 5 right)) (null right)
+    [ maybe (counterexample "the reference has no lifter" False) propNames (plugOf reference)
+    , counterexample ("the reference is wrong: " ++ unlines (take 5 right)) (null right)
     , counterexample ("only " ++ show same ++ " compared") (same >= 60 * (length referenceWords - 1))
     , counterexample "a full row does not pass" (passes 30 30 (tallied 30 M.empty))
     , counterexample "a row that was not decoded passes" (not (passes 0 0 (tallied 30 (M.singleton "not decoded" 1))))

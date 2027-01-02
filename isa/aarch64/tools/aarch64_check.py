@@ -10,7 +10,8 @@ instruction, as text.
 
 What is decoded:
   - the C files (default: the round trip's corpus) compiled by each compiler
-    at each level, without SIMD registers, or with them (--fp);
+    at each level, without SIMD registers but where the source has floats,
+    or all with them (--fp);
   - with --lib, the C library (musl), its assembly included, and libgcc;
   - N random words (--random): half of them from the diagrams of the
     integer instructions below, a sixth from those of floating point and
@@ -296,6 +297,9 @@ def check_object(exe, obj, where):
 
 def compile_one(exe, src, cc, opt, fp, out):
     obj = os.path.join(out, f'{os.path.basename(src)[:-2]}.{cc}.{opt}.o')
+    # (without those registers GCC refuses a program that has floats)
+    with open(src) as f:
+        fp = fp or re.search(r'\b(float|double)\b', f.read())
     sh([f'aarch64-{cc}', f'-{opt}', *CFLAGS, *([] if fp else ['-mgeneral-regs-only']), '-c', src, '-o', obj])
     return check_object(exe, obj, os.path.basename(obj))
 
