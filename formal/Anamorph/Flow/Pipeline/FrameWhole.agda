@@ -89,7 +89,7 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
   (md : ModelCfg) (p : FnCfg) (e : cfg ≡ liveCfgOf md p) (extra : List String) (ens : ns ≡ modelNames md ++ extra) where
 
   module FS = FrameSound F P E dn cfg RFof FO spMach spNV ra selfPart prog0 rsOf sc mi≡ ov≡ sigPlain offsOf spEq cfgDOf
-                 using (prog3; Prem1; module Chain1; pre-eq; annF; dseF; sp-rets; tails3of)
+                 using (prog3; Prem1; module Chain1; pre-eq; annF; dseF; okOf; sp-rets; tails3of)
 
   module SC = SlotsComp cfg F RFof P pd E FS.prog3 sc frOf push ns
                  using (okP; frC; pointedC; ownC; isC2C; module Ok; progId)
@@ -108,7 +108,7 @@ module FrameWhole {F : Floats cp} {P : Proto} {E : Env cp}
   -- Where the program passes step 3's check.
   module WithOk (ok : SC.okP ≡ True) where
     module FSL = FrameSlots cfg F RFof P pd E FO spMach spNV ra selfPart FS.prog3 sc SC.frC (SC.Ok.closedC ok) push SC.pointedC SC.ownC SC.isC2C
-                   cfgSOf fRets using (Prem3b; module Chain3b; post-eq; prog4; prog6; dse6F)
+                   cfgSOf fRets using (Prem3b; module Chain3b; post-eq; memF; dse5F; dse6F; progM; prog4; prog5; prog6)
 
     -- Step 3 at a call (Pipeline/FrameStep3.agda, whose step3At gives it
     -- of Final's premises, for this program).

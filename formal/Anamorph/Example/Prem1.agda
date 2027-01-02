@@ -38,7 +38,7 @@ open import Anamorph.Prim.Names.Laws using (eqS; ∈-here; ∈-unionˡ)
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; keyed; lookup-in)
 open import Anamorph.Word using (mod2)
 
-open FrameSound F Pr E True cfg RFof FO refl refl ra selfPart prog0 rsOf sc refl refl (λ _ _ _ ()) offsOf refl (λ _ → cfg)
+open FrameSound F Pr E True cfg RFof FO refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg)
   using (g2; prog1; prog2; prog3; Prem1)
 open SpRels cfg (RFof 0) sc using (spPoints; InFrame)
 

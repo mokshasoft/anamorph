@@ -14,17 +14,20 @@ open import Haskell.Prelude hiding (Eq; _>>=_; foldr; _++_; Maybe; Just; Nothing
 open import Data.Nat.Base using (ℕ)
 import Data.Nat.Base as ℕ
 open import Data.Product.Base using (_,_)
+open import Relation.Binary.PropositionalEquality using (_≡_)
 import Haskell.Prim.Maybe as HM
 import Haskell.Prim.Tuple as HT
 
 open import Anamorph.Example.Machine
+open import Anamorph.Flow.FixCall using (params)
 open import Anamorph.Flow.Frame.Slots.Types
-open import Anamorph.Flow.Frame.Sp using (SpCfg; MkSpCfg; SpAt)
+open import Anamorph.Flow.Frame.Sp using (SpCfg; MkSpCfg; SpAt; scOver)
 open import Anamorph.Flow.Live.Back using (ResRegsOf)
 open import Anamorph.Flow.Live.Parts using (FloatsOK)
 open import Anamorph.Flow.Model.Cfg using (modelNames)
-open import Anamorph.Flow.Pipeline.Frame using (module FrameSound)
-open import Anamorph.Flow.Frame.Slots.Link.Comp 7 True using (module SlotsComp)
+open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)
+open import Anamorph.Flow.Live using (lcSigs)
+open import Anamorph.Flow.Sem using (sigAt)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
@@ -112,14 +115,26 @@ selfPart n = ∈-here n []
 -- ---------------------------------------------------------------------------
 -- framePass's steps 1 and 2 of it, and step 3's check
 
-module FS = FrameSound F Pr E True cfg RFof FO refl refl ra selfPart prog0 rsOf sc refl refl (λ _ _ _ ()) offsOf refl (λ _ → cfg)
+-- (named once: two such lambdas are two functions, and types over them
+-- differ)
+sigPlain : ∀ (tv : ℕ) ps p → sigAt (lcSigs cfg) tv ≡ HM.Just ps → In p (params ps)
+         → not (elem (regName p) (scOver sc) || regName p == sp0Name) ≡ True
+sigPlain _ _ _ ()
+
+-- (the theorem's own modules, FrameWhole's, not others of the same
+-- arguments: types over those differ in name, and Agda then compares
+-- their programs by running the passes)
+module FS = FrameWhole.FS {F} {Pr} {E} cfg RFof FO refl refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg) (λ _ → cfg)
+  frOf push names model fnCfg refl [] refl
   using (prog3; okOf; dseF)
 
 -- step 1 takes both functions
 known : map FS.okOf prog0 ≡ True ∷ True ∷ []
 known = refl
 
-module SC = SlotsComp cfg F RFof Pr refl E FS.prog3 sc frOf push names using (okP; rwFr)
+module SC = FrameWhole.SC {F} {Pr} {E} cfg RFof FO refl refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg) (λ _ → cfg)
+  frOf push names model fnCfg refl [] refl
+  using (okP; frC; pointedC; ownC; isC2C; module Ok)
 
 -- and step 3 the program
 taken : SC.okP ≡ True

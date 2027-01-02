@@ -17,24 +17,22 @@ import Haskell.Prim.Tuple as HT
 open import Anamorph.Example.Dse
 open import Anamorph.Example.Lifted
 open import Anamorph.Example.Machine
-open import Anamorph.Flow.Frame.Slots.Link.Comp 7 True using (module SlotsComp)
 open import Anamorph.Flow.Frame.Slots 8 True using (slotsRewrite)
 open import Anamorph.Flow.Frame.Slots.Link.Defs 7 True using (module SlotsDefs)
 open import Anamorph.Flow.Live using (lcOverlaps; dse)
 open import Anamorph.Flow.Pipeline using (kept)
-open import Anamorph.Flow.Pipeline.FrameSlots 7 True using (module FrameSlots; memWith)
+open import Anamorph.Flow.Pipeline.FrameSlots 7 True using (memWith)
+open import Anamorph.Flow.Pipeline.FrameWhole 7 True using (module FrameWhole)
 open import Anamorph.Flow.Sem.Prog
 open import Anamorph.IR.Expr
 open import Anamorph.IR.Stmt
 open import Anamorph.Prim.Names.Maps using (In; in-here; in-there; lookup-in)
 
-module S3 = SlotsComp cfg F RFof Pr refl E FS.prog3 sc frOf push names using (frC; pointedC; ownC; isC2C; module Ok)
-
-module FSL = FrameSlots cfg F RFof Pr refl E FO refl refl ra selfPart FS.prog3 sc S3.frC (S3.Ok.closedC taken) push S3.pointedC S3.ownC S3.isC2C
-  (λ _ → cfg) fRets
+module FSL = FrameWhole.WithOk.FSL {F} {Pr} {E} cfg RFof FO refl refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg) (λ _ → cfg)
+  frOf push names model fnCfg refl [] refl taken
   using (Prem3b; memF; dse5F; dse6F; progM; prog5; prog6)
 
-module SD = SlotsDefs cfg F RFof Pr refl E FS.prog3 sc S3.frC (S3.Ok.closedC taken) push S3.pointedC S3.ownC S3.isC2C using (C1; rwOf; rwOf-def)
+module SD = SlotsDefs cfg F RFof Pr refl E FS.prog3 sc SC.frC (SC.Ok.closedC taken) push SC.pointedC SC.ownC SC.isC2C using (C1; rwOf; rwOf-def)
 
 -- What dse is given after step 3, of what step 3 makes of a function
 -- (`rwOf`, abstract: its value by `rwOf-def`).
@@ -42,7 +40,7 @@ module SD = SlotsDefs cfg F RFof Pr refl E FS.prog3 sc S3.frC (S3.Ok.closedC tak
 -- check again)
 opaque
   made : Func → HM.Maybe SD.C1
-  made f = HM.maybe HM.Nothing (λ gso → HM.maybe HM.Nothing (λ us → HM.Just (HT.fst gso HT., (HT.snd gso HT., us))) (slotsRewrite sc (HT.fst gso) (HT.snd gso) (fBlocks f))) (S3.frC f)
+  made f = HM.maybe HM.Nothing (λ gso → HM.maybe HM.Nothing (λ us → HM.Just (HT.fst gso HT., (HT.snd gso HT., us))) (slotsRewrite sc (HT.fst gso) (HT.snd gso) (fBlocks f))) (SC.frC f)
 
 opaque
   unfolding made
@@ -71,7 +69,9 @@ of5 f i = subst (λ m → Ck.blocksB (in5 f m) ≡ True) (sym (made-def f)) (pas
 of6 : ∀ f → In f FS.prog3 → Ck.blocksB (fBlocks (FSL.dse5F f)) ≡ True
 of6 f i = subst (λ m → Ck.blocksB (in6 f m) ≡ True) (sym (made-def f)) (passes6 f i)
 
-prem3b : FSL.Prem3b
+-- (the type by the theorem's name for it, as it asks for it)
+prem3b : FrameWhole.WithOk.FSL.Prem3b {F} {Pr} {E} cfg RFof FO refl refl refl ra selfPart prog0 rsOf sc refl refl sigPlain offsOf refl (λ _ → cfg) (λ _ → cfg)
+  frOf push names model fnCfg refl [] refl taken
 prem3b = record
   { premD5 = λ tv f h _ → dsePrem FSL.progM FSL.prog5 tv (FSL.memF f) (of5 f (lookup-in fEntry (+ tv) FS.prog3 f h))
   ; premD6 = λ tv f h _ → dsePrem FSL.prog5 FSL.prog6 tv (FSL.dse5F f) (of6 f (lookup-in fEntry (+ tv) FS.prog3 f h)) }
