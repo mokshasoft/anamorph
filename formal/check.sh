@@ -92,6 +92,10 @@ fi
 # modules of the meaning alone.
 python3 -I "$here/scripts/spec_reach.py" || { echo "formal: what Anamorph.Spec reaches FAILED"; exit 1; }
 
+# Every module is one the roots reach: the list (Everything.agda) is kept
+# by hand, and one left out would never be checked.
+python3 -I "$here/scripts/all_reached.py" || { echo "formal: a module that is not checked FAILED"; exit 1; }
+
 for r in "${roots[@]}"; do
   read -r lib file <<< "$r"
   # Agda keeps each module it finished, so a run of the proofs out of heap

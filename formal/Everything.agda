@@ -291,6 +291,9 @@ import Anamorph.Flow.Live.Dse
 import Anamorph.Flow.Live.Link
 import Anamorph.Word.Slice
 import Anamorph.Word.Insert
+import Anamorph.Word.Mask
+import Anamorph.Flow.Bits
+import Anamorph.Flow.Bits.Sound
 import Anamorph.IR.EvalI.Closed
 import Anamorph.Flow.Live.PartOf
 import Anamorph.Flow.Live.Parts
