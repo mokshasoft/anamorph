@@ -60,6 +60,14 @@ library formal
       Anamorph.IR.Expr
       Anamorph.IR.Simplify
       Anamorph.IR.Stmt
+      Anamorph.Isa.Arm.A32
+      Anamorph.Isa.Arm.Insn
+      Anamorph.Isa.Arm.Lift
+      Anamorph.Isa.Build
+      Anamorph.Isa.Build.Bits
+      Anamorph.Isa.Cut
+      Anamorph.Isa.Table
+      Anamorph.Isa.Writes
       Anamorph.C.Tree
       Anamorph.C.Cont
       Anamorph.C.Equal
