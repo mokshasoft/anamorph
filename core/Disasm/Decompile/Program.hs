@@ -541,31 +541,35 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- recursive descent with no function boundaries but the entry itself
     bodyOf f = liftFunction isa lift S.empty img f
     callsIn f = S.fromList [ fromInteger t | (_, ss) <- bodyOf f, Call (Const t) _ _ _ <- ss, inImg t ]
-    (trusted, funcs) = withHandlers S.empty (S.union roots0 (S.fromList inData))
+    ((trusted, funcs), madeThere) = withHandlers S.empty (S.union roots0 (S.fromList inData))
     -- The functions, given those that are there for sure; and again with
     -- those whose address they use: the interrupt handlers they install, the
-    -- tasks they start.
+    -- tasks they start. With them the constants in all their code, once
+    -- propagated.
     withHandlers seen roots
-      | null new  = now
-      | otherwise = withHandlers fs (S.union roots (S.fromList new))
+      | null new  = (now, consts)
+      | otherwise = (consts ++) <$> withHandlers fs (S.union roots (S.fromList new))
       where
         now@(_, fs) = functionsFrom roots
-        new = [ h | f <- S.toList (S.difference fs seen), h <- installs fs f ++ filter (readsAsCode fs) (addressesIn fs f) ++ builtIn fs f, h `S.notMember` fs ]
-    installs fs f = case rmHandler rm of
-      Just h | not (null (addressesIn fs f)) ->
-        [ fromInteger v | b <- propagateAll rm f M.empty (functionCode isa sem fs img f)
-                        , Store (Const a) (Const v) <- bStmts b, hdVector h a, inImg v ]
+        mades = [ (f, concatMap bStmts (propagateAll rm f M.empty (functionCode isa sem fs img f))) | f <- S.toList (S.difference fs seen) ]
+        consts = concatMap constantsIn (concatMap snd mades)
+        new = [ h | (f, made) <- mades
+                  , let there = addressesIn fs f made
+                  , h <- installs there made ++ filter (readsAsCode fs) there ++ builtIn fs made, h `S.notMember` fs ]
+    -- ('made': a function's statements, propagated)
+    installs there made = case rmHandler rm of
+      Just h | not (null there) -> [ fromInteger v | Store (Const a) (Const v) <- made, hdVector h a, inImg v ]
       _ -> []
     -- code pointers a function builds of more than one instruction (movw;
     -- movt), to what reads as a function
-    builtIn fs f = [ p | b <- propagateAll rm f M.empty (functionCode isa sem fs img f), Set _ (Const v) <- bStmts b
-                       , Just p <- [rmCodePtr rm v], inImage img p, p `S.notMember` fs, readsAsFunction p ]
-    -- the constants in a function that could be addresses of others (not
+    builtIn fs made = [ p | Set _ (Const v) <- made, Just p <- [rmCodePtr rm v], inImage img p, p `S.notMember` fs, readsAsFunction p ]
+    -- the constants in a function that could be addresses of others: in an
+    -- instruction, or made of more than one (not
     -- of its own code: a loop's start, Hexagon's @loop0@ puts in sa0, or a
     -- table's base, is no other function)
-    addressesIn fs f = [ a | let body = bodyOf f, let own = S.fromList (map fst body)
-                           , (_, ss) <- body, Set _ (Const v) <- ss, inImg v, let a = fromInteger v
-                           , a `S.notMember` fs, a `S.notMember` own ]
+    addressesIn fs f made = [ a | let body = bodyOf f, let own = S.fromList (map fst body)
+                                , v <- S.toList (S.fromList (concatMap constantsIn (concatMap snd body ++ made))), inImg v
+                                , let a = fromInteger v, a `S.notMember` fs, a `S.notMember` own ]
     -- Where nothing tells the address of code from a number ('rmCodePtr'),
     -- what is there does: instructions all through, with a call of a known
     -- function among them. No table of data reads like that.
@@ -806,7 +810,7 @@ buildProgramB bounds isa sem img extra = Program funcs sigs (M.map (filter (`S.m
     -- two make it, and none has it: ARM's movw and movt.)
     pointedTo = S.fromList (ptrs ++ [ f | v <- constants ++ stored, Just f <- [M.lookup v byPointer] ])
     byPointer = M.fromList [ (toInteger f .|. rmCodeBits rm, f) | f <- S.toList funcs ]
-    constants = [ v | (f, bs) <- M.toList blocksOf, b <- bs ++ propagateAll rm f M.empty bs, v <- concatMap constantsIn (bStmts b) ]
+    constants = madeThere ++ [ v | bs <- M.elems blocksOf, b <- bs, v <- concatMap constantsIn (bStmts b) ]
     stored    = [ sum [ toInteger u * 2 ^ (unitBits * i) | (i, u) <- zip [0 ..] us' ]
                 | a <- everyUnits img pointer, Just us' <- [mapM (imgRead img) [a .. a + pointer - 1]] ]
     pointer   = fromInteger (unitsIn unitBits (rmAddrBits rm)) :: Word64
